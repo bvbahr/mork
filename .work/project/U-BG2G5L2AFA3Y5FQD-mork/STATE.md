@@ -1,0 +1,51 @@
+---
+phase: execute
+owner:
+  - BR
+  - claude
+created: 2026-12-04
+success_criteria:
+  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (turd1)
+  - Content and mods load through the declarative pipeline; a new content entry that uses an existing mechanism needs no code change
+---
+
+# project/mork
+
+## Purpose
+Build the native, server/client successor to skelly's deadvox: a multiplayer voxel zombie-survival game, built properly from the start and taking only skelly's good parts.
+
+## Scope
+In:
+- An authoritative Rust server; a C + sokol client; a Rust shared core linked into both (via cbindgen for the client).
+- A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
+- The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
+- A declarative, pure content and mod pipeline (Jsonnet + CEL); Luau for UI mods only.
+- Graphics and audio consumed from skelly-assets through a pinned, verified release.
+
+Out:
+- Porting skelly's TypeScript, its browser plumbing, or its lockstep plan.
+- A general-purpose engine or editor.
+- Time compression and pausing.
+- Hosting or matchmaking services, until a milestone asks for them.
+
+Milestone order: founding-spikes → shared-world → horde → survival-loop → moddable. The content pipeline
+starts in shared-world, because the first slice already loads content; moddable adds mod stacks on top.
+
+## Context & constraints
+- Skelly (`../skelly`) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
+- Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
+- The founding riff and both survey reports are on the dert shelf at `/opt/coding/share/mork/founding/`: `synthesis.md`, `harvest.md`, `siblings.md`, `protocol.md`.
+- Reference machine "turd1": an 11th-gen i7 laptop with Iris Xe graphics, the owner's daily driver. Hundreds of actors must be smooth on it.
+- The owner owns all code and assets, so the licence can change later. Commercial use is possible.
+- Build output and caches go under `/scratch/$USER/mork`, never in /home.
+- Process: dev-proc for work; dert for reviews and owner questions.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+- [ ] process: the founding riff lived in dert shelf files before the repo existed; decide whether shelf write-ups get folded into decision records or stay as reading material
+
+## Log
+- 2026-12-04 initialized from the founding riff (stack, determinism, time, mods, protocol, memory, lighting, darkness rulings)
+- 2026-12-04 phase initialize → execute

@@ -1,0 +1,24 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you design a network message, replication, persistence or a client cache
+  - you consider an event log as stored truth
+refs:
+---
+
+# D-X64KZJS6PXJEYSZI Protocol: versioned state is truth, events are hints; derived data never networked or saved
+
+## Context
+A procedural world with persistent edits can be replicated as full state or as an event stream. Full state heals itself after loss and makes late joins trivial, but costs bandwidth. Events are compact and say why something changed, but a gap corrupts everything after it. No Man's Sky stored terrain edits as a replayed operation log, and the log grew until it had to be capped.
+
+## Decision
+Each subject (a chunk, an actor, a player's private state) is replicated as versioned state. Ordered events are a fast path carrying the version they move to, and a client that sees a gap refetches the state. Persistence stores state, never operation logs. Derived data (light, meshes, untouched terrain) is never sent or saved.
+
+## Why
+State is robust and bounded. Events give clients the causes (who broke the door), which presentation needs. Rebuilding derived data on the receiving side keeps the protocol and saves small, and nothing derived can fall out of step.
+
+## Consequences
+- Untouched chunks are generated on the client and checked against the server's hash. Edited chunks travel as a difference from the generated terrain, cached on the client in a bounded cache keyed by version.
+- Actors travel as snapshot deltas against the client's last acknowledged baseline, with a priority-driven rate per entity. Intents carry sequence numbers that the server acknowledges or refuses, so a refused prediction always rolls back.
+- The sim runs at 30 Hz as the starting point.
