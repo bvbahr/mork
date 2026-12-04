@@ -3,7 +3,7 @@
 # adversarial scripts one per core, then the bench and the checks that take wall time, side by side.
 # `test.sh <out dir> [variant]`
 set -eu
-here=$(cd "$(dirname "$0")/.." && pwd)
+. "$(dirname "$0")/env.sh"
 if [ -z "${SHOT_DISPLAY:-}" ]; then
     "$here/scripts/build.sh" "${2:-normal}"
     exec "$here/scripts/xvfb.sh" "$0" "$@"
@@ -12,6 +12,14 @@ started=$(date +%s.%N)
 out=$1 variant=${2:-normal}
 mkdir -p "$out"
 status=0
+# The core's rules first: rog1's shared cases among them.
+if cargo test --release --manifest-path "$here/core/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-$build_root/cargo}" \
+    > "$out/core.txt" 2>&1; then
+    echo "core: $(grep -o '[0-9]* passed' "$out/core.txt" | cut -d' ' -f1 | paste -sd+ | bc) tests ok"
+else
+    echo "core: FAILED, see $out/core.txt"
+    status=1
+fi
 "$here/scripts/adversarial.sh" "$out/adversarial" "$variant" | grep -v ': client ok:' || true
 [ -n "$(grep -v ': client ok:' "$out/adversarial/adversarial.txt")" ] && status=1
 echo "adversarial: $(grep -c ': client ok:' "$out/adversarial/adversarial.txt") scripts ok"

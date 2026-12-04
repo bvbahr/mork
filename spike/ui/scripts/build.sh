@@ -29,7 +29,17 @@ vendor_c="-std=gnu17 -w $opt $sanitize_vendor $includes $defines"
 vendor_cxx="-std=c++17 -w $opt $sanitize_vendor -I$deps/dcimgui/src"
 # TLSF is never instrumented: under ASan its bookkeeping lives in memory the pool poisons.
 tlsf_c="-std=gnu17 -w $opt"
-own_c="-std=c17 -Wall -Wextra -Werror $opt $sanitize_own $includes $defines"
+include_dir=$spike_out/include
+own_c="-std=c17 -Wall -Wextra -Werror $opt $sanitize_own $includes -I$include_dir $defines"
+
+# The Rust core: a static library and its header, which comes from the Rust source, never from a
+# committed file. No zig cc is needed: a static library has no link step of its own and the core
+# builds no C, and the host links it with the same system toolchain the sanitizers need.
+cargo_dir=${CARGO_TARGET_DIR:-$build_root/cargo}
+cargo build --quiet --release --manifest-path "$here/core/Cargo.toml" --target-dir "$cargo_dir"
+mkdir -p "$include_dir"
+(cd "$here/core" && cbindgen --quiet --config cbindgen.toml --output "$include_dir/mork_ui_core.h")
+core_lib=$cargo_dir/release/libmork_ui_core.a
 
 pids=""
 # compile <compiler and flags> <source> <object>: in the background, skipped when up to date.
@@ -54,6 +64,6 @@ for name in main ui_supervisor script_worker janet_host janet_env script_pool ui
 done
 for pid in $pids; do wait "$pid"; done
 
-c++ $opt $sanitize_own -o "$out/ui-spike" "$out"/obj/*.o \
+c++ $opt $sanitize_own -o "$out/ui-spike" "$out"/obj/*.o "$core_lib" \
     -lGL -lX11 -lXi -lXcursor -ldl -lpthread -lm -lrt
 echo "built $out/ui-spike"
