@@ -1,10 +1,11 @@
 #!/bin/sh
 # Runs a measurement or check on another machine from a bundle built here:
 # `deploy.sh <unit> <run> [args]`; bundle-run.sh --list names the runs.
-# Builds, ships the bundle to a folder named after the unit, the bundle's name (see stamp.sh) and the run, runs it there and brings the logs back to
-# $MORK_OUT/deploy/<unit>-<commit>/<run>/: the console output, the exit status, the bundle's
-# provenance, run/ and shots/. Whether the run passed or not, the target's folder is removed
-# afterwards, and the exit status is the run's. The target comes from the host's own config, so no
+# Builds, ships the bundle to a folder named after the unit, the bundle's name (see stamp.sh) and the
+# run, runs it there and brings the logs back to $MORK_OUT/deploy/<unit>-<name>/<run>/: the console
+# output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
+# the target's folder is removed afterwards, and the exit status is the run's, except that a
+# measurement whose logs hold no complete stamp fails. The target comes from the host's own config, so no
 # repo file names it:
 #   MORK_DEPLOY_HOST    the ssh destination (required)
 #   MORK_DEPLOY_DIR     the run folder there, relative to its home unless absolute (default mork-runs)
@@ -67,7 +68,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 began=$(date +%s)
-# The bundle is made of what was just built, and records the commit after the build finished.
+# The bundle is made of what was just built, and names the code that the build recorded.
 "$here/scripts/build.sh" linux
 bundle=$("$here/scripts/bundle.sh")
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
@@ -95,8 +96,10 @@ if [ ! -d "$logs/run" ]; then
     echo "deploy: the logs did not come back from $host" >&2
     [ "$status" -ne 0 ] || status=1
 fi
-# A run that did not bring a complete stamp back measured nothing.
-"$here/scripts/stamp.sh" verify-folder "$logs/run" || [ "$status" -ne 0 ] || status=1
+# A measurement that did not bring a complete stamp back measured nothing.
+if "$here/scripts/bundle-run.sh" --measurements | grep -qx -- "$run"; then
+    "$here/scripts/stamp.sh" verify-folder "$logs/run" || [ "$status" -ne 0 ] || status=1
+fi
 echo "logs: $logs"
 echo "deploy: $run took $(($(date +%s) - began)) s from start to logs back, exit $status"
 exit "$status"

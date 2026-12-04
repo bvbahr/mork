@@ -11,7 +11,7 @@ cd "$here"
 
 # The stamp opens before the server starts, so that it covers the whole run.
 stamp=$run_dir/play.stamp
-[ -z "$shot" ] || "$here/scripts/stamp.sh" begin "$stamp" release "$(variant_dir linux)/identity"
+[ -z "$shot" ] || "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
 log=$run_dir/play-server.log
 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$log" 2>&1 &
@@ -41,7 +41,7 @@ if [ -n "$shot" ]; then
     # The server's CPU time counts in the run's own only once it has ended.
     wait "$server_pid"
     # The shot is reported under the stamp that names the GPU that drew it.
-    "$here/scripts/stamp.sh" end "$stamp" draws "$client_log"
+    "$here/scripts/stamp.sh" end "$stamp" $$ draws "$client_log"
     cat "$stamp"
     echo "shot saved to $shot"
 else

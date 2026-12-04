@@ -31,7 +31,8 @@ void gpu_report(void)
    asking fails. sokol_app hands out the swap chain, and the device is reached through it. */
 void gpu_report(void)
 {
-    char renderer[256] = "unknown";
+    /* The description is 128 wide characters, each at most three bytes of UTF-8, and a terminator. */
+    char renderer[3 * 128 + 1] = "unknown";
     unsigned vendor_id = 0;
     unsigned feature_level = 0;
     IDXGISwapChain *chain = (IDXGISwapChain *)sapp_d3d11_get_swap_chain();
@@ -45,7 +46,10 @@ void gpu_report(void)
             DXGI_ADAPTER_DESC desc;
             if (SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &desc))) {
                 vendor_id = desc.VendorId;
-                WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, renderer, (int)sizeof renderer, nullptr, nullptr);
+                if (WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, renderer, (int)sizeof renderer, nullptr,
+                                        nullptr) == 0) {
+                    snprintf(renderer, sizeof renderer, "unknown");
+                }
             }
             IDXGIAdapter_Release(adapter);
         }

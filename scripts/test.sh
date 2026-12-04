@@ -16,9 +16,9 @@ prepare "build asan" scripts/build.sh asan
 step "stamp enforcement" scripts/stamp-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 mkdir -p "$run_dir"
-scripts/stamp.sh begin "$run_dir/rust-tests.stamp" debug
+scripts/stamp.sh begin "$run_dir/rust-tests.stamp" debug $$
 step "rust tests" cargo test --workspace --quiet
-scripts/stamp.sh end "$run_dir/rust-tests.stamp" headless
+scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
 step "client linux" scripts/client-test.sh linux
 step "client asan" scripts/client-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows

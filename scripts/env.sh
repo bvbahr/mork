@@ -34,3 +34,8 @@ server_binary() {
         *) echo "$cargo_dir/release/mork-server" ;;
     esac
 }
+
+# Where a build records the identity of what it built (stamp.sh): beside the client and beside the
+# server, which the variants may share. A measurement needs both to name the same code.
+client_identity() { echo "$(variant_dir "$1")/identity"; }
+server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
