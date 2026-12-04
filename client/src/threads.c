@@ -45,19 +45,7 @@ void thread_abandon(Thread *thread)
 
 bool thread_cpu_of(const Thread *thread, uint64_t *out)
 {
-    /* FILETIME counts in units of 100 ns. */
-    constexpr uint64_t FILETIME_HZ = 10000000u;
-    FILETIME created;
-    FILETIME exited;
-    FILETIME kernel;
-    FILETIME user;
-    if (!GetThreadTimes(thread->handle, &created, &exited, &kernel, &user)) {
-        return false;
-    }
-    uint64_t units = ((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime)
-                   + ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime);
-    *out = ticks_to_ns(units, FILETIME_HZ);
-    return true;
+    return windows_thread_cpu_ns(thread->handle, out);
 }
 
 static SRWLOCK *srw(Lock *lock)
@@ -222,13 +210,14 @@ bool signal_try(Signal *signal)
 
 bool signal_wait_ms(Signal *signal, uint32_t milliseconds)
 {
+    /* On the monotonic clock, so that the wall clock being set does not stretch or cut the wait. */
     struct timespec deadline;
-    clock_gettime(CLOCK_REALTIME, &deadline);
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
     uint64_t nanos = (uint64_t)deadline.tv_nsec + (uint64_t)milliseconds * NANOS_PER_MILLI;
     deadline.tv_sec += (time_t)(nanos / NANOS_PER_SECOND);
     deadline.tv_nsec = (long)(nanos % NANOS_PER_SECOND);
     int waited;
-    while ((waited = sem_timedwait(&signal->semaphore, &deadline)) != 0 && errno == EINTR) {
+    while ((waited = sem_clockwait(&signal->semaphore, CLOCK_MONOTONIC, &deadline)) != 0 && errno == EINTR) {
     }
     return waited == 0;
 }

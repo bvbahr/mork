@@ -32,8 +32,11 @@ pub const MORK_MAX_VIEWS: usize = 8;
 pub const MORK_VIEW_NAME_BYTES: usize = 32;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
+/// The most frames a UI script's CPU allowance looks back over: the client keeps each.
+pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
 
 const _: () = {
+    assert!(MORK_UI_MAX_WINDOW_FRAMES == mork_core::content::MAX_UI_WINDOW_FRAMES);
     assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);

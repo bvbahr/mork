@@ -276,7 +276,10 @@ static void act(UiIntent intent)
 
 static void event(const sapp_event *event)
 {
-    ui_window_event(&app.ui, event);
+    if (ui_window_event(&app.ui, event)) {
+        return;
+    }
+    /* What the UI leaves is the rest of the client's; nothing else takes input yet. */
 }
 
 static void frame(void)

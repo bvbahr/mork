@@ -19,11 +19,6 @@ constexpr size_t WHY_BYTES = 512;
 /* A verb of the command line's clicks, as long as it may be to name one. */
 constexpr size_t VERB_BYTES = 16;
 
-static size_t align_up(size_t bytes, size_t alignment)
-{
-    return (bytes + alignment - 1) / alignment * alignment;
-}
-
 /* --- the command line's clicks --------------------------------------------------------------- */
 
 /* The intent the next of `clicks` names, its length written to `length`; UI_INTENT_NONE when the
@@ -144,7 +139,7 @@ bool ui_window_open(UiWindow *ui, const Options *options)
         .grace_ns = settings.grace_ns,
     };
     /* The host first, then Dear ImGui's heap. */
-    size_t host_bytes = align_up(ui_host_footprint(&config), UI_HOST_ALIGNMENT);
+    size_t host_bytes = ui_host_footprint(&config);
     ui->block_bytes = host_bytes + settings.draw_heap_bytes;
     ui->block = block_alloc(ui->block_bytes, UI_HOST_ALIGNMENT);
     if (ui->block == nullptr) {

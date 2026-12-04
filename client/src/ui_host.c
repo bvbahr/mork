@@ -24,7 +24,7 @@ typedef struct Status {
 /* The CPU of each finished script frame, from the script's thread to the main thread: one writer,
    one reader, and a frame's sample dropped when the main thread has not read the ones before. */
 typedef struct CpuRing {
-    uint64_t samples[UI_HOST_MAX_WINDOW];
+    uint64_t samples[MORK_UI_MAX_WINDOW_FRAMES];
     atomic_uint written;
     atomic_uint read;
 } CpuRing;
@@ -61,7 +61,7 @@ struct UiHost {
 
     /* The script thread's own. */
     UiScript script;
-    uint64_t window[UI_HOST_MAX_WINDOW];
+    uint64_t window[MORK_UI_MAX_WINDOW_FRAMES];
     uint32_t window_next;
     uint64_t list_seq;
     Status published;
@@ -91,7 +91,7 @@ static size_t heap_offset(const UiHostConfig *config)
 
 size_t ui_host_footprint(const UiHostConfig *config)
 {
-    return heap_offset(config) + config->script_heap_bytes;
+    return align_up(heap_offset(config) + config->script_heap_bytes, UI_HOST_ALIGNMENT);
 }
 
 char *ui_host_compile(const char *source, size_t source_bytes, size_t *bytecode_bytes)
@@ -159,10 +159,10 @@ static void record_window(UiHost *host, uint64_t cpu_ns)
 static void record_frame_cpu(UiHost *host, uint64_t cpu_ns)
 {
     unsigned written = atomic_load_explicit(&host->frame_cpu.written, memory_order_relaxed);
-    if (written - atomic_load_explicit(&host->frame_cpu.read, memory_order_acquire) == UI_HOST_MAX_WINDOW) {
+    if (written - atomic_load_explicit(&host->frame_cpu.read, memory_order_acquire) == MORK_UI_MAX_WINDOW_FRAMES) {
         return;
     }
-    host->frame_cpu.samples[written % UI_HOST_MAX_WINDOW] = cpu_ns;
+    host->frame_cpu.samples[written % MORK_UI_MAX_WINDOW_FRAMES] = cpu_ns;
     atomic_store_explicit(&host->frame_cpu.written, written + 1, memory_order_release);
 }
 
@@ -249,13 +249,15 @@ UiHost *ui_host_start(void *block, size_t bytes, const UiHostConfig *config, cha
         say(why, why_bytes, "the UI's block is smaller than its footprint");
         return nullptr;
     }
-    if (config->window_frames < 2 || config->window_frames > UI_HOST_MAX_WINDOW) {
+    if (config->window_frames < 2 || config->window_frames > MORK_UI_MAX_WINDOW_FRAMES) {
         say(why, why_bytes, "the UI's window of frames is out of range");
         return nullptr;
     }
     unsigned char *base = block;
     UiHost *host = block;
-    *host = (UiHost){ .config = *config };
+    /* Zeroed in place: the host is too large for a temporary on the stack. */
+    memset(host, 0, sizeof *host);
+    host->config = *config;
     char *bytecode = (char *)base + bytecode_offset();
     memcpy(bytecode, config->bytecode, config->bytecode_bytes);
     host->config.bytecode = bytecode;
@@ -318,6 +320,8 @@ bool ui_host_stop(UiHost *host, uint32_t wait_ms)
         return false;
     }
     atomic_store(&host->quit, true);
+    /* A script mid-call would otherwise take the wait before it sees the quit. */
+    ui_script_interrupt(&host->script);
     signal_post(&host->wake);
     if (!signal_wait_ms(&host->ended, wait_ms)) {
         snprintf(host->notice, sizeof host->notice,
@@ -432,7 +436,7 @@ UiHostView ui_host_view(UiHost *host)
     unsigned written = atomic_load_explicit(&host->frame_cpu.written, memory_order_acquire);
     unsigned read = atomic_load_explicit(&host->frame_cpu.read, memory_order_relaxed);
     for (; read != written; read++) {
-        view.frame_cpu_ns[view.frames++] = host->frame_cpu.samples[read % UI_HOST_MAX_WINDOW];
+        view.frame_cpu_ns[view.frames++] = host->frame_cpu.samples[read % MORK_UI_MAX_WINDOW_FRAMES];
     }
     atomic_store_explicit(&host->frame_cpu.read, read, memory_order_release);
     view.list = host->shown;

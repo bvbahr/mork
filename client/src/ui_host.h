@@ -34,9 +34,6 @@ typedef struct UiHostConfig {
     const luaL_Reg *extra_globals;
 } UiHostConfig;
 
-/* The most frames a window may hold: content's MAX_UI_WINDOW_FRAMES. */
-constexpr uint32_t UI_HOST_MAX_WINDOW = 64;
-
 /* Compiles a script's text into bytecode, which the caller frees with ui_host_free_bytecode once
    the host has started. Text that does not compile compiles to its error, which the load reports.
    This allocates, so it runs before the client's blocks freeze. */
@@ -45,7 +42,8 @@ void ui_host_free_bytecode(char *bytecode);
 
 typedef struct UiHost UiHost;
 
-/* The bytes and alignment of the block a host with `config` lives in. */
+/* The bytes of the block a host with `config` lives in, aligned at UI_HOST_ALIGNMENT, of which
+   they are a multiple, so that what follows the host in a block is aligned too. */
 size_t ui_host_footprint(const UiHostConfig *config);
 constexpr size_t UI_HOST_ALIGNMENT = 64;
 
@@ -65,7 +63,7 @@ typedef struct UiHostView {
     const char *error;
     /* The CPU of the script frames finished since the last view, for the script's timing. */
     uint32_t frames;
-    uint64_t frame_cpu_ns[UI_HOST_MAX_WINDOW];
+    uint64_t frame_cpu_ns[MORK_UI_MAX_WINDOW_FRAMES];
 } UiHostView;
 
 /* What to draw this frame. Main thread only. */

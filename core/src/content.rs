@@ -805,8 +805,8 @@ pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// screen.
 pub const MAX_UI_HEAP_KIB: u32 = 64 * 1024;
 
-/// The least: an empty Luau VM and its libraries take some hundred KiB, and the font atlas the UI
-/// is drawn with as much.
+/// The least: a Luau VM with the script loaded takes some hundred KiB, though it opens none of
+/// Luau's libraries, and the font atlas the UI is drawn with as much.
 pub const MIN_UI_HEAP_KIB: u32 = 512;
 
 /// The most script frames whose CPU a frame's allowance looks back over; the host keeps each.
