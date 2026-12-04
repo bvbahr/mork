@@ -7,9 +7,10 @@
 //!
 //! Only terrain is placed from the terrain seed that clients receive (D-FM5HROUS7T3JWQNK).
 
-use super::block::{AIR, BRICK, BlockId, CONCRETE, DIRT, GLASS, GRASS, LAMP, STONE};
+use super::block::{AIR, BRICK, BlockId, CONCRETE, DIRT, GLASS, GRASS, LAMP, MorkBlockTable, STONE};
 use super::chunk::Blocks;
-use super::coords::{AREA, ChunkPos, EDGE, SHIFT, VoxelPos, column_index, local_index};
+use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
+use super::light::{ColumnTops, NO_TOP};
 
 /// Which terrain this code makes from a seed. A server and a client that differ here disagree on
 /// every untouched chunk, so the handshake refuses them and a save records it (D-D6P6OYIFXHKOTV7Z).
@@ -391,6 +392,41 @@ impl Generator {
             }
         }
     }
+
+    /// The topmost generated opaque voxel of every voxel column of chunk column (`cx`, `cz`),
+    /// where the seed's sky light starts (D-DN5S2O3ILYK6OQWP): its chunks are generated from the
+    /// highest bound down until every column has met one. `scratch` is overwritten.
+    pub fn column_tops(
+        &mut self,
+        seed: u64,
+        cx: i32,
+        cz: i32,
+        table: &MorkBlockTable,
+        scratch: &mut Blocks,
+    ) -> ColumnTops {
+        self.columns(seed, cx, cz);
+        let highest = self.bound.iter().copied().max().unwrap_or(MIN_Y).min(MAX_Y - 1);
+        let mut tops = [NO_TOP; AREA];
+        let mut open = AREA;
+        let mut pos = ChunkPos::new(cx, highest >> SHIFT, cz);
+        while open > 0 && pos.in_world() {
+            self.generate_chunk(seed, pos, scratch);
+            for (c, top) in tops.iter_mut().enumerate().filter(|(_, top)| **top == NO_TOP) {
+                if let Some(y) = (0..EDGE).rev().find(|&y| table.opaque(scratch[c | y << (2 * SHIFT)])) {
+                    *top = pos.voxel(0).y + y as i32;
+                    open -= 1;
+                }
+            }
+            pos.y -= 1;
+        }
+        tops
+    }
+}
+
+/// The generated top of one voxel column, voxel by voxel: the definition `column_tops` must agree with.
+pub fn column_top(seed: u64, x: i32, z: i32, table: &MorkBlockTable) -> i32 {
+    let highest = column_bound(surface_height(seed, x, z), building_at(seed, x, z)).min(MAX_Y - 1);
+    (MIN_Y..=highest).rev().find(|&y| table.opaque(block_at(seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
 }
 
 #[cfg(test)]
@@ -412,6 +448,24 @@ mod tests {
             let blocks = chunk(seed, pos);
             for (i, &block) in blocks.iter().enumerate() {
                 assert_eq!(block, block_at(seed, pos.voxel(i)), "at {:?}", pos.voxel(i));
+            }
+        }
+    }
+
+    #[test]
+    fn column_tops_match_the_voxel_scan() {
+        let table = crate::content::tests_support::shipped_blocks();
+        let seed = 5;
+        let mut scratch = air();
+        // A plain column, and one under the first plot's building.
+        let building = plot_building(seed, 0, 0).expect("plot 0 0 has a building with seed 5");
+        for (cx, cz) in [(1, -2), (building.min_x >> SHIFT, building.min_z >> SHIFT)] {
+            let tops = Generator::new().column_tops(seed, cx, cz, &table, &mut scratch);
+            for z in (0..EDGE).step_by(3) {
+                for x in (0..EDGE).step_by(3) {
+                    let (wx, wz) = ((cx << SHIFT) + x as i32, (cz << SHIFT) + z as i32);
+                    assert_eq!(tops[column_index(x, z)], column_top(seed, wx, wz, &table), "at {wx} {wz}");
+                }
             }
         }
     }

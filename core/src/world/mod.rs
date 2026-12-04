@@ -21,6 +21,7 @@ pub mod codec;
 pub mod coords;
 pub mod hash;
 pub mod light;
+pub mod mesh;
 pub mod store;
 pub mod worldgen;
 

@@ -487,6 +487,19 @@ impl Content for RefusalContent {
     }
 }
 
+/// What the core's own tests read of the shipped content.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::{BlocksContent, Content};
+    use crate::world::block::MorkBlockTable;
+
+    pub fn shipped_blocks() -> MorkBlockTable {
+        BlocksContent::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
+            .expect("the shipped blocks load")
+            .table()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

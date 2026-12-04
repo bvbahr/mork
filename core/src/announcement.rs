@@ -235,7 +235,10 @@ mod tests {
             announce(ActorsContent::FILE, &serde_json::json!({"pack": actors.pack, "kinds": reordered}).to_string());
         assert_ne!(renumbered.content.structural, shipped.content.structural);
 
-        announce(ActorsContent::FILE, &std::fs::read_to_string(shipped_folder.join(ActorsContent::FILE)).expect("read"));
+        announce(
+            ActorsContent::FILE,
+            &std::fs::read_to_string(shipped_folder.join(ActorsContent::FILE)).expect("read"),
+        );
         let mut blocks: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(shipped_folder.join(BlocksContent::FILE)).expect("read"))
                 .expect("the shipped blocks are JSON");
