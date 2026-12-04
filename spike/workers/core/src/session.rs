@@ -73,10 +73,6 @@ impl MorkSlotState {
             _ => panic!("slot state {raw} is not a state"),
         }
     }
-
-    pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Ready | Self::TooLarge | Self::Cancelled)
-    }
 }
 
 /// The API thread's own bookkeeping per slot, so a slot is never reused before its completion
@@ -169,17 +165,20 @@ pub enum Outcome {
     Cancelled,
 }
 
-/// The slot as the client may see it after a pump.
+/// The slot as the client may see it. Only `state` and `key` are live; the rest is zero or null
+/// until a pump has delivered the slot's completion.
 #[repr(C)]
 pub struct MorkSlotView {
     pub state: MorkSlotState,
-    /// Valid bytes of `data`; zero unless Ready.
+    /// Valid bytes of `data`; zero unless Ready and delivered.
     pub len: u32,
-    /// The size the output wants; set when TooLarge.
+    /// The size the output wants; set when TooLarge and delivered.
     pub needed: u32,
     pub key: u64,
     pub digest: u64,
-    /// Borrowed from the session block: null unless Ready, and valid until the slot is released.
+    /// Borrowed from the session block: null unless Ready and delivered. Valid until the slot is
+    /// released or the session is disconnected, whichever comes first: after a disconnect the
+    /// client hands the whole block back.
     pub data: *const u8,
     /// Request to a worker taking it, and the worker's time on it, by the core's clock.
     pub queued_ns: u64,
@@ -347,23 +346,37 @@ impl Session {
         MorkSlotState::from_raw(self.header(slot).state.load(Acquire))
     }
 
+    /// The slot as the client may see it. The state is live, so a client can watch a slot work;
+    /// everything a worker produced (the bytes, their length and digest, the size a too-large
+    /// output wants, the timings) is shown only after the pump that delivered the completion:
+    /// that pump is the one publication point (the ring's release/acquire orders the worker's
+    /// writes before it).
     pub fn view(&self, slot: u32) -> MorkSlotView {
         let header = self.header(slot);
         let state = self.state(slot);
-        let ready = state == MorkSlotState::Ready;
-        let started = header.started_ns.load(Relaxed);
-        let finished = header.finished_ns.load(Relaxed);
-        let requested = header.requested_ns.load(Relaxed);
-        MorkSlotView {
+        let mut view = MorkSlotView {
             state,
-            len: if ready { header.len.load(Relaxed) } else { 0 },
-            needed: header.needed.load(Relaxed),
+            len: 0,
+            needed: 0,
             key: header.key.load(Relaxed),
-            digest: header.digest.load(Relaxed),
-            data: if ready { self.payload(slot).cast_const() } else { std::ptr::null() },
-            queued_ns: started.saturating_sub(requested),
-            service_ns: if state.is_terminal() { finished.saturating_sub(started) } else { 0 },
+            digest: 0,
+            data: std::ptr::null(),
+            queued_ns: 0,
+            service_ns: 0,
+        };
+        if header.handoff.load(Relaxed) != Handoff::Delivered as u32 {
+            return view;
         }
+        let started = header.started_ns.load(Relaxed);
+        view.queued_ns = started.saturating_sub(header.requested_ns.load(Relaxed));
+        view.needed = header.needed.load(Relaxed);
+        view.service_ns = header.finished_ns.load(Relaxed).saturating_sub(started);
+        if state == MorkSlotState::Ready {
+            view.len = header.len.load(Relaxed);
+            view.digest = header.digest.load(Relaxed);
+            view.data = self.payload(slot).cast_const();
+        }
+        view
     }
 
     // ---- worker threads ----
