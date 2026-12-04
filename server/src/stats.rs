@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
+use mork_core::protocol::JoinRefusal;
+
+/// One entry for each reason a join is refused, indexed by `JoinRefusal::index`.
+const REASONS: usize = JoinRefusal::all().len();
 
 /// What the connections that have ended carried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,8 +43,9 @@ pub struct ServerStats {
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
-    /// Sessions the server turned away at the hello.
-    pub sessions_declined: u64,
+    /// Joins refused, by the server at the hello or by the client on the announcement, counted by
+    /// reason (`JoinRefusal::index`). No place in the world was taken by any of them.
+    pub sessions_declined: [u64; REASONS],
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
     /// Chunk states answered on control streams, and the bytes of them.
@@ -56,6 +61,18 @@ pub struct ServerStats {
     pub ended: EndedTraffic,
 }
 
+impl ServerStats {
+    /// Joins refused for any reason.
+    pub fn declined(&self) -> u64 {
+        self.sessions_declined.iter().sum()
+    }
+
+    /// Joins refused for `reason`.
+    pub fn declined_for(&self, reason: JoinRefusal) -> u64 {
+        self.sessions_declined[reason.index()]
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Counters {
     started: Instant,
@@ -65,7 +82,7 @@ pub(crate) struct Counters {
     busy: Histogram,
     sessions_started: AtomicU64,
     sessions_ended_clean: AtomicU64,
-    sessions_declined: AtomicU64,
+    sessions_declined: [AtomicU64; REASONS],
     sessions_ended_lost: AtomicU64,
     chunks_served: AtomicU64,
     chunk_bytes_served: AtomicU64,
@@ -87,7 +104,7 @@ impl Default for Counters {
             busy: Histogram::default(),
             sessions_started: AtomicU64::default(),
             sessions_ended_clean: AtomicU64::default(),
-            sessions_declined: AtomicU64::default(),
+            sessions_declined: std::array::from_fn(|_| AtomicU64::default()),
             sessions_ended_lost: AtomicU64::default(),
             chunks_served: AtomicU64::default(),
             chunk_bytes_served: AtomicU64::default(),
@@ -131,12 +148,13 @@ impl Counters {
         self.ended_peak_sent_kbit_per_s.fetch_max(traffic.sent_kbit_per_s(), Relaxed);
         let ended = match end {
             SessionEnd::Clean => &self.sessions_ended_clean,
-            SessionEnd::Declined => &self.sessions_declined,
+            SessionEnd::Declined(reason) => &self.sessions_declined[reason.index()],
             SessionEnd::Lost => &self.sessions_ended_lost,
         };
         ended.fetch_add(1, Relaxed);
-        [&self.sessions_ended_clean, &self.sessions_declined, &self.sessions_ended_lost]
+        [&self.sessions_ended_clean, &self.sessions_ended_lost]
             .into_iter()
+            .chain(&self.sessions_declined)
             .map(|counter| counter.load(Relaxed))
             .sum()
     }
@@ -150,7 +168,7 @@ impl Counters {
             world_work: Distribution::default(),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
-            sessions_declined: self.sessions_declined.load(Relaxed),
+            sessions_declined: std::array::from_fn(|at| self.sessions_declined[at].load(Relaxed)),
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
             chunks_served: self.chunks_served.load(Relaxed),
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
@@ -178,7 +196,19 @@ impl std::fmt::Display for ServerStats {
         writeln!(
             f,
             "sessions: started {} clean {} declined {} lost {}",
-            self.sessions_started, self.sessions_ended_clean, self.sessions_declined, self.sessions_ended_lost
+            self.sessions_started,
+            self.sessions_ended_clean,
+            self.declined(),
+            self.sessions_ended_lost
+        )?;
+        let by = |reason: JoinRefusal| self.sessions_declined[reason.index()];
+        writeln!(
+            f,
+            "declined by reason: protocol {} worldgen {} structural {} full {}",
+            by(JoinRefusal::ProtocolVersion),
+            by(JoinRefusal::WorldgenVersion),
+            by(JoinRefusal::StructuralContent),
+            by(JoinRefusal::FullContent)
         )?;
         writeln!(
             f,

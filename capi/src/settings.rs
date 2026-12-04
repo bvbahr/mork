@@ -9,17 +9,26 @@ use mork_core::content::{ClientContent, Content, ContentError, RefusalContent};
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
 
+use crate::state::MorkRefusal;
+
 // The sizes of the arrays in the core's records, named again here because the header takes
-// constants from this crate alone, and as literals. A test holds each to the core's own.
-pub const MORK_BUILD_ID_BYTES: usize = 16;
+// constants from this crate alone, and as literals. The assertions below hold each to the core's.
+pub const MORK_BUILD_ID_BYTES: usize = 20;
 pub const MORK_MAX_PACKS: usize = 8;
-pub const MORK_PACK_NAME_BYTES: usize = 32;
+pub const MORK_PACK_NAME_BYTES: usize = 33;
 pub const MORK_REFUSAL_TEXT_BYTES: usize = 256;
 
-/// How many entries the refusal texts hold: one per `JoinRefusal` code, which start at 1, and the
-/// unused entry 0 so that a code indexes its own text. A literal, as the header takes only those;
-/// a test holds it to the codes.
+/// How many entries the refusal texts hold: one per refusal code, which start at 1, and the
+/// entry 0 of `MorkRefusal::None`, so that a code indexes its own text.
 pub const MORK_REFUSAL_TEXTS: usize = 5;
+
+const _: () = {
+    assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
+    assert!(MORK_MAX_PACKS == mork_core::announcement::MORK_MAX_PACKS);
+    assert!(MORK_PACK_NAME_BYTES == mork_core::announcement::MORK_PACK_NAME_BYTES);
+    assert!(MORK_REFUSAL_TEXT_BYTES == mork_core::content::MORK_REFUSAL_TEXT_BYTES);
+    assert!(MORK_REFUSAL_TEXTS == JoinRefusal::all().len() + 1);
+};
 
 /// A text the client shows the player, NUL-terminated.
 #[repr(C)]
@@ -77,7 +86,7 @@ impl MorkSettings {
     fn from_content(content: ClientContent, refusals: &RefusalContent, local: &MorkAnnouncement) -> Self {
         let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];
         for refusal in JoinRefusal::all() {
-            refusal_texts[usize::from(refusal as u8)] = MorkText::of(refusals.text(refusal));
+            refusal_texts[MorkRefusal::from(refusal) as usize] = MorkText::of(refusals.text(refusal));
         }
         Self {
             net_threads: content.net_threads,
@@ -115,20 +124,11 @@ mod tests {
     }
 
     #[test]
-    fn the_header_sizes_are_the_cores() {
-        assert_eq!(MORK_BUILD_ID_BYTES, mork_core::identity::MORK_BUILD_ID_BYTES);
-        assert_eq!(MORK_MAX_PACKS, mork_core::announcement::MORK_MAX_PACKS);
-        assert_eq!(MORK_PACK_NAME_BYTES, mork_core::announcement::MORK_PACK_NAME_BYTES);
-        assert_eq!(MORK_REFUSAL_TEXT_BYTES, mork_core::content::MORK_REFUSAL_TEXT_BYTES);
-    }
-
-    #[test]
     fn every_refusal_code_indexes_its_own_nul_terminated_text() {
         let settings = shipped();
-        assert_eq!(MORK_REFUSAL_TEXTS, JoinRefusal::all().len() + 1);
         assert_eq!(settings.refusal_texts[0], MorkText::EMPTY);
         for refusal in JoinRefusal::all() {
-            let text = &settings.refusal_texts[usize::from(refusal as u8)];
+            let text = &settings.refusal_texts[MorkRefusal::from(refusal) as usize];
             let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
             assert!(!bytes.is_empty() && bytes.len() < MORK_REFUSAL_TEXT_BYTES, "{refusal:?}");
         }

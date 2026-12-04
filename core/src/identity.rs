@@ -3,19 +3,26 @@
 //! structural one covers what a world's stored data or generation depends on, the full digest
 //! covers every value. This is the one place that defines how either is made.
 
+use crate::content::{Content, PeerShared};
 use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
 
-/// The longest build id: the field the announcement carries it in.
-pub const MORK_BUILD_ID_BYTES: usize = 16;
+/// The field the announcement carries the build id in: its text and at least one NUL, so that a
+/// field is never text without an end. A stamp name is 10 characters of commit, a dash and 8 of the
+/// tree when the files differ from it.
+pub const MORK_BUILD_ID_BYTES: usize = 20;
 
-/// The commit this core was built from, NUL-padded (`build.rs`). Whether a peer's differs is told
+/// Raise with every change to what `feed_structural` feeds or how it is hashed, so that a build
+/// that hashes differently never claims the structural identity of one that hashed the old way.
+pub const STRUCTURAL_SCHEMA: u32 = 1;
+
+/// The stamp name of the checkout this core was built from, NUL-padded (`build.rs`). Whether a peer's differs is told
 /// to the player and kept in diagnostics, never a reason to refuse: what a peer must share with
 /// this build is already versioned and compared on its own (protocol, worldgen, content), and a
 /// refusal on the commit would turn away every client after each unrelated change.
 pub const BUILD_ID: [u8; MORK_BUILD_ID_BYTES] = padded(env!("MORK_BUILD_ID").as_bytes());
 
 const fn padded(text: &[u8]) -> [u8; MORK_BUILD_ID_BYTES] {
-    assert!(text.len() <= MORK_BUILD_ID_BYTES, "the build id outgrew its field");
+    assert!(text.len() < MORK_BUILD_ID_BYTES, "the build id outgrew its field");
     let mut id = [0; MORK_BUILD_ID_BYTES];
     let mut at = 0;
     while at < text.len() {
@@ -78,8 +85,9 @@ impl Default for IdentityHasher {
 
 /// Content that takes part in the identities. Each side destructures the type without `..`, so a
 /// field added to it does not compile until it is declared structural or tunable (or, by being left
-/// out of both, said to be of no concern to a peer).
-pub trait Identified {
+/// out of both, said to be of no concern to a peer). Only content a peer must share can be
+/// identified: the bound is the rule, and `content::Local` says which content is not.
+pub trait Identified: Content<Scope = PeerShared> {
     /// Feeds what a world's stored data or generation depends on.
     fn feed_structural(&self, into: &mut IdentityHasher);
     /// Feeds every other value a peer must share.
@@ -103,10 +111,10 @@ mod tests {
     }
 
     #[test]
-    fn the_build_id_is_a_commit_or_says_it_is_unknown() {
-        let end = BUILD_ID.iter().position(|byte| *byte == 0).unwrap_or(MORK_BUILD_ID_BYTES);
+    fn the_build_id_is_a_stamp_name_or_says_it_is_unknown() {
+        let end = BUILD_ID.iter().position(|byte| *byte == 0).expect("an id ends in a NUL");
         let text = std::str::from_utf8(&BUILD_ID[..end]).expect("the id is text");
-        assert!(text == "unknown" || text.bytes().all(|byte| byte.is_ascii_hexdigit()), "{text}");
+        assert!(text == "unknown" || text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'), "{text}");
         assert_ne!(text, "");
     }
 }

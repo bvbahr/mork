@@ -9,8 +9,8 @@ use std::time::Duration;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::ServerContent;
 use mork_core::net::server::{Listener, Pending, Session, SessionEnd};
-use mork_core::net::{Failure, LinkConditions, LinkCounters};
-use mork_core::protocol::Message;
+use mork_core::net::{Failure, LinkConditions, LinkCounters, MorkFailure};
+use mork_core::protocol::{JoinRefusal, Message};
 use mork_core::world::block::BlockId;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -176,7 +176,7 @@ async fn serve_session(pending: Pending, context: Arc<Context>) {
             context.world.leave(id);
             end
         }
-        Ok(Joined::Declined) => SessionEnd::Declined,
+        Ok(Joined::Declined(reason)) => SessionEnd::Declined(reason),
         Err(_) => SessionEnd::Lost,
     };
     session.end(end);
@@ -186,24 +186,32 @@ async fn serve_session(pending: Pending, context: Arc<Context>) {
     }
 }
 
-/// How a client's hello was answered.
+/// How a client's join ended.
 enum Joined {
     /// Welcomed, and known to the world by this id.
     Admitted(u64),
-    /// Turned away with its reason, and the connection ended.
-    Declined,
+    /// Refused for this reason, by the server or by the client, before the world knew the client.
+    Declined(JoinRefusal),
 }
 
-/// Takes the client's hello and welcomes it, or declines it.
+/// Takes the client's hello and tells it what this server is. The client then judges that and
+/// asks to join or declines, and only a join takes a place in the world: a client that will not
+/// stay costs the world nothing, and a full server would still say why the client cannot play.
 async fn join(session: &mut Session, context: &Context) -> Result<Joined, Failure> {
     let announcement = &context.options.announcement;
     let client_version = session.receive_hello().await?;
     if let Some(reason) = announcement.protocol_disagreement(client_version) {
         session.decline(reason).await;
-        return Ok(Joined::Declined);
+        return Ok(Joined::Declined(reason));
+    }
+    session.announce(announcement).await?;
+    match session.next_message().await? {
+        Message::Join => {}
+        Message::Declined { reason } => return Ok(Joined::Declined(reason)),
+        _ => return Err(Failure(MorkFailure::Protocol)),
     }
     let (id, join_tick) = context.world.join(session.ticker(), &context.tick);
-    session.welcome(context.options.content.tick_hz, join_tick, context.world.terrain_seed(), announcement).await?;
+    session.welcome(context.options.content.tick_hz, join_tick, context.world.terrain_seed()).await?;
     Ok(Joined::Admitted(id))
 }
 

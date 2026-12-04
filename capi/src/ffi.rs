@@ -286,12 +286,13 @@ pub unsafe extern "C" fn mork_core_session_footprint(
 
 /// Starts holding the server's world in `block`, once connected and with no session ending. The
 /// block stays the core's until the view's `session` shows `Absent` after `mork_core_session_end`,
-/// or `mork_core_shutdown` has returned. A spec or announcement that cannot work is `BadArgument`;
-/// a block too small or misaligned is `BadBlock`.
+/// or `mork_core_shutdown` has returned. The world is the one the view's `announcement` describes,
+/// which `mork_core_session_footprint` sized the block for. A spec that cannot work is
+/// `BadArgument`; a block too small or misaligned is `BadBlock`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `block` must be valid for `len` bytes;
-/// `spec` and `announcement` null or valid.
+/// `spec` null or valid.
 #[must_use = "a refusal means no session was started"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_session_begin(
@@ -299,18 +300,17 @@ pub unsafe extern "C" fn mork_core_session_begin(
     block: *mut c_void,
     len: usize,
     spec: *const MorkSessionSpec,
-    announcement: *const MorkAnnouncement,
 ) -> MorkResult {
     panic_hook::install();
     // SAFETY: the caller guarantees validity.
-    let (Some(spec), Some(announcement)) = (unsafe { spec.as_ref() }, unsafe { announcement.as_ref() }) else {
+    let Some(spec) = (unsafe { spec.as_ref() }) else {
         return MorkResult::BadArgument;
     };
     if block.is_null() {
         return MorkResult::BadBlock;
     }
     // SAFETY: the caller guarantees the handle and the block.
-    unsafe { enter(core, |api| api.begin_session(block.cast(), len, spec, announcement)) }
+    unsafe { enter(core, |api| api.begin_session(block.cast(), len, spec)) }
 }
 
 /// Starts giving the session's block back and returns at once. The block is the client's again

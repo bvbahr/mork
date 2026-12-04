@@ -1,10 +1,9 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# Five scenarios: a clean visit, a visit over a slow and lossy link, a join the server refuses, and
-# two abrupt ends that the
-# server must count as lost sessions and survive, by serving one more visit: a deliberate crash,
-# which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in
-# (MORK_WINE=1 for the suite).
+# Five scenarios: a clean visit, a visit over a slow and lossy link, a join the client refuses, and
+# two abrupt ends that the server must count as lost sessions and survive, by serving one more
+# visit: a deliberate crash, which must also leave a crash log, and a SIGKILL. Windows runs under
+# wine, which is opt-in (MORK_WINE=1 for the suite).
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
@@ -75,9 +74,13 @@ visit clean --ticks 10
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
 # A server whose content packs differ from the client's refuses the join, and the player is told
-# why in the words of the client's content, not that the connection failed. The client leaves with
-# a goodbye, which the server counts.
-start_server refused 1 scripts/test-content-skewed
+# why in the words of the client's content, not that the connection failed. The server counts the
+# decline by its reason, and nothing else. Its content is the shipped content with the skewed
+# folder's assets laid over it.
+skewed_content=$run_dir/skewed-content
+cp -R content "$skewed_content"
+cp scripts/test-content-skewed/assets.json "$skewed_content/"
+start_server refused 1 "$skewed_content"
 set +e
 # shellcheck disable=SC2086
 timeout 60 $runner "$client" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
@@ -86,7 +89,11 @@ set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a refused join ended with status $status, not 1" >&2; exit 1; }
 tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^refused: .*content packs differ' \
     || { echo "FAIL: the client was not told why it was refused:" >&2; cat "$run_dir/client-refused.log" >&2; exit 1; }
-stop_server 1 1 0 0
+stop_server 1 0 1 0
+grep -q '^declined by reason: .* structural 1 ' "$server_log" \
+    || { echo "FAIL: the server did not count the structural decline:" >&2; cat "$server_log" >&2; exit 1; }
+tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^server: build .*, packs .*skelly.skewed' \
+    || { echo "FAIL: the client did not say which server refused it:" >&2; exit 1; }
 echo "ok: refused join"
 
 # Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two

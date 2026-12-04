@@ -20,7 +20,7 @@ use super::counters::LinkCounters;
 use super::tls::{SERVER_NAME, client_config};
 use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
 use crate::announcement::MorkAnnouncement;
-use crate::protocol::{CloseCode, Message, Tag, chunk_answer_in, digests_in};
+use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, Tag, chunk_answer_in, digests_in};
 use crate::shared::{Command, Event, Shared};
 
 /// How long a goodbye may take to be acknowledged before the client leaves anyway.
@@ -35,8 +35,8 @@ const ANSWERS_AHEAD: usize = 4;
 pub struct Link {
     pub counters: Arc<LinkCounters>,
     pub conditions: Option<LinkConditions>,
-    /// What this client is, for the server to judge in the hello and for the client to hold what
-    /// the server announces against.
+    /// What this client's content is, for the client to hold what the server announces against.
+    /// The protocol version it speaks is the core's own, not the caller's to say.
     pub local: MorkAnnouncement,
 }
 
@@ -50,6 +50,23 @@ pub async fn drive(shared: &'static Shared, link: Link) {
             shared.emit(Event::Failed(failure)).await;
         }
     }
+}
+
+/// What a server answers to a hello that claims `protocol_version`, for a test to stand in for a
+/// client of another version: this core can speak no version but its own.
+pub async fn hello_as_version(address: SocketAddr, protocol_version: u32) -> Result<Message, Failure> {
+    let endpoint = open_endpoint(
+        &Link { counters: Arc::default(), conditions: None, local: MorkAnnouncement::default() },
+        address,
+    )?;
+    let connection = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
+    let (mut send, mut recv) = connection.open_bi().await?;
+    let mut scratch = Vec::new();
+    write_message(&mut send, &Message::Hello { protocol_version }, &mut scratch).await?;
+    read_frame(&mut recv, &mut scratch).await?;
+    let answer = Message::decode(&scratch).ok_or(Failure(MorkFailure::Protocol));
+    close(&connection, CloseCode::Done);
+    answer
 }
 
 fn open_endpoint(link: &Link, address: SocketAddr) -> Result<Endpoint, Failure> {
@@ -98,18 +115,19 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
         .map_err(|_| Failure(MorkFailure::Connect))?;
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut scratch = Vec::new();
-    write_message(&mut send, &Message::Hello { protocol_version: link.local.protocol_version }, &mut scratch).await?;
+    // What a previous join announced is not what this server is.
+    shared.announce(MorkAnnouncement::default());
+    write_message(&mut send, &Message::Hello { protocol_version: PROTOCOL_VERSION }, &mut scratch).await?;
 
     read_frame(&mut recv, &mut scratch).await?;
-    let (tick_hz, tick, terrain_seed) = match Message::decode(&scratch) {
-        Some(Message::Welcome { tick_hz, tick, terrain_seed, announcement }) => {
+    match Message::decode(&scratch) {
+        Some(Message::Announce { announcement }) => {
             shared.announce(announcement);
-            if let Some(reason) = link.local.disagreement(&announcement) {
-                say_goodbye(&connection, &mut send, &mut scratch).await;
+            if let Some(reason) = link.local.as_this_core().disagreement(&announcement) {
+                leave(&connection, &mut send, &Message::Declined { reason }, &mut scratch).await;
                 shared.emit(Event::Declined(reason)).await;
                 return Ok(());
             }
-            (tick_hz, tick, terrain_seed)
         }
         Some(Message::Declined { reason }) => {
             close(&connection, CloseCode::Done);
@@ -117,6 +135,11 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
             return Ok(());
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
+    }
+    write_message(&mut send, &Message::Join, &mut scratch).await?;
+    read_frame(&mut recv, &mut scratch).await?;
+    let Some(Message::Welcome { tick_hz, tick, terrain_seed }) = Message::decode(&scratch) else {
+        return Err(Failure(MorkFailure::Protocol));
     };
     shared.emit(Event::Connected { tick_hz, tick, terrain_seed }).await;
 
@@ -229,7 +252,17 @@ async fn serve(
 /// Leaves in a way the server can tell from a lost connection: the goodbye is reliable, so loss
 /// delays it and does not turn it into a timeout on the server.
 async fn say_goodbye(connection: &quinn::Connection, send: &mut quinn::SendStream, scratch: &mut Vec<u8>) {
-    if write_message(send, &Message::Bye, scratch).await.is_ok() && send.finish().is_ok() {
+    leave(connection, send, &Message::Bye, scratch).await;
+}
+
+/// Ends the session with `farewell`, a `Bye` or a refusal of the join.
+async fn leave(
+    connection: &quinn::Connection,
+    send: &mut quinn::SendStream,
+    farewell: &Message,
+    scratch: &mut Vec<u8>,
+) {
+    if write_message(send, farewell, scratch).await.is_ok() && send.finish().is_ok() {
         // Either an acknowledgement or the server's own close means the goodbye arrived.
         let _ = timeout(GOODBYE_TIMEOUT, send.stopped()).await;
     }

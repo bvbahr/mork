@@ -21,6 +21,7 @@ use mork_capi::{
 };
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::net::server::Listener;
+use mork_core::protocol::Message;
 use mork_core::session::MorkSessionSpec;
 use tokio::runtime::{Builder, Runtime};
 
@@ -184,7 +185,9 @@ impl StubServer {
         runtime.spawn(async move {
             let mut session = listener.accept().await.expect("a client").establish().await.expect("a session");
             session.receive_hello().await.expect("a hello");
-            session.welcome(30, 0, 1, &announcement()).await.expect("a welcome");
+            session.announce(&announcement()).await.expect("an announcement");
+            assert!(matches!(session.next_message().await, Ok(Message::Join)), "a join");
+            session.welcome(30, 0, 1).await.expect("a welcome");
             while session.next_message().await.is_ok() {}
         });
         Self { address, _runtime: runtime }
@@ -233,12 +236,12 @@ fn the_session_footprint_writes_on_success_only() {
 
 /// A call of the session API from where it must be refused, as `(what, result)`.
 fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 4] {
-    let (spec, announcement) = (SPEC, announcement());
+    let spec = SPEC;
     let mut chunk = MorkChunk { version: 0, hash: 0, voxel_bytes: 0, voxels: null() };
     // SAFETY: the handle is refused or live; the pointers are valid or null as each call allows.
     unsafe {
         [
-            ("begin", mork_core_session_begin(core, block.cast(), len, &raw const spec, &raw const announcement)),
+            ("begin", mork_core_session_begin(core, block.cast(), len, &raw const spec)),
             ("end", mork_core_session_end(core)),
             ("want", mork_core_want_chunk(core, 0, 0, 0)),
             ("chunk", mork_core_chunk(core, 0, 0, 0, &raw mut chunk)),
@@ -305,7 +308,7 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
 
     let begin = |block: *mut u8, len: usize, spec: &MorkSessionSpec| {
         // SAFETY: the handle is live; the block is valid for `len` bytes or null; the pointers are references.
-        unsafe { mork_core_session_begin(core, block.cast(), len, spec, &raw const announcement) }
+        unsafe { mork_core_session_begin(core, block.cast(), len, spec) }
     };
     // A spec that cannot work is the caller's argument, not a bad block; a block that is not
     // as large as asked is the block.
@@ -313,11 +316,6 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
         begin(session.0, session.1.size(), &MorkSessionSpec { spare_slots: 0, ..SPEC }),
         MorkResult::BadArgument
     );
-    let another_world = MorkAnnouncement { block_kinds: announcement.block_kinds + 1, ..announcement };
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    let sized_for_another =
-        unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC, &raw const another_world) };
-    assert_eq!(sized_for_another, MorkResult::BadArgument, "a session is the world the server announced");
     assert_eq!(begin(null_mut(), 0, &SPEC), MorkResult::BadBlock);
     assert_eq!(begin(session.0, 8, &SPEC), MorkResult::BadBlock);
     assert_eq!(view().session, MorkSessionState::Absent, "a refused begin starts nothing");
@@ -379,8 +377,7 @@ fn connect_leaves_the_session_to_the_client() {
     assert_eq!(connect(), MorkResult::Ok);
     until("the welcome", &|view| view.state == MorkConnState::Connected);
     // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    let begun =
-        unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC, &raw const announcement) };
+    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
     assert_eq!(begun, MorkResult::Ok);
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);

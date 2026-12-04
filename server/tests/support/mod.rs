@@ -77,12 +77,8 @@ pub fn shipped_announcement() -> MorkAnnouncement {
 }
 
 impl ScriptedClient {
+    /// A client with the shipped content, which it holds the server against.
     pub fn start(link: Option<LinkConditions>) -> Self {
-        Self::start_as(link, &shipped_announcement())
-    }
-
-    /// A client that is, and holds the server against, `local`.
-    pub fn start_as(link: Option<LinkConditions>, local: &MorkAnnouncement) -> Self {
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass.
         panic_hook::install();
@@ -95,7 +91,7 @@ impl ScriptedClient {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
             link_seed: link.map_or(0, |link| link.seed),
-            local: *local,
+            local: shipped_announcement(),
             crash_log_path: std::ptr::null(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
@@ -113,7 +109,7 @@ impl ScriptedClient {
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core is shut down, which ends the session.
-        let begun = unsafe { self.core().begin_session(lent.at.as_ptr(), lent.layout.size(), spec, &announcement) };
+        let begun = unsafe { self.core().begin_session(lent.at.as_ptr(), lent.layout.size(), spec) };
         assert_eq!(begun, MorkResult::Ok);
         self.session_block = Some(lent);
     }

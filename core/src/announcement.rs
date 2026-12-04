@@ -6,21 +6,23 @@
 use std::path::Path;
 
 use crate::content::{AssetsContent, Content, ContentError};
-use crate::identity::{BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity};
+use crate::identity::{
+    BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity, STRUCTURAL_SCHEMA,
+};
 use crate::protocol::{JoinRefusal, PROTOCOL_VERSION};
 use crate::world::VoxelWidth;
-use crate::world::block::KINDS;
+use crate::world::block::{KINDS, NAMES};
 use crate::world::worldgen::WORLDGEN_VERSION;
 
 /// The most packs an announcement lists.
 pub const MORK_MAX_PACKS: usize = 8;
 
-/// The longest pack name, in bytes.
-pub const MORK_PACK_NAME_BYTES: usize = 32;
+/// The field a pack name sits in: its text, at most 32 bytes, and at least one NUL.
+pub const MORK_PACK_NAME_BYTES: usize = 33;
 
 /// A fixed-size record, so that it lives in the core's blocks and crosses the C API as plain data.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkAnnouncement {
     /// The commit the announcing build was made from, NUL-padded; informational (`identity::BUILD_ID`).
     pub build_id: [u8; MORK_BUILD_ID_BYTES],
@@ -35,9 +37,24 @@ pub struct MorkAnnouncement {
     pub packs: [[u8; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
 }
 
-/// The text a NUL-padded field holds; `None` unless it is printable ASCII followed by nothing but NULs.
+/// The announcement of nothing: what a view shows before a server has announced anything.
+impl Default for MorkAnnouncement {
+    fn default() -> Self {
+        Self {
+            build_id: [0; MORK_BUILD_ID_BYTES],
+            protocol_version: 0,
+            worldgen_version: 0,
+            block_kinds: 0,
+            pack_count: 0,
+            content: MorkContentIdentity::default(),
+            packs: [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+        }
+    }
+}
+
+/// The text a NUL-padded field holds; `None` unless it is printable ASCII, a NUL, and nothing but NULs.
 fn padded_text(field: &[u8]) -> Option<&str> {
-    let end = field.iter().position(|byte| *byte == 0).unwrap_or(field.len());
+    let end = field.iter().position(|byte| *byte == 0)?;
     let (text, padding) = field.split_at(end);
     let printable = text.iter().all(u8::is_ascii_graphic);
     (printable && padding.iter().all(|byte| *byte == 0)).then(|| std::str::from_utf8(text).ok()).flatten()
@@ -48,7 +65,8 @@ impl MorkAnnouncement {
     pub fn of_this_build(folder: &Path) -> Result<Self, ContentError> {
         let assets = AssetsContent::load(folder)?;
         let mut structural = IdentityHasher::new();
-        structural.u32(KINDS);
+        structural.u32(STRUCTURAL_SCHEMA);
+        structural.texts(NAMES.into_iter());
         assets.feed_structural(&mut structural);
         // The full digest continues from the structural one, so it covers everything it does.
         let mut full = structural;
@@ -66,6 +84,13 @@ impl MorkAnnouncement {
             content: MorkContentIdentity { structural: structural.finish(), full: full.finish() },
             packs,
         })
+    }
+
+    /// `self` with what the code of this core decides put in place of what a caller says: the
+    /// versions and the build are not content, and no caller can speak for the core.
+    #[must_use]
+    pub fn as_this_core(&self) -> Self {
+        Self { build_id: BUILD_ID, protocol_version: PROTOCOL_VERSION, worldgen_version: WORLDGEN_VERSION, ..*self }
     }
 
     pub fn voxel_width(&self) -> Option<VoxelWidth> {
@@ -157,12 +182,21 @@ mod tests {
 
     #[test]
     fn tuning_a_value_keeps_the_structural_identity_and_a_new_pack_changes_it() {
+        /// A scratch folder that goes when the test ends, by a panic too.
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
         let shipped = shipped();
-        let folder = std::env::temp_dir().join(format!("mork-announcement-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("a scratch folder");
+        let scratch = Scratch(std::env::temp_dir().join(format!("mork-announcement-{}", std::process::id())));
+        let folder = &scratch.0;
+        std::fs::create_dir_all(folder).expect("a scratch folder");
         let announce = |assets: &str| {
             std::fs::write(folder.join(AssetsContent::FILE), assets).expect("the scratch file");
-            MorkAnnouncement::of_this_build(&folder).expect("the content announces")
+            MorkAnnouncement::of_this_build(folder).expect("the content announces")
         };
         let retuned = announce(r#"{"release": "v9", "packs": ["skelly.bestiary"], "models": ["shambler"]}"#);
         assert_eq!(retuned.content.structural, shipped.content.structural);
@@ -171,7 +205,6 @@ mod tests {
             announce(r#"{"release": "v0.16.0", "packs": ["skelly.bestiary", "more"], "models": ["shambler"]}"#);
         assert_ne!(extended.content.structural, shipped.content.structural);
         assert!(extended.pack_names().eq(["skelly.bestiary", "more"]));
-        std::fs::remove_dir_all(&folder).expect("the scratch folder goes");
     }
 
     #[test]

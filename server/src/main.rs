@@ -100,6 +100,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let announcement = options.announcement;
+    println!(
+        "build {} packs {}",
+        announcement.build().unwrap_or("unreadable"),
+        announcement.pack_names().collect::<Vec<_>>().join(",")
+    );
     let server = match Server::start(options) {
         Ok(server) => server,
         Err(error) => {

@@ -4,10 +4,11 @@
 
 mod support;
 
-use mork_capi::state::MorkConnState;
+use mork_capi::state::{MorkConnState, MorkRefusal};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::identity::BUILD_ID;
-use mork_core::protocol::JoinRefusal;
+use mork_core::net::client;
+use mork_core::protocol::{JoinRefusal, Message};
 use mork_core::session::MorkSessionSpec;
 use support::{ScriptedClient, shipped_announcement, start_server, start_server_announcing, wait_for};
 
@@ -32,7 +33,7 @@ fn a_client_that_agrees_is_welcomed_and_told_what_the_server_is() {
     let view = client.view();
     assert_eq!(view.announcement, shipped_announcement());
     assert_eq!(view.announcement.build_id, BUILD_ID);
-    assert_eq!(view.refusal, 0);
+    assert_eq!(view.refusal, MorkRefusal::None);
     // The session block is sized from the announcement the view holds.
     client.begin_world(&MorkSessionSpec { resident_chunks: 4, spare_slots: 1 });
     client.end_world();
@@ -40,7 +41,7 @@ fn a_client_that_agrees_is_welcomed_and_told_what_the_server_is() {
 
 /// Joins as the shipped content with `skew` applied to what the server announces, and returns the
 /// view's refusal and what the view then holds of the announcement.
-fn refused_for_server_skew(skew: fn(&mut MorkAnnouncement)) -> (u32, MorkAnnouncement) {
+fn refused_for_server_skew(skew: fn(&mut MorkAnnouncement)) -> (MorkRefusal, MorkAnnouncement) {
     let mut announced = shipped_announcement();
     skew(&mut announced);
     let server = start_server_announcing(&announced);
@@ -50,33 +51,30 @@ fn refused_for_server_skew(skew: fn(&mut MorkAnnouncement)) -> (u32, MorkAnnounc
     (view.refusal, view.announcement)
 }
 
-fn code(refusal: JoinRefusal) -> u32 {
-    u32::from(refusal as u8)
-}
-
 #[test]
 fn a_server_of_another_worldgen_version_is_refused_with_its_reason() {
     let (refusal, seen) = refused_for_server_skew(|server| server.worldgen_version += 1);
-    assert_eq!(refusal, code(JoinRefusal::WorldgenVersion));
+    assert_eq!(refusal, MorkRefusal::WorldgenVersion);
     assert_eq!(seen.worldgen_version, shipped_announcement().worldgen_version + 1, "the view shows what was announced");
 }
 
 #[test]
 fn a_server_of_other_structural_content_is_refused_with_its_reason() {
     let (refusal, _) = refused_for_server_skew(|server| server.content.structural += 1);
-    assert_eq!(refusal, code(JoinRefusal::StructuralContent));
+    assert_eq!(refusal, MorkRefusal::StructuralContent);
 }
 
 #[test]
 fn a_server_of_other_values_is_refused_with_its_reason() {
     let (refusal, _) = refused_for_server_skew(|server| server.content.full += 1);
-    assert_eq!(refusal, code(JoinRefusal::FullContent));
+    assert_eq!(refusal, MorkRefusal::FullContent);
 }
 
 #[test]
 fn a_server_of_another_build_is_joined_all_the_same() {
     let mut announced = shipped_announcement();
     announced.build_id = [b'f'; BUILD_ID.len()];
+    announced.build_id[BUILD_ID.len() - 1] = 0;
     let server = start_server_announcing(&announced);
     let mut client = ScriptedClient::start(None);
 
@@ -87,16 +85,17 @@ fn a_server_of_another_build_is_joined_all_the_same() {
 #[test]
 fn a_client_of_another_protocol_version_is_declined_by_the_server_at_its_hello() {
     let server = start_server(TICK_HZ, None);
-    let old =
-        MorkAnnouncement { protocol_version: shipped_announcement().protocol_version - 1, ..shipped_announcement() };
-    let mut client = ScriptedClient::start_as(None, &old);
+    let old = shipped_announcement().protocol_version - 1;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
 
-    assert_eq!(join(&mut client, &server), MorkConnState::Declined);
+    let answer = runtime.block_on(client::hello_as_version(server.local_addr(), old));
 
-    let view = client.view();
-    assert_eq!(view.refusal, code(JoinRefusal::ProtocolVersion), "a reason, not a connect failure");
-    assert_eq!(view.announcement, MorkAnnouncement::default(), "the server said nothing but no");
-    let stats = wait_for("the server to count the decline", || server.stats(), |stats| stats.sessions_declined == 1);
+    assert!(
+        matches!(answer, Ok(Message::Declined { reason: JoinRefusal::ProtocolVersion })),
+        "a reason, not an announcement: {answer:?}"
+    );
+    let stats = wait_for("the server to count the decline", || server.stats(), |stats| stats.declined() == 1);
+    assert_eq!(stats.declined_for(JoinRefusal::ProtocolVersion), 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_clean, stats.sessions_ended_lost), (1, 0, 0));
 }
 
@@ -108,11 +107,11 @@ fn a_server_of_another_protocol_version_declines_a_client_that_speaks_ours() {
     let mut client = ScriptedClient::start(None);
 
     assert_eq!(join(&mut client, &server), MorkConnState::Declined);
-    assert_eq!(client.view().refusal, code(JoinRefusal::ProtocolVersion));
+    assert_eq!(client.view().refusal, MorkRefusal::ProtocolVersion);
 }
 
 #[test]
-fn a_declined_client_may_join_another_server_and_a_refused_one_leaves_cleanly() {
+fn a_declined_client_may_join_another_server_and_a_refused_one_counts_the_reason() {
     let skewed = start_server_announcing(&MorkAnnouncement {
         worldgen_version: shipped_announcement().worldgen_version + 1,
         ..shipped_announcement()
@@ -121,10 +120,12 @@ fn a_declined_client_may_join_another_server_and_a_refused_one_leaves_cleanly() 
     let mut client = ScriptedClient::start(None);
 
     assert_eq!(join(&mut client, &skewed), MorkConnState::Declined);
-    // The client's own refusal ends the session with a goodbye, which the server counts.
-    let stats = wait_for("the server to count the goodbye", || skewed.stats(), |stats| stats.sessions_ended_clean == 1);
-    assert_eq!((stats.sessions_declined, stats.sessions_ended_lost), (0, 0));
+    // The client's refusal reaches the server before it has admitted anyone, and it counts it as
+    // the decline it is, not as a clean session.
+    let stats = wait_for("the server to count the decline", || skewed.stats(), |stats| stats.declined() == 1);
+    assert_eq!(stats.declined_for(JoinRefusal::WorldgenVersion), 1);
+    assert_eq!((stats.sessions_ended_clean, stats.sessions_ended_lost), (0, 0));
 
     assert_eq!(join(&mut client, &right), MorkConnState::Connected);
-    assert_eq!(client.view().refusal, 0, "a join starts afresh");
+    assert_eq!(client.view().refusal, MorkRefusal::None, "a join starts afresh");
 }

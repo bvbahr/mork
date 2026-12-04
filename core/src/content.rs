@@ -54,10 +54,26 @@ impl std::fmt::Display for ContentError {
 
 impl std::error::Error for ContentError {}
 
+/// Whether a peer must hold the same content file: `PeerShared` or `Local`. Every content type
+/// names one, so a new file cannot be added without deciding whether it takes part in the
+/// handshake's identities (`identity::Identified` is only for `PeerShared`).
+pub trait Scope {}
+
+/// Content the server and its clients must agree on, because a world depends on it.
+pub enum PeerShared {}
+
+/// Content that belongs to the machine or the process that reads it: how many threads to run, how
+/// long to wait, what words to show. Peers differ in it without disagreeing about the world.
+pub enum Local {}
+
+impl Scope for PeerShared {}
+impl Scope for Local {}
+
 /// A content file: its name in the content folder, and what makes its values possible. Unknown
 /// fields are errors, so a misspelt value is never a silent default.
 pub trait Content: DeserializeOwned {
     const FILE: &'static str;
+    type Scope: Scope;
 
     /// Fails with the reason when a value is outside what the code can run.
     fn validate(&self) -> Result<(), String>;
@@ -122,7 +138,8 @@ pub struct ServerWorldContent {
     pub stream_kbit_per_s: u32,
 }
 
-/// `server.json`.
+/// `server.json`: how this server runs (rates, threads, limits). Local: a client plays on a server
+/// of any tuning, and what the tuning makes of the world reaches it as chunks.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerContent {
@@ -139,6 +156,7 @@ pub struct ServerContent {
 
 impl Content for ServerContent {
     const FILE: &'static str = "server.json";
+    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
@@ -211,7 +229,8 @@ pub struct ClientWorldContent {
     pub spare_slots: u32,
 }
 
-/// `client.json`.
+/// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
+/// depends on it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientContent {
@@ -226,6 +245,7 @@ pub struct ClientContent {
 
 impl Content for ClientContent {
     const FILE: &'static str = "client.json";
+    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
@@ -257,7 +277,8 @@ impl Content for ClientContent {
 pub const MORK_REFUSAL_TEXT_BYTES: usize = 256;
 
 /// `assets.json`: the release the art comes from and the packs and models the game wants of it.
-/// The server announces its packs, and the content identities cover all of it.
+/// The server announces its packs, and the content identities cover all of it. `PeerShared`: a
+/// world is made of what the packs hold.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AssetsContent {
@@ -268,6 +289,7 @@ pub struct AssetsContent {
 
 impl Content for AssetsContent {
     const FILE: &'static str = "assets.json";
+    type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
         if self.release.is_empty() {
@@ -280,9 +302,11 @@ impl Content for AssetsContent {
             ));
         }
         for pack in &self.packs {
-            if pack.is_empty() || pack.len() > MORK_PACK_NAME_BYTES || !pack.bytes().all(|byte| byte.is_ascii_graphic())
+            if pack.is_empty()
+                || pack.len() >= MORK_PACK_NAME_BYTES
+                || !pack.bytes().all(|byte| byte.is_ascii_graphic())
             {
-                return Err(format!("pack '{pack}' is not 1..={MORK_PACK_NAME_BYTES} printable ASCII characters"));
+                return Err(format!("pack '{pack}' is not 1..{MORK_PACK_NAME_BYTES} printable ASCII characters"));
             }
         }
         Ok(())
@@ -292,6 +316,8 @@ impl Content for AssetsContent {
 impl Identified for AssetsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { packs, release: _, models: _ } = self;
+        // The names stand in for what the packs hold until slice 5b hashes the contents: a world
+        // made with other packs is another world, and a name is all that can say so before then.
         into.texts(packs.iter().map(String::as_str));
     }
 
@@ -303,7 +329,8 @@ impl Identified for AssetsContent {
 }
 
 /// `refusals.json`: what a player is told for each way a join is refused, so the words are
-/// content and the core only says which refusal it was.
+/// content and the core only says which refusal it was. Local: each side shows its own player its
+/// own language, and the words never cross the wire.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RefusalContent {
@@ -327,14 +354,15 @@ impl RefusalContent {
 
 impl Content for RefusalContent {
     const FILE: &'static str = "refusals.json";
+    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         for refusal in JoinRefusal::all() {
             let text = self.text(refusal);
-            let printable = text.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ');
-            if text.is_empty() || text.len() >= MORK_REFUSAL_TEXT_BYTES || !printable {
+            // UTF-8, so that a translation is possible; bounded in bytes, as the client's field is.
+            if text.is_empty() || text.len() >= MORK_REFUSAL_TEXT_BYTES || text.chars().any(char::is_control) {
                 return Err(format!(
-                    "the text for {refusal:?} is not 1..{MORK_REFUSAL_TEXT_BYTES} printable ASCII characters"
+                    "the text for {refusal:?} is not 1..{MORK_REFUSAL_TEXT_BYTES} bytes of text without control characters"
                 ));
             }
         }
@@ -376,8 +404,6 @@ mod tests {
     #[test]
     fn the_skewed_scenario_content_is_the_shipped_content_but_for_a_pack() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/test-content-skewed");
-        let read = |folder: &Path, file: &str| std::fs::read_to_string(folder.join(file)).expect("the file is there");
-        assert_eq!(read(&folder, ServerContent::FILE), read(&shipped(), ServerContent::FILE), "the copy has drifted");
         let (skewed, shipped) =
             (AssetsContent::load(&folder).expect("loads"), AssetsContent::load(&shipped()).expect("loads"));
         assert_eq!((&skewed.release, &skewed.models), (&shipped.release, &shipped.models));

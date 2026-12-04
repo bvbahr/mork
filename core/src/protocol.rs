@@ -1,7 +1,10 @@
 //! The wire protocol (D-X64KZJS6PXJEYSZI). A session is one QUIC connection:
 //!
 //! - the control stream (reliable, ordered): the client's `Hello`, `Want`s and `Bye`; the server's
-//!   `Welcome` or `Declined`, and the `ChunkState` that answers each `Want`;
+//!   `Welcome` or `Declined`, and the `ChunkState` that answers each `Want`. A join runs
+//!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
+//!   client judges what the server is before it asks for a place, so a server allocates nothing
+//!   for a client that will not stay and can count why each one left;
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Edit` per edit of a
 //!   chunk the client wants, and `Digests` of the chunks it wants.
 //!
@@ -12,7 +15,8 @@
 //! The protocol version travels in `Hello` and `Welcome`, not in the TLS handshake: a peer of
 //! another version is answered with `Declined`, a reason it can show, where a refused ALPN could
 //! only fail its connection attempt, which a player cannot tell from an unreachable server. The
-//! ALPN names the layout of `Hello` and `Declined` alone, what a peer needs in common to be told no.
+//! ALPN names the layout of `Hello`, `Declined` and the start of `Announce` (its build id and
+//! protocol version), what a peer needs in common to be told no or to say which version it meets.
 
 use bytes::BufMut;
 
@@ -92,6 +96,11 @@ impl JoinRefusal {
         [Self::ProtocolVersion, Self::WorldgenVersion, Self::StructuralContent, Self::FullContent]
     }
 
+    /// Where this reason sits among `all()`, for a table with one entry for each.
+    pub const fn index(self) -> usize {
+        self as usize - 1
+    }
+
     pub fn from_byte(byte: u8) -> Option<Self> {
         Self::all().into_iter().find(|reason| *reason as u8 == byte)
     }
@@ -120,15 +129,21 @@ pub enum Message {
         pos: ChunkPos,
         full: bool,
     },
-    /// The answer to a `Hello` the server accepts, with what the client needs to judge the world
-    /// and to size its session for it.
+    /// The answer to a `Hello` of the server's own protocol version: what the server is, for the
+    /// client to judge and to size its session for. The server has admitted no one yet.
+    Announce {
+        announcement: MorkAnnouncement,
+    },
+    /// The client's answer to an `Announce` it accepts: it asks for a place.
+    Join,
+    /// The answer to a `Join` the server admits.
     Welcome {
         tick_hz: u32,
         tick: u64,
         terrain_seed: u64,
-        announcement: MorkAnnouncement,
     },
-    /// The answer to a `Hello` the server will not accept; the server ends the connection after it.
+    /// A refusal of the join, by the server to a `Hello` it cannot serve or by the client to an
+    /// `Announce` it cannot play on; whoever sends it ends the connection after it.
     Declined {
         reason: JoinRefusal,
     },
@@ -172,6 +187,8 @@ pub enum Tag {
     Digests = 8,
     Refused = 9,
     Declined = 10,
+    Announce = 11,
+    Join = 12,
 }
 
 impl Tag {
@@ -187,6 +204,8 @@ impl Tag {
             Self::Digests,
             Self::Refused,
             Self::Declined,
+            Self::Announce,
+            Self::Join,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -195,11 +214,12 @@ impl Tag {
     /// The bytes of the body that follow the tag, before any payload.
     pub const fn fixed_body_len(self) -> usize {
         match self {
-            Self::Bye => 0,
+            Self::Bye | Self::Join => 0,
             Self::Hello => 4,
             Self::Declined | Self::Digests => 1,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
-            Self::Welcome => 4 + 8 + 8 + ANNOUNCEMENT_BYTES,
+            Self::Welcome => 4 + 8 + 8,
+            Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
             Self::Tick => 8,
             Self::Edit => CHUNK_POS_BYTES + 4 + 2 + 2 + 8,
@@ -344,6 +364,8 @@ impl Message {
             Self::Bye => Tag::Bye,
             Self::Want { .. } => Tag::Want,
             Self::Welcome { .. } => Tag::Welcome,
+            Self::Announce { .. } => Tag::Announce,
+            Self::Join => Tag::Join,
             Self::Declined { .. } => Tag::Declined,
             Self::ChunkState { .. } => Tag::ChunkState,
             Self::Tick { .. } => Tag::Tick,
@@ -360,18 +382,18 @@ impl Message {
         }
         out.put_u8(self.tag() as u8);
         match self {
-            Self::Bye | Self::Digests(_) => {}
+            Self::Bye | Self::Join | Self::Digests(_) => {}
+            Self::Announce { announcement } => put_announcement(out, announcement),
             Self::Hello { protocol_version } => out.put_u32_le(*protocol_version),
             Self::Declined { reason } => out.put_u8(*reason as u8),
             Self::Want { pos, full } => {
                 put_pos(out, *pos);
                 out.put_u8(u8::from(*full));
             }
-            Self::Welcome { tick_hz, tick, terrain_seed, announcement } => {
+            Self::Welcome { tick_hz, tick, terrain_seed } => {
                 out.put_u32_le(*tick_hz);
                 out.put_u64_le(*tick);
                 out.put_u64_le(*terrain_seed);
-                put_announcement(out, announcement);
             }
             Self::ChunkState { pos, state, payload } => {
                 put_pos(out, *pos);
@@ -419,12 +441,9 @@ impl Message {
                 };
                 Self::Want { pos, full }
             }
-            Tag::Welcome => Self::Welcome {
-                tick_hz: reader.u32()?,
-                tick: reader.u64()?,
-                terrain_seed: reader.u64()?,
-                announcement: reader.announcement()?,
-            },
+            Tag::Welcome => Self::Welcome { tick_hz: reader.u32()?, tick: reader.u64()?, terrain_seed: reader.u64()? },
+            Tag::Announce => Self::Announce { announcement: reader.announcement()? },
+            Tag::Join => Self::Join,
             Tag::Declined => Self::Declined { reason: JoinRefusal::from_byte(reader.u8()?)? },
             Tag::ChunkState => {
                 let (pos, state) = (reader.pos()?, reader.state()?);
@@ -465,8 +484,10 @@ mod tests {
     }
 
     fn announcement() -> MorkAnnouncement {
+        let mut build_id = [b'a'; MORK_BUILD_ID_BYTES];
+        build_id[MORK_BUILD_ID_BYTES - 1] = 0;
         let mut announcement = MorkAnnouncement {
-            build_id: [b'a'; MORK_BUILD_ID_BYTES],
+            build_id,
             protocol_version: PROTOCOL_VERSION,
             worldgen_version: 2,
             block_kinds: 300,
@@ -476,11 +497,12 @@ mod tests {
         };
         announcement.packs[0][..4].copy_from_slice(b"base");
         announcement.packs[1] = [b'z'; MORK_PACK_NAME_BYTES];
+        announcement.packs[1][MORK_PACK_NAME_BYTES - 1] = 0;
         announcement
     }
 
-    fn welcome(announcement: &MorkAnnouncement) -> Message {
-        Message::Welcome { tick_hz: 30, tick: u64::MAX, terrain_seed: 7, announcement: *announcement }
+    fn announce(announcement: &MorkAnnouncement) -> Message {
+        Message::Announce { announcement: *announcement }
     }
 
     fn samples() -> Vec<Message> {
@@ -490,8 +512,14 @@ mod tests {
             Message::Bye,
             Message::Want { pos: pos(), full: true },
             Message::Want { pos: pos(), full: false },
-            welcome(&announcement()),
-            welcome(&MorkAnnouncement { pack_count: 0, packs: Default::default(), ..announcement() }),
+            announce(&announcement()),
+            announce(&MorkAnnouncement {
+                pack_count: 0,
+                packs: [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+                ..announcement()
+            }),
+            Message::Join,
+            Message::Welcome { tick_hz: 30, tick: u64::MAX, terrain_seed: 7 },
             Message::Declined { reason: JoinRefusal::FullContent },
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
@@ -592,16 +620,31 @@ mod tests {
     }
 
     #[test]
-    fn a_welcome_with_an_announcement_no_build_makes_is_refused() {
+    fn an_announce_with_an_announcement_no_build_makes_is_refused() {
         let broken = |change: fn(&mut MorkAnnouncement)| {
             let mut announcement = announcement();
             change(&mut announcement);
-            Message::decode(&welcome(&announcement).encode())
+            Message::decode(&announce(&announcement).encode())
         };
         assert!(broken(|_| {}).is_some());
         assert_eq!(broken(|a| a.pack_count = 3), None, "a counted pack without a name");
         assert_eq!(broken(|a| a.packs[5][0] = b'x'), None, "a name past the count");
         assert_eq!(broken(|a| a.block_kinds = 0), None, "a palette no chunk can hold");
         assert_eq!(broken(|a| a.build_id[0] = 0xff), None, "text that is not printable");
+        assert_eq!(broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'a'), None, "text with no end");
+    }
+
+    /// What a peer of any version must still read, so that it can be told no or say which version
+    /// it meets: a change here is a change to the ALPN, in this test and in `ALPN`.
+    #[test]
+    fn the_layout_a_peer_of_another_version_must_read_is_pinned_by_the_alpn() {
+        assert_eq!(ALPN, b"mork/handshake1");
+        assert_eq!(Message::Hello { protocol_version: 0x0403_0201 }.encode(), [1, 1, 2, 3, 4]);
+        assert_eq!(Message::Declined { reason: JoinRefusal::StructuralContent }.encode(), [10, 3]);
+        let announce = announce(&announcement()).encode();
+        let mut prefix = vec![11];
+        prefix.extend_from_slice(&announcement().build_id);
+        prefix.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+        assert_eq!(announce[..prefix.len()], prefix[..]);
     }
 }
