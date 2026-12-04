@@ -157,6 +157,16 @@ pub struct Humanoid {
     pub poses: BTreeMap<String, PoseClip>,
     pub attack: OverlayClip,
     pub flinch: OverlayClip,
+    /// The path of the clip each role plays.
+    pub roles: RolePaths,
+}
+
+/// The paths of the clips a figure's roles play in its standing set, its keys joined by `/`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RolePaths {
+    pub walk: String,
+    pub attack: String,
+    pub flinch: String,
 }
 
 // The keys a role's clip is filed under in a stance's set, in the order they are looked for. Under a key is the clip,
@@ -177,7 +187,7 @@ impl Humanoid {
         clip_entries(&set.nodes, "", &mut clips);
         let mut poses = BTreeMap::new();
         for (path, kind, text) in &clips {
-            if *kind == "pose" {
+            if *kind == Some("pose") {
                 poses.insert(path.clone(), resolve_pose_clip(&body, &parse_clip(path, text)?, path)?);
             }
         }
@@ -191,6 +201,7 @@ impl Humanoid {
             poses,
             attack: resolve_overlay(&body, &parse_clip(attack_path, attack)?, attack_path)?,
             flinch: resolve_overlay(&body, &parse_clip(flinch_path, flinch)?, flinch_path)?,
+            roles: RolePaths { walk: walk_path.clone(), attack: attack_path.clone(), flinch: flinch_path.clone() },
             body,
         })
     }
@@ -201,15 +212,15 @@ impl Humanoid {
     }
 }
 
-/// A clip of the set: its path, its kind and its text.
-type ClipEntry<'a> = (String, &'a str, &'a serde_json::value::RawValue);
+/// A clip of the set: its path, its kind if it names one, and its text.
+type ClipEntry<'a> = (String, Option<&'a str>, &'a serde_json::value::RawValue);
 
 /// Every clip at or under `nodes`, depth first in file order, with its path.
 fn clip_entries<'a>(nodes: &'a [(String, raw::ClipNode)], prefix: &str, out: &mut Vec<ClipEntry<'a>>) {
     for (key, node) in nodes {
         let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}/{key}") };
         match node {
-            raw::ClipNode::Clip { kind, text } => out.push((path, kind, text)),
+            raw::ClipNode::Clip { kind, text } => out.push((path, kind.as_deref(), text)),
             raw::ClipNode::Group(children) => clip_entries(children, &path, out),
         }
     }

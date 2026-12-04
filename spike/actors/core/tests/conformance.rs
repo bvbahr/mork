@@ -80,6 +80,20 @@ fn walk_pose(figure: &Humanoid, cursor: f64) -> Pose {
     pose
 }
 
+/// Each role plays the clip skelly-assets' reference picks for it, so the role keys here and there cannot drift apart.
+#[test]
+fn role_paths_match() {
+    let roles = read("manifest.json")["roles"].clone();
+    let roles = roles.as_object().expect("the manifest's roles: regenerate the fixtures");
+    for (name, expected) in roles {
+        let paths = load(name).roles;
+        let got = [("walk", &paths.walk), ("attack", &paths.attack), ("flinch", &paths.flinch)];
+        for (role, path) in got {
+            assert_eq!(Some(path.as_str()), expected[role].as_str(), "{name}: the {role} clip");
+        }
+    }
+}
+
 #[test]
 fn low_level_cases_match() {
     let mut worst = Worst::default();

@@ -101,17 +101,20 @@ pub struct ClipSet {
     pub nodes: Vec<(String, ClipNode)>,
 }
 
-/// A clip, kept as its text until the figure knows what kind it reads it as, or a group of nodes in file order.
+/// A clip, kept as its text until the figure knows what kind it reads it as, or a group of nodes in file order. An
+/// idle's motion is a clip of no kind.
 #[derive(Debug)]
 pub enum ClipNode {
-    Clip { kind: String, text: Box<RawValue> },
+    Clip { kind: Option<String>, text: Box<RawValue> },
     Group(Vec<(String, ClipNode)>),
 }
 
-/// What tells a clip from a group: a clip names its kind.
+/// What tells a clip from a group, as skelly-assets' isClipNode (site/clipFrames.mjs) tells them: a clip names its
+/// kind, or is an idle's motion.
 #[derive(Deserialize)]
-struct Kind {
-    kind: Option<String>,
+struct Marks {
+    kind: Option<serde_json::Value>,
+    motion: Option<serde_json::Value>,
 }
 
 impl ClipNode {
@@ -120,7 +123,9 @@ impl ClipNode {
         if !text.get().trim_start().starts_with('{') {
             return Ok(None);
         }
-        if let Some(kind) = serde_json::from_str::<Kind>(text.get())?.kind {
+        let marks = serde_json::from_str::<Marks>(text.get())?;
+        let kind = marks.kind.as_ref().and_then(serde_json::Value::as_str).map(String::from);
+        if kind.is_some() || marks.motion.as_ref().is_some_and(serde_json::Value::is_array) {
             return Ok(Some(ClipNode::Clip { kind, text }));
         }
         Ok(Some(ClipNode::Group(nodes(serde_json::from_str(text.get())?)?)))
