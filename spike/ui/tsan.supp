@@ -1,0 +1,15 @@
+# Xlib, GLX and Mesa take their own locks and run their own threads in uninstrumented code, at
+# start and shutdown; their findings are not ours.
+called_from_lib:libX11.so.6
+called_from_lib:libXi.so.6
+called_from_lib:libXext.so.6
+called_from_lib:libXcursor.so.1
+called_from_lib:libXrender.so.1
+called_from_lib:libXfixes.so.3
+called_from_lib:libXrandr.so.2
+called_from_lib:libxcb.so.1
+# GLX unlocks, through a pointer Xlib handed it, a mutex Xlib locked.
+mutex:_sapp_glx_destroy_context
+called_from_lib:libGLX.so.0
+called_from_lib:libGLX_mesa.so.0
+called_from_lib:libgallium

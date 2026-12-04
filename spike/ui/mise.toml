@@ -6,7 +6,7 @@ description = "Fetch the pinned dependencies and build Janet's amalgamation"
 run = "scripts/setup.sh"
 
 [tasks.build]
-description = "Build the client; `mise run build asan` for the ASan+UBSan variant"
+description = "Build the client; `mise run build asan|tsan` for the ASan+UBSan or TSan variant"
 run = "scripts/build.sh"
 
 [tasks.run]
@@ -17,6 +17,10 @@ run = "/scratch/agent2/mork/build/ui-spike/normal/ui-spike"
 description = "Render headless, click the Drop button and save a screenshot"
 run = "scripts/shot.sh normal $SHOT_DIR/shot.png --click drop"
 
+[tasks.tsan]
+description = "Run the clicked UI and the hang scripts in the TSan build"
+run = "scripts/tsan.sh $SHOT_DIR/tsan"
+
 [tasks.adversarial]
 description = "Run every adversarial script in the ASan+UBSan build and report how each ended"
 run = "scripts/adversarial.sh $SHOT_DIR asan"
@@ -24,6 +28,10 @@ run = "scripts/adversarial.sh $SHOT_DIR asan"
 [tasks.bench]
 description = "Time the 200-item tree over 1200 frames"
 run = "scripts/shot.sh normal $SHOT_DIR/bench.png --script scripts/bench.janet --frames 1200"
+
+[tasks.abandon]
+description = "Check that hung scripts past their interrupt are abandoned at most three times"
+run = "scripts/abandon.sh $SHOT_DIR"
 
 [tasks.pause]
 description = "Check that pausing the client from outside leaves a busy UI running"

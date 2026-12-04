@@ -5,8 +5,9 @@
 #include <string.h>
 
 // A shot needs a few frames before the window is laid out, and a click needs three more to
-// move the pointer, press and release, since ImGui takes one input change per frame.
-enum { DEFAULT_SHOT_FRAMES = 10, MIN_SHOT_FRAMES = 3, MIN_CLICK_FRAMES = 8 };
+// move the pointer, press and release, since ImGui takes one input change per frame. The default
+// is far longer: the script thread starts and draws at its own pace, and headless frames are short.
+enum { DEFAULT_SHOT_FRAMES = 300, MIN_SHOT_FRAMES = 3, MIN_CLICK_FRAMES = 8 };
 
 static bool usage(void) {
     fprintf(stderr, "usage: ui-spike [--script <main.janet>] [--stats] [--shot <out.png> [--frames <n>] [--click <button id>]]\n");
