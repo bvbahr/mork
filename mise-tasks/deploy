@@ -1,0 +1,5 @@
+#!/bin/sh
+#MISE description="Build the bundle, run bench|shot|client-test on MORK_DEPLOY_HOST, bring the logs back: mise run deploy <unit> <run>"
+#MISE depends=["build"]
+set -eu
+exec scripts/deploy.sh "$@"
