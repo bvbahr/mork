@@ -20,6 +20,7 @@ pub mod chunk;
 pub mod codec;
 pub mod coords;
 pub mod hash;
+pub mod light;
 pub mod store;
 pub mod worldgen;
 
