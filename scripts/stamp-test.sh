@@ -29,9 +29,13 @@ without() { grep -v -e "$2" "$1" || true; }
 
 radeon='gpu vendor AMD | renderer VERDE (radeonsi, , ACO, DRM 2.50, 6.12.111+deb13-amd64) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1'
 
-# One real headless stamp, from which the broken ones are made.
+# One real headless stamp, from which every other case is made. Each begin and end samples the
+# machine's load for a second, so there are only these two. The stamp is copied between them for
+# the cases of a run that draws, which need a begun stamp, not a finished one.
 good=$work/good.stamp
+begun=$work/begun.stamp
 "$stamp" begin "$good" release $$
+cp "$good" "$begun"
 "$stamp" end "$good" $$ headless
 passes "a complete headless stamp" "$stamp" verify "$good"
 
@@ -48,8 +52,6 @@ fails "a stamp whose GPU is unknown" "$stamp" verify "$work/unknown-gpu.stamp"
 fails "a missing stamp" "$stamp" verify "$work/absent.stamp"
 
 # A run that draws must name its GPU.
-begun=$work/draws.stamp
-"$stamp" begin "$begun" release $$
 printf 'visit-result OK\n' > "$work/no-gpu.log"
 fails "a drawing run whose client logged no GPU" "$stamp" end "$begun" $$ draws "$work/no-gpu.log"
 printf 'gpu vendor unknown | renderer unknown (adapter not queried) | version unknown\n' > "$work/unknown.log"
@@ -57,7 +59,8 @@ fails "a drawing run on an unknown renderer" "$stamp" end "$begun" $$ draws "$wo
 printf 'gpu vendor 0x1002 | renderer unknown | version Direct3D 11 feature level 0xb100\n' > "$work/unknown-d3d.log"
 fails "a drawing run on an unknown adapter" "$stamp" end "$begun" $$ draws "$work/unknown-d3d.log"
 printf '%s\n' "$radeon" > "$work/radeon.log"
-passes "a drawing run on a named GPU" "$stamp" end "$begun" $$ draws "$work/radeon.log"
+{ without "$good" '^gpu '; echo "$radeon"; } > "$work/radeon.stamp"
+passes "a stamp that names a GPU" "$stamp" verify "$work/radeon.stamp"
 
 # The client prints its GPU line in the one format the stamp reads.
 lines=$(grep -c '^ *printf("gpu vendor ' "$here/client/src/gpu.c")
@@ -66,6 +69,27 @@ prints=$(grep -c '^ *printf(' "$here/client/src/gpu.c")
 
 # A stamp ended by another script than the one that began it describes another run.
 fails "a stamp ended by another script" "$stamp" end "$begun" 1 draws "$work/radeon.log"
+
+# The identity: clean reads clean, and any change in content changes it, an untracked file too,
+# while undoing the change brings it back. It runs as a copy of the script in a throwaway repository.
+repo=$work/repo
+mkdir -p "$repo/scripts"
+git -C "$repo" init -q
+cp "$stamp" "$repo/scripts/stamp.sh"
+echo one > "$repo/file"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=test -c user.email=test@test commit -q -m first
+changes() { "$repo/scripts/stamp.sh" identity | awk '$1 == "changes" { print $2 }'; }
+[ "$(changes)" = clean ] || { echo "stamp-test: a clean checkout does not read clean" >&2; failed=1; }
+echo two > "$repo/file"
+edited=$(changes)
+[ "$edited" != clean ] || { echo "stamp-test: an edit left the checkout clean" >&2; failed=1; }
+echo three > "$repo/file"
+[ "$(changes)" != "$edited" ] || { echo "stamp-test: two different edits have one hash" >&2; failed=1; }
+echo one > "$repo/file"
+[ "$(changes)" = clean ] || { echo "stamp-test: undoing an edit does not read clean" >&2; failed=1; }
+echo new > "$repo/untracked"
+[ "$(changes)" != clean ] || { echo "stamp-test: an untracked file left the checkout clean" >&2; failed=1; }
 
 # A client and a server built from different code, or by a build that did not finish, name nothing.
 "$stamp" identity > "$work/identity-a"

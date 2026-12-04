@@ -114,10 +114,11 @@ fi
 
 [ "$("$here/scripts/stamp.sh" identity)" = "$built_from" ] \
     || { echo "build: the checkout changed while it was built; build again" >&2; exit 1; }
-printf '%s\n' "$built_from" | tee "$(client_identity "$variant")" > "$(server_identity "$variant")"
 
 if [ "$variant" = linux ]; then
     "$here/scripts/glibc-floor.sh" "$dir/client" "$dir/client-window" "$target_dir/mork-server"
 fi
+# Last, so that a build that fails any check leaves no identity.
+printf '%s\n' "$built_from" | tee "$(client_identity "$variant")" > "$(server_identity "$variant")"
 
 echo "built $built and $target_dir/mork-server$exe_suffix"

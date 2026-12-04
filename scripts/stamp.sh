@@ -36,17 +36,19 @@ in_checkout() { [ "$(git -C "$here" rev-parse --show-toplevel 2> /dev/null)" = "
 
 # The checkout's identity: the one place it is worked out. `changes` is the tree of the files as
 # they are, tracked and untracked, made in a throwaway index so that nothing but their content
-# counts, and `clean` when that tree is the commit's own.
+# counts (not the times of the files, not what the real index has staged), and `clean` when that tree is the commit's own.
 identity() {
     commit=$(git -C "$here" rev-parse HEAD)
     name=$(printf %s "$commit" | cut -c1-10)
     index=$(mktemp -d)
+    trap 'rm -f "$index/index"; rmdir "$index"' EXIT
+    # The throwaway index starts as a copy of the real one, so that the files git already knows are
+    # not hashed again, and only the changed ones are written to the repository.
+    cp "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null || true
     tree=$(
         export GIT_INDEX_FILE="$index"/index
         git -C "$here" add -A && git -C "$here" write-tree
     )
-    rm -f "$index/index"
-    rmdir "$index"
     changes=clean
     if [ "$tree" != "$(git -C "$here" rev-parse 'HEAD^{tree}')" ]; then
         changes=$tree
@@ -106,7 +108,7 @@ others() {
         /^ticks-after / { busy1 = $2; own1 = $4; time1 = $7 }
         END {
             own = own1 - own0 - cost0
-            printf "others %.1f cpu-seconds over %.1f s on %d threads, the run itself %.1f, a helper outside its tree counts as others\n",
+            printf "others %.1f cpu-seconds over %.1f s on %d threads, the run itself %.1f\n",
                 (busy1 - busy0 - own) / hz, time1 - time0, threads, own / hz
         }' "$1"
 }
