@@ -15,7 +15,7 @@ use std::thread::JoinHandle;
 use crate::alloc_track::{self, MorkPhase};
 use crate::clock;
 use crate::pool::{MorkStats, Shared};
-use crate::session::{self, MorkSessionSpec, MorkSlotState, MorkSlotView, Session};
+use crate::session::{self, ApiSide, MorkSessionSpec, MorkSlotState, MorkSlotView, Session};
 
 pub const MORK_API_VERSION: u32 = 1;
 
@@ -98,7 +98,9 @@ pub struct MorkCore {
     shared: NonNull<Shared>,
     threads: [Option<JoinHandle<()>>; MAX_WORKER_THREADS],
     worker_count: u32,
-    session: Option<NonNull<Session>>,
+    /// The API thread's handle on the session, which is why every use of it is a `&mut self`
+    /// or `&self` call of the one API thread.
+    session: Option<ApiSide>,
     view: MorkView,
 }
 
@@ -174,9 +176,8 @@ impl MorkCore {
         unsafe { self.shared.as_ref() }
     }
 
-    fn session(&self) -> Option<&Session> {
-        // SAFETY: the pointer is set at session_begin and cleared only when no worker holds it.
-        self.session.map(|session| unsafe { &*session.as_ptr() })
+    fn session(&self) -> Option<&ApiSide> {
+        self.session.as_ref()
     }
 
     pub fn view(&self) -> &MorkView {
@@ -214,9 +215,11 @@ impl MorkCore {
         let Some(session) = (unsafe { Session::init(block, len, spec, self.worker_count) }) else {
             return MorkResult::BadBlock;
         };
-        self.session = Some(session);
-        // SAFETY: just initialised, and cleared from the shared state before it is returned.
+        // SAFETY: just initialised, and detached from the shared state before it is returned.
         self.shared().attach(unsafe { session.as_ref() });
+        // SAFETY: the block stays the core's until `close`, which drops the handle; this is the
+        // only handle, and `self` is the API thread's.
+        self.session = Some(unsafe { ApiSide::new(session) });
         self.view = MorkView { state: MorkSessionState::Loading, ..MorkView::idle(self.view.pumps) };
         alloc_track::set_phase(MorkPhase::Session);
         MorkResult::Ok
@@ -328,11 +331,10 @@ impl MorkCore {
     }
 
     fn deliver_completions(&mut self) {
-        let Some(session) = self.session else {
+        // Fields, not methods, so the view can be written while the session is borrowed.
+        let Some(session) = self.session.as_mut() else {
             return;
         };
-        // SAFETY: as in `session()`; a copy of the pointer lets the view be written meanwhile.
-        let session = unsafe { &*session.as_ptr() };
         let workers = session.worker_count();
         let mut count = 0;
         // Start at a different worker each pump so a busy one cannot starve the rest.

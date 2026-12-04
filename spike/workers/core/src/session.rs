@@ -9,6 +9,19 @@
 //!   after the pump that delivered the completion (the ring's release/acquire orders the two).
 //! - Everything else a worker and the API thread both reach is an atomic, so the core never forms
 //!   a mutable borrow over memory a worker can reach (D-WAITJHUJJGGWCIPM).
+//! - The thread roles are types: `ApiSide` for the one API thread, `WorkerSide` for one worker.
+//!
+//! The completion rings are not ordinary single-producer rings: the producer never looks at the
+//! consumer's `head` to see whether there is room (`head` is read only by a debug assertion).
+//! Room is guaranteed by construction. A slot has at most one undelivered completion, because
+//! it is requested again only after its completion was delivered and it was released, so a
+//! ring of one entry per slot cannot fill. And the producer's overwrite of an old entry is
+//! ordered after the consumer's read of it: the consumer reads an entry, then stores `head`,
+//! then (program order, one API thread) releases and requests slots, and the request reaches
+//! the worker through the queue's mutex. Every entry below the `head` of the request that
+//! started the current job is therefore read before the job runs, and by the argument above at
+//! most `slots - 1` entries lie above that `head` when the job finishes, so the entry the
+//! job overwrites is one of the already read.
 
 use std::mem::size_of;
 use std::ptr::NonNull;
@@ -269,7 +282,41 @@ impl Session {
         unsafe { self.base.add(self.layout.total) }
     }
 
-    // ---- API thread ----
+    /// The worker side for worker `worker`, one of the session's workers.
+    ///
+    /// # Safety
+    /// At most one `WorkerSide` per worker index may be alive at a time, and only on the thread
+    /// of that worker: its completion ring has a single producer.
+    pub unsafe fn worker_side(&self, worker: u32) -> WorkerSide<'_> {
+        assert!(worker < self.workers, "worker {worker} has no ring");
+        WorkerSide { session: self, worker }
+    }
+}
+
+/// The API thread's side of a session: what only one thread may do. Holding it is the proof of
+/// being that thread, so the functions that touch API-thread-only state need no further check.
+pub struct ApiSide {
+    // A raw pointer, so the handle can live in the core next to the block it points into; it
+    // also keeps the handle on the API thread, being neither Send nor Sync.
+    session: NonNull<Session>,
+}
+
+impl std::ops::Deref for ApiSide {
+    type Target = Session;
+
+    fn deref(&self) -> &Session {
+        // SAFETY: `new` requires the session to outlive the handle.
+        unsafe { self.session.as_ref() }
+    }
+}
+
+impl ApiSide {
+    /// # Safety
+    /// The session must outlive the handle, and the handle must be the only one for it: it is
+    /// the API thread's, and the completion rings have a single consumer.
+    pub unsafe fn new(session: NonNull<Session>) -> Self {
+        Self { session }
+    }
 
     /// Claims a Free slot for a request; false when it is not the client's to request.
     pub fn request(&self, slot: u32, key: u64, now_ns: u64) -> bool {
@@ -325,7 +372,7 @@ impl Session {
     }
 
     /// Takes the next completion a worker published, marking the slot delivered.
-    pub fn pop_completion(&self, worker: u32) -> Option<u32> {
+    pub fn pop_completion(&mut self, worker: u32) -> Option<u32> {
         let (ring, entries) = self.ring(worker);
         let head = ring.head.0.load(Relaxed);
         if head == ring.tail.0.load(Acquire) {
@@ -333,7 +380,7 @@ impl Session {
         }
         // SAFETY: the entry was published by the worker's release store of the tail.
         let slot = unsafe { *entries.add((head % u64::from(self.slot_count())) as usize) };
-        ring.head.0.store(head + 1, Release);
+        ring.head.0.store(head + 1, Relaxed);
         self.header(slot).handoff.store(Handoff::Delivered as u32, Relaxed);
         Some(slot)
     }
@@ -379,8 +426,24 @@ impl Session {
         view
     }
 
-    // ---- worker threads ----
+}
 
+/// One worker's side of a session: reads the slot it was given, writes its output, and
+/// completes it into the worker's own ring.
+pub struct WorkerSide<'s> {
+    session: &'s Session,
+    worker: u32,
+}
+
+impl std::ops::Deref for WorkerSide<'_> {
+    type Target = Session;
+
+    fn deref(&self) -> &Session {
+        self.session
+    }
+}
+
+impl WorkerSide<'_> {
     pub fn key_of(&self, slot: u32) -> (MorkKind, u64) {
         (self.kind_of(slot), self.header(slot).key.load(Relaxed))
     }
@@ -410,7 +473,7 @@ impl Session {
 
     /// Publishes the slot's final state and queues its completion. Nothing of the session may
     /// be touched afterwards: the client may get the block back once the job is accounted.
-    pub fn finish(&self, slot: u32, worker: u32, outcome: Outcome, now_ns: u64) {
+    pub fn finish(&mut self, slot: u32, outcome: Outcome, now_ns: u64) {
         let header = self.header(slot);
         header.finished_ns.store(now_ns, Relaxed);
         let state = match outcome {
@@ -426,10 +489,12 @@ impl Session {
             Outcome::Cancelled => MorkSlotState::Cancelled,
         };
         header.state.store(state as u32, Release);
-        let (ring, entries) = self.ring(worker);
+        let (ring, entries) = self.ring(self.worker);
         let tail = ring.tail.0.load(Relaxed);
-        // SAFETY: at most one undelivered completion per slot, so the ring (one entry per slot)
-        // never overflows, and this worker is the ring's only producer.
+        // The overwritten entry is long consumed, see the ring's ordering argument above.
+        debug_assert!(tail - ring.head.0.load(Relaxed) < u64::from(self.slot_count()));
+        // SAFETY: the ring's ordering argument (module doc) makes the entry about to be
+        // overwritten consumed, and this worker is the ring's only producer.
         unsafe { *entries.add((tail % u64::from(self.slot_count())) as usize) = slot };
         ring.tail.0.store(tail + 1, Release);
     }

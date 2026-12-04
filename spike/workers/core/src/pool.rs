@@ -12,7 +12,7 @@ use std::sync::{Condvar, Mutex, TryLockError};
 
 use crate::clock;
 use crate::payload;
-use crate::session::{MAX_SLOTS, Outcome, Session};
+use crate::session::{MAX_SLOTS, Outcome, Session, WorkerSide};
 
 const QUEUE_CAPACITY: usize = MAX_SLOTS as usize;
 
@@ -169,17 +169,19 @@ impl Shared {
             // SAFETY: a job exists only while `in_flight` counts it, and the client gets the
             // session block back only after that count reaches zero, so the pointer is live.
             let session = unsafe { &*self.session.load(Acquire) };
-            let outcome = self.execute(session, slot);
+            // SAFETY: this thread is worker `worker`, and the side lives only for this job.
+            let mut side = unsafe { session.worker_side(worker) };
+            let outcome = self.execute(&side, slot);
             // Counted first, so a client that sees the completion also sees it in the stats.
             self.account(outcome);
-            session.finish(slot, worker, outcome.0, clock::now_ns());
+            side.finish(slot, outcome.0, clock::now_ns());
             // The last word about the session: after this the client may take the block back.
             self.in_flight.fetch_sub(1, Release);
         }
     }
 
     /// Writes the slot's output block by block, looking for cancellation before each block.
-    fn execute(&self, session: &Session, slot: u32) -> (Outcome, bool) {
+    fn execute(&self, session: &WorkerSide, slot: u32) -> (Outcome, bool) {
         session.mark_writing(slot, clock::now_ns());
         if session.is_cancelled(slot) {
             return (Outcome::Cancelled, false);
