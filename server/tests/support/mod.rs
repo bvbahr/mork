@@ -10,7 +10,7 @@ use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 use mork_core::net::LinkConditions;
-use mork_core::state::{self, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkView};
+use mork_core::state::{self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkView};
 use mork_server::content::ServerContent;
 use mork_server::{Server, ServerOptions};
 
@@ -44,9 +44,9 @@ impl ScriptedClient {
         Self { block, layout, core }
     }
 
-    fn core(&mut self) -> &mut MorkCore {
+    fn core(&mut self) -> &mut CoreApi {
         // SAFETY: the core lives in our block until `drop`, and `&mut self` makes this the only borrow.
-        unsafe { self.core.as_mut() }
+        unsafe { CoreApi::of(self.core) }
     }
 
     pub fn view(&mut self) -> &MorkView {

@@ -73,8 +73,9 @@ held to these.
 
 Shell and CI: shellcheck on every script, actionlint on the workflow.
 
-A lint is turned off at the line that needs it, with the reason beside it. Turning it off for a file or
-a crate says that the whole file is exempt, which it rarely is.
+A lint is turned off at the narrowest place that needs it, with the reason beside it: a line, or a
+module for `unsafe`. A whole workspace opts out only of a lint whose findings are noise everywhere, as
+`Cargo.toml` does for four pedantic ones, and says why.
 
 ## Pinned assets
 

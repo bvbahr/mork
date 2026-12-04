@@ -84,22 +84,26 @@ impl Cache {
     }
 
     /// The pinned file's bytes: from the cache, or from `download` and then cached. Bytes that do
-    /// not have the pinned digest are never stored.
+    /// not have the pinned digest are never stored, and a cached file that no longer has it is
+    /// fetched again: the cache holds nothing that cannot be regenerated.
     pub fn ensure(
         &self,
         file: &PinnedFile,
         download: impl FnOnce() -> Result<Vec<u8>, CacheError>,
     ) -> Result<Vec<u8>, CacheError> {
-        if let Some(bytes) = self.cached(file)? {
-            return Ok(bytes);
+        match self.cached(file) {
+            Ok(Some(bytes)) => return Ok(bytes),
+            Ok(None) | Err(CacheError::Digest { .. }) => {}
+            Err(error) => return Err(error),
         }
         let bytes = download()?;
         verify(file, &bytes)?;
         let path = self.path_of(file);
         let folder = path.parent().unwrap_or(&self.root);
         std::fs::create_dir_all(folder).map_err(|error| io(folder, &error))?;
-        // Written beside its place and renamed in, so a reader never sees half a file.
-        let partial = path.with_extension("partial");
+        // Written beside its place under a name of this process's own, and renamed in, so neither
+        // a reader nor a second fetcher ever sees half a file.
+        let partial = path.with_file_name(format!("{}.{}.partial", file.file, std::process::id()));
         std::fs::write(&partial, &bytes).map_err(|error| io(&partial, &error))?;
         std::fs::rename(&partial, &path).map_err(|error| io(&path, &error))?;
         Ok(bytes)
@@ -119,7 +123,7 @@ fn verify(file: &PinnedFile, bytes: &[u8]) -> Result<(), CacheError> {
 pub fn download(pin: &Pin, file: &PinnedFile) -> Result<Vec<u8>, CacheError> {
     let url = pin.url(file);
     let output = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--location", &url])
+        .args(["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "300", &url])
         .output()
         .map_err(|error| CacheError::Tool(format!("curl: {error}")))?;
     if output.status.success() {
@@ -200,12 +204,14 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_file_that_changed_on_disk_is_caught() {
+    fn a_cached_file_that_changed_on_disk_is_caught_and_fetched_again() {
         let cache = Cache::new(scratch("rot"));
         let file = file_with(b"pack");
         cache.ensure(&file, || Ok(b"pack".to_vec())).expect("downloads");
         std::fs::write(cache.path_of(&file), b"rotten").expect("writes");
         assert!(matches!(cache.cached(&file), Err(CacheError::Digest { .. })));
+        assert_eq!(cache.ensure(&file, || Ok(b"pack".to_vec())).expect("repairs"), b"pack");
+        assert_eq!(cache.cached(&file).expect("reads"), Some(b"pack".to_vec()));
     }
 
     #[test]

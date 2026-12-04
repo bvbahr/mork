@@ -1,2 +1,3 @@
 #!/bin/sh
-ZIG_TARGET=x86_64-windows-gnu exec "$(dirname "$0")/zig-cc.sh" "$@"
+. "$(dirname "$0")/env.sh"
+ZIG_TARGET=$windows_target exec "$(dirname "$0")/zig-cc.sh" "$@"

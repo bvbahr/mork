@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::str::FromStr;
 
 use crate::panic_hook;
-use crate::state::{self, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkView};
+use crate::state::{self, CoreApi, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkView};
 
 /// What the process block must be like for `config`; zeroed when the config is refused.
 ///
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
         return MorkResult::BadArgument;
     };
     // SAFETY: the caller guarantees the handle.
-    unsafe { core.as_mut() }.map_or(MorkResult::BadArgument, |core| core.connect(address))
+    unsafe { api(core) }.map_or(MorkResult::BadArgument, |api| api.connect(address))
 }
 
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done.
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_disconnect(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
-    unsafe { core.as_mut() }.map_or(MorkResult::BadArgument, MorkCore::disconnect)
+    unsafe { api(core) }.map_or(MorkResult::BadArgument, CoreApi::disconnect)
 }
 
 /// Merges what the runtime has produced. Bounded synchronous work.
@@ -80,8 +80,8 @@ pub unsafe extern "C" fn mork_core_disconnect(core: *mut MorkCore) -> MorkResult
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) {
     // SAFETY: the caller guarantees the handle.
-    if let Some(core) = unsafe { core.as_mut() } {
-        core.pump();
+    if let Some(api) = unsafe { api(core) } {
+        api.pump();
     }
 }
 
@@ -92,7 +92,7 @@ pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkView {
     // SAFETY: the caller guarantees the handle.
-    unsafe { core.as_ref() }.map_or(core::ptr::null(), |core| core::ptr::from_ref(core.view()))
+    unsafe { api(core.cast_mut()) }.map_or(core::ptr::null(), |api| core::ptr::from_ref(api.view()))
 }
 
 /// Stops the runtime. The block is the client's to free afterwards.
@@ -102,7 +102,16 @@ pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkVie
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_shutdown(core: *mut MorkCore) {
     // SAFETY: the caller guarantees the handle.
-    if let Some(core) = unsafe { core.as_mut() } {
-        core.shutdown();
+    if let Some(api) = unsafe { api(core) } {
+        api.shutdown();
     }
+}
+
+/// The API side of a handle from C; `None` for null.
+///
+/// # Safety
+/// `core` must be null or a live handle.
+unsafe fn api<'a>(core: *mut MorkCore) -> Option<&'a mut CoreApi> {
+    // SAFETY: the caller guarantees the handle, and the API is main-thread only.
+    NonNull::new(core).map(|core| unsafe { CoreApi::of(core) })
 }

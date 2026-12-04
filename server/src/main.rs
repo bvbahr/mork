@@ -6,6 +6,8 @@
 //! Prints `listening ADDR` once it accepts, and its counters when it stops: on Ctrl-C, or after
 //! `--sessions` sessions have ended.
 
+#![forbid(unsafe_code)]
+
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -18,6 +20,8 @@ use mork_server::content::ServerContent;
 use mork_server::{Server, ServerOptions};
 
 const DEFAULT_CONTENT: &str = "content";
+const FLAGS: [&str; 6] =
+    ["--content", "--listen", "--sessions", "--link-latency-ms", "--link-loss-permille", "--link-seed"];
 
 /// The value after `flag`, parsed; `None` when the flag is absent.
 fn option<T: FromStr>(args: &[String], flag: &str) -> Result<Option<T>, String> {
@@ -27,7 +31,17 @@ fn option<T: FromStr>(args: &[String], flag: &str) -> Result<Option<T>, String> 
     args.get(at + 1).and_then(|value| value.parse().ok()).map(Some).ok_or_else(|| format!("{flag} needs a valid value"))
 }
 
+/// Every option takes a value, so the arguments are flag and value pairs; a misspelt flag is an
+/// error rather than a silently ignored one.
+fn reject_unknown(args: &[String]) -> Result<(), String> {
+    match args.chunks(2).find(|pair| !FLAGS.contains(&pair[0].as_str())) {
+        Some(pair) => Err(format!("unknown argument '{}'", pair[0])),
+        None => Ok(()),
+    }
+}
+
 fn options(args: &[String]) -> Result<ServerOptions, String> {
+    reject_unknown(args)?;
     let folder = option::<PathBuf>(args, "--content")?.unwrap_or_else(|| PathBuf::from(DEFAULT_CONTENT));
     let content = ServerContent::load(&folder).map_err(|error| error.to_string())?;
     let listen = option(args, "--listen")?.unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], content.port)));
@@ -63,4 +77,19 @@ fn main() -> ExitCode {
     server.wait();
     println!("{}", server.stop());
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_misspelt_flag_is_an_error() {
+        assert!(reject_unknown(&args(&["--sessions", "1", "--link-seed", "3"])).is_ok());
+        assert!(reject_unknown(&args(&["--session", "1"])).is_err());
+    }
 }

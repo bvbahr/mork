@@ -82,8 +82,6 @@ void visit_step(Visit *visit)
         if (view->state == MorkConnState_Connected) {
             visit_log(visit, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             visit->stage = VISIT_LISTEN;
-        } else if (view->state == MorkConnState_Refused) {
-            fail(visit, "the server refused this protocol version");
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "could not join");
         }
@@ -91,10 +89,15 @@ void visit_step(Visit *visit)
     case VISIT_LISTEN:
         if (view->state == MorkConnState_Failed) {
             fail(visit, "the connection failed");
+        } else if (view->state == MorkConnState_Closed) {
+            fail(visit, "the server ended the session early");
         } else if (view->ticks_received >= visit->ticks_wanted) {
             visit_log(visit, "heard %" PRIu64 " ticks, up to server tick %" PRIu64, view->ticks_received,
                       view->last_server_tick);
-            mork_core_disconnect(visit->core);
+            if (mork_core_disconnect(visit->core) != MorkResult_Ok) {
+                fail(visit, "could not leave");
+                return;
+            }
             visit->stage = VISIT_LEAVE;
         }
         break;

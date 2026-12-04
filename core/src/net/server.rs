@@ -6,13 +6,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream};
+use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
 
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::server_config;
-use super::{Failure, MorkFailure, read_frame, socket, write_frame};
-use crate::protocol::{Frame, Tag};
+use super::{Failure, MorkFailure, close, read_frame, socket, write_frame};
+use crate::protocol::{CloseCode, Frame, Tag};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -42,7 +42,7 @@ impl Listener {
 
     /// Refuses new connections, ends the open ones, and waits for the endpoint to flush.
     pub async fn close(&self) {
-        self.endpoint.close(0u32.into(), b"server stopping");
+        self.endpoint.close(VarInt::from_u32(CloseCode::Done as u32), &[]);
         self.endpoint.wait_idle().await;
     }
 }
@@ -75,15 +75,15 @@ pub struct Session {
 }
 
 impl Session {
-    /// Reads the client's `Hello` and answers it; `Ok(false)` when the client was refused.
-    pub async fn greet(&mut self, tick_hz: u32, tick: u64) -> Result<bool, Failure> {
+    /// Reads the client's `Hello` and welcomes it. `tick` is asked for only once the hello is in,
+    /// so the welcome carries the tick the client really joins on.
+    pub async fn greet(&mut self, tick_hz: u32, tick: impl FnOnce() -> u64) -> Result<(), Failure> {
         let hello = read_frame(&mut self.recv).await?;
         if hello.tag != Tag::Hello {
             return Err(Failure(MorkFailure::Protocol));
         }
-        let welcome = hello.a == crate::protocol::PROTOCOL_VERSION;
-        write_frame(&mut self.send, if welcome { Frame::welcome(tick_hz, tick) } else { Frame::refused() }).await?;
-        Ok(welcome)
+        write_frame(&mut self.send, Frame::welcome(tick_hz, tick())).await?;
+        Ok(())
     }
 
     pub fn ticker(&self) -> Ticker {
@@ -92,11 +92,11 @@ impl Session {
 
     /// Waits for the client to leave, then closes the connection.
     pub async fn until_end(mut self) -> SessionEnd {
-        let end = match read_frame(&mut self.recv).await {
-            Ok(frame) if frame.tag == Tag::Bye => SessionEnd::Clean,
-            _ => SessionEnd::Lost,
+        let (end, code) = match read_frame(&mut self.recv).await {
+            Ok(frame) if frame.tag == Tag::Bye => (SessionEnd::Clean, CloseCode::Done),
+            _ => (SessionEnd::Lost, CloseCode::Violation),
         };
-        self.connection.close(0u32.into(), b"session over");
+        close(&self.connection, code);
         end
     }
 }

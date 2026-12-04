@@ -22,9 +22,24 @@
 #define TEXT_SCALE 0.67f
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
-static const char *const state_names[] = {
-    "idle", "connecting", "connected", "closing", "closed", "refused", "failed",
-};
+static const char *state_name(MorkConnState state)
+{
+    switch (state) {
+    case MorkConnState_Idle:
+        return "idle";
+    case MorkConnState_Connecting:
+        return "connecting";
+    case MorkConnState_Connected:
+        return "connected";
+    case MorkConnState_Closing:
+        return "closing";
+    case MorkConnState_Closed:
+        return "closed";
+    case MorkConnState_Failed:
+        return "failed";
+    }
+    return "unknown";
+}
 
 static struct {
     Options options;
@@ -51,7 +66,7 @@ static void draw_text(const MorkView *view)
     sdtx_origin(1.0f, 1.0f);
     sdtx_color3b(255, 255, 255);
     sdtx_printf("mork: C + sokol client, Rust core over QUIC\n\n");
-    sdtx_printf("connection : %s\n", state_names[view->state]);
+    sdtx_printf("connection : %s\n", state_name(view->state));
     sdtx_printf("server     : %s, %" PRIu32 " ticks a second\n", app.options.address, view->server_tick_hz);
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",

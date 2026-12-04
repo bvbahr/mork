@@ -129,13 +129,13 @@ async fn serve_session(pending: Pending, context: Arc<Context>) {
         return;
     };
     context.stats.session_started();
-    let tick = context.tick.load(Relaxed);
-    let clean = match session.greet(context.options.content.tick_hz, tick).await {
-        Ok(true) => {
+    let welcome = session.greet(context.options.content.tick_hz, || context.tick.load(Relaxed)).await;
+    let clean = match welcome {
+        Ok(()) => {
             context.tickers.lock().expect("no task panics while holding the lock").push(session.ticker());
             session.until_end().await == SessionEnd::Clean
         }
-        Ok(false) | Err(_) => false,
+        Err(_) => false,
     };
     let ended = context.stats.session_ended(clean);
     if context.options.stop_after_sessions.is_some_and(|limit| ended >= limit) {

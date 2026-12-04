@@ -8,12 +8,17 @@ pub mod server;
 mod socket;
 mod tls;
 
-use quinn::{ReadExactError, RecvStream, SendStream};
+use quinn::{Connection, ReadExactError, RecvStream, SendStream, VarInt};
 
-use crate::protocol::{FRAME_LEN, Frame};
+use crate::protocol::{CloseCode, FRAME_LEN, Frame};
 
 pub use conditioner::LinkConditions;
 pub use counters::{LinkCounters, MorkLinkStats};
+
+/// Closes the connection, saying why.
+fn close(connection: &Connection, code: CloseCode) {
+    connection.close(VarInt::from_u32(code as u32), &[]);
+}
 
 /// Why a session ended badly.
 #[repr(u32)]

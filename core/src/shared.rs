@@ -26,7 +26,6 @@ pub enum Event {
         tick_hz: u32,
         tick: u64,
     },
-    Refused,
     /// The session ended in an orderly way, by either side.
     Closed,
     Failed(MorkFailure),

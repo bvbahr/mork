@@ -1,5 +1,6 @@
-//! The core's process state, living entirely inside the block the client hands to init, and the
-//! state machine `pump` advances.
+//! The core's process state and the state machine `pump` advances. The state the two threads
+//! share lives inside the block the client hands to init; the runtime and the transport, which
+//! allocate as tokio and quinn do, are owned from that block and freed by `shutdown`.
 
 // The state is placed in, and read back from, memory the client owns.
 #![allow(unsafe_code)]
@@ -8,9 +9,9 @@ use std::ffi::{CStr, c_char};
 use std::mem::{align_of, size_of};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::ptr::NonNull;
+use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::runtime::{Builder, Runtime};
 
@@ -26,8 +27,10 @@ pub(crate) const BLOCK_ALIGNMENT: usize = 64;
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 16;
 
-/// How long shutdown waits for the runtime's tasks to stop.
-const SHUTDOWN_PATIENCE: Duration = Duration::from_secs(1);
+/// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
+/// The client's own goodbye gives up after two seconds, so this outlasts it.
+const GOODBYE_PATIENCE: Duration = Duration::from_secs(3);
+const GOODBYE_POLL: Duration = Duration::from_millis(1);
 
 /// How the client sizes and configures the core. Plain data, filled in by the client.
 #[repr(C)]
@@ -72,9 +75,7 @@ pub enum MorkConnState {
     Closing = 3,
     /// The session ended in an orderly way.
     Closed = 4,
-    /// The server refused the protocol version.
-    Refused = 5,
-    Failed = 6,
+    Failed = 5,
 }
 
 /// Read-only view of the core, borrowed: valid until the next pump.
@@ -95,9 +96,19 @@ pub struct MorkView {
 }
 
 /// Opaque to C. Lives at the start of the client's block.
-#[repr(align(64))]
+///
+/// The runtime holds a shared reference to `shared` for as long as the core lives, and the API
+/// thread works on `api`. They are separate fields, and the API is only ever borrowed through
+/// `CoreApi::of`, so no `&mut` ever covers what the runtime reads.
+#[repr(C, align(64))]
 pub struct MorkCore {
     shared: Shared,
+    api: CoreApi,
+}
+
+/// The API thread's side of the core.
+pub struct CoreApi {
+    shared: &'static Shared,
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
@@ -144,49 +155,63 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Option<No
     let runtime = Builder::new_multi_thread().worker_threads(1).thread_name("mork-net").enable_all().build().ok()?;
     let link = Arc::new(LinkCounters::default());
     let core = NonNull::new(block)?.cast::<MorkCore>();
-    // SAFETY: the block is large enough and aligned, checked above.
+    let handle = runtime.handle().clone();
+    let at = core.as_ptr();
+    // SAFETY: the block is large enough and aligned, checked above. `shared` is written first,
+    // in its place, because `api` refers to it; the block outlives the runtime, which `shutdown`
+    // ends before the client frees it.
     unsafe {
         block.write_bytes(0, needed);
-        core.write(MorkCore {
-            shared: Shared::new(),
-            runtime: Some(runtime),
-            link: Some(link.clone()),
-            view: MorkView::idle(0),
-        });
-        // SAFETY: the block outlives the runtime, which `shutdown` ends before the client frees it.
-        let shared: &'static Shared = &*core::ptr::addr_of!((*core.as_ptr()).shared);
-        let handle = (*core.as_ptr()).runtime.as_ref()?.handle().clone();
+        addr_of_mut!((*at).shared).write(Shared::new());
+        let shared: &'static Shared = &*addr_of!((*at).shared);
+        let api = CoreApi { shared, runtime: Some(runtime), link: Some(link.clone()), view: MorkView::idle(0) };
+        addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
     }
     Some(core)
 }
 
-impl MorkCore {
+impl CoreApi {
+    /// The API side of a core, for the one thread that calls the API.
+    ///
+    /// # Safety
+    /// `core` must be a live core from `init`, and no other reference to its API side may exist.
+    pub unsafe fn of<'a>(core: NonNull<MorkCore>) -> &'a mut Self {
+        // SAFETY: the caller guarantees the core is live and the borrow unique; only the `api`
+        // field is borrowed, never the `shared` the runtime reads.
+        unsafe { &mut *addr_of_mut!((*core.as_ptr()).api) }
+    }
+
     pub fn view(&self) -> &MorkView {
         &self.view
     }
 
-    /// Ends the runtime; afterwards nothing refers to the block but the client.
+    /// Ends the session if one is up and waits, a moment at most, for the server to have the
+    /// goodbye, then stops the runtime. Afterwards nothing refers to the block but the client.
     pub fn shutdown(&mut self) {
-        if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_timeout(SHUTDOWN_PATIENCE);
+        if self.view.state == MorkConnState::Connected && self.disconnect() == MorkResult::Ok {
+            let deadline = Instant::now() + GOODBYE_PATIENCE;
+            while self.view.state == MorkConnState::Closing && Instant::now() < deadline {
+                std::thread::sleep(GOODBYE_POLL);
+                self.pump();
+            }
         }
+        // Dropping the runtime waits for its threads, so no task outlives the block.
+        drop(self.runtime.take());
         self.link = None;
     }
 
     pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
         if self.runtime.is_none()
-            || !matches!(
-                self.view.state,
-                MorkConnState::Idle | MorkConnState::Closed | MorkConnState::Refused | MorkConnState::Failed
-            )
+            || !matches!(self.view.state, MorkConnState::Idle | MorkConnState::Closed | MorkConnState::Failed)
         {
             return MorkResult::BadState;
         }
+        // Before the command, so a tick of the new session can never be wiped by it.
+        self.shared.reset_ticks();
         if !self.shared.send_command(Command::Connect(address)) {
             return MorkResult::QueueFull;
         }
-        self.shared.reset_ticks();
         self.view = MorkView { state: MorkConnState::Connecting, ..MorkView::idle(self.view.pumps) };
         MorkResult::Ok
     }
@@ -225,7 +250,6 @@ impl MorkCore {
                 self.view.join_tick = tick;
                 self.view.state = MorkConnState::Connected;
             }
-            Event::Refused => self.view.state = MorkConnState::Refused,
             Event::Closed => self.view.state = MorkConnState::Closed,
             Event::Failed(failure) => {
                 self.view.failure = failure;

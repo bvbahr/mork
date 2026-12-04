@@ -8,7 +8,7 @@ mkdir -p "$run_dir"
 cd "$here"
 
 log=$run_dir/bench-server.log
-"$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$log" 2>&1 &
+timeout 120 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$log" 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2> /dev/null || true' EXIT
 address=""
@@ -19,7 +19,9 @@ for _ in $(seq 100); do
 done
 [ -n "$address" ] || { echo "bench: the server did not start" >&2; cat "$log" >&2; exit 1; }
 
-"$(client_binary linux)" --ticks "$ticks" "$address" | grep -E '^(heard|link)'
+client_log=$run_dir/bench-client.log
+"$(client_binary linux)" --ticks "$ticks" "$address" > "$client_log" || { cat "$client_log" >&2; exit 1; }
+grep -E '^(heard|link)' "$client_log"
 wait "$server_pid"
 echo "server:"
 grep -v '^listening ' "$log"

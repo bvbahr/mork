@@ -82,3 +82,18 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
     assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();
 }
+
+#[test]
+fn a_client_that_quits_while_connected_still_says_goodbye() {
+    let server = start_server(TICK_HZ, None);
+    let mut client = ScriptedClient::start(None);
+    client.connect(server.local_addr());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+
+    // Shutting the core down is what closing the window does.
+    drop(client);
+
+    let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
+    assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
+    server.stop();
+}

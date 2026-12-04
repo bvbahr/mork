@@ -17,6 +17,10 @@ runner=""
 client=$(client_binary "$variant")
 server=$(server_binary "$variant")
 
+# A scenario that fails must not leave its server behind.
+server_pid=""
+trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
+
 # start_server <name>: serves one session, then exits. Sets server_pid, server_log and server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
@@ -36,7 +40,9 @@ start_server() {
 # stop_server: fails unless the server ended cleanly after serving its session.
 stop_server() {
     wait "$server_pid" || { echo "the server failed:" >&2; cat "$server_log" >&2; return 1; }
-    grep -q '^sessions' "$server_log" || { echo "the server reported no sessions" >&2; return 1; }
+    # The visit ended with a goodbye, not by the connection timing out.
+    grep -q '^sessions: started 1 clean 1 lost 0' "$server_log" \
+        || { echo "the server did not count a clean session:" >&2; cat "$server_log" >&2; return 1; }
 }
 
 # visit <name> [client flags]: one visit to a fresh server.
@@ -64,8 +70,6 @@ set +e
 timeout 60 $runner "$client" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
 status=$?
 set -e
-kill "$server_pid" 2> /dev/null || true
-wait "$server_pid" 2> /dev/null || true
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
 grep -q 'mork-client FATAL' "$crash_log" || { echo "FAIL: no crash record in $crash_log" >&2; exit 1; }
 echo "ok: crash log"

@@ -52,6 +52,7 @@ case "$variant" in
 esac
 
 "$here/scripts/header.sh"
+[ "$build_window" = no ] || "$here/scripts/deps.sh"
 
 # The linker wrapper and the C compiler cargo's build scripts use for ring's C and assembly.
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty

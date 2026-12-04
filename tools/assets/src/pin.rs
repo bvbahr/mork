@@ -67,6 +67,10 @@ impl Pin {
             return Err(PinError::Invalid(format!("commit '{}' is not 40 lowercase hex digits", self.commit)));
         }
         for (name, file) in self.files() {
+            // The name becomes a path and a URL segment, so it must stay one plain component.
+            if file.file.is_empty() || file.file == ".." || file.file.contains(['/', '\\']) {
+                return Err(PinError::Invalid(format!("{name}: file '{}' is not a plain file name", file.file)));
+            }
             if !is_lower_hex(&file.sha256, 64) {
                 return Err(PinError::Invalid(format!(
                     "{name}: sha256 '{}' is not 64 lowercase hex digits",
@@ -134,6 +138,15 @@ mod tests {
     fn a_wellformed_pin_parses() {
         let pin = Pin::parse(&pin_text(HEX40, HEX64)).expect("parses");
         assert_eq!(pin.url(&pin.packs["a"]), "https://github.com/o/r/releases/download/v1/a.tar.gz");
+    }
+
+    #[test]
+    fn a_file_name_that_could_leave_the_cache_is_refused() {
+        // The names are spliced into JSON text, so a backslash is written escaped.
+        for name in ["../a.tar.gz", "a/b", "..", r"a\\b", ""] {
+            let text = pin_text(HEX40, HEX64).replace("a.tar.gz", name);
+            assert!(Pin::parse(&text).is_err(), "{name:?} should be refused");
+        }
     }
 
     #[test]

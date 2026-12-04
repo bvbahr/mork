@@ -1,5 +1,5 @@
-/* sigaction and its flags are POSIX, which strict C17 hides. */
-#define _POSIX_C_SOURCE 200809L
+/* sigaction, sigaltstack and their flags are POSIX with the XSI extension, which strict C17 hides. */
+#define _XOPEN_SOURCE 700
 
 #include "crash_log.h"
 
@@ -20,6 +20,7 @@
 
 #define PATH_CAPACITY 512
 #define BACKTRACE_DEPTH 48
+#define HANDLER_STACK_BYTES 65536
 
 static char log_path[PATH_CAPACITY];
 
@@ -112,7 +113,7 @@ static void write_all(int file, const char *text)
 
 static void on_signal(int signal_number)
 {
-    int file = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int file = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (file >= 0) {
         char number[21];
         write_all(file, "mork-client FATAL signal ");
@@ -128,13 +129,24 @@ static void on_signal(int signal_number)
     raise(signal_number);
 }
 
+/* A stack overflow is a crash with no stack left to run the handler on. */
+static char handler_stack[HANDLER_STACK_BYTES];
+
 void crash_log_install(const char *path)
 {
     remember_path(path);
+
+    /* The first backtrace call may load libgcc, which a handler must not do; do it now, once. */
+    void *warm_up[1];
+    backtrace(warm_up, 1);
+
+    stack_t stack = { .ss_sp = handler_stack, .ss_size = sizeof handler_stack, .ss_flags = 0 };
+    sigaltstack(&stack, NULL);
+
     struct sigaction action;
     memset(&action, 0, sizeof action);
     action.sa_handler = on_signal;
-    action.sa_flags = SA_RESETHAND;
+    action.sa_flags = SA_RESETHAND | SA_ONSTACK;
     sigemptyset(&action.sa_mask);
     for (size_t i = 0; i < sizeof fatal_signals / sizeof fatal_signals[0]; i++) {
         sigaction(fatal_signals[i], &action, NULL);

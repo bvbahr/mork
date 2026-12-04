@@ -12,8 +12,8 @@ use tokio::time::timeout;
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::{SERVER_NAME, client_config};
-use super::{Failure, MorkFailure, read_frame, socket, write_frame};
-use crate::protocol::{Frame, Tag};
+use super::{Failure, MorkFailure, close, read_frame, socket, write_frame};
+use crate::protocol::{CloseCode, Frame, Tag};
 use crate::shared::{Command, Event, Shared};
 
 /// How long a goodbye may take to be acknowledged before the client leaves anyway.
@@ -32,7 +32,6 @@ pub async fn drive(shared: &'static Shared, link: Link) {
         let Command::Connect(address) = shared.next_command().await else {
             continue;
         };
-        shared.reset_ticks();
         if let Err(Failure(failure)) = session(shared, &link, address).await {
             shared.emit(Event::Failed(failure)).await;
         }
@@ -58,15 +57,10 @@ async fn session(shared: &Shared, link: &Link, address: SocketAddr) -> Result<()
     write_frame(&mut send, Frame::hello()).await?;
 
     let reply = read_frame(&mut recv).await?;
-    match reply.tag {
-        Tag::Welcome => shared.emit(Event::Connected { tick_hz: reply.a, tick: reply.b }).await,
-        Tag::Refused => {
-            shared.emit(Event::Refused).await;
-            connection.close(0u32.into(), b"refused");
-            return Ok(());
-        }
-        _ => return Err(Failure(MorkFailure::Protocol)),
+    if reply.tag != Tag::Welcome {
+        return Err(Failure(MorkFailure::Protocol));
     }
+    shared.emit(Event::Connected { tick_hz: reply.a, tick: reply.b }).await;
 
     loop {
         select! {
@@ -75,10 +69,14 @@ async fn session(shared: &Shared, link: &Link, address: SocketAddr) -> Result<()
                     Some(frame) if frame.tag == Tag::Tick => shared.record_tick(frame.b),
                     _ => return Err(Failure(MorkFailure::Protocol)),
                 },
-                // The server ended the session on purpose.
-                Err(ConnectionError::ApplicationClosed(closed)) if closed.error_code == 0u32.into() => {
-                    shared.emit(Event::Closed).await;
-                    return Ok(());
+                Err(ConnectionError::ApplicationClosed(closed)) => {
+                    return match CloseCode::from_code(closed.error_code.into_inner()) {
+                        Some(CloseCode::Done) => {
+                            shared.emit(Event::Closed).await;
+                            Ok(())
+                        }
+                        _ => Err(Failure(MorkFailure::Protocol)),
+                    };
                 }
                 Err(_) => return Err(Failure(MorkFailure::Transport)),
             },
@@ -100,5 +98,5 @@ async fn say_goodbye(connection: &quinn::Connection, send: &mut quinn::SendStrea
         // Either an acknowledgement or the server's own close means the goodbye arrived.
         let _ = timeout(GOODBYE_TIMEOUT, send.stopped()).await;
     }
-    connection.close(0u32.into(), b"bye");
+    close(connection, CloseCode::Done);
 }

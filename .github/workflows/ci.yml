@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  # Build output stays inside the workspace, where the cache step below can reach it.
+  # Build output stays inside the workspace.
   MORK_BUILD: ${{ github.workspace }}/build
 
 jobs:
