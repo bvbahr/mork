@@ -4,14 +4,6 @@
 
 #include "cimgui.h"
 
-/* Where a window without a place first opens, cascading by slot. */
-constexpr float FIRST_POSITION = 20.0f;
-constexpr float CASCADE = 40.0f;
-/* The script's error, at the screen's bottom left: how far in, and how wide before it wraps. */
-constexpr float ERROR_MARGIN = 12.0f;
-constexpr float ERROR_WIDTH = 640.0f;
-static const ImVec4 RED = { 1.0f, 0.35f, 0.35f, 1.0f };
-
 void ui_render_allocate_from(UiPool *pool)
 {
     igSetAllocatorFunctions(ui_pool_imgui_alloc, ui_pool_imgui_free, pool);
@@ -26,6 +18,7 @@ void ui_render_configure(void)
 
 typedef struct Pass {
     const UiDrawList *list;
+    const MorkUiLook *look;
     bool disabled;
     UiRendered rendered;
 } Pass;
@@ -35,7 +28,7 @@ static const char *cmd_text(const Pass *pass, const UiDrawCmd *cmd)
     return pass->list->text + cmd->text;
 }
 
-static void place_window(const UiWindowPlacement *placement, unsigned slot)
+static void place_window(const Pass *pass, const UiWindowPlacement *placement, unsigned slot)
 {
     if (placement->flags & UI_WINDOW_PLACED) {
         const ImGuiViewport *viewport = igGetMainViewport();
@@ -45,7 +38,8 @@ static void place_window(const UiWindowPlacement *placement, unsigned slot)
         };
         igSetNextWindowPosEx(at, ImGuiCond_Always, (ImVec2){ placement->anchor[0], placement->anchor[1] });
     } else {
-        float at = FIRST_POSITION + CASCADE * (float)slot;
+        /* Unplaced windows cascade by slot, so that none hides another. */
+        float at = pass->look->first_window + pass->look->window_cascade * (float)slot;
         igSetNextWindowPosEx((ImVec2){ at, at }, ImGuiCond_FirstUseEver, (ImVec2){});
     }
     if (placement->flags & UI_WINDOW_SIZED) {
@@ -65,7 +59,7 @@ static bool begin_window(Pass *pass, const UiDrawCmd *cmd)
     if (!(placement->flags & UI_WINDOW_SIZED)) {
         flags |= ImGuiWindowFlags_AlwaysAutoResize;
     }
-    place_window(placement, cmd->slot);
+    place_window(pass, placement, cmd->slot);
     if (!igBegin(name, nullptr, flags)) {
         igEnd();
         return false;
@@ -80,9 +74,10 @@ static void end_window(void)
     igEnd();
 }
 
-static void draw_red(const char *text, const char *end)
+static void draw_error_text(const MorkUiLook *look, const char *text, const char *end)
 {
-    igPushStyleColorImVec4(ImGuiCol_Text, RED);
+    const float *colour = look->error_colour;
+    igPushStyleColorImVec4(ImGuiCol_Text, (ImVec4){ colour[0], colour[1], colour[2], 1.0f });
     igTextUnformattedEx(text, end);
     igPopStyleColor();
 }
@@ -132,25 +127,28 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
 }
 
 /* The script's error, where the player sees it whatever the script drew. */
-static void draw_error(const char *error)
+static void draw_error(const MorkUiLook *look, const char *error)
 {
     const ImGuiViewport *viewport = igGetMainViewport();
-    ImVec2 at = { viewport->WorkPos.x + ERROR_MARGIN, viewport->WorkPos.y + viewport->WorkSize.y - ERROR_MARGIN };
+    ImVec2 at = {
+        viewport->WorkPos.x + look->error_margin,
+        viewport->WorkPos.y + viewport->WorkSize.y - look->error_margin,
+    };
     igSetNextWindowPosEx(at, ImGuiCond_Always, (ImVec2){ 0.0f, 1.0f });
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs
                            | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
                            | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
     if (igBegin("###ui-error", nullptr, flags)) {
-        igPushTextWrapPos(ERROR_WIDTH);
-        draw_red(error, nullptr);
+        igPushTextWrapPos(look->error_wrap);
+        draw_error_text(look, error, nullptr);
         igPopTextWrapPos();
     }
     igEnd();
 }
 
-UiRendered ui_render(const UiHostView *view)
+UiRendered ui_render(const UiHostView *view, const MorkUiLook *look)
 {
-    Pass pass = { .list = view->list, .disabled = view->disabled };
+    Pass pass = { .list = view->list, .look = look, .disabled = view->disabled };
     for (uint32_t i = 0; i < pass.list->cmd_count; i++) {
         const UiDrawCmd *cmd = &pass.list->cmds[i];
         switch (cmd->op) {
@@ -170,7 +168,7 @@ UiRendered ui_render(const UiHostView *view)
             draw_button(&pass, cmd);
             break;
         case UI_DRAW_BAD:
-            draw_red(cmd_text(&pass, cmd), cmd_text(&pass, cmd) + cmd->length);
+            draw_error_text(look, cmd_text(&pass, cmd), cmd_text(&pass, cmd) + cmd->length);
             break;
         case UI_DRAW_SAME_LINE:
             igSameLine();
@@ -185,12 +183,12 @@ UiRendered ui_render(const UiHostView *view)
             igSeparator();
             break;
         case UI_DRAW_SPACE:
-            igDummy((ImVec2){ 0.0f, cmd->h });
+            igDummy((ImVec2){ 0.0f, (cmd->flags & UI_DRAW_LOOKS_HEIGHT) ? look->space : cmd->h });
             break;
         }
     }
     if (view->error[0] != '\0') {
-        draw_error(view->error);
+        draw_error(look, view->error);
     }
     return pass.rendered;
 }

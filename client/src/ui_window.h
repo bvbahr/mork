@@ -22,6 +22,7 @@ typedef struct UiWindow {
     size_t block_bytes;
     UiHost *host;
     UiPool draw_pool;
+    MorkUiLook look;
     bool imgui;
     UiViewModel model;
     /* The last frame's: where its buttons were, whether the player's input is the UI's, the

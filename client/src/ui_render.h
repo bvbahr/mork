@@ -1,6 +1,7 @@
 #ifndef MORK_CLIENT_UI_RENDER_H
 #define MORK_CLIENT_UI_RENDER_H
 
+#include "mork_core.h"
 #include "ui_draw_list.h"
 #include "ui_host.h"
 #include "ui_pool.h"
@@ -24,7 +25,7 @@ typedef struct UiRendered {
     float at[UI_INTENTS][2];
 } UiRendered;
 
-/* Between Dear ImGui's NewFrame and Render. */
-UiRendered ui_render(const UiHostView *view);
+/* Between Dear ImGui's NewFrame and Render; `look` is the content's for what the client draws. */
+UiRendered ui_render(const UiHostView *view, const MorkUiLook *look);
 
 #endif

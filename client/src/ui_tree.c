@@ -6,8 +6,6 @@
 
 /* What ends a line cut short. */
 static const char ELLIPSIS[] = "...";
-/* A space node's height when it names none. */
-constexpr double DEFAULT_SPACE = 8.0;
 
 const char *const UI_INTENT_VERBS[UI_INTENTS] = {
     [UI_INTENT_RETRY] = "retry",
@@ -557,14 +555,16 @@ static void build_separator(Walk *w, const Node *node)
 
 static void build_space(Walk *w, const Node *node)
 {
-    double height = DEFAULT_SPACE;
-    if (attr_number(w, node, "height", 0.0, UI_LIST_MAX_EXTENT, &height) == ATTR_WRONG) {
+    double height = 0.0;
+    AttrRead read = attr_number(w, node, "height", 0.0, UI_LIST_MAX_EXTENT, &height);
+    if (read == ATTR_WRONG) {
         bad(w, node->value, "height is a number of pixels");
         return;
     }
     UiDrawCmd *cmd = add_bare_cmd(w, UI_DRAW_SPACE);
     if (cmd != nullptr) {
         cmd->h = (float)height;
+        cmd->flags = read == ATTR_ABSENT ? UI_DRAW_LOOKS_HEIGHT : 0;
     }
 }
 

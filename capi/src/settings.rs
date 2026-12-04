@@ -6,7 +6,9 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, ClientContent, Content, ContentError, RefusalContent, UiContent, ViewContent};
+use mork_core::content::{
+    BlocksContent, ClientContent, Content, ContentError, RefusalContent, UiContent, UiLookContent, ViewContent,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
@@ -239,7 +241,7 @@ impl MorkSettings {
 /// The UI mod the client runs and the limits it runs under (`content::UiContent`); the script's
 /// text is handed over beside it, into the client's own memory.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkUiSettings {
     /// The script's memory, and what it may keep across frames.
     pub script_heap_bytes: u64,
@@ -255,6 +257,35 @@ pub struct MorkUiSettings {
     /// The script's name in the content folder, NUL-terminated, and the length of its text.
     pub script_name: [c_char; MORK_UI_SCRIPT_NAME_BYTES],
     pub script_bytes: u32,
+    pub look: MorkUiLook,
+}
+
+/// What the client draws around the script's drawing (`content::UiLookContent`), in pixels, its
+/// colour sRGB from 0 to 1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkUiLook {
+    pub first_window: f32,
+    pub window_cascade: f32,
+    pub error_margin: f32,
+    pub error_wrap: f32,
+    pub error_colour: [f32; 3],
+    pub space: f32,
+}
+
+impl MorkUiLook {
+    #[expect(clippy::cast_precision_loss, reason = "the content bounds each length to an f32's exact range")]
+    fn from_content(content: &UiLookContent) -> Self {
+        let px = |px: u32| px as f32;
+        Self {
+            first_window: px(content.first_window_px),
+            window_cascade: px(content.window_cascade_px),
+            error_margin: px(content.error_margin_px),
+            error_wrap: px(content.error_wrap_px),
+            error_colour: srgb(content.error_colour),
+            space: px(content.space_px),
+        }
+    }
 }
 
 impl MorkUiSettings {
@@ -278,6 +309,7 @@ impl MorkUiSettings {
             grace_ns: ms(content.grace_ms),
             script_name,
             script_bytes: u32::try_from(source.len()).expect("the content check bounded the script"),
+            look: MorkUiLook::from_content(&content.look),
         };
         Ok((settings, source))
     }

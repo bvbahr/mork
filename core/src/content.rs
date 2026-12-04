@@ -835,6 +835,35 @@ pub struct UiContent {
     /// How long a script stuck in one call is waited for after its interrupt, before its thread is
     /// given up.
     pub grace_ms: u32,
+    pub look: UiLookContent,
+}
+
+/// The longest any length of the UI's look may be: past it a margin or a gap is off the screen.
+pub const MAX_UI_LOOK_PX: u32 = 4096;
+
+/// What the client draws around whatever the script draws, in pixels: where a window the script
+/// did not place opens, and how far each next one steps from it; the script's error, its margin
+/// from the screen's bottom left corner, the width it wraps at, and its colour (sRGB); and the
+/// height of a space node that names none.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UiLookContent {
+    pub first_window_px: u32,
+    pub window_cascade_px: u32,
+    pub error_margin_px: u32,
+    pub error_wrap_px: u32,
+    pub error_colour: [u8; 3],
+    pub space_px: u32,
+}
+
+impl UiLookContent {
+    fn validate(&self) -> Result<(), String> {
+        between("look.first_window_px", self.first_window_px, 0, MAX_UI_LOOK_PX)?;
+        between("look.window_cascade_px", self.window_cascade_px, 0, MAX_UI_LOOK_PX)?;
+        between("look.error_margin_px", self.error_margin_px, 0, MAX_UI_LOOK_PX)?;
+        within("look.error_wrap_px", self.error_wrap_px, MAX_UI_LOOK_PX)?;
+        between("look.space_px", self.space_px, 0, MAX_UI_LOOK_PX)
+    }
 }
 
 impl UiContent {
@@ -881,7 +910,8 @@ impl Content for UiContent {
         // The window holds the current frame and at least one before it, which lends it time.
         between("window_frames", self.window_frames, 2, MAX_UI_WINDOW_FRAMES)?;
         within("load_budget_ms", self.load_budget_ms, MAX_UI_BUDGET_MS)?;
-        within("grace_ms", self.grace_ms, MAX_UI_BUDGET_MS)
+        within("grace_ms", self.grace_ms, MAX_UI_BUDGET_MS)?;
+        self.look.validate()
     }
 }
 

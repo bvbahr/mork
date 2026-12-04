@@ -216,6 +216,13 @@ static void test_tree(void)
               && (cmds[2].flags & UI_DRAW_DISABLED),
           "a button's onClick is its intent, and disabled is kept");
 
+    rig_run("return {ui = function(vm) return {tag = 'window', title = 's', children = {"
+            "{tag = 'space'}, {tag = 'space', height = 3}}} end}",
+            &CONNECTING);
+    check(rig_list.cmd_count == 4 && (cmds[1].flags & UI_DRAW_LOOKS_HEIGHT)
+              && !(cmds[2].flags & UI_DRAW_LOOKS_HEIGHT) && cmds[2].h == 3.0f,
+          "a space without a height takes the look's, and one with a height keeps it");
+
     rig_run("return {ui = function(vm) return {tag = 'window', title = '\\0visible to Luau only'} end}", &CONNECTING);
     check(holds(&rig_list, UI_DRAW_WINDOW, "(untitled)"), "a title cut to nothing at a NUL is a placeholder");
 
@@ -466,7 +473,7 @@ static bool imgui_open(void)
 static UiRendered imgui_frame(const UiHostView *view)
 {
     igNewFrame();
-    UiRendered rendered = ui_render(view);
+    UiRendered rendered = ui_render(view, &shipped.look);
     igRender();
     return rendered;
 }

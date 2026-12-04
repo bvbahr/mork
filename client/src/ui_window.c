@@ -131,6 +131,7 @@ bool ui_window_open(UiWindow *ui, const Options *options)
     if (bytecode == nullptr) {
         return false;
     }
+    ui->look = settings.look;
     UiHostConfig config = {
         .script_name = settings.script_name,
         .bytecode = bytecode,
@@ -252,7 +253,7 @@ UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit)
         .dpi_scale = sapp_dpi_scale(),
     });
     bool was_interactive = ui->rendered.interactive;
-    ui->rendered = ui_render(&view);
+    ui->rendered = ui_render(&view, &ui->look);
     ui->rendered_revision = view.list->revision;
     ui->stopped = view.disabled;
     /* Input the UI stops taking mid-press must not stay held for its next screen. */

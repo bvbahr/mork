@@ -34,12 +34,13 @@ typedef enum : uint8_t {
     UI_DRAW_GROUP,  /* what follows, to its end, is one item */
     UI_DRAW_GROUP_END,
     UI_DRAW_SEPARATOR,
-    UI_DRAW_SPACE,  /* `h` pixels of nothing */
+    UI_DRAW_SPACE,  /* `h` pixels of nothing, or the look's when UI_DRAW_LOOKS_HEIGHT */
 } UiDrawOp;
 
 enum : uint8_t {
     UI_DRAW_DISABLED = 1 << 0, /* button: greyed out, and asks for nothing */
     UI_DRAW_WRAP = 1 << 1,
+    UI_DRAW_LOOKS_HEIGHT = 1 << 2,
 };
 
 /* What the client is asked to do: the verbs a node's onClick may name. */
