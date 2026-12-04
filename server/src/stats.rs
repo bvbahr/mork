@@ -168,8 +168,8 @@ impl Counters {
         self.input_pushbacks.fetch_add(1, Relaxed);
     }
 
-    pub(crate) fn inputs_late(&self, count: usize) {
-        self.inputs_late.fetch_add(count as u64, Relaxed);
+    pub(crate) fn input_late(&self) {
+        self.inputs_late.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn step_held(&self) {

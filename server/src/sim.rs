@@ -381,10 +381,8 @@ impl Sim {
         let [x, y, z] = actor.state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if self.residency.holds_around(ChunkPos::new(x, y, z)) {
-            let applied = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
-            shared.stats.inputs_late(applied.late);
-            actor.state =
-                step(&shared.options.movement, self.step_seconds, &actor.state, applied.intent, &self.residency);
+            let intent = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
+            actor.state = step(&shared.options.movement, self.step_seconds, &actor.state, intent, &self.residency);
         } else {
             client.pilot.hold(tick);
             shared.stats.step_held();
@@ -478,8 +476,10 @@ impl Sim {
         let mut popped = false;
         while let Some(step) = lane.moves.pop() {
             popped = true;
-            if self.clients[seat].pilot.receive(step, tick, lead) == Received::Refused {
-                shared.stats.input_refused();
+            match self.clients[seat].pilot.receive(step, tick, lead) {
+                Received::Refused => shared.stats.input_refused(),
+                Received::Late => shared.stats.input_late(),
+                Received::Waiting | Received::Repeat => {}
             }
         }
         if popped {

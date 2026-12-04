@@ -27,18 +27,11 @@ pub(crate) struct Pilot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Received {
     Waiting,
+    /// Waiting, and stamped for a tick that had begun when it came.
+    Late,
     Refused,
     /// Not newer than one already seen.
     Repeat,
-}
-
-/// What a tick's boundary made of a player's inputs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Applied {
-    /// What the player holds this tick.
-    pub(crate) intent: MoveInput,
-    /// How many of the inputs applied now were made for an earlier tick.
-    pub(crate) late: usize,
 }
 
 /// What a player is told of its inputs.
@@ -87,18 +80,20 @@ impl Pilot {
             return Received::Repeat;
         }
         self.newest_seq = input.seq;
+        // Judged as it comes, not as it applies: a hold makes an input wait that was in time.
+        let waiting = if input.tick < now { Received::Late } else { Received::Waiting };
         let too_far = input.tick > now.saturating_add(u64::from(lead_ticks));
         // Overdue inputs all apply at the next boundary and the newest wins, so a burst of them, from
         // a client that stalled or an actor that waits for its chunks, takes one place.
         if input.tick <= now && self.len > 0 && self.waiting[self.len - 1].tick <= now {
             self.waiting[self.len - 1] = input;
-            return Received::Waiting;
+            return waiting;
         }
         match self.waiting.get_mut(self.len) {
             Some(place) if !too_far => {
                 *place = input;
                 self.len += 1;
-                Received::Waiting
+                waiting
             }
             _ => {
                 self.refused_seq = input.seq;
@@ -110,9 +105,8 @@ impl Pilot {
     /// Applies the inputs whose tick has come, in order, and returns the intent the player
     /// holds this tick. An intent that goes `stale_after` ticks without a new input stops
     /// moving the player, so that a client that fell silent does not walk on forever.
-    pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Applied {
+    pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> MoveInput {
         let due = self.waiting[..self.len].iter().take_while(|input| input.tick <= tick).count();
-        let late = self.waiting[..due].iter().filter(|input| input.tick < tick).count();
         if let Some(last) = due.checked_sub(1).map(|last| self.waiting[last]) {
             self.intent = last.input;
             (self.applied_seq, self.applied_tick) = (last.seq, tick);
@@ -125,7 +119,7 @@ impl Pilot {
                 self.intent = MoveInput { yaw: self.intent.yaw, ..MoveInput::default() };
             }
         }
-        Applied { intent: self.intent, late }
+        self.intent
     }
 
     /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
@@ -159,7 +153,7 @@ mod tests {
     }
 
     fn intent(pilot: &mut Pilot, tick: u64) -> MoveInput {
-        pilot.apply_due(tick, LEAD).intent
+        pilot.apply_due(tick, LEAD)
     }
 
     #[test]
@@ -174,9 +168,9 @@ mod tests {
     #[test]
     fn a_late_input_applies_at_the_next_boundary_and_says_which() {
         let mut pilot = Pilot::new(8);
-        pilot.receive(forward(1, 7), 10, LEAD);
-        let applied = pilot.apply_due(10, LEAD);
-        assert_eq!((applied.intent.forward, applied.late), (127, 1));
+        assert_eq!(pilot.receive(forward(1, 7), 10, LEAD), Received::Late);
+        assert_eq!(pilot.receive(forward(2, 10), 10, LEAD), Received::Waiting, "one for this tick is in time");
+        assert_eq!(pilot.apply_due(10, LEAD).forward, 127);
         assert_eq!(pilot.acknowledgement().applied_tick, 10, "the tick it took, not the one it was made for");
     }
 
@@ -219,7 +213,7 @@ mod tests {
         let mut pilot = Pilot::new(2);
         pilot.receive(forward(1, 9), 12, LEAD);
         for seq in 2..20 {
-            assert_eq!(pilot.receive(forward(seq, 10), 12, LEAD), Received::Waiting);
+            assert_eq!(pilot.receive(forward(seq, 10), 12, LEAD), Received::Late);
         }
         assert_eq!(pilot.len, 1);
         assert_eq!(pilot.receive(forward(20, 13), 12, LEAD), Received::Waiting, "a later one still has room");
@@ -238,8 +232,7 @@ mod tests {
             assert!(pilot.len <= LEAD as usize + 1, "tick {tick}: {} waiting", pilot.len);
         }
         assert_eq!(pilot.acknowledgement().refused_seq, 0);
-        let applied = pilot.apply_due(201, LEAD);
-        assert_eq!(applied.intent.forward, 127);
+        assert_eq!(pilot.apply_due(201, LEAD).forward, 127);
         assert_eq!(pilot.acknowledgement().applied_seq, 197, "the newest stamped for a tick that had come");
     }
 
