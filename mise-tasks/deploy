@@ -1,0 +1,4 @@
+#!/bin/sh
+#MISE description="Build, run a bench, shot or check on MORK_DEPLOY_HOST from a bundle, bring the logs back: mise run deploy <unit> <run>"
+set -eu
+exec scripts/deploy.sh "$@"
