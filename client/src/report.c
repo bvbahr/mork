@@ -105,6 +105,10 @@ static const char *timing_name(MorkTiming timing)
         return "gpu-actors";
     case MorkTiming_GpuUpload:
         return "gpu-upload";
+    case MorkTiming_GpuTerrain:
+        return "gpu-terrain";
+    case MorkTiming_MeshJob:
+        return "mesh-job";
     }
     return nullptr;
 }
@@ -118,6 +122,7 @@ static const char *timing_clock(MorkTiming timing)
     case MorkTiming_WorkerLatency:
     case MorkTiming_FrameInterval:
     case MorkTiming_ActorsPump:
+    case MorkTiming_MeshJob:
         return "wall";
     case MorkTiming_Frame:
     case MorkTiming_Visit:
@@ -127,6 +132,7 @@ static const char *timing_clock(MorkTiming timing)
     case MorkTiming_Gpu:
     case MorkTiming_GpuActors:
     case MorkTiming_GpuUpload:
+    case MorkTiming_GpuTerrain:
         return "gpu timer";
     }
     return nullptr;

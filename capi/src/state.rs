@@ -23,16 +23,17 @@ use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
 use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
-use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, Session};
+use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::ChunkPos;
+use mork_core::world::block::MorkBlockTable;
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 5;
+pub const MORK_API_VERSION: u32 = 6;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -60,6 +61,29 @@ pub struct MorkConfig {
     pub local: MorkContentIdentity,
     /// Where a panic's report is appended besides stderr; null for nowhere. Read once, by init.
     pub crash_log_path: *const c_char,
+    /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
+    /// covers it, so it is the table of every world this client joins.
+    pub blocks: MorkBlockTable,
+}
+
+/// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
+/// borrowed from the session's block, the pages to copy since the client last said it had, and
+/// the pages to draw. Valid until the next pump.
+#[repr(C)]
+pub struct MorkTerrain {
+    /// How many pages each region holds, and how many quads a page.
+    pub page_count: u32,
+    pub page_quads: u32,
+    /// A page's chunk position and its quad count, four `i32` a page.
+    pub page_headers: *const i32,
+    /// Each page's quads, three `u32` a quad: see `world::mesh::Quad`.
+    pub pages: *const u32,
+    pub dirty: *const u32,
+    pub dirty_count: u32,
+    /// Whether `live` differs from what the client last took.
+    pub live_changed: bool,
+    pub live: *const u32,
+    pub live_count: u32,
 }
 
 /// What the core needs from the client's block.
@@ -251,6 +275,7 @@ pub struct CoreApi {
     view: MorkView,
     actors: Actors,
     timings: &'static Timings,
+    blocks: MorkBlockTable,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -260,6 +285,9 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
+    if config.blocks.fault().is_some() {
+        return Err(MorkResult::BadArgument);
+    }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
         return Err(MorkResult::BadArgument);
     }
@@ -333,6 +361,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             view: MorkView::idle(0),
             actors: Actors::default(),
             timings,
+            blocks: config.blocks,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions), local: config.local }));
@@ -476,7 +505,7 @@ impl CoreApi {
             return fits;
         }
         // SAFETY: from the caller.
-        let session = match unsafe { Session::init(block, len, spec, &announcement) } {
+        let session = match unsafe { Session::init(block, len, spec, &announcement, &self.blocks) } {
             Ok(session) => session,
             Err(InitError::BadSpec) => return MorkResult::BadArgument,
             Err(InitError::BadBlock) => return MorkResult::BadBlock,
@@ -537,6 +566,41 @@ impl CoreApi {
     }
 
     /// The chunk as held, valid until the next pump.
+    /// The mesh pages to copy and to draw, until the next pump.
+    pub fn terrain(&mut self) -> Result<MorkTerrain, MorkResult> {
+        let replica = self.replica.as_mut().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        let (page_count, (headers, pages)) = (replica.page_count(), replica.page_regions());
+        let view = replica.pages();
+        let count = |list: &[u32]| u32::try_from(list.len()).expect("pages are u32");
+        Ok(MorkTerrain {
+            page_count,
+            page_quads: u32::try_from(PAGE_QUADS).expect("a page's quads"),
+            page_headers: headers.cast::<i32>(),
+            pages: pages.cast::<u32>(),
+            dirty: view.dirty.as_ptr(),
+            dirty_count: count(view.dirty),
+            live_changed: view.live_changed,
+            live: view.live.as_ptr(),
+            live_count: count(view.live),
+        })
+    }
+
+    /// The client has copied the pages the last `terrain` named, and drawn its live list.
+    pub fn terrain_taken(&mut self) -> MorkResult {
+        match self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+            Some(replica) => {
+                replica.pages_taken();
+                MorkResult::Ok
+            }
+            None => MorkResult::BadState,
+        }
+    }
+
+    /// The version of the chunk the mesh drawn of it is of, if one is.
+    pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
+        self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
+    }
+
     pub fn chunk(&self, pos: ChunkPos) -> Result<ChunkView, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         replica.chunk(pos).ok_or(MorkResult::NotHeld)

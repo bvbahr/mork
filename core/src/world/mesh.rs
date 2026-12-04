@@ -10,7 +10,7 @@
 //! is never drawn darker than the sim (D-DN5S2O3ILYK6OQWP).
 
 use super::block::{AIR, BlockId};
-use super::coords::{EDGE, VOLUME};
+use super::coords::{EDGE, VOLUME, local_xyz};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 
 /// The most quads a chunk's mesh can have: a 3D checkerboard, every block showing six faces.
@@ -84,9 +84,28 @@ impl Default for Mesher {
 /// The volume index step along each axis.
 const STEP: [isize; 3] = [1, (SIDE * SIDE) as isize, SIDE as isize];
 
+/// Whether the face of `voxel` towards `front` is seen.
+fn shows(volume: &LightVolume, voxel: usize, front: usize) -> bool {
+    let block = volume.id(voxel);
+    block != AIR && !volume.opaque(front) && volume.id(front) != block
+}
+
 impl Mesher {
     pub fn new() -> Self {
         Self { mask: vec![0; EDGE * EDGE] }
+    }
+
+    /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
+    /// are all air or buried, and need no light.
+    pub fn has_faces(volume: &LightVolume) -> bool {
+        (0..VOLUME).any(|i| {
+            let (x, y, z) = local_xyz(i);
+            let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
+            STEP.iter().any(|&step| {
+                shows(volume, voxel, voxel.wrapping_add_signed(step))
+                    || shows(volume, voxel, voxel.wrapping_sub_signed(step))
+            })
+        })
     }
 
     /// Meshes the centre chunk of `volume`, lit, into `out`, which it clears first.
@@ -123,7 +142,7 @@ impl Mesher {
                 let voxel = volume_index(c[0], c[1], c[2]);
                 let block = volume.id(voxel);
                 let front = at(voxel, normal);
-                if block == AIR || volume.opaque(front) || volume.id(front) == block {
+                if !shows(volume, voxel, front) {
                     continue;
                 }
                 let corner = |(cu, cv): (isize, isize)| {

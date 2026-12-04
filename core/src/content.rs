@@ -9,11 +9,14 @@ use std::path::Path;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
+use crate::session::MAX_MESH_PAGES;
 use crate::world::ChunkPos;
 use crate::world::block::{MorkBlockLight, MorkBlockTable, NAMES};
+use crate::world::light::MAX_LIGHT;
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // 40
@@ -343,6 +346,11 @@ pub struct ClientWorldContent {
     pub spare_slots: u32,
     /// How many actors the client draws at once; their table is part of the session block.
     pub actors: u32,
+    /// Chunk columns whose tops the client keeps, where sky light starts: every column of the
+    /// chunks held and one around them.
+    pub columns: u32,
+    /// Pages of quads the meshes of the chunks held fill, `session::PAGE_QUADS` a page.
+    pub mesh_pages: u32,
 }
 
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
@@ -369,6 +377,15 @@ impl Content for ClientContent {
         within("world.resident_chunks", self.world.resident_chunks, MAX_SLOTS)?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
         between("world.actors", self.world.actors, 0, MAX_ACTORS)?;
+        between("world.mesh_pages", self.world.mesh_pages, 1, MAX_MESH_PAGES)?;
+        // The cube's columns and the ring around it, which its edge chunks are lit from.
+        let columns = (2 * u64::from(self.visit.chunks.radius) + 3).checked_pow(2);
+        if columns.is_none_or(|columns| columns > u64::from(self.world.columns)) || self.world.columns > MAX_SLOTS {
+            return Err(format!(
+                "world.columns {} does not hold the columns visit.chunks of radius {} is lit from, or is past {MAX_SLOTS}",
+                self.world.columns, self.visit.chunks.radius
+            ));
+        }
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -385,6 +402,137 @@ impl Content for ClientContent {
                 "visit.chunks of radius {} around {:?} reaches out of the world",
                 chunks.radius, chunks.centre
             ));
+        }
+        Ok(())
+    }
+}
+
+/// The most views a scripted camera flies.
+pub const MORK_MAX_VIEWS: usize = 8;
+/// The field a view's name sits in, its NUL included; the name also names the view's shot file.
+pub const MORK_VIEW_NAME_BYTES: usize = 32;
+/// The vertical fields of view content may ask for, in degrees: past these a picture is a slit or
+/// a fisheye.
+const FOV_Y_DEGREES: std::ops::RangeInclusive<f32> = 20.0..=120.0;
+/// The farthest fog may reach, in metres: past the slots of the widest view (D-ZS43UVPNS5JBWJAV).
+const MAX_FOG_METRES: f32 = 1024.0;
+
+/// `view.json`: how the client shows the world: the resolution it draws it at, the air and light
+/// it is seen through, each block's colour, and the views a scripted camera flies. Local: how one
+/// client shows the world is no other peer's concern.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ViewContent {
+    /// The world is drawn at this size and scaled to the window; the UI draws at the window's.
+    pub render: WindowContent,
+    pub fov_y_degrees: f32,
+    pub sky: SkyContent,
+    pub fog: FogContent,
+    pub light: LightCurveContent,
+    /// Each block's colour, sRGB, keyed by its name; every block but air, which is not drawn.
+    pub blocks: BTreeMap<String, [u8; 3]>,
+    pub camera: CameraContent,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SkyContent {
+    /// sRGB; the fog fades to it too.
+    pub colour: [u8; 3],
+    /// How bright the sky is, of `MAX_LIGHT`: sky light is seen scaled by it.
+    pub level: u8,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FogContent {
+    /// Where the fog starts and where it hides everything, in metres from the eye.
+    pub start_m: f32,
+    pub end_m: f32,
+}
+
+/// What a light level looks like: a level `falloff` times as bright as the one above it, and
+/// nothing darker than `floor`, of full brightness.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LightCurveContent {
+    pub falloff: f32,
+    pub floor: f32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CameraContent {
+    /// How long the camera takes from one view to the next.
+    pub travel_ms: u32,
+    pub views: Vec<ViewPointContent>,
+}
+
+/// A view the camera holds: where the eye is and what it looks at, in metres from the world's
+/// origin, and for how long.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ViewPointContent {
+    pub name: String,
+    pub eye_m: [f64; 3],
+    pub target_m: [f64; 3],
+    pub hold_ms: u32,
+}
+
+impl Content for ViewContent {
+    const FILE: &'static str = "view.json";
+    type Scope = Local;
+
+    fn validate(&self) -> Result<(), String> {
+        within("render.width", self.render.width, MAX_WINDOW_EDGE)?;
+        within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
+        if !FOV_Y_DEGREES.contains(&self.fov_y_degrees) {
+            return Err(format!("fov_y_degrees {} is outside {FOV_Y_DEGREES:?}", self.fov_y_degrees));
+        }
+        between("sky.level", u32::from(self.sky.level), 0, u32::from(MAX_LIGHT))?;
+        let fog = self.fog;
+        if !(0.0 <= fog.start_m && fog.start_m < fog.end_m && fog.end_m <= MAX_FOG_METRES) {
+            return Err(format!(
+                "fog from {} m to {} m is not a range within 0..={MAX_FOG_METRES}",
+                fog.start_m, fog.end_m
+            ));
+        }
+        let light = self.light;
+        if !(light.falloff > 0.0 && light.falloff <= 1.0 && (0.0..1.0).contains(&light.floor)) {
+            return Err(format!(
+                "light.falloff {} or light.floor {} is outside (0, 1] or [0, 1)",
+                light.falloff, light.floor
+            ));
+        }
+        let drawn = &NAMES[1..];
+        if let Some(missing) = drawn.iter().find(|name| !self.blocks.contains_key(**name)) {
+            return Err(format!("block {missing} has no colour"));
+        }
+        if let Some(unknown) = self.blocks.keys().find(|name| !drawn.contains(&name.as_str())) {
+            return Err(format!("block {unknown} is not one the world draws"));
+        }
+        let views = &self.camera.views;
+        if !(1..=MORK_MAX_VIEWS).contains(&views.len()) {
+            return Err(format!("camera.views holds {} views, outside 1..={MORK_MAX_VIEWS}", views.len()));
+        }
+        for view in views {
+            let named = (1..MORK_VIEW_NAME_BYTES).contains(&view.name.len())
+                && view.name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+            if !named {
+                return Err(format!(
+                    "view {:?} is not a name of a-z, 0-9 and '-' shorter than {MORK_VIEW_NAME_BYTES}",
+                    view.name
+                ));
+            }
+            let (Some(eye), Some(target)) =
+                (MorkPosition::at_metres(view.eye_m), MorkPosition::at_metres(view.target_m))
+            else {
+                return Err(format!("view {} lies outside the world", view.name));
+            };
+            let aim = eye.to(&target);
+            if aim.iter().any(|d| d.abs() > MAX_MOVE_METRES) || aim.iter().all(|d| *d == 0.0) {
+                return Err(format!("view {} looks at itself, or at a point too far to aim at", view.name));
+            }
         }
         Ok(())
     }
@@ -503,7 +651,6 @@ pub(crate) mod tests_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::light::MAX_LIGHT;
 
     fn shipped() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")
@@ -529,6 +676,8 @@ mod tests {
         assert!(ClientContent::load(&shipped()).is_ok());
         assert!(ActorsContent::load(&shipped()).is_ok());
         assert!(BlocksContent::load(&shipped()).is_ok());
+        let view = ViewContent::load(&shipped());
+        assert!(view.is_ok(), "{view:?}");
     }
 
     #[test]
@@ -643,8 +792,21 @@ mod tests {
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
-                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0}}}}"#
+                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "columns": 64,
+                           "mesh_pages": 64}}}}"#
         ))
+    }
+
+    #[test]
+    fn the_columns_hold_the_ring_around_the_visit() {
+        let columns = |radius: u32, columns: u32| {
+            let chunks = format!(r#"{{"centre": [0, 1, 0], "radius": {radius}}}"#);
+            let content = client_with(1280, &chunks, 512, 8).expect("a client");
+            ClientContent { world: ClientWorldContent { columns, ..content.world }, ..content }.validate().is_ok()
+        };
+        assert!(columns(1, 25) && columns(1, MAX_SLOTS));
+        assert!(!columns(1, 24), "a radius of 1 is lit from 5 by 5 columns");
+        assert!(!columns(1, MAX_SLOTS + 1));
     }
 
     #[test]

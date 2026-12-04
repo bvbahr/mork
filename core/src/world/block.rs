@@ -18,6 +18,9 @@ pub const LAMP: BlockId = 8;
 /// The number of block ids worldgen and edits may use.
 pub const KINDS: u32 = 9;
 
+/// `KINDS`, by the name the C API's header gives it.
+pub const MORK_BLOCK_KINDS: usize = KINDS as usize;
+
 /// What each id is called, which the content identity covers: two palettes of the same size whose
 /// ids mean other blocks are other worlds. Slice 5b replaces it with the names content gives.
 pub const NAMES: [&str; KINDS as usize] =
@@ -38,7 +41,7 @@ pub struct MorkBlockLight {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkBlockTable {
-    pub blocks: [MorkBlockLight; KINDS as usize],
+    pub blocks: [MorkBlockLight; MORK_BLOCK_KINDS],
 }
 
 impl MorkBlockTable {

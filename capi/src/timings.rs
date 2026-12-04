@@ -45,11 +45,15 @@ pub enum MorkTiming {
     GpuActors = 10,
     /// The GPU's time on a frame's uploads, from timer queries.
     GpuUpload = 11,
+    /// The GPU's time on a frame's terrain, from timer queries.
+    GpuTerrain = 12,
+    /// A worker's mesh job, from its start to its end: one chunk lit and meshed.
+    MeshJob = 13,
 }
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -62,6 +66,8 @@ impl MorkTiming {
         Self::ActorsScript,
         Self::GpuActors,
         Self::GpuUpload,
+        Self::GpuTerrain,
+        Self::MeshJob,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -85,6 +91,7 @@ pub struct Timings {
     actors_script: Histogram,
     gpu_actors: Histogram,
     gpu_upload: Histogram,
+    gpu_terrain: Histogram,
 }
 
 impl Timings {
@@ -120,7 +127,12 @@ impl Timings {
             MorkTiming::ActorsScript => &self.actors_script,
             MorkTiming::GpuActors => &self.gpu_actors,
             MorkTiming::GpuUpload => &self.gpu_upload,
-            MorkTiming::Pump | MorkTiming::WorkerJob | MorkTiming::WorkerLatency | MorkTiming::ActorsPump => {
+            MorkTiming::GpuTerrain => &self.gpu_terrain,
+            MorkTiming::Pump
+            | MorkTiming::WorkerJob
+            | MorkTiming::WorkerLatency
+            | MorkTiming::ActorsPump
+            | MorkTiming::MeshJob => {
                 return false;
             }
         };
@@ -141,6 +153,8 @@ impl Timings {
             MorkTiming::ActorsScript => self.actors_script.summary(),
             MorkTiming::GpuActors => self.gpu_actors.summary(),
             MorkTiming::GpuUpload => self.gpu_upload.summary(),
+            MorkTiming::GpuTerrain => self.gpu_terrain.summary(),
+            MorkTiming::MeshJob => pool.meshing(),
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,
         }
@@ -164,7 +178,13 @@ mod tests {
     #[test]
     fn the_client_records_its_own_timings_and_not_the_cores() {
         let (timings, pool) = (Timings::default(), Pool::new());
-        let cores = [MorkTiming::Pump, MorkTiming::WorkerJob, MorkTiming::WorkerLatency, MorkTiming::ActorsPump];
+        let cores = [
+            MorkTiming::Pump,
+            MorkTiming::WorkerJob,
+            MorkTiming::WorkerLatency,
+            MorkTiming::ActorsPump,
+            MorkTiming::MeshJob,
+        ];
         for timing in MorkTiming::ALL {
             let recorded = timings.record_clients(timing, Duration::from_micros(5));
             assert_eq!(recorded, !cores.contains(&timing), "{timing:?}");

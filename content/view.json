@@ -1,0 +1,25 @@
+{
+  "render": { "width": 1280, "height": 720 },
+  "fov_y_degrees": 70,
+  "sky": { "colour": [150, 185, 225], "level": 15 },
+  "fog": { "start_m": 48, "end_m": 72 },
+  "light": { "falloff": 0.8, "floor": 0.04 },
+  "blocks": {
+    "stone": [128, 128, 132],
+    "dirt": [121, 85, 58],
+    "grass": [96, 140, 64],
+    "brick": [150, 70, 55],
+    "concrete": [170, 170, 165],
+    "glass": [180, 210, 225],
+    "spawn-kit": [220, 180, 40],
+    "lamp": [255, 240, 200]
+  },
+  "camera": {
+    "travel_ms": 2500,
+    "views": [
+      { "name": "near", "eye_m": [2, 11, -4], "target_m": [12, 4, 6], "hold_ms": 1500 },
+      { "name": "far", "eye_m": [-60, 60, -60], "target_m": [20, 0, 20], "hold_ms": 1500 },
+      { "name": "cave", "eye_m": [-62, 6.2, -5], "target_m": [-56, 6, -5], "hold_ms": 1500 }
+    ]
+  }
+}

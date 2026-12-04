@@ -162,6 +162,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .link_seed = options->seed,
         .local = settings->local,
         .crash_log_path = options->crash_log,
+        .blocks = settings->blocks,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);

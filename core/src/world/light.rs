@@ -67,6 +67,11 @@ pub const fn neighbour_column(dx: i32, dz: i32) -> usize {
     ((dx + 1) + 3 * (dz + 1)) as usize
 }
 
+/// The offset from the centre of neighbour column `c`.
+pub const fn neighbour_column_offset(c: usize) -> [i32; 2] {
+    [(c % 3) as i32 - 1, (c / 3) as i32 - 1]
+}
+
 /// A voxel's index in the volume, from its coordinates in it.
 pub const fn volume_index(x: usize, y: usize, z: usize) -> usize {
     x + SIDE * (z + SIDE * y)
@@ -373,6 +378,10 @@ mod tests {
             assert_eq!(neighbour(dx, dy, dz), n);
         }
         assert_eq!(neighbour(0, 0, 0), 13);
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [dx, dz] = neighbour_column_offset(c);
+            assert_eq!(neighbour_column(dx, dz), c);
+        }
         assert_eq!(neighbour_column(0, 0), 4);
     }
 }
