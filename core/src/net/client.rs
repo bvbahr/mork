@@ -19,6 +19,7 @@ use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::{SERVER_NAME, client_config};
 use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
+use crate::announcement::MorkAnnouncement;
 use crate::protocol::{CloseCode, Message, Tag, chunk_answer_in, digests_in};
 use crate::shared::{Command, Event, Shared};
 
@@ -34,6 +35,9 @@ const ANSWERS_AHEAD: usize = 4;
 pub struct Link {
     pub counters: Arc<LinkCounters>,
     pub conditions: Option<LinkConditions>,
+    /// What this client is, for the server to judge in the hello and for the client to hold what
+    /// the server announces against.
+    pub local: MorkAnnouncement,
 }
 
 /// Serves commands until the runtime is dropped.
@@ -94,11 +98,25 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
         .map_err(|_| Failure(MorkFailure::Connect))?;
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut scratch = Vec::new();
-    write_message(&mut send, &Message::Hello, &mut scratch).await?;
+    write_message(&mut send, &Message::Hello { protocol_version: link.local.protocol_version }, &mut scratch).await?;
 
     read_frame(&mut recv, &mut scratch).await?;
-    let Some(Message::Welcome { tick_hz, tick, terrain_seed }) = Message::decode(&scratch) else {
-        return Err(Failure(MorkFailure::Protocol));
+    let (tick_hz, tick, terrain_seed) = match Message::decode(&scratch) {
+        Some(Message::Welcome { tick_hz, tick, terrain_seed, announcement }) => {
+            shared.announce(announcement);
+            if let Some(reason) = link.local.disagreement(&announcement) {
+                say_goodbye(&connection, &mut send, &mut scratch).await;
+                shared.emit(Event::Declined(reason)).await;
+                return Ok(());
+            }
+            (tick_hz, tick, terrain_seed)
+        }
+        Some(Message::Declined { reason }) => {
+            close(&connection, CloseCode::Done);
+            shared.emit(Event::Declined(reason)).await;
+            return Ok(());
+        }
+        _ => return Err(Failure(MorkFailure::Protocol)),
     };
     shared.emit(Event::Connected { tick_hz, tick, terrain_seed }).await;
 

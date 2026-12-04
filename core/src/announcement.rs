@@ -1,0 +1,193 @@
+//! What a server tells a client about its world before it streams it, and what a client holds to
+//! compare it with. The session block is sized from the server's (D-VJ4AJBXXRDPTBKNA), the
+//! handshake refuses a client the two disagree for, and the same type is the client's own side of
+//! that comparison, so one function judges both.
+
+use std::path::Path;
+
+use crate::content::{AssetsContent, Content, ContentError};
+use crate::identity::{BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity};
+use crate::protocol::{JoinRefusal, PROTOCOL_VERSION};
+use crate::world::VoxelWidth;
+use crate::world::block::KINDS;
+use crate::world::worldgen::WORLDGEN_VERSION;
+
+/// The most packs an announcement lists.
+pub const MORK_MAX_PACKS: usize = 8;
+
+/// The longest pack name, in bytes.
+pub const MORK_PACK_NAME_BYTES: usize = 32;
+
+/// A fixed-size record, so that it lives in the core's blocks and crosses the C API as plain data.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkAnnouncement {
+    /// The commit the announcing build was made from, NUL-padded; informational (`identity::BUILD_ID`).
+    pub build_id: [u8; MORK_BUILD_ID_BYTES],
+    pub protocol_version: u32,
+    pub worldgen_version: u32,
+    /// How many block ids the world uses: the ids are `0..block_kinds`.
+    pub block_kinds: u32,
+    /// How many of `packs` are names.
+    pub pack_count: u32,
+    pub content: MorkContentIdentity,
+    /// The packs the world runs, each NUL-padded.
+    pub packs: [[u8; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+}
+
+/// The text a NUL-padded field holds; `None` unless it is printable ASCII followed by nothing but NULs.
+fn padded_text(field: &[u8]) -> Option<&str> {
+    let end = field.iter().position(|byte| *byte == 0).unwrap_or(field.len());
+    let (text, padding) = field.split_at(end);
+    let printable = text.iter().all(u8::is_ascii_graphic);
+    (printable && padding.iter().all(|byte| *byte == 0)).then(|| std::str::from_utf8(text).ok()).flatten()
+}
+
+impl MorkAnnouncement {
+    /// What this build announces, or compares against, with the content in `folder`.
+    pub fn of_this_build(folder: &Path) -> Result<Self, ContentError> {
+        let assets = AssetsContent::load(folder)?;
+        let mut structural = IdentityHasher::new();
+        structural.u32(KINDS);
+        assets.feed_structural(&mut structural);
+        // The full digest continues from the structural one, so it covers everything it does.
+        let mut full = structural;
+        assets.feed_tunable(&mut full);
+        let mut packs = [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS];
+        for (field, name) in packs.iter_mut().zip(&assets.packs) {
+            field[..name.len()].copy_from_slice(name.as_bytes());
+        }
+        Ok(Self {
+            build_id: BUILD_ID,
+            protocol_version: PROTOCOL_VERSION,
+            worldgen_version: WORLDGEN_VERSION,
+            block_kinds: KINDS,
+            pack_count: u32::try_from(assets.packs.len()).expect("the content check bounds the packs"),
+            content: MorkContentIdentity { structural: structural.finish(), full: full.finish() },
+            packs,
+        })
+    }
+
+    pub fn voxel_width(&self) -> Option<VoxelWidth> {
+        VoxelWidth::for_kinds(self.block_kinds)
+    }
+
+    /// The build id as text.
+    pub fn build(&self) -> Option<&str> {
+        padded_text(&self.build_id)
+    }
+
+    /// The names of the packs the world runs.
+    pub fn pack_names(&self) -> impl Iterator<Item = &str> {
+        self.packs.iter().take(self.pack_count as usize).filter_map(|field| padded_text(field))
+    }
+
+    /// Whether the record holds what a peer may send: text where text goes, nothing past the packs
+    /// it counts, and a palette the chunk store can hold. The wire accepts nothing else.
+    pub fn is_well_formed(&self) -> bool {
+        let count = self.pack_count as usize;
+        count <= MORK_MAX_PACKS
+            && self.build().is_some()
+            && self.voxel_width().is_some()
+            && self.packs[..count].iter().all(|field| padded_text(field).is_some_and(|name| !name.is_empty()))
+            && self.packs[count..].iter().flatten().all(|byte| *byte == 0)
+    }
+
+    /// Why a client that holds `self` cannot play on a server that announces `theirs`; the first
+    /// that applies, in the order a peer can still be understood: what the wire means, what the
+    /// world is made of, what its values are. The build id is not compared (`identity::BUILD_ID`).
+    pub fn disagreement(&self, theirs: &Self) -> Option<JoinRefusal> {
+        self.protocol_disagreement(theirs.protocol_version).or({
+            if self.worldgen_version != theirs.worldgen_version {
+                Some(JoinRefusal::WorldgenVersion)
+            } else if self.content.structural != theirs.content.structural {
+                Some(JoinRefusal::StructuralContent)
+            } else if self.content.full != theirs.content.full {
+                Some(JoinRefusal::FullContent)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The first check, alone: all a server knows of a client before it has answered its hello.
+    pub fn protocol_disagreement(&self, theirs: u32) -> Option<JoinRefusal> {
+        (self.protocol_version != theirs).then_some(JoinRefusal::ProtocolVersion)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shipped() -> MorkAnnouncement {
+        MorkAnnouncement::of_this_build(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
+            .expect("the shipped content announces")
+    }
+
+    #[test]
+    fn this_builds_announcement_is_well_formed_and_agrees_with_itself() {
+        let announcement = shipped();
+        assert!(announcement.is_well_formed());
+        assert_eq!(announcement.disagreement(&announcement), None);
+        assert!(announcement.pack_names().eq(["skelly.bestiary"]));
+        assert_eq!(announcement.block_kinds, KINDS);
+    }
+
+    #[test]
+    fn each_disagreement_is_named_in_the_order_a_peer_can_still_be_understood() {
+        let ours = shipped();
+        let skewed = |change: fn(&mut MorkAnnouncement)| {
+            let mut theirs = ours;
+            change(&mut theirs);
+            ours.disagreement(&theirs)
+        };
+        assert_eq!(skewed(|theirs| theirs.build_id = [b'x'; MORK_BUILD_ID_BYTES]), None, "a build is not compared");
+        assert_eq!(skewed(|theirs| theirs.protocol_version += 1), Some(JoinRefusal::ProtocolVersion));
+        assert_eq!(skewed(|theirs| theirs.worldgen_version += 1), Some(JoinRefusal::WorldgenVersion));
+        assert_eq!(skewed(|theirs| theirs.content.structural += 1), Some(JoinRefusal::StructuralContent));
+        assert_eq!(skewed(|theirs| theirs.content.full += 1), Some(JoinRefusal::FullContent));
+        let everything = |theirs: &mut MorkAnnouncement| {
+            theirs.protocol_version += 1;
+            theirs.worldgen_version += 1;
+            theirs.content.structural += 1;
+        };
+        assert_eq!(skewed(everything), Some(JoinRefusal::ProtocolVersion));
+    }
+
+    #[test]
+    fn tuning_a_value_keeps_the_structural_identity_and_a_new_pack_changes_it() {
+        let shipped = shipped();
+        let folder = std::env::temp_dir().join(format!("mork-announcement-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a scratch folder");
+        let announce = |assets: &str| {
+            std::fs::write(folder.join(AssetsContent::FILE), assets).expect("the scratch file");
+            MorkAnnouncement::of_this_build(&folder).expect("the content announces")
+        };
+        let retuned = announce(r#"{"release": "v9", "packs": ["skelly.bestiary"], "models": ["shambler"]}"#);
+        assert_eq!(retuned.content.structural, shipped.content.structural);
+        assert_ne!(retuned.content.full, shipped.content.full);
+        let extended =
+            announce(r#"{"release": "v0.16.0", "packs": ["skelly.bestiary", "more"], "models": ["shambler"]}"#);
+        assert_ne!(extended.content.structural, shipped.content.structural);
+        assert!(extended.pack_names().eq(["skelly.bestiary", "more"]));
+        std::fs::remove_dir_all(&folder).expect("the scratch folder goes");
+    }
+
+    #[test]
+    fn a_record_no_build_makes_is_not_well_formed() {
+        let well = shipped();
+        let broken = |change: fn(&mut MorkAnnouncement)| {
+            let mut announcement = well;
+            change(&mut announcement);
+            announcement.is_well_formed()
+        };
+        assert!(!broken(|a| a.pack_count = u32::try_from(MORK_MAX_PACKS).expect("a few packs") + 1));
+        assert!(!broken(|a| a.pack_count = 0), "a name past the count");
+        assert!(!broken(|a| a.packs[0][0] = 0), "a counted pack without a name");
+        assert!(!broken(|a| a.packs[0][1] = b' '), "a space is not printable name text");
+        assert!(!broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'x'), "text after padding");
+        assert!(!broken(|a| a.block_kinds = 0));
+        assert!(!broken(|a| a.block_kinds = u32::MAX));
+    }
+}
