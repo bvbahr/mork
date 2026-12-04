@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Build output stays inside the workspace, where the cache step below can reach it.
+  MORK_BUILD: ${{ github.workspace }}/build
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc curl xvfb pkg-config libgl-dev libx11-dev libxi-dev libxcursor-dev
+      - uses: jdx/mise-action@v2
+      - name: Check
+        run: mise run check
+      - name: Test
+        run: mise run test
+      - name: Pinned assets
+        run: mise run assets -- --remote
+
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends curl pkg-config
+      - uses: jdx/mise-action@v2
+      - name: Cross-build for Windows
+        run: mise run build-windows

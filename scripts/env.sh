@@ -1,3 +1,4 @@
+# shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
 # Sourced by the build scripts: where things live. Everything generated goes under MORK_BUILD.
 
 here=$(cd "$(dirname "$0")/.." && pwd)

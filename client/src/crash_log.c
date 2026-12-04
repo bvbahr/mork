@@ -23,6 +23,17 @@
 
 static char log_path[PATH_CAPACITY];
 
+/* Keeps a copy of the path for the handler, cut short if it does not fit. */
+static void remember_path(const char *path)
+{
+    size_t length = strlen(path);
+    if (length >= PATH_CAPACITY) {
+        length = PATH_CAPACITY - 1;
+    }
+    memcpy(log_path, path, length);
+    log_path[length] = '\0';
+}
+
 /* Everything below runs inside a crash handler: only async-signal-safe calls, no stdio, no malloc. */
 
 static size_t format_decimal(char *out, uint64_t value)
@@ -82,7 +93,7 @@ static void on_abort(int signal_number)
 
 void crash_log_install(const char *path)
 {
-    strncpy(log_path, path, PATH_CAPACITY - 1);
+    remember_path(path);
     SetUnhandledExceptionFilter(on_exception);
     signal(SIGABRT, on_abort);
 }
@@ -119,7 +130,7 @@ static void on_signal(int signal_number)
 
 void crash_log_install(const char *path)
 {
-    strncpy(log_path, path, PATH_CAPACITY - 1);
+    remember_path(path);
     struct sigaction action;
     memset(&action, 0, sizeof action);
     action.sa_handler = on_signal;

@@ -51,11 +51,7 @@ case "$variant" in
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;
 esac
 
-# The header comes from the Rust source, never from a committed file.
-mkdir -p "$include_dir"
-(cd "$here" && cbindgen --config core/cbindgen.toml --crate mork-core \
-    --output "$include_dir/mork_core.h" 2>&1 | grep -v '^WARN' || true)
-[ -s "$include_dir/mork_core.h" ] || { echo "build: header generation failed" >&2; exit 1; }
+"$here/scripts/header.sh"
 
 # The linker wrapper and the C compiler cargo's build scripts use for ring's C and assembly.
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty

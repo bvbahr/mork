@@ -1,7 +1,7 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
 # Three scenarios: a clean visit, a visit over a slow and lossy link, and a deliberate crash that
-# must leave a crash log. Windows runs under wine, which is opt-in (see the run task).
+# must leave a crash log. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
@@ -17,32 +17,26 @@ runner=""
 client=$(client_binary "$variant")
 server=$(server_binary "$variant")
 
-# start_server <name> [server flags]: serves one session, then exits. Sets <name>_pid and <name>_addr.
+# start_server <name>: serves one session, then exits. Sets server_pid, server_log and server_addr.
 start_server() {
-    name=$1
-    shift
-    log=$run_dir/server-$name.log
+    server_log=$run_dir/server-$1.log
     # shellcheck disable=SC2086 # the runner is a command or empty
-    timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions 1 "$@" > "$log" 2>&1 &
-    eval "${name}_pid=$!"
+    timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions 1 > "$server_log" 2>&1 &
+    server_pid=$!
     for _ in $(seq 100); do
-        address=$(tr -d '\r' < "$log" | awk '/^listening /{print $2}')
-        if [ -n "$address" ]; then
-            eval "${name}_addr=$address"
-            return
-        fi
+        server_addr=$(tr -d '\r' < "$server_log" | awk '/^listening /{print $2}')
+        [ -z "$server_addr" ] || return 0
         sleep 0.1
     done
-    echo "server $name did not start; log:" >&2
-    cat "$log" >&2
+    echo "server $1 did not start; log:" >&2
+    cat "$server_log" >&2
     return 1
 }
 
-# stop_server <name>: fails unless the server ended cleanly after serving its session.
+# stop_server: fails unless the server ended cleanly after serving its session.
 stop_server() {
-    eval "pid=\$$1_pid"
-    wait "$pid" || { echo "server $1 failed:" >&2; cat "$run_dir/server-$1.log" >&2; return 1; }
-    grep -q 'sessions' "$run_dir/server-$1.log" || { echo "server $1 reported nothing" >&2; return 1; }
+    wait "$server_pid" || { echo "the server failed:" >&2; cat "$server_log" >&2; return 1; }
+    grep -q '^sessions' "$server_log" || { echo "the server reported no sessions" >&2; return 1; }
 }
 
 # visit <name> [client flags]: one visit to a fresh server.
@@ -50,13 +44,12 @@ visit() {
     name=$1
     shift
     start_server "$name"
-    eval "address=\$${name}_addr"
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" "$@" "$address" > "$run_dir/client-$name.log" 2>&1 \
+    timeout 60 $runner "$client" "$@" "$server_addr" > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
         || { echo "FAIL: client $name did not report OK" >&2; return 1; }
-    stop_server "$name"
+    stop_server
     echo "ok: $name"
 }
 
@@ -68,11 +61,11 @@ crash_log=$run_dir/crash.log
 start_server crash
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --crash-log "$crash_log" --crash-test "$crash_addr" > /dev/null 2>&1
+timeout 60 $runner "$client" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
 status=$?
 set -e
-kill "$crash_pid" 2> /dev/null || true
-wait "$crash_pid" 2> /dev/null || true
+kill "$server_pid" 2> /dev/null || true
+wait "$server_pid" 2> /dev/null || true
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
 grep -q 'mork-client FATAL' "$crash_log" || { echo "FAIL: no crash record in $crash_log" >&2; exit 1; }
 echo "ok: crash log"

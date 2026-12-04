@@ -1,0 +1,4 @@
+#!/bin/sh
+#MISE description="Formatting and static analysis for Rust, C, shell and the CI workflow, within a time budget"
+set -eu
+exec scripts/check.sh

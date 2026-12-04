@@ -18,7 +18,7 @@ fn fetch(remote: bool) -> Result<(), Box<dyn Error>> {
     pin.agrees_with(&content)?;
 
     let cache = Cache::new(Cache::default_root());
-    let get =|name: &str, file: &PinnedFile| -> Result<Vec<u8>, CacheError> {
+    let get = |name: &str, file: &PinnedFile| -> Result<Vec<u8>, CacheError> {
         let bytes = cache.ensure(file, || download(&pin, file))?;
         println!("{name}: {} ({} bytes)", file.sha256, bytes.len());
         Ok(bytes)

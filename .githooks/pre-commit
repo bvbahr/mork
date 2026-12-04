@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the check before every commit. Enable it once per clone: git config core.hooksPath .githooks
+exec mise run check
