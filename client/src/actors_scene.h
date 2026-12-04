@@ -9,21 +9,21 @@
 #include "mork_core.h"
 
 /* The actors the windowed client shows: it lends the core a content block for the kinds, and once a
-   session holds a table it spawns a crowd there, drives it, has the core compose it, and draws it
-   with the camera circling it. When the session ends the last frame composed stays drawn. The
+   session holds a table it spawns a crowd there, drives it, has the core compose it for the
+   camera's eye, and draws it. When the session ends the last frame composed stays drawn. The
    content block is the client's, freed only after the core is shut down. */
 
 typedef struct ActorsScene {
     MorkCore *core;
+    const float *sky;
     void *content_block;
     uint64_t content_bytes;
     /* Whether the crowd was spawned. */
     bool started;
     Crowd crowd;
     ActorsRenderer renderer;
-    Camera camera;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
-       call, so uploaded in the same frame's pass, and then let go. */
+       call, so uploaded in the same frame, and then let go. */
     MorkActorsView view;
     bool composed;
 } ActorsScene;
@@ -34,20 +34,22 @@ typedef struct ActorsScene {
 bool actors_scene_possible(const Options *options);
 
 /* Loads the kinds into a content block, before any session that holds actors is sized, and makes
-   room for a crowd of `count`. False, after saying why on stderr, when the content or the core
-   refuses. */
-bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count);
+   room for a crowd of `count`, seen through fog that fades to `sky`, which must outlive the scene.
+   False, after saying why on stderr, when the content or the core refuses. */
+bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
+                       const float sky[3]);
 
-/* One frame's actors, before the frame's pass, while a session holds them: the first call spawns
+/* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
-   and composed. False, after saying why on stderr, on any refusal. */
-bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt);
+   and composed as seen from `eye`. False, after saying why on stderr, on any refusal. */
+bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye);
 
-/* Inside the frame's pass, with no actor call since the update: the ground and the actors last
-   composed, once there are any, uploading this frame's composition first. The upload is made in the
-   pass, after its clear has taken the wait for the screen, so that the wait never lands in it
-   (gpu.h). */
-void actors_scene_draw(ActorsScene *scene, float aspect);
+/* With no actor call since the update, among the frame's uploads (gpu.h): this frame's composition,
+   if there is one. */
+void actors_scene_upload(ActorsScene *scene);
+
+/* Inside the world's pass: the actors last uploaded, once there are any. */
+void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect);
 
 /* After the core is shut down: the content block and the crowd go back to the heap. */
 void actors_scene_release(ActorsScene *scene);

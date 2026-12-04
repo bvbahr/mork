@@ -1,0 +1,69 @@
+#ifndef MORK_CLIENT_TERRAIN_H
+#define MORK_CLIENT_TERRAIN_H
+
+#include <stdint.h>
+
+#include "camera.h"
+#include "mork_core.h"
+#include "sokol_gfx.h"
+
+/* Draws the terrain the session holds in one draw (D-ZS43UVPNS5JBWJAV). The GPU mirrors the core's
+   mesh pages one to one in storage buffers, quads and headers alike, copying only the pages the
+   core says changed, and holds the list of pages to draw. The vertex shader makes each quad's six
+   vertices from its packed words, placed relative to the camera's chunk, so precision never falls
+   off with distance from the world's origin; a page's slots past its quad count draw nothing. GL
+   only for now: the shaders are GLSL 4.3, which storage buffers need. */
+
+/* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms, laid out
+   as it takes them. */
+typedef struct TerrainLight {
+    /* The sky's colour, and sky light's share of full brightness. */
+    float sky[4];
+    /* Where the fog starts and where it hides everything, in metres. */
+    float fog[4];
+    /* The light curve's falloff and floor, an occluded corner's share, and the brightest level. */
+    float curve[4];
+    /* Each face's share, by face; two vec4s. */
+    float faces[8];
+    float colours[MORK_BLOCK_KINDS][4];
+} TerrainLight;
+
+typedef struct TerrainRenderer {
+    uint32_t page_count;
+    /* The GPU's copies, which the draw reads, and the staging buffers each frame's changes are
+       written to and copied from. */
+    sg_buffer quads;
+    sg_buffer headers;
+    sg_buffer live;
+    sg_buffer quads_staging;
+    sg_buffer headers_staging;
+    sg_buffer live_staging;
+    sg_view quads_view;
+    sg_view headers_view;
+    sg_view live_view;
+    sg_pipeline pipeline;
+    /* The pages drawn, as last uploaded. */
+    uint32_t live_count;
+    /* The frame's changed pages, sorted so neighbours copy as one. */
+    uint32_t *changed;
+    TerrainLight light;
+} TerrainRenderer;
+
+/* Whether the graphics backend in use is one the terrain has shaders for. */
+bool terrain_supported(void);
+
+/* Makes room on the GPU for a session's `page_count` pages, drawn as `view` says. False, after
+   saying why on stderr, when the GPU cannot hold them or refuses. */
+bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view);
+void terrain_shutdown(TerrainRenderer *renderer);
+
+/* Among the frame's uploads (gpu.h), outside any pass, while a session is held: copies the pages
+   the core says changed and the list of pages to draw, and tells the core they are taken. They
+   stay drawn until the next upload, so the session may end before the draw. False, after saying
+   why on stderr, when the core refuses. */
+bool terrain_upload(TerrainRenderer *renderer, MorkCore *core);
+
+/* Inside the world's pass: the pages last uploaded. */
+void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect);
+
+#endif

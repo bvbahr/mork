@@ -1,11 +1,13 @@
-/* The windowed client: the visit, shown as text over the actors its session holds. One core pump
-   per frame. With --shot PATH it saves a screenshot once the visit is done, then quits. */
+/* The windowed client: the visit, shown as text over the world its session holds, terrain and
+   actors, seen from the camera content scripts. One core pump per frame. With --shot PATH it saves
+   a screenshot once the visit is done, then quits. */
 
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "actors_scene.h"
+#include "camera.h"
 #include "gpu.h"
 #include "launch.h"
 #include "mork_core.h"
@@ -16,15 +18,19 @@
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
 #include "sokol_log.h"
+#include "terrain.h"
 #include "visit.h"
+#include "world_target.h"
 /* After sokol_gfx.h, which it builds on. */
 #include "sokol_debugtext.h"
 
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
 constexpr int FRAMES_AFTER_DONE = 5;
 constexpr float TEXT_SCALE = 0.67f;
+constexpr size_t SHOT_PATH_CAPACITY = 1024;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
+/* What the window shows around the world, and in place of it where there is none. */
 static const sg_color NIGHT = { 0.06f, 0.07f, 0.10f, 1.0f };
 
 static const char *state_name(MorkConnState state)
@@ -53,7 +59,15 @@ static struct {
     MorkSettings settings;
     Host host;
     Visit visit;
+    /* Whether this client draws the world at all: a backend with no world shaders shows the text
+       alone. */
+    bool world;
+    WorldTarget target;
+    TerrainRenderer terrain;
+    CameraPath path;
+    Camera camera;
     ActorsScene actors;
+    bool world_failed;
     bool actors_failed;
     /* Frames begun, and when the last one began. */
     uint64_t frames;
@@ -62,6 +76,21 @@ static struct {
     bool shot_failed;
     bool core_refused;
 } app;
+
+/* The world's target, terrain and camera, when this backend can draw them. False, after saying why,
+   when it should and cannot. */
+static bool open_world(void)
+{
+    app.world = world_target_supported() && terrain_supported();
+    if (!app.world) {
+        printf("world: left out, as this graphics backend has no world shaders yet\n");
+        return true;
+    }
+    const MorkViewSettings *view = &app.settings.view;
+    camera_path_init(&app.path, view);
+    return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
+        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view);
+}
 
 static void init(void)
 {
@@ -75,13 +104,19 @@ static void init(void)
         sapp_quit();
         return;
     }
+    if (!open_world()) {
+        app.world_failed = true;
+        sapp_quit();
+        return;
+    }
     /* The kinds are loaded before the visit sizes a session that holds actors; a client that cannot
-       show them has none in its session. */
-    if (app.settings.session.actors > 0 && !actors_scene_possible(&app.options)) {
+       show them has none in its session. They stand in the world, so one without it has none. */
+    if (app.settings.session.actors > 0 && (!app.world || !actors_scene_possible(&app.options))) {
         app.settings.session.actors = 0;
     }
     if (app.settings.session.actors > 0
-        && !actors_scene_load(&app.actors, app.host.core, &app.options, app.settings.session.actors)) {
+        && !actors_scene_load(&app.actors, app.host.core, &app.options, app.settings.session.actors,
+                              app.settings.view.sky_colour)) {
         app.actors_failed = true;
         sapp_quit();
         return;
@@ -101,6 +136,7 @@ static void draw_text(const MorkView *view)
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
     sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
                 view->world.chunks_wanted);
+    sdtx_printf("terrain    : %" PRIu32 " pages drawn\n", app.terrain.live_count);
     sdtx_printf("actors     : %" PRIu32 "\n", app.actors.crowd.count);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
                 view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
@@ -113,6 +149,17 @@ static void draw_text(const MorkView *view)
     }
 }
 
+/* The camera where its path is: it holds the first view until every chunk is in, then flies. Sets
+   `*ended` to the view whose hold ends with this frame, or to -1. */
+static bool place_camera(int32_t *ended)
+{
+    uint64_t now = now_ms();
+    if (app.visit.playable && !app.path.started) {
+        camera_path_start(&app.path, now);
+    }
+    return camera_path_step(&app.path, now, &app.camera, ended);
+}
+
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. */
 static bool update_actors(void)
 {
@@ -121,7 +168,35 @@ static bool update_actors(void)
     }
     MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],
                                        app.settings.visit_centre[2] } };
-    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration());
+    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &app.camera.eye);
+}
+
+/* The frame's changes to the world on the GPU, outside any pass: the terrain's while a session
+   holds it, then the actors'. */
+static bool upload_world(MorkCore *core)
+{
+    gpu_span_begin(GPU_SPAN_UPLOAD);
+    bool uploaded = true;
+    if (app.visit.stage == VISIT_LISTEN) {
+        CpuScope terrain = cpu_scope_begin();
+        uploaded = terrain_upload(&app.terrain, core);
+        cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
+    }
+    actors_scene_upload(&app.actors);
+    gpu_span_end(GPU_SPAN_UPLOAD);
+    return uploaded;
+}
+
+static void draw_world(void)
+{
+    const float *sky = app.settings.view.sky_colour;
+    float aspect = (float)app.target.width / (float)app.target.height;
+    world_target_begin(&app.target, (sg_color){ sky[0], sky[1], sky[2], 1.0f });
+    gpu_span_begin(GPU_SPAN_TERRAIN);
+    terrain_draw(&app.terrain, &app.camera, aspect);
+    gpu_span_end(GPU_SPAN_TERRAIN);
+    actors_scene_draw(&app.actors, &app.camera, aspect);
+    sg_end_pass();
 }
 
 static void report_gpu(MorkCore *core, const GpuTimes *gpu)
@@ -130,6 +205,7 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
         [GPU_SPAN_FRAME] = MorkTiming_Gpu,
         [GPU_SPAN_UPLOAD] = MorkTiming_GpuUpload,
         [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
+        [GPU_SPAN_TERRAIN] = MorkTiming_GpuTerrain,
     };
     for (int span = 0; span < GPU_SPANS; span++) {
         if (gpu->timed[span]) {
@@ -138,9 +214,33 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
     }
 }
 
+/* The world as view `view` shows it, saved as that view's shot. */
+static bool save_view_shot(int32_t view)
+{
+    char path[SHOT_PATH_CAPACITY];
+    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.view_shots_dir,
+                           app.settings.view.views[view].name);
+    if (written < 0 || (size_t)written >= sizeof path
+        || !shot_save_image(path, app.target.colour, app.target.width, app.target.height)) {
+        fprintf(stderr, "the shot of view %s failed\n", app.settings.view.views[view].name);
+        return false;
+    }
+    printf("shot: view %s\n", app.settings.view.views[view].name);
+    return true;
+}
+
+/* Whether the client has shown all it was asked to: the visit, and every view when their shots are
+   wanted and the visit came to them. */
+static bool shown(void)
+{
+    bool views_flown = app.options.view_shots_dir == nullptr || !app.world || !app.visit.ok
+                    || camera_path_done(&app.path);
+    return visit_done(&app.visit) && views_flown;
+}
+
 static void frame(void)
 {
-    if (app.host.core == nullptr || app.actors_failed) {
+    if (app.host.core == nullptr || app.actors_failed || app.world_failed) {
         return;
     }
     /* The scopes count the main thread's CPU, as the budget does: the driver makes a frame wait
@@ -174,28 +274,54 @@ static void frame(void)
     if (gpu_timer_begin(&gpu)) {
         report_gpu(core, &gpu);
     }
+    int32_t view_ended = -1;
+    if (app.world && !place_camera(&view_ended)) {
+        fprintf(stderr, "the core refused the camera's position\n");
+        app.core_refused = true;
+        sapp_request_quit();
+    }
     if (!update_actors()) {
         app.actors_failed = true;
         sapp_request_quit();
     }
+    /* A pass that only clears takes the wait for the screen, ahead of the frame's work (gpu.h). */
     sg_begin_pass(&(sg_pass){
-        .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR,
-                                   .clear_value = app.actors.started ? ACTORS_SKY : NIGHT } },
+        .action.colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = NIGHT },
         .swapchain = sglue_swapchain(),
+        .label = "wait pass",
     });
+    sg_end_pass();
     gpu_span_begin(GPU_SPAN_FRAME);
+    if (app.world && !upload_world(core)) {
+        app.core_refused = true;
+        sapp_request_quit();
+    }
     CpuScope draw = cpu_scope_begin();
-    actors_scene_draw(&app.actors, sapp_widthf() / sapp_heightf());
+    if (app.world) {
+        draw_world();
+    }
+    sg_begin_pass(&(sg_pass){
+        .action.colors[0].load_action = SG_LOADACTION_LOAD,
+        .swapchain = sglue_swapchain(),
+        .label = "window pass",
+    });
+    if (app.world) {
+        world_target_blit(&app.target, sapp_width(), sapp_height());
+    }
     draw_text(view);
     sdtx_draw();
+    sg_end_pass();
     cpu_scope_end(core, MorkTiming_Draw, draw);
     gpu_span_end(GPU_SPAN_FRAME);
-    sg_end_pass();
     gpu_timer_end();
 
-    if (visit_done(&app.visit) && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
-        app.shot_failed = !shot_save(app.options.shot_path, sapp_width(), sapp_height());
-        if (app.shot_failed) {
+    if (view_ended >= 0 && app.options.view_shots_dir != nullptr && !save_view_shot(view_ended)) {
+        app.shot_failed = true;
+        sapp_request_quit();
+    }
+    if (shown() && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
+        if (!shot_save(app.options.shot_path, sapp_width(), sapp_height())) {
+            app.shot_failed = true;
             fprintf(stderr, "the shot failed\n");
         }
         sapp_request_quit();
@@ -207,7 +333,7 @@ static void frame(void)
 static void cleanup(void)
 {
     bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
-               || app.core_refused || app.actors_failed;
+               || app.core_refused || app.actors_failed || app.world_failed;
     /* Shut down first, so that the frames whose results were never read count as untimed. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr) {
@@ -219,6 +345,7 @@ static void cleanup(void)
         visit_release(&app.visit);
         actors_scene_release(&app.actors);
     }
+    terrain_shutdown(&app.terrain);
     sdtx_shutdown();
     sg_shutdown();
     /* The exit status tells scripts whether the visit held, even though sokol owns main. */

@@ -1,22 +1,15 @@
 #include "actors_render.h"
 
-#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "world_target.h"
+
 /* The actor shader reads a bone as three texels, a row-major 3x4 transform, one row per texel. */
 static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone");
 
-constexpr float NEAR_PLANE = 0.1f;
-constexpr float FAR_PLANE = 600.0f;
-/* Half the ground square's side, in metres; it moves with the camera. */
-constexpr float GROUND_REACH = 300.0f;
-
-const sg_color ACTORS_SKY = { 0.55f, 0.62f, 0.70f, 1.0f };
-
-/* Shared by both fragment shaders: a sun, a sky and a fog toward the horizon. Vertex colours are
-   linear; the swapchain is not. */
+/* A sun, a sky and a fog toward the horizon. Vertex colours are linear; the target is not. */
 #define LIGHTING                                                                                                       \
     "const vec3 sun = normalize(vec3(0.45, 0.8, 0.35));\n"                                                             \
     "uniform vec4 sky;\n"                                                                                              \
@@ -28,13 +21,8 @@ const sg_color ACTORS_SKY = { 0.55f, 0.62f, 0.70f, 1.0f };
     "  return mix(pow(c, vec3(1.0 / 2.2)), sky.rgb, fog);\n"                                                           \
     "}\n"
 
-/* The fragment stage's uniform block, LIGHTING's, the same in both shaders. */
+/* The fragment stage's uniform block, LIGHTING's. */
 constexpr int LIGHTING_BLOCK = 1;
-static const sg_shader_uniform_block LIGHTING_UNIFORMS = {
-    .stage = SG_SHADERSTAGE_FRAGMENT,
-    .size = sizeof(sg_color),
-    .glsl_uniforms[0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
-};
 
 static const char *const ACTOR_VS = "#version 410\n"
                                     "uniform mat4 view_proj;\n"
@@ -74,40 +62,11 @@ static const char *const ACTOR_FS = "#version 410\n" LIGHTING "in vec3 v_normal;
                                     "  frag = vec4(lit(v_color, normalize(v_normal), v_distance), 1.0);\n"
                                     "}\n";
 
-static const char *const GROUND_VS = "#version 410\n"
-                                     "uniform mat4 view_proj;\n"
-                                     /* The height below the camera; the camera's offset in its chunk, x and z. */
-                                     "uniform vec4 ground;\n"
-                                     "layout(location = 0) in vec2 xz;\n"
-                                     "out vec3 v_seen;\n"
-                                     "out vec2 v_chunk_xz;\n"
-                                     "void main() {\n"
-                                     "  v_seen = vec3(xz.x, ground.x, xz.y);\n"
-                                     "  v_chunk_xz = xz + ground.yz;\n"
-                                     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
-                                     "}\n";
-
-/* Checkers a metre across, so a chunk's edge, a whole number of them, never breaks the pattern. */
-static const char *const GROUND_FS = "#version 410\n" LIGHTING "in vec3 v_seen;\n"
-                                     "in vec2 v_chunk_xz;\n"
-                                     "out vec4 frag;\n"
-                                     "void main() {\n"
-                                     "  vec2 cell = floor(v_chunk_xz);\n"
-                                     "  float checker = mod(cell.x + cell.y, 2.0);\n"
-                                     "  vec3 albedo = mix(vec3(0.20, 0.24, 0.16), vec3(0.24, 0.28, 0.19), checker);\n"
-                                     "  frag = vec4(lit(albedo, vec3(0.0, 1.0, 0.0), length(v_seen)), 1.0);\n"
-                                     "}\n";
-
 typedef struct ActorUniforms {
     float view_proj[16];
     int32_t first_row;
     int32_t pad[3];
 } ActorUniforms;
-
-typedef struct GroundUniforms {
-    float view_proj[16];
-    float ground[4];
-} GroundUniforms;
 
 static sg_pipeline make_actor_pipeline(void)
 {
@@ -129,7 +88,11 @@ static sg_pipeline make_actor_pipeline(void)
                 [1] = { .type = SG_UNIFORMTYPE_INT, .glsl_name = "first_row" },
             },
         },
-        .uniform_blocks[LIGHTING_BLOCK] = LIGHTING_UNIFORMS,
+        .uniform_blocks[LIGHTING_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(sg_color),
+            .glsl_uniforms[0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
+        },
         .views[0].texture = {
             .stage = SG_SHADERSTAGE_VERTEX,
             .image_type = SG_IMAGETYPE_2D,
@@ -157,35 +120,12 @@ static sg_pipeline make_actor_pipeline(void)
             },
         },
         .index_type = SG_INDEXTYPE_UINT32,
-        .depth = { .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
+        .sample_count = 1,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = "actor pipeline",
-    });
-}
-
-static sg_pipeline make_ground_pipeline(void)
-{
-    sg_shader shader = sg_make_shader(&(sg_shader_desc){
-        .vertex_func.source = GROUND_VS,
-        .fragment_func.source = GROUND_FS,
-        .attrs[0] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "xz" },
-        .uniform_blocks[0] = {
-            .stage = SG_SHADERSTAGE_VERTEX,
-            .size = sizeof(GroundUniforms),
-            .glsl_uniforms = {
-                [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },
-                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "ground" },
-            },
-        },
-        .uniform_blocks[LIGHTING_BLOCK] = LIGHTING_UNIFORMS,
-        .label = "ground shader",
-    });
-    return sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = shader,
-        .layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT2,
-        .depth = { .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
-        .label = "ground pipeline",
     });
 }
 
@@ -194,9 +134,11 @@ bool actors_render_supported(void)
     return sg_query_backend() == SG_BACKEND_GLCORE;
 }
 
-bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats)
+bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
+                        const float sky[3])
 {
     memset(renderer, 0, sizeof *renderer);
+    renderer->sky = (sg_color){ sky[0], sky[1], sky[2], 1.0f };
     uint32_t kinds = 0;
     if (mork_core_actor_kinds(core, &kinds) != MorkResult_Ok || kinds > MORK_MAX_ACTOR_KINDS) {
         fprintf(stderr, "actors: the core holds no actor kinds the renderer can draw\n");
@@ -239,13 +181,8 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .size = (size_t)capacity * sizeof(MorkPlacement),
         .label = "actor placements",
     });
-    const float r = GROUND_REACH;
-    const float quad[] = { -r, -r, r, -r, r, r, -r, -r, r, r, -r, r };
-    renderer->ground = sg_make_buffer(&(sg_buffer_desc){ .data = SG_RANGE(quad), .label = "ground" });
     renderer->actor_pipeline = make_actor_pipeline();
-    renderer->ground_pipeline = make_ground_pipeline();
-    if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID
-        || sg_query_pipeline_state(renderer->ground_pipeline) != SG_RESOURCESTATE_VALID) {
+    if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused a pipeline\n");
         return false;
     }
@@ -277,64 +214,12 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
     });
 }
 
-/* Column-major, as GL takes them. */
-static void multiply(const float a[16], const float b[16], float out[16])
-{
-    for (int column = 0; column < 4; column++) {
-        for (int row = 0; row < 4; row++) {
-            float sum = 0;
-            for (int k = 0; k < 4; k++) {
-                sum += a[k * 4 + row] * b[column * 4 + k];
-            }
-            out[column * 4 + row] = sum;
-        }
-    }
-}
-
-static void view_projection(const Camera *camera, float aspect, float out[16])
-{
-    const float *f = camera->forward;
-    float right[3] = { -f[2], 0, f[0] };
-    float length = sqrtf(right[0] * right[0] + right[2] * right[2]);
-    right[0] /= length;
-    right[2] /= length;
-    const float up[3] = {
-        right[1] * f[2] - right[2] * f[1],
-        right[2] * f[0] - right[0] * f[2],
-        right[0] * f[1] - right[1] * f[0],
-    };
-    const float view[16] = {
-        right[0], up[0], -f[0], 0, right[1], up[1], -f[1], 0, right[2], up[2], -f[2], 0, 0, 0, 0, 1,
-    };
-    float focal = 1.0f / tanf(camera->fov_y * 0.5f);
-    const float projection[16] = {
-        focal / aspect, 0, 0, 0, 0, focal, 0, 0, 0, 0, (FAR_PLANE + NEAR_PLANE) / (NEAR_PLANE - FAR_PLANE), -1,
-        0, 0, 2 * FAR_PLANE * NEAR_PLANE / (NEAR_PLANE - FAR_PLANE), 0,
-    };
-    multiply(projection, view, out);
-}
-
-void actors_render_ground(const ActorsRenderer *renderer, const Camera *camera, MorkPosition ground, float aspect)
-{
-    float below[3] = {};
-    if (mork_position_to(&camera->eye, &ground, below) != MorkResult_Ok) {
-        return;
-    }
-    GroundUniforms uniforms = { .ground = { below[1], camera->eye.offset[0], camera->eye.offset[2], 0 } };
-    view_projection(camera, aspect, uniforms.view_proj);
-    sg_apply_pipeline(renderer->ground_pipeline);
-    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = renderer->ground });
-    sg_apply_uniforms(0, &SG_RANGE(uniforms));
-    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(ACTORS_SKY));
-    sg_draw(0, 6, 1);
-}
-
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect)
 {
     ActorUniforms uniforms = {};
-    view_projection(camera, aspect, uniforms.view_proj);
+    camera_view_projection(camera, aspect, uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
-    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(ACTORS_SKY));
+    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->sky));
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         const MorkKindRange *range = &renderer->drawn[kind];
         if (range->rows == 0) {

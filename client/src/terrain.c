@@ -1,0 +1,361 @@
+#include "terrain.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "world_target.h"
+
+#ifdef SOKOL_GLCORE
+/* The storage block limit is core GL past what GL/gl.h declares, so its prototype is asked for. */
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
+
+/* The largest storage buffer a shader may read: GL guarantees only 16 MiB, short of a view's pages. */
+static uint64_t storage_block_limit(void)
+{
+    GLint64 most = 0;
+    glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &most);
+    return most > 0 ? (uint64_t)most : 0;
+}
+#else
+static uint64_t storage_block_limit(void)
+{
+    return 0;
+}
+#endif
+
+constexpr size_t PAGE_BYTES = (size_t)MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof(uint32_t);
+/* A page's header: its chunk's position and its quad count. */
+constexpr size_t HEADER_INTS = 4;
+constexpr size_t HEADER_BYTES = HEADER_INTS * sizeof(int32_t);
+/* Two triangles a quad, unindexed, so that a vertex's index alone names its quad and corner. */
+constexpr int QUAD_VERTICES = 6;
+
+/* The header's constants, spelled into the shaders' source. */
+#define GLSL_TEXT(x) #x
+#define GLSL_VALUE(x) GLSL_TEXT(x)
+
+static const char *const TERRAIN_VS =
+    "#version 430\n"
+    "const uint PAGE_QUADS = " GLSL_VALUE(MORK_PAGE_QUADS) "u;\n"
+    "const uint QUAD_WORDS = " GLSL_VALUE(MORK_QUAD_WORDS) "u;\n"
+    "const float CHUNK_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ");\n"
+    "const float VOXEL_METRES = CHUNK_METRES / float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
+    /* Each quad's two triangles, by corner. */
+    "const uint CORNERS[6] = uint[6](0u, 1u, 2u, 0u, 2u, 3u);\n"
+    "layout(std430, binding = 0) readonly buffer Quads { uint quads[]; };\n"
+    "layout(std430, binding = 1) readonly buffer Headers { ivec4 headers[]; };\n"
+    "layout(std430, binding = 2) readonly buffer Live { uint live[]; };\n"
+    "uniform mat4 view_proj;\n"
+    "uniform ivec4 eye_chunk;\n"
+    "uniform vec4 eye_offset;\n"
+    /* The corner's sky light, block light and ambient occlusion. */
+    "out vec3 v_light;\n"
+    "out vec3 v_seen;\n"
+    "flat out uint v_block;\n"
+    "flat out uint v_face;\n"
+    "void main() {\n"
+    "  uint quad = uint(gl_VertexID) / 6u;\n"
+    "  uint page = live[quad / PAGE_QUADS];\n"
+    "  uint slot = quad % PAGE_QUADS;\n"
+    "  ivec4 header = headers[page];\n"
+    "  v_light = vec3(0.0);\n"
+    "  v_seen = vec3(0.0);\n"
+    "  v_block = 0u;\n"
+    "  v_face = 0u;\n"
+    /* Past the page's quads: every vertex of the quad lands on one point, so nothing is drawn. */
+    "  if (slot >= uint(header.w)) {\n"
+    "    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "  uint at = (page * PAGE_QUADS + slot) * QUAD_WORDS;\n"
+    "  uint shape = quads[at];\n"
+    "  uint look = quads[at + 1u];\n"
+    "  uint light = quads[at + 2u];\n"
+    "  uint face = shape >> 15 & 7u;\n"
+    "  uint axis = face >> 1;\n"
+    "  uint k = CORNERS[uint(gl_VertexID) % 6u];\n"
+    /* The corners go round counter-clockwise seen from the positive side of the axis; a negative
+       face is seen from the other side, so its triangles go round the other way. */
+    "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n"
+    "    k = 4u - k;\n"
+    "  }\n"
+    "  uvec3 corner = uvec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u);\n"
+    "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? (shape >> 18 & 15u) + 1u : 0u;\n"
+    "  corner[(axis + 2u) % 3u] += k >= 2u ? (shape >> 22 & 15u) + 1u : 0u;\n"
+    "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + vec3(corner) * VOXEL_METRES - eye_offset.xyz;\n"
+    "  uint lit = light >> (8u * k);\n"
+    "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
+    "  v_block = look & 0xffffu;\n"
+    "  v_face = face;\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n";
+
+/* The light the sim reads, unrounded and interpolated between corners each at least as bright as
+   the voxel in front of them, so the picture is never darker than the sim (D-DN5S2O3ILYK6OQWP).
+   Colours are sRGB; light scales them in linear terms. */
+static const char *const TERRAIN_FS =
+    "#version 430\n"
+    "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
+    /* An open corner's occlusion: the most its two bits hold. */
+    "const float OPEN = 3.0;\n"
+    "const float GAMMA = 2.2;\n"
+    "uniform vec4 sky;\n"
+    "uniform vec4 fog;\n"
+    "uniform vec4 curve;\n"
+    "uniform vec4 faces[2];\n"
+    "uniform vec4 colours[KINDS];\n"
+    "in vec3 v_light;\n"
+    "in vec3 v_seen;\n"
+    "flat in uint v_block;\n"
+    "flat in uint v_face;\n"
+    "out vec4 frag;\n"
+    "void main() {\n"
+    "  float level = max(v_light.x * sky.w, v_light.y);\n"
+    "  float brightness = max(pow(curve.x, curve.w - level), curve.y);\n"
+    "  float open = mix(curve.z, 1.0, v_light.z / OPEN);\n"
+    "  float face = faces[v_face >> 2][v_face & 3u];\n"
+    "  vec3 albedo = pow(colours[min(v_block, KINDS - 1u)].rgb, vec3(GAMMA));\n"
+    "  vec3 lit = pow(albedo * (brightness * open * face), vec3(1.0 / GAMMA));\n"
+    "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
+    "  frag = vec4(mix(lit, sky.rgb, fogged), 1.0);\n"
+    "}\n";
+
+/* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */
+typedef struct TerrainPlacement {
+    float view_proj[16];
+    int32_t eye_chunk[4];
+    float eye_offset[4];
+} TerrainPlacement;
+
+static sg_pipeline make_pipeline(void)
+{
+    sg_shader shader = sg_make_shader(&(sg_shader_desc){
+        .vertex_func.source = TERRAIN_VS,
+        .fragment_func.source = TERRAIN_FS,
+        .uniform_blocks[0] = {
+            .stage = SG_SHADERSTAGE_VERTEX,
+            .size = sizeof(TerrainPlacement),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },
+                [1] = { .type = SG_UNIFORMTYPE_INT4, .glsl_name = "eye_chunk" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "eye_offset" },
+            },
+        },
+        .uniform_blocks[1] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(TerrainLight),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
+                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = 2, .glsl_name = "faces" },
+                [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "colours" },
+            },
+        },
+        .views = {
+            [0].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 0 },
+            [1].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 1 },
+            [2].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 2 },
+        },
+        .label = "terrain shader",
+    });
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = shader,
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
+        .sample_count = 1,
+        .cull_mode = SG_CULLMODE_BACK,
+        .face_winding = SG_FACEWINDING_CCW,
+        .label = "terrain pipeline",
+    });
+}
+
+/* A buffer the draw reads, filled by copies alone. */
+static sg_buffer make_storage(size_t bytes, const char *label)
+{
+    return sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .storage_buffer = true, .copy_dst = true },
+        .size = bytes,
+        .label = label,
+    });
+}
+
+/* A buffer the frame's changes are written to before they are copied to their storage buffer. */
+static sg_buffer make_staging(size_t bytes, const char *label)
+{
+    return sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true },
+        .size = bytes,
+        .label = label,
+    });
+}
+
+static TerrainLight light_of(const MorkViewSettings *view)
+{
+    float max_light = (float)view->max_light;
+    TerrainLight light = {
+        .sky = { view->sky_colour[0], view->sky_colour[1], view->sky_colour[2], (float)view->sky_level / max_light },
+        .fog = { view->fog_start_m, view->fog_end_m },
+        .curve = { view->light_falloff, view->light_floor, view->light_occluded, max_light },
+    };
+    memcpy(light.faces, view->light_faces, sizeof view->light_faces);
+    memcpy(light.colours, view->block_colours, sizeof view->block_colours);
+    return light;
+}
+
+bool terrain_supported(void)
+{
+    return sg_query_backend() == SG_BACKEND_GLCORE && sg_query_features().compute;
+}
+
+bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view)
+{
+    memset(renderer, 0, sizeof *renderer);
+    renderer->page_count = page_count;
+    renderer->light = light_of(view);
+    size_t quad_bytes = (size_t)page_count * PAGE_BYTES;
+    uint64_t limit = storage_block_limit();
+    if (quad_bytes > limit) {
+        fprintf(stderr, "terrain: the GPU reads storage buffers of at most %llu bytes, short of the %zu of %u pages\n",
+                (unsigned long long)limit, quad_bytes, (unsigned)page_count);
+        return false;
+    }
+    renderer->changed = malloc((size_t)page_count * sizeof *renderer->changed);
+    if (renderer->changed == nullptr) {
+        fprintf(stderr, "terrain: no memory for the list of changed pages\n");
+        return false;
+    }
+    size_t header_bytes = (size_t)page_count * HEADER_BYTES;
+    size_t live_bytes = (size_t)page_count * sizeof(uint32_t);
+    renderer->quads = make_storage(quad_bytes, "terrain quads");
+    renderer->headers = make_storage(header_bytes, "terrain page headers");
+    renderer->live = make_storage(live_bytes, "terrain live pages");
+    renderer->quads_staging = make_staging(quad_bytes, "terrain quads staging");
+    renderer->headers_staging = make_staging(header_bytes, "terrain page headers staging");
+    renderer->live_staging = make_staging(live_bytes, "terrain live pages staging");
+    renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
+    renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
+    renderer->live_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->live });
+    renderer->pipeline = make_pipeline();
+    const sg_buffer buffers[] = { renderer->quads,         renderer->headers,         renderer->live,
+                                  renderer->quads_staging, renderer->headers_staging, renderer->live_staging };
+    for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
+        if (sg_query_buffer_state(buffers[i]) != SG_RESOURCESTATE_VALID) {
+            fprintf(stderr, "terrain: the GPU refused a buffer for %u pages\n", (unsigned)page_count);
+            return false;
+        }
+    }
+    if (sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "terrain: the GPU refused the pipeline\n");
+        return false;
+    }
+    return true;
+}
+
+void terrain_shutdown(TerrainRenderer *renderer)
+{
+    /* sg_shutdown releases every GPU resource; nothing outlives it. */
+    free(renderer->changed);
+    memset(renderer, 0, sizeof *renderer);
+}
+
+static int compare_pages(const void *a, const void *b)
+{
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return (x > y) - (x < y);
+}
+
+/* The end of the run of consecutive pages that starts at `changed[first]`. */
+static uint32_t run_end(const uint32_t *changed, uint32_t count, uint32_t first)
+{
+    uint32_t end = first + 1;
+    while (end < count && changed[end] == changed[end - 1] + 1) {
+        end++;
+    }
+    return end;
+}
+
+static void write_staging(sg_buffer staging, const void *region, size_t offset, size_t bytes)
+{
+    sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src = { .data = { (const uint8_t *)region + offset, bytes } },
+        .dst = { .buffer = staging, .offset = offset },
+        .size = bytes,
+    });
+}
+
+static void copy_staged(sg_buffer staging, sg_buffer storage, size_t offset, size_t bytes)
+{
+    sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+        .src = { .buffer = staging, .offset = offset },
+        .dst = { .buffer = storage, .offset = offset },
+        .size = bytes,
+    });
+}
+
+bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
+{
+    MorkTerrain terrain = {};
+    MorkResult got = mork_core_terrain(core, &terrain);
+    if (got != MorkResult_Ok || terrain.page_count != renderer->page_count) {
+        fprintf(stderr, "terrain: the core refused its pages (result %u) or holds %u, not %u\n", (unsigned)got,
+                (unsigned)terrain.page_count, (unsigned)renderer->page_count);
+        return false;
+    }
+    uint32_t count = terrain.dirty_count;
+    if (count > 0) {
+        memcpy(renderer->changed, terrain.dirty, (size_t)count * sizeof *renderer->changed);
+        qsort(renderer->changed, count, sizeof *renderer->changed, compare_pages);
+    }
+    size_t live_bytes = (size_t)terrain.live_count * sizeof(uint32_t);
+    bool live = terrain.live_changed && terrain.live_count > 0;
+    /* Every write to a staging buffer comes before its first copy in the frame. */
+    for (uint32_t first = 0, end = 0; first < count; first = end) {
+        end = run_end(renderer->changed, count, first);
+        uint32_t page = renderer->changed[first], pages = end - first;
+        write_staging(renderer->quads_staging, terrain.pages, page * PAGE_BYTES, pages * PAGE_BYTES);
+        write_staging(renderer->headers_staging, terrain.page_headers, page * HEADER_BYTES, pages * HEADER_BYTES);
+    }
+    if (live) {
+        write_staging(renderer->live_staging, terrain.live, 0, live_bytes);
+    }
+    for (uint32_t first = 0, end = 0; first < count; first = end) {
+        end = run_end(renderer->changed, count, first);
+        uint32_t page = renderer->changed[first], pages = end - first;
+        copy_staged(renderer->quads_staging, renderer->quads, page * PAGE_BYTES, pages * PAGE_BYTES);
+        copy_staged(renderer->headers_staging, renderer->headers, page * HEADER_BYTES, pages * HEADER_BYTES);
+    }
+    if (live) {
+        copy_staged(renderer->live_staging, renderer->live, 0, live_bytes);
+    }
+    if (terrain.live_changed) {
+        renderer->live_count = terrain.live_count;
+    }
+    MorkResult taken = mork_core_terrain_taken(core);
+    if (taken != MorkResult_Ok) {
+        fprintf(stderr, "terrain: the core refused the pages' taking (result %u)\n", (unsigned)taken);
+        return false;
+    }
+    return true;
+}
+
+void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect)
+{
+    if (renderer->live_count == 0) {
+        return;
+    }
+    TerrainPlacement placement = {
+        .eye_chunk = { camera->eye.chunk[0], camera->eye.chunk[1], camera->eye.chunk[2] },
+        .eye_offset = { camera->eye.offset[0], camera->eye.offset[1], camera->eye.offset[2] },
+    };
+    camera_view_projection(camera, aspect, placement.view_proj);
+    sg_apply_pipeline(renderer->pipeline);
+    sg_apply_bindings(&(sg_bindings){
+        .views = { renderer->quads_view, renderer->headers_view, renderer->live_view },
+    });
+    sg_apply_uniforms(0, &SG_RANGE(placement));
+    sg_apply_uniforms(1, &SG_RANGE(renderer->light));
+    sg_draw(0, (int)(renderer->live_count * MORK_PAGE_QUADS * QUAD_VERTICES), 1);
+}

@@ -5,12 +5,14 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/* Framebuffer objects are core GL past what GL/gl.h declares, so their prototypes are asked for. */
+#define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 
 #include "png.h"
-#include "sokol_gfx.h"
 
-bool shot_save(const char *path, int width, int height)
+/* Reads the bound read framebuffer into a PNG. */
+static bool read_bound(const char *path, int width, int height)
 {
     uint8_t *pixels = malloc((size_t)width * (size_t)height * 4);
     if (pixels == nullptr) {
@@ -18,10 +20,31 @@ bool shot_save(const char *path, int width, int height)
     }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    /* sokol_gfx caches GL state, and this went behind its back. */
-    sg_reset_state_cache();
     bool ok = png_write_rgba_bottom_up(path, pixels, width, height);
     free(pixels);
+    return ok;
+}
+
+bool shot_save(const char *path, int width, int height)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    bool ok = read_bound(path, width, height);
+    /* sokol_gfx caches GL state, and this went behind its back. */
+    sg_reset_state_cache();
+    return ok;
+}
+
+bool shot_save_image(const char *path, sg_image image, int width, int height)
+{
+    sg_gl_image_info info = sg_gl_query_image_info(image);
+    GLuint framebuffer = 0;
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, info.tex_target, info.tex[info.active_slot], 0);
+    bool ok = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && read_bound(path, width, height);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &framebuffer);
+    sg_reset_state_cache();
     return ok;
 }
 
@@ -30,6 +53,15 @@ bool shot_save(const char *path, int width, int height)
 bool shot_save(const char *path, int width, int height)
 {
     (void)path;
+    (void)width;
+    (void)height;
+    return false;
+}
+
+bool shot_save_image(const char *path, sg_image image, int width, int height)
+{
+    (void)path;
+    (void)image;
     (void)width;
     (void)height;
     return false;
