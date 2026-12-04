@@ -26,6 +26,8 @@ void script_pool_pinning(bool on);
 void script_pool_set_unwind(jmp_buf *unwind);
 
 size_t script_pool_live(void);
+// Bytes used of the pinned region, which `script_pool_live` leaves out.
+size_t script_pool_pinned_used(void);
 size_t script_pool_capacity(void);
 
 // The allocator Janet calls, and exhaustion as Janet reports it: by unwinding.

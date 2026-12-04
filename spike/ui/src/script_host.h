@@ -109,7 +109,8 @@ bool script_host_input(const UiEvent *event, Emitted *out);
 // The last failure, as a NUL-terminated message; empty when the last frame succeeded.
 const char *script_host_error(void);
 
-// Bytes live in the script pool.
+// Bytes live in the script pool, the VM's own standard library and boot state included: what the
+// language costs in memory, to compare hosts by.
 size_t script_host_heap_live(void);
 
 #endif

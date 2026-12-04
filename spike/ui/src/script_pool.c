@@ -69,6 +69,10 @@ size_t script_pool_live(void) {
     return pool.live;
 }
 
+size_t script_pool_pinned_used(void) {
+    return (size_t)(pool.pinned_top - pool.block);
+}
+
 size_t script_pool_capacity(void) {
     return pool.size;
 }

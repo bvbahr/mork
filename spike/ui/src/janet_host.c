@@ -424,5 +424,5 @@ const char *script_host_error(void) {
 }
 
 size_t script_host_heap_live(void) {
-    return script_pool_live();
+    return script_pool_live() + script_pool_pinned_used();
 }
