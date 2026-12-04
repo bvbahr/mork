@@ -22,6 +22,7 @@
 #include "ui_pool.h"
 #include "ui_render.h"
 #include "ui_script.h"
+#include "ui_tree.h"
 #include "ui_view_model.h"
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -94,7 +95,18 @@ static void test_pool(void)
     unsigned char *b = ui_pool_realloc(&pool, a, 1000);
     check(b != nullptr && b[0] == 7 && b[99] == 7, "a reallocation keeps what it held");
     check(ui_pool_alloc(&pool, sizeof region) == nullptr, "an allocation past the region is refused");
-    ui_pool_free(&pool, b);
+    /* Filled to the last block, the pool still shrinks what it holds. */
+    unsigned char *fill[64];
+    int filled = 0;
+    while (filled < 64 && (fill[filled] = ui_pool_alloc(&pool, 1024)) != nullptr) {
+        filled++;
+    }
+    unsigned char *shrunk = ui_pool_realloc(&pool, b, 10);
+    check(shrunk == b && shrunk[9] == 7, "a shrink in a full pool keeps its block");
+    for (int i = 0; i < filled; i++) {
+        ui_pool_free(&pool, fill[i]);
+    }
+    ui_pool_free(&pool, shrunk);
     check(ui_pool_live(&pool) == 0, "freeing everything leaves nothing live");
 }
 
@@ -311,12 +323,17 @@ static void test_builtins(const char *builtins_path)
     while (fgets(line, sizeof line, file) != nullptr) {
         char name[160];
         char part[64];
+        /* The error a call of the built-in must end in: its library, or itself, is nil. */
+        char wanted[160];
         if (quoted_after(line, "builtin.object == \"", part, sizeof part)) {
             snprintf(object, sizeof object, "%s", part);
         }
         if (quoted_after(line, "builtin.method == \"", part, sizeof part)) {
             snprintf(name, sizeof name, "%s.%s", object, part);
-        } else if (!quoted_after(line, "builtin.isGlobal(\"", name, sizeof name)) {
+            snprintf(wanted, sizeof wanted, "attempt to index nil with '%s'", part);
+        } else if (quoted_after(line, "builtin.isGlobal(\"", name, sizeof name)) {
+            snprintf(wanted, sizeof wanted, "attempt to call a nil value");
+        } else {
             continue;
         }
         char source[LINE_BYTES];
@@ -324,13 +341,105 @@ static void test_builtins(const char *builtins_path)
                  "return {ui = function(vm) local reached = %s(1, 2, 3)\n"
                  "return {tag = 'window', title = 'reached'} end}",
                  name);
-        if (check(!rig_run(source, &CONNECTING), "the built-in %s runs in the script", name)) {
+        bool failed = !rig_run(source, &CONNECTING);
+        if (check(failed && strstr(ui_script_error(&rig), wanted) != nullptr,
+                  "the built-in %s is not nil to the script: %s", name, failed ? ui_script_error(&rig) : "it ran")) {
             refused++;
         }
     }
     fclose(file);
     check(refused > 50, "Luau's source names its built-ins (%d found)", refused);
     printf("builtins: %d refused\n", refused);
+}
+
+/* --- the types the scripts are checked against ----------------------------------------------- */
+
+/* How many times `prefix` followed by `name` and a closing quote stands in `span`. */
+static int named_in(const char *span, size_t span_length, const char *prefix, const char *name)
+{
+    char quoted[96];
+    snprintf(quoted, sizeof quoted, "%s%s\"", prefix, name);
+    size_t length = strlen(quoted);
+    int found = 0;
+    for (size_t at = 0; at + length <= span_length; at++) {
+        found += memcmp(span + at, quoted, length) == 0;
+    }
+    return found;
+}
+
+/* How many names `prefix` introduces in `span`: a name is lower-case letters and dashes, then a
+   closing quote. */
+static int names_after(const char *span, size_t span_length, const char *prefix)
+{
+    size_t prefix_length = strlen(prefix);
+    int found = 0;
+    for (size_t at = 0; at + prefix_length <= span_length; at++) {
+        if (memcmp(span + at, prefix, prefix_length) != 0) {
+            continue;
+        }
+        size_t end = at + prefix_length;
+        while (end < span_length && ((span[end] >= 'a' && span[end] <= 'z') || span[end] == '-')) {
+            end++;
+        }
+        found += end > at + prefix_length && end < span_length && span[end] == '"';
+    }
+    return found;
+}
+
+/* The text from `start` to `end` in `text`, its length written to `length`; nullptr without them. */
+static const char *span_of(const char *text, const char *start, const char *end, size_t *length)
+{
+    const char *from = strstr(text, start);
+    const char *to = from != nullptr ? strstr(from, end) : nullptr;
+    if (to == nullptr) {
+        return nullptr;
+    }
+    *length = (size_t)(to - from);
+    return from;
+}
+
+/* `names` and the names `prefix` introduces in the span are one set. */
+static void check_names(const char *types, const char *start, const char *end, const char *prefix,
+                        const char *const *names, int count)
+{
+    size_t length = 0;
+    const char *span = span_of(types, start, end, &length);
+    if (!check(span != nullptr, "types.luau has %s", start)) {
+        return;
+    }
+    int listed = 0;
+    for (int i = 0; i < count; i++) {
+        if (names[i] == nullptr) {
+            continue;
+        }
+        listed++;
+        check(named_in(span, length, prefix, names[i]) == 1, "types.luau's %s names %s once", start, names[i]);
+    }
+    /* Every name the span gives is one of the client's: as many as the client has. */
+    int given = names_after(span, length, prefix);
+    check(given == listed, "types.luau's %s names %d, the client %d", start, given, listed);
+}
+
+/* content/ui/types.luau restates the client's names for scripts to be checked against: the
+   stages, refusals, verbs and tags must be the client's, no more and no fewer. */
+static void test_types(const char *content_dir)
+{
+    char path[LINE_BYTES];
+    snprintf(path, sizeof path, "%s/ui/types.luau", content_dir);
+    static char types[64 * 1024];
+    FILE *file = fopen(path, "rb");
+    size_t bytes = file != nullptr ? fread(types, 1, sizeof types - 1, file) : 0;
+    if (file != nullptr) {
+        fclose(file);
+    }
+    if (!check(bytes > 0 && bytes < sizeof types - 1, "the UI's types can be read from %s", path)) {
+        return;
+    }
+    types[bytes] = '\0';
+    check_names(types, "export type Stage =", "\n", "\"", UI_STAGE_NAMES, UI_STAGES);
+    check_names(types, "export type Refusal =", "\n", "\"", UI_REFUSAL_NAMES, MORK_REFUSAL_TEXTS);
+    check_names(types, "export type Intent =", "\n", "verb: \"", UI_INTENT_VERBS, UI_INTENTS);
+    check_names(types, "export type Node =", "\n\n", "tag: \"", UI_NODE_TAGS, UI_NODE_KINDS);
 }
 
 /* --- Dear ImGui, drawing to nothing ---------------------------------------------------------- */
@@ -674,6 +783,7 @@ int main(int argc, char **argv)
     test_tree();
     test_globals();
     test_builtins(argv[2]);
+    test_types(argv[1]);
     test_shipped_mod();
     for (int i = 3; i < argc; i++) {
         run_case(argv[i]);

@@ -49,6 +49,10 @@ typedef struct UiTreeBuilder {
     UiTreeId ids[UI_TREE_ID_SLOTS];
 } UiTreeBuilder;
 
+/* The tags the build draws, which content/ui/types.luau must name alike. */
+constexpr int UI_NODE_KINDS = 6;
+extern const char *const UI_NODE_TAGS[UI_NODE_KINDS];
+
 /* Builds the tree at stack index `tree` of `L` into `out`. */
 void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, UiDrawList *out);
 

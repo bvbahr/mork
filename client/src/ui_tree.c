@@ -568,14 +568,11 @@ static void build_space(Walk *w, const Node *node)
     }
 }
 
-typedef struct NodeKind {
-    const char *tag;
-    void (*build)(Walk *w, const Node *node);
-} NodeKind;
+const char *const UI_NODE_TAGS[UI_NODE_KINDS] = { "window", "row", "text", "button", "separator", "space" };
 
-static const NodeKind KINDS[] = {
-    { "window", build_window }, { "row", build_row },     { "text", build_text },
-    { "button", build_button }, { "separator", build_separator }, { "space", build_space },
+/* Each tag's build, in the order of UI_NODE_TAGS. */
+static void (*const BUILDS[UI_NODE_KINDS])(Walk *w, const Node *node) = {
+    build_window, build_row, build_text, build_button, build_separator, build_space,
 };
 
 static void build_node(Walk *w, int value, int depth, uint64_t path)
@@ -601,9 +598,9 @@ static void build_node(Walk *w, int value, int depth, uint64_t path)
     }
     node.tag.chars = lua_tolstring(L, -1, &node.tag.length);
     lua_settop(L, top);
-    for (size_t k = 0; k < sizeof KINDS / sizeof KINDS[0]; k++) {
-        if (node.tag.length == strlen(KINDS[k].tag) && memcmp(node.tag.chars, KINDS[k].tag, node.tag.length) == 0) {
-            KINDS[k].build(w, &node);
+    for (int k = 0; k < UI_NODE_KINDS; k++) {
+        if (node.tag.length == strlen(UI_NODE_TAGS[k]) && memcmp(node.tag.chars, UI_NODE_TAGS[k], node.tag.length) == 0) {
+            BUILDS[k](w, &node);
             return;
         }
     }

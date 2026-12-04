@@ -1,8 +1,8 @@
 #!/bin/sh
-# The suite: Rust unit and scenario tests, then the C client against a real server and the UI host
-# on its hostile scripts, plain and under ASan+UBSan. MORK_WINE=1 adds the Windows build under wine, which needs wine installed.
-# Everything is built first, outside the time budget; the steps that run are held to
-# TEST_BUDGET_SECONDS.
+# The suite: Rust unit and scenario tests, the UI mods' type check, then the C client against a
+# real server and the UI host on its hostile scripts, plain and under ASan+UBSan. MORK_WINE=1 adds
+# the Windows build under wine, which needs wine installed. Everything is built first, outside the
+# time budget; the steps that run are held to TEST_BUDGET_SECONDS.
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
@@ -14,6 +14,7 @@ prepare "build rust tests" cargo test --workspace --quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || prepare "build windows" scripts/build.sh windows
+prepare "build ui analyzer" scripts/ui-analyze.sh build
 
 step "stamp enforcement" scripts/stamp-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
@@ -22,6 +23,7 @@ scripts/stamp.sh begin "$run_dir/rust-tests.stamp" debug $$
 step "rust tests" cargo test --workspace --quiet
 scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
 step "client linux" scripts/client-test.sh linux
+step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux
 step "window without assets" scripts/window-smoke.sh
 step "window ui" scripts/window-ui.sh

@@ -34,7 +34,9 @@ export type Node =
     | {tag: "separator"}
     | {tag: "space", height: number?}
 
--- What `ui` returns: its windows, or false for nothing on screen.
+-- What `ui` returns: its windows, or false for nothing on screen. The analyzer does not hold a table
+-- written straight into a Screen to the shape of a node, so build nodes in functions that return
+-- Node, as the base mod does.
 export type Screen = Node | {Node} | false
 
 -- A script ends with `local script: types.Script = {ui = ui}; return script`, so that a `ui` typed
