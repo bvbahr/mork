@@ -25,6 +25,10 @@ run = "scripts/adversarial.sh $SHOT_DIR asan"
 description = "Time the 200-item tree over 1200 frames"
 run = "scripts/shot.sh normal $SHOT_DIR/bench.png --script scripts/bench.janet --frames 1200"
 
+[tasks.pause]
+description = "Check that pausing the client from outside leaves a busy UI running"
+run = "scripts/pause.sh $SHOT_DIR"
+
 [tasks.reload]
 description = "Check hot reload through a runaway and a broken script"
 run = "scripts/reload.sh $SHOT_DIR"
