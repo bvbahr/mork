@@ -112,20 +112,20 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt)
         || refused(mork_core_actors_pump(scene->core, dt, &scene->camera.eye), "the actors' pump")) {
         return false;
     }
-    MorkActorsView view = {};
-    if (refused(mork_core_actors_view(scene->core, &view), "the actors' view")) {
-        return false;
-    }
-    gpu_span_begin(GPU_SPAN_UPLOAD);
-    actors_render_upload(&scene->renderer, &view);
-    gpu_span_end(GPU_SPAN_UPLOAD);
-    return true;
+    scene->composed = !refused(mork_core_actors_view(scene->core, &scene->view), "the actors' view");
+    return scene->composed;
 }
 
-void actors_scene_draw(const ActorsScene *scene, float aspect)
+void actors_scene_draw(ActorsScene *scene, float aspect)
 {
     if (!scene->started) {
         return;
+    }
+    if (scene->composed) {
+        gpu_span_begin(GPU_SPAN_UPLOAD);
+        actors_render_upload(&scene->renderer, &scene->view);
+        gpu_span_end(GPU_SPAN_UPLOAD);
+        scene->composed = false;
     }
     actors_render_ground(&scene->renderer, &scene->camera, scene->crowd.centre, aspect);
     gpu_span_begin(GPU_SPAN_ACTORS);

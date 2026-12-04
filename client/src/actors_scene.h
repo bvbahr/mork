@@ -22,6 +22,10 @@ typedef struct ActorsScene {
     Crowd crowd;
     ActorsRenderer renderer;
     Camera camera;
+    /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
+       call, so uploaded in the same frame's pass, and then let go. */
+    MorkActorsView view;
+    bool composed;
 } ActorsScene;
 
 /* Whether this client can show actors at all, after saying on stdout why not: a backend with no
@@ -35,12 +39,15 @@ bool actors_scene_possible(const Options *options);
 bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count);
 
 /* One frame's actors, before the frame's pass, while a session holds them: the first call spawns
-   them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds,
-   composed, and uploaded. False, after saying why on stderr, on any refusal. */
+   them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
+   and composed. False, after saying why on stderr, on any refusal. */
 bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt);
 
-/* Inside the frame's pass: the ground and the actors last composed, once there are any. */
-void actors_scene_draw(const ActorsScene *scene, float aspect);
+/* Inside the frame's pass, with no actor call since the update: the ground and the actors last
+   composed, once there are any, uploading this frame's composition first. The upload is made in the
+   pass, after its clear has taken the wait for the screen, so that the wait never lands in it
+   (gpu.h). */
+void actors_scene_draw(ActorsScene *scene, float aspect);
 
 /* After the core is shut down: the content block and the crowd go back to the heap. */
 void actors_scene_release(ActorsScene *scene);

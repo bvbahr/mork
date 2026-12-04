@@ -47,8 +47,8 @@ bool actors_render_supported(void);
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats);
 void actors_render_shutdown(ActorsRenderer *renderer);
 
-/* Copies the view's palette rows and placements to the GPU, before the frame's pass. They stay
-   drawn until the next upload, so the view may be gone by the draw. */
+/* Copies the view's palette rows and placements to the GPU, before the frame's draws of them. They
+   stay drawn until the next upload, so the view may be gone by the draw. */
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
 
 /* Inside the frame's pass: the ground at the height of `ground`, then the actors. */
