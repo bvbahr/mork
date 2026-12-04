@@ -7,6 +7,8 @@
 #include <time.h>
 
 #include "draw_list.h"
+#include "intent.h"
+#include "ui_event.h"
 #include "view_model.h"
 
 // The Janet VM that runs one UI script, on the calling thread; each thread that calls
@@ -48,9 +50,10 @@ void janet_host_load(struct timespec mtime);
 // Takes version `mtime` as stopped for `why`, without loading it.
 void janet_host_park(struct timespec mtime, const char *why);
 
-// Calls `ui` with `vm`, unless the script failed to load or is parked, and builds its tree into
-// `list`. The tree is kept until the next frame's replaces it, for clicks on the list. False when
-// there is no new list; janet_host_error() says why, unless the caller's interrupt stopped it.
+// Calls `ui` with `vm`, unless the script failed to load, is parked or was interrupted this
+// frame, and builds its tree into `list`. The tree is kept until the next frame's replaces it, for
+// events on the list. False when there is no new list; janet_host_error() says why, unless the
+// caller's interrupt stopped it.
 bool janet_host_frame(const ViewModel *vm, DrawList *list);
 
 // Collects garbage and holds what the script keeps to the soft limit: the frame's last use of
@@ -63,9 +66,18 @@ void janet_host_overran(const char *what, double cpu_ms);
 // Resets a VM that a limit stopped. Call outside any window in which the VM may be interrupted.
 void janet_host_settle(void);
 
-// Writes the intent a click on button `id` of the last built list emits; false when the button
-// is gone or emits nothing.
-bool janet_host_click(uint64_t id, char *intent, size_t size);
+// What an event made the script emit.
+typedef struct Emitted {
+    char text[1024];   // the script's value, as Janet source
+    bool understood;   // the client's model knows it as `intent`
+    Intent intent;
+} Emitted;
+
+// Maps `event` on the last built list to what the script emits for it: a click's :on-click as
+// it stands, or what a drop's :on-drop returns when called with the dragged slot's :drag. False
+// when the node is gone or it emits nothing. A drop runs script code: call it only in a window in
+// which the caller may interrupt the VM.
+bool janet_host_input(const UiEvent *event, Emitted *out);
 
 // The last failure, as a NUL-terminated message; empty when the last frame succeeded.
 const char *janet_host_error(void);

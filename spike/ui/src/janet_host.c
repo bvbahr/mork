@@ -16,6 +16,7 @@
 #include "script_pool.h"
 #include "ui_tree.h"
 #include "value_text.h"
+#include "view_model_janet.h"
 
 // Room for the snapshot of a VM before janet_init, which every reset restores.
 enum { PINNED_BYTES = 64 * 1024 };
@@ -33,7 +34,11 @@ static thread_local struct {
     JanetFiber *fiber;             // reused for every call to `ui`, rooted
     Janet tree;                    // the last frame's tree, rooted until the next one replaces it
     bool has_tree;
-    UiTreeBuilder builder;         // its click targets point into the tree
+    Janet view_model;              // the script's view of the model at `view_revision`, rooted
+    uint64_t view_revision;
+    bool has_view_model;
+    UiTreeBuilder builder;         // its targets point into the tree
+    const char *interrupted_in;    // the call an interrupt stopped this frame; the rest are skipped
     bool parked;                   // stopped until the file changes
     bool reset_due;                // stopped by a limit; the VM is reset at the next settle
     bool reset_consistent;         // false once the pool ran out: that VM must not be touched
@@ -77,6 +82,8 @@ static void vm_discard(bool consistent) {
     host.ui = NULL;
     host.fiber = NULL;
     host.has_tree = false;
+    host.has_view_model = false;
+    host.interrupted_in = NULL;
     ui_tree_forget_targets(&host.builder);
 }
 
@@ -243,22 +250,25 @@ void janet_host_park(struct timespec mtime, const char *why) {
 void janet_host_overran(const char *what, double cpu_ms) {
     // A limit that stopped the script before the interrupt landed is the better explanation.
     if (!host.reset_due) {
-        fail("%s was interrupted after %.0f ms of CPU, past its budget; stopped until %s changes", what, cpu_ms,
-             host.config.script_path);
+        // The call the interrupt landed in names it better than the caller's phase does.
+        fail("%s was interrupted after %.0f ms of CPU, past its budget; stopped until %s changes",
+             host.interrupted_in ? host.interrupted_in : what, cpu_ms, host.config.script_path);
     }
+    host.interrupted_in = NULL;
     stop(true);
 }
 
 // --- the frame --------------------------------------------------------------------------------
 
-// The view model as a frozen struct, so a script cannot mutate what it is shown.
+// Made again only when the model changed, as most frames show the same one.
 static Janet view_model_value(const ViewModel *vm) {
-    JanetKV *fields = janet_struct_begin(2);
-    size_t name_length = strnlen(vm->player_name, sizeof vm->player_name);
-    janet_struct_put(fields, janet_ckeywordv("player"),
-                     janet_stringv((const uint8_t *)vm->player_name, (int32_t)name_length));
-    janet_struct_put(fields, janet_ckeywordv("items"), janet_wrap_integer(vm->item_count));
-    return janet_wrap_struct(janet_struct_end(fields));
+    if (host.has_view_model && host.view_revision == vm->revision) return host.view_model;
+    if (host.has_view_model) janet_gcunroot(host.view_model);
+    host.view_model = view_model_janet(vm);
+    janet_gcroot(host.view_model);
+    host.view_revision = vm->revision;
+    host.has_view_model = true;
+    return host.view_model;
 }
 
 static bool call_ui(const ViewModel *vm, DrawList *list) {
@@ -277,7 +287,10 @@ static bool call_ui(const ViewModel *vm, DrawList *list) {
 
     Janet out;
     JanetSignal signal = janet_continue(host.fiber, janet_wrap_nil(), &out);
-    if (signal == JANET_SIGNAL_INTERRUPT) return false;
+    if (signal == JANET_SIGNAL_INTERRUPT) {
+        host.interrupted_in = "`ui`";
+        return false;
+    }
     if (signal != JANET_SIGNAL_OK) {
         report_raise("`ui`", out);
         return false;
@@ -292,8 +305,13 @@ static bool call_ui(const ViewModel *vm, DrawList *list) {
     return true;
 }
 
+// Whether the script may run now.
+static bool runnable(void) {
+    return !host.parked && !host.reset_due && !host.interrupted_in && host.ui;
+}
+
 bool janet_host_frame(const ViewModel *vm, DrawList *list) {
-    if (host.parked || host.reset_due || !host.ui) return false;
+    if (!runnable()) return false;
     if (setjmp(host.unwind)) {
         stop_exhausted("`ui`");
         return false;
@@ -315,10 +333,47 @@ void janet_host_end_frame(void) {
     script_pool_set_unwind(NULL);
 }
 
-bool janet_host_click(uint64_t id, char *intent, size_t size) {
-    Janet on_click;
-    if (host.reset_due || !ui_tree_target(&host.builder, id, &on_click)) return false;
-    value_text(on_click, intent, size);
+// What :on-drop returns for the drop; false when it emits nothing.
+static bool call_on_drop(const UiTarget *target, const UiTarget *source, Janet *out) {
+    if (!janet_checktype(target->on_drop, JANET_FUNCTION) || janet_checktype(source->drag, JANET_NIL)) return false;
+    JanetFiber *fiber = NULL;
+    JanetSignal signal = janet_pcall(janet_unwrap_function(target->on_drop), 1, &source->drag, out, &fiber);
+    if (signal == JANET_SIGNAL_INTERRUPT) {
+        host.interrupted_in = ":on-drop";
+        return false;
+    }
+    if (signal != JANET_SIGNAL_OK) {
+        report_raise(":on-drop", *out);
+        return false;
+    }
+    return true;
+}
+
+static bool emitted_value(const UiEvent *event, Janet *value) {
+    const UiTarget *node = ui_tree_target(&host.builder, event->id);
+    if (!node) return false;
+    if (event->kind == UI_EVENT_CLICK) {
+        *value = node->on_click;
+        return true;
+    }
+    const UiTarget *target = ui_tree_target(&host.builder, event->target);
+    if (!target) return false;
+    if (setjmp(host.unwind)) {
+        stop_exhausted(":on-drop");
+        return false;
+    }
+    script_pool_set_unwind(&host.unwind);
+    bool called = call_on_drop(target, node, value);
+    script_pool_set_unwind(NULL);
+    return called;
+}
+
+bool janet_host_input(const UiEvent *event, Emitted *out) {
+    Janet value;
+    if (!runnable() || !emitted_value(event, &value) || janet_checktype(value, JANET_NIL)) return false;
+    // Read before anything else can run and collect the unrooted value.
+    value_text(value, out->text, sizeof out->text);
+    out->understood = intent_read(value, &out->intent);
     return true;
 }
 

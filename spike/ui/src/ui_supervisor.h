@@ -8,7 +8,7 @@
 #include "script_worker.h"
 #include "view_model.h"
 
-// The render thread's side of the UI script: it owns the script thread (script_worker), feeds it,
+// The render thread's side of one UI script: it owns the script thread (script_worker), feeds it,
 // and judges its CPU time once a render frame.
 //
 // A script frame may use the CPU left in a window of frames: window_frames times the frame
@@ -36,16 +36,22 @@ typedef struct UiView {
     const char *notice;          // what the supervisor did, or ""
 } UiView;
 
-void ui_supervisor_init(const UiSupervisorConfig *config);
-void ui_supervisor_shutdown(void);
+typedef struct UiSupervisor UiSupervisor;
 
-// Judges the script thread, then hands it this frame's view model.
-void ui_supervisor_frame(const ViewModel *vm);
+// NULL when out of memory.
+UiSupervisor *ui_supervisor_start(const UiSupervisorConfig *config);
+void ui_supervisor_stop(UiSupervisor *sup);
+
+// Judges the script thread, then hands it this frame's view model. A script whose UI is hidden is
+// simply not given frames: it then costs nothing.
+void ui_supervisor_frame(UiSupervisor *sup, const ViewModel *vm);
 // What to draw this frame.
-UiView ui_supervisor_view(void);
-void ui_supervisor_click(uint64_t id);
+UiView ui_supervisor_view(UiSupervisor *sup);
+void ui_supervisor_event(UiSupervisor *sup, const UiEvent *event);
+// Takes the next intent the script emitted for the client's model; false when there is none.
+bool ui_supervisor_intent(UiSupervisor *sup, Intent *intent);
 
 // The render thread's view of the handoff: how old each new list was when first drawn.
-void ui_supervisor_print_stats(FILE *out);
+void ui_supervisor_print_stats(const UiSupervisor *sup, FILE *out);
 
 #endif

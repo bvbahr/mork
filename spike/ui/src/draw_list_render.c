@@ -1,82 +1,199 @@
 #include "draw_list_render.h"
 
+#include <float.h>
 #include <stdio.h>
 
 #include "cimgui.h"
+#include "clocks.h"
+#include "draw_pass.h"
 
-// Where a window first opens, cascading by slot.
+// Where an unplaced window first opens, cascading by slot.
 static const float FIRST_POS = 20.0f, CASCADE = 40.0f;
+static const float HUD_BACKGROUND_ALPHA = 0.55f;
 
-static void begin_window(const DrawList *list, const DrawCmd *cmd, bool disabled, uint32_t *index) {
-    // "###" keys the window by its slot alone, so its title may change freely.
-    char name[DRAW_LIST_MAX_TITLE + 16];
-    snprintf(name, sizeof name, "%.*s###w%u", (int)cmd->length, list->text + cmd->text, (unsigned)cmd->slot);
-    float pos = FIRST_POS + CASCADE * (float)cmd->slot;
-    igSetNextWindowPos((ImVec2){pos, pos}, ImGuiCond_FirstUseEver);
-    if (!igBegin(name, NULL, 0)) {
-        igEnd();
-        *index = cmd->end;  // collapsed: skip to its end, nested windows included
+void draw_pass_event(DrawPass *pass, UiEventKind kind, uint64_t id, uint64_t target) {
+    DrawInput *input = pass->input;
+    if (input->event_count == DRAW_INPUT_MAX_EVENTS) {
+        input->events_dropped++;
         return;
     }
-    if (disabled) igBeginDisabled(true);
+    input->events[input->event_count++] = (UiEvent){.kind = kind, .id = id, .target = target, .at_ns = clock_wall_ns()};
 }
 
-static void end_window(bool disabled) {
-    if (disabled) igEndDisabled();
+void draw_pass_locate(DrawPass *pass, uint64_t id) {
+    for (int i = 0; i < pass->input->locate_count; i++) {
+        DrawLocator *locator = &pass->input->locate[i];
+        if (locator->id != id) continue;
+        ImVec2 min = igGetItemRectMin();
+        ImVec2 max = igGetItemRectMax();
+        locator->found = true;
+        locator->x = (min.x + max.x) * 0.5f;
+        locator->y = (min.y + max.y) * 0.5f;
+    }
+}
+
+static const char *cmd_text(const DrawPass *pass, const DrawCmd *cmd) {
+    return pass->list->text + cmd->text;
+}
+
+// --- windows ----------------------------------------------------------------------------------
+
+static void place_window(const DrawWindowPlacement *placement, unsigned slot, ImGuiWindowFlags *flags) {
+    if (placement->flags & DRAW_WINDOW_PLACED) {
+        const ImGuiViewport *viewport = igGetMainViewport();
+        ImVec2 pos = {
+            viewport->WorkPos.x + placement->anchor[0] * viewport->WorkSize.x + placement->offset[0],
+            viewport->WorkPos.y + placement->anchor[1] * viewport->WorkSize.y + placement->offset[1],
+        };
+        igSetNextWindowPosEx(pos, ImGuiCond_Always, (ImVec2){placement->anchor[0], placement->anchor[1]});
+    } else {
+        float pos = FIRST_POS + CASCADE * (float)slot;
+        igSetNextWindowPos((ImVec2){pos, pos}, ImGuiCond_FirstUseEver);
+    }
+    if (placement->flags & DRAW_WINDOW_SIZED) {
+        igSetNextWindowSize((ImVec2){placement->size[0], placement->size[1]}, ImGuiCond_Always);
+    } else {
+        *flags |= ImGuiWindowFlags_AlwaysAutoResize;
+    }
+    if (placement->flags & DRAW_WINDOW_BARE) {
+        *flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
+                | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+        igSetNextWindowBgAlpha(HUD_BACKGROUND_ALPHA);
+    }
+}
+
+// False when the window is collapsed and its contents are to be skipped.
+static bool begin_window(DrawPass *pass, const DrawCmd *cmd, unsigned scope) {
+    // "###" keys the window by scope and slot alone, so its title may change freely.
+    char name[DRAW_LIST_MAX_TITLE + 32];
+    snprintf(name, sizeof name, "%.*s###s%uw%u", (int)cmd->length, cmd_text(pass, cmd), scope, (unsigned)cmd->slot);
+    ImGuiWindowFlags flags = 0;
+    place_window(&pass->list->windows[cmd->slot], cmd->slot, &flags);
+    if (!igBegin(name, NULL, flags)) {
+        igEnd();
+        return false;
+    }
+    if (pass->disabled) igBeginDisabled(true);
+    return true;
+}
+
+static void end_window(const DrawPass *pass) {
+    if (pass->disabled) igEndDisabled();
     igEnd();
 }
 
-static void locate(const DrawCmd *cmd, DrawInput *input) {
-    if (!input->locate || cmd->id != input->locate_id) return;
-    ImVec2 min = igGetItemRectMin();
-    ImVec2 max = igGetItemRectMax();
-    input->located = true;
-    input->located_x = (min.x + max.x) * 0.5f;
-    input->located_y = (min.y + max.y) * 0.5f;
+// --- leaves -----------------------------------------------------------------------------------
+
+static void draw_text(const DrawPass *pass, const DrawCmd *cmd) {
+    const char *text = cmd_text(pass, cmd);
+    if (cmd->flags & DRAW_FLAG_COLOR) igPushStyleColor(ImGuiCol_Text, cmd->color);
+    igTextUnformattedEx(text, text + cmd->length);
+    if (cmd->flags & DRAW_FLAG_COLOR) igPopStyleColor();
 }
 
-static void draw_button(const DrawList *list, const DrawCmd *cmd, bool disabled, DrawInput *input) {
-    // The node id seeds the button's ImGui id and "###" drops the label from it, so a label can
-    // change without losing a press. A 64-bit build keeps the whole id in the pointer.
+static void draw_button(DrawPass *pass, const DrawCmd *cmd) {
+    // The node id seeds the ImGui id and "###" drops the label from it, so a label can change
+    // without losing a press. A 64-bit build keeps the whole id in the pointer.
     char label[DRAW_LIST_MAX_LABEL + 8];
-    snprintf(label, sizeof label, "%.*s###b", (int)cmd->length, list->text + cmd->text);
+    snprintf(label, sizeof label, "%.*s###b", (int)cmd->length, cmd_text(pass, cmd));
     igPushIDPtr((const void *)(uintptr_t)cmd->id);
     bool clicked = igButton(label);
+    pass->item_hovered = igIsItemHovered(0);
+    if (cmd->flags & DRAW_FLAG_MENU && !pass->disabled) igOpenPopupOnItemClick("##menu", ImGuiPopupFlags_MouseButtonRight);
     igPopID();
-    locate(cmd, input);
+    draw_pass_locate(pass, cmd->id);
     // A button outside any window escapes the window's disabled block.
-    if (!clicked || disabled) return;
-    if (input->click_count < DRAW_INPUT_MAX_CLICKS) {
-        input->clicks[input->click_count++] = cmd->id;
-    } else {
-        input->clicks_dropped++;
-    }
+    if (clicked && !pass->disabled) draw_pass_event(pass, UI_EVENT_CLICK, cmd->id, 0);
 }
 
-void draw_list_render(const DrawList *list, bool disabled, DrawInput *input) {
+static void draw_menu_item(DrawPass *pass, const DrawCmd *cmd) {
+    char label[DRAW_LIST_MAX_LABEL + 8];
+    snprintf(label, sizeof label, "%.*s###m", (int)cmd->length, cmd_text(pass, cmd));
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    bool clicked = igMenuItem(label);
+    igPopID();
+    draw_pass_locate(pass, cmd->id);
+    if (clicked && !pass->disabled) draw_pass_event(pass, UI_EVENT_CLICK, cmd->id, 0);
+}
+
+static void draw_bar(const DrawPass *pass, const DrawCmd *cmd) {
+    char overlay[DRAW_LIST_MAX_LABEL + 1];
+    snprintf(overlay, sizeof overlay, "%.*s", (int)cmd->length, cmd_text(pass, cmd));
+    if (cmd->flags & DRAW_FLAG_COLOR) igPushStyleColor(ImGuiCol_PlotHistogram, cmd->color);
+    ImVec2 size = {cmd->w < 0.0f ? -FLT_MIN : cmd->w, cmd->h};
+    igProgressBar(cmd->amount, size, cmd->length > 0 ? overlay : "");
+    if (cmd->flags & DRAW_FLAG_COLOR) igPopStyleColor();
+}
+
+// --- blocks -----------------------------------------------------------------------------------
+
+// Each returns false when the block's contents are to be skipped, its end included.
+
+static bool begin_grid(const DrawCmd *cmd) {
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    // As wide as its cells: filling the width left would grow an auto-sized window without end.
+    if (igBeginTable("##grid", cmd->value, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) return true;
+    igPopID();
+    return false;
+}
+
+static bool begin_child(const DrawCmd *cmd) {
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    // A side left at 0 fits the contents, for the same reason as a grid's width.
+    ImGuiChildFlags flags = cmd->flags & DRAW_FLAG_BORDER ? ImGuiChildFlags_Borders : 0;
+    if (cmd->w <= 0.0f) flags |= ImGuiChildFlags_AutoResizeX;
+    if (cmd->h <= 0.0f) flags |= ImGuiChildFlags_AutoResizeY;
+    if (igBeginChild("##child", (ImVec2){cmd->w, cmd->h}, flags, 0)) return true;
+    igEndChild();  // owed whatever BeginChild returned
+    igPopID();
+    return false;
+}
+
+static bool begin_tooltip(const DrawPass *pass) {
+    // While something is dragged, the drag's own preview is the tooltip.
+    return pass->item_hovered && !pass->disabled && !igGetDragDropPayload() && igBeginTooltip();
+}
+
+static bool begin_menu(const DrawCmd *cmd) {
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    if (igBeginPopup("##menu", 0)) return true;
+    igPopID();
+    return false;
+}
+
+void draw_list_render(const DrawList *list, unsigned scope, bool disabled, DrawInput *input) {
     const ImVec4 red = {1.0f, 0.35f, 0.35f, 1.0f};
-    input->located = false;
-    input->click_count = 0;
-    input->clicks_dropped = 0;
+    DrawPass pass = {.list = list, .disabled = disabled, .input = input};
+    input->event_count = 0;
+    input->events_dropped = 0;
     for (uint32_t i = 0; i < list->cmd_count; i++) {
         const DrawCmd *cmd = &list->cmds[i];
-        const char *text = list->text + cmd->text;
+        bool open = true;
         switch ((DrawOp)cmd->op) {
-        case DRAW_WINDOW:
-            begin_window(list, cmd, disabled, &i);
-            break;
-        case DRAW_WINDOW_END:
-            end_window(disabled);
-            break;
-        case DRAW_TEXT:
-            igTextUnformattedEx(text, text + cmd->length);
-            break;
-        case DRAW_BUTTON:
-            draw_button(list, cmd, disabled, input);
-            break;
-        case DRAW_BAD:
-            igTextColored(red, "%.*s", (int)cmd->length, text);
-            break;
+        case DRAW_WINDOW: open = begin_window(&pass, cmd, scope); break;
+        case DRAW_WINDOW_END: end_window(&pass); break;
+        case DRAW_TEXT: draw_text(&pass, cmd); break;
+        case DRAW_BUTTON: draw_button(&pass, cmd); break;
+        case DRAW_BAD: igTextColored(red, "%.*s", (int)cmd->length, cmd_text(&pass, cmd)); break;
+        case DRAW_SAME_LINE: igSameLineEx(0.0f, cmd->w); break;
+        case DRAW_GROUP: igBeginGroup(); break;
+        case DRAW_GROUP_END: igEndGroup(); break;
+        case DRAW_GRID: open = begin_grid(cmd); break;
+        case DRAW_GRID_CELL: igTableNextColumn(); break;
+        case DRAW_GRID_END: igEndTable(); igPopID(); break;
+        case DRAW_CHILD: open = begin_child(cmd); break;
+        case DRAW_CHILD_END: igEndChild(); igPopID(); break;
+        case DRAW_SEPARATOR: igSeparator(); break;
+        case DRAW_SPACE: igDummy((ImVec2){cmd->w, cmd->h}); break;
+        case DRAW_BAR: draw_bar(&pass, cmd); break;
+        case DRAW_SLOT: draw_slot(&pass, cmd); break;
+        case DRAW_TOOLTIP: open = begin_tooltip(&pass); break;
+        case DRAW_TOOLTIP_END: igEndTooltip(); break;
+        case DRAW_MENU: open = begin_menu(cmd); break;
+        case DRAW_MENU_END: igEndPopup(); igPopID(); break;
+        case DRAW_MENU_ITEM: draw_menu_item(&pass, cmd); break;
         }
+        // Skips to the block's end; the loop then steps past it.
+        if (!open) i = cmd->end;
     }
 }

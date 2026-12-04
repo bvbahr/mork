@@ -5,26 +5,32 @@
 #include <stdint.h>
 
 #include "draw_list.h"
+#include "ui_event.h"
 
-// Draws a draw list through Dear ImGui and reports the clicks it got. Every ImGui id comes from
-// C: a window is named by its slot, a button by its node id, so ImGui never sees more windows
-// than there are slots, nor an id a script chose.
+// Draws a draw list through Dear ImGui and reports what the player did to it. Every ImGui id
+// comes from C: a window is named by its script's scope and its slot, an item by its node id, so
+// ImGui never sees more windows than there are slots, nor an id a script chose.
 
-enum { DRAW_INPUT_MAX_CLICKS = 16 };
+enum { DRAW_INPUT_MAX_EVENTS = 16 };
+
+// An item to find on screen, for injected input.
+typedef struct DrawLocator {
+    uint64_t id;
+    bool found;
+    float x, y;  // its centre in screen pixels
+} DrawLocator;
 
 typedef struct DrawInput {
-    // A button to find on screen, for injected input.
-    bool locate;
-    uint64_t locate_id;
-    bool located;
-    float located_x, located_y;  // its centre in screen pixels
-    // The ids of buttons clicked this frame, in list order.
-    uint64_t clicks[DRAW_INPUT_MAX_CLICKS];
-    int click_count;
-    int clicks_dropped;
+    DrawLocator *locate;   // updated wherever drawn; may be NULL
+    int locate_count;
+    // What the player did this frame, in list order.
+    UiEvent events[DRAW_INPUT_MAX_EVENTS];
+    int event_count;
+    int events_dropped;
 } DrawInput;
 
-// Draws `list`; a disabled list is greyed out and takes no clicks.
-void draw_list_render(const DrawList *list, bool disabled, DrawInput *input);
+// Draws `list`, its windows named apart from other scopes' by `scope`. A disabled list is greyed
+// out and reports nothing.
+void draw_list_render(const DrawList *list, unsigned scope, bool disabled, DrawInput *input);
 
 #endif

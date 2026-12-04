@@ -1,0 +1,29 @@
+#ifndef SHOT_INPUT_H
+#define SHOT_INPUT_H
+
+#include <stdbool.h>
+
+#include "draw_list_render.h"
+#include "options.h"
+
+// Plays a shot's gesture into ImGui as a player's pointer would: it waits until its items are on
+// screen and settled, as a window that sizes itself moves on the frames after it appears, then
+// makes one input change per frame, which is all ImGui takes in a frame and what a
+// drag needs to be seen as one.
+
+typedef struct ShotInput {
+    Gesture gesture;
+    DrawLocator locate[2];   // the gesture's items, for the renderer to find
+    int locate_count;
+    float last_x[2], last_y[2];
+    int still_frames;        // frames the items have stayed where they are
+    int step;                // the next step; 0 until the items are found and still
+} ShotInput;
+
+void shot_input_init(ShotInput *input, const Gesture *gesture);
+// Makes the gesture's next change, if it is due on frame `frame_index`.
+void shot_input_frame(ShotInput *input, int frame_index);
+// Whether the gesture played to its end; complains on stderr when it did not.
+bool shot_input_check(const ShotInput *input);
+
+#endif

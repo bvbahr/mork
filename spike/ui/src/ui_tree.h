@@ -9,27 +9,45 @@
 
 // Reads a UI script's tree into a draw list. A node is a tuple
 //     [tag attrs? child...]
-// where tag is a keyword, attrs an optional struct, and each child a node, a string (text) or
-// nil (skipped, so scripts can use `when`). Tags:
-//     [:window {:title "T" :id :inv} child...]          :id optional; the title keys it otherwise
-//     [:text "a" "b"]                                   strings shown as one line
-//     [:button {:id :drop :on-click intent} "Label"]    :id optional; the node's path keys it otherwise
-// A malformed node is drawn as a red line saying why, and its siblings still draw. The walk stops
+// where tag is a keyword, attrs an optional struct, and each child a node, a string (a line of
+// text) or nil (skipped, so scripts can use `when`). Tags, with their attributes:
+//     :window    :title (string) :id :anchor [x y] :offset [x y] :size [w h] :bare
+//     :row       :gap          children side by side
+//     :column                  children one under another, as one item
+//     :grid      :columns :id  children fill the cells, row by row
+//     :child     :id :size [w h] :border   a scroll region; a side left at 0 fits its contents
+//     :separator, :space :size [w h]
+//     :text      :color        its strings as one line
+//     :bar       :value (0-1) :color :size [w h]; one string drawn over it
+//     :button    :id :on-click :tooltip :menu; one string label
+//     :slot      :id :size :label :color :count :meter (0-1) :selected
+//                :on-click :drag :on-drop :tooltip :menu
+//     :menu-item :id :on-click; one string label; inside a :menu
+// A colour is [r g b] or [r g b a] in 0-255. A :tooltip or :menu is a node or a sequence of nodes.
+// An item's :id is a keyword or string; without one its path in the tree keys it.
+//
+// The values a node carries for its events stay in the tree: :on-click is emitted as is when the
+// node is clicked; :on-drop is a function the script thread calls with the :drag value of the
+// slot dropped onto it, and what it returns is emitted.
+//
+// A number out of its range is clamped into it, as a slider would. A malformed node, one with an
+// attribute of the wrong type or a number that is not finite, is drawn as a red line saying why,
+// and its siblings still draw. The walk stops
 // at the draw list's budgets, so a deep, wide or shared tree costs at most those.
 //
 // Titles and labels are cut at a NUL, stripped of "##", cut to length and given a placeholder
 // when empty: ImGui reads all of those as ids. ImGui ids are made by C (node_id.h).
 //
 // The build never allocates in Janet: running out of script memory there would leave the list
-// half-made. Clicks come back later by button id and are matched against the last built tree.
+// half-made. Events come back later by node id and are matched against the last built tree.
 
-// A power of two at least twice the most buttons a list can hold.
-enum { UI_TREE_TARGET_SLOTS = 4096 };
+// A power of two at least twice the most interactive nodes a list can hold.
+enum { UI_TREE_TARGET_SLOTS = 2 * 4096 };
 
 typedef struct UiTarget {
     uint64_t id;
     uint64_t build;   // the build that wrote it; older entries are empty
-    Janet on_click;
+    Janet on_click, drag, on_drop;
 } UiTarget;
 
 typedef struct UiWindowSlot {
@@ -41,22 +59,21 @@ typedef struct UiWindowSlot {
 typedef struct UiTreeBuilder {
     uint64_t build;
     UiWindowSlot windows[DRAW_LIST_MAX_WINDOWS];
-    UiTarget targets[UI_TREE_TARGET_SLOTS];  // the last tree's buttons, by id
+    UiTarget targets[UI_TREE_TARGET_SLOTS];  // the last tree's interactive nodes, by id
 } UiTreeBuilder;
 
 // Interns the keywords the build looks attributes up by; call once per VM, after it starts.
 void ui_tree_bind_keys(void);
 
 // Builds `tree` into `out`. The tree must stay reachable to the Janet GC until the next build,
-// for the click targets point into it.
+// for the targets point into it.
 void ui_tree_build(UiTreeBuilder *builder, Janet tree, DrawList *out);
 
-// Drops the click targets, for a tree that is gone with its VM. Window slots stay, so windows
-// keep their places across a reload.
+// Drops the targets, for a tree that is gone with its VM. Window slots stay, so windows keep
+// their places across a reload.
 void ui_tree_forget_targets(UiTreeBuilder *builder);
 
-// The :on-click value of the last built tree's button `id`; false when there is no such button
-// or it has no :on-click.
-bool ui_tree_target(const UiTreeBuilder *builder, uint64_t id, Janet *on_click);
+// The last built tree's interactive node `id`, or NULL.
+const UiTarget *ui_tree_target(const UiTreeBuilder *builder, uint64_t id);
 
 #endif

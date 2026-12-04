@@ -3,17 +3,36 @@
 
 #include <stdbool.h>
 
+// What a shot does with the pointer, on items named by their :id keyword.
+typedef enum {
+    GESTURE_NONE,
+    GESTURE_CLICK,   // --click a
+    GESTURE_HOVER,   // --hover a: rest over it
+    GESTURE_MENU,    // --menu a: right-click it
+    GESTURE_DRAG,    // --drag a,b: press on a and hold over b
+    GESTURE_DROP,    // --drop a,b: drag a onto b and let go
+} GestureKind;
+
+typedef struct Gesture {
+    GestureKind kind;
+    const char *from;
+    const char *to;          // the second item, for a drag or a drop
+} Gesture;
+
 typedef struct Options {
-    const char *script_path;
+    const char *script_path; // the panel's script: the inventory, or any UI under test
+    const char *hud_path;    // an always-on HUD script; NULL for none
+    bool open_inventory;     // with a HUD, start with the panel shown; without one it always is
     const char *shot_path;   // where to save a screenshot before exiting; NULL to run until closed
-    const char *click_id;    // a button to click during a shot; NULL for none
+    Gesture gesture;         // during a shot
     int frames;              // frames a shot draws at least before it is taken
     double seconds;          // if above 0, how long after start a shot is taken, at the earliest:
                              // headless frame rates vary too much for checks that take wall time
-    bool stats;              // print frame timings: at exit, and every stats window while running
+    bool stats;              // print frame timings at exit
 } Options;
 
-// Parses the command line, printing usage and returning false when it is wrong.
+// Parses the command line, printing usage and returning false when it is wrong. It may split
+// the strings of `argv` in place.
 bool options_parse(int argc, char **argv, Options *options);
 
 #endif

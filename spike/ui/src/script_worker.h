@@ -7,14 +7,17 @@
 #include <time.h>
 
 #include "draw_list.h"
+#include "intent.h"
+#include "ui_event.h"
 #include "view_model.h"
 
 // A thread that runs one UI script's Janet VM (janet_host) in a memory block of its own, and
 // talks to the render thread only through lock-free mailboxes:
-// - in: the latest view model, and clicks by button id;
-// - out: the latest finished draw list, and the script's error.
+// - in: the latest view model, and the player's events by node id;
+// - out: the latest finished draw list, the intents the client's model knows, and the script's
+//   error. Every intent is also printed to stdout, one per line.
 // Each view model the render thread posts wakes it for one script frame: reload the script if its
-// file changed, emit the intents of the clicks queued so far, call `ui`, build the list, collect.
+// file changed, emit the intents of the events queued so far, call `ui`, build the list, collect.
 //
 // For its supervisor it shows which phase it is in (loading, frame or idle), the CPU time the
 // phase has used, and that of the frames before it; the supervisor may interrupt a phase, and
@@ -27,6 +30,7 @@ typedef enum { WORKER_IDLE, WORKER_LOADING, WORKER_FRAME } WorkerPhase;
 enum { SCRIPT_WORKER_MAX_WINDOW = 64 };
 
 typedef struct ScriptWorkerConfig {
+    const char *name;            // for messages and stats
     const char *script_path;
     size_t block_size;
     size_t soft_limit;
@@ -62,8 +66,10 @@ ScriptWorker *script_worker_start(const ScriptWorkerConfig *config);
 
 // Hands over the view model for the next script frame and wakes the thread for it.
 void script_worker_post(ScriptWorker *worker, const ViewModel *vm);
-// Queues a click on button `id`; false when the queue is full.
-bool script_worker_click(ScriptWorker *worker, uint64_t id);
+// Queues an event on the last list; false when the queue is full.
+bool script_worker_event(ScriptWorker *worker, const UiEvent *event);
+// Takes the next intent the script emitted; false when there is none.
+bool script_worker_intent(ScriptWorker *worker, Intent *intent);
 // The latest list, which stays valid until the next call; seq 0 before the first.
 const DrawList *script_worker_list(ScriptWorker *worker, bool *fresh);
 const ScriptStatus *script_worker_status(ScriptWorker *worker);

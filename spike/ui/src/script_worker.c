@@ -12,18 +12,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "click_queue.h"
 #include "clocks.h"
 #include "frame_stats.h"
 #include "janet.h"
 #include "janet_host.h"
+#include "spsc_ring.h"
 #include "triple_buffer.h"
 
 // Who frees the worker: both sides hold it while it runs; whichever lets go second frees it.
 enum { HELD_BY_BOTH, THREAD_ENDED, ABANDONED };
 
+// Ring sizes, powers of two: far more than a player does between two script frames.
+enum { EVENT_CAPACITY = 64, INTENT_CAPACITY = 64 };
+
 typedef struct WorkerStats {
-    FrameStats load, script, gc, frame, click;
+    FrameStats load, script, gc, frame, input;
     size_t heap_now, heap_peak;
 } WorkerStats;
 
@@ -39,8 +42,11 @@ struct ScriptWorker {
     // Render thread to script thread.
     TripleBuffer view_models;
     ViewModel view_model_slots[3];
-    ClickQueue clicks;
+    SpscRing events;
+    UiEvent event_items[EVENT_CAPACITY];
     // Script thread to render thread.
+    SpscRing intents;
+    Intent intent_items[INTENT_CAPACITY];
     TripleBuffer lists;
     DrawList list_slots[3];
     TripleBuffer statuses;
@@ -122,16 +128,28 @@ static void load(ScriptWorker *w, struct timespec version) {
     frame_stats_record(&w->stats.load, cpu_ms);
 }
 
-static void emit_clicks(ScriptWorker *w) {
-    Click click;
-    char intent[1024];
-    while (click_queue_pop(&w->clicks, &click)) {
+// Emits what the script makes of the events queued so far. A drop runs script code, so call it
+// inside a phase the supervisor watches.
+static void handle_events(ScriptWorker *w) {
+    UiEvent event;
+    Emitted emitted;
+    while (spsc_ring_pop(&w->events, &event)) {
         // An abandoned thread must not speak for the client any more.
-        if (!janet_host_click(click.id, intent, sizeof intent) || abandoned(w)) continue;
-        printf("%s\n", intent);
+        if (!janet_host_input(&event, &emitted) || abandoned(w)) continue;
+        printf("%s\n", emitted.text);
         fflush(stdout);
-        frame_stats_record(&w->stats.click, clock_ns_to_ms(clock_wall_ns() - click.at_ns));
+        if (emitted.understood && !spsc_ring_push(&w->intents, &emitted.intent)) {
+            fprintf(stderr, "%s: the intent queue is full; dropped an intent\n", w->config.name);
+        }
+        frame_stats_record(&w->stats.input, clock_ns_to_ms(clock_wall_ns() - event.at_ns));
     }
+}
+
+static void handle_last_events(ScriptWorker *w) {
+    begin_phase(w, WORKER_FRAME, NULL);
+    handle_events(w);
+    double cpu_ms;
+    if (end_phase(w, &cpu_ms)) janet_host_overran(":on-drop", cpu_ms);
 }
 
 static void publish_status_if_changed(ScriptWorker *w) {
@@ -146,12 +164,12 @@ static void publish_status_if_changed(ScriptWorker *w) {
 static void run_frame(ScriptWorker *w) {
     struct timespec version;
     if (janet_host_script_changed(&version)) load(w, version);
-    emit_clicks(w);
 
     bool fresh;
     const ViewModel *vm = triple_buffer_take(&w->view_models, &fresh);
     DrawList *list = triple_buffer_back(&w->lists);
     begin_phase(w, WORKER_FRAME, NULL);
+    handle_events(w);
     int64_t start = clock_thread_cpu_ns();
     bool built = janet_host_frame(vm, list);
     int64_t called = clock_thread_cpu_ns();
@@ -188,15 +206,15 @@ static void destroy(ScriptWorker *w) {
     free(w);
 }
 
-static void print_stats(const WorkerStats *stats) {
-    printf("script thread, CPU time:\n");
+static void print_stats(const char *name, const WorkerStats *stats) {
+    printf("%s script thread, CPU time:\n", name);
     frame_stats_print_header(stdout);
     frame_stats_print(&stats->load, stdout);
     frame_stats_print(&stats->script, stdout);
     frame_stats_print(&stats->gc, stdout);
     frame_stats_print(&stats->frame, stdout);
-    printf("script thread, wall time:\n");
-    frame_stats_print(&stats->click, stdout);
+    printf("%s script thread, wall time:\n", name);
+    frame_stats_print(&stats->input, stdout);
     printf("  heap after gc: now %zu KiB, peak %zu KiB\n", stats->heap_now >> 10, stats->heap_peak >> 10);
 }
 
@@ -230,8 +248,8 @@ static void *run(void *arg) {
         run_frame(w);
     }
     if (!abandoned(w)) {
-        emit_clicks(w);
-        if (w->config.stats) print_stats(&w->stats);
+        handle_last_events(w);
+        if (w->config.stats) print_stats(w->config.name, &w->stats);
     }
     janet_host_shutdown();
     if (atomic_exchange(&w->holders, THREAD_ENDED) == ABANDONED) {
@@ -255,7 +273,8 @@ ScriptWorker *script_worker_start(const ScriptWorkerConfig *config) {
     triple_buffer_init(&w->view_models, &w->view_model_slots[0], &w->view_model_slots[1], &w->view_model_slots[2]);
     triple_buffer_init(&w->lists, &w->list_slots[0], &w->list_slots[1], &w->list_slots[2]);
     triple_buffer_init(&w->statuses, &w->status_slots[0], &w->status_slots[1], &w->status_slots[2]);
-    click_queue_init(&w->clicks);
+    spsc_ring_init(&w->events, w->event_items, EVENT_CAPACITY, sizeof w->event_items[0]);
+    spsc_ring_init(&w->intents, w->intent_items, INTENT_CAPACITY, sizeof w->intent_items[0]);
     atomic_init(&w->quit, false);
     atomic_init(&w->holders, HELD_BY_BOTH);
     sem_init(&w->wake, 0, 0);
@@ -265,7 +284,7 @@ ScriptWorker *script_worker_start(const ScriptWorkerConfig *config) {
     frame_stats_init(&w->stats.script, "ui call + build", 0);
     frame_stats_init(&w->stats.gc, "gc", 0);
     frame_stats_init(&w->stats.frame, "frame", config->frame_budget_ms);
-    frame_stats_init(&w->stats.click, "click to intent", 0);
+    frame_stats_init(&w->stats.input, "event to intent", 0);
     if (pthread_create(&w->thread, NULL, run, w) != 0) {
         destroy(w);
         return NULL;
@@ -281,8 +300,12 @@ void script_worker_post(ScriptWorker *w, const ViewModel *vm) {
     sem_post(&w->wake);
 }
 
-bool script_worker_click(ScriptWorker *w, uint64_t id) {
-    return click_queue_push(&w->clicks, (Click){.id = id, .at_ns = clock_wall_ns()});
+bool script_worker_event(ScriptWorker *w, const UiEvent *event) {
+    return spsc_ring_push(&w->events, event);
+}
+
+bool script_worker_intent(ScriptWorker *w, Intent *intent) {
+    return spsc_ring_pop(&w->intents, intent);
 }
 
 const DrawList *script_worker_list(ScriptWorker *w, bool *fresh) {

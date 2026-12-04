@@ -4,13 +4,40 @@
 #include <stdlib.h>
 #include <string.h>
 
-// A shot needs a few frames before the window is laid out, and a click needs three more to
-// move the pointer, press and release, since ImGui takes one input change per frame. The default
-// is far longer: the script thread starts and draws at its own pace, and headless frames are short.
-enum { DEFAULT_SHOT_FRAMES = 300, MIN_SHOT_FRAMES = 3, MIN_CLICK_FRAMES = 8 };
+// A shot needs a few frames before the window is laid out, and a gesture a dozen more, since
+// ImGui takes one input change per frame. The default is far longer: the script thread starts
+// and draws at its own pace, and headless frames are short.
+enum { DEFAULT_SHOT_FRAMES = 300, MIN_SHOT_FRAMES = 3, MIN_GESTURE_FRAMES = 24 };
 
 static bool usage(void) {
-    fprintf(stderr, "usage: ui-spike [--script <main.janet>] [--stats] [--shot <out.png> [--frames <n> | --seconds <s>] [--click <button id>]]\n");
+    fprintf(stderr, "usage: ui-spike [--script <panel.janet>] [--hud <hud.janet> [--open-inventory]] [--stats]\n"
+                    "                [--shot <out.png> [--frames <n> | --seconds <s>]\n"
+                    "                 [--click <id> | --hover <id> | --menu <id> | --drag <id>,<id> | --drop <id>,<id>]]\n");
+    return false;
+}
+
+static const struct {
+    const char *flag;
+    GestureKind kind;
+    bool pair;
+} gestures[] = {
+    {"--click", GESTURE_CLICK, false},
+    {"--hover", GESTURE_HOVER, false},
+    {"--menu", GESTURE_MENU, false},
+    {"--drag", GESTURE_DRAG, true},
+    {"--drop", GESTURE_DROP, true},
+};
+
+// Reads a gesture flag; false when `flag` is none, or its value is malformed.
+static bool parse_gesture(const char *flag, char *value, Gesture *gesture) {
+    for (size_t g = 0; g < sizeof gestures / sizeof gestures[0]; g++) {
+        if (strcmp(flag, gestures[g].flag) != 0) continue;
+        char *comma = strchr(value, ',');
+        if ((comma != NULL) != gestures[g].pair || gesture->kind != GESTURE_NONE) return false;
+        if (comma) *comma = '\0';
+        *gesture = (Gesture){.kind = gestures[g].kind, .from = value, .to = comma ? comma + 1 : NULL};
+        return true;
+    }
     return false;
 }
 
@@ -21,26 +48,31 @@ bool options_parse(int argc, char **argv, Options *options) {
             options->stats = true;
             continue;
         }
+        if (strcmp(argv[i], "--open-inventory") == 0) {
+            options->open_inventory = true;
+            continue;
+        }
         if (i + 1 >= argc) return usage();
         const char *flag = argv[i];
-        const char *value = argv[++i];
+        char *value = argv[++i];
         if (strcmp(flag, "--script") == 0) {
             options->script_path = value;
+        } else if (strcmp(flag, "--hud") == 0) {
+            options->hud_path = value;
         } else if (strcmp(flag, "--shot") == 0) {
             options->shot_path = value;
-        } else if (strcmp(flag, "--click") == 0) {
-            options->click_id = value;
         } else if (strcmp(flag, "--frames") == 0) {
             options->frames = atoi(value);
         } else if (strcmp(flag, "--seconds") == 0) {
             options->seconds = atof(value);
-        } else {
+        } else if (!parse_gesture(flag, value, &options->gesture)) {
             return usage();
         }
     }
     bool shot = options->shot_path != NULL;
-    if (options->click_id && !shot) return usage();
-    int min_frames = options->click_id ? MIN_CLICK_FRAMES : MIN_SHOT_FRAMES;
+    bool gesture = options->gesture.kind != GESTURE_NONE;
+    if (gesture && !shot) return usage();
+    int min_frames = gesture ? MIN_GESTURE_FRAMES : MIN_SHOT_FRAMES;
     if (shot && options->frames < min_frames) {
         fprintf(stderr, "a shot needs at least %d frames\n", min_frames);
         return false;

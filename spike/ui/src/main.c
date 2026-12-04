@@ -1,6 +1,8 @@
-// The spike's client: a sokol window whose ImGui UI comes from a Janet script run on a thread of
-// its own (ui_supervisor). This, the render thread, never touches Janet: it draws the latest list
-// the script thread finished, whatever that thread is doing. Intents go to stdout, one per line.
+// The spike's client: a sokol window whose ImGui UI comes from Janet scripts, each run on a thread
+// of its own (ui_supervisor): an always-on HUD and a panel, the inventory, shown on demand. This,
+// the render thread, never touches Janet: it draws the latest list each script thread finished,
+// whatever that thread is doing, and applies the intents they emit to its stand-in for the
+// server's model (inventory_model). Intents also go to stdout, one per line.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,16 +17,14 @@
 #include "clocks.h"
 #include "draw_list_render.h"
 #include "frame_stats.h"
-#include "node_id.h"
+#include "inventory_model.h"
 #include "options.h"
 #include "shot.h"
+#include "shot_input.h"
 #include "ui_supervisor.h"
 #include "view_model.h"
 
-// The first frame a shot's click may be injected on, once the button has been located.
-enum { CLICK_FRAME = 4 };
-
-// The UI script's share of the client's memory and CPU. A script frame may average about one
+// Each UI script's share of the client's memory and CPU. A script frame may average about one
 // frame at 60 Hz over 8 frames; past that it is interrupted, and 100 ms later abandoned.
 static const UiSupervisorConfig SUPERVISOR = {
     .worker = {
@@ -40,90 +40,165 @@ static const UiSupervisorConfig SUPERVISOR = {
     .stop_wait_ms = 500,
 };
 
+// Window names of one script are kept apart from another's by these.
+enum { PANEL_SCOPE = 0, HUD_SCOPE = 1 };
+
+// A script's UI: its supervisor, and what the render thread knows of it.
+typedef struct Ui {
+    const char *name;
+    unsigned scope;
+    UiSupervisor *sup;
+    DrawInput input;
+    FrameStats draw;
+} Ui;
+
 static struct {
     Options options;
     ViewModel view_model;
-    DrawInput input;
-    FrameStats draw;
+    Ui panel, hud;
+    bool panel_open;
+    ShotInput shot_input;
     int frame_index;
     int64_t started_ns;
-    bool click_injected;
     bool shot_taken;
 } app;
+
+static void start_ui(Ui *ui, const char *name, unsigned scope, const char *script_path) {
+    *ui = (Ui){.name = name, .scope = scope};
+    frame_stats_init(&ui->draw, "draw list", 0);
+    // Gestures look for their items in every UI.
+    ui->input.locate = app.shot_input.locate;
+    ui->input.locate_count = app.shot_input.locate_count;
+    UiSupervisorConfig config = SUPERVISOR;
+    config.worker.name = name;
+    config.worker.script_path = script_path;
+    config.worker.stats = app.options.stats;
+    ui->sup = ui_supervisor_start(&config);
+    if (!ui->sup) {
+        fprintf(stderr, "out of memory for the %s\n", name);
+        exit(1);
+    }
+}
 
 static void init(void) {
     app.started_ns = clock_wall_ns();
     sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = slog_func});
     simgui_setup(&(simgui_desc_t){.logger.func = slog_func});
-    app.view_model = (ViewModel){.player_name = "Ana", .item_count = 3};
-    if (app.options.click_id) {
-        app.input.locate = true;
-        app.input.locate_id = node_id_explicit(NODE_ID_KEYWORD, (const uint8_t *)app.options.click_id,
-                                               strlen(app.options.click_id));
-    }
-    frame_stats_init(&app.draw, "draw list", 0);
-    UiSupervisorConfig config = SUPERVISOR;
-    config.worker.script_path = app.options.script_path;
-    config.worker.stats = app.options.stats;
-    ui_supervisor_init(&config);
+    inventory_model_seed(&app.view_model);
+    shot_input_init(&app.shot_input, &app.options.gesture);
+    start_ui(&app.panel, "panel", PANEL_SCOPE, app.options.script_path);
+    if (app.options.hud_path) start_ui(&app.hud, "hud", HUD_SCOPE, app.options.hud_path);
+    // Without a HUD the panel is all there is to see.
+    app.panel_open = !app.options.hud_path || app.options.open_inventory;
+}
+
+static void stop_ui(Ui *ui) {
+    if (!ui->sup) return;
+    ui_supervisor_stop(ui->sup);
+    ui->sup = NULL;
+}
+
+static void print_ui_stats(const Ui *ui) {
+    if (!ui->sup) return;
+    printf("%s, render thread, wall time:\n", ui->name);
+    frame_stats_print(&ui->draw, stdout);
+    ui_supervisor_print_stats(ui->sup, stdout);
 }
 
 static void cleanup(void) {
-    ui_supervisor_shutdown();
-    if (app.options.click_id && !app.click_injected) {
-        fprintf(stderr, "--click: no button with id :%s was drawn\n", app.options.click_id);
-    }
+    if (app.options.shot_path) shot_input_check(&app.shot_input);
     if (app.options.stats) {
-        printf("render thread, wall time:\n");
-        frame_stats_print(&app.draw, stdout);
-        ui_supervisor_print_stats(stdout);
+        print_ui_stats(&app.panel);
+        print_ui_stats(&app.hud);
     }
+    stop_ui(&app.panel);
+    stop_ui(&app.hud);
     simgui_shutdown();
     sg_shutdown();
 }
 
+// --- the player -------------------------------------------------------------------------------
+
+static void handle_key(sapp_keycode key) {
+    if ((key == SAPP_KEYCODE_I || key == SAPP_KEYCODE_TAB) && app.hud.sup) {
+        app.panel_open = !app.panel_open;
+    } else if (key >= SAPP_KEYCODE_1 && key <= SAPP_KEYCODE_8) {
+        inventory_model_hold(&app.view_model, key - SAPP_KEYCODE_1);
+    }
+}
+
 static void event(const sapp_event *ev) {
     simgui_handle_event(ev);
+    if (ev->type == SAPP_EVENTTYPE_KEY_DOWN && !ev->key_repeat && !igGetIO()->WantTextInput) handle_key(ev->key_code);
 }
 
-// Queues a pointer move, press and release over the located button; ImGui takes them one per
-// frame, so the button reports its click three frames later.
-static void inject_click_if_due(void) {
-    if (!app.options.click_id || app.click_injected || app.frame_index < CLICK_FRAME || !app.input.located) return;
-    app.click_injected = true;
-    ImGuiIO *io = igGetIO();
-    ImGuiIO_AddMousePosEvent(io, app.input.located_x, app.input.located_y);
-    ImGuiIO_AddMouseButtonEvent(io, 0, true);
-    ImGuiIO_AddMouseButtonEvent(io, 0, false);
+// Applies what the scripts asked of the model, as the server would.
+static void apply_intents(Ui *ui) {
+    Intent intent;
+    while (ui->sup && ui_supervisor_intent(ui->sup, &intent)) {
+        if (!inventory_model_apply(&app.view_model, &intent)) fprintf(stderr, "%s: the model refused an intent\n", ui->name);
+    }
 }
 
-static void draw_status(const UiView *view) {
+// --- drawing ----------------------------------------------------------------------------------
+
+static void draw_status(const UiView *views[], int count) {
     const ImVec4 red = {1.0f, 0.35f, 0.35f, 1.0f};
     const ImVec4 amber = {1.0f, 0.75f, 0.3f, 1.0f};
-    const char *cut = view->list->cut == DRAW_CUT_NODES ? "the UI is cut short: it has more nodes than the budget"
-                    : view->list->cut == DRAW_CUT_TEXT  ? "the UI is cut short: it has more text than the budget"
-                                                        : "";
-    if (!view->error[0] && !view->notice[0] && !cut[0]) return;
+    bool any = false;
+    for (int v = 0; v < count; v++) {
+        any = any || views[v]->error[0] || views[v]->notice[0] || views[v]->list->cut != DRAW_CUT_NONE;
+    }
+    if (!any) return;
     igSetNextWindowPos((ImVec2){10.0f, (float)sapp_height() - 150.0f}, ImGuiCond_Always);
     igSetNextWindowSize((ImVec2){560.0f, 0.0f}, ImGuiCond_Always);
     if (igBegin("UI script status###mork_ui_status", NULL, ImGuiWindowFlags_NoCollapse)) {
         igPushTextWrapPos(0.0f);
-        if (view->error[0]) igTextColored(red, "%s", view->error);
-        if (view->notice[0]) igTextColored(amber, "%s", view->notice);
-        if (cut[0]) igTextColored(amber, "%s", cut);
+        for (int v = 0; v < count; v++) {
+            const UiView *view = views[v];
+            const char *cut = view->list->cut == DRAW_CUT_NODES ? "the UI is cut short: it has more nodes than the budget"
+                            : view->list->cut == DRAW_CUT_TEXT  ? "the UI is cut short: it has more text than the budget"
+                                                                : "";
+            if (view->error[0]) igTextColored(red, "%s", view->error);
+            if (view->notice[0]) igTextColored(amber, "%s", view->notice);
+            if (cut[0]) igTextColored(amber, "%s", cut);
+        }
         igPopTextWrapPos();
     }
     igEnd();
 }
 
-static void draw_ui(void) {
-    UiView view = ui_supervisor_view();
+static UiView draw_ui(Ui *ui) {
+    UiView view = ui_supervisor_view(ui->sup);
     int64_t start = clock_wall_ns();
-    draw_list_render(view.list, view.disabled, &app.input);
-    frame_stats_record(&app.draw, clock_ns_to_ms(clock_wall_ns() - start));
-    draw_status(&view);
-    for (int i = 0; i < app.input.click_count; i++) ui_supervisor_click(app.input.clicks[i]);
-    if (app.input.clicks_dropped) fprintf(stderr, "dropped %d clicks this frame\n", app.input.clicks_dropped);
+    draw_list_render(view.list, ui->scope, view.disabled, &ui->input);
+    frame_stats_record(&ui->draw, clock_ns_to_ms(clock_wall_ns() - start));
+    for (int i = 0; i < ui->input.event_count; i++) ui_supervisor_event(ui->sup, &ui->input.events[i]);
+    if (ui->input.events_dropped) fprintf(stderr, "%s: dropped %d events this frame\n", ui->name, ui->input.events_dropped);
+    return view;
+}
+
+static void run_uis(void) {
+    apply_intents(&app.panel);
+    apply_intents(&app.hud);
+    // A hidden panel's script gets no frames, and so costs nothing.
+    if (app.hud.sup) ui_supervisor_frame(app.hud.sup, &app.view_model);
+    if (app.panel_open) ui_supervisor_frame(app.panel.sup, &app.view_model);
+
+    UiView views[2];
+    const UiView *shown[2];
+    int count = 0;
+    if (app.hud.sup) {
+        views[count] = draw_ui(&app.hud);
+        shown[count] = &views[count];
+        count++;
+    }
+    if (app.panel_open) {
+        views[count] = draw_ui(&app.panel);
+        shown[count] = &views[count];
+        count++;
+    }
+    draw_status(shown, count);
 }
 
 static bool shot_due(void) {
@@ -149,9 +224,8 @@ static void frame(void) {
         .delta_time = sapp_frame_duration(),
         .dpi_scale = sapp_dpi_scale(),
     });
-    inject_click_if_due();
-    ui_supervisor_frame(&app.view_model);
-    draw_ui();
+    shot_input_frame(&app.shot_input, app.frame_index);
+    run_uis();
     simgui_flush();
 
     sg_begin_pass(&(sg_pass){
@@ -171,8 +245,8 @@ sapp_desc sokol_main(int argc, char *argv[]) {
         .frame_cb = frame,
         .cleanup_cb = cleanup,
         .event_cb = event,
-        .width = 800,
-        .height = 600,
+        .width = 1024,
+        .height = 720,
         .window_title = "mork ui spike",
         .logger.func = slog_func,
     };
