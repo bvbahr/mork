@@ -583,11 +583,19 @@ mod tests {
     /// How many ticks the walks below run.
     const WALK_TICKS: u64 = 160;
 
+    /// How the chunks a walk sends to be generated get built: only this differs between walks.
+    #[derive(Clone, Copy)]
+    enum Building {
+        /// On the test's thread right after each tick, so every chunk is built long before it is due.
+        Promptly,
+        /// By a generation thread that takes this long over each, which falls behind the ticks.
+        Slowly(Duration),
+    }
+
     /// What the one player's actor was at the end of each tick of a walk, and the stats of it,
-    /// with generation threads that take `build_time` to build each chunk and `pause` between
-    /// the ticks: only the timing differs between walks, never the inputs.
+    /// with the chunks built as `building` says: the inputs are the same in every walk.
     /// The input made at a tick is stamped `stamp(tick, lead)`, `lead` being the content's.
-    fn walked(build_time: Duration, pause: Duration, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats) {
+    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats) {
         let options = shipped_options(|content| {
             content.world.chunk_loads_per_tick = 1;
             // Slow enough to hold the player for longer than its queue of inputs is deep.
@@ -600,17 +608,21 @@ mod tests {
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
         thread::scope(|scope| {
-            scope.spawn(|| {
-                while !stop.load(Relaxed) {
-                    match shared.jobs.take() {
-                        Some(Job::Load { slot }) => {
-                            thread::sleep(build_time);
-                            shared.loads.build(slot as usize, &mut Generator::new(), seed);
+            if let Building::Slowly(build_time) = building {
+                let (shared, stop) = (&shared, &stop);
+                scope.spawn(move || {
+                    while !stop.load(Relaxed) {
+                        match shared.jobs.take() {
+                            Some(Job::Load { slot }) => {
+                                thread::sleep(build_time);
+                                shared.loads.build(slot as usize, &mut Generator::new(), seed);
+                            }
+                            Some(Job::Answer { .. }) => unreachable!("the walk wants no chunk of a client"),
+                            None => thread::yield_now(),
                         }
-                        _ => thread::yield_now(),
                     }
-                }
-            });
+                });
+            }
             for tick in 1..=WALK_TICKS {
                 let stamp = stamp(tick, u64::from(options.content.players.input_lead_ticks));
                 let input =
@@ -623,7 +635,11 @@ mod tests {
                 sim.run_tick(&shared, tick);
                 while shared.lanes[0].outbox.pop().is_some() {}
                 states.push(sim.actors.get(actor).expect("the actor stays").state);
-                thread::sleep(pause);
+                if matches!(building, Building::Promptly) {
+                    while let Some(Job::Load { slot }) = shared.jobs.take() {
+                        shared.loads.build(slot as usize, &mut Generator::new(), seed);
+                    }
+                }
             }
             stop.store(true, Relaxed);
         });
@@ -632,12 +648,11 @@ mod tests {
 
     #[test]
     fn the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do() {
-        let millis = Duration::from_millis;
-        // Threads that finish long before their chunk is due, and threads that fall behind it.
+        // Chunks built long before they are due, and built by a thread that falls behind the ticks.
         // Inputs stamped ahead of their tick and behind it, as a client's are.
         let around = |tick: u64, _| (tick + tick % 3).saturating_sub(tick % 2);
-        let (early, early_stats) = walked(Duration::ZERO, millis(2), around);
-        let (late, late_stats) = walked(millis(3), Duration::ZERO, around);
+        let (early, early_stats) = walked(Building::Promptly, around);
+        let (late, late_stats) = walked(Building::Slowly(Duration::from_millis(3)), around);
         assert!(early_stats.steps_held > 0, "the walk waits for its chunks, so it has a hold to be the same through");
         assert!(early_stats.steps_held < WALK_TICKS && early.last() != early.first(), "and then it walks");
         assert_eq!(early_stats.load_overruns, 0);
@@ -648,7 +663,7 @@ mod tests {
 
     #[test]
     fn a_hold_refuses_no_input_of_a_client_that_stamps_the_full_lead() {
-        let (walk, counted) = walked(Duration::ZERO, Duration::ZERO, |tick, lead| tick + lead);
+        let (walk, counted) = walked(Building::Promptly, |tick, lead| tick + lead);
         assert!(counted.steps_held > 2 * u64::from(shipped_options(|_| {}).content.players.input_lead_ticks));
         assert_eq!(counted.inputs_refused, 0);
         assert_ne!(walk.last(), walk.first(), "and the player walks once its chunks are held");
