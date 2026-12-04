@@ -1,0 +1,53 @@
+[tools]
+zig = "0.17.1"
+rust = { version = "1.99.1", targets = "x86_64-pc-windows-gnu" }
+# Not in mise's registry or aqua: mise builds it with cargo install.
+"cargo:cbindgen" = "0.29.4"
+
+[env]
+CARGO_TARGET_DIR = "/scratch/agent2/mork/build/stack-spike/cargo"
+WINEPREFIX = "/scratch/agent2/mork/wine"
+WINEDEBUG = "-all"
+SHOT_DIR = "/home/agent2/.cache/claude-tmp/claude-1003/s/133604425409/scratchpad/stack-spike"
+
+[tasks.setup]
+description = "Check the pinned toolchain and fetch the pinned C dependencies"
+run = "scripts/setup.sh"
+
+[tasks.build]
+description = "Build core, header, server and clients for Linux (zig cc)"
+depends = ["setup"]
+run = "scripts/build.sh linux"
+
+[tasks.build-asan]
+description = "Build the headless client with ASan+UBSan (system gcc: zig cc cannot link ASan)"
+run = "scripts/build.sh asan"
+
+[tasks.build-windows]
+description = "Cross-build core, server and clients for x86_64-windows-gnu"
+depends = ["setup"]
+run = "scripts/build.sh windows"
+
+[tasks.run]
+description = "Connect, check digests, disconnect, rejoin; fails on any mismatch"
+depends = ["build"]
+run = "scripts/compare.sh linux linux"
+
+[tasks.run-asan]
+description = "The same flow with the ASan+UBSan client"
+depends = ["build", "build-asan"]
+run = "scripts/compare.sh asan linux"
+
+[tasks.run-windows]
+description = "The flow under wine: Windows client with Windows servers and with Linux servers"
+depends = ["build", "build-windows"]
+run = "scripts/compare.sh windows windows && scripts/compare.sh windows linux"
+
+[tasks.shot]
+description = "Run the windowed client under xvfb and save a screenshot of the finished flow"
+depends = ["build"]
+run = "scripts/shot.sh $SHOT_DIR/stack-window.png"
+
+[tasks.panic-demo]
+description = "Build the core with the debug API and show the panic hook's output"
+run = "scripts/panic-demo.sh"
