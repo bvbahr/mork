@@ -11,6 +11,8 @@
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
+/* Where `mork-assets unpack` is asked to put the packs beside a bundled client. */
+#define DEFAULT_ASSETS_DIR "assets"
 constexpr size_t REASON_CAPACITY = 256;
 
 static bool parse_number(const char *text, uint64_t *out)
@@ -70,11 +72,21 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     memset(options, 0, sizeof *options);
     options->crash_log = default_crash_log;
     options->content_dir = DEFAULT_CONTENT_DIR;
+    options->assets_dir = DEFAULT_ASSETS_DIR;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--content") == 0) {
             if ((options->content_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--assets") == 0) {
+            if ((options->assets_dir = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--actors") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->actors)) {
+                return false;
+            }
+            options->actors_given = true;
         } else if (strcmp(argv[i], "--crash-log") == 0) {
             if ((options->crash_log = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
@@ -109,8 +121,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         }
     }
     if (options->address == nullptr) {
-        fprintf(stderr, "usage: %s [--content DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] [--loss-permille N] [--seed N] "
-                        "[--shot PATH] [--crash-test] ADDRESS\n",
+        fprintf(stderr, "usage: %s [--content DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--crash-test] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -123,6 +135,9 @@ bool settings_load(const Options *options, MorkSettings *settings)
     if (mork_core_load_settings(options->content_dir, settings, reason, sizeof reason) != MorkResult_Ok) {
         fprintf(stderr, "the client's content is unusable: %s\n", reason);
         return false;
+    }
+    if (options->actors_given) {
+        settings->session.actors = options->actors;
     }
     return true;
 }

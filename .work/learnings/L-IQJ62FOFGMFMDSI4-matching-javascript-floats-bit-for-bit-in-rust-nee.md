@@ -4,7 +4,7 @@ read_if:
   - you port numeric code from JavaScript to Rust
   - a conformance test differs in the last bits
 refs:
-  - spike/actors/core/src/raw.rs
+  - core/src/actors/raw.rs
 ---
 
 # L-IQJ62FOFGMFMDSI4 Matching JavaScript floats bit for bit in Rust needs file-ordered maps, round-trip float parsing and the same operation order

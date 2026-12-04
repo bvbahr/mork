@@ -32,12 +32,15 @@ use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::time::Duration;
 
+use mork_core::actors::position::MorkPosition;
+use mork_core::actors::table::{Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::metrics::MorkSummary;
 use mork_core::panic_hook;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
+use crate::actors::Actors;
 use crate::settings::MorkSettings;
 use crate::state::{self, CoreApi, MorkChunk, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkView};
 
@@ -112,27 +115,49 @@ pub unsafe extern "C" fn mork_core_load_settings(
     why_len: usize,
 ) -> MorkResult {
     panic_hook::install();
-    if content_dir.is_null() || out.is_null() {
-        return MorkResult::BadArgument;
-    }
-    // SAFETY: non-null, and the caller promises a NUL-terminated string.
-    let Ok(folder) = unsafe { CStr::from_ptr(content_dir) }.to_str() else {
+    // SAFETY: the caller promises a null or NUL-terminated string.
+    let Some(folder) = (unsafe { path_arg(content_dir) }) else {
         return MorkResult::BadArgument;
     };
-    let loaded = MorkSettings::load(Path::new(folder)).map_err(|error| {
-        if !why.is_null() && why_len > 0 {
-            let text = error.to_string();
-            let kept = text.floor_char_boundary(why_len - 1);
-            // SAFETY: the caller promises `why_len` writable bytes, and `kept + 1 <= why_len`.
-            unsafe {
-                why.cast::<u8>().copy_from_nonoverlapping(text.as_ptr(), kept);
-                why.add(kept).write(0);
-            }
-        }
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    let loaded = MorkSettings::load(folder).map_err(|error| {
+        // SAFETY: from the caller.
+        unsafe { explain(why, why_len, &error.to_string()) };
         MorkResult::BadContent
     });
     // SAFETY: non-null, and the caller promises it is valid for a write.
     unsafe { deliver(out, loaded) }
+}
+
+/// The path a C string names; `None` for null or not UTF-8.
+///
+/// # Safety
+/// `text` must be null or a NUL-terminated string that outlives the returned path.
+unsafe fn path_arg<'a>(text: *const c_char) -> Option<&'a Path> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: non-null, and the caller promises a NUL-terminated string.
+    unsafe { CStr::from_ptr(text) }.to_str().ok().map(Path::new)
+}
+
+/// Writes `text` to `why` (when not null) as a NUL-terminated string, cut short to `why_len`
+/// bytes at a character boundary.
+///
+/// # Safety
+/// `why` must be null or valid for writes of `why_len` bytes.
+unsafe fn explain(why: *mut c_char, why_len: usize, text: &str) {
+    if why.is_null() || why_len == 0 {
+        return;
+    }
+    let kept = text.floor_char_boundary(why_len - 1);
+    // SAFETY: the caller promises `why_len` writable bytes, and `kept + 1 <= why_len`.
+    unsafe {
+        why.cast::<u8>().copy_from_nonoverlapping(text.as_ptr(), kept);
+        why.add(kept).write(0);
+    }
 }
 
 /// What the process block must be like for `config`, stored in `out` on `MorkResult_Ok`. A client
@@ -261,13 +286,16 @@ pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkVie
 }
 
 /// What the block of a session for `spec` and `announcement` must be like, stored in `out` on
-/// `MorkResult_Ok`.
+/// `MorkResult_Ok`. A spec with actors is `MorkResult_BadState` until the content is loaded, as
+/// their table is sized for its kinds.
 ///
 /// # Safety
-/// `spec` and `announcement` must be null or valid; `out` null or valid for a write.
+/// `core` must be null or a handle from `mork_core_init`; `spec` and `announcement` null or valid;
+/// `out` null or valid for a write.
 #[must_use = "a refusal means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_session_footprint(
+    core: *mut MorkCore,
     spec: *const MorkSessionSpec,
     announcement: *const MorkAnnouncement,
     out: *mut MorkFootprint,
@@ -280,8 +308,322 @@ pub unsafe extern "C" fn mork_core_session_footprint(
     if out.is_null() {
         return MorkResult::BadArgument;
     }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.session_footprint(spec, announcement))) }
+}
+
+/// What the content block must be like for the content in `content_dir` and the unpacked assets in
+/// `assets_dir`, stored in `out` on `MorkResult_Ok`. On `MorkResult_BadContent`, `why` holds the
+/// reason as `mork_core_load_settings` writes it.
+///
+/// # Safety
+/// `content_dir` and `assets_dir` must be null or NUL-terminated strings; `out` null or valid for
+/// a write; `why` null or valid for writes of `why_len` bytes.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_content_footprint(
+    content_dir: *const c_char,
+    assets_dir: *const c_char,
+    out: *mut MorkFootprint,
+    why: *mut c_char,
+    why_len: usize,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller promises null or NUL-terminated strings.
+    let (Some(content_dir), Some(assets_dir)) = (unsafe { path_arg(content_dir) }, unsafe { path_arg(assets_dir) })
+    else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    let measured = CoreApi::content_footprint(content_dir, assets_dir).map_err(|reason| {
+        // SAFETY: from the caller.
+        unsafe { explain(why, why_len, &reason) };
+        MorkResult::BadContent
+    });
     // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, CoreApi::session_footprint(spec, announcement)) }
+    unsafe { deliver(out, measured) }
+}
+
+/// Loads the actor kinds the content names from the unpacked assets into `block`, sized by
+/// `mork_core_content_footprint`. The block stays the core's until `mork_core_content_release`
+/// succeeds or `mork_core_shutdown` returns. A second load before a release is
+/// `MorkResult_BadState`; on `MorkResult_BadContent` and the others, `why` holds the reason.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `block` valid for `len` bytes; the
+/// strings null or NUL-terminated; `why` null or valid for writes of `why_len` bytes.
+#[must_use = "a refusal means no content was loaded"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_content_load(
+    core: *mut MorkCore,
+    block: *mut c_void,
+    len: usize,
+    content_dir: *const c_char,
+    assets_dir: *const c_char,
+    why: *mut c_char,
+    why_len: usize,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller promises null or NUL-terminated strings.
+    let (Some(content_dir), Some(assets_dir)) = (unsafe { path_arg(content_dir) }, unsafe { path_arg(assets_dir) })
+    else {
+        return MorkResult::BadArgument;
+    };
+    if block.is_null() {
+        return MorkResult::BadBlock;
+    }
+    // SAFETY: the caller guarantees the handle and the block.
+    unsafe {
+        enter(core, |api| match api.load_content(block.cast(), len, content_dir, assets_dir) {
+            Ok(()) => MorkResult::Ok,
+            Err((refusal, reason)) => {
+                explain(why, why_len, &reason);
+                refusal
+            }
+        })
+    }
+}
+
+/// Gives the content block back to the client; `MorkResult_BadState` while a session with actors
+/// is open, whose table was sized for the content.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the block is still the core's"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_content_release(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, CoreApi::release_content) }
+}
+
+/// Runs `call` on the actors of the live core `core` names.
+///
+/// # Safety
+/// As `live_core`.
+unsafe fn with_actors(core: *mut MorkCore, call: impl FnOnce(&mut Actors) -> MorkResult) -> MorkResult {
+    // SAFETY: from the caller.
+    unsafe { enter(core, |api| api.actors().map_or_else(|refusal| refusal, call)) }
+}
+
+/// The number of actor kinds the content loaded, stored in `out`; kinds are numbered from 0 in
+/// the content's order.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_kinds(core: *mut MorkCore, out: *mut u32) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { with_actors(core, |actors| deliver(out, actors.kind_count())) }
+}
+
+/// Kind `kind`'s mesh, stored in `out`; borrowed from the content block, so valid until the
+/// content is released.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_mesh(core: *mut MorkCore, kind: u32, out: *mut MorkActorMesh) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { with_actors(core, |actors| deliver(out, actors.mesh(kind))) }
+}
+
+/// Spawns an actor of `kind` at `at`, facing `heading` radians, its idle motion offset by `seed`,
+/// and stores its handle in `out`. Needs an open session with actors; `MorkResult_NoRoom` when its
+/// table is full.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `at` null or valid; `out` null or valid
+/// for a write.
+#[must_use = "a refusal means no actor was spawned"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_spawn(
+    core: *mut MorkCore,
+    kind: u32,
+    seed: u32,
+    at: *const MorkPosition,
+    heading: f32,
+    out: *mut MorkActorHandle,
+) -> MorkResult {
+    // SAFETY: the caller guarantees validity.
+    let Some(at) = (unsafe { at.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { with_actors(core, |actors| deliver(out, actors.spawn(kind, seed, *at, heading))) }
+}
+
+/// Removes the actor; `MorkResult_StaleHandle` when it is already gone.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means no actor was removed"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_despawn(core: *mut MorkCore, actor: MorkActorHandle) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { with_actors(core, |actors| actors.despawn(actor)) }
+}
+
+/// Sets how the actor moves: `speed` metres a second along `heading` radians (about +y, from +z
+/// toward +x), holding its aggravated stance when `chasing` is not 0.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the actor's movement is unchanged"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_set_locomotion(
+    core: *mut MorkCore,
+    actor: MorkActorHandle,
+    speed: f32,
+    heading: f32,
+    chasing: u32,
+) -> MorkResult {
+    let locomotion = Locomotion { speed, heading, chasing: chasing != 0 };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { with_actors(core, |actors| actors.set_locomotion(actor, locomotion)) }
+}
+
+/// Starts the actor's attack, landing its hit `windup_seconds` from now, at most
+/// `MORK_MAX_WINDUP_SECONDS`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means no attack was started"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_start_attack(
+    core: *mut MorkCore,
+    actor: MorkActorHandle,
+    windup_seconds: f32,
+) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { with_actors(core, |actors| actors.start_attack(actor, windup_seconds)) }
+}
+
+/// Starts the actor's flinch.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means no flinch was started"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_start_flinch(core: *mut MorkCore, actor: MorkActorHandle) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { with_actors(core, |actors| actors.start_flinch(actor)) }
+}
+
+/// Turns the actor's head toward `radians` from its heading, at its body's rate and within its
+/// body's limit.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the head's target is unchanged"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_set_head_yaw(
+    core: *mut MorkCore,
+    actor: MorkActorHandle,
+    radians: f32,
+) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { with_actors(core, |actors| actors.set_head_yaw(actor, radians)) }
+}
+
+/// Advances every actor by `dt` seconds and composes the frame's view relative to `camera`.
+/// Bounded synchronous work, which allocates nothing.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid.
+#[must_use = "a refusal means the view is the previous frame's"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actors_pump(
+    core: *mut MorkCore,
+    dt: f32,
+    camera: *const MorkPosition,
+) -> MorkResult {
+    // SAFETY: the caller guarantees validity.
+    let Some(camera) = (unsafe { camera.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.pump_actors(dt, *camera)) }
+}
+
+/// The last pumped frame of the actors, stored in `out`. Its arrays are borrowed from the session
+/// block: valid until the next actor call or the session's end.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actors_view(core: *mut MorkCore, out: *mut MorkActorsView) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { with_actors(core, |actors| deliver(out, actors.view())) }
+}
+
+/// `at` moved by `dx`, `dy`, `dz` metres, with its offset kept inside its chunk, stored in `out`.
+/// The one place a client does chunk arithmetic, so it never does its own. Refused for a move
+/// longer than a kilometre on an axis, or past the world's last chunk.
+///
+/// # Safety
+/// `at` must be null or valid; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_position_moved(
+    at: *const MorkPosition,
+    dx: f32,
+    dy: f32,
+    dz: f32,
+    out: *mut MorkPosition,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller guarantees validity.
+    let Some(at) = (unsafe { at.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() || !at.is_valid() {
+        return MorkResult::BadArgument;
+    }
+    let moved = at.moved([dx, dy, dz]).filter(MorkPosition::is_valid);
+    // SAFETY: non-null, and the caller promises it is valid for a write.
+    unsafe { deliver(out, moved.ok_or(MorkResult::BadArgument)) }
+}
+
+/// The metres from `from` to `to` on each axis, stored in `out[0..3]`: exact enough in f32 for
+/// positions near each other, as a camera and what it looks at are.
+///
+/// # Safety
+/// `from` and `to` must be null or valid; `out` null or valid for writes of three floats.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_position_to(
+    from: *const MorkPosition,
+    to: *const MorkPosition,
+    out: *mut f32,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller guarantees validity.
+    let (Some(from), Some(to)) = (unsafe { from.as_ref() }, unsafe { to.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() || !from.is_valid() || !to.is_valid() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises three writable floats.
+    unsafe { out.cast::<[f32; 3]>().write_unaligned(from.to(to)) };
+    MorkResult::Ok
 }
 
 /// Starts holding the server's world in `block`, once connected and with no session ending. The

@@ -11,6 +11,8 @@ include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 deps_dir=$out/deps
 run_dir=$out/run
+# The pinned skelly-assets packs, unpacked for the client to load (`mork-assets unpack`).
+assets_dir=$out/assets
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
 # that new, while cargo builds against the host's Rust std. The build checks the floor held.
@@ -73,6 +75,8 @@ window_client() {
     window_log=$1 window_seconds=$2
     shift 2
     window_binary=$(variant_dir linux)/client-window
+    # The actors it draws are loaded from the unpacked packs.
+    set -- --assets "$assets_dir" "$@"
     if [ -n "${MORK_DISPLAY:-}" ]; then
         # A screen that has gone to sleep holds presentation to about once a second, so its frames
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.

@@ -1,10 +1,11 @@
-/* The windowed client: the visit, shown as text. One core pump per frame.
-   With --shot PATH it saves a screenshot once the visit is done, then quits. */
+/* The windowed client: the visit, shown as text over the actors its session holds. One core pump
+   per frame. With --shot PATH it saves a screenshot once the visit is done, then quits. */
 
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "actors_scene.h"
 #include "gpu.h"
 #include "launch.h"
 #include "mork_core.h"
@@ -23,6 +24,8 @@
 constexpr int FRAMES_AFTER_DONE = 5;
 constexpr float TEXT_SCALE = 0.67f;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
+
+static const sg_color NIGHT = { 0.06f, 0.07f, 0.10f, 1.0f };
 
 static const char *state_name(MorkConnState state)
 {
@@ -50,6 +53,8 @@ static struct {
     MorkSettings settings;
     Host host;
     Visit visit;
+    ActorsScene actors;
+    bool actors_failed;
     /* Frames begun, and when the last one began. */
     uint64_t frames;
     uint64_t frame_start_ns;
@@ -70,6 +75,17 @@ static void init(void)
         sapp_quit();
         return;
     }
+    /* The kinds are loaded before the visit sizes a session that holds actors; a client that cannot
+       show them has none in its session. */
+    if (app.settings.session.actors > 0 && !actors_scene_possible(&app.options)) {
+        app.settings.session.actors = 0;
+    }
+    if (app.settings.session.actors > 0
+        && !actors_scene_load(&app.actors, app.host.core, &app.options, app.settings.session.actors)) {
+        app.actors_failed = true;
+        sapp_quit();
+        return;
+    }
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings);
 }
@@ -85,6 +101,7 @@ static void draw_text(const MorkView *view)
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
     sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
                 view->world.chunks_wanted);
+    sdtx_printf("actors     : %" PRIu32 "\n", app.actors.crowd.count);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
                 view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
     for (int i = 0; visit_log_line(&app.visit, i) != nullptr; i++) {
@@ -96,9 +113,34 @@ static void draw_text(const MorkView *view)
     }
 }
 
+/* The actors while the visit's session holds them, standing on the visit's centre chunk. */
+static bool update_actors(void)
+{
+    if (app.settings.session.actors == 0 || app.visit.stage != VISIT_LISTEN) {
+        return true;
+    }
+    MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],
+                                       app.settings.visit_centre[2] } };
+    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration());
+}
+
+static void report_gpu(MorkCore *core, const GpuTimes *gpu)
+{
+    static const MorkTiming TIMINGS[GPU_SPANS] = {
+        [GPU_SPAN_FRAME] = MorkTiming_Gpu,
+        [GPU_SPAN_UPLOAD] = MorkTiming_GpuUpload,
+        [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
+    };
+    for (int span = 0; span < GPU_SPANS; span++) {
+        if (gpu->timed[span]) {
+            report_timing(core, TIMINGS[span], gpu->ns[span]);
+        }
+    }
+}
+
 static void frame(void)
 {
-    if (app.host.core == nullptr) {
+    if (app.host.core == nullptr || app.actors_failed) {
         return;
     }
     /* The scopes count the main thread's CPU, as the budget does: the driver makes a frame wait
@@ -128,18 +170,26 @@ static void frame(void)
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
 
-    uint64_t gpu_ns = 0;
-    if (gpu_timer_begin(&gpu_ns)) {
-        report_timing(core, MorkTiming_Gpu, gpu_ns);
+    GpuTimes gpu = {};
+    if (gpu_timer_begin(&gpu)) {
+        report_gpu(core, &gpu);
+    }
+    if (!update_actors()) {
+        app.actors_failed = true;
+        sapp_request_quit();
     }
     sg_begin_pass(&(sg_pass){
-        .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { 0.06f, 0.07f, 0.10f, 1.0f } } },
+        .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR,
+                                   .clear_value = app.actors.started ? ACTORS_SKY : NIGHT } },
         .swapchain = sglue_swapchain(),
     });
+    gpu_span_begin(GPU_SPAN_FRAME);
     CpuScope draw = cpu_scope_begin();
+    actors_scene_draw(&app.actors, sapp_widthf() / sapp_heightf());
     draw_text(view);
     sdtx_draw();
     cpu_scope_end(core, MorkTiming_Draw, draw);
+    gpu_span_end(GPU_SPAN_FRAME);
     sg_end_pass();
     gpu_timer_end();
 
@@ -156,15 +206,18 @@ static void frame(void)
 
 static void cleanup(void)
 {
-    bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed || app.core_refused;
+    bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
+               || app.core_refused || app.actors_failed;
     /* Shut down first, so that the frames whose results were never read count as untimed. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
     }
+    /* Only once the core is down are the blocks it held the client's again. */
     if (host_close(&app.host)) {
         visit_release(&app.visit);
+        actors_scene_release(&app.actors);
     }
     sdtx_shutdown();
     sg_shutdown();

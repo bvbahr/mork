@@ -126,6 +126,60 @@ pub const MAX_QUEUE_DEPTH: u32 = 1 << 12;
 /// The most answers one client may have in flight: each holds a chunk and its encoding.
 pub const MAX_ANSWERS_IN_FLIGHT: u32 = 256;
 
+/// The most actors a client draws at once. The actor budget is set for a horde of 300
+/// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
+pub const MAX_ACTORS: u32 = 4096;
+
+/// The most actor kinds the content block holds: every kind is a draw call a frame.
+pub const MAX_ACTOR_KINDS: usize = 64;
+
+/// `actors.json`: the actor kinds the client can draw, by their names in one skelly-assets pack.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActorsContent {
+    /// The unpacked pack the kinds' files are read from.
+    pub pack: String,
+    /// The kinds, in the order their numbers name them.
+    pub kinds: Vec<String>,
+}
+
+/// A name that is one path component: a content value never reaches outside the asset folder.
+fn file_name(what: &str, name: &str) -> Result<(), String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    if !name.is_empty() && name.chars().all(plain) && !name.starts_with('.') {
+        Ok(())
+    } else {
+        Err(format!("{what} {name:?} is not a plain file name"))
+    }
+}
+
+impl Content for ActorsContent {
+    const FILE: &'static str = "actors.json";
+    type Scope = PeerShared;
+
+    fn validate(&self) -> Result<(), String> {
+        file_name("pack", &self.pack)?;
+        if !(1..=MAX_ACTOR_KINDS).contains(&self.kinds.len()) {
+            return Err(format!("{} kinds is outside 1..={MAX_ACTOR_KINDS}", self.kinds.len()));
+        }
+        self.kinds.iter().try_for_each(|kind| file_name("kind", kind))
+    }
+}
+
+impl Identified for ActorsContent {
+    fn feed_structural(&self, into: &mut IdentityHasher) {
+        let Self { pack, kinds } = self;
+        // A kind is told by its number, so the order is part of what a world means; the pack's name
+        // stands in for its contents as the assets' do.
+        into.text(pack);
+        into.texts(kinds.iter().map(String::as_str));
+    }
+
+    fn feed_tunable(&self, _into: &mut IdentityHasher) {
+        let Self { pack: _, kinds: _ } = self;
+    }
+}
+
 /// The world as the server makes it and tells it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -270,6 +324,8 @@ pub struct ClientWorldContent {
     /// Slots beyond the resident ones, in which a chunk's next version is built while its current
     /// one is still in use.
     pub spare_slots: u32,
+    /// How many actors the client draws at once; their table is part of the session block.
+    pub actors: u32,
 }
 
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
@@ -295,6 +351,7 @@ impl Content for ClientContent {
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         within("world.resident_chunks", self.world.resident_chunks, MAX_SLOTS)?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
+        between("world.actors", self.world.actors, 0, MAX_ACTORS)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -442,6 +499,20 @@ mod tests {
     fn the_shipped_content_is_valid() {
         assert!(ServerContent::load(&shipped()).is_ok());
         assert!(ClientContent::load(&shipped()).is_ok());
+        assert!(ActorsContent::load(&shipped()).is_ok());
+    }
+
+    #[test]
+    fn actor_kinds_are_plain_names_in_a_bounded_list() {
+        let actors =
+            |pack: &str, kinds: &str| ActorsContent::parse(&format!(r#"{{"pack": "{pack}", "kinds": {kinds}}}"#));
+        assert!(actors("skelly.bestiary", r#"["shambler", "gore_horn-2"]"#).is_ok());
+        assert!(actors("skelly.bestiary", "[]").is_err());
+        assert!(actors("../elsewhere", r#"["shambler"]"#).is_err());
+        assert!(actors("skelly.bestiary", r#"["a/b"]"#).is_err());
+        assert!(actors("skelly.bestiary", r#"[".."]"#).is_err());
+        let many = format!("[{}]", vec![r#""x""#; MAX_ACTOR_KINDS + 1].join(","));
+        assert!(actors("skelly.bestiary", &many).is_err());
     }
 
     #[test]
@@ -547,7 +618,7 @@ mod tests {
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
-                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}}}}}"#
+                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0}}}}"#
         ))
     }
 

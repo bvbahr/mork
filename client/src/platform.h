@@ -10,6 +10,9 @@
 void *block_alloc(size_t bytes, size_t alignment);
 void block_free(void *block);
 
+/* Whether `path` names a directory that exists. */
+bool is_directory(const char *path);
+
 void sleep_ms(unsigned milliseconds);
 
 constexpr uint64_t NANOS_PER_SECOND = 1000000000u;

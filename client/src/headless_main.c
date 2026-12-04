@@ -22,6 +22,8 @@ int main(int argc, char **argv)
     if (!settings_load(&options, &settings)) {
         return 1;
     }
+    /* It draws nothing, so it loads no actor kinds and its session holds no actors. */
+    settings.session.actors = 0;
     Host host;
     if (!host_open(&host, &options, &settings)) {
         return 1;

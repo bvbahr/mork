@@ -23,13 +23,18 @@ typedef struct Options {
     uint64_t seed;
     /* Crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
+    /* The unpacked skelly-assets the actors are loaded from. */
+    const char *assets_dir;
+    /* Actors the session holds and the windowed client draws, when given, in place of the content's. */
+    uint32_t actors;
+    bool actors_given;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log);
 
-/* The client's content, as the core read and validated it. False, after saying why on stderr, when
-   it is unusable. */
+/* The client's content, as the core read and validated it, with the actors the command line gives.
+   False, after saying why on stderr, when it is unusable. */
 bool settings_load(const Options *options, MorkSettings *settings);
 
 /* Ticks a visit listens to: the command line's, else the content's. */

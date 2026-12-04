@@ -4,6 +4,7 @@
 # Anything else gets added here on purpose, in review.
 errno.h
 inttypes.h
+math.h
 stdarg.h
 stddef.h
 stdint.h
@@ -14,6 +15,7 @@ time.h
 signal.h
 fcntl.h
 unistd.h
+sys/stat.h
 execinfo.h
 windows.h
 process.h

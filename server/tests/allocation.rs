@@ -24,7 +24,7 @@ static COUNTING: CountingAllocator = CountingAllocator;
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const TICK_HZ: u32 = 30;
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 64, spare_slots: 8 };
+const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0 };
 /// Long enough for the transport's buffers to reach the size steady play keeps them at.
 const WARM_UP: Duration = Duration::from_secs(1);
 /// Each of the spans whose network heaps are compared. A leak of one allocation a tick raises the

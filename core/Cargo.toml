@@ -14,5 +14,10 @@ quinn = { version = "0.11", default-features = false, features = ["runtime-tokio
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# raw_value: a clip is kept as its text until the rig knows which kind it reads it as.
+serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+
+[dev-dependencies]
+# The counting allocator the allocation tests install.
+mork-test-support = { path = "../test-support" }

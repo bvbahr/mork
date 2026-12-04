@@ -53,7 +53,8 @@ thread_local! {
     /// Allocations made by this thread. A `const` cell with no destructor, so reading it never
     /// allocates, which an allocator must not do.
     static THREAD_ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-    /// Bytes this thread has allocated less those it has freed.
+    /// The bytes this thread allocated less those it freed, so the other tests running meanwhile
+    /// do not show in what one thread's stretch of code left allocated.
     static THREAD_LIVE_BYTES: Cell<i64> = const { Cell::new(0) };
     static THREAD_GROUP: Cell<u8> = const { Cell::new(UNKNOWN) };
 }
@@ -184,8 +185,8 @@ pub fn thread_allocations() -> u64 {
     THREAD_ALLOCATIONS.with(Cell::get)
 }
 
-/// The bytes the calling thread has allocated and not freed: what a stretch of code that frees
-/// nothing another thread made holds on to, exactly, whatever the rest of the process does.
+/// The bytes the calling thread has allocated and freed again itself, net: a stretch of code on
+/// one thread that leaves nothing allocated leaves this where it was.
 pub fn thread_live_bytes() -> i64 {
     THREAD_LIVE_BYTES.with(Cell::get)
 }

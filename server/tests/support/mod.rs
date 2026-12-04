@@ -105,7 +105,7 @@ impl ScriptedClient {
     /// Lends the core a block for the world's chunks, sized for the spec and the server's announcement.
     pub fn begin_world(&mut self, spec: &MorkSessionSpec) {
         let announcement = self.core().view().announcement;
-        let footprint = CoreApi::session_footprint(spec, &announcement).expect("the spec is accepted");
+        let footprint = self.core().session_footprint(spec, &announcement).expect("the spec is accepted");
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core is shut down, which ends the session.

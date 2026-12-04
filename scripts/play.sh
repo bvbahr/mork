@@ -30,6 +30,6 @@ if [ -n "$shot" ]; then
     cat "$stamp"
     echo "shot saved to $shot"
 else
-    "$(variant_dir linux)/client-window" "$address"
+    "$(variant_dir linux)/client-window" --assets "$assets_dir" "$address"
     wait "$server_pid"
 fi

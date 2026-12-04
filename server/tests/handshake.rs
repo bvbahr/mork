@@ -37,7 +37,7 @@ fn a_client_that_agrees_is_welcomed_and_told_what_the_server_is() {
     assert_eq!(view.announcement.build_id, BUILD_ID);
     assert_eq!(view.refusal, MorkRefusal::None);
     // The session block is sized from the announcement the view holds.
-    client.begin_world(&MorkSessionSpec { resident_chunks: 4, spare_slots: 1 });
+    client.begin_world(&MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0 });
     client.end_world();
 }
 
