@@ -19,6 +19,7 @@ The instruments task's first rob1 runs measured nothing true. With rob1's screen
 ## Decision
 - A drawing measurement runs on a real display unless a software run is asked for by name, and its stamp names the render path.
 - It wakes the display at each run (owner, 2026-12-04) and then judges the result, not the display's state: it fails if the frame interval's median is well above the screen's refresh period, if an instrument went quiet, or if too many GPU frames went untimed.
+- A throughput run, such as the crowd, runs with vsync off and proves it: when its work leaves room in a refresh, its frames must beat the refresh.
 - Main-thread scopes count the thread's CPU time; the frame interval alone is wall-clock; each reported line names its clock.
 
 ## Why
