@@ -1,9 +1,9 @@
 # The player's inventory, written as a modder would: a few helpers that turn the view model
 # into UI nodes, and `ui`, which lays them out. Everything here is data the client draws; the
-# only code that runs on an event is an :on-drop.
+# only code that runs on an event is an :on-drop or an :on-change.
 #
-# Three columns, after skelly's screen: what is on the person, the selected item and what can be
-# done with it, and what is within reach around them.
+# Three panes, after skelly's screen: what is on the person, the selected item and where it can
+# go, and what is within reach around them. Each scrolls on its own, so nothing is cut off.
 
 # --- the look ---------------------------------------------------------------------------------
 
@@ -13,32 +13,33 @@
 
 (def heading [214 196 150])
 (def dim [140 140 150])
-(def cell 34)
+(def cell 44)
+(def slot-size 46)
 
 (def titles
   {:hotbar "Hands and belt" :equipped "Worn" :pockets "Pockets" :backpack "Backpack"
    :floor "On the floor" :crate "Crate"})
+
+# Why an item cannot go somewhere, as the core refuses it.
+(def refusals
+  {:out-of-reach "out of reach" :not-worn-there "not worn" :slot-taken "slot taken"
+   :inside-itself "inside itself" :no-room "no room"})
 
 # --- items ------------------------------------------------------------------------------------
 
 (defn item-key [item] (keyword "item-" (item :id)))
 (defn at-item [item] {:item (item :id)})
 
-# The first word, cut to what fits a slot.
-(defn short-name [name]
-  (var end 0)
-  (loop [i :range [0 (min 8 (length name))] :until (= (name i) 32)]  # a space
-    (set end (inc i)))
-  (slice name 0 end))
-
 (defn usable? [item] (or (= (item :category) :food) (= (item :category) :medical)))
 (defn weight-of [item] (* (item :count) (item :weight)))
 
+# Whether the item is what the find box looks for; `needle` is its text in lower case, or nil.
+(defn wanted? [needle item]
+  (or (nil? needle) (not (nil? (string/find needle (string/ascii-lower (item :name)))))))
+
 (defn item-tooltip [item]
   [[:text {:color (category-colors (item :category))} (item :name)]
-   [:text {:color dim} (string (item :category)) (string/format ", %.2f kg" (weight-of item))]
-   (when (item :stack)
-     [:text (string/format "%d of %d in the stack" (item :count) (get-in item [:stack :limit]))])])
+   [:text {:color dim} (string/format "%.2f kg; double-click moves it across" (weight-of item))]])
 
 (defn item-menu [item]
   (def at (at-item item))
@@ -49,20 +50,22 @@
    (when (> n 1) [:menu-item {:on-click [:intent :split-stack {:at at :count 1}]} "Take one"])
    [:menu-item {:on-click [:intent :drop-item {:at at}]} "Drop"]])
 
-# What every view of an item shares: its look, what it drags as, and what a click does.
+# What every view of an item shares: its look, what it drags as, and what clicks do.
 (defn item-look [vm item]
   {:id (item-key item)
-   :label (short-name (item :name))
+   :label (or (item :short) (item :name))
    :color (category-colors (item :category))
    :count (when (item :stack) (item :count))
    :meter (when (< (item :condition) 1) (item :condition))
    :stack (item :stack)
    :selected (= (item :id) (vm :selected))
+   :dimmed (not (wanted? (vm :needle) item))
    :drag (at-item item)
    # A bag opens with a click; anything else is selected.
    :on-click (if (item :opens)
                [:intent :toggle-container {:id (item :opens)}]
                [:intent :select-item {:at (at-item item)}])
+   :on-double-click [:intent :quick-move {:at (at-item item)}]
    :tooltip (item-tooltip item)
    :menu (item-menu item)})
 
@@ -80,14 +83,13 @@
 
 # A slot of a container of slots, such as a worn one.
 (defn slot [vm container index item]
-  (def place {:id (keyword container "-" index) :size 46 :on-drop (move-to [container index])})
+  (def place {:id (keyword container "-" index) :size slot-size :on-drop (move-to [container index])})
   [:slot (if item
            (with (item-look vm item) (with place {:id (item-key item) :footprint [(item :w) (item :h)]}))
            place)])
 
 (defn slots [vm name columns]
-  (def c (get-in vm [:containers name]))
-  (def held (c :slots))
+  (def held (get-in vm [:containers name :slots]))
   [:column
    [:text {:color heading} (titles name)]
    [:grid {:id name :columns columns}
@@ -108,20 +110,14 @@
                                                 :to {:grid name :x (at :x) :y (at :y) :rotated (at :rotated)}}])}
     ;(seq [item :in (c :items)] (grid-item vm item))]])
 
-# A pile pocket: one stack, as large as its pile limit.
+# A heap on the ground: a row per stack, each named in full.
 (defn pile [vm name]
-  (def stack (get-in vm [:containers name :stack]))
+  (def c (get-in vm [:containers name]))
   [:column
    [:text {:color heading} (titles name)]
-   [:pile {:id name :size [220 64]
-           :label (if stack (stack :name) "nothing")
-           :color (when stack (category-colors (stack :category)))
-           :count (when stack (stack :count))
-           :stack (when stack (stack :stack))
-           :footprint (when stack [(stack :w) (stack :h)])
-           :drag (when stack {:pile name})
-           :on-drop (move-to {:pile name})
-           :tooltip (when stack (item-tooltip stack))}]])
+   [:pile {:id name :capacity (c :capacity) :on-drop (move-to {:pile name})}
+    ;(seq [item :in (c :rows)]
+       [:entry (with (item-look vm item) {:label (item :name) :footprint [(item :w) (item :h)]})])]])
 
 # --- the selected item ------------------------------------------------------------------------
 
@@ -131,50 +127,77 @@
   (def found @[])
   (each name (or names (keys (vm :containers)))
     (def c (get-in vm [:containers name]))
-    (each item (or (c :slots) (c :items) [])
-      (when item (array/push found item)))
-    (when (c :stack) (array/push found (c :stack))))
+    (each item (or (c :slots) (c :items) (c :rows))
+      (when item (array/push found item))))
   found)
 
-(defn selected-item [vm]
-  (find (fn [item] (= (item :id) (vm :selected))) (every-item vm)))
+(defn item-by-id [vm id]
+  (find (fn [item] (= (item :id) id)) (every-item vm)))
 
-# A button for an action; one that cannot be done now is greyed, its tooltip saying why.
-(defn action [id label intent why-not]
-  [:button {:id id :disabled (not (nil? why-not)) :on-click intent
-            :tooltip (when why-not [[:text why-not]])}
-   label])
+# A place it can go, with how long that takes; or, dimmed, why it cannot.
+(defn destination [item option]
+  (def refusal (option :refusal))
+  [:action {:id (keyword "to-" (option :to))
+            :disabled (not (nil? refusal))
+            :detail (if refusal (refusals refusal) (string/format "%.1f s" (option :seconds)))
+            :on-click [:intent :move-item {:from (at-item item) :to {:into (option :to)}}]}
+   (titles (option :to))])
 
 (defn details [vm]
-  (def item (selected-item vm))
-  [:child {:id :details :size [230 0] :border true}
-   ;(if item
-      (let [at (at-item item) n (item :count) color (category-colors (item :category))]
-        [[:text {:color color} (item :name)]
-         [:text {:color dim} (string (item :category))]
-         [:separator]
-         [:text (string/format "Weight  %.2f kg" (weight-of item))]
-         (when (item :stack)
-           [:text (string/format "Stack   %d of %d" n (get-in item [:stack :limit]))])
-         [:text (string/format "Size    %d x %d" (item :w) (item :h))]
-         [:bar {:value (item :condition) :size [200 14] :color color}
-          (string/format "condition %.0f%%" (* 100 (item :condition)))]
-         [:space {:size [0 6]}]
-         (action :act-use "Use" [:intent :use-item {:at at}] (unless (usable? item) "Not food or medicine"))
-         (action :act-split "Split in half" [:intent :split-stack {:at at}] (when (< n 2) "A single item"))
-         (action :act-one "Take one" [:intent :split-stack {:at at :count 1}] (when (< n 2) "A single item"))
-         (action :act-open "Open" [:intent :toggle-container {:id (item :opens)}]
-                 (unless (item :opens) "Not a container"))
-         (action :act-drop "Drop" [:intent :drop-item {:at at}] nil)])
-      [[:text {:color dim} "Nothing selected."]
-       [:text {:color dim} "Click an item to see it here;"]
-       [:text {:color dim} "drag it to move it, R turns it,"]
-       [:text {:color dim} "Shift takes half a stack."]])])
+  (def item (item-by-id vm (vm :selected)))
+  (if item
+    (let [at (at-item item) n (item :count) color (category-colors (item :category))]
+      [:column
+       [:text {:color color} (item :name)]
+       [:text {:color dim} (string (item :category))
+        (string/format ", %.2f kg, %d x %d" (weight-of item) (item :w) (item :h))]
+       (when (item :stack)
+         [:text (string/format "%d here; a stack holds %d" n (get-in item [:stack :limit]))])
+       [:bar {:value (item :condition) :color color}
+        (string/format "condition %.0f%%" (* 100 (item :condition)))]
+       [:space {:size [0 4]}]
+       [:text {:color heading} "Move to"]
+       ;(map (fn [option] (destination item option)) (vm :options))
+       [:space {:size [0 4]}]
+       [:separator]
+       (when (usable? item) [:action {:id :act-use :on-click [:intent :use-item {:at at}]} "Use"])
+       (when (> n 1) [:action {:id :act-split :on-click [:intent :split-stack {:at at}]} "Split in half"])
+       (when (item :opens) [:action {:id :act-open :on-click [:intent :toggle-container {:id (item :opens)}]} "Open or close"])
+       [:action {:id :act-drop :on-click [:intent :drop-item {:at at}]} "Drop"]])
+    [:column
+     [:text {:color dim} "Nothing selected."]
+     [:text {:color dim} "Click an item to see"]
+     [:text {:color dim} "where it can go."]
+     [:text {:color dim} "Double-click: across."]
+     [:text {:color dim} "Drag: anywhere."]
+     [:text {:color dim} "R turns, Shift halves."]]))
+
+# --- moves ------------------------------------------------------------------------------------
+
+(def move-row 24)
+
+# The moves under way, one at a time, and those waiting their turn.
+(defn moves [vm]
+  (def queued (vm :moves))
+  (unless (empty? queued)
+    [:column
+     ;(seq [m :in queued]
+        (def item (item-by-id vm (m :item)))
+        (def label (string/format "%s to %s" (if item (item :name) "?") (titles (m :to))))
+        (if (m :started)
+          [:bar {:started (m :started) :duration (m :seconds)} label]
+          [:bar {:value 0} (string label ", waiting")]))
+     [:button {:id :stop-moves :on-click [:intent :cancel-moves {}]} "Stop"]]))
+
+# What the moves take below the panes: a row each, the stop button, the status line.
+(defn below-panes [vm]
+  (def queued (length (vm :moves)))
+  (+ 28 (if (= queued 0) 0 (* move-row (inc queued)))))
+
+# --- the screen -------------------------------------------------------------------------------
 
 (defn carried-weight [vm]
   (reduce + 0 (map weight-of (every-item vm on-person))))
-
-# --- the screen -------------------------------------------------------------------------------
 
 (defn person [vm]
   [:column
@@ -191,11 +214,16 @@
    [:space {:size [0 6]}]
    (grid vm :crate)])
 
-(defn ui [vm]
-  [:window {:title (string (vm :player) "'s inventory") :id :inventory :anchor [0.5 0.45]}
-   [:row {:gap 16}
-    (person vm)
-    (details vm)
-    (vicinity vm)]
-   [:separator]
-   [:text {:color dim} (string/format "%.1f kg carried" (carried-weight vm))]])
+(defn ui [view]
+  # The find text in lower case once a frame, for every item to be matched against.
+  (def find-text (view :find))
+  (def vm (with view {:needle (unless (empty? find-text) (string/ascii-lower find-text))}))
+  [:window {:title (string (vm :player) "'s inventory") :id :inventory :anchor [0.5 0.5] :fill [0.94 0.9]}
+   [:row {:gap 12}
+    [:input {:id :find :hint "find an item" :width 220 :on-change (fn [text] [:intent :find {:text text}])}]
+    [:text {:color dim} (string/format "%.1f kg carried" (carried-weight vm))]]
+   [:panes {:id :columns :below (below-panes vm)}
+    [:pane {:id :person :weight 5} (person vm)]
+    [:pane {:id :details :weight 2.6} (details vm)]
+    [:pane {:id :vicinity :weight 3.4} (vicinity vm)]]
+   (moves vm)])

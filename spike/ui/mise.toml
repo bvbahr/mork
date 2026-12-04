@@ -15,12 +15,12 @@ depends = ["build"]
 run = "$MORK_BUILD/ui-spike/normal/ui-spike"
 
 [tasks.inventory]
-description = "Run the client with the HUD; I or Tab opens the inventory, 1-8 hold a hotbar item"
+description = "Run the client with the HUD; I opens the inventory, 1-8 hold a hotbar item"
 depends = ["build"]
 run = "$MORK_BUILD/ui-spike/normal/ui-spike --script ui/inventory.janet --hud ui/hud.janet"
 
 [tasks.inventory-shots]
-description = "Shoot the inventory open, selected, with a tooltip and a menu, mid-drag fitting, blocked, merging and turned, after a split, off the floor pile, and the HUD alone"
+description = "Shoot the inventory open, selected with its destinations, with a tooltip and a menu, mid-drag fitting, blocked, merging and turned, after a split, off and onto the floor, mid-move and moved, filtered by the find box, played by keyboard, and the HUD alone"
 depends = ["build"]
 run = "scripts/inventory_shots.sh $SHOT_DIR/inventory"
 
