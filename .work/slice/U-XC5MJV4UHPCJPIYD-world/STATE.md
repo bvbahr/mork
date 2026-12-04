@@ -33,6 +33,7 @@ TODO: what is already true, what must stay true, resources available.
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch e64f084..6b3ccbd (coder report): 3 scripted clients, 48-chunk window, 24 edits in two bursts; every client matches the server's hash on all 48 chunks after each burst, clean and at 10 ms / 20 % loss (12 to 15 refetches repair 29 differing digests); 72 of 72 edits applied clean with 0 refetches. Tick work p99 143 to 290 us release, 2.6 to 6.4 ms debug; steady 57 to 59 kbit/s per connection, bursts up to 1.1 Mbit/s. Sim at 30 Hz. C API version 2. check 5 s, test 19 s of 120. Cold rebuild in its own build folder. Opus review pending; rob1 measurement not yet made.
+- Fix round 6091e62, a9e13fe, b7d324f (coder report): one ring writer; bounded per-client wants and subscriptions with visible Refused (protocol v3); fixed generation pool; follow-on edits chained (81 applications, 0 refetches on clean link); non-blocking session end; C API tests for every new call; secret seed out of content. rob1 release via deploy (unstamped, pre-stamp): tick p99 34 us clean / 63 us lossy (8 ms), off-tick world work p99 383 / 639 us, peak 481 / 1021 kbit/s (8000), steady 58 / 57 kbit/s (256). check 3 s, test 18 s. Departures: no per-worker rings or per-slot cancel (D-AHGQ7ATNXARUGNTS). Next: merge main, stamp the world run, re-review.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
