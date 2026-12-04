@@ -49,6 +49,8 @@ void janet_host_fresh_vm(void);
 void janet_host_load(struct timespec mtime);
 // Takes version `mtime` as stopped for `why`, without loading it.
 void janet_host_park(struct timespec mtime, const char *why);
+// Whether the script is loaded and may run.
+bool janet_host_runnable(void);
 
 // Where a frame's CPU time went, in nanoseconds: making the script's view of a changed model,
 // running `ui`, and building its tree into the draw list.

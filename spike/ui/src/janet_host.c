@@ -313,14 +313,13 @@ static bool call_ui(const ViewModel *vm, DrawList *list, JanetHostTimes *times) 
     return true;
 }
 
-// Whether the script may run now.
-static bool runnable(void) {
+bool janet_host_runnable(void) {
     return !host.parked && !host.reset_due && !host.interrupted_in && host.ui;
 }
 
 bool janet_host_frame(const ViewModel *vm, DrawList *list, JanetHostTimes *times) {
     *times = (JanetHostTimes){0};
-    if (!runnable()) return false;
+    if (!janet_host_runnable()) return false;
     if (setjmp(host.unwind)) {
         stop_exhausted("`ui`");
         return false;
@@ -417,7 +416,7 @@ static bool emitted_value(const UiEvent *event, Janet *value) {
 
 bool janet_host_input(const UiEvent *event, Emitted *out) {
     Janet value;
-    if (!runnable() || !emitted_value(event, &value) || janet_checktype(value, JANET_NIL)) return false;
+    if (!janet_host_runnable() || !emitted_value(event, &value) || janet_checktype(value, JANET_NIL)) return false;
     // Read before anything else can run and collect the unrooted value.
     value_text(value, out->text, sizeof out->text);
     out->understood = intent_read(value, &out->intent);

@@ -126,6 +126,8 @@ static void load(ScriptWorker *w, struct timespec version) {
     if (end_phase(w, &cpu_ms)) janet_host_overran("loading", cpu_ms);
     janet_host_settle();
     frame_stats_record(&w->stats.load, cpu_ms);
+    // What waits on the client, such as a check that changes the script, waits for this.
+    if (janet_host_runnable()) fprintf(stderr, "%s: loaded %s\n", w->config.name, w->config.script_path);
 }
 
 // Emits what the script makes of the events queued so far. A drop runs script code, so call it
