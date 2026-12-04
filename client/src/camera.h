@@ -18,6 +18,9 @@ typedef struct Camera {
     float far;
 } Camera;
 
+/* Whether `a` and `b` are the same camera, field for field. */
+bool camera_same(const Camera *a, const Camera *b);
+
 /* The camera's view and projection, column-major as GL takes them, for a picture `aspect` times as
    wide as it is tall. */
 void camera_view_projection(const Camera *camera, float aspect, float out[16]);

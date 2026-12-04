@@ -17,6 +17,14 @@ static void multiply(const float a[16], const float b[16], float out[16])
     }
 }
 
+bool camera_same(const Camera *a, const Camera *b)
+{
+    return memcmp(a->eye.chunk, b->eye.chunk, sizeof a->eye.chunk) == 0
+        && memcmp(a->eye.offset, b->eye.offset, sizeof a->eye.offset) == 0
+        && memcmp(a->forward, b->forward, sizeof a->forward) == 0 && a->fov_y == b->fov_y && a->near == b->near
+        && a->far == b->far;
+}
+
 void camera_view_projection(const Camera *camera, float aspect, float out[16])
 {
     const float *f = camera->forward;

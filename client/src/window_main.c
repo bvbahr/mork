@@ -174,17 +174,18 @@ static float world_aspect(void)
     return (float)app.target.width / (float)app.target.height;
 }
 
-/* The frame's changes to the world on the GPU, outside any pass: the terrain's while a session
-   holds it, then the actors'. */
+/* The frame's changes to the world on the GPU, outside any pass: the terrain's pages while a
+   session holds them, the terrain seen from this frame's camera, then the actors'. */
 static bool upload_world(MorkCore *core)
 {
     gpu_span_begin(GPU_SPAN_UPLOAD);
     bool uploaded = true;
+    CpuScope terrain = cpu_scope_begin();
     if (app.visit.stage == VISIT_LISTEN) {
-        CpuScope terrain = cpu_scope_begin();
-        uploaded = terrain_upload(&app.terrain, core, &app.camera, world_aspect());
-        cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
+        uploaded = terrain_upload(&app.terrain, core);
     }
+    terrain_cull(&app.terrain, &app.camera, world_aspect());
+    cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
     actors_scene_upload(&app.actors);
     gpu_span_end(GPU_SPAN_UPLOAD);
     return uploaded;
@@ -220,6 +221,11 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
 /* The world as view `view` shows it, saved as that view's shot. */
 static bool save_view_shot(int32_t view)
 {
+    if (!terrain_culled_for(&app.terrain, &app.camera, world_aspect())) {
+        fprintf(stderr, "the shot of view %s has its terrain culled for another camera\n",
+                app.settings.view.views[view].name);
+        return false;
+    }
     char path[SHOT_PATH_CAPACITY];
     int written = snprintf(path, sizeof path, "%s/%s.png", app.options.view_shots_dir,
                            app.settings.view.views[view].name);
@@ -228,7 +234,8 @@ static bool save_view_shot(int32_t view)
         fprintf(stderr, "the shot of view %s failed\n", app.settings.view.views[view].name);
         return false;
     }
-    printf("shot: view %s\n", app.settings.view.views[view].name);
+    printf("shot: view %s, %" PRIu32 " pages drawn, session %s\n", app.settings.view.views[view].name,
+           app.terrain.drawn_count, app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     return true;
 }
 

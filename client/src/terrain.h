@@ -9,11 +9,12 @@
 
 /* Draws the terrain the session holds in one draw (D-ZS43UVPNS5JBWJAV). The GPU mirrors the core's
    mesh pages one to one in storage buffers, quads and headers alike, copying only the pages the
-   core says changed, and holds the list of pages to draw: those of the live pages whose chunk the
-   camera may see, listed each frame. The vertex shader makes each quad's six
-   vertices from its packed words, placed relative to the camera's chunk, so precision never falls
-   off with distance from the world's origin; a page's slots past its quad count draw nothing. GL
-   only for now: the shaders are GLSL 4.3, which storage buffers need. */
+   core says changed. Each frame the client lists the live pages whose chunk the camera may see,
+   from its own copy of the live list and the headers, so the terrain last uploaded is still culled
+   for a moving camera once the session has ended. The vertex shader makes each quad's six vertices
+   from its packed words, placed relative to the camera's chunk, so precision never falls off with
+   distance from the world's origin; a page's slots past its quad count draw nothing. GL only for
+   now: the shaders are GLSL 4.3, which storage buffers need. */
 
 /* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms, laid out
    as it takes them. */
@@ -43,9 +44,15 @@ typedef struct TerrainRenderer {
     sg_view headers_view;
     sg_view drawn_view;
     sg_pipeline pipeline;
-    /* The pages drawn, as last uploaded, and how many. */
+    /* The live pages and every page's header, as last uploaded, which culling reads. */
+    uint32_t *live_pages;
+    uint32_t live_count;
+    int32_t *page_headers;
+    /* The pages drawn, as last culled, how many, and for which camera and picture. */
     uint32_t *drawn_pages;
     uint32_t drawn_count;
+    Camera culled_for;
+    float culled_aspect;
     /* The frame's changed pages, sorted so neighbours copy as one. */
     uint32_t *changed;
     TerrainLight light;
@@ -60,13 +67,19 @@ bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkView
 void terrain_shutdown(TerrainRenderer *renderer);
 
 /* Among the frame's uploads (gpu.h), outside any pass, while a session is held: copies the pages
-   the core says changed, and the list of the live pages `camera` may see in a picture `aspect`
-   times as wide as it is tall, and tells the core the pages are taken. They stay drawn until the
-   next upload, so the session may end before the draw. False, after saying why on stderr, when
-   the core refuses. */
-bool terrain_upload(TerrainRenderer *renderer, MorkCore *core, const Camera *camera, float aspect);
+   the core says changed, keeps the live list, and tells the core the pages are taken. They stay
+   drawn after the session ends. False, after saying why on stderr, when the core refuses. */
+bool terrain_upload(TerrainRenderer *renderer, MorkCore *core);
 
-/* Inside the world's pass: the pages last uploaded. */
+/* Among the frame's uploads, after any terrain_upload, every frame, session or not: copies the list
+   of the live pages `camera` may see in a picture `aspect` times as wide as it is tall. */
+void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect);
+
+/* Whether the pages last culled are those `camera` may see in a picture `aspect` times as wide as
+   it is tall, which a shot checks: terrain culled for another camera goes missing from the picture. */
+bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect);
+
+/* Inside the world's pass: the pages last culled. */
 void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect);
 
 #endif
