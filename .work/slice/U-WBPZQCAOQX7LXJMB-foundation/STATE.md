@@ -5,10 +5,9 @@ owner:
   - BR
   - claude
 created: 2026-12-04
-awaiting: owner
 success_criteria:
   - A Cargo workspace for core and server, the C client and the generated header, laid out as the stack decisions say, build from mise tasks on Linux and cross-build for Windows
-  - mise tasks setup, build, run, test, check, shot and bench exist; a pre-commit check runs within a stated time budget; CI on Linux runs the suite and the Windows cross-build, green on a clean clone
+  - mise tasks setup, build, run, test, check, shot and bench exist; a pre-commit check runs within a stated time budget; a scripted clean-clone run of the CI workflow's steps (the suite and the Windows cross-build) passes, standing in for CI until the repo runs on GitHub's runners
   - A server and a client connect over QUIC and exit cleanly, and the first headless scenario test drives a scripted client against a real server, also through the core transport's link conditioner (latency, loss)
   - Server tick and bandwidth counters and a client crash log exist and are used by the scenario test
   - Pillars are written for C and Rust, and the skelly-assets pin is verified by tag, manifest and pack digests
@@ -37,7 +36,7 @@ Opens shared-world, after founding-spikes settles the toolchains. Port skelly's 
 
 
 ## Next
-awaiting the owner on the CI runner, PILLARS.md and the shutdown wait, asked on /opt/coding/share/mork/drive-calls/2026-12-04-foundation.ask.json; Opus verification of the fix round runs meanwhile
+Owner answered the sheet (2026-12-04): CI local-for-now; shutdown wait yes, and the server must still handle abrupt disconnects and aborts; PILLARS.md approved with changes: review, adjudicate and integrate the owner's core-ffi-conventions.md (dert drop 20261204-151358-b1a15f94). An Opus adjudication of that document against the branch runs; then one coder round integrates it with an abrupt-abort scenario (the crash scenario does not yet check the server counts the session lost and keeps serving).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
