@@ -3,7 +3,10 @@
 
 #![forbid(unsafe_code)]
 
+mod pacer;
 mod server;
 pub mod stats;
+mod wants;
+mod world;
 
 pub use server::{Server, ServerOptions};

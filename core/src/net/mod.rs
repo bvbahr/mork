@@ -10,7 +10,7 @@ mod tls;
 
 use quinn::{Connection, ReadExactError, RecvStream, SendStream, VarInt};
 
-use crate::protocol::{CloseCode, FRAME_LEN, Frame};
+use crate::protocol::{CloseCode, Message, Tag};
 
 pub use conditioner::LinkConditions;
 pub use counters::{LinkCounters, MorkLinkStats};
@@ -43,16 +43,42 @@ impl<E: std::error::Error> From<E> for Failure {
     }
 }
 
-async fn read_frame(stream: &mut RecvStream) -> Result<Frame, Failure> {
-    let mut bytes = [0u8; FRAME_LEN];
-    match stream.read_exact(&mut bytes).await {
-        Ok(()) => Frame::decode(&bytes).ok_or(Failure(MorkFailure::Protocol)),
+/// Reads the bytes of one message off a stream into `bytes`, which the reader keeps and reuses:
+/// the tag, the fixed body the tag names, then the payload that body says follows, so a message is
+/// never taken from a stream by guessing its length.
+async fn read_frame(stream: &mut RecvStream, bytes: &mut Vec<u8>) -> Result<(), Failure> {
+    let protocol = || Failure(MorkFailure::Protocol);
+    bytes.clear();
+    bytes.resize(1, 0);
+    read_exact(stream, bytes).await?;
+    let tag = Tag::from_byte(bytes[0]).ok_or_else(protocol)?;
+    bytes.resize(1 + tag.fixed_body_len(), 0);
+    read_exact(stream, &mut bytes[1..]).await?;
+    let trailing = tag.trailing_len(&bytes[1..]).ok_or_else(protocol)?;
+    let fixed = bytes.len();
+    bytes.resize(fixed + trailing, 0);
+    read_exact(stream, &mut bytes[fixed..]).await
+}
+
+/// `read_frame`, decoded.
+async fn read_message(stream: &mut RecvStream, bytes: &mut Vec<u8>) -> Result<Message, Failure> {
+    read_frame(stream, bytes).await?;
+    Message::decode(bytes).ok_or(Failure(MorkFailure::Protocol))
+}
+
+async fn read_exact(stream: &mut RecvStream, buffer: &mut [u8]) -> Result<(), Failure> {
+    match stream.read_exact(buffer).await {
+        Ok(()) => Ok(()),
         Err(ReadExactError::FinishedEarly(_)) => Err(Failure(MorkFailure::Protocol)),
         Err(ReadExactError::ReadError(error)) => Err(error.into()),
     }
 }
 
-async fn write_frame(stream: &mut SendStream, frame: Frame) -> Result<(), Failure> {
-    stream.write_all(&frame.encode()).await?;
-    Ok(())
+/// Writes a message, encoding it into `bytes`, which the writer keeps and reuses.
+/// Returns how many bytes the message took.
+async fn write_message(stream: &mut SendStream, message: &Message, bytes: &mut Vec<u8>) -> Result<usize, Failure> {
+    bytes.clear();
+    message.encode_into(bytes);
+    stream.write_all(bytes).await?;
+    Ok(bytes.len())
 }

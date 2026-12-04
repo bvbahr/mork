@@ -1,5 +1,9 @@
 //! The client side of the transport: a driver task on the core's runtime that turns commands
 //! into QUIC sessions and session traffic into events.
+//!
+//! One task, the session's, writes the event ring, which has a single producer. The control
+//! stream is read by a task of its own, because a message is read in several awaits that `select!`
+//! could cancel in the middle; it hands what it read to the session task over a bounded channel.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -7,17 +11,23 @@ use std::time::Duration;
 
 use quinn::{ConnectionError, Endpoint};
 use tokio::select;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::{SERVER_NAME, client_config};
-use super::{Failure, MorkFailure, close, read_frame, socket, write_frame};
-use crate::protocol::{CloseCode, Frame, Tag};
+use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
+use crate::protocol::{CloseCode, Message, Tag, chunk_answer_in, digests_in};
 use crate::shared::{Command, Event, Shared};
 
 /// How long a goodbye may take to be acknowledged before the client leaves anyway.
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Answers the stream reader may have ahead of the session task. Each holds an inbox buffer, so
+/// the reader also waits for one of those.
+const ANSWERS_AHEAD: usize = 4;
 
 /// What the driver needs to open its endpoints.
 #[derive(Clone)]
@@ -46,7 +56,36 @@ fn open_endpoint(link: &Link, address: SocketAddr) -> Result<Endpoint, Failure> 
     Ok(endpoint)
 }
 
-async fn session(shared: &Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
+/// The control stream's reader, as the session task holds it.
+struct Answers {
+    task: Option<JoinHandle<Result<(), Failure>>>,
+    events: mpsc::Receiver<Event>,
+}
+
+impl Answers {
+    fn start(shared: &'static Shared, recv: quinn::RecvStream) -> Self {
+        let (to_session, events) = mpsc::channel(ANSWERS_AHEAD);
+        Self { task: Some(tokio::spawn(read_answers(shared, recv, to_session))), events }
+    }
+
+    /// Ends the reader and gives back the inbox buffers of the answers it never delivered. The
+    /// reader claims a buffer only once it holds a channel slot and sends the answer in the same
+    /// step, so each buffer is either in the channel, which this empties, or already an event on
+    /// the ring, which the API thread frees.
+    fn end(mut self, shared: &Shared) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        self.events.close();
+        while let Ok(event) = self.events.try_recv() {
+            if let Event::ChunkState { parcel: Some(parcel), .. } = event {
+                shared.inbox.free(parcel.buffer);
+            }
+        }
+    }
+}
+
+async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
     let endpoint = open_endpoint(link, address)?;
     let connection = endpoint
         .connect(address, SERVER_NAME)
@@ -54,21 +93,85 @@ async fn session(shared: &Shared, link: &Link, address: SocketAddr) -> Result<()
         .await
         .map_err(|_| Failure(MorkFailure::Connect))?;
     let (mut send, mut recv) = connection.open_bi().await?;
-    write_frame(&mut send, Frame::hello()).await?;
+    let mut scratch = Vec::new();
+    write_message(&mut send, &Message::Hello, &mut scratch).await?;
 
-    let reply = read_frame(&mut recv).await?;
-    if reply.tag != Tag::Welcome {
+    read_frame(&mut recv, &mut scratch).await?;
+    let Some(Message::Welcome { tick_hz, tick, terrain_seed }) = Message::decode(&scratch) else {
         return Err(Failure(MorkFailure::Protocol));
-    }
-    shared.emit(Event::Connected { tick_hz: reply.a, tick: reply.b }).await;
+    };
+    shared.emit(Event::Connected { tick_hz, tick, terrain_seed }).await;
 
+    let mut answers = Answers::start(shared, recv);
+    let outcome = serve(shared, &connection, &mut send, &mut answers, &mut scratch).await;
+    answers.end(shared);
+    outcome
+}
+
+/// Turns the server's answers on the control stream into events until the stream ends.
+async fn read_answers(
+    shared: &'static Shared,
+    mut recv: quinn::RecvStream,
+    to_session: mpsc::Sender<Event>,
+) -> Result<(), Failure> {
+    let protocol = || Failure(MorkFailure::Protocol);
+    let mut frame = Vec::new();
+    loop {
+        match read_frame(&mut recv, &mut frame).await {
+            Ok(()) => {}
+            // The stream ending is the connection's business, which the datagram side reports.
+            Err(Failure(MorkFailure::Transport)) => return Ok(()),
+            Err(failure) => return Err(failure),
+        }
+        // The slot comes first: nothing awaits between taking a buffer and sending its event.
+        let Ok(slot) = to_session.reserve().await else { return Ok(()) };
+        match Tag::from_byte(frame[0]) {
+            Some(Tag::ChunkState) => {
+                let answer = chunk_answer_in(&frame).ok_or_else(protocol)?;
+                let parcel = if answer.payload.is_empty() {
+                    None
+                } else {
+                    Some(shared.park(answer.payload).await.ok_or_else(protocol)?)
+                };
+                slot.send(Event::ChunkState { pos: answer.pos, state: answer.state, parcel });
+            }
+            Some(Tag::Refused) => match Message::decode(&frame) {
+                Some(Message::Refused { pos, reason }) => slot.send(Event::Refused { pos, reason }),
+                _ => return Err(protocol()),
+            },
+            _ => return Err(protocol()),
+        }
+    }
+}
+
+/// Handles a datagram from the server.
+async fn on_datagram(shared: &Shared, bytes: &[u8]) -> Result<(), Failure> {
+    match bytes.first().copied().and_then(Tag::from_byte) {
+        Some(Tag::Digests) => {
+            for digest in digests_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
+                shared.emit(Event::Digest { pos: digest.pos, state: digest.state }).await;
+            }
+        }
+        _ => match Message::decode(bytes) {
+            Some(Message::Tick { tick }) => shared.record_tick(tick),
+            Some(Message::Edit(edit)) => shared.emit(Event::Edit(edit)).await,
+            _ => return Err(Failure(MorkFailure::Protocol)),
+        },
+    }
+    Ok(())
+}
+
+async fn serve(
+    shared: &'static Shared,
+    connection: &quinn::Connection,
+    send: &mut quinn::SendStream,
+    answers: &mut Answers,
+    scratch: &mut Vec<u8>,
+) -> Result<(), Failure> {
     loop {
         select! {
             datagram = connection.read_datagram() => match datagram {
-                Ok(bytes) => match Frame::decode(&bytes) {
-                    Some(frame) if frame.tag == Tag::Tick => shared.record_tick(frame.b),
-                    _ => return Err(Failure(MorkFailure::Protocol)),
-                },
+                Ok(bytes) => on_datagram(shared, &bytes).await?,
                 Err(ConnectionError::ApplicationClosed(closed)) => {
                     return match CloseCode::from_code(closed.error_code.into_inner()) {
                         Some(CloseCode::Done) => {
@@ -80,12 +183,26 @@ async fn session(shared: &Shared, link: &Link, address: SocketAddr) -> Result<()
                 }
                 Err(_) => return Err(Failure(MorkFailure::Transport)),
             },
-            command = shared.next_command() => {
-                if matches!(command, Command::Disconnect) {
-                    say_goodbye(&connection, &mut send).await;
+            Some(event) = answers.events.recv() => shared.emit(event).await,
+            finished = async { answers.task.as_mut().expect("guarded").await }, if answers.task.is_some() => {
+                answers.task = None;
+                // What the reader delivered before it ended still counts.
+                while let Ok(event) = answers.events.try_recv() {
+                    shared.emit(event).await;
+                }
+                // A task that panicked is the core's bug, and ends the session like a broken stream.
+                finished.map_err(|_| Failure(MorkFailure::Transport))??;
+            }
+            command = shared.next_command() => match command {
+                Command::Disconnect => {
+                    say_goodbye(connection, send, scratch).await;
                     shared.emit(Event::Closed).await;
                     return Ok(());
                 }
+                Command::Want { pos, full } => {
+                    write_message(send, &Message::Want { pos, full }, scratch).await?;
+                }
+                Command::Connect(_) => {}
             }
         }
     }
@@ -93,8 +210,8 @@ async fn session(shared: &Shared, link: &Link, address: SocketAddr) -> Result<()
 
 /// Leaves in a way the server can tell from a lost connection: the goodbye is reliable, so loss
 /// delays it and does not turn it into a timeout on the server.
-async fn say_goodbye(connection: &quinn::Connection, send: &mut quinn::SendStream) {
-    if write_frame(send, Frame::bye()).await.is_ok() && send.finish().is_ok() {
+async fn say_goodbye(connection: &quinn::Connection, send: &mut quinn::SendStream, scratch: &mut Vec<u8>) {
+    if write_message(send, &Message::Bye, scratch).await.is_ok() && send.finish().is_ok() {
         // Either an acknowledgement or the server's own close means the goodbye arrived.
         let _ = timeout(GOODBYE_TIMEOUT, send.stopped()).await;
     }

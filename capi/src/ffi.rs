@@ -32,9 +32,11 @@ use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 
 use mork_core::panic_hook;
+use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
+use mork_core::world::ChunkPos;
 
 use crate::settings::MorkSettings;
-use crate::state::{self, CoreApi, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkView};
+use crate::state::{self, CoreApi, MorkChunk, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkView};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -253,6 +255,124 @@ pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) -> MorkResult {
 pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkView {
     // SAFETY: the caller guarantees the handle; `live_core` checked it, and this thread owns the core.
     unsafe { live_core(core) }.map_or(null(), |core| core::ptr::from_ref(unsafe { CoreApi::view_of(core) }))
+}
+
+/// What the server will announce about its world, until the handshake carries the real one.
+///
+/// # Safety
+/// `out` must be null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_stub_announcement(out: *mut MorkAnnouncement) -> MorkResult {
+    panic_hook::install();
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises it is valid for a write.
+    unsafe { deliver(out, Ok(MorkAnnouncement::stub())) }
+}
+
+/// What the block of a session for `spec` and `announcement` must be like, stored in `out` on
+/// `MorkResult_Ok`.
+///
+/// # Safety
+/// `spec` and `announcement` must be null or valid; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_session_footprint(
+    spec: *const MorkSessionSpec,
+    announcement: *const MorkAnnouncement,
+    out: *mut MorkFootprint,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller guarantees validity.
+    let (Some(spec), Some(announcement)) = (unsafe { spec.as_ref() }, unsafe { announcement.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises it is valid for a write.
+    unsafe { deliver(out, CoreApi::session_footprint(spec, announcement)) }
+}
+
+/// Starts holding the server's world in `block`, once connected and with no session ending. The
+/// block stays the core's until the view's `session` shows `Absent` after `mork_core_session_end`,
+/// or `mork_core_shutdown` has returned. A spec or announcement that cannot work is `BadArgument`;
+/// a block too small or misaligned is `BadBlock`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `block` must be valid for `len` bytes;
+/// `spec` and `announcement` null or valid.
+#[must_use = "a refusal means no session was started"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_session_begin(
+    core: *mut MorkCore,
+    block: *mut c_void,
+    len: usize,
+    spec: *const MorkSessionSpec,
+    announcement: *const MorkAnnouncement,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller guarantees validity.
+    let (Some(spec), Some(announcement)) = (unsafe { spec.as_ref() }, unsafe { announcement.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    if block.is_null() {
+        return MorkResult::BadBlock;
+    }
+    // SAFETY: the caller guarantees the handle and the block.
+    unsafe { enter(core, |api| api.begin_session(block.cast(), len, spec, announcement)) }
+}
+
+/// Starts giving the session's block back and returns at once. The block is the client's again
+/// when the view's `session` shows `Absent`, which the pump brings about once the workers have
+/// cancelled what they hold; `mork_core_shutdown` waits for that itself.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the core is gone or called from the wrong thread"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_session_end(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe {
+        enter(core, |api| {
+            api.end_session();
+            MorkResult::Ok
+        })
+    }
+}
+
+/// Asks the server for the chunk at chunk coordinates (x, y, z), and for its edits from then on.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the chunk was not asked for"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_want_chunk(core: *mut MorkCore, x: i32, y: i32, z: i32) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.want_chunk(ChunkPos::new(x, y, z))) }
+}
+
+/// The chunk at chunk coordinates (x, y, z) as the client holds it, stored in `out` on
+/// `MorkResult_Ok` and valid until the next pump; `MorkResult_NotHeld` while it has not arrived.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_chunk(
+    core: *mut MorkCore,
+    x: i32,
+    y: i32,
+    z: i32,
+    out: *mut MorkChunk,
+) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.chunk(ChunkPos::new(x, y, z)).map(MorkChunk::from))) }
 }
 
 /// Stops the runtime and lets another core be initialised. The block is the client's to free

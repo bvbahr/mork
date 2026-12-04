@@ -1,0 +1,17 @@
+//! Block ids as worldgen places them. Until loaded content names the blocks (slice 5), worldgen's
+//! own table is the world's palette: ids are dense from zero and `KINDS` is how many there are.
+
+pub type BlockId = u16;
+
+pub const AIR: BlockId = 0;
+pub const STONE: BlockId = 1;
+pub const DIRT: BlockId = 2;
+pub const GRASS: BlockId = 3;
+pub const BRICK: BlockId = 4;
+pub const CONCRETE: BlockId = 5;
+pub const GLASS: BlockId = 6;
+/// Placed by worldgen inside buildings; the ids between `GLASS` and it are the spawn kit's.
+pub const LAMP: BlockId = 8;
+
+/// The number of block ids worldgen and edits may use.
+pub const KINDS: u32 = 9;

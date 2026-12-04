@@ -6,8 +6,8 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench shot client-test"
-measurements="bench shot"
+runs="bench shot client-test world"
+measurements="bench shot world"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
@@ -36,6 +36,7 @@ case "$run" in
     bench) script=bench.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
     client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
+    world) no_arguments "$@"; script=world.sh ;;
 esac
 
 # kill_tree <pid>: the process and everything below it, children first. The scripts start their

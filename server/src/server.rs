@@ -2,20 +2,26 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mork_core::content::ServerContent;
-use mork_core::net::server::{Listener, Pending, Session, SessionEnd, Ticker};
+use mork_core::net::server::{Listener, Pending, Session, SessionEnd};
 use mork_core::net::{Failure, LinkConditions, LinkCounters};
+use mork_core::protocol::Message;
+use mork_core::world::block::BlockId;
+use mork_core::world::store::{ChunkState, EditError, EditEvent};
+use mork_core::world::{ChunkPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
+use crate::pacer::Pacer;
 use crate::stats::{Counters, ServerStats};
+use crate::wants::WantQueue;
+use crate::world::World;
 
 /// How long a stopping server waits for its tasks.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
@@ -28,6 +34,10 @@ pub struct ServerOptions {
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
     pub stop_after_sessions: Option<u64>,
+    /// Never leaves the server: loot, spawns and container contents are placed from it. It is
+    /// not content, because content is shared; the one who starts the server gives it, or lets
+    /// it be drawn at random.
+    pub secret_seed: u64,
 }
 
 /// What the tasks share.
@@ -37,15 +47,13 @@ struct Context {
     link: Arc<LinkCounters>,
     /// The number of the tick the loop is on, which a new session learns in its welcome.
     tick: AtomicU64,
-    tickers: Mutex<Vec<Ticker>>,
+    world: World,
     stop: watch::Sender<bool>,
 }
 
 impl Context {
     fn snapshot(&self) -> ServerStats {
-        let connections =
-            self.tickers.lock().expect("no task panics while holding the lock").iter().map(Ticker::traffic).collect();
-        self.stats.snapshot(self.link.snapshot(), connections)
+        ServerStats { world_work: self.world.work(), ..self.stats.snapshot(self.link.snapshot(), self.world.traffic()) }
     }
 }
 
@@ -58,8 +66,12 @@ pub struct Server {
 
 impl Server {
     pub fn start(options: ServerOptions) -> io::Result<Self> {
-        let runtime =
-            Builder::new_multi_thread().worker_threads(options.content.threads as usize).enable_all().build()?;
+        // Generation is the runtime's only blocking work, so its thread limit is the generation pool.
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(options.content.threads as usize)
+            .max_blocking_threads(options.content.world.generation_threads as usize)
+            .enable_all()
+            .build()?;
         let listener = {
             let _entered = runtime.enter();
             Listener::bind(
@@ -75,7 +87,7 @@ impl Server {
             stats: Counters::default(),
             link: listener.link_counters(),
             tick: AtomicU64::new(0),
-            tickers: Mutex::new(Vec::new()),
+            world: World::new(options.content.world),
             stop,
         });
         let tasks =
@@ -89,6 +101,21 @@ impl Server {
 
     pub fn stats(&self) -> ServerStats {
         self.context.snapshot()
+    }
+
+    /// Sets a voxel in the world and tells the clients that hold its chunk. `Ok(None)` when the
+    /// voxel already had that block.
+    pub fn edit(&self, at: VoxelPos, block: BlockId) -> Result<Option<EditEvent>, EditError> {
+        let edit = self.context.world.edit(at, block)?;
+        if edit.is_some() {
+            self.context.stats.edit_applied();
+        }
+        Ok(edit)
+    }
+
+    /// The state the server holds a chunk in; an unedited chunk costs a generation.
+    pub fn chunk_state(&self, pos: ChunkPos) -> ChunkState {
+        self.context.world.chunk_state(pos)
     }
 
     /// Makes Ctrl-C stop the server.
@@ -139,29 +166,72 @@ async fn serve_session(pending: Pending, context: Arc<Context>) {
         return;
     };
     context.stats.session_started();
-    let clean = if join(&mut session, &context).await.is_ok() {
-        session.until_end().await == SessionEnd::Clean
-    } else {
-        session.abandon();
-        false
+    let end = match join(&mut session, &context).await {
+        Ok(id) => {
+            let end = serve(&mut session, &context, id).await;
+            context.world.leave(id);
+            end
+        }
+        Err(_) => SessionEnd::Lost,
     };
+    session.end(end);
+    let clean = end == SessionEnd::Clean;
     let ended = context.stats.session_ended(clean, session.traffic());
     if context.options.stop_after_sessions.is_some_and(|limit| ended >= limit) {
         context.stop.send_replace(true);
     }
 }
 
-/// Takes the client's hello and welcomes it. The ticker joins the tick loop's list before the join
-/// tick is read, both under the list's lock, which the loop also holds while it counts a tick and
-/// sends it: so the join tick is the last one sent without this client, and the next is its first.
-async fn join(session: &mut Session, context: &Context) -> Result<(), Failure> {
+/// Takes the client's hello and welcomes it; returns the id the world knows the client by.
+async fn join(session: &mut Session, context: &Context) -> Result<u64, Failure> {
     session.receive_hello().await?;
-    let join_tick = {
-        let mut tickers = context.tickers.lock().expect("no task panics while holding the lock");
-        tickers.push(session.ticker());
-        context.tick.load(Relaxed)
-    };
-    session.welcome(context.options.content.tick_hz, join_tick).await
+    let (id, join_tick) = context.world.join(session.ticker(), &context.tick);
+    session.welcome(context.options.content.tick_hz, join_tick, context.world.terrain_seed()).await?;
+    Ok(id)
+}
+
+/// Answers the client's wants, paced to the content's stream rate on the wire, until it leaves. A
+/// want the world refuses is answered with the refusal, and the client stays.
+async fn serve(session: &mut Session, context: &Context, id: u64) -> SessionEnd {
+    let stream_kbit = u64::from(context.options.content.world.stream_kbit_per_s);
+    let mut wants = WantQueue::default();
+    let mut pacer = Pacer::new(stream_kbit, Instant::now());
+    loop {
+        tokio::select! {
+            message = session.next_message() => match message {
+                Ok(Message::Want { pos, full }) => match context.world.subscribe(id, pos) {
+                    Ok(()) => {
+                        if wants.is_empty() {
+                            pacer.rest(Instant::now(), session.traffic().sent_bytes);
+                        }
+                        wants.push(pos, full);
+                    }
+                    Err(reason) => {
+                        if session.send(&Message::Refused { pos, reason }).await.is_err() {
+                            return SessionEnd::Lost;
+                        }
+                    }
+                },
+                Ok(Message::Bye) => return SessionEnd::Clean,
+                _ => return SessionEnd::Lost,
+            },
+            () = sleep_until(pacer.due()), if !wants.is_empty() => {
+                // What the wire has carried since the last answer may put the next one off.
+                pacer.observe(session.traffic().sent_bytes);
+                if pacer.due() > Instant::now() {
+                    continue;
+                }
+                let (pos, full) = wants.pop().expect("guarded by the branch condition");
+                let answer = context.world.answer(id, pos, full).await;
+                let Ok(sent) = session.send(&answer).await else {
+                    return SessionEnd::Lost;
+                };
+                let sent = sent as u64;
+                context.stats.chunk_served(sent);
+                pacer.charge(Instant::now(), sent);
+            }
+        }
+    }
 }
 
 /// Ticks at the content's rate, sending every session its tick, and records how well it keeps time.
@@ -176,11 +246,7 @@ async fn run_ticks(context: Arc<Context>) {
         }
         let started = Instant::now();
         let lateness = started.saturating_duration_since(due);
-        {
-            let mut tickers = context.tickers.lock().expect("no task panics while holding the lock");
-            let tick = context.tick.fetch_add(1, Relaxed) + 1;
-            tickers.retain(|ticker| ticker.send(tick));
-        }
+        context.world.tick(&context.tick);
         let finished = Instant::now();
         due += period;
         // A loop that fell whole periods behind skips them rather than bursting to catch up.

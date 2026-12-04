@@ -39,3 +39,5 @@ server_binary() {
 # server, which the variants may share. A measurement needs both to name the same code.
 client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
+# The optimised world scenarios are a third artefact, with an identity of their own beside them.
+world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }

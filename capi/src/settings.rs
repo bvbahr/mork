@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use mork_core::content::{ClientContent, Content, ContentError};
+use mork_core::session::MorkSessionSpec;
 
 /// What the client needs from its content before it can open a window or a connection.
 #[repr(C)]
@@ -11,6 +12,10 @@ use mork_core::content::{ClientContent, Content, ContentError};
 pub struct MorkSettings {
     /// Goes into `MorkConfig::net_threads`.
     pub net_threads: u32,
+    /// Goes into `MorkConfig::worker_threads`.
+    pub worker_threads: u32,
+    /// What the client asks of a session: the window of chunks it holds and the spare slots.
+    pub session: MorkSessionSpec,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may take in all.
@@ -28,6 +33,11 @@ impl From<ClientContent> for MorkSettings {
     fn from(content: ClientContent) -> Self {
         Self {
             net_threads: content.net_threads,
+            worker_threads: content.worker_threads,
+            session: MorkSessionSpec {
+                resident_chunks: content.world.resident_chunks,
+                spare_slots: content.world.spare_slots,
+            },
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,

@@ -8,11 +8,20 @@ use std::path::Path;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::protocol::MAX_DIGESTS;
+
+/// A tick's digests fit one datagram.
+#[allow(clippy::cast_possible_truncation)] // 40
+const MAX_DIGESTS_PER_TICK: u32 = MAX_DIGESTS as u32;
+
 /// The fastest tick the tick loop's timer can keep: its resolution is a millisecond.
 pub const MAX_TICK_HZ: u32 = 1000;
 
 /// More threads than a machine has cores only costs; this is the most a runtime is ever given.
 pub const MAX_THREADS: u32 = 64;
+
+/// The core's workers: past this a single queue stops serving them better (B-JYU2O6CFKXEM5CLF).
+pub const MAX_WORKER_THREADS: u32 = 8;
 
 /// A live client acknowledges every tick, and the slowest tick the content allows is a second
 /// apart, so a shorter limit could end a session that is alive. Two periods leave room for one
@@ -72,6 +81,44 @@ fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
     between(name, value, 1, most)
 }
 
+/// The most chunks a store pools: each is a whole chunk, so this bounds the server's memory.
+pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
+
+/// The most chunks one client may follow; it bounds that client's subscription list.
+pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
+
+/// The threads that generate chunks for clients, apart from the tick loop and the network: past
+/// the cores of any machine they only cost.
+pub const MAX_GENERATION_THREADS: u32 = 64;
+
+/// The fastest chunk streaming the content may name, in kilobits a second: a gigabit.
+pub const MAX_STREAM_KBIT_PER_S: u32 = 1_000_000;
+
+/// The most slots a session block holds, resident and spare together.
+pub const MAX_SLOTS: u32 = 8192;
+
+/// The world as the server makes it and tells it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerWorldContent {
+    /// Clients receive this one and generate terrain from it (D-FM5HROUS7T3JWQNK). The secret
+    /// seed is not here: a secret in the repository is none, so the server takes it at start.
+    pub terrain_seed: u64,
+    /// How many chunks may be edited at once.
+    pub max_edited_chunks: u32,
+    /// How many chunks each client may follow at once; a client that asks for more is refused
+    /// the extra ones and stays connected.
+    pub max_subscriptions: u32,
+    /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
+    /// thread the server has.
+    pub generation_threads: u32,
+    /// How many chunks' digests a client hears each tick, round-robin: how fast a lost edit is
+    /// noticed against what the steady-state bandwidth costs.
+    pub digests_per_tick: u32,
+    /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
+    pub stream_kbit_per_s: u32,
+}
+
 /// `server.json`.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +131,7 @@ pub struct ServerContent {
     /// How long a session may be silent before the server counts it lost. Live clients are never
     /// silent, as they acknowledge every tick, so this is how fast a vanished one is noticed.
     pub idle_timeout_ms: u32,
+    pub world: ServerWorldContent,
 }
 
 impl Content for ServerContent {
@@ -92,7 +140,13 @@ impl Content for ServerContent {
     fn validate(&self) -> Result<(), String> {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
         within("threads", self.threads, MAX_THREADS)?;
-        between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)
+        between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)?;
+        let world = &self.world;
+        within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
+        within("world.max_subscriptions", world.max_subscriptions, MAX_SUBSCRIPTIONS)?;
+        within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
+        within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
+        within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)
     }
 }
 
@@ -115,14 +169,29 @@ pub struct VisitContent {
     pub timeout_ms: u32,
 }
 
+/// What the client holds of the world: its session block is sized from these and the server's
+/// announcement.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ClientWorldContent {
+    /// How many chunks the client keeps resident at once.
+    pub resident_chunks: u32,
+    /// Slots beyond the resident ones, in which a chunk's next version is built while its current
+    /// one is still in use.
+    pub spare_slots: u32,
+}
+
 /// `client.json`.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientContent {
     /// Threads of the core's async runtime, the client's networking.
     pub net_threads: u32,
+    /// Threads of the core's workers, which generate and rebuild chunks.
+    pub worker_threads: u32,
     pub window: WindowContent,
     pub visit: VisitContent,
+    pub world: ClientWorldContent,
 }
 
 impl Content for ClientContent {
@@ -130,6 +199,9 @@ impl Content for ClientContent {
 
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
+        within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
+        within("world.resident_chunks", self.world.resident_chunks, MAX_SLOTS)?;
+        between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -165,35 +237,70 @@ mod tests {
         assert_eq!(without_changes(&folder), without_changes(&shipped()), "the copy has drifted");
     }
 
-    #[test]
-    fn unknown_fields_and_out_of_range_values_are_errors() {
-        let server = |tick_hz: u32, extra: &str| {
-            ServerContent::parse(&format!(
-                r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": 5000 {extra}}}"#
-            ))
-        };
-        assert!(server(20, "").is_ok());
-        assert!(server(20, r#", "tickhz": 5"#).is_err());
-        assert!(server(0, "").is_err());
-        assert!(server(100_000, "").is_err());
-        assert!(ServerContent::parse("{}").is_err());
-        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 0, "idle_timeout_ms": 5000}"#).is_err());
-        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 1999}"#).is_err());
-        assert!(
-            ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 600001}"#).is_err()
-        );
+    fn world(edited: u32, subscriptions: u32, digests: u32, kbit: u32) -> String {
+        format!(
+            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "max_subscriptions": {subscriptions},
+                "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit}}}"#
+        )
+    }
+
+    fn server(tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
+        ServerContent::parse(&format!(
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {world}}}"#
+        ))
     }
 
     #[test]
-    fn a_window_must_have_a_size() {
-        let client = |width: u32| {
+    fn unknown_fields_and_out_of_range_values_are_errors() {
+        let fine = world(8, 64, 4, 1000);
+        assert!(server(20, 5000, &fine).is_ok());
+        assert!(server(20, 5000, &format!(r#"{fine}, "tickhz": 5"#)).is_err());
+        assert!(server(0, 5000, &fine).is_err());
+        assert!(server(100_000, 5000, &fine).is_err());
+        assert!(server(20, MIN_IDLE_TIMEOUT_MS - 1, &fine).is_err());
+        assert!(server(20, MAX_IDLE_TIMEOUT_MS + 1, &fine).is_err());
+        assert!(ServerContent::parse("{}").is_err());
+        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 0, "idle_timeout_ms": 5000}"#).is_err());
+    }
+
+    #[test]
+    fn the_worlds_limits_are_checked() {
+        let digests = MAX_DIGESTS_PER_TICK;
+        let checked = |world: String| server(20, 5000, &world).is_ok();
+        assert!(checked(world(1, 1, 1, 1)));
+        assert!(checked(world(MAX_EDITED_CHUNKS, MAX_SUBSCRIPTIONS, digests, MAX_STREAM_KBIT_PER_S)));
+        assert!(!checked(world(0, 1, 1, 1)));
+        assert!(!checked(world(MAX_EDITED_CHUNKS + 1, 1, 1, 1)));
+        assert!(!checked(world(1, 0, 1, 1)));
+        assert!(!checked(world(1, MAX_SUBSCRIPTIONS + 1, 1, 1)));
+        assert!(!checked(world(1, 1, 0, 1)));
+        assert!(!checked(world(1, 1, digests + 1, 1)));
+        assert!(!checked(world(1, 1, 1, 0)));
+        assert!(!checked(world(1, 1, 1, MAX_STREAM_KBIT_PER_S + 1)));
+        let threads = |threads: u32| {
+            let world =
+                world(1, 1, 1, 1).replace(r#""generation_threads": 2"#, &format!(r#""generation_threads": {threads}"#));
+            server(20, 5000, &world).is_ok()
+        };
+        assert!(threads(1) && threads(MAX_GENERATION_THREADS));
+        assert!(!threads(0) && !threads(MAX_GENERATION_THREADS + 1));
+    }
+
+    #[test]
+    fn a_window_must_have_a_size_and_the_slots_must_fit() {
+        let client = |width: u32, resident: u32, spare: u32| {
             ClientContent::parse(&format!(
-                r#"{{"net_threads": 1, "window": {{"width": {width}, "height": 720}},
-                    "visit": {{"ticks": 20, "timeout_ms": 30000}}}}"#
+                r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
+                    "visit": {{"ticks": 20, "timeout_ms": 30000}},
+                    "world": {{"resident_chunks": {resident}, "spare_slots": {spare}}}}}"#
             ))
         };
-        assert!(client(1280).is_ok());
-        assert!(client(0).is_err());
-        assert!(client(1_000_000).is_err());
+        assert!(client(1280, 64, 8).is_ok());
+        assert!(client(0, 64, 8).is_err());
+        assert!(client(1_000_000, 64, 8).is_err());
+        assert!(client(1280, 0, 8).is_err());
+        assert!(client(1280, MAX_SLOTS - 1, 1).is_ok());
+        assert!(client(1280, MAX_SLOTS, 1).is_err());
+        assert!(client(1280, 64, 0).is_err(), "an edit needs a spare slot to be built in");
     }
 }

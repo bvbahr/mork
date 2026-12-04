@@ -33,11 +33,19 @@ pub struct ServerStats {
     pub lateness: Distribution,
     /// How long each tick's work took.
     pub busy: Distribution,
+    /// How long the world's work off the tick took: generating an answer, and the scans of a
+    /// subscription and of an edit.
+    pub world_work: Distribution,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
+    /// Chunk states answered on control streams, and the bytes of them.
+    pub chunks_served: u64,
+    pub chunk_bytes_served: u64,
+    /// Edits that changed a voxel.
+    pub edits_applied: u64,
     /// Everything the server's socket has carried, over `uptime`.
     pub link: MorkLinkStats,
     pub uptime: Duration,
@@ -56,6 +64,9 @@ pub(crate) struct Counters {
     sessions_started: AtomicU64,
     sessions_ended_clean: AtomicU64,
     sessions_ended_lost: AtomicU64,
+    chunks_served: AtomicU64,
+    chunk_bytes_served: AtomicU64,
+    edits_applied: AtomicU64,
     ended_connections: AtomicU64,
     ended_sent_bytes: AtomicU64,
     ended_received_bytes: AtomicU64,
@@ -74,6 +85,9 @@ impl Default for Counters {
             sessions_started: AtomicU64::default(),
             sessions_ended_clean: AtomicU64::default(),
             sessions_ended_lost: AtomicU64::default(),
+            chunks_served: AtomicU64::default(),
+            chunk_bytes_served: AtomicU64::default(),
+            edits_applied: AtomicU64::default(),
             ended_connections: AtomicU64::default(),
             ended_sent_bytes: AtomicU64::default(),
             ended_received_bytes: AtomicU64::default(),
@@ -89,6 +103,15 @@ impl Counters {
         self.missed_ticks.fetch_add(missed, Relaxed);
         self.lateness.record(lateness);
         self.busy.record(busy);
+    }
+
+    pub(crate) fn chunk_served(&self, bytes: u64) {
+        self.chunks_served.fetch_add(1, Relaxed);
+        self.chunk_bytes_served.fetch_add(bytes, Relaxed);
+    }
+
+    pub(crate) fn edit_applied(&self) {
+        self.edits_applied.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn session_started(&self) {
@@ -113,9 +136,13 @@ impl Counters {
             missed_ticks: self.missed_ticks.load(Relaxed),
             lateness: self.lateness.snapshot(),
             busy: self.busy.snapshot(),
+            world_work: Distribution::default(),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
+            chunks_served: self.chunks_served.load(Relaxed),
+            chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
+            edits_applied: self.edits_applied.load(Relaxed),
             link,
             uptime: self.started.elapsed(),
             connections,
@@ -135,10 +162,16 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick: ticks {} missed {}", self.ticks, self.missed_ticks)?;
         writeln!(f, "tick lateness: {}", self.lateness)?;
         writeln!(f, "tick busy: {}", self.busy)?;
+        writeln!(f, "world work: {}", self.world_work)?;
         writeln!(
             f,
             "sessions: started {} clean {} lost {}",
             self.sessions_started, self.sessions_ended_clean, self.sessions_ended_lost
+        )?;
+        writeln!(
+            f,
+            "world: chunks served {} ({} bytes), edits applied {}",
+            self.chunks_served, self.chunk_bytes_served, self.edits_applied
         )?;
         writeln!(
             f,

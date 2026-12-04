@@ -2,7 +2,8 @@
 //! test. It is the only unsafe code the scenario tests need, because the core lives in a
 //! caller-owned block.
 
-#![allow(unsafe_code)]
+// Each scenario file uses some of this.
+#![allow(unsafe_code, dead_code)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::net::SocketAddr;
@@ -10,10 +11,17 @@ use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
-use mork_capi::state::{self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkView};
+use mork_capi::state::{
+    self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkSessionState, MorkView,
+};
 use mork_core::content::{Content, ServerContent};
+use mork_core::metrics::Distribution;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
+use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
+use mork_core::world::ChunkPos;
+use mork_core::world::hash::chunk_hash;
+use mork_core::world::store::ChunkState;
 use mork_server::{Server, ServerOptions};
 
 /// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
@@ -24,13 +32,42 @@ const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// it, so no test can read it back: a test that survives is the proof it stayed empty, and the C
 /// client's crash scenario (`scripts/client-test.sh`) is the one that proves the log is written.
 fn crash_log_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("scenario-crash-{}.log", std::process::id()))
+    std::env::temp_dir().join(format!("scenario-crash-{}.log", std::process::id()))
+}
+
+/// The content the scenarios run on: the checkout's, unless the run says where it lives, as a
+/// binary built on one machine and run on another does.
+fn content_folder() -> PathBuf {
+    std::env::var_os("MORK_CONTENT")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"), PathBuf::from)
+}
+
+/// A block of memory the client lends the core, freed when dropped.
+struct Lent {
+    at: NonNull<u8>,
+    layout: Layout,
+}
+
+impl Lent {
+    fn new(bytes: usize, alignment: usize) -> Self {
+        let layout = Layout::from_size_align(bytes, alignment).expect("a valid layout");
+        // SAFETY: the layout has a non-zero size.
+        let at = NonNull::new(unsafe { alloc_zeroed(layout) }).expect("the block can be allocated");
+        Self { at, layout }
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        // SAFETY: allocated with this layout, and the core that used it has been shut down.
+        unsafe { dealloc(self.at.as_ptr(), self.layout) };
+    }
 }
 
 pub struct ScriptedClient {
-    block: NonNull<u8>,
-    layout: Layout,
     core: NonNull<MorkCore>,
+    block: Lent,
+    session_block: Option<Lent>,
 }
 
 impl ScriptedClient {
@@ -42,6 +79,7 @@ impl ScriptedClient {
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
             net_threads: 1,
+            worker_threads: 2,
             link_latency_ms: link.map_or(0, |link| u32::try_from(link.latency.as_millis()).expect("a short latency")),
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
@@ -49,13 +87,53 @@ impl ScriptedClient {
             crash_log_path: std::ptr::null(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
-        let layout = Layout::from_size_align(footprint.bytes, footprint.alignment).expect("a valid layout");
-        // SAFETY: the layout has a non-zero size.
-        let block = NonNull::new(unsafe { alloc_zeroed(layout) }).expect("the block can be allocated");
+        let block = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says and outlives the core;
         // `Drop` shuts the core down before freeing it. The config holds no string.
-        let core = unsafe { state::init(block.as_ptr(), layout.size(), &config) }.expect("the core starts");
-        Self { block, layout, core }
+        let core = unsafe { state::init(block.at.as_ptr(), block.layout.size(), &config) }.expect("the core starts");
+        Self { core, block, session_block: None }
+    }
+
+    /// Lends the core a block for the world's chunks, sized for the spec and the stub announcement.
+    pub fn begin_world(&mut self, spec: &MorkSessionSpec) {
+        let announcement = MorkAnnouncement::stub();
+        let footprint = CoreApi::session_footprint(spec, &announcement).expect("the spec is accepted");
+        let lent = Lent::new(footprint.bytes, footprint.alignment);
+        // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
+        // the core is shut down, which ends the session.
+        let begun = unsafe { self.core().begin_session(lent.at.as_ptr(), lent.layout.size(), spec, &announcement) };
+        assert_eq!(begun, MorkResult::Ok);
+        self.session_block = Some(lent);
+    }
+
+    /// Ends the world session without waiting, and pumps until the core has given the block back.
+    pub fn end_world(&mut self) {
+        self.core().end_session();
+        self.pump_until("the session block to come back", |view| view.session == MorkSessionState::Absent);
+        self.session_block = None;
+    }
+
+    /// Asks for a chunk, pumping while the core's queue is full.
+    pub fn want(&mut self, pos: ChunkPos) {
+        loop {
+            match self.core().want_chunk(pos) {
+                MorkResult::Ok => return,
+                MorkResult::QueueFull => self.core().pump(),
+                other => panic!("the core refused a want: {other:?}"),
+            }
+        }
+    }
+
+    /// The chunk as the client holds it: its state, and the hash of the voxels it really holds.
+    pub fn held(&mut self, pos: ChunkPos) -> Option<(ChunkState, u64)> {
+        let view = self.core().chunk(pos).ok()?;
+        // SAFETY: the view is valid until the next pump, and this reads it at once.
+        let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
+        Some((view.state, chunk_hash(view.width.blocks(bytes))))
+    }
+
+    pub fn worker_timings(&mut self) -> (Distribution, Distribution) {
+        self.core().worker_timings()
     }
 
     fn core(&mut self) -> &mut CoreApi {
@@ -98,17 +176,32 @@ impl ScriptedClient {
 impl Drop for ScriptedClient {
     fn drop(&mut self) {
         self.core().shutdown();
-        // SAFETY: the block came from `alloc_zeroed` with this layout, and the shut-down core no longer uses it.
-        unsafe { dealloc(self.block.as_ptr(), self.layout) };
     }
 }
 
+/// The secret seed the scenarios' servers run on; no scenario depends on its value.
+const TEST_SECRET_SEED: u64 = 0x5eed;
+
 /// A server on a free local port with the given tick rate and link conditions.
 pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
-    let shipped = ServerContent::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
-        .expect("the shipped content loads");
-    let content = ServerContent { tick_hz, ..shipped };
-    let options = ServerOptions { listen: ([127, 0, 0, 1], 0).into(), content, link, stop_after_sessions: None };
+    start_server_with(tick_hz, link, |content| content)
+}
+
+/// The same, with the shipped content changed by `change` for what the scenario is about.
+pub fn start_server_with(
+    tick_hz: u32,
+    link: Option<LinkConditions>,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
+    let content = change(ServerContent { tick_hz, ..shipped });
+    let options = ServerOptions {
+        listen: ([127, 0, 0, 1], 0).into(),
+        content,
+        link,
+        stop_after_sessions: None,
+        secret_seed: TEST_SECRET_SEED,
+    };
     Server::start(options).expect("the server starts")
 }
 

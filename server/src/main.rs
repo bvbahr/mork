@@ -1,13 +1,17 @@
 //! The server binary.
 //!
 //! `mork-server [--content DIR] [--listen ADDR] [--sessions N] [--link-latency-ms N]
-//!  [--link-loss-permille N] [--link-seed N]`
+//!  [--link-loss-permille N] [--link-seed N] [--secret-seed N]`
+//!
+//! The secret seed is drawn at random unless `--secret-seed` or `MORK_SECRET_SEED` gives it.
 //!
 //! Prints `listening ADDR` once it accepts, and its counters when it stops: on Ctrl-C, or after
 //! `--sessions` sessions have ended.
 
 #![forbid(unsafe_code)]
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -20,8 +24,16 @@ use mork_core::net::LinkConditions;
 use mork_server::{Server, ServerOptions};
 
 const DEFAULT_CONTENT: &str = "content";
-const FLAGS: [&str; 6] =
-    ["--content", "--listen", "--sessions", "--link-latency-ms", "--link-loss-permille", "--link-seed"];
+const FLAGS: [&str; 7] = [
+    "--content",
+    "--listen",
+    "--sessions",
+    "--link-latency-ms",
+    "--link-loss-permille",
+    "--link-seed",
+    "--secret-seed",
+];
+const SECRET_SEED_VARIABLE: &str = "MORK_SECRET_SEED";
 
 /// The value after `flag`, parsed; `None` when the flag is absent.
 fn option<T: FromStr>(args: &[String], flag: &str) -> Result<Option<T>, String> {
@@ -49,7 +61,30 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
     let loss = f64::from(option::<u32>(args, "--link-loss-permille")?.unwrap_or(0)) / 1000.0;
     let seed = option(args, "--link-seed")?.unwrap_or(0);
     let link = LinkConditions::new(latency, loss, seed).ok_or("the link conditions are out of range")?;
-    Ok(ServerOptions { listen, content, link: Some(link), stop_after_sessions: option(args, "--sessions")? })
+    let secret_seed = match option(args, "--secret-seed")? {
+        Some(seed) => seed,
+        None => environment_seed()?.unwrap_or_else(random_seed),
+    };
+    Ok(ServerOptions {
+        listen,
+        content,
+        link: Some(link),
+        stop_after_sessions: option(args, "--sessions")?,
+        secret_seed,
+    })
+}
+
+/// The secret seed the environment names, for a server started where arguments are visible to others.
+fn environment_seed() -> Result<Option<u64>, String> {
+    match std::env::var(SECRET_SEED_VARIABLE) {
+        Ok(value) => value.parse().map(Some).map_err(|_| format!("{SECRET_SEED_VARIABLE} is not a number")),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A seed nobody chose: the standard library seeds its hash maps from the operating system.
+fn random_seed() -> u64 {
+    RandomState::new().build_hasher().finish()
 }
 
 fn main() -> ExitCode {
