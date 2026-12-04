@@ -7,5 +7,12 @@ sys_includes = ["stddef.h", "stdint.h"]
 [parse]
 parse_deps = false
 
+[enum]
+prefix_with_name = true
+
+[export]
+# Only reachable through an array index in the client, so cbindgen would not find it.
+include = ["MorkPhase"]
+
 [defines]
 "feature = debug-api" = "MORK_CORE_DEBUG_API"

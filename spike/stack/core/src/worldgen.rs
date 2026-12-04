@@ -66,6 +66,23 @@ pub(crate) fn generate_chunk(seed: u64, cx: i32, cy: i32, cz: i32, out: &mut Chu
     }
 }
 
+const WALK_EDGE: u32 = 8;
+/// Chunks on the fixed walk from the origin that servers stream digests of.
+pub(crate) const WALK_CHUNKS: u32 = WALK_EDGE * WALK_EDGE * WALK_EDGE;
+
+/// Generates chunk `index` of the walk; the index wraps.
+pub(crate) fn generate_walk_chunk(seed: u64, index: u32, out: &mut Chunk) {
+    let walk = index % WALK_CHUNKS;
+    let (x, y, z) = (walk % WALK_EDGE, walk / WALK_EDGE % WALK_EDGE, walk / (WALK_EDGE * WALK_EDGE));
+    generate_chunk(seed, x as i32, y as i32, z as i32, out);
+}
+
+pub(crate) fn chunk_digest(chunk: &Chunk) -> u64 {
+    let mut digest = Fnv1a::new();
+    digest.write(chunk);
+    digest.finish()
+}
+
 /// Digest of the `edge`³ block of chunks centred on the origin chunk. `None` if `edge` is
 /// zero or above the cap.
 pub fn block_digest(seed: u64, edge: u32) -> Option<u64> {
