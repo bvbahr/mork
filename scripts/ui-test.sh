@@ -1,0 +1,22 @@
+#!/bin/sh
+# The UI host's own tests for a variant: `ui-test.sh [linux|asan|windows]`. They hold the host to the
+# hostile scripts of client/tests/ui, check the shipped mod's every screen, and refuse every global
+# Luau's builtins name; under ASan they also count what the UI allocates once started, which must be
+# nothing. Windows runs under wine.
+set -eu
+. "$(dirname "$0")/env.sh"
+variant=${1:-linux}
+cd "$here"
+
+runner=""
+binary=$(variant_dir "$variant")/ui-test
+if [ "$variant" = windows ]; then
+    runner=wine
+    binary=$binary.exe
+fi
+log=$run_dir/ui-test-$variant.log
+mkdir -p "$run_dir"
+# shellcheck disable=SC2086 # the runner is a command or empty
+timeout 60 $runner "$binary" content "$deps_dir/luau/Compiler/src/Builtins.cpp" client/tests/ui/*.luau > "$log" 2>&1 \
+    || { echo "FAIL: the UI tests ($variant):" >&2; grep -v '^case .*: ok' "$log" >&2; exit 1; }
+tr -d '\r' < "$log" | tail -n 1

@@ -1,6 +1,6 @@
 #!/bin/sh
-# The suite: Rust unit and scenario tests, then the C client against a real server, plain and under
-# ASan+UBSan. MORK_WINE=1 adds the Windows build under wine, which needs wine installed.
+# The suite: Rust unit and scenario tests, then the C client against a real server and the UI host
+# on its hostile scripts, plain and under ASan+UBSan. MORK_WINE=1 adds the Windows build under wine, which needs wine installed.
 # Everything is built first, outside the time budget; the steps that run are held to
 # TEST_BUDGET_SECONDS.
 set -eu
@@ -22,8 +22,12 @@ scripts/stamp.sh begin "$run_dir/rust-tests.stamp" debug $$
 step "rust tests" cargo test --workspace --quiet
 scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
 step "client linux" scripts/client-test.sh linux
+step "ui linux" scripts/ui-test.sh linux
 step "window without assets" scripts/window-smoke.sh
+step "window ui" scripts/window-ui.sh
 step "client asan" scripts/client-test.sh asan
+step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
+[ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 
 budget_finish "the suite" "${TEST_BUDGET_SECONDS:?TEST_BUDGET_SECONDS is set in mise.toml}"
