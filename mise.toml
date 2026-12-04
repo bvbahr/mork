@@ -15,7 +15,8 @@ node = "26.12.1"
 
 # Static analysis of the scripts and of the CI workflow, run by `mise run check`.
 shellcheck = "0.11.0"
-actionlint = "1.7.12"
+# The maintained fork of actionlint, which mise has deprecated.
+jactionlint = "2.7.0"
 
 [env]
 # Every build writes under MORK_BUILD. It defaults to the checkout's ignored build/ folder; a host
