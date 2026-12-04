@@ -128,17 +128,18 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
             paying = false;
         }
         tokio::select! {
-            message = session.next_message(), if held.is_none() => match message {
-                Ok(Message::Want { pos, full }) => {
-                    let want = Want { pos, full };
-                    if !lane.inputs.push(want) {
-                        shared.stats.input_pushed_back();
-                        held = Some(want);
-                    }
+            message = session.next_message(), if held.is_none() => {
+                let want = match message {
+                    Ok(Message::Want { pos, full }) => Want::Chunk { pos, full },
+                    Ok(Message::WantColumn { column }) => Want::Column(column),
+                    Ok(Message::Bye) => return SessionEnd::Clean,
+                    _ => return SessionEnd::Lost,
+                };
+                if !lane.inputs.push(want) {
+                    shared.stats.input_pushed_back();
+                    held = Some(want);
                 }
-                Ok(Message::Bye) => return SessionEnd::Clean,
-                _ => return SessionEnd::Lost,
-            },
+            }
             () = lane.wake.notified() => {}
             () = lane.room.notified(), if held.is_some() => {}
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
@@ -154,15 +155,21 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<usize,
         let mut answer = slot.answer();
         match answer.kind {
             AnswerKind::Refused(reason) => Message::Refused { pos: answer.pos, reason },
+            AnswerKind::ColumnRefused(reason) => Message::ColumnRefused { column: answer.pos.column(), reason },
             AnswerKind::Generate { .. } | AnswerKind::Edited => Message::ChunkState {
                 pos: answer.pos,
+                state: answer.state,
+                payload: std::mem::take(&mut answer.payload),
+            },
+            AnswerKind::Column => Message::ColumnState {
+                column: answer.pos.column(),
                 state: answer.state,
                 payload: std::mem::take(&mut answer.payload),
             },
         }
     };
     let sent = session.send(&message).await;
-    if let Message::ChunkState { payload, .. } = message {
+    if let Message::ChunkState { payload, .. } | Message::ColumnState { payload, .. } = message {
         // The slot keeps the buffer it was built with.
         slot.answer().payload = payload;
     }

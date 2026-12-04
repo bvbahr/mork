@@ -235,6 +235,7 @@ fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announc
     let options = ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
+        blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

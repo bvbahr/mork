@@ -97,6 +97,7 @@ fn build(generator: &mut Generator, seed: u64, answer: &mut Answer) {
             }
         }
         AnswerKind::Edited => codec::encode(&answer.blocks, &mut answer.payload),
-        AnswerKind::Refused(_) => {}
+        // The sim built these where they were asked for and delivered them; none is queued.
+        AnswerKind::Refused(_) | AnswerKind::Column | AnswerKind::ColumnRefused(_) => {}
     }
 }

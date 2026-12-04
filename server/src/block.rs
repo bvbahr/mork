@@ -104,7 +104,7 @@ impl Block {
         let content = &options.content;
         Self {
             shared: Arc::new(Shared::new(options)),
-            sim: Sim::new(content),
+            sim: Sim::new(content, options.blocks),
             generators: (0..content.world.generation_threads).map(|_| Generator::new()).collect(),
         }
     }
@@ -124,7 +124,7 @@ mod tests {
     use std::path::Path;
 
     use mork_core::announcement::MorkAnnouncement;
-    use mork_core::content::Content;
+    use mork_core::content::{BlocksContent, Content};
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
@@ -140,6 +140,7 @@ mod tests {
         ServerOptions {
             listen: ([127, 0, 0, 1], 0).into(),
             content,
+            blocks: BlocksContent::load(&folder).expect("the shipped blocks load").table(),
             link: None,
             stop_after_sessions: None,
             secret_seed: 0,
