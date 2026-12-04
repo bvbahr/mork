@@ -14,7 +14,7 @@ use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::block::LAMP;
-use mork_core::world::store::ChunkState;
+use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
 use support::{STEP_LIMIT, ScriptedClient, start_server, start_server_with};
@@ -52,6 +52,29 @@ fn window() -> Vec<ChunkPos> {
 /// A voxel of the chunk that no scenario edit touches twice in one burst.
 fn voxel_in(pos: ChunkPos, salt: i32) -> VoxelPos {
     VoxelPos::new(pos.x * 16 + 3 + salt, pos.y * 16 + 5, pos.z * 16 + 7)
+}
+
+/// Sets each voxel to a lamp from a thread of its own, so that they are asked for at the same
+/// moment and reach the sim in the same tick; returns the edits that changed something.
+fn edit_together(server: &Server, voxels: impl IntoIterator<Item = VoxelPos>) -> Vec<EditEvent> {
+    std::thread::scope(|scope| {
+        let edits: Vec<_> = voxels
+            .into_iter()
+            .map(|at| scope.spawn(move || server.edit(at, LAMP).expect("the edit is allowed")))
+            .collect();
+        edits.into_iter().filter_map(|edit| edit.join().expect("an edit does not panic")).collect()
+    })
+}
+
+/// Joins `client` to `server`, asks for the whole window, and waits until it holds it.
+fn join_and_stream(client: &mut ScriptedClient, server: &Server) {
+    client.connect(server.local_addr());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.begin_world(&SPEC);
+    for pos in window() {
+        client.want(pos);
+    }
+    client.pump_until("every chunk", |view| view.world.chunks_resident as usize == window().len());
 }
 
 struct Scenario {
@@ -126,14 +149,12 @@ impl Scenario {
     /// Edits `EDITS_IN_ONE_TICK` voxels of one chunk back to back, faster than a tick, so a client
     /// hears of a chunk's next version while it is still building the one before.
     fn edit_chunk_in_one_tick(&mut self, pos: ChunkPos, first_salt: i32) -> usize {
-        let mut applied = 0;
-        for salt in first_salt..first_salt + EDITS_IN_ONE_TICK {
-            if let Some(edit) = self.server.edit(voxel_in(pos, salt), LAMP).expect("the edit is allowed") {
-                self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
-                applied += 1;
-            }
+        let edits =
+            edit_together(&self.server, (first_salt..first_salt + EDITS_IN_ONE_TICK).map(|salt| voxel_in(pos, salt)));
+        if let Some(last) = edits.iter().max_by_key(|edit| edit.version) {
+            self.truth.insert(pos, ChunkState { version: last.version, hash: last.hash });
         }
-        applied
+        edits.len()
     }
 
     /// The downstream rate of the busiest connection over `STEADY_SPAN` of nothing happening.
@@ -236,6 +257,57 @@ fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
     assert!(measured.refetches > 0, "no edit was lost on a link that loses a fifth");
     assert!(measured.differing > 0, "no digest ever caught a client out");
     scenario.finish(&measured);
+}
+
+/// A client that asks faster than the sim takes fills its input ring, and its control stream is
+/// then not read until the sim has taken from the ring: it waits, it is counted, and it is served.
+#[test]
+fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still_served() {
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.input_ring = 1;
+        content.capacity.answers_in_flight = 2;
+        content
+    });
+    let mut client = ScriptedClient::start(None);
+
+    join_and_stream(&mut client, &server);
+
+    let stats = server.stats();
+    assert!(stats.input_pushbacks > 0, "a ring of one held a window of wants without ever being full");
+    assert_eq!(client.view().world.wants_refused, 0);
+}
+
+/// A client whose outbox is full misses the datagrams of that tick, counted; the digests then
+/// show it what it missed, and it holds the server's chunk all the same.
+#[test]
+fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
+    const EDITS_TOGETHER: i32 = 6;
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        // A tick sends its tick and its digests; the edits made in it are the rest of the room.
+        content.capacity.outbox = 3;
+        content
+    });
+    let mut client = ScriptedClient::start(None);
+    join_and_stream(&mut client, &server);
+    let pos = window()[0];
+    let started = Instant::now();
+    let mut next = 0;
+    while server.stats().datagrams_dropped == 0 {
+        assert!(started.elapsed() < STEP_LIMIT, "no edit was ever dropped from an outbox of three");
+        let voxels = (next..next + EDITS_TOGETHER)
+            .map(|at| VoxelPos::new(pos.x * 16 + at % 16, pos.y * 16 + at / 16 % 16, pos.z * 16 + 7));
+        edit_together(&server, voxels);
+        next += EDITS_TOGETHER;
+    }
+    let truth = server.chunk_state(pos);
+    loop {
+        assert!(started.elapsed() < STEP_LIMIT, "the client never held what the server holds");
+        client.view();
+        if client.held(pos) == Some((truth, truth.hash)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// Leaving while the reader waits for a buffer of the inbox must not lose that buffer: each visit

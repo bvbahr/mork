@@ -10,7 +10,9 @@ use mork_core::identity::BUILD_ID;
 use mork_core::net::client;
 use mork_core::protocol::{JoinRefusal, Message};
 use mork_core::session::MorkSessionSpec;
-use support::{ScriptedClient, shipped_announcement, start_server, start_server_announcing, wait_for};
+use support::{
+    ScriptedClient, shipped_announcement, start_server, start_server_announcing, start_server_with, wait_for,
+};
 
 const TICK_HZ: u32 = 50;
 
@@ -108,6 +110,28 @@ fn a_server_of_another_protocol_version_declines_a_client_that_speaks_ours() {
 
     assert_eq!(join(&mut client, &server), MorkConnState::Declined);
     assert_eq!(client.view().refusal, MorkRefusal::ProtocolVersion);
+}
+
+#[test]
+fn a_full_server_refuses_a_join_with_its_reason_and_a_freed_seat_is_taken_again() {
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.players = 1;
+        content
+    });
+    let (mut first, mut second) = (ScriptedClient::start(None), ScriptedClient::start(None));
+
+    assert_eq!(join(&mut first, &server), MorkConnState::Connected);
+    assert_eq!(join(&mut second, &server), MorkConnState::Declined);
+    assert_eq!(second.view().refusal, MorkRefusal::ServerFull);
+    let stats = wait_for("the server to count the refusal", || server.stats(), |stats| stats.declined() == 1);
+    assert_eq!(stats.declined_for(JoinRefusal::ServerFull), 1);
+    assert_eq!(stats.connections.len(), 1, "the refused client took no seat");
+
+    first.disconnect();
+    first.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.connections.is_empty());
+    assert_eq!(join(&mut second, &server), MorkConnState::Connected);
+    assert_eq!(second.view().refusal, MorkRefusal::None);
 }
 
 #[test]

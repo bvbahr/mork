@@ -24,5 +24,6 @@ pub use server::{Server, ServerOptions, block_bytes};
 pub mod threads {
     pub const SIM: &str = "mork-sim";
     pub const GENERATION: &str = "mork-gen";
-    pub const NETWORK: &str = "mork-net";
+    /// Not the client core's runtime's name, so that a process that holds both can tell them apart.
+    pub const NETWORK: &str = "mork-server-net";
 }
