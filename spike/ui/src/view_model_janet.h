@@ -6,9 +6,12 @@
 #include "view_model.h"
 
 // The view model as a frozen Janet value, so a script cannot mutate what it is shown:
-//     {:player "Ana" :items 46 :health 72 :health-max 100 :held 0 :selected [:pockets 3]
-//      :containers {:pockets {:columns 8 :open true :slots [item-or-nil ...]} ...}}
-// with each item {:id :name :count :max-stack :weight :condition :category :opens?}.
+//     {:player "Ana" :items 30 :health 72 :health-max 100 :held 0 :selected 12
+//      :containers {:hotbar {:layout :slots :columns 8 :open true :slots [item-or-nil ...]}
+//                   :pockets {:layout :grid :width 6 :height 3 :open true :items [item ...]}
+//                   :floor {:layout :pile :open true :stack item-or-nil} ...}}
+// with each item {:id :kind :name :category :count :weight :condition :w :h}, plus
+// :stack {:kind :limit :pile} when it stacks, :opens for a bag, and :x :y :rotated in a grid.
 Janet view_model_janet(const ViewModel *vm);
 
 // Reads an intent the client's model knows out of a script's value; false for anything else.

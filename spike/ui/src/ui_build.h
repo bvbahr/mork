@@ -16,6 +16,8 @@ typedef struct Walk {
     UiTreeBuilder *builder;
     DrawList *out;
     int nodes;
+    // The :item-grid being built, which its :item children must fit; 0 by 0 outside one.
+    int grid_width, grid_height;
 } Walk;
 
 typedef struct Node {
@@ -31,7 +33,8 @@ typedef struct Node {
 // Attribute keys, interned once per VM so lookups never allocate.
 typedef struct UiKeys {
     Janet title, id, on_click, color, size, anchor, offset, bare, columns, gap, border, value, label,
-        count, selected, meter, drag, on_drop, tooltip, menu;
+        count, selected, meter, drag, on_drop, tooltip, menu, width, height, cell, x, y, w, h, rotated, stack, kind,
+        limit, pile, footprint, disabled;
 } UiKeys;
 extern thread_local UiKeys ui_keys;
 
@@ -66,6 +69,8 @@ bool node_identity(const Node *node, uint64_t *id);
 // --- identities and containers (ui_tree.c) ----------------------------------------------------
 
 void build_node(Walk *w, Janet value, int depth, uint64_t path);
+// Builds a node's children one after another, adding nothing between them.
+void build_contents(Walk *w, const Node *node);
 // Records an interactive node's values; false when another node this build has the id.
 bool add_target(UiTreeBuilder *builder, uint64_t id, Janet on_click, Janet drag, Janet on_drop);
 // Builds a :tooltip and a :menu after the item keyed `id`, once it is drawn.
@@ -79,5 +84,21 @@ void build_menu_item(Walk *w, const Node *node);
 void build_slot(Walk *w, const Node *node);
 void build_bar(Walk *w, const Node *node);
 void build_space(Walk *w, const Node *node);
+// Reads a slot's look into `cmd`: its colour, count, meter and selection; and its :size into
+// `cmd->w` when `sized`. False, with `why` set, when an attribute has the wrong shape.
+bool read_slot_look(const Node *node, bool sized, DrawCmd *cmd, const char **why);
+// Reads :stack {:kind :limit :pile} into `item`; absent for a unique item.
+AttrRead attr_stack(const Node *node, DrawItem *item);
+// Reads :footprint [w h], in cells, into `item`; 1 by 1 when absent.
+AttrRead attr_footprint(const Node *node, DrawItem *item);
+// Adds `item` to the list, `ref` set for a command to point at it; false, the node noted bad,
+// past the budget.
+bool walk_add_item(Walk *w, const Node *node, const DrawItem *item, uint32_t *ref);
+
+// --- items with places (ui_items.c) -----------------------------------------------------------
+
+void build_item_grid(Walk *w, const Node *node);
+void build_item(Walk *w, const Node *node);
+void build_pile(Walk *w, const Node *node);
 
 #endif

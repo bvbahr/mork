@@ -19,16 +19,22 @@
 //     :separator, :space :size [w h]
 //     :text      :color        its strings as one line
 //     :bar       :value (0-1) :color :size [w h]; one string drawn over it
-//     :button    :id :on-click :tooltip :menu; one string label
+//     :button    :id :on-click :disabled :tooltip :menu; one string label
 //     :slot      :id :size :label :color :count :meter (0-1) :selected
-//                :on-click :drag :on-drop :tooltip :menu
+//                :on-click :drag :on-drop :tooltip :menu :stack :footprint [w h]
 //     :menu-item :id :on-click; one string label; inside a :menu
+//     :item-grid :id :width :height (cells) :cell (pixels) :on-drop; its children are :items
+//     :item      :id :x :y :w :h :rotated, and a slot's look and events; only in an :item-grid
+//     :pile      :id :size [w h] :label :color :count :stack :footprint :drag :on-drop
 // A colour is [r g b] or [r g b a] in 0-255. A :tooltip or :menu is a node or a sequence of nodes.
-// An item's :id is a keyword or string; without one its path in the tree keys it.
+// An item's :id is a keyword or string; without one its path in the tree keys it. A :stack is
+// {:kind :k :limit n :pile m}: what joins what, and how much a stack and a pile hold; an item
+// without one is unique. The render thread judges a drag with these, never asking the script.
 //
 // The values a node carries for its events stay in the tree: :on-click is emitted as is when the
-// node is clicked; :on-drop is a function the script thread calls with the :drag value of the
-// slot dropped onto it, and what it returns is emitted.
+// node is clicked; :on-drop is a function the script thread calls with the :drag value of what
+// was dropped onto it, and what it returns is emitted. A function of two arguments also gets
+// where: {:count n}, plus :x :y :rotated in an :item-grid.
 //
 // A number out of its range is clamped into it, as a slider would. A malformed node, one with an
 // attribute of the wrong type or a number that is not finite, is drawn as a red line saying why,

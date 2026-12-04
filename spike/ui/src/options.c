@@ -11,8 +11,11 @@ enum { DEFAULT_SHOT_FRAMES = 300, MIN_SHOT_FRAMES = 3, MIN_GESTURE_FRAMES = 24 }
 
 static bool usage(void) {
     fprintf(stderr, "usage: ui-spike [--script <panel.janet>] [--hud <hud.janet> [--open-inventory]] [--stats]\n"
+                    "                [--content <items.json>]\n"
                     "                [--shot <out.png> [--frames <n> | --seconds <s>]\n"
-                    "                 [--click <id> | --hover <id> | --menu <id> | --drag <id>,<id> | --drop <id>,<id>]]\n");
+                    "                 [--click <id> | --hover <id> | --menu <id> | --drag <id>,<id> | --drop <id>,<id>]\n"
+                    "                 [--half] [--rotate]]\n"
+                    "an <id> is a node's :id keyword, or <grid>:<x>:<y> for a cell of an item grid\n");
     return false;
 }
 
@@ -42,7 +45,9 @@ static bool parse_gesture(const char *flag, char *value, Gesture *gesture) {
 }
 
 bool options_parse(int argc, char **argv, Options *options) {
-    *options = (Options){.script_path = "ui/main.janet", .frames = DEFAULT_SHOT_FRAMES};
+    *options = (Options){.script_path = "ui/main.janet", .content_path = "ui/content/items.json",
+                         .frames = DEFAULT_SHOT_FRAMES};
+    bool half = false, rotate = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--stats") == 0) {
             options->stats = true;
@@ -52,6 +57,15 @@ bool options_parse(int argc, char **argv, Options *options) {
             options->open_inventory = true;
             continue;
         }
+        // How a drag is made; the gesture itself may come before or after.
+        if (strcmp(argv[i], "--half") == 0) {
+            half = true;
+            continue;
+        }
+        if (strcmp(argv[i], "--rotate") == 0) {
+            rotate = true;
+            continue;
+        }
         if (i + 1 >= argc) return usage();
         const char *flag = argv[i];
         char *value = argv[++i];
@@ -59,6 +73,8 @@ bool options_parse(int argc, char **argv, Options *options) {
             options->script_path = value;
         } else if (strcmp(flag, "--hud") == 0) {
             options->hud_path = value;
+        } else if (strcmp(flag, "--content") == 0) {
+            options->content_path = value;
         } else if (strcmp(flag, "--shot") == 0) {
             options->shot_path = value;
         } else if (strcmp(flag, "--frames") == 0) {
@@ -71,7 +87,10 @@ bool options_parse(int argc, char **argv, Options *options) {
     }
     bool shot = options->shot_path != NULL;
     bool gesture = options->gesture.kind != GESTURE_NONE;
-    if (gesture && !shot) return usage();
+    bool dragging = options->gesture.kind == GESTURE_DRAG || options->gesture.kind == GESTURE_DROP;
+    if ((gesture && !shot) || ((half || rotate) && !dragging)) return usage();
+    options->gesture.half = half;
+    options->gesture.rotate = rotate;
     int min_frames = gesture ? MIN_GESTURE_FRAMES : MIN_SHOT_FRAMES;
     if (shot && options->frames < min_frames) {
         fprintf(stderr, "a shot needs at least %d frames\n", min_frames);

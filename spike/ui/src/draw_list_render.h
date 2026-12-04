@@ -13,11 +13,12 @@
 
 enum { DRAW_INPUT_MAX_EVENTS = 16 };
 
-// An item to find on screen, for injected input.
+// An item to find on screen, for injected input: a node, or one cell of an item grid.
 typedef struct DrawLocator {
     uint64_t id;
+    int cell_x, cell_y;  // the cell, or -1 for the node itself
     bool found;
-    float x, y;  // its centre in screen pixels
+    float x, y;          // its centre in screen pixels
 } DrawLocator;
 
 typedef struct DrawInput {
@@ -27,6 +28,13 @@ typedef struct DrawInput {
     UiEvent events[DRAW_INPUT_MAX_EVENTS];
     int event_count;
     int events_dropped;
+    // A drag from this list, across frames: what it started from, and how its item is held.
+    uint64_t drag_source;
+    bool drag_rotated;
+    int32_t drag_count;
+    // This frame's judging of where a dragged item would land, through the core.
+    int64_t preview_ns;
+    int previews;
 } DrawInput;
 
 // Draws `list`, its windows named apart from other scopes' by `scope`. A disabled list is greyed

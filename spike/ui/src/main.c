@@ -50,6 +50,7 @@ typedef struct Ui {
     UiSupervisor *sup;
     DrawInput input;
     FrameStats draw;
+    FrameStats preview;  // judging, through the core, where one dragged item would land
 } Ui;
 
 static struct {
@@ -66,6 +67,7 @@ static struct {
 static void start_ui(Ui *ui, const char *name, unsigned scope, const char *script_path) {
     *ui = (Ui){.name = name, .scope = scope};
     frame_stats_init(&ui->draw, "draw list", 0);
+    frame_stats_init(&ui->preview, "drop preview", 0);
     // Gestures look for their items in every UI.
     ui->input.locate = app.shot_input.locate;
     ui->input.locate_count = app.shot_input.locate_count;
@@ -84,7 +86,7 @@ static void init(void) {
     app.started_ns = clock_wall_ns();
     sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = slog_func});
     simgui_setup(&(simgui_desc_t){.logger.func = slog_func});
-    inventory_model_seed(&app.view_model);
+    if (!inventory_model_seed(&app.view_model, app.options.content_path)) exit(1);
     shot_input_init(&app.shot_input, &app.options.gesture);
     start_ui(&app.panel, "panel", PANEL_SCOPE, app.options.script_path);
     if (app.options.hud_path) start_ui(&app.hud, "hud", HUD_SCOPE, app.options.hud_path);
@@ -102,6 +104,7 @@ static void print_ui_stats(const Ui *ui) {
     if (!ui->sup) return;
     printf("%s, render thread, wall time:\n", ui->name);
     frame_stats_print(&ui->draw, stdout);
+    frame_stats_print(&ui->preview, stdout);
     ui_supervisor_print_stats(ui->sup, stdout);
 }
 
@@ -173,6 +176,7 @@ static UiView draw_ui(Ui *ui) {
     int64_t start = clock_wall_ns();
     draw_list_render(view.list, ui->scope, view.disabled, &ui->input);
     frame_stats_record(&ui->draw, clock_ns_to_ms(clock_wall_ns() - start));
+    if (ui->input.previews > 0) frame_stats_record(&ui->preview, clock_ns_to_ms(ui->input.preview_ns) / ui->input.previews);
     for (int i = 0; i < ui->input.event_count; i++) ui_supervisor_event(ui->sup, &ui->input.events[i]);
     if (ui->input.events_dropped) fprintf(stderr, "%s: dropped %d events this frame\n", ui->name, ui->input.events_dropped);
     return view;

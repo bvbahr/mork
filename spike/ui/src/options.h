@@ -3,7 +3,8 @@
 
 #include <stdbool.h>
 
-// What a shot does with the pointer, on items named by their :id keyword.
+// What a shot does with the pointer, on items named by their :id keyword, or on a cell of an
+// item grid as `grid:x:y`.
 typedef enum {
     GESTURE_NONE,
     GESTURE_CLICK,   // --click a
@@ -17,11 +18,14 @@ typedef struct Gesture {
     GestureKind kind;
     const char *from;
     const char *to;          // the second item, for a drag or a drop
+    bool half;               // --half: Shift is held as the drag starts
+    bool rotate;             // --rotate: R is pressed during the drag
 } Gesture;
 
 typedef struct Options {
     const char *script_path; // the panel's script: the inventory, or any UI under test
     const char *hud_path;    // an always-on HUD script; NULL for none
+    const char *content_path; // the item kinds
     bool open_inventory;     // with a HUD, start with the panel shown; without one it always is
     const char *shot_path;   // where to save a screenshot before exiting; NULL to run until closed
     Gesture gesture;         // during a shot

@@ -34,6 +34,20 @@ void ui_tree_bind_keys(void) {
     bind(&ui_keys.on_drop, "on-drop");
     bind(&ui_keys.tooltip, "tooltip");
     bind(&ui_keys.menu, "menu");
+    bind(&ui_keys.width, "width");
+    bind(&ui_keys.height, "height");
+    bind(&ui_keys.cell, "cell");
+    bind(&ui_keys.x, "x");
+    bind(&ui_keys.y, "y");
+    bind(&ui_keys.w, "w");
+    bind(&ui_keys.h, "h");
+    bind(&ui_keys.rotated, "rotated");
+    bind(&ui_keys.stack, "stack");
+    bind(&ui_keys.kind, "kind");
+    bind(&ui_keys.limit, "limit");
+    bind(&ui_keys.pile, "pile");
+    bind(&ui_keys.footprint, "footprint");
+    bind(&ui_keys.disabled, "disabled");
 }
 
 // --- per-frame identities ---------------------------------------------------------------------
@@ -115,6 +129,10 @@ static void build_children(Walk *w, const Node *node, Flow flow, float gap) {
         first = false;
         build_child(w, child, node->depth, node_id_child(node->path, (uint32_t)i));
     }
+}
+
+void build_contents(Walk *w, const Node *node) {
+    build_children(w, node, FLOW_DOWN, 0.0f);
 }
 
 // A tree, a :tooltip or a :menu: one node, or a sequence of them.
@@ -313,6 +331,9 @@ static const NodeKind kinds[] = {
     {"bar", build_bar},
     {"slot", build_slot},
     {"menu-item", build_menu_item},
+    {"item-grid", build_item_grid},
+    {"item", build_item},
+    {"pile", build_pile},
 };
 
 void build_node(Walk *w, Janet value, int depth, uint64_t path) {
@@ -325,6 +346,10 @@ void build_node(Walk *w, Janet value, int depth, uint64_t path) {
     const char *why;
     if (!parse_node(value, &node, &why)) {
         walk_bad(w, why, value);
+        return;
+    }
+    if (w->grid_width > 0 && !janet_keyeq(node.tag, "item")) {
+        walk_bad(w, "an :item-grid holds only :item nodes", value);
         return;
     }
     for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
@@ -340,6 +365,7 @@ void ui_tree_build(UiTreeBuilder *builder, Janet tree, DrawList *out) {
     builder->build++;
     out->cmd_count = 0;
     out->text_used = 0;
+    out->item_count = 0;
     out->cut = DRAW_CUT_NONE;
     Walk w = {.builder = builder, .out = out};
     build_nodes(&w, tree, 0, NODE_ID_ROOT);

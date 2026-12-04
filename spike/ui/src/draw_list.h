@@ -1,6 +1,7 @@
 #ifndef DRAW_LIST_H
 #define DRAW_LIST_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // One script frame's UI as plain C data: what the script thread hands the render thread, which
@@ -20,6 +21,12 @@ enum {
     DRAW_LIST_MAX_LABEL = 128,
     DRAW_LIST_MAX_SLOT_LABEL = 16,
     DRAW_LIST_MAX_COLUMNS = 16,
+    // Items with a place or a stack: grid items, piles, and slots that say how their item stacks.
+    DRAW_LIST_MAX_ITEMS = 1024,
+    // An item grid's sides, in cells, and its cells' side, in pixels.
+    DRAW_LIST_MAX_GRID_SIDE = 16,
+    DRAW_LIST_MIN_CELL = 16,
+    DRAW_LIST_MAX_CELL = 96,
     // The largest :size, in pixels, either way.
     DRAW_LIST_MAX_EXTENT = 2048,
     // Every visited node adds at most three commands: its own, the one that ends it, and the
@@ -51,6 +58,12 @@ typedef enum {
     DRAW_MENU,        // the context menu of the item keyed `id`; `end` indexes its end
     DRAW_MENU_END,
     DRAW_MENU_ITEM,   // a menu entry with a label; `id` reports its click
+    DRAW_ITEM_GRID,   // cells `w` by `h`, `value` pixels square, keyed `id`; what follows to `end`
+                      // is its items, each in a DRAW_ITEM
+    DRAW_ITEM_GRID_END,
+    DRAW_ITEM,        // an item in the grid: a slot's look over its footprint, its place in `item`
+    DRAW_PILE,        // a pile pocket `w` by `h` keyed `id`: its label, a `color` icon, `value`
+                      // of the stack in `item` against its pile limit
 } DrawOp;
 
 enum {
@@ -62,6 +75,7 @@ enum {
     DRAW_FLAG_DROPPABLE = 1 << 5,  // slot: has an :on-drop
     DRAW_FLAG_MENU = 1 << 6,       // slot or button: a DRAW_MENU follows
     DRAW_FLAG_METER = 1 << 7,      // slot: `amount` is set
+    DRAW_FLAG_DISABLED = 1 << 8,   // button: greyed out, and reports no click
 };
 
 enum {
@@ -79,15 +93,27 @@ typedef enum {
 typedef struct DrawCmd {
     uint8_t op;
     uint8_t slot;
-    uint8_t flags;
+    uint16_t flags;
     uint32_t text;    // offset of the command's text in DrawList.text
     uint32_t length;  // its length in bytes; a title or label never holds "##" nor ends in '#'
     uint32_t end;
     uint32_t color;   // RGBA, as ImGui packs it
     int32_t value;
     float w, h, amount;
+    uint32_t item;    // 1 + its index in DrawList.items, or 0 for none
     uint64_t id;
 } DrawCmd;
+
+// Where an item lies and how it stacks, for what the render thread works out itself: whether a
+// dragged item fits, blocks or merges where it is held.
+typedef struct DrawItem {
+    int8_t x, y;      // in a grid: its top-left cell
+    int8_t w, h;      // its footprint upright, in cells
+    bool rotated;     // lying turned a quarter
+    uint64_t kind;    // its stack's kind, or 0 for a unique item
+    int32_t limit;    // the most a stack of it holds in a grid or slot
+    int32_t pile;     // and in a pile pocket
+} DrawItem;
 
 // Where a window goes: its pivot at `anchor` (fractions of the screen) plus `offset` pixels.
 typedef struct DrawWindowPlacement {
@@ -100,9 +126,11 @@ typedef struct DrawList {
     int64_t published_ns;  // when it was published, on clock_wall_ns
     uint32_t cmd_count;
     uint32_t text_used;
-    uint8_t cut;           // DrawCut: the list holds the tree's beginning only
+    uint32_t item_count;
+    uint8_t cut;          // DrawCut: the list holds the tree's beginning only
     DrawWindowPlacement windows[DRAW_LIST_MAX_WINDOWS];  // by window slot
     DrawCmd cmds[DRAW_LIST_MAX_CMDS];
+    DrawItem items[DRAW_LIST_MAX_ITEMS];
     char text[DRAW_LIST_MAX_TEXT];
 } DrawList;
 

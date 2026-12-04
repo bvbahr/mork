@@ -11,24 +11,43 @@
 static const float FIRST_POS = 20.0f, CASCADE = 40.0f;
 static const float HUD_BACKGROUND_ALPHA = 0.55f;
 
-void draw_pass_event(DrawPass *pass, UiEventKind kind, uint64_t id, uint64_t target) {
+static void add_event(DrawPass *pass, UiEvent event) {
     DrawInput *input = pass->input;
     if (input->event_count == DRAW_INPUT_MAX_EVENTS) {
         input->events_dropped++;
         return;
     }
-    input->events[input->event_count++] = (UiEvent){.kind = kind, .id = id, .target = target, .at_ns = clock_wall_ns()};
+    event.at_ns = clock_wall_ns();
+    input->events[input->event_count++] = event;
+}
+
+void draw_pass_event(DrawPass *pass, UiEventKind kind, uint64_t id, uint64_t target) {
+    add_event(pass, (UiEvent){.kind = kind, .id = id, .target = target});
+}
+
+void draw_pass_drop(DrawPass *pass, uint64_t source, uint64_t target, UiDrop drop) {
+    add_event(pass, (UiEvent){.kind = UI_EVENT_DROP, .id = source, .target = target, .drop = drop});
 }
 
 void draw_pass_locate(DrawPass *pass, uint64_t id) {
     for (int i = 0; i < pass->input->locate_count; i++) {
         DrawLocator *locator = &pass->input->locate[i];
-        if (locator->id != id) continue;
+        if (locator->id != id || locator->cell_x >= 0) continue;
         ImVec2 min = igGetItemRectMin();
         ImVec2 max = igGetItemRectMax();
         locator->found = true;
         locator->x = (min.x + max.x) * 0.5f;
         locator->y = (min.y + max.y) * 0.5f;
+    }
+}
+
+void draw_pass_locate_cells(DrawPass *pass, uint64_t id, float left, float top, float cell) {
+    for (int i = 0; i < pass->input->locate_count; i++) {
+        DrawLocator *locator = &pass->input->locate[i];
+        if (locator->id != id || locator->cell_x < 0) continue;
+        locator->found = true;
+        locator->x = left + ((float)locator->cell_x + 0.5f) * cell;
+        locator->y = top + ((float)locator->cell_y + 0.5f) * cell;
     }
 }
 
@@ -97,8 +116,12 @@ static void draw_button(DrawPass *pass, const DrawCmd *cmd) {
     char label[DRAW_LIST_MAX_LABEL + 8];
     snprintf(label, sizeof label, "%.*s###b", (int)cmd->length, cmd_text(pass, cmd));
     igPushIDPtr((const void *)(uintptr_t)cmd->id);
-    bool clicked = igButton(label);
-    pass->item_hovered = igIsItemHovered(0);
+    bool disabled = cmd->flags & DRAW_FLAG_DISABLED;
+    if (disabled) igBeginDisabled(true);
+    bool clicked = igButton(label) && !disabled;
+    if (disabled) igEndDisabled();
+    // A disabled button still shows its tooltip, which may say why it is.
+    pass->item_hovered = igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     if (cmd->flags & DRAW_FLAG_MENU && !pass->disabled) igOpenPopupOnItemClick("##menu", ImGuiPopupFlags_MouseButtonRight);
     igPopID();
     draw_pass_locate(pass, cmd->id);
@@ -166,6 +189,9 @@ void draw_list_render(const DrawList *list, unsigned scope, bool disabled, DrawI
     DrawPass pass = {.list = list, .disabled = disabled, .input = input};
     input->event_count = 0;
     input->events_dropped = 0;
+    input->preview_ns = 0;
+    input->previews = 0;
+    if (!draw_pass_dragged()) input->drag_source = 0;
     for (uint32_t i = 0; i < list->cmd_count; i++) {
         const DrawCmd *cmd = &list->cmds[i];
         bool open = true;
@@ -192,8 +218,13 @@ void draw_list_render(const DrawList *list, unsigned scope, bool disabled, DrawI
         case DRAW_MENU: open = begin_menu(cmd); break;
         case DRAW_MENU_END: igEndPopup(); igPopID(); break;
         case DRAW_MENU_ITEM: draw_menu_item(&pass, cmd); break;
+        case DRAW_ITEM_GRID: draw_item_grid_begin(&pass, i); break;
+        case DRAW_ITEM_GRID_END: draw_item_grid_end(&pass); break;
+        case DRAW_ITEM: draw_grid_item(&pass, i); break;
+        case DRAW_PILE: draw_pile(&pass, cmd); break;
         }
         // Skips to the block's end; the loop then steps past it.
         if (!open) i = cmd->end;
     }
+    draw_pass_free_ghost(&pass);
 }

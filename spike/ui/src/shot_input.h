@@ -6,13 +6,26 @@
 #include "draw_list_render.h"
 #include "options.h"
 
-// Plays a shot's gesture into ImGui as a player's pointer would: it waits until its items are on
-// screen and settled, as a window that sizes itself moves on the frames after it appears, then
-// makes one input change per frame, which is all ImGui takes in a frame and what a
+// Plays a shot's gesture into ImGui as a player's pointer and keys would: it waits until its
+// items are on screen and settled, as a window that sizes itself moves on the frames after it
+// appears, then makes one input change per frame, which is all ImGui takes in a frame and what a
 // drag needs to be seen as one.
+
+typedef enum { STEP_END, STEP_MOVE, STEP_PRESS, STEP_RELEASE, STEP_KEY_DOWN, STEP_KEY_UP, STEP_WAIT } ShotStepKind;
+
+typedef struct ShotStep {
+    ShotStepKind kind;
+    int item;          // for a move: which item, 0 or 1
+    float nudge;       // for a move: pixels right of the item's centre
+    int code;          // for a press or release, the button; for a key, the key
+} ShotStep;
+
+enum { SHOT_MAX_STEPS = 24 };
 
 typedef struct ShotInput {
     Gesture gesture;
+    ShotStep steps[SHOT_MAX_STEPS];
+    int step_count;
     DrawLocator locate[2];   // the gesture's items, for the renderer to find
     int locate_count;
     float last_x[2], last_y[2];

@@ -13,7 +13,7 @@ run() {
 }
 run click --click drop
 run inventory_drop --script "$here/ui/inventory.janet" --hud "$here/ui/hud.janet" --open-inventory \
-    --drop pockets-0,pockets-7
+    --drop pockets:0:0,backpack:3:3
 for script in infinite_loop eq_dag_hang v_load_eq load_loop alloc_bomb; do
     run "$script" --script "$here/scripts/adversarial/$script.janet" --frames 2000
 done

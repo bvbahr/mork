@@ -62,17 +62,18 @@ static int64_t build_clickable(Walk *w, const Node *node, DrawOp op, const char 
 
 void build_button(Walk *w, const Node *node) {
     int64_t cmd = build_clickable(w, node, DRAW_BUTTON, ":button holds exactly one string label");
-    if (cmd >= 0) build_item_extras(w, node, w->out->cmds[cmd].id, (uint32_t)cmd);
+    if (cmd < 0) return;
+    if (attr_truthy(node, ui_keys.disabled)) w->out->cmds[cmd].flags |= DRAW_FLAG_DISABLED;
+    build_item_extras(w, node, w->out->cmds[cmd].id, (uint32_t)cmd);
 }
 
 void build_menu_item(Walk *w, const Node *node) {
     build_clickable(w, node, DRAW_MENU_ITEM, ":menu-item holds exactly one string label");
 }
 
-// Reads a slot's look into `cmd`; false, with `why` set, when an attribute has the wrong shape.
-static bool read_slot_look(const Node *node, DrawCmd *cmd, const char **why) {
+bool read_slot_look(const Node *node, bool sized, DrawCmd *cmd, const char **why) {
     double size = SLOT_DEFAULT, count = 0.0, meter = 0.0;
-    if (attr_number(node, ui_keys.size, SLOT_MIN, SLOT_MAX, &size) == ATTR_WRONG) {
+    if (sized && attr_number(node, ui_keys.size, SLOT_MIN, SLOT_MAX, &size) == ATTR_WRONG) {
         *why = ":size is a number of pixels";
         return false;
     }
@@ -90,7 +91,7 @@ static bool read_slot_look(const Node *node, DrawCmd *cmd, const char **why) {
         *why = ":meter is a number from 0 to 1";
         return false;
     }
-    cmd->w = (float)size;
+    if (sized) cmd->w = (float)size;
     cmd->value = (int32_t)count;
     cmd->amount = (float)meter;
     if (colored == ATTR_OK) cmd->flags |= DRAW_FLAG_FILLED;
@@ -107,8 +108,16 @@ void build_slot(Walk *w, const Node *node) {
     }
     DrawCmd look = {0};
     const char *why;
-    if (!read_slot_look(node, &look, &why)) {
+    if (!read_slot_look(node, true, &look, &why)) {
         walk_bad(w, why, node->value);
+        return;
+    }
+    // What a grid needs of the slot's item, should it be dragged into one.
+    DrawItem item = {0};
+    AttrRead stacked = attr_stack(node, &item);
+    AttrRead sized = attr_footprint(node, &item);
+    if (stacked == ATTR_WRONG || sized == ATTR_WRONG) {
+        walk_bad(w, ":stack is {:kind :k :limit n :pile m}, :footprint [w h] in cells", node->value);
         return;
     }
     const uint8_t *label = (const uint8_t *)"";
@@ -127,6 +136,8 @@ void build_slot(Walk *w, const Node *node) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
+    uint32_t ref = 0;
+    if ((stacked == ATTR_OK || sized == ATTR_OK) && !walk_add_item(w, node, &item, &ref)) return;
     uint32_t start = w->out->text_used;
     if (!walk_append_label(w, label, label_length, DRAW_LIST_MAX_SLOT_LABEL, "")) return;
     uint32_t index = walk_add_cmd(w, DRAW_SLOT, start);
@@ -139,6 +150,7 @@ void build_slot(Walk *w, const Node *node) {
     cmd->flags = look.flags;
     if (!janet_checktype(drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
     if (!janet_checktype(on_drop, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    cmd->item = ref;
     build_item_extras(w, node, id, index);
 }
 

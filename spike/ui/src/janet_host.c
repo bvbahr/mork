@@ -333,11 +333,28 @@ void janet_host_end_frame(void) {
     script_pool_set_unwind(NULL);
 }
 
-// What :on-drop returns for the drop; false when it emits nothing.
-static bool call_on_drop(const UiTarget *target, const UiTarget *source, Janet *out) {
+// Where a drop lands, as :on-drop's second argument: {:count n}, and in a grid :x :y :rotated.
+static Janet drop_value(const UiDrop *drop) {
+    bool in_grid = drop->place == UI_DROP_IN_GRID;
+    JanetKV *fields = janet_struct_begin(in_grid ? 4 : 1);
+    janet_struct_put(fields, janet_ckeywordv("count"), janet_wrap_integer(drop->count));
+    if (in_grid) {
+        janet_struct_put(fields, janet_ckeywordv("x"), janet_wrap_integer(drop->x));
+        janet_struct_put(fields, janet_ckeywordv("y"), janet_wrap_integer(drop->y));
+        janet_struct_put(fields, janet_ckeywordv("rotated"), janet_wrap_boolean(drop->rotated));
+    }
+    return janet_wrap_struct(janet_struct_end(fields));
+}
+
+// What :on-drop returns for the drop; false when it emits nothing. It is called with the dragged
+// item's :drag, and with where it lands when it takes a second argument.
+static bool call_on_drop(const UiTarget *target, const UiTarget *source, const UiDrop *drop, Janet *out) {
     if (!janet_checktype(target->on_drop, JANET_FUNCTION) || janet_checktype(source->drag, JANET_NIL)) return false;
+    JanetFunction *on_drop = janet_unwrap_function(target->on_drop);
+    bool takes_where = on_drop->def->max_arity >= 2 || (on_drop->def->flags & JANET_FUNCDEF_FLAG_VARARG);
+    Janet argv[2] = {source->drag, takes_where ? drop_value(drop) : janet_wrap_nil()};
     JanetFiber *fiber = NULL;
-    JanetSignal signal = janet_pcall(janet_unwrap_function(target->on_drop), 1, &source->drag, out, &fiber);
+    JanetSignal signal = janet_pcall(on_drop, takes_where ? 2 : 1, argv, out, &fiber);
     if (signal == JANET_SIGNAL_INTERRUPT) {
         host.interrupted_in = ":on-drop";
         return false;
@@ -363,7 +380,7 @@ static bool emitted_value(const UiEvent *event, Janet *value) {
         return false;
     }
     script_pool_set_unwind(&host.unwind);
-    bool called = call_on_drop(target, node, value);
+    bool called = call_on_drop(target, node, &event->drop, value);
     script_pool_set_unwind(NULL);
     return called;
 }
