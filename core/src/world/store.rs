@@ -109,14 +109,19 @@ impl ChunkStore {
         if u32::from(block) >= KINDS {
             return Err(EditError::UnknownBlock);
         }
+        let index = at.index();
+        // A chunk joins the edited ones only when an edit changes it, so a no-op takes no buffer.
         if !self.edited.contains_key(&pos) {
+            let generated = generated_chunk(self.terrain_seed, pos);
+            if generated[index] == block {
+                return Ok(None);
+            }
             let mut buffer = self.pool.pop().ok_or(EditError::StoreFull)?;
-            *buffer = *generated_chunk(self.terrain_seed, pos);
+            *buffer = *generated;
             let hash = chunk_hash(buffer.iter().copied());
             self.edited.insert(pos, Edited { version: 0, hash, blocks: buffer });
         }
         let chunk = self.edited.get_mut(&pos).expect("inserted above or before");
-        let index = at.index();
         if chunk.blocks[index] == block {
             return Ok(None);
         }
@@ -157,12 +162,17 @@ mod tests {
     }
 
     #[test]
-    fn setting_what_is_already_there_spends_no_version() {
-        let mut store = ChunkStore::new(SEED, 2);
+    fn setting_what_is_already_there_spends_no_version_and_no_buffer() {
+        let mut store = ChunkStore::new(SEED, 1);
         let at = VoxelPos::new(0, 0, 0);
         let there = generated_chunk(SEED, at.chunk())[at.index()];
         assert_eq!(store.edit(at, there), Ok(None));
-        assert_eq!(store.edited_state(at.chunk()).map(|state| state.version), Some(0));
+        assert_eq!(store.edited_state(at.chunk()), None);
+        assert_eq!(store.edited_chunks(), 0);
+        // The pool's only buffer is still there for an edit that does change something.
+        let other = if there == STONE { AIR } else { STONE };
+        assert!(store.edit(at, other).expect("room for it").is_some());
+        assert_eq!(store.edit(at, other), Ok(None));
     }
 
     #[test]

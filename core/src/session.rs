@@ -39,9 +39,23 @@ pub struct MorkSessionSpec {
 }
 
 impl MorkSessionSpec {
+    /// The slots the block holds; `None` for a spec that cannot work. An edit is built in a spare
+    /// slot while the chunk's current version stays readable, so without one no edit can land.
     pub fn slots(&self) -> Option<u32> {
-        self.resident_chunks.checked_add(self.spare_slots).filter(|slots| (1..=MAX_SLOTS).contains(slots))
+        (self.resident_chunks >= 1 && self.spare_slots >= 1)
+            .then(|| self.resident_chunks.checked_add(self.spare_slots))
+            .flatten()
+            .filter(|slots| *slots <= MAX_SLOTS)
     }
+}
+
+/// Why a session block was not set up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitError {
+    /// The spec or the announcement cannot work.
+    BadSpec,
+    /// The block is too small or not aligned.
+    BadBlock,
 }
 
 /// What the server tells a client about its world before it streams it, and the session block is
@@ -218,13 +232,15 @@ impl Session {
         len: usize,
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
-    ) -> Option<NonNull<Session>> {
-        let (slots, width) = (spec.slots()?, announcement.voxel_width()?);
+    ) -> Result<NonNull<Session>, InitError> {
+        let (Some(slots), Some(width)) = (spec.slots(), announcement.voxel_width()) else {
+            return Err(InitError::BadSpec);
+        };
         let layout = layout(slots, width);
         if len < layout.total || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
-            return None;
+            return Err(InitError::BadBlock);
         }
-        let session = NonNull::new(block)?.cast::<Session>();
+        let session = NonNull::new(block).ok_or(InitError::BadBlock)?.cast::<Session>();
         // SAFETY: the block is large enough and aligned, checked above. Zero is a valid state of
         // every slot header (all atomics), so zeroing the headers sets them up.
         unsafe {
@@ -238,7 +254,7 @@ impl Session {
                 layout,
             });
         }
-        Some(session)
+        Ok(session)
     }
 
     pub fn slot_count(&self) -> u32 {
@@ -456,12 +472,14 @@ mod tests {
         let wide = footprint(&spec, &MorkAnnouncement { block_kinds: 257 }).expect("accepted");
         assert_eq!(wide - narrow, 5 * 4096, "five slots, each one byte a voxel wider");
         assert_eq!(footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 0 }, &MorkAnnouncement::stub()), None);
+        assert_eq!(footprint(&MorkSessionSpec { resident_chunks: 4, spare_slots: 0 }, &MorkAnnouncement::stub()), None);
+        assert_eq!(footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 1 }, &MorkAnnouncement::stub()), None);
         assert_eq!(footprint(&spec, &MorkAnnouncement { block_kinds: 0 }), None);
     }
 
     #[test]
     fn a_job_survives_its_trip_through_the_header() {
-        let spec = MorkSessionSpec { resident_chunks: 2, spare_slots: 0 };
+        let spec = MorkSessionSpec { resident_chunks: 2, spare_slots: 1 };
         let announcement = MorkAnnouncement::stub();
         let size = footprint(&spec, &announcement).expect("accepted");
         let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");

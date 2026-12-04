@@ -5,9 +5,9 @@
   "idle_timeout_ms": 2000,
   "world": {
     "terrain_seed": 1618033988749,
-    "secret_seed": 2718281828459,
     "max_edited_chunks": 1024,
     "max_subscriptions": 4096,
+    "generation_threads": 2,
     "digests_per_tick": 8,
     "stream_kbit_per_s": 8000
   }

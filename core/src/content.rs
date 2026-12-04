@@ -84,8 +84,12 @@ fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
 /// The most chunks a store pools: each is a whole chunk, so this bounds the server's memory.
 pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 
-/// The most chunks one session may want; it bounds a session's subscription list.
+/// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
+
+/// The threads that generate chunks for clients, apart from the tick loop and the network: past
+/// the cores of any machine they only cost.
+pub const MAX_GENERATION_THREADS: u32 = 64;
 
 /// The fastest chunk streaming the content may name, in kilobits a second: a gigabit.
 pub const MAX_STREAM_KBIT_PER_S: u32 = 1_000_000;
@@ -97,14 +101,17 @@ pub const MAX_SLOTS: u32 = 8192;
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerWorldContent {
-    /// Clients receive this one and generate terrain from it (D-FM5HROUS7T3JWQNK).
+    /// Clients receive this one and generate terrain from it (D-FM5HROUS7T3JWQNK). The secret
+    /// seed is not here: a secret in the repository is none, so the server takes it at start.
     pub terrain_seed: u64,
-    /// Never leaves the server: loot, spawns and container contents are placed from it.
-    pub secret_seed: u64,
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
-    /// How many chunks one client may want at once.
+    /// How many chunks each client may follow at once; a client that asks for more is refused
+    /// the extra ones and stays connected.
     pub max_subscriptions: u32,
+    /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
+    /// thread the server has.
+    pub generation_threads: u32,
     /// How many chunks' digests a client hears each tick, round-robin: how fast a lost edit is
     /// noticed against what the steady-state bandwidth costs.
     pub digests_per_tick: u32,
@@ -137,6 +144,7 @@ impl Content for ServerContent {
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         within("world.max_subscriptions", world.max_subscriptions, MAX_SUBSCRIPTIONS)?;
+        within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)
     }
@@ -193,7 +201,7 @@ impl Content for ClientContent {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         within("world.resident_chunks", self.world.resident_chunks, MAX_SLOTS)?;
-        between("world.spare_slots", self.world.spare_slots, 0, MAX_SLOTS - self.world.resident_chunks)?;
+        between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -231,8 +239,8 @@ mod tests {
 
     fn world(edited: u32, subscriptions: u32, digests: u32, kbit: u32) -> String {
         format!(
-            r#""world": {{"terrain_seed": 1, "secret_seed": 2, "max_edited_chunks": {edited},
-                "max_subscriptions": {subscriptions}, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit}}}"#
+            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "max_subscriptions": {subscriptions},
+                "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit}}}"#
         )
     }
 
@@ -269,6 +277,13 @@ mod tests {
         assert!(!checked(world(1, 1, digests + 1, 1)));
         assert!(!checked(world(1, 1, 1, 0)));
         assert!(!checked(world(1, 1, 1, MAX_STREAM_KBIT_PER_S + 1)));
+        let threads = |threads: u32| {
+            let world =
+                world(1, 1, 1, 1).replace(r#""generation_threads": 2"#, &format!(r#""generation_threads": {threads}"#));
+            server(20, 5000, &world).is_ok()
+        };
+        assert!(threads(1) && threads(MAX_GENERATION_THREADS));
+        assert!(!threads(0) && !threads(MAX_GENERATION_THREADS + 1));
     }
 
     #[test]
@@ -284,7 +299,8 @@ mod tests {
         assert!(client(0, 64, 8).is_err());
         assert!(client(1_000_000, 64, 8).is_err());
         assert!(client(1280, 0, 8).is_err());
-        assert!(client(1280, MAX_SLOTS, 0).is_ok());
+        assert!(client(1280, MAX_SLOTS - 1, 1).is_ok());
         assert!(client(1280, MAX_SLOTS, 1).is_err());
+        assert!(client(1280, 64, 0).is_err(), "an edit needs a spare slot to be built in");
     }
 }

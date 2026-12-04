@@ -14,6 +14,9 @@ pub const MIN_Y: i32 = -1024;
 pub const MAX_Y: i32 = 1024;
 const MIN_CHUNK_Y: i32 = MIN_Y >> SHIFT;
 const MAX_CHUNK_Y: i32 = MAX_Y >> SHIFT;
+/// Horizontally the world is unbounded for any walker; this is the edge of the arithmetic, a
+/// thousand million voxels out.
+const MAX_CHUNK_XZ: u32 = 1 << 26;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ChunkPos {
@@ -40,9 +43,13 @@ impl ChunkPos {
         VoxelPos { x: (self.x << SHIFT) + x as i32, y: (self.y << SHIFT) + y as i32, z: (self.z << SHIFT) + z as i32 }
     }
 
-    /// Whether the chunk lies inside the world's vertical range.
+    /// Whether the chunk lies inside the world: within its vertical range, and within the span
+    /// horizontally that keeps every voxel coordinate, and the worldgen arithmetic on it, in `i32`.
     pub const fn in_world(self) -> bool {
-        self.y >= MIN_CHUNK_Y && self.y < MAX_CHUNK_Y
+        self.y >= MIN_CHUNK_Y
+            && self.y < MAX_CHUNK_Y
+            && self.x.unsigned_abs() <= MAX_CHUNK_XZ
+            && self.z.unsigned_abs() <= MAX_CHUNK_XZ
     }
 }
 
@@ -93,6 +100,9 @@ mod tests {
         assert!(!ChunkPos::new(0, MIN_CHUNK_Y - 1, 0).in_world());
         assert!(ChunkPos::new(0, MAX_CHUNK_Y - 1, 0).in_world());
         assert!(!ChunkPos::new(0, MAX_CHUNK_Y, 0).in_world());
+        assert!(ChunkPos::new(-(MAX_CHUNK_XZ as i32), 0, MAX_CHUNK_XZ as i32).in_world());
+        assert!(!ChunkPos::new(MAX_CHUNK_XZ as i32 + 1, 0, 0).in_world());
+        assert!(!ChunkPos::new(0, 0, i32::MIN).in_world());
         assert_eq!(MIN_Y % EDGE as i32, 0);
         assert_eq!(MAX_Y % EDGE as i32, 0);
     }

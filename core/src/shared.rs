@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
+pub use crate::inbox::INBOX_BUFFERS;
 use crate::inbox::{Inbox, Parcel};
 use crate::net::MorkFailure;
+use crate::protocol::Refusal;
 use crate::ring::Ring;
 use crate::world::ChunkPos;
 use crate::world::store::{ChunkState, EditEvent};
@@ -50,9 +52,15 @@ pub enum Event {
         pos: ChunkPos,
         state: ChunkState,
     },
+    /// The server will not serve the chunk the client wanted.
+    Refused {
+        pos: ChunkPos,
+        reason: Refusal,
+    },
 }
 
-/// Room for a window's worth of wants and answers between two pumps.
+/// Room for a burst of wants and of events between two pumps. A want that finds the ring full is
+/// refused to the caller, who pumps and asks again; an event waits for room, so none is lost.
 pub const COMMAND_SLOTS: usize = 256;
 pub const EVENT_SLOTS: usize = 512;
 
@@ -116,7 +124,8 @@ impl Shared {
         }
     }
 
-    /// Runtime: queues an event, waiting while the API thread has not drained the ring.
+    /// Runtime, the session task alone (the ring has one producer): queues an event, waiting while
+    /// the API thread has not drained the ring.
     pub async fn emit(&self, event: Event) {
         while !self.events.push(event) {
             tokio::time::sleep(Duration::from_millis(1)).await;

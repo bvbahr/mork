@@ -123,6 +123,8 @@ pub struct Session {
     /// a caller that also waits on a timer must not be the one reading.
     inbound: mpsc::Receiver<Result<Message, Failure>>,
     meter: Meter,
+    /// What a message is encoded into, kept for the next one.
+    outgoing: Vec<u8>,
 }
 
 impl Session {
@@ -130,15 +132,16 @@ impl Session {
         let meter = Meter { connection: connection.clone(), started: Instant::now() };
         let (to_session, inbound) = mpsc::channel(INBOUND_MESSAGES);
         tokio::spawn(async move {
+            let mut frame = Vec::new();
             loop {
-                let message = read_message(&mut recv).await;
+                let message = read_message(&mut recv, &mut frame).await;
                 let last = message.is_err();
                 if to_session.send(message).await.is_err() || last {
                     break;
                 }
             }
         });
-        Self { connection, send, inbound, meter }
+        Self { connection, send, inbound, meter, outgoing: Vec::new() }
     }
 
     /// The client's next message on the control stream.
@@ -154,16 +157,16 @@ impl Session {
         }
     }
 
-    /// Sends `message` on the control stream.
-    pub async fn send(&mut self, message: &Message) -> Result<(), Failure> {
-        write_message(&mut self.send, message).await
+    /// Sends `message` on the control stream, and returns how many bytes it took.
+    pub async fn send(&mut self, message: &Message) -> Result<usize, Failure> {
+        write_message(&mut self.send, message, &mut self.outgoing).await
     }
 
     /// Welcomes the client, telling it the tick rate and the tick it joins on. The caller makes
     /// the ticker known to the tick loop before it reads that tick, so the client hears every tick
     /// after it and none before.
     pub async fn welcome(&mut self, tick_hz: u32, tick: u64, terrain_seed: u64) -> Result<(), Failure> {
-        self.send(&Message::Welcome { tick_hz, tick, terrain_seed }).await
+        self.send(&Message::Welcome { tick_hz, tick, terrain_seed }).await.map(drop)
     }
 
     pub fn ticker(&self) -> Ticker {
@@ -191,7 +194,7 @@ impl Session {
     }
 }
 
-/// Sends tick datagrams to one client, and can say what the connection has carried.
+/// Sends datagrams to one client, and can say what the connection has carried.
 #[derive(Clone)]
 pub struct Ticker {
     connection: Connection,
@@ -199,9 +202,10 @@ pub struct Ticker {
 }
 
 impl Ticker {
-    /// False once the connection is gone, so the caller can forget it.
-    pub fn send(&self, message: &Message) -> bool {
-        self.connection.send_datagram(Bytes::from(message.encode())).is_ok()
+    /// Sends an encoded message as a datagram; the caller encodes it once for all it tells. False
+    /// once the connection is gone, so the caller can forget it.
+    pub fn send(&self, datagram: Bytes) -> bool {
+        self.connection.send_datagram(datagram).is_ok()
     }
 
     pub fn traffic(&self) -> Traffic {

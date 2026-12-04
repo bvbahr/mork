@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use crate::clock;
 use crate::inbox::Parcel;
+use crate::protocol::Refusal;
 use crate::session::{ApiSide, Job, JobKind, SlotState};
 use crate::shared::{Command, Event, Shared};
 use crate::workers::Pool;
@@ -20,6 +21,9 @@ use crate::world::{ChunkPos, VoxelWidth};
 /// Completions taken per pump: bounded synchronous work.
 const COMPLETIONS_PER_PUMP: usize = 64;
 const NO_ENTRY: u32 = u32::MAX;
+/// Edits of one chunk that may wait for the job in front of them. A chunk edited more often than
+/// that between two jobs is fetched whole, which is the repair for any other gap too.
+const QUEUED_EDITS: usize = 4;
 
 /// What the replica has done, cumulative over the session.
 #[repr(C)]
@@ -35,6 +39,52 @@ pub struct MorkWorldStats {
     pub refetches: u64,
     /// Digests that said a held chunk was not the server's.
     pub digests_differing: u64,
+    /// Chunks the server refused to serve.
+    pub wants_refused: u32,
+}
+
+/// The edits of one chunk that follow each other and wait for the job before them, in order.
+#[derive(Clone, Copy, Default)]
+struct EditQueue {
+    edits: [Option<EditEvent>; QUEUED_EDITS],
+    len: usize,
+}
+
+impl EditQueue {
+    fn last_version(&self) -> Option<u32> {
+        self.len.checked_sub(1).and_then(|last| self.edits[last]).map(|edit| edit.version)
+    }
+
+    /// False when the queue is full.
+    fn push(&mut self, edit: EditEvent) -> bool {
+        if self.len == QUEUED_EDITS {
+            return false;
+        }
+        self.edits[self.len] = Some(edit);
+        self.len += 1;
+        true
+    }
+
+    fn first(&self) -> Option<EditEvent> {
+        self.edits[0]
+    }
+
+    fn pop_first(&mut self) {
+        self.edits.rotate_left(1);
+        self.edits[QUEUED_EDITS - 1] = None;
+        self.len = self.len.saturating_sub(1);
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Forgets the edits that a chunk at `version` has already got.
+    fn drop_through(&mut self, version: u32) {
+        while self.first().is_some_and(|edit| edit.version <= version) {
+            self.pop_first();
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -60,6 +110,21 @@ struct Entry {
     needs_full: bool,
     /// A whole chunk has been asked for and has not come yet.
     asked_full: bool,
+    /// Edits that follow what is under way, to be built when it is done.
+    queued: EditQueue,
+    /// The server will not serve this chunk.
+    refused: Option<Refusal>,
+}
+
+impl Entry {
+    /// The version the chunk will be at once everything under way, waiting or queued is done.
+    fn head(&self) -> Option<u32> {
+        self.queued
+            .last_version()
+            .or_else(|| self.parcel.map(|(_, state)| state.version))
+            .or_else(|| self.inflight.map(|job| job.target.version))
+            .or_else(|| self.resident.map(|held| held.state.version))
+    }
 }
 
 /// A held chunk, as the client reads it. Valid until the next pump.
@@ -72,6 +137,8 @@ pub struct ChunkView {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WantError {
+    /// The chunk lies outside the world.
+    OutOfWorld,
     /// The window already holds as many chunks as the session was sized for.
     Full,
     /// The runtime's queue is full; pump and try again.
@@ -91,6 +158,8 @@ pub struct Replica {
     free_slots: Vec<u32>,
     /// Some work found no slot or queue room, and is tried again at the next pump.
     deferred: bool,
+    /// The session is being given back: its jobs are cancelled and nothing new starts.
+    ending: bool,
     stats: MorkWorldStats,
 }
 
@@ -114,6 +183,7 @@ impl Replica {
             owner: vec![NO_ENTRY; slot_count as usize],
             free_slots: (0..slot_count).rev().collect(),
             deferred: false,
+            ending: false,
             stats: MorkWorldStats::default(),
         }
     }
@@ -123,6 +193,9 @@ impl Replica {
     }
 
     pub fn want(&mut self, pos: ChunkPos) -> Result<(), WantError> {
+        if !pos.in_world() {
+            return Err(WantError::OutOfWorld);
+        }
         if self.by_pos.contains_key(&pos) {
             return Ok(());
         }
@@ -141,6 +214,8 @@ impl Replica {
             parcel: None,
             needs_full: false,
             asked_full: false,
+            queued: EditQueue::default(),
+            refused: None,
         });
         self.stats.chunks_wanted += 1;
         Ok(())
@@ -148,22 +223,41 @@ impl Replica {
 
     /// The chunk as held, if the client holds one.
     pub fn chunk(&self, pos: ChunkPos) -> Option<ChunkView> {
+        if self.ending {
+            return None;
+        }
         let resident = self.entries[*self.by_pos.get(&pos)?].resident?;
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot), width: self.api.width() })
     }
 
     /// Takes one event of the session's stream; others are not the replica's.
     pub fn on_event(&mut self, event: Event) {
+        if self.ending {
+            if let Event::ChunkState { parcel: Some(parcel), .. } = event {
+                self.shared.inbox.free(parcel.buffer);
+            }
+            return;
+        }
         match event {
             Event::ChunkState { pos, state, parcel } => self.on_chunk_state(pos, state, parcel),
             Event::Edit(edit) => self.on_edit(&edit),
             Event::Digest { pos, state } => self.on_digest(pos, state),
+            Event::Refused { pos, reason } => self.on_refused(pos, reason),
             Event::Connected { .. } | Event::Closed | Event::Failed(_) => {}
         }
     }
 
     fn entry_of(&self, pos: ChunkPos) -> Option<usize> {
         self.by_pos.get(&pos).copied()
+    }
+
+    fn on_refused(&mut self, pos: ChunkPos, reason: Refusal) {
+        let Some(index) = self.entry_of(pos) else { return };
+        let entry = &mut self.entries[index];
+        if entry.refused.replace(reason).is_none() {
+            self.stats.wants_refused += 1;
+        }
+        entry.asked_full = false;
     }
 
     fn on_chunk_state(&mut self, pos: ChunkPos, state: ChunkState, parcel: Option<Parcel>) {
@@ -178,38 +272,31 @@ impl Replica {
         if entry.server.is_none_or(|known| state.version >= known.version) {
             entry.server = Some(state);
         }
-        if let Some((older, _)) = parcel.and_then(|parcel| entry.parcel.replace((parcel, state))) {
-            self.shared.inbox.free(older.buffer);
+        // An answer older than what is held or under way would take the chunk back in time.
+        let outdated = entry.head().is_some_and(|head| state.version < head);
+        if let Some(parcel) = parcel {
+            if outdated {
+                self.shared.inbox.free(parcel.buffer);
+            } else if let Some((older, _)) = entry.parcel.replace((parcel, state)) {
+                self.shared.inbox.free(older.buffer);
+            }
         }
         self.reconcile(index);
     }
 
+    /// An edit that follows the chunk's newest version is queued behind whatever is under way, and
+    /// built when that is done; any other is a gap, which the server's state turns into a refetch.
     fn on_edit(&mut self, edit: &EditEvent) {
         let Some(index) = self.entry_of(edit.pos) else { return };
-        let entry = &self.entries[index];
-        let follows = entry.resident.is_some_and(|held| held.state.version + 1 == edit.version);
+        let entry = &mut self.entries[index];
         let target = ChunkState { version: edit.version, hash: edit.hash };
         // A digest may have told of this version before its edit arrived; the edit still applies.
         let unseen = entry.server.is_none_or(|known| known.version <= edit.version);
-        if follows && unseen && entry.inflight.is_none() && entry.parcel.is_none() {
-            let source = entry.resident.map(|held| held.slot).expect("`follows` needs a held chunk");
-            let job = Job {
-                kind: JobKind::Edit,
-                pos: edit.pos,
-                seed: self.terrain_seed,
-                version: target.version,
-                expected_hash: target.hash,
-                source,
-                input_len: 0,
-                edit_index: edit.index,
-                edit_block: edit.block,
-            };
-            self.entries[index].server = Some(target);
-            if self.request(index, &job) {
-                return;
-            }
+        let follows = entry.head().is_some_and(|head| head + 1 == edit.version);
+        // A queue that is full leaves a gap, which the state set below turns into a refetch.
+        if follows && unseen {
+            entry.queued.push(*edit);
         }
-        let entry = &mut self.entries[index];
         if entry.server.is_none_or(|known| target.version > known.version) {
             entry.server = Some(target);
         }
@@ -236,9 +323,13 @@ impl Replica {
     /// Does the next thing a chunk needs to be what the server says, if it is idle.
     fn reconcile(&mut self, index: usize) {
         let entry = &self.entries[index];
-        if entry.inflight.is_some() {
+        if entry.inflight.is_some() || entry.refused.is_some() {
             return;
         }
+        if entry.parcel.is_none() && self.start_queued_edit(index) {
+            return;
+        }
+        let entry = &self.entries[index];
         if let Some((parcel, state)) = entry.parcel {
             let job = Job {
                 kind: JobKind::Install,
@@ -277,6 +368,38 @@ impl Replica {
         } else if !entry.asked_full {
             self.ask_full(index);
         }
+    }
+
+    /// Builds the first queued edit from the chunk as held; true when that is under way, or the
+    /// queue still waits for a slot.
+    fn start_queued_edit(&mut self, index: usize) -> bool {
+        let entry = &mut self.entries[index];
+        let Some(held) = entry.resident else {
+            entry.queued.clear();
+            return false;
+        };
+        entry.queued.drop_through(held.state.version);
+        let Some(edit) = entry.queued.first() else { return false };
+        if held.state.version + 1 != edit.version {
+            // Something between was missed; the server's state will bring the whole chunk.
+            entry.queued.clear();
+            return false;
+        }
+        let job = Job {
+            kind: JobKind::Edit,
+            pos: edit.pos,
+            seed: self.terrain_seed,
+            version: edit.version,
+            expected_hash: edit.hash,
+            source: held.slot,
+            input_len: 0,
+            edit_index: edit.index,
+            edit_block: edit.block,
+        };
+        if self.request(index, &job) {
+            self.entries[index].queued.pop_first();
+        }
+        true
     }
 
     fn ask_full(&mut self, index: usize) {
@@ -342,6 +465,7 @@ impl Replica {
             outcome => {
                 self.give_back(slot);
                 let entry = &mut self.entries[index];
+                entry.queued.clear();
                 if outcome != SlotState::Cancelled {
                     entry.needs_full = true;
                     if job.kind == JobKind::Install {
@@ -361,24 +485,37 @@ impl Replica {
         self.free_slots.push(slot);
     }
 
-    /// Stops the session's work and waits for the workers to be done with the block, so the client
-    /// may take it back. A job runs for milliseconds at most.
-    pub fn end(mut self) {
-        self.api.cancel_all();
-        while !self.pool.is_quiet() {
-            std::thread::yield_now();
+    /// Stops the session's work, without waiting for it: the workers cancel what they hold within
+    /// a job, and `finish_end` says when they are done with the block (D-AHGQ7ATNXARUGNTS).
+    pub fn begin_end(&mut self) {
+        if !self.ending {
+            self.ending = true;
+            self.api.cancel_all();
+        }
+    }
+
+    pub fn is_ending(&self) -> bool {
+        self.ending
+    }
+
+    /// True once every worker is done with the session's block, which the client may then take
+    /// back; the inbox buffers the session held are free again by then. Call until true.
+    pub fn finish_end(&mut self) -> bool {
+        if !self.pool.is_quiet() {
+            return false;
         }
         for entry in &mut self.entries {
             if let Some((parcel, _)) = entry.parcel.take() {
                 self.shared.inbox.free(parcel.buffer);
             }
         }
-        // Parcels of jobs that finished cancelled are freed by taking their completions.
+        // Parcels of jobs that finished are freed by taking their completions.
         while let Some(slot) = self.pool.next_done() {
             let job = self.api.job(slot);
             if job.kind == JobKind::Install {
                 self.shared.inbox.free(job.source);
             }
         }
+        true
     }
 }

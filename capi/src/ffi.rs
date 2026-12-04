@@ -296,8 +296,10 @@ pub unsafe extern "C" fn mork_core_session_footprint(
     unsafe { deliver(out, CoreApi::session_footprint(spec, announcement)) }
 }
 
-/// Starts holding the server's world in `block`, once connected. The block stays the core's until
-/// `mork_core_session_end` or `mork_core_shutdown` has returned.
+/// Starts holding the server's world in `block`, once connected and with no session ending. The
+/// block stays the core's until the view's `session` shows `Absent` after `mork_core_session_end`,
+/// or `mork_core_shutdown` has returned. A spec or announcement that cannot work is `BadArgument`;
+/// a block too small or misaligned is `BadBlock`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `block` must be valid for `len` bytes;
@@ -323,7 +325,9 @@ pub unsafe extern "C" fn mork_core_session_begin(
     unsafe { enter(core, |api| api.begin_session(block.cast(), len, spec, announcement)) }
 }
 
-/// Gives the session's block back; the workers are done with it when this returns.
+/// Starts giving the session's block back and returns at once. The block is the client's again
+/// when the view's `session` shows `Absent`, which the pump brings about once the workers have
+/// cancelled what they hold; `mork_core_shutdown` waits for that itself.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

@@ -18,7 +18,7 @@ use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
-use mork_core::session::{self, ApiSide, BLOCK_ALIGNMENT, MorkAnnouncement, MorkSessionSpec, Session};
+use mork_core::session::{self, ApiSide, BLOCK_ALIGNMENT, InitError, MorkAnnouncement, MorkSessionSpec, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::ChunkPos;
@@ -101,6 +101,19 @@ pub enum MorkConnState {
     Failed = 5,
 }
 
+/// Whether the client's session block is in the core's hands.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MorkSessionState {
+    /// No session holds a block: the client owns it, or never gave one.
+    Absent = 0,
+    /// The core holds the block and serves the session.
+    Open = 1,
+    /// The session is being given back: the workers are cancelling. The block is the client's
+    /// again when the view shows `Absent`.
+    Ending = 2,
+}
+
 /// A chunk the client holds, borrowed from the session's block: valid until the next pump.
 #[repr(C)]
 pub struct MorkChunk {
@@ -137,6 +150,9 @@ pub struct MorkView {
     pub last_server_tick: u64,
     /// The terrain seed from the server's welcome; 0 before.
     pub terrain_seed: u64,
+    /// Whether the core holds the block of a session; the client may reuse a block only when
+    /// this is `Absent`.
+    pub session: MorkSessionState,
     pub world: MorkWorldStats,
     pub workers: MorkWorkerStats,
     /// Everything the client's socket has carried since init.
@@ -160,6 +176,9 @@ pub struct MorkCore {
 pub struct CoreApi {
     shared: &'static Shared,
     pool: &'static Pool,
+    /// The pool's place in the block, as `init` derived it from the block's own pointer: the
+    /// one pointer that may drop it.
+    pool_at: NonNull<Pool>,
     workers: Vec<std::thread::JoinHandle<()>>,
     replica: Option<Replica>,
     runtime: Option<Runtime>,
@@ -230,11 +249,13 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         addr_of_mut!((*at).shared).write(Shared::new());
         addr_of_mut!((*at).pool).write(Pool::new());
         let shared: &'static Shared = &*addr_of!((*at).shared);
-        let pool: &'static Pool = &*addr_of!((*at).pool);
+        let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
+        let pool: &'static Pool = &*pool_at.as_ptr();
         let workers = (0..config.worker_threads).map(|index| workers::spawn(index, pool, &shared.inbox)).collect();
         let api = CoreApi {
             shared,
             pool,
+            pool_at,
             workers,
             replica: None,
             runtime: Some(runtime),
@@ -288,7 +309,8 @@ impl CoreApi {
             std::thread::sleep(GOODBYE_POLL);
             self.pump();
         }
-        self.end_session();
+        // The one call that waits for the workers: after it the core refuses every call.
+        self.end_session_and_wait();
         self.pool.stop();
         for worker in std::mem::take(&mut self.workers) {
             // A worker that panicked has already aborted the process.
@@ -297,7 +319,7 @@ impl CoreApi {
         // SAFETY: the pool lives in the client's block, which is freed without running drops, so
         // its heap parts are released here. The workers are joined and the session is over, so
         // nothing uses the pool again; `runtime` being taken below guards a second shutdown.
-        unsafe { std::ptr::drop_in_place(std::ptr::from_ref(self.pool).cast_mut()) };
+        unsafe { std::ptr::drop_in_place(self.pool_at.as_ptr()) };
         // Dropping the runtime waits for its threads, so no task outlives the block.
         drop(self.runtime.take());
         self.link = None;
@@ -329,8 +351,10 @@ impl CoreApi {
             return MorkResult::BadState;
         }
         // SAFETY: from the caller.
-        let Some(session) = (unsafe { Session::init(block, len, spec, announcement) }) else {
-            return MorkResult::BadBlock;
+        let session = match unsafe { Session::init(block, len, spec, announcement) } {
+            Ok(session) => session,
+            Err(InitError::BadSpec) => return MorkResult::BadArgument,
+            Err(InitError::BadBlock) => return MorkResult::BadBlock,
         };
         // SAFETY: the one handle for this session; the block outlives it by the caller's promise.
         let api = unsafe { ApiSide::new(session) };
@@ -338,24 +362,46 @@ impl CoreApi {
         self.pool.attach(unsafe { session.as_ref() });
         self.replica =
             Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec.resident_chunks as usize));
+        self.view.session = MorkSessionState::Open;
         MorkResult::Ok
     }
 
-    /// Gives the session's block back: stops what the workers are doing in it and waits for them.
+    /// Starts giving the session's block back, and returns at once: the workers cancel what they
+    /// hold within a job. The view's `session` shows `Ending` until they are done with the block,
+    /// and `Absent` once the client may take it back (D-AHGQ7ATNXARUGNTS).
     pub fn end_session(&mut self) {
-        if let Some(replica) = self.replica.take() {
-            replica.end();
+        if let Some(replica) = &mut self.replica {
+            replica.begin_end();
+            self.view.session = MorkSessionState::Ending;
+        }
+    }
+
+    /// Ends the session's work and waits for it; for the one caller that cannot go on pumping.
+    fn end_session_and_wait(&mut self) {
+        self.end_session();
+        while self.replica.is_some() {
+            self.finish_session();
+            std::thread::sleep(GOODBYE_POLL);
+        }
+    }
+
+    /// Completes a session's end once the workers are done with its block.
+    fn finish_session(&mut self) {
+        if self.replica.as_mut().is_some_and(|replica| replica.is_ending() && replica.finish_end()) {
+            self.replica = None;
             self.pool.detach();
+            self.view.session = MorkSessionState::Absent;
         }
     }
 
     /// Asks for the chunk and its edits.
     pub fn want_chunk(&mut self, pos: ChunkPos) -> MorkResult {
-        let Some(replica) = &mut self.replica else {
+        let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) else {
             return MorkResult::BadState;
         };
         match replica.want(pos) {
             Ok(()) => MorkResult::Ok,
+            Err(WantError::OutOfWorld) => MorkResult::BadArgument,
             Err(WantError::Full) => MorkResult::NoRoom,
             Err(WantError::QueueFull) => MorkResult::QueueFull,
         }
@@ -363,7 +409,7 @@ impl CoreApi {
 
     /// The chunk as held, valid until the next pump.
     pub fn chunk(&self, pos: ChunkPos) -> Result<ChunkView, MorkResult> {
-        let replica = self.replica.as_ref().ok_or(MorkResult::BadState)?;
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         replica.chunk(pos).ok_or(MorkResult::NotHeld)
     }
 
@@ -378,14 +424,19 @@ impl CoreApi {
         {
             return MorkResult::BadState;
         }
-        // The last visit's world is not this one's.
+        // The last visit's world is not this one's; the client takes its block back when the view
+        // shows the session gone.
         self.end_session();
         // Before the command, so a tick of the new session can never be wiped by it.
         self.shared.reset_ticks();
         if !self.shared.send_command(Command::Connect(address)) {
             return MorkResult::QueueFull;
         }
-        self.view = MorkView { state: MorkConnState::Connecting, ..MorkView::idle(self.view.pumps) };
+        self.view = MorkView {
+            state: MorkConnState::Connecting,
+            session: self.view.session,
+            ..MorkView::idle(self.view.pumps)
+        };
         MorkResult::Ok
     }
 
@@ -410,7 +461,8 @@ impl CoreApi {
             };
             self.apply(event);
         }
-        if let Some(replica) = &mut self.replica {
+        self.finish_session();
+        if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             replica.advance();
             self.view.world = replica.stats();
         }
@@ -456,6 +508,7 @@ impl MorkView {
             ticks_received: 0,
             last_server_tick: 0,
             terrain_seed: 0,
+            session: MorkSessionState::Absent,
             world: MorkWorldStats::default(),
             workers: MorkWorkerStats::default(),
             link: MorkLinkStats::default(),
