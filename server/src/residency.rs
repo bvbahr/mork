@@ -14,8 +14,7 @@
 //! ticks that run: a wait that overruns the tick's period makes the clock skip periods, which
 //! `missed_ticks` counts, and no actor steps in a skipped one.
 
-use std::sync::{Mutex, MutexGuard};
-use std::thread;
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::movement::Solids;
 use mork_core::world::block::{BlockId, is_solid};
@@ -64,6 +63,8 @@ pub(crate) struct Loads(Box<[LoadSlot]>);
 struct LoadSlot {
     handoff: Handoff,
     load: Mutex<Load>,
+    /// Told, under `load`, when the thread has built the chunk, for a sim that waits on it.
+    built: Condvar,
 }
 
 impl Loads {
@@ -71,6 +72,7 @@ impl Loads {
         let slot = || LoadSlot {
             handoff: Handoff::new(),
             load: Mutex::new(Load { pos: ChunkPos::new(0, 0, 0), blocks: air() }),
+            built: Condvar::new(),
         };
         Self((0..slots).map(|_| slot()).collect())
     }
@@ -89,8 +91,17 @@ impl Loads {
         let mut load = self.load(slot);
         let pos = load.pos;
         generator.generate_chunk(seed, pos, &mut load.blocks);
-        drop(load);
+        // Under the lock the sim waits on, so that it is either not yet checking or already asleep.
         self.0[slot].handoff.pass_to(Phase::Done);
+        self.0[slot].built.notify_all();
+    }
+
+    /// Sim: blocks until the thread has built the chunk in the slot.
+    fn wait_built(&self, slot: usize) {
+        let mut load = self.load(slot);
+        while self.0[slot].handoff.phase() != Phase::Done {
+            load = self.0[slot].built.wait(load).expect("a panic aborts the process, so no lock is ever poisoned");
+        }
     }
 }
 
@@ -264,9 +275,7 @@ impl Residency {
             }
             if loads.0[slot].handoff.phase() != Phase::Done {
                 overruns += 1;
-                while loads.0[slot].handoff.phase() != Phase::Done {
-                    thread::yield_now();
-                }
+                loads.wait_built(slot);
             }
             // An edit may have come since it was sent, and the store's chunk is the truth. One
             // whose player has gone on is let go, as it would take the place of one that is wanted.
@@ -343,6 +352,8 @@ impl Solids for Residency {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
     use mork_core::world::worldgen::block_at;
 
