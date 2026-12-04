@@ -42,6 +42,7 @@ Opens shared-world, after founding-spikes settles the toolchains. Port skelly's 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch worktree-agent-a924e5d90f4c5a1fa (7aeb2de..0c9de62): workspace core/server/tools-assets, C client, mise tasks, pre-commit hook, CI workflow, PILLARS.md, skelly-assets pin. Lead run on the tip: check + test pass, suite 10 s of 120 s warm (46 s on a clean clone per the coder). Three scenario tests (clean join, 25 ms / 20 % loss, quit while connected) read tick and bandwidth counters; crash log checked by a SIGABRT scenario; Windows client passes under wine. CI verified locally only. Full-branch Opus review running.
+- Full-branch Opus review: merge after fixes. Blockers: rustfmt/clippy missing from the pinned toolchain (CI would fail), CI never run. Should-fix: budget counts cold builds, worktrees share one MORK_BUILD (header and run-folder races), shutdown during Closing drops the goodbye, double init is UB, join-tick race hidden by +2, counters cannot give p99 tick or per-player kbit/s, Debian-only paths and no glibc floor check, content loading and the C-API crate split, PILLARS.md copies drifting facts, values in code. Sent back to the coder; branch to be pushed for a real CI run before merge.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
