@@ -22,3 +22,5 @@ The server needs poses for hits on specific body parts and for attachment sites 
 - Moving the skelly-assets pin means regenerating the fixtures.
 - Bone palettes go in textures or buffers, not uniform arrays (a 73-bone body broke arpg2's 64-entry limit).
 - Rigged GLBs remain a possible cheap option for distant crowds.
+- mork keeps skelly's units and facing, so assets and fixtures load unchanged and conformance stays exact.
+- The port starts with humanoids, which share one motion path and are most of the cast; the other kinds follow.

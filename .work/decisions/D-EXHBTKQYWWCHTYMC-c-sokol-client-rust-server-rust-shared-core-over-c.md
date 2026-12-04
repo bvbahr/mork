@@ -19,6 +19,7 @@ The client is written in C on sokol. The server is Rust. Every rule both sides n
 ## Why
 - C on the client: sokol is C-native, the language is frozen (unlike Zig 0.x, whose churn cost td1 five of its first eight learnings), and explicit memory management in the Zig style (allocators passed in, arenas, pools) gives a high performance ceiling.
 - Rust on the server: a networking ecosystem (QUIC through quinn), deterministic f64 rapier as a cargo feature, native jrsonnet and CEL, and a strict compiler for agent-written rules.
+- C stays on the client despite the seam: a Rust client would remove the C/Rust boundary and its class of bugs, but it costs iteration speed, which the lean development cycle makes a core principle (D-LLHSP6UXEYNJMLBR), and the owner prefers C for the client.
 - One shared core instead of two implementations held together by fixtures: worldgen drift would show as terrain seams, and every rule change would be made twice. A thin client that streams all terrain was rejected because it gives up seed-plus-edits streaming.
 
 ## Consequences
@@ -26,3 +27,5 @@ The client is written in C on sokol. The server is Rust. Every rule both sides n
 - Two toolchains. Rust static libraries must cross-build for every client target.
 - The C client needs its own static-analysis pillar: warnings as errors, sanitizers in tests, clang-tidy, and an approved list of headers and functions.
 - Dear ImGui (C++) comes through sokol's cimgui support, so the client links C++ anyway.
+- Revisit a Rust client if the seam keeps producing the class of bugs the spike review found (aliasing between API calls and core workers, use-after-free of client-owned blocks) after the boundary rules of D-WAITJHUJJGGWCIPM are in place.
+- The build is decided in D-25NNWIRHCCKJBMSL and the transport in D-2ALCNHCOIESHETD5.

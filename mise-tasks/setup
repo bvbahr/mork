@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="Install what needs no root (mise tools, Rust targets), list the system packages that do, then run doctor"
+set -euo pipefail
+# shellcheck source=mise-tasks/prerequisites.sh
+source "$(dirname "${BASH_SOURCE[0]}")/prerequisites.sh"
+
+# Installs the pinned tools, and the Rust targets that ride on the Rust entry in mise.toml.
+mise install
+
+apt_packages=()
+
+collect_apt_packages() {
+    local get=$4
+    local -a packages
+    run_check "$2"
+    if [[ $check_status != ok && $get == 'apt '* ]]; then
+        read -ra packages <<< "${get#apt }"
+        apt_packages+=("${packages[@]}")
+    fi
+}
+
+for_each_prerequisite collect_apt_packages
+
+if ((${#apt_packages[@]})); then
+    echo
+    echo "System packages are missing; setup does not use sudo, so run:"
+    echo "  sudo apt install ${apt_packages[*]}"
+    echo
+fi
+
+# A fresh `mise run` sees the tools installed above, which this process's PATH does not.
+exec mise run doctor

@@ -1,0 +1,41 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you change how the C client, core or server are built, linked or cross-compiled
+  - you touch the toolchain, the linker wrapper, sanitizers or the Windows build
+  - you add a second Rust library, a build system or commit a generated header
+refs:
+  - mise.toml
+  - mise-tasks/setup
+---
+
+# D-25NNWIRHCCKJBMSL Build toolchain: one zig cc for Linux and Windows, one Rust static library per C binary, generated header
+
+## Context
+The stack spike built the C client, the Rust core and the server for Linux and Windows from one Linux host (D-EXHBTKQYWWCHTYMC), and measured what the build cost. Windows ran only under wine.
+
+## Decision
+- One C toolchain, zig cc pinned through mise, builds C for Linux and Windows. A thin linker wrapper sits between rustc and zig so that Rust's link lines work.
+- System gcc is used only for ASan builds.
+- Each C binary links exactly one Rust static library.
+- The C header is generated from the core at build time and never committed.
+- Linux binaries keep a deliberate glibc floor, set through the zig target and checked on the produced binaries.
+- The build is driven by mise tasks and small scripts. No CMake or Meson until a real need shows.
+
+## Why
+- One pinned toolchain gives the same compiler on every host and both targets, and cross-building needs no Windows machine or per-target sysroot.
+- The wrapper exists because rustc's link lines name libraries that zig does not ship (mingw runtime pieces, the unwinder under another spelling). Dropping them and adding the unwinder is cheaper than a second toolchain.
+- zig cannot link the ASan runtime, but it links UBSan; so ASan alone needs the system compiler.
+- Two Rust static libraries in one binary would each carry std and an allocator, duplicating state that must be single.
+- A committed header drifts from the core; generating it makes the core the only source.
+- The glibc floor decides which player machines run the binary at all, so it is chosen, not inherited from the build host.
+- The build is small enough that a generator would add more moving parts than it removes, and the lean cycle (D-LLHSP6UXEYNJMLBR) depends on few of them.
+
+## Consequences
+- Evaluate the windows-gnullvm Rust target: it matches zig's runtime model and should shrink the wrapper.
+- The wrapper strips flags by name, so it is brittle against rustc changes and response files; keep a check that links a trivial Rust static library for both targets.
+- Drop `panic = "abort"` from the cargo profiles. The panic hook aborts before unwinding anyway, and the setting makes test builds compile every dependency twice.
+- Real Windows, not wine, is proven in CI; until then the Windows build is unproven (backlog).
+- The build host needs the X11 and GL development headers; list them as prerequisites.
+- Where build output and caches live is each host's choice. Repo files name only `MORK_BUILD`, which defaults to the checkout's ignored build folder; a host overrides it in its own user-level mise config, which, unlike a file in one checkout, reaches every worktree. A host path in a repo file breaks every other host.
