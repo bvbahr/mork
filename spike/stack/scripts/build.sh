@@ -63,6 +63,8 @@ mkdir -p "$include_dir"
 # The linker wrapper and the C compiler cargo's build scripts use for ring's C and assembly.
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
 (cd "$here" && \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$here/scripts/zig-cc-linux.sh" \
+    CC_x86_64_unknown_linux_gnu="$here/scripts/zig-cc-linux.sh" \
     CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$here/scripts/zig-cc-windows.sh" \
     CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/scripts/zig-dlltool.sh" \
     CC_x86_64_pc_windows_gnu="$here/scripts/zig-cc-windows.sh" \
