@@ -104,6 +104,14 @@ content_variant() {
     echo "$out/content-variants/$1"
 }
 
+# skewed_content <out>: makes <out> the shipped content with scripts/test-content-skewed's assets laid
+# over it, for a server whose packs differ from the client's, which refuses every join.
+skewed_content() {
+    rm -rf -- "$1"
+    cp -R "$here/content" "$1"
+    cp "$here/scripts/test-content-skewed/assets.json" "$1/"
+}
+
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the

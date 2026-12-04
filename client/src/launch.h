@@ -24,6 +24,9 @@ typedef struct Options {
        separated and in order, each once such a button is up: the scenarios play the player's part
        with it. Nullptr for none. */
     const char *ui_clicks;
+    /* Frames each of those buttons is left up before it is pressed, so that a run measures the UI
+       with a screen up as long as it asks. */
+    uint32_t ui_hold_frames;
     /* Ticks a visit listens to; 0 leaves it to the content. */
     uint64_t ticks;
     uint32_t latency_ms;

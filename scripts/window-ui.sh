@@ -8,15 +8,12 @@ set -eu
 mkdir -p "$run_dir"
 cd "$here"
 
-# The shipped content with the skewed folder's assets laid over it, for a server whose packs differ.
-skewed_content=$run_dir/window-ui-skewed-content
-rm -rf -- "$skewed_content"
-cp -R content "$skewed_content"
-cp scripts/test-content-skewed/assets.json "$skewed_content/"
+skewed=$run_dir/window-ui-skewed-content
+skewed_content "$skewed"
 
 server_log=$run_dir/window-ui-server.log
 server_log_fresh "$server_log"
-timeout 60 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 2 --content "$skewed_content" > "$server_log" 2>&1 &
+timeout 60 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 2 --content "$skewed" > "$server_log" 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2> /dev/null || true' EXIT
 address=$(server_log_address "$server_log") || { echo "the server did not start:" >&2; cat "$server_log" >&2; exit 1; }

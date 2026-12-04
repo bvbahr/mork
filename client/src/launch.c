@@ -103,6 +103,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->ui_clicks = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--ui-hold") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->ui_hold_frames)) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--ticks") == 0) {
             if (!number_flag(argc, argv, &i, &options->ticks)) {
                 return false;
@@ -130,7 +134,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
-                        "[--loss-permille N] [--seed N] [--shot PATH] [--view-shots DIR] [--ui-clicks VERB,...] [--crash-test] "
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--view-shots DIR] [--ui-clicks VERB,...] [--ui-hold FRAMES] [--crash-test] "
                         "[--actors N] ADDRESS\n",
                 argv[0]);
         return false;

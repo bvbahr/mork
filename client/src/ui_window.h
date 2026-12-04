@@ -34,6 +34,9 @@ typedef struct UiWindow {
        under way has pressed the button and releases it this frame. The next waits for a list that
        shows what the last one did: one drawn past the model's revision when it was let go. */
     const char *clicks;
+    /* Frames the next click's button is to stand still before it is pressed, and has so far. */
+    uint32_t hold;
+    uint32_t held;
     bool pressing;
     uint64_t clicked_revision;
     /* Where the button to press stood the frame before. */

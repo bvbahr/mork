@@ -70,6 +70,7 @@ static void click(UiWindow *ui)
     if (ui->pressing) {
         simgui_add_mouse_button_event(0, false);
         ui->pressing = false;
+        ui->held = 0;
         ui->clicked_revision = ui->model.revision;
         ui->clicks += length + (ui->clicks[length] == ',');
         printf("ui: clicked %s\n", UI_INTENT_VERBS[intent]);
@@ -81,7 +82,8 @@ static void click(UiWindow *ui)
         bool steady = at[0] == ui->aim[0] && at[1] == ui->aim[1];
         ui->aim[0] = at[0];
         ui->aim[1] = at[1];
-        if (!steady) {
+        if (!steady || ui->held < ui->hold) {
+            ui->held += steady;
             return;
         }
         simgui_add_mouse_pos_event(at[0], at[1]);
@@ -116,7 +118,7 @@ static char *load_mod(const Options *options, MorkUiSettings *settings, size_t *
 
 bool ui_window_open(UiWindow *ui, const Options *options)
 {
-    *ui = (UiWindow){ .clicks = options->ui_clicks };
+    *ui = (UiWindow){ .clicks = options->ui_clicks, .hold = options->ui_hold_frames };
     if (!clicks_valid(options->ui_clicks)) {
         return false;
     }
