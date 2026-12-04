@@ -19,6 +19,15 @@ use mork_core::session::{self, BLOCK_ALIGNMENT, MorkAnnouncement, MorkSessionSpe
 
 use crate::state::MorkResult;
 
+/// A bone's floats in the palette: a row-major 3x4 transform, three RGBA texels. Restated here, as
+/// the header lists this crate's constants only.
+pub const MORK_FLOATS_PER_BONE: u32 = 12;
+/// The longest wind-up an attack may be given, in seconds.
+pub const MORK_MAX_WINDUP_SECONDS: f32 = 10.0;
+const _: () = assert!(MORK_FLOATS_PER_BONE == mork_core::actors::table::MORK_FLOATS_PER_BONE);
+#[allow(clippy::float_cmp)] // the same literal, restated
+const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
+
 /// The kinds' files, as the content names them under the unpacked assets.
 fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
     let actors = ActorsContent::load(content_dir).map_err(|error| error.to_string())?;

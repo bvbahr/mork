@@ -20,7 +20,7 @@ use mork_capi::{
     mork_core_actors_pump, mork_core_actors_view, mork_core_chunk, mork_core_connect, mork_core_content_footprint,
     mork_core_content_load, mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_init,
     mork_core_pump, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
-    mork_core_stub_announcement, mork_core_view, mork_core_want_chunk, mork_position_moved,
+    mork_core_stub_announcement, mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -591,4 +591,8 @@ fn a_position_moves_across_chunks_through_the_c_api() {
     let refused = unsafe { mork_position_moved(&raw const at, f32::INFINITY, 0.0, 0.0, &raw mut out) };
     assert_eq!(refused, MorkResult::BadArgument);
     assert_eq!(out, before, "a refusal writes nothing");
+    let mut metres = [0.0f32; 3];
+    // SAFETY: the pointers are references, and `metres` holds three floats.
+    assert_eq!(unsafe { mork_position_to(&raw const at, &raw const out, metres.as_mut_ptr()) }, MorkResult::Ok);
+    assert_eq!(metres, [1.0, -0.5, 0.0]);
 }

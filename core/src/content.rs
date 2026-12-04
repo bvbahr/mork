@@ -97,8 +97,8 @@ pub const MAX_STREAM_KBIT_PER_S: u32 = 1_000_000;
 /// The most slots a session block holds, resident and spare together.
 pub const MAX_SLOTS: u32 = 8192;
 
-/// The most actors a client draws at once: four times the horde the actor budget was measured
-/// with (D-CBCY4M2MH23FPM7A), so content can try past it without the code growing.
+/// The most actors a client draws at once. The actor budget is set for a horde of 300
+/// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
 pub const MAX_ACTORS: u32 = 4096;
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.

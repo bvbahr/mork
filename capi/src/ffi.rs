@@ -612,6 +612,31 @@ pub unsafe extern "C" fn mork_position_moved(
     unsafe { deliver(out, if moved.is_valid() { Ok(moved) } else { Err(MorkResult::BadArgument) }) }
 }
 
+/// The metres from `from` to `to` on each axis, stored in `out[0..3]`: exact enough in f32 for
+/// positions near each other, as a camera and what it looks at are.
+///
+/// # Safety
+/// `from` and `to` must be null or valid; `out` null or valid for writes of three floats.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_position_to(
+    from: *const MorkPosition,
+    to: *const MorkPosition,
+    out: *mut f32,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller guarantees validity.
+    let (Some(from), Some(to)) = (unsafe { from.as_ref() }, unsafe { to.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() || !from.is_valid() || !to.is_valid() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises three writable floats.
+    unsafe { out.cast::<[f32; 3]>().write_unaligned(from.to(to)) };
+    MorkResult::Ok
+}
+
 /// Starts holding the server's world in `block`, once connected and with no session ending. The
 /// block stays the core's until the view's `session` shows `Absent` after `mork_core_session_end`,
 /// or `mork_core_shutdown` has returned. A spec or announcement that cannot work is `BadArgument`;
