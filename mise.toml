@@ -7,3 +7,9 @@ zig = "0.17.1"
 # Generates the shared core's C header. Prebuilt, since cbindgen is not in mise's registry and
 # the only x86-64 asset is Ubuntu's; it sits ahead of any system cbindgen on PATH.
 "github:mozilla/cbindgen" = { version = "0.29.4", asset_pattern = "cbindgen-ubuntu22.04" }
+
+[env]
+# Every build writes under MORK_BUILD. It defaults to the checkout's ignored build/ folder; a host
+# that wants it elsewhere sets MORK_BUILD in its own mise config, so no repo file names a host path.
+MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
+CARGO_TARGET_DIR = "{{ env.MORK_BUILD }}/cargo"

@@ -38,4 +38,4 @@ The stack spike built the C client, the Rust core and the server for Linux and W
 - Drop `panic = "abort"` from the cargo profiles. The panic hook aborts before unwinding anyway, and the setting makes test builds compile every dependency twice.
 - Real Windows, not wine, is proven in CI; until then the Windows build is unproven (backlog).
 - The build host needs the X11 and GL development headers; list them as prerequisites.
-- Where build output and the zig and cargo caches live is a per-host choice, made in the ignored `mise.local.toml`, not in the repo.
+- Where build output and caches live is each host's choice. Repo files name only `MORK_BUILD`, which defaults to the checkout's ignored build folder; a host overrides it in its own user-level mise config, which, unlike a file in one checkout, reaches every worktree. A host path in a repo file breaks every other host.
