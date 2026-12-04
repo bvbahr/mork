@@ -9,3 +9,4 @@ The owner kept abort-on-panic (2026-12-04, FFI sheet) and added: "in debug build
 
 ## Notes
 Debug: panic message and location, a backtrace per thread with names, the core's state summary (phase, sessions, last ticks, pump counters), the last N log lines from a ring, the build id and content digest, and for C crashes the signal, faulting address and a backtrace from the crash handler. Release options to put to the owner with a recommendation: the same log without symbols, symbolized later from kept debug info keyed by build id; a minidump; opt-in upload versus local only; size and privacy limits. Server and client alike.
+- From the foundation: the alternate signal stack is set on the main thread only, so a stack overflow on another thread leaves no crash report.
