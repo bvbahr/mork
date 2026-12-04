@@ -15,9 +15,9 @@ use mork_capi::state::{
     MorkView,
 };
 use mork_capi::{
-    mork_core_chunk, mork_core_connect, mork_core_footprint, mork_core_init, mork_core_pump, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_stub_announcement,
-    mork_core_view, mork_core_want_chunk,
+    mork_core_chunk, mork_core_connect, mork_core_disconnect, mork_core_footprint, mork_core_init, mork_core_pump,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
+    mork_core_stub_announcement, mork_core_view, mork_core_want_chunk,
 };
 use mork_core::net::server::Listener;
 use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
@@ -346,6 +346,51 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     assert_eq!(chunk_at(&raw mut chunk), MorkResult::BadState);
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
     assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::Ok, "the block is reusable once Absent");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn connect_leaves_the_session_to_the_client() {
+    let _turn = one_core_at_a_time();
+    let server = StubServer::start();
+    let announcement = stub_announcement();
+    let session = Block::of(&session_footprint(Some(&SPEC), Some(&announcement)).expect("accepted"));
+    let core_block = Block::new();
+    let (result, core) = core_block.init();
+    assert_eq!(result, MorkResult::Ok);
+    let connect = || {
+        // SAFETY: a live handle, and a NUL-terminated address.
+        unsafe { mork_core_connect(core, server.address.as_ptr()) }
+    };
+    let view = || {
+        assert_eq!(pump(core), MorkResult::Ok);
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let until = |what: &str, done: &dyn Fn(&MorkView) -> bool| {
+        let started = Instant::now();
+        while !done(view()) {
+            assert!(started.elapsed() < Duration::from_secs(20), "gave up waiting for {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    assert_eq!(connect(), MorkResult::Ok);
+    until("the welcome", &|view| view.state == MorkConnState::Connected);
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    let begun =
+        unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC, &raw const announcement) };
+    assert_eq!(begun, MorkResult::Ok);
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
+    until("the connection to close", &|view| view.state == MorkConnState::Closed);
+
+    assert_eq!(connect(), MorkResult::BadState, "an open session is the client's to end");
+    assert_eq!(view().session, MorkSessionState::Open, "a refused connect leaves the session alone");
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    assert_eq!(connect(), MorkResult::BadState, "nor is an ending one connected over");
+    until("the block to come back", &|view| view.session == MorkSessionState::Absent);
+    assert_eq!(connect(), MorkResult::Ok, "connecting waits for the session to be gone, not for the world");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

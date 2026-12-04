@@ -338,8 +338,8 @@ impl CoreApi {
     /// the handshake's until slice 5.
     ///
     /// # Safety
-    /// `block` must be valid for `len` bytes and stay untouched by the client until `end_session`
-    /// or `shutdown` has returned.
+    /// `block` must be valid for `len` bytes and stay untouched by the client until the view's
+    /// `session` shows `Absent` after `end_session`, or `shutdown` has returned.
     pub unsafe fn begin_session(
         &mut self,
         block: *mut u8,
@@ -358,7 +358,7 @@ impl CoreApi {
         };
         // SAFETY: the one handle for this session; the block outlives it by the caller's promise.
         let api = unsafe { ApiSide::new(session) };
-        // SAFETY: the session is live and stays so until `end_session` has waited the workers out.
+        // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
         self.replica =
             Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec.resident_chunks as usize));
@@ -419,24 +419,20 @@ impl CoreApi {
     }
 
     pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
+        // A session is released by the client's own request, never as a side effect of a call that
+        // can fail: the client ends it and waits for `Absent` before it connects again.
         if self.runtime.is_none()
             || !matches!(self.view.state, MorkConnState::Idle | MorkConnState::Closed | MorkConnState::Failed)
+            || self.view.session != MorkSessionState::Absent
         {
             return MorkResult::BadState;
         }
-        // The last visit's world is not this one's; the client takes its block back when the view
-        // shows the session gone.
-        self.end_session();
         // Before the command, so a tick of the new session can never be wiped by it.
         self.shared.reset_ticks();
         if !self.shared.send_command(Command::Connect(address)) {
             return MorkResult::QueueFull;
         }
-        self.view = MorkView {
-            state: MorkConnState::Connecting,
-            session: self.view.session,
-            ..MorkView::idle(self.view.pumps)
-        };
+        self.view = MorkView { state: MorkConnState::Connecting, ..MorkView::idle(self.view.pumps) };
         MorkResult::Ok
     }
 
