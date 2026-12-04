@@ -110,9 +110,21 @@ pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 /// The farthest a view may reach: the world is this many metres tall (D-IBHNQ4KHH6FS5FEP).
 pub const MAX_VIEW_METRES: u32 = 1024;
 
-/// The fewest datagrams an outbox must hold: a tick sends its tick and its digests, and an edit
-/// another.
-pub const MIN_OUTBOX: u32 = 3;
+/// The fewest datagrams an outbox must hold: a tick sends its tick, its actors and its digests, and
+/// an edit another.
+pub const MIN_OUTBOX: u32 = 4;
+
+/// The most actors a server's table holds; a slot's number is sixteen bits on the wire.
+pub const MAX_SERVER_ACTORS: u32 = 1 << 14;
+
+/// The most chunks the sim holds resident for all its players together: each is a whole chunk.
+pub const MAX_RESIDENT_CHUNKS: u32 = 1 << 14;
+
+/// The longest an input may be stamped ahead of the tick it reaches the sim at, in ticks.
+pub const MAX_INPUT_LEAD_TICKS: u32 = 256;
+
+/// How far from the origin a spawn may be, in voxels: well inside the world's horizontal span.
+pub const MAX_SPAWN_VOXELS: i32 = 1 << 20;
 
 /// The threads that generate chunks for clients, apart from the tick loop and the network: past
 /// the cores of any machine they only cost.
@@ -149,6 +161,17 @@ pub struct ActorsContent {
     pub pack: String,
     /// The kinds, in the order their numbers name them.
     pub kinds: Vec<String>,
+    /// The kind every player is drawn as, one of `kinds` (D-PEN2IMC2LDAPWBO2: a player is an actor
+    /// like any other, so it has a kind like any other).
+    pub player: String,
+}
+
+impl ActorsContent {
+    /// The number of the player's kind among `kinds`.
+    pub fn player_kind(&self) -> u8 {
+        let at = self.kinds.iter().position(|kind| *kind == self.player).expect("validation found it among the kinds");
+        u8::try_from(at).expect("a kind number is below MAX_ACTOR_KINDS")
+    }
 }
 
 /// A name that is one path component: a content value never reaches outside the asset folder.
@@ -170,21 +193,142 @@ impl Content for ActorsContent {
         if !(1..=MAX_ACTOR_KINDS).contains(&self.kinds.len()) {
             return Err(format!("{} kinds is outside 1..={MAX_ACTOR_KINDS}", self.kinds.len()));
         }
-        self.kinds.iter().try_for_each(|kind| file_name("kind", kind))
+        self.kinds.iter().try_for_each(|kind| file_name("kind", kind))?;
+        if self.kinds.contains(&self.player) {
+            Ok(())
+        } else {
+            Err(format!("player {:?} is not one of the kinds", self.player))
+        }
     }
 }
 
 impl Identified for ActorsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { pack, kinds } = self;
+        let Self { pack, kinds, player: _ } = self;
         // A kind is told by its number, so the order is part of what a world means; the pack's name
         // stands in for its contents as the assets' do.
         into.text(pack);
         into.texts(kinds.iter().map(String::as_str));
     }
 
-    fn feed_tunable(&self, _into: &mut IdentityHasher) {
-        let Self { pack: _, kinds: _ } = self;
+    fn feed_tunable(&self, into: &mut IdentityHasher) {
+        let Self { pack: _, kinds: _, player } = self;
+        into.text(player);
+    }
+}
+
+/// The fastest any actor may move, in metres a second: past it a tick's step could leave the
+/// chunks held around the actor.
+pub const MAX_SPEED_METRES: f32 = 64.0;
+
+/// The tallest and widest an actor's box may be, in metres: it must stay inside the chunks held
+/// around it however it stands.
+pub const MAX_BODY_METRES: f32 = 4.0;
+
+/// `movement.json`: how an actor walks. `PeerShared`, because the client steps its own player with
+/// the same function the server does, to predict it, and a client whose values differed would
+/// predict a world the server does not make. Every value is tunable and none is structural.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MovementContent {
+    /// Top speed on foot, in metres a second.
+    pub walk_speed: f32,
+    /// How fast the speed on the ground approaches the wanted one, in metres a second each second.
+    pub ground_acceleration: f32,
+    /// The same in the air, which is what a player steers a jump with.
+    pub air_acceleration: f32,
+    /// Metres a second each second, downward.
+    pub gravity: f32,
+    /// The upward speed a jump starts at, in metres a second.
+    pub jump_speed: f32,
+    /// The fastest an actor falls, in metres a second.
+    pub terminal_speed: f32,
+    /// The highest ledge an actor on the ground walks up without jumping, in metres.
+    pub step_height: f32,
+    /// Half the width of an actor's box, in metres.
+    pub radius: f32,
+    /// The height of an actor's box, in metres.
+    pub height: f32,
+}
+
+fn ranged(name: &str, value: f32, least: f32, most: f32) -> Result<(), String> {
+    if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
+}
+
+impl MovementContent {
+    /// Whether the actors can be held to the chunks around them at `tick_hz`: what an actor moves
+    /// in a tick, and its box, must fit the chunk it is in and the one beside it.
+    pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {
+        let fastest = self.walk_speed.max(self.terminal_speed).max(self.jump_speed);
+        #[allow(clippy::cast_precision_loss)] // a rate of at most MAX_TICK_HZ
+        let step = fastest / tick_hz as f32;
+        let reach = step + self.radius.max(self.height) + self.step_height;
+        #[allow(clippy::cast_precision_loss)] // 8
+        let held = CHUNK_EDGE_METRES as f32;
+        if reach > held {
+            return Err(format!("an actor reaches {reach} m in a tick, past the {held} m of chunk held around it"));
+        }
+        Ok(())
+    }
+}
+
+impl Content for MovementContent {
+    const FILE: &'static str = "movement.json";
+    type Scope = PeerShared;
+
+    fn validate(&self) -> Result<(), String> {
+        ranged("walk_speed", self.walk_speed, f32::MIN_POSITIVE, MAX_SPEED_METRES)?;
+        ranged("ground_acceleration", self.ground_acceleration, f32::MIN_POSITIVE, 1000.0)?;
+        ranged("air_acceleration", self.air_acceleration, 0.0, 1000.0)?;
+        ranged("gravity", self.gravity, f32::MIN_POSITIVE, 1000.0)?;
+        ranged("jump_speed", self.jump_speed, 0.0, MAX_SPEED_METRES)?;
+        ranged("terminal_speed", self.terminal_speed, f32::MIN_POSITIVE, MAX_SPEED_METRES)?;
+        ranged("radius", self.radius, 0.05, MAX_BODY_METRES / 2.0)?;
+        ranged("height", self.height, 0.1, MAX_BODY_METRES)?;
+        ranged("step_height", self.step_height, 0.0, self.height / 2.0)
+    }
+}
+
+impl Identified for MovementContent {
+    fn feed_structural(&self, _into: &mut IdentityHasher) {
+        let Self {
+            walk_speed: _,
+            ground_acceleration: _,
+            air_acceleration: _,
+            gravity: _,
+            jump_speed: _,
+            terminal_speed: _,
+            step_height: _,
+            radius: _,
+            height: _,
+        } = self;
+    }
+
+    fn feed_tunable(&self, into: &mut IdentityHasher) {
+        let Self {
+            walk_speed,
+            ground_acceleration,
+            air_acceleration,
+            gravity,
+            jump_speed,
+            terminal_speed,
+            step_height,
+            radius,
+            height,
+        } = self;
+        for value in [
+            walk_speed,
+            ground_acceleration,
+            air_acceleration,
+            gravity,
+            jump_speed,
+            terminal_speed,
+            step_height,
+            radius,
+            height,
+        ] {
+            into.f32(*value);
+        }
     }
 }
 
@@ -211,15 +355,42 @@ pub struct ServerWorldContent {
     pub digests_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
+    /// How far around each player the sim holds the world resident for collision, in metres: whole
+    /// chunks, as the view's are. An actor moves only while all of them are held.
+    pub sim_horizontal_m: u32,
+    pub sim_vertical_m: u32,
+    /// Chunks the sim may make resident in one tick, so that a player who walks into new ground,
+    /// or joins, costs the tick a bounded few generations and never a burst of them.
+    pub chunk_loads_per_tick: u32,
+    /// How far from a player another actor is told to it, in metres.
+    pub interest_horizontal_m: u32,
+    pub interest_vertical_m: u32,
+}
+
+/// The chunks in a box that reaches `horizontal_m` and `vertical_m` metres each way around a chunk:
+/// each side reaches as many whole chunks as cover the metres. At least one, its own.
+fn chunks_in_reach(horizontal_m: u32, vertical_m: u32) -> u32 {
+    let reach = |metres: u32| u64::from(metres.div_ceil(CHUNK_EDGE_METRES));
+    let (across, tall) = (2 * reach(horizontal_m) + 1, 2 * reach(vertical_m) + 1);
+    u32::try_from(across * across * tall).unwrap_or(u32::MAX)
 }
 
 impl ServerWorldContent {
+    /// The chunks the sim holds around one player.
+    pub fn resident_per_player(&self) -> u32 {
+        chunks_in_reach(self.sim_horizontal_m, self.sim_vertical_m)
+    }
+
     /// The chunks a client follows when it sees the whole view: a box of chunks around it, each
     /// side reaching as many whole chunks as cover the view's metres. At least one, its own.
     pub fn max_subscriptions(&self) -> u32 {
-        let reach = |metres: u32| u64::from(metres.div_ceil(CHUNK_EDGE_METRES));
-        let (across, tall) = (2 * reach(self.view_horizontal_m) + 1, 2 * reach(self.view_vertical_m) + 1);
-        u32::try_from(across * across * tall).unwrap_or(u32::MAX)
+        chunks_in_reach(self.view_horizontal_m, self.view_vertical_m)
+    }
+
+    /// How many chunks the sim holds each way around a player, horizontally and vertically.
+    pub fn sim_reach_chunks(&self) -> (i32, i32) {
+        let reach = |metres: u32| i32::try_from(metres.div_ceil(CHUNK_EDGE_METRES)).unwrap_or(i32::MAX);
+        (reach(self.sim_horizontal_m), reach(self.sim_vertical_m))
     }
 }
 
@@ -243,6 +414,22 @@ pub struct ServerCapacityContent {
     pub answers_in_flight: u32,
     /// Requests from the server's own process (edits, state reads) that may wait for a tick.
     pub operator_requests: u32,
+    /// Actors the sim holds at once, the players' among them.
+    pub actors: u32,
+}
+
+/// Where and how players enter the world and send their movement.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerPlayersContent {
+    /// How many ticks ahead of the sim an input may be stamped (D-NQZOY45L24TQMRQ7); a later one is
+    /// refused. Also how many inputs one client may have waiting for their tick.
+    pub input_lead_ticks: u32,
+    /// The voxel column a player appears above.
+    pub spawn_x: i32,
+    pub spawn_z: i32,
+    /// How far above that column's terrain surface, in metres, so that the player lands.
+    pub spawn_height_m: u32,
 }
 
 /// `server.json`: how this server runs (rates, threads, limits). Local: a client plays on a server
@@ -261,6 +448,7 @@ pub struct ServerContent {
     pub idle_timeout_ms: u32,
     pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,
+    pub players: ServerPlayersContent,
 }
 
 impl Content for ServerContent {
@@ -278,6 +466,7 @@ impl Content for ServerContent {
         between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
+        between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         between("world.view_horizontal_m", world.view_horizontal_m, 0, MAX_VIEW_METRES)?;
@@ -285,7 +474,23 @@ impl Content for ServerContent {
         within("the view's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
-        within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)
+        within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
+        between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_VIEW_METRES)?;
+        between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_VIEW_METRES)?;
+        let resident = u64::from(world.resident_per_player()) * u64::from(capacity.players);
+        within("the chunks resident for the players", u32::try_from(resident).unwrap_or(u32::MAX), MAX_RESIDENT_CHUNKS)?;
+        within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
+        between("world.interest_horizontal_m", world.interest_horizontal_m, 0, MAX_VIEW_METRES)?;
+        between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_VIEW_METRES)?;
+        let players = &self.players;
+        within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
+        between("players.spawn_height_m", players.spawn_height_m, 0, MAX_VIEW_METRES)?;
+        for (name, voxel) in [("spawn_x", players.spawn_x), ("spawn_z", players.spawn_z)] {
+            if voxel.abs() > MAX_SPAWN_VOXELS {
+                return Err(format!("players.{name} {voxel} is past {MAX_SPAWN_VOXELS} voxels from the origin"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -525,9 +730,11 @@ mod tests {
 
     #[test]
     fn actor_kinds_are_plain_names_in_a_bounded_list() {
-        let actors =
-            |pack: &str, kinds: &str| ActorsContent::parse(&format!(r#"{{"pack": "{pack}", "kinds": {kinds}}}"#));
+        let actors = |pack: &str, kinds: &str| {
+            ActorsContent::parse(&format!(r#"{{"pack": "{pack}", "kinds": {kinds}, "player": "shambler"}}"#))
+        };
         assert!(actors("skelly.bestiary", r#"["shambler", "gore_horn-2"]"#).is_ok());
+        assert!(actors("skelly.bestiary", r#"["bogling"]"#).is_err(), "the player is one of the kinds");
         assert!(actors("skelly.bestiary", "[]").is_err());
         assert!(actors("../elsewhere", r#"["shambler"]"#).is_err());
         assert!(actors("skelly.bestiary", r#"["a/b"]"#).is_err());
@@ -551,6 +758,23 @@ mod tests {
         let assets =
             |folder: &Path| std::fs::read_to_string(folder.join(AssetsContent::FILE)).expect("the file is there");
         assert_eq!(assets(&folder), assets(&shipped()), "the copy has drifted");
+        for file in [ActorsContent::FILE, MovementContent::FILE] {
+            let text = |folder: &Path| std::fs::read_to_string(folder.join(file)).expect("the file is there");
+            assert_eq!(text(&folder), text(&shipped()), "the copy of {file} has drifted");
+        }
+    }
+
+    #[test]
+    fn the_shipped_movement_fits_the_chunks_held_around_an_actor() {
+        let shipped = shipped();
+        let movement = MovementContent::load(&shipped).expect("the shipped movement loads");
+        let server = ServerContent::load(&shipped).expect("the shipped server content loads");
+        assert!(movement.check_for_tick(server.tick_hz).is_ok());
+        assert!(movement.check_for_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
+        let towering = MovementContent { height: 3.0, ..movement };
+        assert!(towering.validate().is_ok());
+        assert!(MovementContent { step_height: 2.0, ..movement }.validate().is_err(), "a step is below the knees");
+        assert!(MovementContent { walk_speed: 0.0, ..movement }.validate().is_err());
     }
 
     #[test]
@@ -566,16 +790,21 @@ mod tests {
         format!(
             r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
                 "view_vertical_m": 0,
-                "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit}}}"#
+                "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit},
+                "sim_horizontal_m": 8, "sim_vertical_m": 8, "chunk_loads_per_tick": 4,
+                "interest_horizontal_m": 64, "interest_vertical_m": 16}}"#
         )
     }
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
-        "answers_in_flight": 4, "operator_requests": 4}"#;
+        "answers_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
+
+    const PLAYERS: &str =
+        r#""players": {"input_lead_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_height_m": 4}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {capacity}, {world}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {capacity}, {world}, {PLAYERS}}}"#
         ))
     }
 
@@ -589,13 +818,17 @@ mod tests {
         let checked = |name: &str, value: u32| {
             let mut capacity: serde_json::Value = serde_json::from_str(&format!("{{{CAPACITY}}}")).expect("JSON");
             capacity["capacity"][name] = value.into();
+            if name == "players" {
+                capacity["capacity"]["actors"] = value.max(1).into();
+            }
             let capacity = capacity.to_string();
             server_with(&capacity[1..capacity.len() - 1], 20, 5000, &world).is_ok()
         };
         assert!(checked("players", MAX_PLAYERS) && !checked("players", 0) && !checked("players", MAX_PLAYERS + 1));
         assert!(checked("pending_joins", 1) && !checked("pending_joins", 0));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
-        assert!(checked("outbox", 3) && !checked("outbox", 2), "a tick sends two datagrams and an edit one");
+        assert!(checked("outbox", 4) && !checked("outbox", 3), "a tick sends three datagrams and an edit one");
+        assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
         assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
     }

@@ -11,6 +11,7 @@ mod fifo;
 pub mod identity;
 mod inbox;
 pub mod metrics;
+pub mod movement;
 pub mod net;
 pub mod panic_hook;
 pub mod protocol;

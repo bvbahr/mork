@@ -9,7 +9,8 @@
     "input_ring": 64,
     "outbox": 64,
     "answers_in_flight": 32,
-    "operator_requests": 32
+    "operator_requests": 32,
+    "actors": 16
   },
   "world": {
     "terrain_seed": 1618033988749,
@@ -18,6 +19,17 @@
     "view_vertical_m": 48,
     "generation_threads": 2,
     "digests_per_tick": 8,
-    "stream_kbit_per_s": 8000
+    "stream_kbit_per_s": 8000,
+    "sim_horizontal_m": 8,
+    "sim_vertical_m": 8,
+    "chunk_loads_per_tick": 8,
+    "interest_horizontal_m": 96,
+    "interest_vertical_m": 48
+  },
+  "players": {
+    "input_lead_ticks": 15,
+    "spawn_x": 0,
+    "spawn_z": 0,
+    "spawn_height_m": 6
   }
 }
