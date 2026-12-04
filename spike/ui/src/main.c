@@ -3,6 +3,7 @@
 // shown on demand. This, the render thread, never touches Janet: it draws the latest list each
 // script thread finished, whatever that thread is doing, and applies the intents they emit to its
 // stand-in for the server's model (inventory_model). Intents also go to stdout, one per line.
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -227,9 +228,17 @@ static void run_uis(void) {
     draw_status(shown, count);
 }
 
+// Set by SIGUSR1: whoever started the shot has seen what it waited for.
+static volatile sig_atomic_t shot_asked;
+
+static void ask_for_shot(int signal) {
+    (void)signal;
+    shot_asked = 1;
+}
+
 static bool shot_due(void) {
     if (app.frame_index < app.options.frames) return false;
-    if (app.options.seconds <= 0.0) return true;
+    if (shot_asked || app.options.seconds <= 0.0) return true;
     return clock_ns_to_ms(clock_wall_ns() - app.started_ns) >= app.options.seconds * 1000.0;
 }
 
@@ -271,6 +280,7 @@ static void frame(void) {
 
 int main(int argc, char *argv[]) {
     if (!options_parse(argc, argv, &app.options)) return 2;
+    if (app.options.shot_path) signal(SIGUSR1, ask_for_shot);
     SurfaceDesc desc = {
         .width = 1024,
         .height = 720,

@@ -8,11 +8,11 @@ out=$1 variant=${2:-normal}
 render_shots "$variant" "$0" "$@"
 mkdir -p "$out"
 script="$here/scripts/adversarial/legit_busy.janet" log="$out/pause.log"
-# shot.sh becomes the client, so this is its pid. It runs well past the 2.6 s of stalls after a
-# load that a busy host may hold up for a second or two.
-"$here/scripts/shot.sh" "$variant" "$out/pause.png" --script "$script" --seconds 6 > "$log" 2>&1 &
+# shot.sh becomes the client, so this is its pid. It is asked for its shot once the stalls are
+# over; the seconds only bound a run that never loads.
+"$here/scripts/shot.sh" "$variant" "$out/pause.png" --script "$script" --seconds 60 > "$log" 2>&1 &
 client=$!
-waitfor --file "$log" --contains "panel: loaded $script" --timeout 20s > /dev/null \
+log_wait "$log" "panel: loaded $script" 1 30 \
     || { echo "pause: FAILED, the client never loaded $script; see $log"; exit 1; }
 # The sleeps are the stalls and the time between them, not waits.
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -21,6 +21,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     kill -CONT "$client"
     sleep 0.1
 done
+ask_for_shot "$client"
 wait "$client"
 if grep -q -e '^ui script:' "$log"; then
     grep -e '^ui script:' "$log"

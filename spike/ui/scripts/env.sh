@@ -15,6 +15,30 @@ egl_include=$deps/egl/include
 # The client binary of a build variant.
 client_of() { echo "$spike_out/$1/ui-spike"; }
 
+# Waits until `log` holds `text` `count` times, as the client writes it: true then, false once
+# `seconds` pass first. `log_wait <log> <text> <count> <seconds>`
+# A client that ends without the text costs the whole wait: until the caller reaps it, it stays a
+# zombie, which `tail --pid` takes for alive. tail feeds grep through a fifo rather than a pipe, so
+# it can be ended the moment grep is done: in a pipe it would linger until its next write.
+log_wait() {
+    log_wait_fifo="$1.wait"
+    rm -f "$log_wait_fifo"
+    mkfifo "$log_wait_fifo"
+    tail -n +1 -f "$1" > "$log_wait_fifo" &
+    log_wait_tail=$!
+    # Counted, not printed to /dev/null: grep stops at the first match when its output is
+    # /dev/null, and then never sees the rest.
+    log_wait_found=$(timeout "$4" grep -c -m "$3" -F -- "$2" < "$log_wait_fifo" || true)
+    kill "$log_wait_tail" 2> /dev/null || true
+    wait "$log_wait_tail" 2> /dev/null || true
+    rm -f "$log_wait_fifo"
+    [ "${log_wait_found:-0}" -ge "$3" ]
+}
+
+# Asks the client `pid` for its shot now, rather than when its --seconds pass; one already gone is
+# left to the caller's checks.
+ask_for_shot() { kill -USR1 "$1" 2> /dev/null || true; }
+
 # The status the client exits with when a headless run finds no hardware GPU.
 client_no_gpu=3
 

@@ -11,7 +11,7 @@ log="$out/$name-rss.log"
 # shot.sh becomes the client, so this is its pid.
 "$here/scripts/shot.sh" normal "$out/$name-rss.png" --script "$script" --frames "$frames" > "$log" 2>&1 &
 client=$!
-waitfor --file "$log" --contains "panel: loaded $script" --timeout 20s > /dev/null \
+log_wait "$log" "panel: loaded $script" 1 30 \
     || { echo "rss: the client never loaded $script; see $log"; exit 1; }
 # The sleep is the sampling period, not a wait.
 while kill -0 "$client" 2>/dev/null; do

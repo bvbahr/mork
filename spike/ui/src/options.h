@@ -36,8 +36,9 @@ typedef struct Options {
     bool headless;           // a shot drawn offscreen on a hardware GPU, with no window
     Gesture gesture;         // during a shot
     int frames;              // frames a shot draws at least before it is taken
-    double seconds;          // if above 0, how long after start a shot is taken, at the earliest:
-                             // headless frame rates vary too much for checks that take wall time
+    double seconds;          // if above 0, how long after start a shot waits, unless SIGUSR1 asks
+                             // for it sooner: a check that waits on the client's log asks once it
+                             // has seen what it waits for, and gives this as the bound
     bool stats;              // print frame timings at exit
 } Options;
 

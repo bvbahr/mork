@@ -18,7 +18,8 @@ static bool usage(void) {
                     "                 [--half] [--rotate]]\n"
                     "a <key> is tab, up, down, left, right, enter or space\n"
                     "an <id> is a node's :id keyword, or <grid>:<x>:<y> for a cell of an item grid\n"
-                    "--headless draws on a hardware GPU with no window; with none, it exits with status 3\n");
+                    "--headless draws on a hardware GPU with no window; with none, it exits with status 3\n"
+                    "SIGUSR1 takes the shot before --seconds have passed, once --frames are drawn\n");
     return false;
 }
 

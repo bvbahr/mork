@@ -12,13 +12,17 @@ script="$out/reload.janet" log="$out/reload.log"
 # Swapped whole, so the client never loads half a file.
 swap() { cat > "$script.new" && mv "$script.new" "$script"; }
 swap < "$here/scripts/adversarial/infinite_loop.janet"
-"$here/scripts/shot.sh" "$variant" "$out/reload.png" --script "$script" --seconds 2.5 > "$log" 2>&1 &
+# shot.sh becomes the client, so this is its pid. It is asked for its shot once the last step is
+# seen; the seconds only bound a run whose step never comes.
+"$here/scripts/shot.sh" "$variant" "$out/reload.png" --script "$script" --seconds 60 > "$log" 2>&1 &
 client=$!
-step() { waitfor --file "$log" --contains "$1" --timeout 20s > /dev/null || echo "reload: no \"$1\" in $log"; }
-step 'was interrupted after'
+step() { log_wait "$log" "$1" "$2" 30 || echo "reload: no \"$1\" in $log"; }
+step 'was interrupted after' 1
 printf '(defn ui [vm]\n' | swap
-step 'unexpected end of source'
+step 'unexpected end of source' 1
 swap < "$here/ui/main.janet"
+step "panel: loaded $script" 2
+ask_for_shot "$client"
 wait "$client"
 errors=$(grep -c -e '^ui script:' "$log" || true)
 loads=$(grep -c -e "^panel: loaded $script" "$log" || true)
