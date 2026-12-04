@@ -84,24 +84,38 @@ impl Report {
     }
 }
 
-/// Prints the reports at `paths` side by side, a column per report and edge (named by the
-/// report's host, and renderer if it has one, when there are several): p50 / p99 / max per measure.
+/// Names a report's columns: by its host, and its renderer if it has one, so one host's GPU and
+/// software runs stay apart; by its path when an earlier report already took that name.
+fn source_name(path: &str, text: &str, taken: &[String]) -> std::io::Result<String> {
+    let host = text.lines().find_map(|l| l.strip_prefix("# host ")).unwrap_or(path);
+    // The renderer line is GL_RENDERER / GL_VERSION; the version adds nothing to tell GPUs apart.
+    let renderer = text.lines().find_map(|l| l.strip_prefix("# renderer ")).map(|r| r.split(" / ").next().unwrap_or(r));
+    let name = renderer.map_or_else(|| host.to_string(), |r| format!("{host} {r}"));
+    if !taken.contains(&name) {
+        return Ok(name);
+    }
+    if !taken.iter().any(|t| t == path) {
+        return Ok(path.to_string());
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{path} is given twice")))
+}
+
+/// Prints the reports at `paths` side by side, a column per report and edge (named by
+/// `source_name` when there are several): p50 / p99 / max per measure.
 pub fn compare(paths: &[String]) -> std::io::Result<()> {
     let mut measures: Vec<(String, String)> = Vec::new();
+    let mut sources: Vec<String> = Vec::new();
     let mut columns: Vec<String> = Vec::new();
     let mut cells = std::collections::HashMap::new();
     for path in paths {
         let text = std::fs::read_to_string(path)?;
-        let host = text.lines().find_map(|l| l.strip_prefix("# host ")).unwrap_or(path);
-        // A client's report also names its renderer, so one host's GPU and software runs stay apart.
-        let renderer = text.lines().find_map(|l| l.strip_prefix("# renderer ")).and_then(|r| r.split_whitespace().next());
-        let host = renderer.map_or_else(|| host.to_string(), |r| format!("{host} {r}"));
+        let source = source_name(path, &text, &sources)?;
         for line in text.lines().filter(|l| !l.starts_with('#') && !l.starts_with("edge\t")) {
             let f: Vec<&str> = line.split('\t').collect();
             if f.len() < 8 {
                 continue;
             }
-            let column = if paths.len() > 1 { format!("{host} {}", f[0]) } else { f[0].to_string() };
+            let column = if paths.len() > 1 { format!("{source} {}", f[0]) } else { f[0].to_string() };
             if !columns.contains(&column) {
                 columns.push(column.clone());
             }
@@ -117,16 +131,20 @@ pub fn compare(paths: &[String]) -> std::io::Result<()> {
             };
             cells.insert((column, key), cell);
         }
+        sources.push(source);
     }
+    // Renderer names run long, so a column is as wide as its name.
+    let width = |column: &String| column.len().max(32);
     print!("\n{:<44} {:<6}", "measure (p50 / p99 / max)", "unit");
     for column in &columns {
-        print!(" {column:<32}");
+        print!(" {column:<w$}", w = width(column));
     }
     println!();
     for key in &measures {
         print!("{:<44} {:<6}", key.0, key.1);
         for column in &columns {
-            print!(" {:<32}", cells.get(&(column.clone(), key.clone())).map_or("", String::as_str));
+            let cell = cells.get(&(column.clone(), key.clone())).map_or("", String::as_str);
+            print!(" {cell:<w$}", w = width(column));
         }
         println!();
     }
