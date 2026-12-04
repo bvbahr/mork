@@ -24,12 +24,19 @@ typedef struct UiWindow {
     UiPool draw_pool;
     bool imgui;
     UiViewModel model;
-    /* The last frame's: where its buttons were, and whether the player's input is the UI's. */
+    /* The last frame's: where its buttons were, whether the player's input is the UI's, the
+       revision of the view model its list showed, and whether the script was stopped. */
     UiRendered rendered;
+    uint64_t rendered_revision;
+    bool stopped;
     /* The clicks the client is still to make by itself (Options.ui_clicks), and whether the one
-       under way has pressed the button and releases it this frame. */
+       under way has pressed the button and releases it this frame. The next waits for a list that
+       shows what the last one did: one drawn past the model's revision when it was let go. */
     const char *clicks;
     bool pressing;
+    uint64_t clicked_revision;
+    /* Where the button to press stood the frame before. */
+    float aim[2];
 } UiWindow;
 
 /* Loads the UI mod from the content and starts it; after sokol_gfx is set up. False, after saying
@@ -47,8 +54,9 @@ UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit);
 /* Draws the UI, inside the pass to the window. */
 void ui_window_draw(const UiWindow *ui);
 
-/* Whether every click the command line asked for is made. */
-bool ui_window_clicks_made(const UiWindow *ui);
+/* Whether every click the command line asked for is made, and the UI shows the visit as it last
+   saw it, or never will as its script is stopped. */
+bool ui_window_settled(const UiWindow *ui);
 
 /* Stops the script and Dear ImGui, and frees the block unless the script's thread kept it. */
 void ui_window_close(UiWindow *ui);

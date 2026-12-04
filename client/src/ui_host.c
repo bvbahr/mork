@@ -206,6 +206,7 @@ static void run_frame(UiHost *host)
     record_frame_cpu(host, cpu_ns);
     if (built) {
         list->seq = ++host->list_seq;
+        list->revision = view->revision;
         triple_buffer_publish(&host->lists);
     }
     atomic_store_explicit(&host->script_live, ui_pool_live(&host->script.pool), memory_order_relaxed);

@@ -253,7 +253,7 @@ static bool shown(void)
 {
     bool views_flown = app.options.view_shots_dir == nullptr || !app.world || !app.visit.ok
                     || camera_path_done(&app.path);
-    return visit_done(&app.visit) && views_flown && ui_window_clicks_made(&app.ui);
+    return visit_done(&app.visit) && views_flown && ui_window_settled(&app.ui);
 }
 
 /* What the player asked for through the UI. */

@@ -118,6 +118,11 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
         if (clicked) {
             rendered->intent = cmd->intent;
         }
+        /* A window is laid out unseen on the frame it appears, where nothing can be pressed and
+           its buttons are not yet where they will be. */
+        if (igIsWindowAppearing()) {
+            return;
+        }
         ImVec2 min = igGetItemRectMin();
         ImVec2 max = igGetItemRectMax();
         rendered->pressable[cmd->intent] = true;

@@ -53,16 +53,21 @@ static bool clicks_valid(const char *clicks)
     return true;
 }
 
-bool ui_window_clicks_made(const UiWindow *ui)
+static bool clicks_made(const UiWindow *ui)
 {
     return ui->clicks == nullptr || *ui->clicks == '\0';
+}
+
+bool ui_window_settled(const UiWindow *ui)
+{
+    return clicks_made(ui) && (ui->stopped || ui->rendered_revision == ui->model.revision);
 }
 
 /* Presses the button of the next click once the last frame drew it, and lets go the frame after,
    through Dear ImGui's input as the player's mouse would. */
 static void click(UiWindow *ui)
 {
-    if (ui_window_clicks_made(ui)) {
+    if (clicks_made(ui)) {
         return;
     }
     size_t length;
@@ -70,11 +75,21 @@ static void click(UiWindow *ui)
     if (ui->pressing) {
         simgui_add_mouse_button_event(0, false);
         ui->pressing = false;
+        ui->clicked_revision = ui->model.revision;
         ui->clicks += length + (ui->clicks[length] == ',');
         printf("ui: clicked %s\n", UI_INTENT_VERBS[intent]);
         fflush(stdout);
-    } else if (ui->rendered.pressable[intent]) {
-        simgui_add_mouse_pos_event(ui->rendered.at[intent][0], ui->rendered.at[intent][1]);
+    } else if (ui->rendered_revision > ui->clicked_revision && ui->rendered.pressable[intent]) {
+        /* A window that has just appeared may still be fitting itself to what it holds, and move
+           its button: the press waits until the button stands where it stood the frame before. */
+        const float *at = ui->rendered.at[intent];
+        bool steady = at[0] == ui->aim[0] && at[1] == ui->aim[1];
+        ui->aim[0] = at[0];
+        ui->aim[1] = at[1];
+        if (!steady) {
+            return;
+        }
+        simgui_add_mouse_pos_event(at[0], at[1]);
         simgui_add_mouse_button_event(0, true);
         ui->pressing = true;
     }
@@ -238,6 +253,8 @@ UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit)
     });
     bool was_interactive = ui->rendered.interactive;
     ui->rendered = ui_render(&view);
+    ui->rendered_revision = view.list->revision;
+    ui->stopped = view.disabled;
     /* Input the UI stops taking mid-press must not stay held for its next screen. */
     if (was_interactive != ui->rendered.interactive) {
         simgui_add_focus_event(ui->rendered.interactive);
