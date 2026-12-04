@@ -92,9 +92,11 @@ static const char *const TERRAIN_VS =
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
 
-/* The light the sim reads, unrounded and interpolated between corners each at least as bright as
-   the voxel in front of them, so the picture is never darker than the sim (D-DN5S2O3ILYK6OQWP).
-   Colours are sRGB; light scales them in linear terms. */
+/* The light level is interpolated, unrounded, between corners each at least as bright as the voxel
+   in front of them, so the level a face is shaded from is never below the sim's
+   (D-DN5S2O3ILYK6OQWP). Occlusion and the face's share then scale its brightness by content's
+   factors, which shade the face without changing the level. Colours are sRGB; light scales them
+   in linear terms. */
 static const char *const TERRAIN_FS =
     "#version 430\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
