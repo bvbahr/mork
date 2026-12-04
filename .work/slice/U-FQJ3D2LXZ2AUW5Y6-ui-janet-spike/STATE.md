@@ -52,23 +52,23 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: this sokol drops simgui_render (simgui_flush before the pass, simgui_draw inside); sokol_app needs gnu17; injected ImGui clicks land three frames later
-- [ ] learning: Janet stopped by the watchdog or memory limit is parked until its file changes, not re-run, or it hitches every frame; long C built-ins (string/repeat, fillers, sort on large input) stay a residual hitch risk bounded only by memory
-- [ ] decision: UI Janet VM on its own thread, lowered into a bounded C draw list; only the draw list reaches ImGui
-- [ ] learning: Janet C built-ins (=, <, sort, string/format) on shared-subtree DAGs run unbounded and ignore interrupts; the host must abandon the VM thread, and real code should guard or replace those built-ins
-- [ ] learning: :on-drop is the one place a tree carries a function, called by the host inside the budgeted frame; everything else stays plain data
-- [ ] backlog: a few audited string and math helpers (split, floor, mapcat) for UI scripts, and window placement relative to other windows
-- [ ] perf: done: script frame p50/p99 1.32/2.30 ms at step 4; fit preview 2 µs. Not done: profile of the script frame; turd1 numbers. Gaps: script frame over the 1 ms p50 target since step 4 (step 5 aims to bring it back).
-- [ ] backlog: adversarial scripts for the step-5 nodes (:panes, :pile, :entry, actions, timed bars, bad nodes inside a pane)
-- [ ] perf: gap: script frame p99 1.14 ms on this host, over the 1 ms target; next is cutting what ui allocates per frame
-- [ ] backlog: reload and other checks race the client's start with fixed sleeps; rob1 (4.3 s Xvfb start) fails reload 1 run in 3. Checks wait for a ready line instead.
-- [ ] backlog: the UI client renders through Xvfb (llvmpipe) when headless; adopt the EGL device path the other spikes use
-- [ ] learning: headless frames run unpaced, so a bench needs a wall-time bound or the script thread is barely timed
-- [ ] learning: sokol_imgui must be built without sokol_app to run headless; the client feeds ImGui the window's input itself
-- [ ] decision: libEGL stays loaded at exit, unlike chunk-light's seam: unloading it shows the NVIDIA driver's memory as leaked under ASan and fails TSan
-- [ ] backlog: perf: cut what the inventory's ui allocates per frame (script frame p99 over 1 ms)
-- [ ] learning: a check that waits on a client's log must empty the log before the client starts, or it matches the last run's text and signals a client with no handler yet
-- [ ] learning: test fixtures that must fit a time budget are sized for the slowest host and build (rob1 under ASan), or the check fails there for the fixture's own cost
+- [x] learning: sokol drops simgui_render, gnu17, clicks three frames late → L-NAOHFXKG7EB6FDVD
+- [x] learning: stopped scripts are parked until their file changes; long C built-ins stay a hitch risk → L-7GLUWSJLDEN4EJDI
+- [x] decision: UI VM on its own thread, lowered into a bounded C draw list → D-LA45IPBMOXEW5VSL (Janet provisional, Luau probe B-YSDGZNZBT5MUJNM4)
+- [x] learning: Janet C built-ins on shared-subtree DAGs ignore interrupts; the host abandons the thread → L-7GLUWSJLDEN4EJDI
+- [x] learning: :on-drop is the one place a tree carries a function → L-BGNERF3LDCTI7GLK
+- [x] backlog: audited string and math helpers, window placement → B-PLGINX3NRFRHNRW2
+- [x] perf: done: script frame measured at every step, here and headless on rob1's Radeon (200 items: 0.96/1.19 ms p50/p99; GC 0.21/0.30 ms, heap about 310 KiB flat; draw list 0.11 ms); the GC fix halved GC by dropping the core image from the VM; suite 9–18 s on rob1. Not done: profile of the ui call; turd1 numbers (rob1 is the reference). Gaps: p99 over the 1 ms target, mostly the script's own ui call → B-VCXUJSR73UYBZJ4Y.
+- [x] backlog: adversarial scripts for the step-5 nodes → done in the fix round (76 scripts)
+- [x] perf: gap: script frame p99 over 1 ms → B-VCXUJSR73UYBZJ4Y
+- [x] backlog: checks race the client's start → done (log_wait, start_logged); lessons → L-QVANECC5AZS4TZCJ
+- [x] backlog: render headless through EGL → done in the fix round
+- [x] learning: headless frames run unpaced; benches need a wall-time bound → L-QVANECC5AZS4TZCJ
+- [x] learning: sokol_imgui without sokol_app to run headless → L-NAOHFXKG7EB6FDVD
+- [x] decision: libEGL stays loaded at exit → D-CLC25LSXMEWM57O4
+- [x] backlog: perf: cut per-frame allocation in ui → B-VCXUJSR73UYBZJ4Y
+- [x] learning: empty a check's log before its client starts → L-QVANECC5AZS4TZCJ
+- [x] learning (→ L-QVANECC5AZS4TZCJ): test fixtures that must fit a time budget are sized for the slowest host and build (rob1 under ASan), or the check fails there for the fixture's own cost
 
 ## Log
 - 2026-12-04 initialized
