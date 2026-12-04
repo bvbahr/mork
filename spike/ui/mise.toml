@@ -55,6 +55,12 @@ description = "Check that hung scripts past their interrupt are abandoned at mos
 depends = ["build"]
 run = "scripts/abandon.sh $SHOT_DIR"
 
+[tasks.builtins]
+description = "Check that each Luau built-in the environment leaves out is refused, though the compiler has a fast call for it"
+depends = ["build"]
+env = { MORK_UI_HOST = "luau" }
+run = "scripts/builtins.sh $SHOT_DIR"
+
 [tasks.pause]
 description = "Check that pausing the client from outside leaves a busy UI running"
 depends = ["build"]

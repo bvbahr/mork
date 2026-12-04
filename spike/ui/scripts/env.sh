@@ -16,12 +16,14 @@ esac
 script_ext=$ui_host
 # What a script of this language that does not parse is, and the error the host reports for it.
 case "$ui_host" in
-    # hang_case: the script that hangs inside one C call, which an interrupt cannot stop. Luau has
-    # none, as its patterns are off and its other built-ins are linear in memory the pool bounds.
+    # hang_case: the script that hangs inside one C call, which an interrupt cannot stop; hang_env:
+    # what the client needs in its environment for it to. Luau's library has no such call, as its
+    # patterns and sort poll the interrupt and find is linear, so the test build leaves its find
+    # as Luau writes it, whose search is quadratic.
     janet) broken_script='(defn ui [vm]' broken_error='unexpected end of source' comment='#'
-           hang_case=eq_dag_hang ;;
+           hang_case=eq_dag_hang hang_env="" ;;
     luau) broken_script='local function ui(vm' broken_error="Expected ')' (to close '(' at line 1)" comment='--'
-          hang_case="" ;;
+          hang_case=find_long hang_env=MORK_UI_TEST_UNGUARDED_LIBRARY=1 ;;
 esac
 
 # The Khronos EGL headers, pinned as chunk-light pins them; setup fetches them into the deps dir.
