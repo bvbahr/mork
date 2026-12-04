@@ -2,6 +2,8 @@
 //! test. It is the only unsafe code the scenario tests need, because the core lives in a
 //! caller-owned block.
 
+#![allow(unsafe_code)]
+
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::net::SocketAddr;
 use std::ptr::NonNull;

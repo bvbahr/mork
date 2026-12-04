@@ -1,6 +1,9 @@
 //! Fixed-capacity single-producer single-consumer ring: the allocation-free queue between the
 //! API thread and the runtime. It lives inside the client's block.
 
+// Slots are written and read through `UnsafeCell` under the ring's single-producer, single-consumer protocol.
+#![allow(unsafe_code)]
+
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 use std::sync::atomic::AtomicUsize;

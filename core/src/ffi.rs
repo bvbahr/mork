@@ -3,6 +3,9 @@
 //! Every function taking a `MorkCore*` needs one from `mork_core_init` that is not shut down;
 //! a null handle is refused.
 
+// Raw pointers from C are the whole job of this module.
+#![allow(unsafe_code)]
+
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::NonNull;
 use std::net::SocketAddr;

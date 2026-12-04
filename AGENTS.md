@@ -2,6 +2,11 @@
 
 Work here runs through dev-proc (`.work/`). These rules add to it.
 
+## Pillars
+
+`PILLARS.md` holds the rules every change is held to, in C and in Rust: content and code, typed moddability, zero
+drift, static analysis. Read it before adding a value, a mechanism or a lint.
+
 ## Unit records live on main
 
 `.work/` is edited on main only. An agent working on another branch reports its evidence and harvest to the lead,

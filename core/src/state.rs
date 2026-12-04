@@ -1,6 +1,9 @@
 //! The core's process state, living entirely inside the block the client hands to init, and the
 //! state machine `pump` advances.
 
+// The state is placed in, and read back from, memory the client owns.
+#![allow(unsafe_code)]
+
 use std::ffi::{CStr, c_char};
 use std::mem::{align_of, size_of};
 use std::net::SocketAddr;
