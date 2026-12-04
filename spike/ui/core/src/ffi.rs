@@ -90,7 +90,7 @@ fn rect(x: i32, y: i32, fw: i32, fh: i32, rotated: i32) -> Result<Rect> {
 }
 
 /// # Safety
-/// Each output is null or writable.
+/// Each output is null, which refuses the call, or writable.
 unsafe fn write_rect(rect: Rect, x: *mut i32, y: *mut i32, w: *mut i32, h: *mut i32) -> Result<()> {
     let (x, y, w, h) = unsafe { (out(x)?, out(y)?, out(w)?, out(h)?) };
     (*x, *y, *w, *h) = (rect.x as i32, rect.y as i32, rect.w as i32, rect.h as i32);
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn mork_inv_quick_transfer(
 /// Pure placed-rectangle turn, with the same reversible snapping as `mork_inv_rotate`.
 ///
 /// # Safety
-/// Each output is null or writable.
+/// Each output is null, which refuses the call, or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_inv_turn_rect(
     x: i32,
@@ -418,7 +418,7 @@ pub unsafe extern "C" fn mork_inv_turn_rect(
 /// left and top in those units, and its nearest-cell rectangle, half-cell ties positive.
 ///
 /// # Safety
-/// Each output is null or writable.
+/// Each output is null, which refuses the call, or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_inv_centered(
     center_x: i64,

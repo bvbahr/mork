@@ -16,3 +16,5 @@ include = ["Error", "MorkDrop"]
 
 [export.rename]
 "Error" = "MorkInvCode"
+"COORDINATE_UNIT" = "MORK_COORDINATE_UNIT"
+"MAX_SIDE" = "MORK_MAX_SIDE"
