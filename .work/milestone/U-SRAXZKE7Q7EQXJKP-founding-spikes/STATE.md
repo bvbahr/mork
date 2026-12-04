@@ -34,6 +34,7 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Stack spike: first criterion met (D-25NNWIRHCCKJBMSL, D-2ALCNHCOIESHETD5) except the real-Windows run, which waits for CI (owner ruling, B-62X67LUUJ2HQHUJN)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,3 +50,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-04 owner (BR): UI mods are Janet, not Luau ("i'm leaning janet"), confirmed once the probe showed a sandbox and memory limit are feasible
 - 2026-12-04 owner (BR) accepted the review's spike changes: Linux-vs-Windows worldgen hash, memory phases, the skylight edit above the interest volume, 300 composed actors, and dropping cascaded sun shadows
 - 2026-12-04 UI spike narrowed to Janet only, after the embedding probe (report: janet-embed.md beside this file; probe in /scratch/agent2/mork/janet-probe/)
+- 2026-12-04 stack spike closed with D-25NNWIRHCCKJBMSL and D-2ALCNHCOIESHETD5 and amendments to D-EXHBTKQYWWCHTYMC and D-WAITJHUJJGGWCIPM; its first criterion is met except the real-Windows run, which waits for CI (owner ruling)
