@@ -60,18 +60,25 @@ void ui_pool_free(UiPool *pool, void *allocation)
     POISON(allocation, usable);
 }
 
-/* TLSF's own realloc would grow in place, reading and writing poisoned memory under ASan. */
+/* TLSF's own realloc would grow in place, reading and writing poisoned memory under ASan. A block
+   that already holds `bytes` stays where it is, its tail poisoned, so that a shrink never fails:
+   Luau takes one that does for a broken allocator. */
 void *ui_pool_realloc(UiPool *pool, void *old, size_t bytes)
 {
     if (old == nullptr) {
         return ui_pool_alloc(pool, bytes);
     }
+    size_t kept = tlsf_block_size(old);
+    if (bytes <= kept) {
+        UNPOISON(old, bytes);
+        POISON((unsigned char *)old + bytes, kept - bytes);
+        return old;
+    }
     void *moved = ui_pool_alloc(pool, bytes);
     if (moved == nullptr) {
         return nullptr;
     }
-    size_t kept = tlsf_block_size(old);
-    memcpy(moved, old, kept < bytes ? kept : bytes);
+    memcpy(moved, old, kept);
     ui_pool_free(pool, old);
     return moved;
 }
