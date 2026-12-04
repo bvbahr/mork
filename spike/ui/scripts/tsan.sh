@@ -1,6 +1,6 @@
 #!/bin/sh
-# Races between the render and script threads show up where they meet: clicks, reload, interrupt
-# and abandonment. `tsan.sh <out dir>` runs those paths in the TSan build and counts its reports.
+# Races between the render and script threads show up where they meet: events and intents,
+# reload, interrupt and abandonment. `tsan.sh <out dir>` runs those paths in the TSan build and counts its reports.
 set -u
 out=$1
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,6 +12,9 @@ run() {
     echo "$name: exit $?, $(grep -c 'WARNING: ThreadSanitizer' "$out/$name.log") TSan reports"
 }
 run click --click drop
+run inventory_drop --script "$here/ui/inventory.janet" --hud "$here/ui/hud.janet" --open-inventory \
+    --drop pockets-0,pockets-7
 for script in infinite_loop eq_dag_hang v_load_eq load_loop alloc_bomb; do
     run "$script" --script "$here/scripts/adversarial/$script.janet" --frames 2000
 done
+run drop_loop --script "$here/scripts/adversarial/drop_loop.janet" --frames 2000 --drop a,b

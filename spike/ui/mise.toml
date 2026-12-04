@@ -13,6 +13,14 @@ run = "scripts/build.sh"
 description = "Run the client in a window"
 run = "/scratch/agent2/mork/build/ui-spike/normal/ui-spike"
 
+[tasks.inventory]
+description = "Run the client with the HUD; I or Tab opens the inventory, 1-8 hold a hotbar item"
+run = "/scratch/agent2/mork/build/ui-spike/normal/ui-spike --script ui/inventory.janet --hud ui/hud.janet"
+
+[tasks.inventory-shots]
+description = "Shoot the inventory open, with a tooltip, a menu, mid-drag, after a move, with the backpack open, and the HUD alone"
+run = "scripts/inventory_shots.sh $SHOT_DIR/step3"
+
 [tasks.shot]
 description = "Render headless, click the Drop button and save a screenshot"
 run = "scripts/shot.sh normal $SHOT_DIR/shot.png --click drop"
