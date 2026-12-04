@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
@@ -475,4 +476,51 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     assert_eq!(view.state, MorkConnState::Connected, "a refusal is an answer, not a violation");
     assert_eq!(modest.view().world.wants_refused, 0);
     assert_eq!(server.stats().sessions_ended_lost, 0);
+}
+
+/// Each player walks its own circle, so that they spread out as they would in play.
+fn walk_for(span: Duration, players: &mut [ScriptedClient]) {
+    let until = Instant::now() + span;
+    while Instant::now() < until {
+        for (n, player) in players.iter_mut().enumerate() {
+            let heard = player.view().last_server_tick;
+            let yaw = u16::try_from((heard * 300 + n as u64 * 8000) % 65536).expect("wrapped to a turn");
+            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
+    const PLAYERS: usize = 8;
+    const WALKING: Duration = Duration::from_secs(5);
+    let server = start_server(TICK_HZ, None);
+    let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
+    for player in &mut players {
+        player.connect(server.local_addr());
+        player.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    }
+    for player in &mut players {
+        player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    }
+
+    walk_for(Duration::from_secs(1), &mut players);
+    let before = server.stats().connections;
+    walk_for(WALKING, &mut players);
+    let after = server.stats().connections;
+    let steady =
+        before.iter().zip(&after).map(|(before, after)| after.sent_kbit_per_s_since(before)).max().unwrap_or(0);
+
+    let stats = server.stop();
+    println!(
+        "walk: {PLAYERS} players walking for {WALKING:?}; steady {steady} kbit/s to the busiest; tick work {}; \
+         inputs late {}, refused {}",
+        stats.busy, stats.inputs_late, stats.inputs_refused
+    );
+    assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+    assert!(steady <= STEADY_KBIT_LIMIT, "walking costs {steady} kbit/s to a player");
+    assert!(steady > 0, "nothing was sent to the players");
+    assert_eq!(stats.missed_ticks, 0);
+    assert_eq!(stats.inputs_refused, 0);
 }
