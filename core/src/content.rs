@@ -502,6 +502,7 @@ pub struct ViewContent {
     pub sky: SkyContent,
     pub fog: FogContent,
     pub light: LightCurveContent,
+    pub actor_light: ActorLightContent,
     /// Each block's colour, sRGB, keyed by its name; every block but air, which is not drawn.
     pub blocks: BTreeMap<String, [u8; 3]>,
     pub camera: CameraContent,
@@ -547,6 +548,17 @@ pub struct LightCurveContent {
     pub floor: f32,
     pub occluded: f32,
     pub faces: [f32; 6],
+}
+
+/// What light looks like on an actor, of full brightness: `sun` on a face square to the sun, and
+/// the sky's from `sky_below` on a face looking down to `sky_above` on one looking up. Actors are
+/// lit by the sun and sky, not by the terrain's light levels.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ActorLightContent {
+    pub sun: f32,
+    pub sky_below: f32,
+    pub sky_above: f32,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -606,6 +618,13 @@ impl Content for ViewContent {
             return Err(format!(
                 "light.occluded {} or light.faces {:?} has a scale outside (0, 1]",
                 light.occluded, light.faces
+            ));
+        }
+        let actor = self.actor_light;
+        if ![actor.sun, actor.sky_below, actor.sky_above].iter().all(|scale| (0.0..=1.0).contains(scale)) {
+            return Err(format!(
+                "actor_light.sun {}, sky_below {} or sky_above {} is outside [0, 1]",
+                actor.sun, actor.sky_below, actor.sky_above
             ));
         }
         let drawn = &NAMES[1..];
@@ -872,6 +891,10 @@ mod tests {
         assert!(near(0.0).validate().is_err() && near(1.0).validate().is_err());
         let sun = |sun| ViewContent { sky: SkyContent { sun, ..shipped.sky }, ..shipped.clone() };
         assert!(sun([0.0; 3]).validate().is_err() && sun([f32::NAN, 1.0, 0.0]).validate().is_err());
+        let actor_sun =
+            |sun| ViewContent { actor_light: ActorLightContent { sun, ..shipped.actor_light }, ..shipped.clone() };
+        assert!(actor_sun(-0.1).validate().is_err() && actor_sun(1.1).validate().is_err());
+        assert!(actor_sun(f32::NAN).validate().is_err());
     }
 
     #[test]

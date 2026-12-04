@@ -12,18 +12,16 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
 /* Content's sun and sky, and its fog, which fades to the sky as the terrain's does. Vertex colours
    are linear; the target is not. */
 #define LIGHTING                                                                                                       \
-    /* The sun's share of a face square to it, and the sky's of a face looking down and up. */                        \
-    "const float DIRECT = 0.9;\n"                                                                                      \
-    "const float SKY_BELOW = 0.18;\n"                                                                                  \
-    "const float SKY_ABOVE = 0.38;\n"                                                                                  \
     "const float GAMMA = 2.2;\n"                                                                                       \
     "uniform vec4 sky;\n"                                                                                              \
     "uniform vec4 sun;\n"                                                                                              \
     "uniform vec4 fog;\n"                                                                                              \
+    /* The sun's share of a face square to it, and the sky's of a face looking down and up. */                        \
+    "uniform vec4 shares;\n"                                                                                           \
     "vec3 lit(vec3 albedo, vec3 n, float distance) {\n"                                                                \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
-    "  vec3 c = albedo * (DIRECT * direct + mix(SKY_BELOW, SKY_ABOVE, hemi));\n"                                       \
+    "  vec3 c = albedo * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"                                       \
     "  float fogged = clamp((distance - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                        \
     "  return mix(pow(c, vec3(1.0 / GAMMA)), sky.rgb, fogged);\n"                                                      \
     "}\n"
@@ -102,6 +100,7 @@ static sg_pipeline make_actor_pipeline(void)
                 [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sun" },
                 [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
+                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "shares" },
             },
         },
         .views[0].texture = {
@@ -154,6 +153,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .sky = { sky[0], sky[1], sky[2], 1.0f },
         .sun = { sun[0], sun[1], sun[2], 0.0f },
         .fog = { view->fog_start_m, view->fog_end_m },
+        .shares = { view->actor_sun_share, view->actor_sky_below_share, view->actor_sky_above_share },
     };
     uint32_t kinds = 0;
     if (mork_core_actor_kinds(core, &kinds) != MorkResult_Ok || kinds > MORK_MAX_ACTOR_KINDS) {

@@ -123,6 +123,11 @@ pub struct MorkViewSettings {
     pub light_occluded: f32,
     /// By face, in `-x, +x, -y, +y, -z, +z` order.
     pub light_faces: [f32; 6],
+    /// An actor's face's share of full brightness from the sun square to it, and from the sky
+    /// looking down and up.
+    pub actor_sun_share: f32,
+    pub actor_sky_below_share: f32,
+    pub actor_sky_above_share: f32,
     /// By block id; air's is unused.
     pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
     pub travel_ms: u32,
@@ -171,6 +176,9 @@ impl MorkViewSettings {
             light_floor: content.light.floor,
             light_occluded: content.light.occluded,
             light_faces: content.light.faces,
+            actor_sun_share: content.actor_light.sun,
+            actor_sky_below_share: content.actor_light.sky_below,
+            actor_sky_above_share: content.actor_light.sky_above,
             block_colours,
             travel_ms: content.camera.travel_ms,
             view_count: u32::try_from(content.camera.views.len()).expect("the content check bounded the views"),
