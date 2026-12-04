@@ -9,7 +9,7 @@ name=$(basename "$script" .janet)
 mkdir -p "$out"
 log="$out/$name-rss.log"
 # shot.sh becomes the client, so this is its pid.
-"$here/scripts/shot.sh" normal "$out/$name-rss.png" --script "$script" --frames "$frames" > "$log" 2>&1 &
+start_logged "$log" "$here/scripts/shot.sh" normal "$out/$name-rss.png" --script "$script" --frames "$frames"
 client=$!
 log_wait "$log" "panel: loaded $script" 1 30 \
     || { echo "rss: the client never loaded $script; see $log"; exit 1; }

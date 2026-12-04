@@ -21,8 +21,8 @@ expect=$(sed -n 's/^# expect: //p' "$script")
 seconds=0
 [ -z "$expect" ] || seconds=$cap_seconds
 # shellcheck disable=SC2086 # the flags are words on purpose
-"$here/scripts/shot.sh" "$variant" "$out/adv-$name.png" --script "$script" --frames "$frames" \
-    --seconds "$seconds" $flags > "$log" 2>&1 &
+start_logged "$log" "$here/scripts/shot.sh" "$variant" "$out/adv-$name.png" --script "$script" \
+    --frames "$frames" --seconds "$seconds" $flags
 # shot.sh becomes the client, so this is its pid.
 client=$!
 seen=true

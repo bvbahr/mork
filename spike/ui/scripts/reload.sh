@@ -14,7 +14,7 @@ swap() { cat > "$script.new" && mv "$script.new" "$script"; }
 swap < "$here/scripts/adversarial/infinite_loop.janet"
 # shot.sh becomes the client, so this is its pid. It is asked for its shot once the last step is
 # seen; the seconds only bound a run whose step never comes.
-"$here/scripts/shot.sh" "$variant" "$out/reload.png" --script "$script" --seconds 60 > "$log" 2>&1 &
+start_logged "$log" "$here/scripts/shot.sh" "$variant" "$out/reload.png" --script "$script" --seconds 60
 client=$!
 step() { log_wait "$log" "$1" "$2" 30 || echo "reload: no \"$1\" in $log"; }
 step 'was interrupted after' 1

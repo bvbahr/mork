@@ -15,17 +15,26 @@ egl_include=$deps/egl/include
 # The client binary of a build variant.
 client_of() { echo "$spike_out/$1/ui-spike"; }
 
-# Waits until `log` holds `text` `count` times, as the client writes it: true then, false once
-# `seconds` pass first. `log_wait <log> <text> <count> <seconds>`
+# Starts `command` in the background, its output to `log`, which is emptied first: the background
+# shell opens the log only when it gets to run, and a log_wait started before that would read the
+# last run's. `$!` is then the command's pid. `start_logged <log> <command...>`
+start_logged() {
+    start_logged_log=$1
+    shift
+    : > "$start_logged_log"
+    "$@" > "$start_logged_log" 2>&1 &
+}
+
+# Waits until `log`, as start_logged's command writes it, holds `text` `count` times: true then,
+# false once `seconds` pass first. `log_wait <log> <text> <count> <seconds>`
 # A client that ends without the text costs the whole wait: until the caller reaps it, it stays a
 # zombie, which `tail --pid` takes for alive. tail feeds grep through a fifo rather than a pipe, so
-# it can be ended the moment grep is done: in a pipe it would linger until its next write. It
-# follows the name, as the log may not exist yet: the client's shell opens it in the background.
+# it can be ended the moment grep is done: in a pipe it would linger until its next write.
 log_wait() {
     log_wait_fifo="$1.wait"
     rm -f "$log_wait_fifo"
     mkfifo "$log_wait_fifo"
-    tail -n +1 -F "$1" 2> /dev/null > "$log_wait_fifo" &
+    tail -n +1 -f "$1" > "$log_wait_fifo" &
     log_wait_tail=$!
     # Counted, not printed to /dev/null: grep stops at the first match when its output is
     # /dev/null, and then never sees the rest.

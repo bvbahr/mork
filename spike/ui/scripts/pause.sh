@@ -10,7 +10,7 @@ mkdir -p "$out"
 script="$here/scripts/adversarial/legit_busy.janet" log="$out/pause.log"
 # shot.sh becomes the client, so this is its pid. It is asked for its shot once the stalls are
 # over; the seconds only bound a run that never loads.
-"$here/scripts/shot.sh" "$variant" "$out/pause.png" --script "$script" --seconds 60 > "$log" 2>&1 &
+start_logged "$log" "$here/scripts/shot.sh" "$variant" "$out/pause.png" --script "$script" --seconds 60
 client=$!
 log_wait "$log" "panel: loaded $script" 1 30 \
     || { echo "pause: FAILED, the client never loaded $script; see $log"; exit 1; }
