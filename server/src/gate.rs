@@ -1,0 +1,74 @@
+//! How a client that asks to join reaches the sim, which alone decides who takes which seat. A
+//! gate is claimed by the network task that holds the join, answered by the sim at a tick
+//! boundary, and freed by the task that read the answer. A client that has not asked to join
+//! holds no gate, and one that asks while every gate is claimed waits for one to be freed.
+
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize};
+
+use tokio::sync::Notify;
+
+/// What the sim answered a join with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// The client has this seat, and hears every tick after `tick`.
+    Admitted { seat: usize, tick: u64 },
+    /// No seat is free.
+    Full,
+}
+
+const FREE: u8 = 0;
+const KNOCKING: u8 = 1;
+const ADMITTED: u8 = 2;
+const FULL: u8 = 3;
+
+pub(crate) struct Gate {
+    state: AtomicU8,
+    seat: AtomicUsize,
+    tick: AtomicU64,
+    answered: Notify,
+}
+
+impl Gate {
+    pub(crate) fn new() -> Self {
+        Self { state: AtomicU8::new(FREE), seat: AtomicUsize::new(0), tick: AtomicU64::new(0), answered: Notify::new() }
+    }
+
+    /// Network side: takes the gate for a join, false when another join holds it.
+    pub(crate) fn claim(&self) -> bool {
+        self.state.compare_exchange(FREE, KNOCKING, AcqRel, Relaxed).is_ok()
+    }
+
+    /// Network side: waits for the sim's answer to the join the gate was claimed for, and frees the gate.
+    pub(crate) async fn answer(&self) -> Outcome {
+        loop {
+            let outcome = match self.state.load(Acquire) {
+                ADMITTED => Outcome::Admitted { seat: self.seat.load(Relaxed), tick: self.tick.load(Relaxed) },
+                FULL => Outcome::Full,
+                _ => {
+                    self.answered.notified().await;
+                    continue;
+                }
+            };
+            self.state.store(FREE, Release);
+            return outcome;
+        }
+    }
+
+    /// Sim side: whether a join waits at this gate.
+    pub(crate) fn is_knocking(&self) -> bool {
+        self.state.load(Acquire) == KNOCKING
+    }
+
+    pub(crate) fn admit(&self, seat: usize, tick: u64) {
+        self.seat.store(seat, Relaxed);
+        self.tick.store(tick, Relaxed);
+        self.state.store(ADMITTED, Release);
+        self.answered.notify_one();
+    }
+
+    pub(crate) fn refuse(&self) {
+        self.state.store(FULL, Release);
+        self.answered.notify_one();
+    }
+}

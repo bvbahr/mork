@@ -9,6 +9,9 @@ pub const AREA: usize = EDGE * EDGE;
 pub const VOLUME: usize = AREA * EDGE;
 const MASK: i32 = EDGE as i32 - 1;
 
+/// A voxel is half a metre (D-IBHNQ4KHH6FS5FEP), so a chunk's edge is `EDGE / 2` metres.
+pub const CHUNK_EDGE_METRES: u32 = EDGE as u32 / 2;
+
 /// The world spans `MIN_Y..MAX_Y` voxels, chunk-aligned at both ends.
 pub const MIN_Y: i32 = -1024;
 pub const MAX_Y: i32 = 1024;

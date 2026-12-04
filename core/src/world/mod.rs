@@ -21,6 +21,7 @@ pub mod codec;
 pub mod coords;
 pub mod hash;
 pub mod store;
+pub mod table;
 pub mod worldgen;
 
 pub use chunk::{Blocks, VoxelWidth};

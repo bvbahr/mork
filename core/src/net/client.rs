@@ -139,8 +139,15 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
     }
     write_message(&mut send, &Message::Join, &mut scratch).await?;
     read_frame(&mut recv, &mut scratch).await?;
-    let Some(Message::Welcome { tick_hz, tick, terrain_seed }) = Message::decode(&scratch) else {
-        return Err(Failure(MorkFailure::Protocol));
+    let (tick_hz, tick, terrain_seed) = match Message::decode(&scratch) {
+        Some(Message::Welcome { tick_hz, tick, terrain_seed }) => (tick_hz, tick, terrain_seed),
+        // A server with no place left says so where it would have welcomed.
+        Some(Message::Declined { reason }) => {
+            close(&connection, CloseCode::Done);
+            shared.emit(Event::Declined(reason)).await;
+            return Ok(());
+        }
+        _ => return Err(Failure(MorkFailure::Protocol)),
     };
     shared.emit(Event::Connected { tick_hz, tick, terrain_seed }).await;
 

@@ -21,7 +21,7 @@ pub const MORK_REFUSAL_TEXT_BYTES: usize = 256;
 
 /// How many entries the refusal texts hold: one per refusal code, which start at 1, and the
 /// entry 0 of `MorkRefusal::None`, so that a code indexes its own text.
-pub const MORK_REFUSAL_TEXTS: usize = 5;
+pub const MORK_REFUSAL_TEXTS: usize = 6;
 
 const _: () = {
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
