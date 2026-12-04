@@ -38,6 +38,7 @@ Owner runs mise run setup and mise run frames on turd1 (X11/GL dev headers neede
 - turd1 Iris Xe (Mesa 25.0.7), window run: gpu camera pass p50/p99 7.6/16.2 ms, shadow 0.44 ms, remesh 3.0 ms p50, cull 0.43 ms, ~480 chunks and ~0.98M quads drawn; wall pinned at 16.67 ms by the compositor's vsync, so wall and submit are not the work's.
 - turd1 Iris Xe headless (frames-turd1-20261204T123402.tsv): wall p50/p99 1.47/7.0 ms; gpu camera 1.29/4.9 ms; shadow 0.12/0.17 ms; remesh 0/3.1 ms; cull 0.22/0.51 ms; ~570 chunks, 1.23M quads. The window run's GPU times (camera 7.6 ms) were inflated by the compositor, not the work.
 - RTX 3080 Ti headless through EGL (llvmpipe before): gpu camera pass p50/p99 0.34/0.50 ms (158/327 ms), shadow 0.07/0.14 ms (5.6/18.6 ms); on a quiet host wall 0.55/7.7 ms, camera 0.09/0.11 ms; check 0 darker pixels in every scene; shots match llvmpipe's to rounding.
+- rob1 reference (i7-6820HQ, Radeon HD 8890M radeonsi, headless; frames-rob1-20261204T125300.tsv, bench-rob1-20261204T125308.tsv): check 0 darker in all 7 scenes; wall p50/p99 7.3/8.8 ms; gpu camera 6.4/7.6 ms, shadow 1.1/1.2 ms; remesh 0.95/3.3 ms; cull 0.57/1.2 ms; ~570 chunks, 1.21M quads; tests 1.1 + 5.5 s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -35,6 +35,7 @@ Confirm the crowd's draw cost headless on the reference hardware: turd1's 8.75 m
 - Fixtures rebuilt from v0.16.0 by the pipeline itself (pinned tag+sha); clips picked by contract key or a group's first, as skelly-assets' viewer does; conformance max 3.0e-12; 3080 Ti headless: compose p50/p99 626/853 µs, frame 915/1429 µs, GPU draw 153 µs, palette 150 µs, probe OK.
 - turd1 Iris Xe (Mesa 25.0.7), window run: vertex-fetch probe OK (RGBA32F, 4 of 4 exact); compose 300 p50/p99 1.46/1.93 ms; GPU draw 8.75/17.5 ms; palette upload GPU 0.04 ms, CPU 0.11 ms; frame interval pinned at 16.65 ms by the compositor's vsync.
 - Crowd draw is triangle-bound: 1.47M vertices, 733k triangles per frame (2–2.8k per mob), each vertex shaded once, ~0.07 fragments per triangle; fill negligible. Review fixes landed (fixture digest, twin verification, atomic sets, exit 3 only for no hardware GPU, chunk-light's surface seam).
+- rob1 reference (i7-6820HQ, Radeon HD 8890M radeonsi, headless; frames-rob1-20261204T125602.tsv, actors-rob1-20261204T125616.tsv): probe OK; conformance max 3.0e-12; GPU draw 5.61/5.63 ms (733k triangles, 50k fragments: triangle-bound); palette upload GPU 0.09 ms; compose 300 in the bench 0.73/0.92 ms (2.4 us per actor) but 2.4/2.9 ms in the client's pump; frame interval 5.7/6.4 ms.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,6 +51,9 @@ Confirm the crowd's draw cost headless on the reference hardware: turd1's 8.75 m
 - [ ] learning: fixtures come from a build the pipeline makes from the pinned tag, never from a reference checkout's ignored build folder.
 - [ ] perf: gap: GPU draw of 300 humanoids is 8.75 ms p50 on Iris Xe (0.15 ms on 3080 Ti); cause not yet known (vertex count, per-vertex fetch, fill).
 - [ ] backlog: if turd1's headless draw is still over budget: distance LOD (2–4x fewer triangles), per-actor frustum culling, packed 12–16 byte vertices, yaw baked into bone matrices, two texels per bone.
+- [ ] perf: gap: on rob1 the crowd draw alone is 5.6 ms GPU and chunk-light's camera+shadow 7.5 ms, about 13 ms together, so distance LOD for actors (and terrain cost) must land before a 60 Hz budget holds on the reference.
+- [ ] perf: gap: compose 300 costs 0.73 ms in the bench but 2.4 ms in the client's pump on rob1 (3x); find out why (cache, the GPU driver's thread, timing scope).
+- [ ] backlog: the fixtures also need a prepared skelly checkout (submodule and npm ci) at a known commit; pin skelly's commit beside skelly-assets' and check it is prepared, as for skelly-assets.
 
 ## Log
 - 2026-12-04 initialized
