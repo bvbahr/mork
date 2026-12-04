@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
-use mork_core::net::server::Traffic;
+use mork_core::net::server::{SessionEnd, Traffic};
 
 /// What the connections that have ended carried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +39,8 @@ pub struct ServerStats {
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
+    /// Sessions the server turned away at the hello.
+    pub sessions_declined: u64,
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
     /// Chunk states answered on control streams, and the bytes of them.
@@ -63,6 +65,7 @@ pub(crate) struct Counters {
     busy: Histogram,
     sessions_started: AtomicU64,
     sessions_ended_clean: AtomicU64,
+    sessions_declined: AtomicU64,
     sessions_ended_lost: AtomicU64,
     chunks_served: AtomicU64,
     chunk_bytes_served: AtomicU64,
@@ -84,6 +87,7 @@ impl Default for Counters {
             busy: Histogram::default(),
             sessions_started: AtomicU64::default(),
             sessions_ended_clean: AtomicU64::default(),
+            sessions_declined: AtomicU64::default(),
             sessions_ended_lost: AtomicU64::default(),
             chunks_served: AtomicU64::default(),
             chunk_bytes_served: AtomicU64::default(),
@@ -119,15 +123,22 @@ impl Counters {
     }
 
     /// Returns how many sessions have ended, this one included.
-    pub(crate) fn session_ended(&self, clean: bool, traffic: Traffic) -> u64 {
+    pub(crate) fn session_ended(&self, end: SessionEnd, traffic: Traffic) -> u64 {
         self.ended_connections.fetch_add(1, Relaxed);
         self.ended_sent_bytes.fetch_add(traffic.sent_bytes, Relaxed);
         self.ended_received_bytes.fetch_add(traffic.received_bytes, Relaxed);
         self.ended_age_micros.fetch_add(u64::try_from(traffic.age.as_micros()).unwrap_or(u64::MAX), Relaxed);
         self.ended_peak_sent_kbit_per_s.fetch_max(traffic.sent_kbit_per_s(), Relaxed);
-        let ended = if clean { &self.sessions_ended_clean } else { &self.sessions_ended_lost };
+        let ended = match end {
+            SessionEnd::Clean => &self.sessions_ended_clean,
+            SessionEnd::Declined => &self.sessions_declined,
+            SessionEnd::Lost => &self.sessions_ended_lost,
+        };
         ended.fetch_add(1, Relaxed);
-        self.sessions_ended_clean.load(Relaxed) + self.sessions_ended_lost.load(Relaxed)
+        [&self.sessions_ended_clean, &self.sessions_declined, &self.sessions_ended_lost]
+            .into_iter()
+            .map(|counter| counter.load(Relaxed))
+            .sum()
     }
 
     pub(crate) fn snapshot(&self, link: MorkLinkStats, connections: Vec<Traffic>) -> ServerStats {
@@ -139,6 +150,7 @@ impl Counters {
             world_work: Distribution::default(),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
+            sessions_declined: self.sessions_declined.load(Relaxed),
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
             chunks_served: self.chunks_served.load(Relaxed),
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
@@ -165,8 +177,8 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "world work: {}", self.world_work)?;
         writeln!(
             f,
-            "sessions: started {} clean {} lost {}",
-            self.sessions_started, self.sessions_ended_clean, self.sessions_ended_lost
+            "sessions: started {} clean {} declined {} lost {}",
+            self.sessions_started, self.sessions_ended_clean, self.sessions_declined, self.sessions_ended_lost
         )?;
         writeln!(
             f,

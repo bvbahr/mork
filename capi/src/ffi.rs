@@ -32,9 +32,10 @@ use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::time::Duration;
 
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::metrics::MorkSummary;
 use mork_core::panic_hook;
-use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
+use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
 use crate::settings::MorkSettings;
@@ -257,21 +258,6 @@ pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) -> MorkResult {
 pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkView {
     // SAFETY: the caller guarantees the handle; `live_core` checked it, and this thread owns the core.
     unsafe { live_core(core) }.map_or(null(), |core| core::ptr::from_ref(unsafe { CoreApi::view_of(core) }))
-}
-
-/// What the server will announce about its world, until the handshake carries the real one.
-///
-/// # Safety
-/// `out` must be null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_stub_announcement(out: *mut MorkAnnouncement) -> MorkResult {
-    panic_hook::install();
-    if out.is_null() {
-        return MorkResult::BadArgument;
-    }
-    // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, Ok(MorkAnnouncement::stub())) }
 }
 
 /// What the block of a session for `spec` and `announcement` must be like, stored in `out` on

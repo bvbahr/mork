@@ -22,7 +22,7 @@ cp -R "$here/content" "$bundle/content"
 for script in env.sh stamp.sh bench.sh frame.sh play.sh client-test.sh world.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
-cp -R "$here/scripts/test-content" "$bundle/scripts/test-content"
+cp -R "$here/scripts/test-content" "$here/scripts/test-content-skewed" "$bundle/scripts/"
 
 {
     echo "$identity"

@@ -19,6 +19,7 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::time::Duration;
 
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{Content, ServerContent};
 use mork_core::net::LinkConditions;
 use mork_server::{Server, ServerOptions};
@@ -56,6 +57,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
     reject_unknown(args)?;
     let folder = option::<PathBuf>(args, "--content")?.unwrap_or_else(|| PathBuf::from(DEFAULT_CONTENT));
     let content = ServerContent::load(&folder).map_err(|error| error.to_string())?;
+    let announcement = MorkAnnouncement::of_this_build(&folder).map_err(|error| error.to_string())?;
     let listen = option(args, "--listen")?.unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], content.port)));
     let latency = Duration::from_millis(option(args, "--link-latency-ms")?.unwrap_or(0));
     let loss = f64::from(option::<u32>(args, "--link-loss-permille")?.unwrap_or(0)) / 1000.0;
@@ -71,6 +73,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,
         secret_seed,
+        announcement,
     })
 }
 

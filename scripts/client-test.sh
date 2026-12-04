@@ -1,6 +1,7 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# Four scenarios: a clean visit, a visit over a slow and lossy link, and two abrupt ends that the
+# Five scenarios: a clean visit, a visit over a slow and lossy link, a join the server refuses, and
+# two abrupt ends that the
 # server must count as lost sessions and survive, by serving one more visit: a deliberate crash,
 # which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in
 # (MORK_WINE=1 for the suite).
@@ -43,12 +44,12 @@ start_server() {
     return 1
 }
 
-# stop_server <started> <clean> <lost>: fails unless the server ended without failing, having
-# counted its sessions as given. A clean one ended with a goodbye, not by timing out.
+# stop_server <started> <clean> <declined> <lost>: fails unless the server ended without failing,
+# having counted its sessions as given. A clean one ended with a goodbye, not by timing out.
 stop_server() {
     wait "$server_pid" || { echo "the server failed:" >&2; cat "$server_log" >&2; return 1; }
-    grep -q "^sessions: started $1 clean $2 lost $3" "$server_log" \
-        || { echo "the server did not count $1 started, $2 clean, $3 lost:" >&2; cat "$server_log" >&2; return 1; }
+    grep -q "^sessions: started $1 clean $2 declined $3 lost $4" "$server_log" \
+        || { echo "the server did not count $1 started, $2 clean, $3 declined, $4 lost:" >&2; cat "$server_log" >&2; return 1; }
 }
 
 # run_client <name> [client flags]: one visit to the current server, which must report OK.
@@ -66,12 +67,27 @@ run_client() {
 visit() {
     start_server "$1"
     run_client "$@"
-    stop_server 1 1 0
+    stop_server 1 1 0 0
     echo "ok: $1"
 }
 
 visit clean --ticks 10
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
+
+# A server whose content packs differ from the client's refuses the join, and the player is told
+# why in the words of the client's content, not that the connection failed. The client leaves with
+# a goodbye, which the server counts.
+start_server refused 1 scripts/test-content-skewed
+set +e
+# shellcheck disable=SC2086
+timeout 60 $runner "$client" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
+status=$?
+set -e
+[ "$status" -eq 1 ] || { echo "FAIL: a refused join ended with status $status, not 1" >&2; exit 1; }
+tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^refused: .*content packs differ' \
+    || { echo "FAIL: the client was not told why it was refused:" >&2; cat "$run_dir/client-refused.log" >&2; exit 1; }
+stop_server 1 1 0 0
+echo "ok: refused join"
 
 # Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two
 # sessions lost, not fail, and still serve. Its content notices a silent session in seconds, not
@@ -105,5 +121,5 @@ wait "$killed_pid" 2> /dev/null || true
 killed_pid=""
 
 run_client survivor --ticks 10
-stop_server 3 1 2
+stop_server 3 1 0 2
 echo "ok: abrupt ends"
