@@ -10,7 +10,8 @@ success_criteria:
   - Players break and place blocks with predicted actions that the server acknowledges or refuses, and every client sees the result
   - One zombie perceives players (light-aware) and chases them, simulated by the server
   - Night is pitch black without light sources and moonlit blue in good weather; the spawn kit's glowstick comes from content
-  - The server world saves and restores with identity checks, and a mismatched save is refused
+  - The server world saves and restores with identity checks (save-format version, worldgen version, content identity), and a save whose identities mismatch is refused with a message saying why
+  - A character persists across a reconnect, keyed by the player's identity (a client keypair)
   - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on turd1
 ---
 
