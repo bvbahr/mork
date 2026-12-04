@@ -1,15 +1,18 @@
 #!/bin/sh
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
-# `bundle-run.sh --list` for the names. The case below is the one list of runs.
+# `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements and so
+# carry a stamp (stamp.sh). The two lists below are where the runs are named.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-# The names are the labels of the case below.
-if [ "${1:-}" = --list ]; then
-    sed -n 's/^    \([a-z][a-z-]*\)) .*/\1/p' "$0"
-    exit 0
-fi
+runs="bench shot client-test"
+measurements="bench shot"
+# shellcheck disable=SC2086 # the lists are words
+case "${1:-}" in
+    --list) printf '%s\n' $runs; exit 0 ;;
+    --measurements) printf '%s\n' $measurements; exit 0 ;;
+esac
 
 # The bundle runs its own binaries and writes under itself, whatever the caller's environment says.
 MORK_OUT=$here/out
@@ -22,13 +25,17 @@ ulimit -c 0
 run=${1:?usage: bundle-run.sh <run> [args]; bundle-run.sh --list names the runs}
 shift
 
+case " $runs " in
+    *" $run "*) ;;
+    *) echo "bundle-run: unknown run '$run'; bundle-run.sh --list names the runs" >&2; exit 2 ;;
+esac
+
 no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" >&2; exit 2; }; }
 
 case "$run" in
     bench) script=bench.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
     client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
-    *) echo "bundle-run: unknown run '$run'; bundle-run.sh --list names the runs" >&2; exit 2 ;;
 esac
 
 # kill_tree <pid>: the process and everything below it, children first. The scripts start their

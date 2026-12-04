@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "gpu.h"
 #include "launch.h"
 #include "mork_core.h"
 #include "shot.h"
@@ -54,6 +55,7 @@ static void init(void)
 {
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
+    gpu_report();
     if (!host_open(&app.host, &app.options, &app.settings)) {
         sapp_quit();
         return;
