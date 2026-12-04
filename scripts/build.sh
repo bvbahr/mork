@@ -60,14 +60,20 @@ esac
 
 # The linker wrapper and the C compiler cargo's build scripts use for ring's C and assembly.
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
-(cd "$here" && \
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$here/scripts/zig-cc-linux.sh" \
-    CC_x86_64_unknown_linux_gnu="$here/scripts/zig-cc-linux.sh" \
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$here/scripts/zig-cc-windows.sh" \
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/scripts/zig-dlltool.sh" \
-    CC_x86_64_pc_windows_gnu="$here/scripts/zig-cc-windows.sh" \
-    AR_x86_64_pc_windows_gnu="$here/scripts/zig-ar.sh" \
-    cargo build --release $cargo_target -p mork-capi -p mork-server)
+(
+    cd "$here"
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$here/scripts/zig-cc-linux.sh"
+    export CC_x86_64_unknown_linux_gnu="$here/scripts/zig-cc-linux.sh"
+    export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$here/scripts/zig-cc-windows.sh"
+    export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/scripts/zig-dlltool.sh"
+    export CC_x86_64_pc_windows_gnu="$here/scripts/zig-cc-windows.sh"
+    export AR_x86_64_pc_windows_gnu="$here/scripts/zig-ar.sh"
+    cargo build --release $cargo_target -p mork-capi -p mork-server
+    # The world scenarios, optimised, for the runs on other machines (bundle-run.sh's `world`).
+    if [ "$variant" = linux ]; then
+        cargo test --release -p mork-server --test world --no-run --message-format=json > "$out/world-test.json"
+    fi
+)
 
 dir=$(variant_dir "$variant")
 mkdir -p "$dir/obj"
@@ -106,7 +112,12 @@ if [ "$build_window" = yes ]; then
 fi
 
 if [ "$variant" = linux ]; then
-    "$here/scripts/glibc-floor.sh" "$dir/client" "$dir/client-window" "$target_dir/mork-server"
+    # The test binary the build just made names itself in the build's messages, among the binaries
+    # it built for it.
+    world_test=$(sed -n '/"kind":\["test"\]/s/.*"executable":"\([^"]*\)".*/\1/p' "$out/world-test.json")
+    [ -f "$world_test" ] || { echo "build: the world scenarios were not built" >&2; exit 1; }
+    cp "$world_test" "$dir/world-test"
+    "$here/scripts/glibc-floor.sh" "$dir/client" "$dir/client-window" "$target_dir/mork-server" "$dir/world-test"
 fi
 
 echo "built $built and $target_dir/mork-server$exe_suffix"

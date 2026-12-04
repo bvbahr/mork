@@ -28,6 +28,7 @@ case "$run" in
     bench) script=bench.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
     client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
+    world) no_arguments "$@"; script=world.sh ;;
     *) echo "bundle-run: unknown run '$run'; bundle-run.sh --list names the runs" >&2; exit 2 ;;
 esac
 

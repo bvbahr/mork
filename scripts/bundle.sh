@@ -14,10 +14,10 @@ mkdir -p "$out"
 bundle=$(mktemp -d "$out/bundle.XXXXXX")
 mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 
-cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$bundle/out/linux/"
+cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$(variant_dir linux)/world-test" "$bundle/out/linux/"
 cp "$(server_binary linux)" "$bundle/out/cargo/release/"
 cp -R "$here/content" "$bundle/content"
-for script in env.sh bench.sh play.sh client-test.sh bundle-run.sh; do
+for script in env.sh bench.sh play.sh client-test.sh world.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
 cp -R "$here/scripts/test-content" "$bundle/scripts/test-content"
@@ -42,7 +42,7 @@ fi
     echo "changes $changes"
     echo "name $name"
     cd "$bundle"
-    sha256sum out/linux/client out/linux/client-window out/cargo/release/mork-server
+    sha256sum out/linux/client out/linux/client-window out/linux/world-test out/cargo/release/mork-server
 } > "$bundle/provenance"
 
 echo "$bundle"
