@@ -41,7 +41,7 @@ pub struct ActorState {
 pub struct MoveInput {
     /// Along the facing: 127 is full speed ahead, -127 full speed back.
     pub forward: i8,
-    /// Across it, with the same scale.
+    /// Across it, with the same scale: positive is to the actor's left, negative to its right.
     pub strafe: i8,
     /// The facing the actor holds this tick.
     pub yaw: u16,
@@ -53,9 +53,13 @@ const X: usize = 0;
 const Y: usize = 1;
 const Z: usize = 2;
 
+/// The facings a `yaw` tells apart: a whole turn, which wraps to 0.
+pub const YAW_STEPS: u32 = 1 << u16::BITS;
+
 /// The facing as radians, the unit the actors' poses take: 0 faces +z and a quarter turn faces +x.
+#[allow(clippy::cast_precision_loss)] // a power of two
 pub fn heading_radians(yaw: u16) -> f32 {
-    f32::from(yaw) * (std::f32::consts::TAU / 65536.0)
+    f32::from(yaw) * (std::f32::consts::TAU / YAW_STEPS as f32)
 }
 
 /// An actor's box in a frame whose origin is its chunk's low corner: `position` is where it stands,
@@ -231,7 +235,8 @@ pub fn step<S: Solids>(
 
     match (MorkPosition { chunk, offset: position }).moved([0.0; 3]) {
         Some(position) => ActorState { position, velocity, grounded, yaw: input.yaw },
-        None => ActorState { yaw: input.yaw, ..*state },
+        // A step that leaves the numbers stops the actor where it stands, rather than carrying on at a speed it cannot use.
+        None => ActorState { velocity: [0.0; 3], yaw: input.yaw, ..*state },
     }
 }
 
@@ -389,13 +394,13 @@ mod tests {
     }
 
     #[test]
-    fn a_step_that_cannot_be_placed_leaves_the_actor_as_it_was_but_for_its_facing() {
+    fn a_step_that_cannot_be_placed_leaves_the_actor_where_it_was_stopped_and_facing_as_wanted() {
         // The far edge of the numbers, which a step east would leave.
         let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.99, 0.0, 0.0] };
         let state = ActorState { position: edge, velocity: [1.0, 0.0, 0.0], ..ActorState::default() };
         let east = MoveInput { forward: 127, strafe: 0, yaw: 16384, jump: false };
         let stepped = step(&movement(), DT, &state, east, &Scene { solid: vec![] });
-        assert_eq!((stepped.position, stepped.velocity), (state.position, state.velocity));
+        assert_eq!((stepped.position, stepped.velocity), (state.position, [0.0; 3]));
         assert_eq!(stepped.yaw, east.yaw);
     }
 

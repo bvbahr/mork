@@ -687,6 +687,8 @@ pub unsafe extern "C" fn mork_core_want_chunk(core: *mut MorkCore, x: i32, y: i3
 
 /// Tells the server what the player wants for server tick `tick`: `forward` and `strafe` from -127
 /// to 127 along and across the facing `yaw`, in 65536ths of a turn, and a jump if `jump` is not 0.
+/// A positive `strafe` is to the player's left, a negative one to its right; a quarter turn of
+/// `yaw` turns the facing from +z toward +x.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more
 /// than the view's `input_lead_ticks` ahead. A player that sends nothing for that long stands
 /// still. The input's sequence number is stored in `seq`, and the view's player says what became

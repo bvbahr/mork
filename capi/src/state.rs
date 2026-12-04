@@ -19,7 +19,7 @@ use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MoveInput, heading_radians};
+use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
@@ -81,8 +81,11 @@ pub const MORK_PAGE_QUADS: usize = 64;
 pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
+/// The facings a player's `yaw` tells apart: a whole turn.
+pub const MORK_YAW_STEPS: u32 = 65536;
 
 const _: () = {
+    assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);

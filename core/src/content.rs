@@ -266,6 +266,9 @@ pub struct MovementContent {
     /// The height of an actor's box, in metres.
     pub height: f32,
     /// How high above its feet the player's eyes are, in metres: a view looks out from there.
+    /// Shared with the server like the rest of the body, though only the client draws from it: the
+    /// eyes are body geometry, the dig reach of 6c measures from them on the server, and the
+    /// prediction of slice 8 needs one body on both sides.
     pub eye_height: f32,
 }
 

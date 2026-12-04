@@ -4,7 +4,6 @@
 #include <stdio.h>
 
 constexpr int8_t FULL = 127;
-constexpr float YAW_STEPS = 65536.0f;
 
 void walk_key(Walk *walk, WalkKey key, bool down)
 {
@@ -30,8 +29,8 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     if (tick <= walk->sent_for) {
         return true;
     }
-    /* A turn lands exactly on 65536, which the facing wraps to 0. */
-    uint16_t yaw = (uint16_t)(uint32_t)(walk->turns * YAW_STEPS);
+    /* A turn lands exactly on a whole turn of steps, which the facing wraps to 0. */
+    uint16_t yaw = (uint16_t)(uint32_t)(walk->turns * (float)MORK_YAW_STEPS);
     uint32_t seq = 0;
     MorkResult sent = mork_core_send_input(core, tick, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK]),
                                            axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT]), yaw,
