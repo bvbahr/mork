@@ -48,6 +48,9 @@ world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 # to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
 # a hung run cannot hold the machine. The server is stopped when the script exits.
 server_start() {
+    # The background server truncates its log only once it runs; a log left by an earlier run would
+    # name that run's address until then.
+    rm -f -- "$1"
     if [ -n "${2:-}" ]; then
         timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
     else
