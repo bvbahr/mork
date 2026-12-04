@@ -13,7 +13,7 @@ refs:
 Saves and the client's cache are refused when content identity differs (D-D6P6OYIFXHKOTV7Z). The survival loop will tune loot and rates daily against worlds the owner wants to keep, and one digest over all content would refuse those worlds at every tweak.
 
 ## Decision
-Content has two identities (owner, 2026-12-04). The structural identity covers what a world's stored data or generation depends on: block palette names, worldgen's inputs and the content schema. Saves and the content cache are keyed by it. The full digest covers every value, and the handshake compares it, so a client and server always run the same content. Each content field is declared structural or tunable where its schema is defined.
+Content has two identities (owner, 2026-12-04). The structural identity covers what a world's stored data or generation depends on: block palette names, worldgen's inputs and the content schema. Saves and the content cache are keyed by it. The full digest covers every value, and the handshake compares it, so a client and server always run the same content. Each content field is declared structural or tunable where its schema is defined. Whether a content file is shared with peers at all is a type, not a convention: a local file (the server's own settings, the client's, the refusal texts) never enters either identity. Until packs carry contents (slice 5b), the pack names stand in for them in the structural identity.
 
 ## Why
 Tuning a value never costs a world, while a change that would misread stored data still refuses it. The handshake needs the full digest because the sim is deterministic per build and both ends must agree on every value.

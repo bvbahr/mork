@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -41,6 +41,7 @@ For slice 5a's handshake: version in Hello and Welcome or the ALPN alert mapped 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Merged as 39f426e (16dc72d, e24103b, 827a15d, 80fd765); mise run check and test pass on main, the suite 24 s of 120 s. Stamped rob1 client-test (80fd765405) passes: clean, conditioned, refused (structural skew, server logs declined 1 with its reason and the client logs the server's build and packs), crash-log and abrupt ends, on linux and asan; rob1 world passes at 827a15d. server/tests/handshake.rs covers a match, protocol skew from a raw Hello, worldgen, structural and full-digest skew, declines from either side. The stub announcement is gone; the session block is sized from the real announcement (core/src/session.rs#footprint). Two Opus reviews: the second found the join split right; its last items fixed in 80fd765.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,7 +50,18 @@ For slice 5a's handshake: version in Hello and Welcome or the ALPN alert mapped 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] decision: a build id is told, never judged → D-SD7M4DRPYS7VCG7N
+- [x] decision: a join is admitted only after both ends judged the other; refusals are codes with text from client content → D-HH3NYQT5LVTDT3SP
+- [x] decision: peer-shared content is a type; pack names stand in for pack contents until 5b → amended D-2SMYAVH65PNJUJ37
+- [x] learning: cbindgen exports only capi literals → L-MBYDBFPQBMMOMQMV
+- [x] backlog: bound the join with a deadline and a connection cap → B-NQ3YZEI32CKFWL4S
+- [x] backlog: shared content identified by construction → B-GE4IO7DBECSNTNTK
+- [x] backlog: measure the handshake's bytes and connect time → B-HJKT3FBRVACT5PKE
+- [x] backlog: tools/assets duplicates AssetsContent → B-PNP4AKH5PAA6JZVW
+- [x] process: a coder used sed once against the owner's rule and said so; the review caught stale comments from it. Briefs already forbid it; nothing to change.
+- [x] perf: done — the join allocates nothing before Join, and the build id no longer recompiles the core on every edit. Not done — the join's bytes and time are not measured since the split (B-HJKT3FBRVACT5PKE); a join that never completes holds a connection (B-NQ3YZEI32CKFWL4S). No hot path changed.
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 phase execute → finalize

@@ -1,0 +1,25 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you announce, log or compare a build
+  - you change how a build is named or stamped
+refs:
+  - core/build.rs
+  - scripts/stamp.sh
+  - core/src/identity.rs
+---
+
+# D-SD7M4DRPYS7VCG7N A build id is told, never judged: the stamp name, set by the build scripts
+
+## Context
+The handshake announces what each end is. Two builds can differ in commit and still agree on every identity that decides play: protocol, worldgen and content.
+
+## Decision
+A build id names the checkout a stamped build came from, marked when the tree differs from its commit, and is worked out in one place, the stamp. Builds the scripts do not stamp say "dev". It is announced, logged by both ends and kept in diagnostics, and never refuses a join.
+
+## Why
+Refusing on the commit would split players over changes that cannot affect play, while a refusal on an identity names a real incompatibility. Stamping only in the build scripts keeps an edit from recompiling the core under check and test.
+
+## Consequences
+A report of a fault names the build; a "dev" build is one nobody stamped.
