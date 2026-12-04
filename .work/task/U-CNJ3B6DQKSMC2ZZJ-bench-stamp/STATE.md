@@ -41,6 +41,7 @@ From deploy-rob1 (U-UWXOCE2NIZRQNM4X). Log GL_RENDERER, GL_VERSION and the drive
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch 0b2c47b, 88a4320 (coder report): scripts/stamp.sh writes commit, clean or changes hash, CPU and threads, load average and top three processes before and after, and the client's gpu line; bundle provenance takes its identity from it; bench, shot and client-test write stamps and report numbers only after a complete one; deploy verifies the stamps that come back. On rob1: shot stamped AMD VERDE (radeonsi) with DRI_PRIME, Intel HD 530 without; bench stamped gpu none (headless). check 4 s, test 15 s. Opus review pending.
+- Fix round 29d9409, 86e4c0b (coder report): identity written by build.sh beside the binaries and read by begin, which records whether the checkout moved since; scripts/stamp-test.sh in the suite expects failure for each missing part, an empty CPU, no or unknown gpu on a drawing run, an empty or broken folder; profile part (debug, release, asan), Rust test step stamped; D3D11 adapter named through DXGI (built, not run); load over the run from /proc/stat; host part. On rob1 at 29d9409: shot radeonsi, profile release; bench gpu none. check 3 s, test 13 s. Opus re-review pending.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
