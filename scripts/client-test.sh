@@ -1,7 +1,8 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# Three scenarios: a clean visit, a visit over a slow and lossy link, and a deliberate crash that
-# must leave a crash log. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
+# Four scenarios: a clean visit, a visit over a slow and lossy link, and two abrupt ends that the
+# server must count as lost sessions and survive, by serving one more visit: a deliberate crash,
+# which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
@@ -21,11 +22,11 @@ server=$(server_binary "$variant")
 server_pid=""
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 
-# start_server <name>: serves one session, then exits. Sets server_pid, server_log and server_addr.
+# start_server <name> [sessions]: serves that many sessions (one by default), then exits. Sets server_pid, server_log and server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
     # shellcheck disable=SC2086 # the runner is a command or empty
-    timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions 1 > "$server_log" 2>&1 &
+    timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions "${2:-1}" > "$server_log" 2>&1 &
     server_pid=$!
     for _ in $(seq 100); do
         server_addr=$(tr -d '\r' < "$server_log" | awk '/^listening /{print $2}')
@@ -37,34 +38,42 @@ start_server() {
     return 1
 }
 
-# stop_server: fails unless the server ended cleanly after serving its session.
+# stop_server <started> <clean> <lost>: fails unless the server ended without failing, having
+# counted its sessions as given. A clean one ended with a goodbye, not by timing out.
 stop_server() {
     wait "$server_pid" || { echo "the server failed:" >&2; cat "$server_log" >&2; return 1; }
-    # The visit ended with a goodbye, not by the connection timing out.
-    grep -q '^sessions: started 1 clean 1 lost 0' "$server_log" \
-        || { echo "the server did not count a clean session:" >&2; cat "$server_log" >&2; return 1; }
+    grep -q "^sessions: started $1 clean $2 lost $3" "$server_log" \
+        || { echo "the server did not count $1 started, $2 clean, $3 lost:" >&2; cat "$server_log" >&2; return 1; }
 }
 
-# visit <name> [client flags]: one visit to a fresh server.
-visit() {
+# run_client <name> [client flags]: one visit to the current server, which must report OK.
+run_client() {
     name=$1
     shift
-    start_server "$name"
     # shellcheck disable=SC2086
     timeout 60 $runner "$client" "$@" "$server_addr" > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
         || { echo "FAIL: client $name did not report OK" >&2; return 1; }
-    stop_server
-    echo "ok: $name"
+}
+
+# visit <name> [client flags]: one visit to a fresh server.
+visit() {
+    start_server "$1"
+    run_client "$@"
+    stop_server 1 1 0
+    echo "ok: $1"
 }
 
 visit clean --ticks 10
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
-# The crash must end the process abnormally and leave a record.
+# Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two
+# sessions lost, not fail, and still serve.
 crash_log=$run_dir/crash.log
-start_server crash
+start_server abrupt 3
+
+# The crash must end the process abnormally and leave a record.
 set +e
 # shellcheck disable=SC2086
 timeout 60 $runner "$client" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
@@ -73,3 +82,20 @@ set -e
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
 grep -q 'mork-client FATAL' "$crash_log" || { echo "FAIL: no crash record in $crash_log" >&2; exit 1; }
 echo "ok: crash log"
+
+# A client that never says goodbye and never gets to write a report.
+killed_log=$run_dir/client-killed.log
+# shellcheck disable=SC2086
+$runner "$client" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
+killed_pid=$!
+for _ in $(seq 100); do
+    tr -d '\r' < "$killed_log" | grep -q '^joined' && break
+    sleep 0.1
+done
+tr -d '\r' < "$killed_log" | grep -q '^joined' || { echo "FAIL: the doomed client never joined" >&2; exit 1; }
+kill -KILL "$killed_pid"
+wait "$killed_pid" 2> /dev/null || true
+
+run_client survivor --ticks 10
+stop_server 3 1 2
+echo "ok: abrupt ends"

@@ -25,11 +25,6 @@ int main(int argc, char **argv)
     if (!host_open(&host, &options, &settings)) {
         return 1;
     }
-    if (options.crash_test) {
-        /* The signal a failed assert raises; a bad pointer would be caught by the sanitizers first. */
-        abort();
-    }
-
     Visit visit;
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings),
                settings.visit_timeout_ms);
@@ -42,6 +37,11 @@ int main(int argc, char **argv)
             break;
         }
         visit_step(&visit);
+        if (options.crash_test && visit.stage == VISIT_LISTEN) {
+            /* The signal a failed assert raises, in the middle of a visit, so the server loses a
+               session it had; a bad pointer would be caught by the sanitizers first. */
+            abort();
+        }
         sleep_ms(PUMP_INTERVAL_MS);
     }
     bool ok = pumped && visit.ok;
