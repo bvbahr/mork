@@ -49,3 +49,4 @@ Step 2: quinn transport in the core behind the boundary rules (its allocation na
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 owner (BR): the C build goes the zig cc route, one pinned toolchain for Linux and Windows; step 1 started on branch spike/stack
+- 2026-12-04 owner (BR): cbindgen is pinned through mise (latest 0.29.x), so the core can use Rust edition 2024; step 2 started (QUIC loopback, memory phases, sokol window, Windows under wine)
