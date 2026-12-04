@@ -9,6 +9,9 @@
 # repo file names it:
 #   MORK_DEPLOY_HOST    the ssh destination (required)
 #   MORK_DEPLOY_DIR     the run folder there, relative to its home unless absolute (default mork-runs)
+#   MORK_DEPLOY_ENV     NAME=value words set for the run there, for what the target's own session
+#                       would provide: MORK_DISPLAY=:0 draws a shot on its X display, DRI_PRIME=1
+#                       picks its discrete GPU
 set -eu
 . "$(dirname "$0")/env.sh"
 
@@ -51,6 +54,8 @@ remote_run() { ssh -q -o BatchMode=yes -n -tt "$host" "$1"; }
 bundle=""
 folder=""
 root=$(quote "$remote_root")
+# shellcheck disable=SC2086 # the variable is a list of words
+run_env=$(quote ${MORK_DEPLOY_ENV:-})
 # shellcheck disable=SC2329 # called by the trap
 cleanup() {
     [ -z "$bundle" ] || rm -rf -- "$bundle"
@@ -79,7 +84,7 @@ mkdir -p -- "$logs"
 # The pseudo-terminal adds carriage returns, and the pipe hides the run's own exit status.
 {
     code=0
-    remote_run "cd $folder && scripts/bundle-run.sh $(quote "$run" "$@")" || code=$?
+    remote_run "cd $folder && env $run_env scripts/bundle-run.sh $(quote "$run" "$@")" || code=$?
     echo "$code" > "$logs/status"
 } | tr -d '\r' | tee "$logs/console.log"
 status=$(cat "$logs/status")
