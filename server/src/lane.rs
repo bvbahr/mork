@@ -3,7 +3,7 @@
 //! neither side ever waits for the other: a full queue is a policy, never a block.
 
 use std::sync::atomic::Ordering::{Acquire, Release};
-use std::sync::atomic::{AtomicU8, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
 use mork_core::content::ServerCapacityContent;
@@ -17,16 +17,12 @@ use mork_core::world::store::ChunkState;
 use tokio::sync::Notify;
 
 /// What a client asks of the sim, as a fixed record: the network task decodes the control stream
-/// into these and the sim applies them at a tick boundary. A client's inputs are applied in the
-/// order it made them, which is the order of its ring.
+/// into these and the sim applies them at a tick boundary, in the order the client made them,
+/// which is the order of its ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Input {
-    Want {
-        pos: ChunkPos,
-        full: bool,
-    },
-    /// The session is over, by goodbye or by loss: the last input of a client.
-    Leave,
+pub(crate) struct Want {
+    pub(crate) pos: ChunkPos,
+    pub(crate) full: bool,
 }
 
 /// What a message is written into: a slice that shortens as it is written.
@@ -71,10 +67,10 @@ pub(crate) enum Phase {
     Free,
     /// A generation thread's, to build.
     Queued,
-    /// Built, and the sim's again to take what it reports.
-    Ready,
-    /// The network task's, to put on the wire and then free.
+    /// The network task's, to put on the wire.
     Deliver,
+    /// Delivered, and the sim's again to learn from before it fills the slot anew.
+    Done,
 }
 
 impl Phase {
@@ -82,8 +78,8 @@ impl Phase {
         match byte {
             0 => Self::Free,
             1 => Self::Queued,
-            2 => Self::Ready,
-            _ => Self::Deliver,
+            2 => Self::Deliver,
+            _ => Self::Done,
         }
     }
 }
@@ -95,7 +91,7 @@ pub(crate) enum AnswerKind {
     Generate { full: bool },
     /// An edited chunk, copied from the store at this state, to encode.
     Edited,
-    /// The want was refused; nothing to build.
+    /// The want was refused; nothing to build, and it is delivered at once.
     Refused(Refusal),
 }
 
@@ -112,7 +108,8 @@ pub(crate) struct Answer {
 /// never contended: it is taken only by the owner of the moment.
 pub(crate) struct AnswerSlot {
     phase: AtomicU8,
-    /// When the sim dispatched it, so that answers go out in the order they were asked for.
+    /// When the sim dispatched it, so that answers go out in the order they were asked for, a
+    /// refusal among them.
     order: AtomicU64,
     data: Mutex<Answer>,
 }
@@ -157,14 +154,17 @@ impl AnswerSlot {
 /// A client slot's side of the world that both threads see.
 pub(crate) struct Lane {
     /// Network task to sim.
-    pub(crate) inputs: Spsc<Input>,
+    pub(crate) inputs: Spsc<Want>,
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
     pub(crate) outbox: Spsc<Datagram>,
     pub(crate) answers: Box<[AnswerSlot]>,
-    /// The sim has left something for the network task: datagrams or a deliverable answer.
+    /// There is something for the network task: datagrams or a deliverable answer.
     pub(crate) wake: Notify,
     /// The sim has taken inputs, so a network task holding one back may try again.
     pub(crate) room: Notify,
+    /// The client is gone: set by its network task once it has let go of the lane, and read by
+    /// the sim first, ahead of the ring, which may be full of asks no one will ever answer.
+    left: AtomicBool,
     /// The seat's client's connection while it holds the seat, for the stats to read what it has carried.
     ticker: Mutex<Option<Ticker>>,
 }
@@ -177,6 +177,7 @@ impl Lane {
             answers: (0..capacity.answers_in_flight).map(|_| AnswerSlot::new()).collect(),
             wake: Notify::new(),
             room: Notify::new(),
+            left: AtomicBool::new(false),
             ticker: Mutex::new(None),
         }
     }
@@ -184,7 +185,7 @@ impl Lane {
     /// The bytes one lane allocates, itself and its queues and slots.
     pub(crate) fn bytes(capacity: &ServerCapacityContent) -> usize {
         size_of::<Self>()
-            + Spsc::<Input>::bytes(capacity.input_ring as usize)
+            + Spsc::<Want>::bytes(capacity.input_ring as usize)
             + Spsc::<Datagram>::bytes(capacity.outbox as usize)
             + capacity.answers_in_flight as usize * (size_of::<AnswerSlot>() + size_of::<Blocks>() + MAX_ENCODED_BYTES)
     }
@@ -198,9 +199,21 @@ impl Lane {
         *self.ticker() = Some(ticker);
     }
 
-    /// Sim side: the client is gone.
-    pub(crate) fn detach(&self) {
+    /// Network side: the client is gone and its connection let go of, the last thing its task
+    /// does with the lane. Dropping the connection's handle stays on the network runtime.
+    pub(crate) fn leave(&self) {
         *self.ticker() = None;
+        self.left.store(true, Release);
+    }
+
+    /// Sim side: whether the client's task has let go of the lane.
+    pub(crate) fn has_left(&self) -> bool {
+        self.left.load(Acquire)
+    }
+
+    /// Sim side: the seat is free again.
+    pub(crate) fn forget_leaving(&self) {
+        self.left.store(false, Release);
     }
 
     /// What the seat's client's connection has carried, while it holds the seat.

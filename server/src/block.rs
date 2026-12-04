@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering::{Acquire, Release};
 
 use mork_core::content::{ServerContent, ServerWorldContent};
 use mork_core::world::worldgen::Generator;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
 use crate::gate::Gate;
@@ -27,6 +27,9 @@ pub(crate) struct Shared {
     pub(crate) lanes: Box<[Lane]>,
     /// One for each join that may be waiting for the sim's answer at once.
     pub(crate) gates: Box<[Gate]>,
+    /// A place for each gate: a join that waits for one is not refused for want of a seat, since
+    /// the gates are not seats.
+    pub(crate) joining: Semaphore,
     /// Where edits and reads of the edited chunks wait for the sim.
     pub(crate) desk: Desk,
     pub(crate) jobs: Jobs,
@@ -43,6 +46,7 @@ impl Shared {
             options: *options,
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
+            joining: Semaphore::new(capacity.pending_joins as usize),
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers),
             stats: Counters::default(),
@@ -121,6 +125,7 @@ mod tests {
 
     use mork_core::announcement::MorkAnnouncement;
     use mork_core::content::Content;
+    use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
     use super::*;
@@ -157,20 +162,28 @@ mod tests {
         assert_eq!(allocated(&shipped), Block::bytes(&shipped.content));
     }
 
+    type Change = fn(&mut ServerContent);
+
+    /// Each capacity that sizes the block, changed alone.
+    const CAPACITIES: [(&str, Change); 9] = [
+        ("players", |content| content.capacity.players += 1),
+        ("pending_joins", |content| content.capacity.pending_joins += 1),
+        ("input_ring", |content| content.capacity.input_ring += 1),
+        ("outbox", |content| content.capacity.outbox += 1),
+        ("answers_in_flight", |content| content.capacity.answers_in_flight += 1),
+        ("operator_requests", |content| content.capacity.operator_requests += 1),
+        ("max_edited_chunks", |content| content.world.max_edited_chunks += 1),
+        ("view", |content| content.world.view_horizontal_m += CHUNK_EDGE_METRES),
+        ("generation_threads", |content| content.world.generation_threads += 1),
+    ];
+
     #[test]
-    fn every_capacity_is_part_of_the_declared_bytes() {
-        let small = options(|content| {
-            content.capacity.players = 2;
-            content.capacity.pending_joins = 3;
-            content.capacity.input_ring = 5;
-            content.capacity.outbox = 7;
-            content.capacity.answers_in_flight = 4;
-            content.capacity.operator_requests = 6;
-            content.world.max_edited_chunks = 9;
-            content.world.max_subscriptions = 11;
-            content.world.generation_threads = 3;
-        });
-        assert_eq!(allocated(&small), Block::bytes(&small.content));
-        assert!(Block::bytes(&small.content) < Block::bytes(&options(|_| {}).content));
+    fn every_capacity_changes_the_declared_bytes_and_the_block_follows_it() {
+        let shipped = options(|_| {});
+        for (name, change) in CAPACITIES {
+            let changed = options(change);
+            assert_ne!(Block::bytes(&changed.content), Block::bytes(&shipped.content), "{name} is not in the bytes");
+            assert_eq!(allocated(&changed), Block::bytes(&changed.content), "{name} is not as declared");
+        }
     }
 }

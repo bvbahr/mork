@@ -19,10 +19,53 @@ use mork_core::world::worldgen::Generator;
 use crate::block::Shared;
 use crate::desk::{Reply, Request};
 use crate::generation::Job;
-use crate::lane::{AnswerKind, Datagram, Input, Lane, Phase};
+use crate::lane::{AnswerKind, Datagram, Lane, Phase, Want};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
+
+/// The sim's periods against the wall clock (D-ACRGUUGY43XFEXGW): a tick's number is the count of
+/// periods since the sim began, so a period the sim overran, which is skipped, still has a number
+/// and game time keeps following wall time.
+struct Clock {
+    period: Duration,
+    /// When the next tick to run is due.
+    due: Instant,
+    /// The number of the tick last begun, or of the last period skipped since.
+    tick: u64,
+}
+
+impl Clock {
+    fn new(start: Instant, period: Duration) -> Self {
+        Self { period, due: start + period, tick: 0 }
+    }
+
+    fn is_due(&self, now: Instant) -> bool {
+        now >= self.due
+    }
+
+    fn until_due(&self, now: Instant) -> Duration {
+        self.due.saturating_duration_since(now)
+    }
+
+    /// Starts the due tick: its number, and how late it begins.
+    fn begin(&mut self, now: Instant) -> (u64, Duration) {
+        self.tick += 1;
+        (self.tick, now.saturating_duration_since(self.due))
+    }
+
+    /// Ends the tick begun, at `finished`, and returns the whole periods its work ran past. The
+    /// period is over whether or not the work fitted in it; the next is the one after, and the
+    /// periods past are counted and numbered, not made up.
+    fn end(&mut self, finished: Instant) -> u64 {
+        self.due += self.period;
+        let behind = finished.saturating_duration_since(self.due).as_nanos() / self.period.as_nanos();
+        let missed = u64::try_from(behind).unwrap_or(u64::MAX);
+        self.due += self.period * u32::try_from(missed).unwrap_or(u32::MAX);
+        self.tick += missed;
+        missed
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Subscription {
@@ -50,7 +93,7 @@ struct Client {
     /// Where the next digests start, so every subscription gets its turn.
     cursor: usize,
     /// A want taken from the ring that no answer slot was free for yet.
-    held: Option<Input>,
+    held: Option<Want>,
 }
 
 impl Client {
@@ -125,21 +168,19 @@ pub(crate) struct Sim {
     clients: Box<[Client]>,
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
-    tick: u64,
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
 }
 
 impl Sim {
     pub(crate) fn new(content: &ServerContent) -> Self {
-        let most = content.world.max_subscriptions as usize;
+        let most = content.world.max_subscriptions() as usize;
         Self {
             store: ChunkStore::new(content.world.terrain_seed, content.world.max_edited_chunks as usize),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most)).collect(),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
-            tick: 0,
             dispatched: 0,
         }
     }
@@ -147,43 +188,36 @@ impl Sim {
     /// The heap a sim made for `content` holds, besides the struct itself, which lives in the
     /// block's owner.
     pub(crate) fn heap_bytes(content: &ServerContent) -> usize {
-        content.capacity.players as usize * Client::bytes(content.world.max_subscriptions as usize)
+        content.capacity.players as usize * Client::bytes(content.world.max_subscriptions() as usize)
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
     }
 
     /// The sim thread's whole life.
     pub(crate) fn run(mut self, shared: &Arc<Shared>) {
-        let period = Duration::from_secs(1) / shared.options.content.tick_hz;
-        let mut due = Instant::now() + period;
+        let mut clock = Clock::new(Instant::now(), Duration::from_secs(1) / shared.options.content.tick_hz);
         while !shared.is_stopping() {
             let started = Instant::now();
-            if started < due {
-                thread::sleep((due - started).min(STOP_POLL));
+            if !clock.is_due(started) {
+                thread::sleep(clock.until_due(started).min(STOP_POLL));
                 continue;
             }
-            self.tick += 1;
-            self.run_tick(shared);
+            let (tick, lateness) = clock.begin(started);
+            self.run_tick(shared, tick);
             let finished = Instant::now();
-            let lateness = started - due;
-            // The period is over whether or not the work fitted in it; the next is the one after,
-            // and the whole periods the work ran past are counted, not made up.
-            due += period;
-            let behind = finished.saturating_duration_since(due).as_nanos() / period.as_nanos();
-            let missed = u64::try_from(behind).unwrap_or(u64::MAX);
-            due += period * u32::try_from(missed).unwrap_or(u32::MAX);
+            let missed = clock.end(finished);
             shared.stats.record_tick(lateness, finished - started, missed);
         }
     }
 
-    fn run_tick(&mut self, shared: &Shared) {
+    fn run_tick(&mut self, shared: &Shared, tick: u64) {
         self.take_operator_requests(shared);
-        self.admit_joins(shared);
+        self.admit_joins(shared, tick);
         let seats = self.clients.len();
-        let first = usize::try_from(self.tick % seats as u64).expect("a seat count fits");
-        let tick = Datagram::of(&Message::Tick { tick: self.tick });
+        let first = usize::try_from(tick % seats as u64).expect("a seat count fits");
+        let told = Datagram::of(&Message::Tick { tick });
         for turn in 0..seats {
-            self.serve((first + turn) % seats, shared, &tick);
+            self.serve((first + turn) % seats, shared, &told);
         }
     }
 
@@ -216,9 +250,9 @@ impl Sim {
 
     /// Answers every join waiting at a gate: a seat, or a refusal when there is none. A client
     /// admitted hears every tick after the one before this, so its first tick is this one.
-    fn admit_joins(&mut self, shared: &Shared) {
+    fn admit_joins(&mut self, shared: &Shared, tick: u64) {
         let gates = shared.gates.len();
-        let first = usize::try_from(self.tick % gates as u64).expect("a gate count fits");
+        let first = usize::try_from(tick % gates as u64).expect("a gate count fits");
         for turn in 0..gates {
             let gate = &shared.gates[(first + turn) % gates];
             if !gate.is_knocking() {
@@ -227,7 +261,8 @@ impl Sim {
             match self.clients.iter().position(|client| client.seat == Seat::Vacant) {
                 Some(seat) => {
                     self.clients[seat].seat = Seat::Occupied;
-                    gate.admit(seat, self.tick - 1);
+                    shared.stats.seat_taken();
+                    gate.admit(seat, tick - 1);
                 }
                 None => gate.refuse(),
             }
@@ -236,70 +271,65 @@ impl Sim {
 
     fn serve(&mut self, seat: usize, shared: &Shared, tick: &Datagram) {
         let lane = &shared.lanes[seat];
+        if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
+            self.clients[seat].seat = Seat::Leaving;
+        }
         match self.clients[seat].seat {
             Seat::Vacant => {}
-            Seat::Leaving => self.release(seat, lane),
+            Seat::Leaving => self.release(seat, lane, shared),
             Seat::Occupied => {
-                let mut told = self.take_finished_answers(seat, lane);
-                self.apply_inputs(seat, lane, shared);
-                if self.clients[seat].seat == Seat::Leaving {
-                    self.release(seat, lane);
-                } else {
-                    told |= self.tell_tick(seat, lane, shared, tick);
-                }
-                if told {
+                self.reclaim(seat, lane);
+                self.apply_wants(seat, lane, shared);
+                if self.tell_tick(seat, lane, shared, tick) {
                     lane.wake.notify_one();
                 }
             }
         }
     }
 
-    /// Hands the answers the generation threads finished on to the network task, noting what
-    /// they learned of the chunks.
-    fn take_finished_answers(&mut self, seat: usize, lane: &Lane) -> bool {
-        let mut taken = false;
-        for slot in lane.answers.iter().filter(|slot| slot.phase() == Phase::Ready) {
+    /// Takes back the answer slots the network task has delivered, noting what they learned of
+    /// the chunks.
+    fn reclaim(&mut self, seat: usize, lane: &Lane) {
+        for slot in lane.answers.iter().filter(|slot| slot.phase() == Phase::Done) {
             {
                 let answer = slot.answer();
                 if matches!(answer.kind, AnswerKind::Generate { .. }) {
                     self.clients[seat].learn_base_hash(answer.pos, answer.state.hash);
                 }
             }
-            slot.pass_to(Phase::Deliver);
-            taken = true;
+            slot.pass_to(Phase::Free);
         }
-        taken
+    }
+
+    /// A slot to answer a want in, taking back the delivered ones if none is free.
+    fn free_answer(&mut self, seat: usize, lane: &Lane) -> Option<usize> {
+        lane.free_answer().or_else(|| {
+            self.reclaim(seat, lane);
+            lane.free_answer()
+        })
     }
 
     /// Applies what the client asked since the last tick, in the order it asked. A want with no
     /// answer slot to put its answer in waits for the next tick, and the ring behind it fills:
     /// the network task then stops reading the client's control stream.
-    fn apply_inputs(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
+    fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
         let mut popped = false;
         loop {
-            let input = match self.clients[seat].held.take() {
-                Some(input) => input,
+            let want = match self.clients[seat].held.take() {
+                Some(want) => want,
                 None => match lane.inputs.pop() {
-                    Some(input) => {
+                    Some(want) => {
                         popped = true;
-                        input
+                        want
                     }
                     None => break,
                 },
             };
-            match input {
-                Input::Leave => {
-                    self.clients[seat].seat = Seat::Leaving;
-                    break;
-                }
-                Input::Want { pos, full } => {
-                    let Some(answer) = lane.free_answer() else {
-                        self.clients[seat].held = Some(input);
-                        break;
-                    };
-                    self.dispatch(seat, lane, answer, pos, full, shared);
-                }
-            }
+            let Some(answer) = self.free_answer(seat, lane) else {
+                self.clients[seat].held = Some(want);
+                break;
+            };
+            self.dispatch(seat, lane, answer, want, shared);
         }
         if popped {
             lane.room.notify_one();
@@ -308,7 +338,8 @@ impl Sim {
 
     /// Follows the chunk and starts its answer in the slot: built by a generation thread, or
     /// delivered at once when the want is refused.
-    fn dispatch(&mut self, seat: usize, lane: &Lane, at: usize, pos: ChunkPos, full: bool, shared: &Shared) {
+    fn dispatch(&mut self, seat: usize, lane: &Lane, at: usize, want: Want, shared: &Shared) {
+        let Want { pos, full } = want;
         let slot = &lane.answers[at];
         self.dispatched += 1;
         slot.set_order(self.dispatched);
@@ -318,6 +349,7 @@ impl Sim {
             answer.kind = AnswerKind::Refused(reason);
             drop(answer);
             slot.pass_to(Phase::Deliver);
+            lane.wake.notify_one();
             return;
         }
         if let Some(state) = self.store.copy_edited(pos, &mut answer.blocks) {
@@ -338,7 +370,7 @@ impl Sim {
     /// Puts this tick and its digests in the client's outbox.
     fn tell_tick(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: &Datagram) -> bool {
         let mut told = send(lane, shared, tick);
-        let per_tick = (shared.options.content.world.digests_per_tick as usize).min(MAX_DIGESTS);
+        let per_tick = shared.options.content.world.digests_per_tick as usize;
         let count = self.clients[seat].next_digests(per_tick, &self.store, &mut self.digests);
         if count > 0 {
             told |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
@@ -347,13 +379,13 @@ impl Sim {
     }
 
     /// Frees the seat once no generation thread holds one of its answers: what is left in the
-    /// seat's queues belongs to a client that is gone.
-    fn release(&mut self, seat: usize, lane: &Lane) {
+    /// seat's queues belongs to a client that is gone, and is dropped, whatever is in the ring.
+    fn release(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
         let mut building = false;
         for slot in &lane.answers {
             match slot.phase() {
                 Phase::Queued => building = true,
-                Phase::Ready | Phase::Deliver => slot.pass_to(Phase::Free),
+                Phase::Deliver | Phase::Done => slot.pass_to(Phase::Free),
                 Phase::Free => {}
             }
         }
@@ -362,8 +394,9 @@ impl Sim {
         }
         while lane.outbox.pop().is_some() {}
         while lane.inputs.pop().is_some() {}
-        lane.detach();
+        lane.forget_leaving();
         self.clients[seat].vacate();
+        shared.stats.seat_freed();
     }
 }
 
@@ -375,4 +408,40 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
         shared.stats.outbox_dropped();
     }
     sent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PERIOD: Duration = Duration::from_millis(10);
+
+    #[test]
+    fn a_period_the_work_ran_past_is_skipped_and_still_numbered() {
+        let start = Instant::now();
+        let mut clock = Clock::new(start, PERIOD);
+        assert!(!clock.is_due(start));
+
+        let (first, lateness) = clock.begin(start + PERIOD);
+        assert_eq!((first, lateness), (1, Duration::ZERO));
+        // Work that took until 35 ms ran through the period that ended at 20.
+        assert_eq!(clock.end(start + Duration::from_millis(35)), 1);
+
+        let (next, lateness) = clock.begin(start + Duration::from_millis(35));
+        assert_eq!(next, 3, "the 30 ms period is the third, as the wall clock counts");
+        assert_eq!(lateness, Duration::from_millis(5));
+        assert_eq!(clock.end(start + Duration::from_millis(36)), 0);
+        assert_eq!(clock.begin(start + Duration::from_millis(40)).0, 4);
+    }
+
+    #[test]
+    fn work_that_fits_its_period_skips_none() {
+        let start = Instant::now();
+        let mut clock = Clock::new(start, PERIOD);
+        for number in 1..=5 {
+            let at = start + PERIOD * number;
+            assert_eq!(clock.begin(at).0, u64::from(number));
+            assert_eq!(clock.end(at + Duration::from_millis(3)), 0);
+        }
+    }
 }

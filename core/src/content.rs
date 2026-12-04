@@ -12,6 +12,7 @@ use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
 use crate::world::ChunkPos;
+use crate::world::coords::CHUNK_EDGE_METRES;
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // 40
@@ -106,6 +107,13 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
+/// The farthest a view may reach: the world is this many metres across (D-IBHNQ4KHH6FS5FEP).
+pub const MAX_VIEW_METRES: u32 = 1024;
+
+/// The fewest datagrams an outbox must hold: a tick sends its tick and its digests, and an edit
+/// another.
+pub const MIN_OUTBOX: u32 = 3;
+
 /// The threads that generate chunks for clients, apart from the tick loop and the network: past
 /// the cores of any machine they only cost.
 pub const MAX_GENERATION_THREADS: u32 = 64;
@@ -189,10 +197,12 @@ pub struct ServerWorldContent {
     pub terrain_seed: u64,
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
-    /// How many chunks each client may follow at once; a client that asks for more is refused
-    /// the extra ones and stays connected. The shipped value holds the 128 m by 48 m view of
-    /// D-CBCY4M2MH23FPM7A, 17 by 17 by 7 chunks, with a little to spare.
-    pub max_subscriptions: u32,
+    /// How far a client sees on the ground, in metres (D-CBCY4M2MH23FPM7A sets 128). Each client
+    /// may follow every chunk of that view, and one that asks for more is refused the extra
+    /// ones and stays connected.
+    pub view_horizontal_m: u32,
+    /// How far a client sees up and down, in metres (D-CBCY4M2MH23FPM7A sets 48).
+    pub view_vertical_m: u32,
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
     pub generation_threads: u32,
@@ -201,6 +211,16 @@ pub struct ServerWorldContent {
     pub digests_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
+}
+
+impl ServerWorldContent {
+    /// The chunks a client follows when it sees the whole view: a box of chunks around it, each
+    /// side reaching as many whole chunks as cover the view's metres. At least one, its own.
+    pub fn max_subscriptions(&self) -> u32 {
+        let reach = |metres: u32| u64::from(metres.div_ceil(CHUNK_EDGE_METRES));
+        let (across, tall) = (2 * reach(self.view_horizontal_m) + 1, 2 * reach(self.view_vertical_m) + 1);
+        u32::try_from(across * across * tall).unwrap_or(u32::MAX)
+    }
 }
 
 /// What the server holds places for. Its memory is sized from these when it starts and never
@@ -255,13 +275,14 @@ impl Content for ServerContent {
         within("capacity.players", capacity.players, MAX_PLAYERS)?;
         within("capacity.pending_joins", capacity.pending_joins, MAX_PLAYERS)?;
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
-        // A tick sends its tick and its digests, two datagrams, and an edit another.
-        between("capacity.outbox", capacity.outbox, 3, MAX_QUEUE_DEPTH)?;
+        between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
-        within("world.max_subscriptions", world.max_subscriptions, MAX_SUBSCRIPTIONS)?;
+        between("world.view_horizontal_m", world.view_horizontal_m, 0, MAX_VIEW_METRES)?;
+        between("world.view_vertical_m", world.view_vertical_m, 0, MAX_VIEW_METRES)?;
+        within("the view's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)
@@ -541,9 +562,10 @@ mod tests {
         assert!(skewed.packs.len() > shipped.packs.len() && skewed.packs.starts_with(&shipped.packs));
     }
 
-    fn world(edited: u32, subscriptions: u32, digests: u32, kbit: u32) -> String {
+    fn world(edited: u32, view_m: u32, digests: u32, kbit: u32) -> String {
         format!(
-            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "max_subscriptions": {subscriptions},
+            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
+                "view_vertical_m": 0,
                 "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit}}}"#
         )
     }
@@ -592,15 +614,25 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_view_is_followed_whole() {
+        let shipped = ServerContent::load(&shipped()).expect("the shipped server content loads");
+        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks.
+        assert_eq!(shipped.world.max_subscriptions(), 33 * 33 * 13);
+        let near = ServerWorldContent { view_horizontal_m: 1, view_vertical_m: 0, ..shipped.world };
+        assert_eq!(near.max_subscriptions(), 9, "a view reaches whole chunks, and 1 m reaches into the next");
+    }
+
+    #[test]
     fn the_worlds_limits_are_checked() {
         let digests = MAX_DIGESTS_PER_TICK;
         let checked = |world: String| server(20, 5000, &world).is_ok();
         assert!(checked(world(1, 1, 1, 1)));
-        assert!(checked(world(MAX_EDITED_CHUNKS, MAX_SUBSCRIPTIONS, digests, MAX_STREAM_KBIT_PER_S)));
+        assert!(checked(world(MAX_EDITED_CHUNKS, 1016, digests, MAX_STREAM_KBIT_PER_S)));
         assert!(!checked(world(0, 1, 1, 1)));
         assert!(!checked(world(MAX_EDITED_CHUNKS + 1, 1, 1, 1)));
-        assert!(!checked(world(1, 0, 1, 1)));
-        assert!(!checked(world(1, MAX_SUBSCRIPTIONS + 1, 1, 1)));
+        assert!(checked(world(1, 0, 1, 1)), "a client may see only the chunk it stands in");
+        assert!(!checked(world(1, MAX_VIEW_METRES + 1, 1, 1)));
+        assert!(!checked(world(1, MAX_VIEW_METRES, 1, 1)), "257 by 257 chunks are more than a client follows");
         assert!(!checked(world(1, 1, 0, 1)));
         assert!(!checked(world(1, 1, digests + 1, 1)));
         assert!(!checked(world(1, 1, 1, 0)));

@@ -1,7 +1,7 @@
 //! How a client that asks to join reaches the sim, which alone decides who takes which seat. A
 //! gate is claimed by the network task that holds the join, answered by the sim at a tick
 //! boundary, and freed by the task that read the answer. A client that has not asked to join
-//! holds no gate, and a server with every gate claimed refuses the join with a reason.
+//! holds no gate, and one that asks while every gate is claimed waits for one to be freed.
 
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize};

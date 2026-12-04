@@ -97,11 +97,6 @@ impl<T: Copy> Spsc<T> {
         capacity * size_of::<UnsafeCell<MaybeUninit<T>>>()
     }
 
-    /// How many values the producer may push now; the consumer can only make it more.
-    pub fn room(&self) -> usize {
-        self.capacity() - self.tail.load(Relaxed).wrapping_sub(self.head.load(Acquire))
-    }
-
     /// Producer side; false when full.
     pub fn push(&self, value: T) -> bool {
         let tail = self.tail.load(Relaxed);
@@ -132,16 +127,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_ring_of_a_chosen_depth_keeps_order_and_reports_room() {
+    fn a_ring_of_a_chosen_depth_keeps_order_and_reports_full() {
         let ring = Spsc::<u32>::new(3);
-        assert_eq!(ring.room(), 3);
         assert!((0..3).all(|i| ring.push(i)));
-        assert_eq!(ring.room(), 0);
         assert!(!ring.push(9));
         assert_eq!((ring.pop(), ring.pop()), (Some(0), Some(1)));
         assert!(ring.push(3) && ring.push(4));
         assert_eq!([ring.pop(), ring.pop(), ring.pop(), ring.pop()], [Some(2), Some(3), Some(4), None]);
-        assert_eq!(ring.room(), 3);
     }
 
     #[test]

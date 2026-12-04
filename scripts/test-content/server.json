@@ -14,7 +14,8 @@
   "world": {
     "terrain_seed": 1618033988749,
     "max_edited_chunks": 1024,
-    "max_subscriptions": 2048,
+    "view_horizontal_m": 128,
+    "view_vertical_m": 48,
     "generation_threads": 2,
     "digests_per_tick": 8,
     "stream_kbit_per_s": 8000

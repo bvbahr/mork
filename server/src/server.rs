@@ -95,11 +95,6 @@ impl Server {
         self.address
     }
 
-    /// The bytes of the block this server runs on.
-    pub fn block_bytes(&self) -> usize {
-        block_bytes(&self.shared.options.content)
-    }
-
     pub fn stats(&self) -> ServerStats {
         snapshot(&self.shared, &self.link)
     }

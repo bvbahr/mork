@@ -2,8 +2,8 @@
 //! thread: the sim and the generation threads allocate nothing once the server has started, in
 //! steady ticks and across a client leaving and another taking its seat; the network runtime, which
 //! lives on tokio's and quinn's heap, does not grow it. The allocations the network runtime still
-//! makes are printed, not hidden: quinn's on every datagram received (B-QT3VLXEBVDOZI5X5) and the
-//! tick's wire buffer (B-KW4EBVR2F5X5OMTY).
+//! makes are not hidden: quinn's on every datagram received (B-QT3VLXEBVDOZI5X5) and the copy of
+//! every datagram sent into a `Bytes` (B-KW4EBVR2F5X5OMTY) are what the control counts.
 
 mod support;
 
@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::ChunkPos;
+use mork_core::world::block::LAMP;
+use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::{Server, threads};
 use mork_test_support::{CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups};
 use support::{ScriptedClient, start_server, wait_for};
@@ -78,6 +79,19 @@ fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
     }
 }
 
+/// The negative control of the groups: a thread named as the server names its own allocates, and
+/// the group of that name counts it, so a count of none is not for want of looking.
+fn registers(group: Group, prefix: &str) {
+    let before = group_allocations(group);
+    std::thread::Builder::new()
+        .name(format!("{prefix}-control"))
+        .spawn(|| std::hint::black_box(vec![0_u8; 64]).len())
+        .expect("a thread starts")
+        .join()
+        .expect("the control thread ends");
+    assert!(group_allocations(group) > before, "{prefix} threads are not counted as {group:?}");
+}
+
 /// What the sim and the generation threads have allocated so far.
 fn owned_threads_allocations() -> (u64, u64) {
     (group_allocations(Group::Sim), group_allocations(Group::Generation))
@@ -86,6 +100,8 @@ fn owned_threads_allocations() -> (u64, u64) {
 #[test]
 fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_network_heap() {
     let _one = serialized();
+    registers(Group::Sim, threads::SIM);
+    registers(Group::Generation, threads::GENERATION);
     let server = start_server(TICK_HZ, None);
     let mut clients = vec![join(&server), join(&server)];
     pump_for(&mut clients, WARM_UP);
@@ -98,6 +114,8 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         // Both clients keep walking: each span asks for the next column, which the generation
         // threads build and the sim sends, while the ticks go on.
         let x = i32::try_from(span).expect("a few spans") + 1;
+        // The operator edits a chunk both clients follow; the sim applies it and tells them.
+        server.edit(VoxelPos::new(3 + x, 5, 7), LAMP).expect("the edit is allowed").expect("the voxel changes");
         let mut floor = i64::MAX;
         for client in &mut clients {
             walk_to(client, x);
@@ -143,7 +161,7 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let before = owned_threads_allocations();
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.connections.len() == 1);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 1);
     let mut returns = join(&server);
     pump_for(&mut stays, WARM_UP);
     walk_to(&mut returns, 1);

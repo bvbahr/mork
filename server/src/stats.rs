@@ -42,9 +42,11 @@ pub struct ServerStats {
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
-    /// Joins refused, by the server at the hello or by the client on the announcement, counted by
-    /// reason (`JoinRefusal::index`). No place in the world was taken by any of them.
+    /// Joins refused, by the server at the hello or for want of a seat or by the client on the
+    /// announcement, counted by reason (`JoinRefusal::index`). No seat was taken by any of them.
     pub sessions_declined: [u64; REASONS],
+    /// Seats held now, until the sim has freed each one a client has left.
+    pub seats_held: u64,
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
     /// Chunk states answered on control streams, and the bytes of them.
@@ -87,6 +89,7 @@ pub(crate) struct Counters {
     work: Histogram,
     input_pushbacks: AtomicU64,
     datagrams_dropped: AtomicU64,
+    seats_held: AtomicU64,
     sessions_started: AtomicU64,
     sessions_ended_clean: AtomicU64,
     sessions_declined: [AtomicU64; REASONS],
@@ -112,6 +115,7 @@ impl Default for Counters {
             work: Histogram::default(),
             input_pushbacks: AtomicU64::default(),
             datagrams_dropped: AtomicU64::default(),
+            seats_held: AtomicU64::default(),
             sessions_started: AtomicU64::default(),
             sessions_ended_clean: AtomicU64::default(),
             sessions_declined: std::array::from_fn(|_| AtomicU64::default()),
@@ -146,6 +150,14 @@ impl Counters {
 
     pub(crate) fn outbox_dropped(&self) {
         self.datagrams_dropped.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn seat_taken(&self) {
+        self.seats_held.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn seat_freed(&self) {
+        self.seats_held.fetch_sub(1, Relaxed);
     }
 
     pub(crate) fn chunk_served(&self, bytes: u64) {
@@ -190,6 +202,7 @@ impl Counters {
             world_work: self.work.snapshot(),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
+            seats_held: self.seats_held.load(Relaxed),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
             sessions_declined: std::array::from_fn(|at| self.sessions_declined[at].load(Relaxed)),

@@ -13,7 +13,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::block::Shared;
 use crate::gate::Outcome;
-use crate::lane::{AnswerKind, Input, Lane, Phase};
+use crate::lane::{AnswerKind, Lane, Phase, Want};
 use crate::pacer::Pacer;
 
 /// How a client's join ended.
@@ -38,8 +38,9 @@ pub(crate) async fn serve_session(pending: Pending, shared: Arc<Shared>) {
                 Ok(()) => serve(&mut session, &shared, lane).await,
                 Err(_) => SessionEnd::Lost,
             };
-            // The seat is the sim's to free: it is told the client is gone, as the last input.
-            push_input(&shared, lane, Input::Leave).await;
+            // The seat is the sim's to free: it is told the client is gone, out of the ring, which
+            // may hold asks that no slot is left to answer.
+            lane.leave();
             end
         }
         Ok(Joined::Declined(reason)) => SessionEnd::Declined(reason),
@@ -68,9 +69,10 @@ async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure>
         Message::Declined { reason } => return Ok(Joined::Declined(reason)),
         _ => return Err(Failure(MorkFailure::Protocol)),
     }
-    let outcome = match shared.gates.iter().find(|gate| gate.claim()) {
-        Some(gate) => gate.answer().await,
-        None => Outcome::Full,
+    let outcome = {
+        let _place = shared.joining.acquire().await.expect("the semaphore is never closed");
+        let gate = shared.gates.iter().find(|gate| gate.claim()).expect("a place is held for each gate");
+        gate.answer().await
     };
     match outcome {
         Outcome::Admitted { seat, tick } => Ok(Joined::Admitted { seat, tick }),
@@ -86,7 +88,14 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
     let ticker = session.ticker();
     let mut pacer = Pacer::new(u64::from(shared.options.content.world.stream_kbit_per_s), Instant::now());
     let mut paying = false;
+    // A want read while the ring was full. The stream is not read while it is held, so that the
+    // client alone waits, but everything else goes on: answers must keep leaving, since that is
+    // what frees the slots the sim is waiting for before it takes more.
+    let mut held: Option<Want> = None;
     loop {
+        if held.is_some_and(|want| lane.inputs.push(want)) {
+            held = None;
+        }
         while let Some(datagram) = lane.outbox.pop() {
             if !ticker.send(Bytes::copy_from_slice(datagram.as_slice())) {
                 return SessionEnd::Lost;
@@ -117,43 +126,26 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
             paying = false;
         }
         tokio::select! {
-            message = session.next_message() => match message {
+            message = session.next_message(), if held.is_none() => match message {
                 Ok(Message::Want { pos, full }) => {
-                    if !push_input(shared, lane, Input::Want { pos, full }).await {
-                        return SessionEnd::Lost;
+                    let want = Want { pos, full };
+                    if !lane.inputs.push(want) {
+                        shared.stats.input_pushed_back();
+                        held = Some(want);
                     }
                 }
                 Ok(Message::Bye) => return SessionEnd::Clean,
                 _ => return SessionEnd::Lost,
             },
             () = lane.wake.notified() => {}
+            () = lane.room.notified(), if held.is_some() => {}
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
         }
     }
 }
 
-/// Puts an input in the client's ring, and waits while it is full, so that a client asking
-/// faster than the sim takes is not read from. False when the server stops meanwhile.
-async fn push_input(shared: &Shared, lane: &Lane, input: Input) -> bool {
-    if lane.inputs.push(input) {
-        return true;
-    }
-    shared.stats.input_pushed_back();
-    loop {
-        let room = lane.room.notified();
-        tokio::pin!(room);
-        room.as_mut().enable();
-        if lane.inputs.push(input) {
-            return true;
-        }
-        tokio::select! {
-            () = room => {}
-            () = shared.stopped() => return false,
-        }
-    }
-}
-
-/// Sends the answer in slot `at` on the control stream, frees the slot, and returns how many bytes it took.
+/// Sends the answer in slot `at` on the control stream, gives the slot back to the sim, and
+/// returns how many bytes it took.
 async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<usize, Failure> {
     let slot = &lane.answers[at];
     let message = {
@@ -172,6 +164,6 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<usize,
         // The slot keeps the buffer it was built with.
         slot.answer().payload = payload;
     }
-    slot.pass_to(Phase::Free);
+    slot.pass_to(Phase::Done);
     sent
 }

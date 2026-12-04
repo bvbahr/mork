@@ -1,7 +1,7 @@
 //! The generation pool: a fixed set of threads that build the chunk answers the sim dispatches,
 //! each into the answer slot its job names (the pattern of the core's workers). A thread
-//! generates, hashes and encodes in place and hands the slot back; it never touches the
-//! sim's state, and the sim never waits for it.
+//! generates, hashes and encodes in place and hands the slot to the client's network task; it
+//! never touches the sim's state, and the sim never waits for it.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
@@ -75,10 +75,13 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
     let seed = shared.options.content.world.terrain_seed;
     while let Some(job) = shared.jobs.next(shared) {
         let started = Instant::now();
-        let slot = &shared.lanes[job.lane as usize].answers[job.answer as usize];
+        let lane = &shared.lanes[job.lane as usize];
+        let slot = &lane.answers[job.answer as usize];
         build(&mut generator, seed, &mut slot.answer());
         shared.stats.record_work(started.elapsed());
-        slot.pass_to(Phase::Ready);
+        // On to the wire at once; the sim learns what it needs when the slot comes back to it.
+        slot.pass_to(Phase::Deliver);
+        lane.wake.notify_one();
     }
 }
 

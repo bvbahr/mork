@@ -14,10 +14,11 @@ use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::block::LAMP;
+use mork_core::world::coords::CHUNK_EDGE_METRES;
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
-use support::{STEP_LIMIT, ScriptedClient, start_server, start_server_with};
+use support::{STEP_LIMIT, ScriptedClient, start_server, start_server_with, wait_for};
 
 const CLIENTS: usize = 3;
 /// A window of chunks: wide enough to stream a burst, small enough to keep the suite short.
@@ -277,6 +278,61 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
+/// Edits every chunk of the window, so that each is answered whole and so paced.
+fn edit_window(server: &Server) {
+    for pos in window() {
+        server.edit(voxel_in(pos, 0), LAMP).expect("the edit is allowed");
+    }
+}
+
+/// An answer that takes longer than a tick to pace must not stop a pushed-back client's answers
+/// from leaving: the sim takes more wants only as slots come back, and they come back by delivery.
+#[test]
+fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pace() {
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.input_ring = 2;
+        content.capacity.answers_in_flight = 2;
+        content.world.stream_kbit_per_s = 300;
+        content
+    });
+    edit_window(&server);
+    let mut client = ScriptedClient::start(None);
+
+    join_and_stream(&mut client, &server);
+
+    assert!(server.stats().input_pushbacks > 0, "the ring never filled, so nothing was tested");
+    assert_eq!(client.view().world.wants_refused, 0);
+}
+
+/// A client that leaves while its asks wait in a full ring, and its answers wait on a slow wire,
+/// gives its seat up all the same.
+#[test]
+fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.players = 1;
+        content.capacity.input_ring = 1;
+        content.capacity.answers_in_flight = 1;
+        content.world.stream_kbit_per_s = 50;
+        content
+    });
+    edit_window(&server);
+    let mut leaves = ScriptedClient::start(None);
+    leaves.connect(server.local_addr());
+    leaves.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    leaves.begin_world(&SPEC);
+    for pos in window() {
+        leaves.want(pos);
+    }
+    leaves.pump_until("the ring to fill", |_| server.stats().input_pushbacks > 0);
+
+    leaves.disconnect();
+    leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    let mut takes_over = ScriptedClient::start(None);
+    takes_over.connect(server.local_addr());
+    takes_over.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+}
+
 /// A client whose outbox is full misses the datagrams of that tick, counted; the digests then
 /// show it what it missed, and it holds the server's chunk all the same.
 #[test]
@@ -387,9 +443,12 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
 
 #[test]
 fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_others_are_unaffected() {
-    const LIMIT: usize = 4;
+    // A view that reaches only the chunk of the client and the three chunks above and below it.
+    const LIMIT: usize = 7;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.world.max_subscriptions = u32::try_from(LIMIT).expect("a small limit");
+        content.world.view_horizontal_m = 0;
+        content.world.view_vertical_m = 3 * CHUNK_EDGE_METRES;
+        assert_eq!(content.world.max_subscriptions() as usize, LIMIT);
         content
     });
     let mut greedy = ScriptedClient::start(None);
