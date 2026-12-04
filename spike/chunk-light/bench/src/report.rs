@@ -84,32 +84,48 @@ impl Report {
     }
 }
 
-/// Prints the report at `path` with the edges side by side: p50 / p99 / max per measure.
-pub fn compare(path: &str) -> std::io::Result<()> {
-    let text = std::fs::read_to_string(path)?;
+/// Prints the reports at `paths` side by side, a column per report and edge (named by the
+/// report's host when there are several): p50 / p99 / max per measure.
+pub fn compare(paths: &[String]) -> std::io::Result<()> {
     let mut measures: Vec<(String, String)> = Vec::new();
+    let mut columns: Vec<String> = Vec::new();
     let mut cells = std::collections::HashMap::new();
-    for line in text.lines().filter(|l| !l.starts_with('#') && !l.starts_with("edge\t")) {
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() < 8 {
-            continue;
+    for path in paths {
+        let text = std::fs::read_to_string(path)?;
+        let host = text.lines().find_map(|l| l.strip_prefix("# host ")).unwrap_or(path).to_string();
+        for line in text.lines().filter(|l| !l.starts_with('#') && !l.starts_with("edge\t")) {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 8 {
+                continue;
+            }
+            let column = if paths.len() > 1 { format!("{host} {}", f[0]) } else { f[0].to_string() };
+            if !columns.contains(&column) {
+                columns.push(column.clone());
+            }
+            let key = (f[1].to_string(), f[2].to_string());
+            if !measures.contains(&key) {
+                measures.push(key.clone());
+            }
+            let num = |s: &str| s.parse::<f64>().unwrap_or(f64::NAN);
+            let cell = if f[3] == "1" {
+                fmt(num(f[4]))
+            } else {
+                format!("{} / {} / {}", fmt(num(f[4])), fmt(num(f[5])), fmt(num(f[6])))
+            };
+            cells.insert((column, key), cell);
         }
-        let key = (f[1].to_string(), f[2].to_string());
-        if !measures.contains(&key) {
-            measures.push(key.clone());
-        }
-        let num = |s: &str| s.parse::<f64>().unwrap_or(f64::NAN);
-        let cell = if f[3] == "1" {
-            format!("{}", fmt(num(f[4])))
-        } else {
-            format!("{} / {} / {}", fmt(num(f[4])), fmt(num(f[5])), fmt(num(f[6])))
-        };
-        cells.insert((f[0].to_string(), key), cell);
     }
-    println!("\n{:<44} {:<6} {:<32} {:<32}", "measure (p50 / p99 / max)", "unit", "16", "32");
+    print!("\n{:<44} {:<6}", "measure (p50 / p99 / max)", "unit");
+    for column in &columns {
+        print!(" {column:<32}");
+    }
+    println!();
     for key in &measures {
-        let get = |edge: &str| cells.get(&(edge.to_string(), key.clone())).cloned().unwrap_or_default();
-        println!("{:<44} {:<6} {:<32} {:<32}", key.0, key.1, get("16"), get("32"));
+        print!("{:<44} {:<6}", key.0, key.1);
+        for column in &columns {
+            print!(" {:<32}", cells.get(&(column.clone(), key.clone())).map_or("", String::as_str));
+        }
+        println!();
     }
     Ok(())
 }

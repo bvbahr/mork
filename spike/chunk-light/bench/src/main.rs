@@ -1,6 +1,7 @@
 //! Measures the chunk-light core for the chunk edge it was built with:
-//! `chunk-light-bench run <report.tsv>` appends this edge's rows; `compare <report.tsv>` prints
-//! the edges side by side. Single-threaded, seeded, so runs on two hosts compare.
+//! `chunk-light-bench run <report.tsv>` appends this edge's rows; `compare <report.tsv>...` prints
+//! the edges, and the reports, side by side (the client's frame reports too). Single-threaded,
+//! seeded, so runs on two hosts compare.
 
 mod report;
 
@@ -17,7 +18,7 @@ use chunk_light_core::stream::{
     chunks_in_sphere, columns_in_circle, encode_chunk_diff, encode_column_delta, encode_column_full, encode_edit,
 };
 use chunk_light_core::world::{Column, Role, World};
-use chunk_light_core::worldgen::{Generator, plot_building};
+use chunk_light_core::worldgen::{Generator, tower_near_origin};
 
 use report::{Report, Samples, compare};
 
@@ -35,9 +36,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match (args.get(1).map(String::as_str), args.get(2)) {
         (Some("run"), Some(path)) => run(path),
-        (Some("compare"), Some(path)) => compare(path).expect("read report"),
+        (Some("compare"), Some(_)) => compare(&args[2..]).expect("read report"),
         _ => {
-            eprintln!("usage: chunk-light-bench run|compare <report.tsv>");
+            eprintln!("usage: chunk-light-bench run <report.tsv> | compare <report.tsv>...");
             std::process::exit(2);
         }
     }
@@ -52,11 +53,7 @@ struct Region {
 
 impl Region {
     fn find() -> Self {
-        let tower = (-8..8)
-            .flat_map(|pz| (-8..8).map(move |px| (px, pz)))
-            .filter_map(|(px, pz)| plot_building(SEED, px, pz))
-            .find(|b| b.storeys() >= 10)
-            .expect("a tower near the origin");
+        let tower = tower_near_origin(SEED, 8).expect("a tower near the origin");
         let centre = VoxelPos::new((tower.min_x + tower.max_x) / 2, tower.base + 32, (tower.min_z + tower.max_z) / 2);
         let chunks = REGION / E;
         let c = centre.chunk();
