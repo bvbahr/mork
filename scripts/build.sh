@@ -12,7 +12,9 @@ set -eu
 variant=${1:-linux}
 
 headless_sources="platform crash_log launch visit report headless_main"
-window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene"
+window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene ui_window"
+# The UI host, which the windowed client runs and ui-test tests in every variant.
+ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes
 sokol=$deps_dir/sokol
 
@@ -136,19 +138,26 @@ for name in $headless_sources; do compile "$here/client/src/$name.c" "$name"; do
 $cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_capi.a" $ldflags
 built="$dir/client$exe_suffix"
 
+# shellcheck disable=SC2086
+for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
+# Linked as C++, which Luau and Dear ImGui are written in.
+# shellcheck disable=SC2046,SC2086
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform $ui_sources) $vendor_objects \
+    "$target_dir/libmork_capi.a" $ldflags
+built="$built, $dir/ui-test$exe_suffix"
+
 if [ "$build_window" = yes ]; then
     # sokol is third-party: its own relaxed flags, compiled once, never with -Werror, and its
     # headers are system headers to the strict warnings.
     # shellcheck disable=SC2086
-    $cc -std=gnu17 -w $cflags $window_cflags -I"$sokol" -I"$sokol/util" -c "$here/client/vendor/sokol_impl.c" \
-        -o "$dir/obj/sokol_impl.o"
+    $cc -std=gnu17 -w $cflags $window_cflags -I"$sokol" -I"$sokol/util" -I"$dcimgui/src" \
+        -c "$here/client/vendor/sokol_impl.c" -o "$dir/obj/sokol_impl.o"
     for name in $window_sources; do
         # shellcheck disable=SC2086
         compile "$here/client/src/$name.c" "$name" -isystem "$sokol" -isystem "$sokol/util" $ui_includes $window_cflags
     done
-    # Linked as C++, which Luau and ImGui are written in.
     # shellcheck disable=SC2046,SC2086
-    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources) "$dir/obj/sokol_impl.o" \
+    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $ui_sources) "$dir/obj/sokol_impl.o" \
         $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi
