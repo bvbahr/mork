@@ -3,25 +3,28 @@
 
 #include <stdio.h>
 
-// Rolling per-phase timings over the last FRAME_STATS_WINDOW frames.
+// Timings of one kind of work, such as a script frame's CPU time: the median and p99 over the
+// last FRAME_STATS_WINDOW samples, and over the whole run the worst sample and how many went over
+// a budget. The last two are what show a single stall, which a percentile hides.
 
 enum { FRAME_STATS_WINDOW = 600 };
 
-typedef enum { PHASE_SCRIPT, PHASE_WALK, PHASE_GC, PHASE_COUNT } FramePhase;
-
 typedef struct FrameStats {
-    float ms[PHASE_COUNT][FRAME_STATS_WINDOW];
-    int count;  // samples held, up to the window
-    int next;   // where the next frame's samples go
-    size_t heap_bytes[FRAME_STATS_WINDOW];
+    const char *name;
+    double budget_ms;   // a sample over it counts as a stall; 0 for none
+    float ms[FRAME_STATS_WINDOW];
+    int count;          // samples held, up to the window
+    int next;           // where the next sample goes
+    long total;         // samples ever recorded
+    long stalls;
+    double max_ms;
 } FrameStats;
 
-// Starts a frame's samples; every phase reads 0 until recorded.
-void frame_stats_begin(FrameStats *stats);
-void frame_stats_record(FrameStats *stats, FramePhase phase, double ms);
-void frame_stats_record_heap(FrameStats *stats, size_t bytes);
+void frame_stats_init(FrameStats *stats, const char *name, double budget_ms);
+void frame_stats_record(FrameStats *stats, double ms);
 
-// One line per phase: p50, p99 and max over the window, then the heap after GC.
+void frame_stats_print_header(FILE *out);
+// One line: samples, p50, p99, max and stalls; nothing when there are no samples.
 void frame_stats_print(const FrameStats *stats, FILE *out);
 
 #endif

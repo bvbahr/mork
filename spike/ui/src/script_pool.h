@@ -7,8 +7,8 @@
 
 // The memory UI scripts run in: one block the client owns, managed by a coalescing (TLSF)
 // allocator that counts live bytes. Janet's allocator macros point here (janet/janetconf.h).
+// Each thread has its own pool, as it has its own Janet VM; every call acts on the caller's.
 //
-// Crossing the soft limit calls a hook once, to interrupt the script; it re-arms when cleared.
 // Exhausting the block unwinds to the host's jump buffer: the VM is then broken and must be
 // thrown away with script_pool_reset(), never touched again.
 //
@@ -21,10 +21,6 @@ void script_pool_reset(void);
 
 // While on, allocations are pinned.
 void script_pool_pinning(bool on);
-
-void script_pool_set_soft_limit(size_t live_bytes, void (*on_cross)(void));
-bool script_pool_soft_tripped(void);
-void script_pool_rearm_soft_limit(void);
 
 // Where exhaustion unwinds to; NULL aborts instead, for code that must never reach the cap.
 void script_pool_set_unwind(jmp_buf *unwind);

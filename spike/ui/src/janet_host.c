@@ -1,4 +1,4 @@
-// st_mtim, for reloading on a change finer than a second.
+// st_mtim, for reloading on a change finer than a second; strnlen.
 #define _POSIX_C_SOURCE 200809L
 
 #include "janet_host.h"
@@ -9,22 +9,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <threads.h>
 
 #include "janet.h"
 #include "janet_env.h"
 #include "script_pool.h"
 #include "ui_tree.h"
 #include "value_text.h"
-#include "watchdog.h"
 
 // Room for the snapshot of a VM before janet_init, which every reset restores.
 enum { PINNED_BYTES = 64 * 1024 };
 
-static struct {
+// One host per thread, as Janet keeps one VM per thread.
+static thread_local struct {
     JanetHostConfig config;
-    const char *script_path;
     char *source;                  // the script's text, C-allocated so a VM reset cannot lose it
-    struct timespec loaded_mtime;
+    struct timespec version;       // the file's mtime when last loaded or parked
     JanetVM *pristine;
     // Valid while the VM runs; cleared with it.
     JanetTable *whitelist;
@@ -35,29 +35,26 @@ static struct {
     bool has_tree;
     UiTreeBuilder builder;         // its click targets point into the tree
     bool parked;                   // stopped until the file changes
+    bool reset_due;                // stopped by a limit; the VM is reset at the next settle
+    bool reset_consistent;         // false once the pool ran out: that VM must not be touched
     jmp_buf unwind;                // where an exhausted pool unwinds to
     char error[1024];
 } host;
 
-// Records a failure; returns whether it is new, printing it once rather than every frame.
-static bool fail(const char *format, ...) {
+// Records a failure; prints it once rather than every frame.
+static void fail(const char *format, ...) {
     char message[sizeof host.error];
     va_list args;
     va_start(args, format);
     vsnprintf(message, sizeof message, format, args);
     va_end(args);
-    if (strcmp(host.error, message) == 0) return false;
+    if (strcmp(host.error, message) == 0) return;
     memcpy(host.error, message, sizeof message);
     fprintf(stderr, "ui script: %s\n", message);
-    return true;
 }
 
-static void interrupt_vm(void *vm) {
-    janet_interpreter_interrupt(vm);
-}
-
-static void interrupt_on_soft_limit(void) {
-    janet_interpreter_interrupt(NULL);
+static size_t kib_rounded_up(size_t bytes) {
+    return (bytes + 1023) >> 10;
 }
 
 // --- VM lifecycle -----------------------------------------------------------------------------
@@ -83,72 +80,71 @@ static void vm_discard(bool consistent) {
     ui_tree_forget_targets(&host.builder);
 }
 
-// Stops a script that overran: a fresh VM, and the script parked until its file changes.
+// Parks the script and leaves the VM for the next settle to reset.
 static void stop(bool consistent) {
-    script_pool_set_unwind(NULL);
-    watchdog_disarm();
-    vm_discard(consistent);
-    vm_start();
+    host.reset_consistent = (host.reset_due ? host.reset_consistent : true) && consistent;
+    host.reset_due = true;
     host.parked = true;
 }
 
 static void stop_exhausted(const char *what) {
+    script_pool_set_unwind(NULL);
     fail("%s exhausted the %zu MiB of script memory; stopped until %s changes", what,
-         script_pool_capacity() >> 20, host.script_path);
+         script_pool_capacity() >> 20, host.config.script_path);
     stop(false);
 }
 
-// After a call into the script: whether the watchdog or the memory limit stopped it. The
-// watchdog is the authority, not the signal: a script may swallow its interrupt.
-static bool stopped_by_limits(const char *what, double budget_ms, Janet *keep) {
-    if (watchdog_disarm()) {
-        janet_interpreter_interrupt_handled(NULL);
-        fail("%s ran past its %.0f ms budget; stopped until %s changes", what, budget_ms, host.script_path);
-        stop(true);
-        return true;
-    }
-    if (!script_pool_soft_tripped()) return false;
-    janet_interpreter_interrupt_handled(NULL);
-    janet_gcroot(*keep);
-    janet_collect();
-    janet_gcunroot(*keep);
-    size_t live = script_pool_live();
-    if (live > host.config.soft_limit) {
-        fail("%s holds %zu KiB, over the %zu KiB limit; stopped until %s changes", what, live >> 10,
-             host.config.soft_limit >> 10, host.script_path);
-        stop(true);
-        return true;
-    }
-    script_pool_rearm_soft_limit();
-    return false;
+void janet_host_settle(void) {
+    if (!host.reset_due) return;
+    vm_discard(host.reset_consistent);
+    vm_start();
+    host.reset_due = false;
 }
 
-static void report_raise(const char *what, JanetSignal signal, Janet err) {
-    if (signal == JANET_SIGNAL_INTERRUPT) {
-        fail("%s was interrupted at the memory limit", what);
-        return;
-    }
+static void report_raise(const char *what, Janet err) {
     char text[256];
     value_text(err, text, sizeof text);
     fail("%s raised %s", what, text);
 }
 
+// Collects, then stops the script if what it keeps is over the soft limit. The collection runs
+// between calls, so it counts only what the script keeps, not a call's temporaries.
+static void collect_and_check(const char *what) {
+    janet_collect();
+    size_t live = script_pool_live();
+    if (live <= host.config.soft_limit) return;
+    fail("%s keeps %zu KiB after collecting, over the %zu KiB limit; stopped until %s changes", what,
+         kib_rounded_up(live), host.config.soft_limit >> 10, host.config.script_path);
+    stop(true);
+}
+
 // --- loading ----------------------------------------------------------------------------------
 
-static bool file_mtime(const char *path, struct timespec *mtime) {
+bool janet_host_script_changed(struct timespec *mtime) {
     struct stat info;
-    if (stat(path, &info) != 0) return false;
+    if (stat(host.config.script_path, &info) != 0) {
+        if (!host.ui) fail("cannot read %s", host.config.script_path);
+        return false;
+    }
     *mtime = info.st_mtim;
-    return true;
+    return mtime->tv_sec != host.version.tv_sec || mtime->tv_nsec != host.version.tv_nsec;
 }
 
 static bool read_source(void) {
     free(host.source);
     host.source = NULL;
-    FILE *file = fopen(host.script_path, "rb");
-    if (!file) return false;
+    FILE *file = fopen(host.config.script_path, "rb");
+    if (!file) {
+        fail("cannot read %s", host.config.script_path);
+        return false;
+    }
     long size = -1;
     if (fseek(file, 0, SEEK_END) == 0 && (size = ftell(file)) >= 0 && fseek(file, 0, SEEK_SET) == 0) {
+        if ((size_t)size > host.config.max_source_bytes) {
+            fail("%s is over the %zu KiB a script may be", host.config.script_path, host.config.max_source_bytes >> 10);
+            fclose(file);
+            return false;
+        }
         host.source = malloc((size_t)size + 1);
         if (host.source && fread(host.source, 1, (size_t)size, file) == (size_t)size) {
             host.source[size] = '\0';
@@ -158,86 +154,99 @@ static bool read_source(void) {
         }
     }
     fclose(file);
+    if (!host.source) fail("cannot read %s", host.config.script_path);
     return host.source != NULL;
 }
 
-// Compiles and runs one top-level form; false when loading must end. An interrupt is left for the
-// caller to explain, once it knows whether the watchdog or the memory limit sent it.
-static bool run_form(Janet form, bool *interrupted) {
-    JanetCompileResult compiled = janet_compile(form, host.env, janet_cstring(host.script_path));
+// Compiles and runs one top-level form; false when loading must end. An interrupt is the
+// caller's to report.
+static bool run_form(Janet form) {
+    JanetCompileResult compiled = janet_compile(form, host.env, janet_cstring(host.config.script_path));
     if (compiled.status != JANET_COMPILE_OK) {
-        fail("%s:%d: %s", host.script_path, compiled.error_mapping.line, (const char *)compiled.error);
+        fail("%s:%d: %s", host.config.script_path, compiled.error_mapping.line, (const char *)compiled.error);
         return false;
     }
     JanetFiber *fiber = janet_fiber(janet_thunk(compiled.funcdef), 64, 0, NULL);
     fiber->env = host.env;
     Janet out;
     JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &out);
-    *interrupted = signal == JANET_SIGNAL_INTERRUPT;
-    if (signal != JANET_SIGNAL_OK && !*interrupted) report_raise("loading", signal, out);
+    if (signal != JANET_SIGNAL_OK && signal != JANET_SIGNAL_INTERRUPT) report_raise("loading", out);
     return signal == JANET_SIGNAL_OK;
 }
 
-// Runs the script's top level into a fresh environment, under one watchdog budget.
+// Runs the script's top level into a fresh environment.
 static bool load_script(void) {
-    if (!read_source()) {
-        fail("cannot read %s", host.script_path);
-        return false;
-    }
+    if (!read_source()) return false;
     host.env = janet_env_for_script(host.whitelist);
     janet_gcroot(janet_wrap_table(host.env));
     JanetParser *parser = janet_abstract(&janet_parser_type, sizeof(JanetParser));
     janet_parser_init(parser);
     janet_gcroot(janet_wrap_abstract(parser));
 
-    watchdog_arm(host.config.load_budget_ms);
-    bool ok = true, interrupted = false;
+    bool ok = true;
     for (const char *c = host.source; ok; c++) {
         if (*c) {
             janet_parser_consume(parser, (uint8_t)*c);
         } else {
             janet_parser_eof(parser);
         }
-        while (ok && janet_parser_has_more(parser)) ok = run_form(janet_parser_produce(parser), &interrupted);
+        while (ok && janet_parser_has_more(parser)) ok = run_form(janet_parser_produce(parser));
         if (janet_parser_status(parser) == JANET_PARSE_ERROR) {
-            fail("%s: %s", host.script_path, janet_parser_error(parser));
+            fail("%s: %s", host.config.script_path, janet_parser_error(parser));
             ok = false;
         }
         if (!*c) break;
     }
-    Janet nothing = janet_wrap_nil();
-    if (stopped_by_limits("loading", host.config.load_budget_ms, &nothing)) return false;
     janet_gcunroot(janet_wrap_abstract(parser));
-    if (interrupted) report_raise("loading", JANET_SIGNAL_INTERRUPT, nothing);
     if (!ok) return false;
 
     Janet ui;
     if (janet_resolve(host.env, janet_csymbol("ui"), &ui) == JANET_BINDING_NONE || !janet_checktype(ui, JANET_FUNCTION)) {
-        fail("%s defines no function `ui`", host.script_path);
+        fail("%s defines no function `ui`", host.config.script_path);
         return false;
     }
     host.ui = janet_unwrap_function(ui);
     return true;
 }
 
-void janet_host_reload_if_changed(void) {
-    struct timespec mtime;
-    if (!file_mtime(host.script_path, &mtime)) {
-        if (!host.ui) fail("cannot read %s", host.script_path);
-        return;
+void janet_host_fresh_vm(void) {
+    if (!host.reset_due) {
+        host.reset_due = true;
+        host.reset_consistent = true;
     }
-    if (mtime.tv_sec == host.loaded_mtime.tv_sec && mtime.tv_nsec == host.loaded_mtime.tv_nsec) return;
-    host.loaded_mtime = mtime;
+    janet_host_settle();
+}
+
+void janet_host_load(struct timespec mtime) {
+    host.version = mtime;
+    host.error[0] = '\0';
+    host.parked = false;
     if (setjmp(host.unwind)) {
         stop_exhausted("loading");
         return;
     }
     script_pool_set_unwind(&host.unwind);
-    vm_discard(true);
-    vm_start();
-    host.error[0] = '\0';
-    host.parked = !load_script();
+    if (load_script()) {
+        collect_and_check("loading");
+    } else {
+        host.parked = true;
+    }
     script_pool_set_unwind(NULL);
+}
+
+void janet_host_park(struct timespec mtime, const char *why) {
+    host.version = mtime;
+    host.parked = true;
+    fail("%s", why);
+}
+
+void janet_host_overran(const char *what, double cpu_ms) {
+    // A limit that stopped the script before the interrupt landed is the better explanation.
+    if (!host.reset_due) {
+        fail("%s was interrupted after %.0f ms of CPU, past its budget; stopped until %s changes", what, cpu_ms,
+             host.config.script_path);
+    }
+    stop(true);
 }
 
 // --- the frame --------------------------------------------------------------------------------
@@ -245,7 +254,9 @@ void janet_host_reload_if_changed(void) {
 // The view model as a frozen struct, so a script cannot mutate what it is shown.
 static Janet view_model_value(const ViewModel *vm) {
     JanetKV *fields = janet_struct_begin(2);
-    janet_struct_put(fields, janet_ckeywordv("player"), janet_cstringv(vm->player_name));
+    size_t name_length = strnlen(vm->player_name, sizeof vm->player_name);
+    janet_struct_put(fields, janet_ckeywordv("player"),
+                     janet_stringv((const uint8_t *)vm->player_name, (int32_t)name_length));
     janet_struct_put(fields, janet_ckeywordv("items"), janet_wrap_integer(vm->item_count));
     return janet_wrap_struct(janet_struct_end(fields));
 }
@@ -264,12 +275,11 @@ static bool call_ui(const ViewModel *vm, DrawList *list) {
     }
     host.fiber->env = host.env;
 
-    watchdog_arm(host.config.frame_budget_ms);
     Janet out;
     JanetSignal signal = janet_continue(host.fiber, janet_wrap_nil(), &out);
-    if (stopped_by_limits("`ui`", host.config.frame_budget_ms, &out)) return false;
+    if (signal == JANET_SIGNAL_INTERRUPT) return false;
     if (signal != JANET_SIGNAL_OK) {
-        report_raise("`ui`", signal, out);
+        report_raise("`ui`", out);
         return false;
     }
 
@@ -283,7 +293,7 @@ static bool call_ui(const ViewModel *vm, DrawList *list) {
 }
 
 bool janet_host_frame(const ViewModel *vm, DrawList *list) {
-    if (host.parked || !host.ui) return false;
+    if (host.parked || host.reset_due || !host.ui) return false;
     if (setjmp(host.unwind)) {
         stop_exhausted("`ui`");
         return false;
@@ -294,35 +304,38 @@ bool janet_host_frame(const ViewModel *vm, DrawList *list) {
     return ok;
 }
 
+void janet_host_end_frame(void) {
+    if (host.reset_due) return;
+    if (setjmp(host.unwind)) {
+        stop_exhausted("collecting");
+        return;
+    }
+    script_pool_set_unwind(&host.unwind);
+    collect_and_check("`ui`");
+    script_pool_set_unwind(NULL);
+}
+
 bool janet_host_click(uint64_t id, char *intent, size_t size) {
     Janet on_click;
-    if (!ui_tree_target(&host.builder, id, &on_click)) return false;
+    if (host.reset_due || !ui_tree_target(&host.builder, id, &on_click)) return false;
     value_text(on_click, intent, size);
     return true;
 }
 
-void janet_host_end_frame(void) {
-    janet_collect();
-}
-
 // --- setup ------------------------------------------------------------------------------------
 
-void janet_host_init(const char *script_path, const JanetHostConfig *config) {
+void janet_host_init(const JanetHostConfig *config) {
     host.config = *config;
-    host.script_path = script_path;
     script_pool_init(config->block, config->block_size, PINNED_BYTES);
-    script_pool_set_soft_limit(config->soft_limit, interrupt_on_soft_limit);
     script_pool_pinning(true);
     host.pristine = janet_vm_alloc();
     janet_vm_save(host.pristine);
     script_pool_pinning(false);
     vm_start();
-    watchdog_start(interrupt_vm, janet_local_vm());
 }
 
 void janet_host_shutdown(void) {
-    watchdog_stop();
-    vm_discard(true);
+    if (!host.reset_due || host.reset_consistent) janet_deinit();
     free(host.source);
     host.source = NULL;
 }

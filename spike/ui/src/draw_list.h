@@ -45,6 +45,8 @@ typedef struct DrawCmd {
 } DrawCmd;
 
 typedef struct DrawList {
+    uint64_t seq;          // counts the lists a script thread published; 0 for none yet
+    int64_t published_ns;  // when it was published, on clock_wall_ns
     uint32_t cmd_count;
     uint32_t text_used;
     uint8_t cut;      // DrawCut: the list holds the tree's beginning only

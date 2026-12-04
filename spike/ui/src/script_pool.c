@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 
 #include "tlsf.h"
 
@@ -21,7 +22,8 @@
 
 enum { PIN_ALIGN = 16 };
 
-static struct {
+// One pool per thread, as Janet keeps one VM per thread.
+static thread_local struct {
     uint8_t *block;
     size_t size;
     // [block, pinned_end): the pinned region, bump-allocated up to pinned_top
@@ -29,9 +31,6 @@ static struct {
     bool pinning;
     tlsf_t tlsf;
     size_t live;
-    size_t soft_limit;
-    void (*on_soft_cross)(void);
-    bool soft_tripped;
     jmp_buf *unwind;
 } pool;
 
@@ -56,24 +55,10 @@ void script_pool_reset(void) {
     uint8_t *free_start = pool.pinned_end + tlsf_size();
     POISON(free_start, (size_t)(pool.block + pool.size - free_start));
     pool.live = 0;
-    pool.soft_tripped = false;
 }
 
 void script_pool_pinning(bool on) {
     pool.pinning = on;
-}
-
-void script_pool_set_soft_limit(size_t live_bytes, void (*on_cross)(void)) {
-    pool.soft_limit = live_bytes;
-    pool.on_soft_cross = on_cross;
-}
-
-bool script_pool_soft_tripped(void) {
-    return pool.soft_tripped;
-}
-
-void script_pool_rearm_soft_limit(void) {
-    pool.soft_tripped = false;
 }
 
 void script_pool_set_unwind(jmp_buf *unwind) {
@@ -118,10 +103,6 @@ void *script_pool_malloc(size_t size) {
     size_t usable = tlsf_block_size(ptr);
     UNPOISON(ptr, usable);
     pool.live += usable;
-    if (pool.soft_limit && !pool.soft_tripped && pool.live > pool.soft_limit) {
-        pool.soft_tripped = true;
-        if (pool.on_soft_cross) pool.on_soft_cross();
-    }
     return ptr;
 }
 

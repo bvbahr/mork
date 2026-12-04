@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the spike client: `build.sh [normal|asan]`. Third-party objects are built once per
+# Builds the spike client: `build.sh [normal|asan|tsan]`. Third-party objects are built once per
 # variant with relaxed flags; the spike's own files always rebuild, warnings as errors.
 set -eu
 variant=${1:-normal}
@@ -14,7 +14,11 @@ case "$variant" in
     asan) opt="-O1 -g -fno-omit-frame-pointer"
           sanitize_own="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
           sanitize_vendor="-fsanitize=address" ;;
-    *) echo "unknown variant: $variant (normal|asan)" >&2; exit 2 ;;
+    # Every object, third-party included, so races through Janet and ImGui are seen too.
+    tsan) opt="-O1 -g -fno-omit-frame-pointer"
+          sanitize_own="-fsanitize=thread"
+          sanitize_vendor="-fsanitize=thread" ;;
+    *) echo "unknown variant: $variant (normal|asan|tsan)" >&2; exit 2 ;;
 esac
 
 includes="-I$deps/sokol -I$deps/sokol/util -I$deps/dcimgui/src -I$deps/janet-amalg -I$deps/tlsf"
@@ -42,8 +46,8 @@ vendor "cc $tlsf_c" "$deps/tlsf/tlsf.c" "$out/obj/tlsf.o"
 for name in imgui imgui_draw imgui_tables imgui_widgets imgui_demo cimgui; do
     vendor "c++ $vendor_cxx" "$deps/dcimgui/src/$name.cpp" "$out/obj/$name.o"
 done
-for name in main janet_host janet_env script_pool watchdog frame_stats ui_tree draw_list_render node_id \
-    value_text options shot png; do
+for name in main ui_supervisor script_worker janet_host janet_env script_pool ui_tree draw_list_render node_id \
+    value_text triple_buffer click_queue clocks frame_stats options shot png; do
     cc $own_c -c "$here/src/$name.c" -o "$out/obj/$name.o" &
     pids="$pids $!"
 done
