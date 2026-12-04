@@ -34,18 +34,24 @@ typedef struct ActorsRenderer {
     sg_sampler nearest;
     sg_buffer placements;
     sg_buffer ground;
+    /* Each kind's rows as last uploaded: what is drawn, until the next upload. */
+    MorkKindRange drawn[ACTORS_RENDER_MAX_KINDS];
 } ActorsRenderer;
+
+/* Whether the graphics backend in use is one the renderer has shaders for. */
+bool actors_render_supported(void);
 
 /* Uploads every kind's mesh and makes room for `capacity` actors of at most `row_floats` palette
    floats each. False, after saying why on stderr, when the core or the GPU refuses. */
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats);
 void actors_render_shutdown(ActorsRenderer *renderer);
 
-/* Copies the view's palette rows and placements to the GPU, before the frame's pass. */
+/* Copies the view's palette rows and placements to the GPU, before the frame's pass. They stay
+   drawn until the next upload, so the view may be gone by the draw. */
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
 
 /* Inside the frame's pass: the ground at the height of `ground`, then the actors. */
 void actors_render_ground(const ActorsRenderer *renderer, const Camera *camera, MorkPosition ground, float aspect);
-void actors_render_draw(const ActorsRenderer *renderer, const MorkActorsView *view, const Camera *camera, float aspect);
+void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect);
 
 #endif

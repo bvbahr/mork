@@ -30,9 +30,11 @@ use std::path::Path;
 use std::str::FromStr;
 use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+use std::time::Duration;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView};
+use mork_core::metrics::MorkSummary;
 use mork_core::panic_hook;
 use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
 use mork_core::world::ChunkPos;
@@ -567,7 +569,7 @@ pub unsafe extern "C" fn mork_core_actors_pump(
         return MorkResult::BadArgument;
     };
     // SAFETY: the caller guarantees the handle.
-    unsafe { with_actors(core, |actors| actors.pump(dt, *camera)) }
+    unsafe { enter(core, |api| api.pump_actors(dt, *camera)) }
 }
 
 /// The last pumped frame of the actors, stored in `out`. Its arrays are borrowed from the session
@@ -714,6 +716,37 @@ pub unsafe extern "C" fn mork_core_chunk(
     }
     // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
     unsafe { enter(core, |api| deliver(out, api.chunk(ChunkPos::new(x, y, z)).map(MorkChunk::from))) }
+}
+
+/// Counts `nanos` for the timing whose `MorkTiming` code is `timing`. Only the client's own timings
+/// take one; the core's (pump, the workers') and unknown codes are `BadArgument`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the duration was not counted"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_record_timing(core: *mut MorkCore, timing: u32, nanos: u64) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.record_timing(timing, Duration::from_nanos(nanos))) }
+}
+
+/// What the timing whose `MorkTiming` code is `timing` has counted so far, stored in `out` on
+/// `MorkResult_Ok`. Each percentile comes as the bounds of the bucket it fell in.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_timing_summary(
+    core: *mut MorkCore,
+    timing: u32,
+    out: *mut MorkSummary,
+) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.timing_summary(timing))) }
 }
 
 /// Stops the runtime and lets another core be initialised. The block is the client's to free

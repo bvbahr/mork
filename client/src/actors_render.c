@@ -177,10 +177,15 @@ static sg_pipeline make_ground_pipeline(void)
     });
 }
 
+bool actors_render_supported(void)
+{
+    return sg_query_backend() == SG_BACKEND_GLCORE;
+}
+
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats)
 {
     memset(renderer, 0, sizeof *renderer);
-    if (sg_query_backend() != SG_BACKEND_GLCORE) {
+    if (!actors_render_supported()) {
         fprintf(stderr, "actors: drawn on GL only so far; this backend is not GL\n");
         return false;
     }
@@ -251,6 +256,9 @@ void actors_render_shutdown(ActorsRenderer *renderer)
 
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
 {
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        renderer->drawn[kind] = kind < view->kind_count ? view->kinds[kind] : (MorkKindRange){};
+    }
     if (view->rows == 0) {
         return;
     }
@@ -316,16 +324,13 @@ void actors_render_ground(const ActorsRenderer *renderer, const Camera *camera, 
     sg_draw(0, 6, 1);
 }
 
-void actors_render_draw(const ActorsRenderer *renderer, const MorkActorsView *view, const Camera *camera, float aspect)
+void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect)
 {
-    if (view->rows == 0) {
-        return;
-    }
     ActorUniforms uniforms = {};
     view_projection(camera, aspect, uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
-    for (uint32_t kind = 0; kind < view->kind_count && kind < renderer->kind_count; kind++) {
-        const MorkKindRange *range = &view->kinds[kind];
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        const MorkKindRange *range = &renderer->drawn[kind];
         if (range->rows == 0) {
             continue;
         }

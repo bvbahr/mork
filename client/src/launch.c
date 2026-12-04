@@ -7,13 +7,12 @@
 
 #include "crash_log.h"
 #include "platform.h"
+#include "report.h"
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
 /* Where `mork-assets unpack` is asked to put the packs beside a bundled client. */
 #define DEFAULT_ASSETS_DIR "assets"
-/* About ten seconds at 60 Hz: enough frames for a p99 that is not just the worst one. */
-constexpr uint32_t DEFAULT_CROWD_FRAMES = 600;
 constexpr size_t REASON_CAPACITY = 256;
 
 static bool parse_number(const char *text, uint64_t *out)
@@ -74,7 +73,6 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     options->crash_log = default_crash_log;
     options->content_dir = DEFAULT_CONTENT_DIR;
     options->assets_dir = DEFAULT_ASSETS_DIR;
-    options->crowd_frames = DEFAULT_CROWD_FRAMES;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--content") == 0) {
             if ((options->content_dir = flag_value(argc, argv, &i)) == nullptr) {
@@ -84,14 +82,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->assets_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
-        } else if (strcmp(argv[i], "--crowd") == 0) {
-            if (!u32_flag(argc, argv, &i, &options->crowd)) {
+        } else if (strcmp(argv[i], "--actors") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->actors)) {
                 return false;
             }
-        } else if (strcmp(argv[i], "--crowd-frames") == 0) {
-            if (!u32_flag(argc, argv, &i, &options->crowd_frames)) {
-                return false;
-            }
+            options->actors_given = true;
         } else if (strcmp(argv[i], "--crash-log") == 0) {
             if ((options->crash_log = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
@@ -127,8 +122,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
-                        "[--loss-permille N] [--seed N] [--shot PATH] [--crash-test] [--crowd N [--crowd-frames N]] "
-                        "ADDRESS\n",
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--crash-test] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -141,6 +135,9 @@ bool settings_load(const Options *options, MorkSettings *settings)
     if (mork_core_load_settings(options->content_dir, settings, reason, sizeof reason) != MorkResult_Ok) {
         fprintf(stderr, "the client's content is unusable: %s\n", reason);
         return false;
+    }
+    if (options->actors_given) {
+        settings->session.actors = options->actors;
     }
     return true;
 }
@@ -182,10 +179,12 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         host_close(host);
         return false;
     }
+    host->block_bytes = footprint.bytes;
+    report_block_frozen("process", host->block_bytes);
     return true;
 }
 
-void host_close(Host *host)
+bool host_close(Host *host)
 {
     if (host->core != nullptr) {
         MorkResult stopped = mork_core_shutdown(host->core);
@@ -194,9 +193,11 @@ void host_close(Host *host)
             fprintf(stderr, "the core did not shut down (result %u); its block is left allocated\n",
                     (unsigned)stopped);
             memset(host, 0, sizeof *host);
-            return;
+            return false;
         }
+        report_block_freed(host->block_bytes);
     }
     block_free(host->block);
     memset(host, 0, sizeof *host);
+    return true;
 }

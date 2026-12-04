@@ -5,8 +5,9 @@
 
 #include "mork_core.h"
 
-/* A visit is the whole of what this client does with a server so far: connect, listen to some
-   ticks, leave in an orderly way. Both mains drive it; call visit_step after every pump. */
+/* A visit is the whole of what this client does with a server so far: connect, hold a session's
+   chunks while listening to some ticks, leave in an orderly way. Both mains drive it; call
+   visit_step after every pump. */
 
 constexpr int VISIT_LOG_LINES = 16;
 constexpr int VISIT_LOG_WIDTH = 120;
@@ -23,18 +24,34 @@ typedef struct Visit {
     MorkCore *core;
     const char *address;
     uint64_t ticks_wanted;
+    MorkSessionSpec spec;
+    int32_t centre[3];
+    uint32_t radius;
     uint64_t deadline_ms;
-    uint64_t timeout_ms;
+    /* When the client asked to connect, for the marks of its first chunk and of when it could
+       play, which is once it holds every chunk it wants. */
+    uint64_t connect_ns;
+    bool first_chunk;
+    bool playable;
+    /* The session's block, while the client has given it to the core or not yet freed it. */
+    void *session_block;
+    uint64_t session_bytes;
     VisitStage stage;
     bool ok;
     int log_count;
     char log[VISIT_LOG_LINES][VISIT_LOG_WIDTH];
 } Visit;
 
-/* The visit gives up and fails once `timeout_ms` has passed since it began. */
-void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted, uint64_t timeout_ms);
+/* The visit takes the session spec, the chunks and the time limit from `settings`, and gives up
+   and fails once that limit, and the time the ticks it listens to take, have passed since it
+   began. */
+void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
+                const MorkSettings *settings);
 void visit_step(Visit *visit);
 bool visit_done(const Visit *visit);
+/* Frees the session's block if the visit still has one. Call only once the core has shut down,
+   as only then is the block the client's whatever the visit's stage. */
+void visit_release(Visit *visit);
 /* The text of log line `i` counted from the oldest kept line, or nullptr past the end. */
 const char *visit_log_line(const Visit *visit, int i);
 

@@ -62,13 +62,16 @@ printf '%s\n' "$radeon" > "$work/radeon.log"
 { without "$good" '^gpu '; echo "$radeon"; } > "$work/radeon.stamp"
 passes "a stamp that names a GPU" "$stamp" verify "$work/radeon.stamp"
 
+# A run that draws must name how its frames reached a screen.
+fails "a drawing run that names no render path" "$stamp" end "$begun" $$ draws "$work/radeon.log"
+
 # The client prints its GPU line in the one format the stamp reads.
 lines=$(grep -c '^ *printf("gpu vendor ' "$here/client/src/gpu.c")
 prints=$(grep -c '^ *printf(' "$here/client/src/gpu.c")
 [ "$lines" -eq "$prints" ] || { echo "stamp-test: client/src/gpu.c prints something besides its 'gpu vendor' line" >&2; failed=1; }
 
 # A stamp ended by another script than the one that began it describes another run.
-fails "a stamp ended by another script" "$stamp" end "$begun" 1 draws "$work/radeon.log"
+fails "a stamp ended by another script" "$stamp" end "$begun" 1 draws "$work/radeon.log" "window on X display :0"
 
 # The identity: clean reads clean, and any change in content changes it, an untracked file too,
 # while undoing the change brings it back. It runs as a copy of the script in a throwaway repository.

@@ -6,7 +6,7 @@ build_root=${MORK_BUILD:-$here/../../build}
 out=$build_root/workers
 include_dir=$out/include
 
-# glibc floor of the zig build, as in spike/stack: Debian 11 / Ubuntu 20.04 and newer.
+# glibc floor of the zig build: Debian 11 / Ubuntu 20.04 and newer.
 linux_target=x86_64-linux-gnu.2.31
 rust_target=x86_64-unknown-linux-gnu
 

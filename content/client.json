@@ -2,6 +2,6 @@
   "net_threads": 1,
   "worker_threads": 2,
   "window": { "width": 1280, "height": 720 },
-  "visit": { "ticks": 20, "timeout_ms": 30000 },
-  "world": { "resident_chunks": 512, "spare_slots": 32, "actors": 1024 }
+  "visit": { "ticks": 20, "timeout_ms": 30000, "chunks": { "centre": [0, 1, 0], "radius": 1 } },
+  "world": { "resident_chunks": 512, "spare_slots": 32, "actors": 3 }
 }

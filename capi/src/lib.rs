@@ -7,5 +7,6 @@ pub mod actors;
 mod ffi;
 pub mod settings;
 pub mod state;
+pub mod timings;
 
 pub use ffi::*;

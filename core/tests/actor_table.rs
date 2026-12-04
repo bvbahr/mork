@@ -1,13 +1,7 @@
 //! The actor table with the real mobs: its blocks hold exactly what was measured, its f32 palette
 //! is the f64 composer's, its placements follow the chunk arithmetic, and a pump allocates nothing.
 
-// The counting allocator implements `GlobalAlloc`, which is unsafe to implement.
-#![allow(unsafe_code)]
-
 mod fixtures;
-
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::Scratch;
@@ -15,56 +9,16 @@ use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{KindFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, Table};
-
-/// Counts the allocations of the thread that switched counting on, so the other tests running
-/// meanwhile do not show up in what one test measures.
-struct Counting;
-
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-static COUNTING: AtomicBool = AtomicBool::new(false);
-
-thread_local! {
-    static COUNTED_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn note_allocation() {
-    if COUNTING.load(Relaxed) && COUNTED_THREAD.try_with(std::cell::Cell::get).unwrap_or(false) {
-        ALLOCATIONS.fetch_add(1, Relaxed);
-    }
-}
-
-// SAFETY: every call is passed to the system allocator unchanged; counting touches no memory it hands out.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        note_allocation();
-        // SAFETY: the caller's contract, passed on.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: the caller's contract, passed on.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        note_allocation();
-        // SAFETY: the caller's contract, passed on.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
+use mork_test_support::{CountingAllocator, thread_allocations};
 
 #[global_allocator]
-static ALLOCATOR: Counting = Counting;
+static COUNTING: CountingAllocator = CountingAllocator;
 
-/// How many allocations `run` makes on this thread.
-fn allocations_in(run: impl FnOnce()) -> usize {
-    COUNTED_THREAD.with(|counted| counted.set(true));
-    let before = ALLOCATIONS.load(Relaxed);
-    COUNTING.store(true, Relaxed);
+/// How many allocations `run` makes on this thread; the other tests running meanwhile do not show.
+fn allocations_in(run: impl FnOnce()) -> u64 {
+    let before = thread_allocations();
     run();
-    let after = ALLOCATIONS.load(Relaxed);
-    COUNTED_THREAD.with(|counted| counted.set(false));
-    after - before
+    thread_allocations() - before
 }
 
 /// The f32 palette against the f64 bone transforms it is converted from.

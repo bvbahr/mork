@@ -1,0 +1,22 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you load, cache, save or announce content
+  - you add a content field and must say whether it is structural or a tunable
+refs:
+---
+
+# D-2SMYAVH65PNJUJ37 Content has two identities: a structural one for saves and caches, a full digest for the handshake
+
+## Context
+Saves and the client's cache are refused when content identity differs (D-D6P6OYIFXHKOTV7Z). The survival loop will tune loot and rates daily against worlds the owner wants to keep, and one digest over all content would refuse those worlds at every tweak.
+
+## Decision
+Content has two identities (owner, 2026-12-04). The structural identity covers what a world's stored data or generation depends on: block palette names, worldgen's inputs and the content schema. Saves and the content cache are keyed by it. The full digest covers every value, and the handshake compares it, so a client and server always run the same content. Each content field is declared structural or tunable where its schema is defined.
+
+## Why
+Tuning a value never costs a world, while a change that would misread stored data still refuses it. The handshake needs the full digest because the sim is deterministic per build and both ends must agree on every value.
+
+## Consequences
+The save's "content identity" is the structural one. Mods inherit the split, so a mod's balance patch does not refuse a world either.

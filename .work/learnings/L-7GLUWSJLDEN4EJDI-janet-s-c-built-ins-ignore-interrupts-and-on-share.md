@@ -15,4 +15,4 @@ refs:
 - Long C built-ins on large input (string repeats, sorts) stay a hitch risk bounded only by the memory limit.
 
 ## Why it matters
-These are the costs specific to Janet behind the UI host decision (D-LA45IPBMOXEW5VSL); a Luau probe must show whether they exist there before the host language is settled.
+These are the costs specific to Janet that the Luau probe weighed; Luau has its own uninterruptible built-ins (sort, plain find), which is why each name admitted to the UI environment is checked for interruptibility (D-XWZZ4ZLC54CTEBWR).

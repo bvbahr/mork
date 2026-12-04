@@ -7,6 +7,7 @@
 #include "launch.h"
 #include "mork_core.h"
 #include "platform.h"
+#include "report.h"
 #include "visit.h"
 
 constexpr unsigned PUMP_INTERVAL_MS = 1;
@@ -21,13 +22,14 @@ int main(int argc, char **argv)
     if (!settings_load(&options, &settings)) {
         return 1;
     }
+    /* It draws nothing, so it loads no actor kinds and its session holds no actors. */
+    settings.session.actors = 0;
     Host host;
     if (!host_open(&host, &options, &settings)) {
         return 1;
     }
     Visit visit;
-    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings),
-               settings.visit_timeout_ms);
+    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings);
     bool pumped = true;
     while (!visit_done(&visit)) {
         MorkResult result = mork_core_pump(host.core);
@@ -36,7 +38,9 @@ int main(int argc, char **argv)
             pumped = false;
             break;
         }
+        CpuScope scope = cpu_scope_begin();
         visit_step(&visit);
+        cpu_scope_end(host.core, MorkTiming_Visit, scope);
         if (options.crash_test && visit.stage == VISIT_LISTEN) {
             /* The signal a failed assert raises, in the middle of a visit, so the server loses a
                session it had; a bad pointer would be caught by the sanitizers first. */
@@ -44,7 +48,10 @@ int main(int argc, char **argv)
         }
         sleep_ms(PUMP_INTERVAL_MS);
     }
+    report_timings(host.core);
     bool ok = pumped && visit.ok;
-    host_close(&host);
+    if (host_close(&host)) {
+        visit_release(&visit);
+    }
     return ok ? 0 : 1;
 }

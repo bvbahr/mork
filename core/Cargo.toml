@@ -17,3 +17,7 @@ serde = { version = "1", features = ["derive"] }
 # raw_value: a clip is kept as its text until the rig knows which kind it reads it as.
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+
+[dev-dependencies]
+# The counting allocator the allocation tests install.
+mork-test-support = { path = "../test-support" }

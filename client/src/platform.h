@@ -12,9 +12,31 @@ void block_free(void *block);
 
 void sleep_ms(unsigned milliseconds);
 
-/* Milliseconds on a clock that only moves forward, from an arbitrary start. */
-uint64_t now_ms(void);
-/* Nanoseconds on the same kind of clock, for timing work within a frame. */
+constexpr uint64_t NANOS_PER_SECOND = 1000000000u;
+constexpr uint64_t NANOS_PER_MILLI = 1000000u;
+constexpr uint64_t NANOS_PER_MICRO = 1000u;
+
+/* `ticks` of a clock running at `hertz`, in nanoseconds, without the overflow of multiplying first. */
+uint64_t ticks_to_ns(uint64_t ticks, uint64_t hertz);
+
+/* Nanoseconds, and milliseconds, on a clock that only moves forward, from an arbitrary start. */
 uint64_t now_ns(void);
+uint64_t now_ms(void);
+
+/* Nanoseconds of CPU the calling thread has used, stored in `out`; false when the system will not
+   say. A thread that waits on the driver, as a frame does for the screen, uses none, so this
+   measures the work and not the wait. */
+bool thread_cpu_ns(uint64_t *out);
+/* What thread_cpu_ns counts by, as a report names it: where the system counts a thread's CPU only
+   at each scheduler tick, a short span reads as 0 or a tick, and the name says so. */
+extern const char *const THREAD_CPU_CLOCK;
+
+/* How long ago the process started, stored in `out`; false when the system will not say. It counts
+   from before the program's libraries were loaded, which a clock read in main would miss. On Linux
+   the start is known to a scheduler tick (10 ms). */
+bool process_age_ns(uint64_t *out);
+
+/* The process's resident memory, in bytes, stored in `out`; false when the system will not say. */
+bool resident_bytes(uint64_t *out);
 
 #endif

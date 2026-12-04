@@ -47,27 +47,53 @@ save will hold them: an edited chunk whole, versioned (D-XKHGXTMKAA3T5NQO), so s
 slice 5's announcement lands, the session block is sized from a stub announcement.
 Done when: scripted clients agree on every chunk hash after edits, also under loss.
 
-### 5. handshake — content identity and version before play [4, 11] (parallel with 4)
-The server announces build id, protocol version, content identity and pack list on join; a client refuses
-version skew with a message, and keeps a cache keyed by digest that it refetches or refuses on mismatch.
-Builds the content block and its footprint (D-VJ4AJBXXRDPTBKNA). Base content compiled through the declarative
-pipeline holds every value the milestone needs: block palette, spawn kit, glowstick, the zombie's kind and its
-perception values. The announcement message lands first, so slice 4 can drop its stub.
-Done when: scenario tests cover match, skew, refetch and refusal with reasons; a new block added in content
-needs no code change.
+The owner split slices 5, 6 and 11 so each part is judged and budgeted on its own (2026-12-04).
 
-### 6. play — two players walk and dig together [1, 2] (after 3 and 4)
-Clients render the streamed terrain with the skylight summary (D-DN5S2O3ILYK6OQWP, D-ZS43UVPNS5JBWJAV). Players
-are posed actors under the same rules as every actor (D-PEN2IMC2LDAPWBO2); movement against voxel collision and
-break and place are simulated by the server, not yet predicted; every client sees every edit.
+### 5a. handshake — identity and version before play [4] (parallel with 4)
+The server announces build id, protocol version, worldgen version, both content identities (D-2SMYAVH65PNJUJ37)
+and pack list on join; a client refuses version skew with a message (B-2L4LMHKG57WACNU5). Refusal reasons
+reach the player through the view. The announcement lands first, so the world drops its stub.
+Done when: scenario tests cover match, each skew and refusal with reasons.
+
+### 5b. content — the pipeline and base content [11] (after 5a)
+Builds the content block and its footprint (D-VJ4AJBXXRDPTBKNA). Base content compiled through the declarative
+pipeline holds every value the milestone needs: block palette, worldgen's shape numbers (D-QM2KRIGLVLWDQP7E),
+spawn kit, glowstick, the zombie's kind and its perception values. Block ids, worldgen's reference to blocks and
+where the pipeline runs are decided at its start (review F6).
+Done when: a new block added in content needs no code change; tuning a value keeps the structural identity.
+
+### 5c. cache — content cache and pack fetch [4] (after 5b)
+A client keeps a cache keyed by digest that it refetches or refuses on mismatch; where a missing pack comes from
+is decided at its start.
+Done when: scenario tests cover refetch and refusal.
+
+### 6a. terrain — streamed terrain drawn on rob1 [1] (after 4)
+Clients draw the streamed terrain with the skylight summary (D-DN5S2O3ILYK6OQWP, D-ZS43UVPNS5JBWJAV), meshed on
+workers (B-H3LI5JQDJXQXSKY3), with slots recycled by interest so a walking view never grows. The view reaches
+128 m horizontally and 48 m vertically (D-CBCY4M2MH23FPM7A), so far terrain is coarsened here.
+Done when: terrain holds its share of the frame budget on rob1 in the views the scenario suite flies.
+
+### 6b. walk — actors, input and server movement [1] (after 3 and 4)
+Players are posed actors under the same rules as every actor (D-PEN2IMC2LDAPWBO2). Movement is a tick-stepped
+core function of state, input and chunks, simulated by the server, not yet predicted, so slice 8 only adds
+prediction. On the reshaped server (B-MUUEVTDCI6YLCOR6).
+Done when: scenario tests walk scripted players against voxel collision; two players see each other move.
+
+### 6c. dig — break and place; the first playable [1, 2] (after 6a and 6b)
+Break and place simulated by the server; every client sees every edit.
 Done when: the owner and a second player walk and dig together on the LAN. This is the first playable.
 
 ## Wave C — deepen what is playable
 
-### 7. fit — terrain fits rob1 (after 6)
-Unloading and culling (B-32BZUWP7VQ3M5PNZ) and remeshing on workers (B-H3LI5JQDJXQXSKY3), against task 2's
-frame budget. rob1's camera pass is 6.4 ms today, so this is expected, not conditional.
-Done when: terrain holds its share of the frame budget on rob1 in the views the scenario suite flies.
+### 7. fit — the far view fits rob1 (after 6a)
+Occlusion culling (B-32BZUWP7VQ3M5PNZ), far meshes and the GPU memory high-water, against the 128 m view.
+Done when: the far view holds the terrain budget on rob1 in the views the scenario suite flies.
+
+### ui. ui-host — the script UI host and its first screen (after 5a)
+The Luau host (D-XWZZ4ZLC54CTEBWR) enters the real client with one screen: connect, refusal and the trust
+prompt, with the allowlist trimmed to what that screen uses (B-E22JOKLODDRRMYLI). The base UI is a mod from here
+on, so no C screen is written to be thrown away (owner, 2026-12-04).
+Done when: the screen shows every refusal reason 5a and 11a produce, and the adversarial checks hold in the client.
 
 ### 8. predict-walk [3] (after 6)
 Own movement predicted on the client against voxel collision and reconciled to the server.
@@ -87,12 +113,17 @@ Done when: night shots with and without the glowstick pass the never-darker chec
 
 ## Wave D — persistence and the hunt
 
-### 11. persist [8, 9] (after 4, 5 and 10)
-The server saves and restores with save-format, worldgen and content identity (D-D6P6OYIFXHKOTV7Z) and refuses a
-mismatch with a message saying why. A client keypair identifies the player, servers trusted on first use
-(D-PGXHPDFUMPM7NPDX), which is when the crypto provider is revisited (D-2ALCNHCOIESHETD5); the character's
-position and kit survive a reconnect and a server restart.
-Done when: scenario tests cover restore, each identity mismatch, and reconnect.
+### 11a. identity — the same player comes back [9] (after 6b)
+A stable server key, a client keypair that identifies the player, servers trusted on first use
+(D-PGXHPDFUMPM7NPDX), which is when the crypto provider is revisited (D-2ALCNHCOIESHETD5); the trust prompt is
+the UI host's screen. The character's position and kit survive a reconnect.
+Done when: scenario tests cover reconnect, a changed server key and a refused trust.
+
+### 11b. persist — the world survives a restart [8] (after 5b, 10 and 11a)
+The server saves and restores with save-format, worldgen and structural content identity (D-D6P6OYIFXHKOTV7Z,
+D-2SMYAVH65PNJUJ37) and refuses a mismatch with a message saying why; changed chunks and characters are flushed
+periodically, so a crash loses at most the last minute (D-NBS3LU6YPYZ5Y76P).
+Done when: scenario tests cover restore, each identity mismatch, a crash mid-flush and a restart.
 
 ### 12. zombie — one zombie hunts [6] (after 3, 6 and 10)
 The server simulates one zombie that perceives players by sight and light, from content values, and chases
@@ -106,5 +137,5 @@ decision, every gap is closed or backlogged, and the scenario suite is reviewed 
 Done when: the owner has played it with a second player, and the numbers are recorded.
 
 ## Not in this milestone
-Single-player as an in-process server (D-GB2UEMPM6DXPL7LQ, B-5PIZLSVGDH6XIX45): the purpose is two players, and
-nothing here blocks it later. Weather: night is judged under open sky.
+Single-player, a child-process server on loopback (D-B55FU43Y54ZJ5EEM, B-5PIZLSVGDH6XIX45), built in
+survival-loop: the purpose is two players, and nothing here blocks it later. Weather: night is judged under open sky.

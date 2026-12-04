@@ -2,10 +2,10 @@
 created: 2026-12-04
 ---
 
-# B-5PIZLSVGDH6XIX45 Budget the single-player in-process server apart from the client
+# B-5PIZLSVGDH6XIX45 Budget the single-player server's process beside the client
 
 ## Why
-Single-player is an in-process server (D-GB2UEMPM6DXPL7LQ). It must share the process with the client without polluting the client's frozen-allocation check, and its threads and memory need a budget apart from the client's.
+Single-player starts the server as a child process on loopback (D-B55FU43Y54ZJ5EEM). On rob1 both processes share four cores and the machine's memory, so the server's threads and block need a budget beside the client's, measured with both running.
 
 ## Notes
-TODO
+For survival-loop, which builds single-player. Includes starting, watching and stopping the child on Linux and Windows.

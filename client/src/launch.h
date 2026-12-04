@@ -25,17 +25,16 @@ typedef struct Options {
     bool crash_test;
     /* The unpacked skelly-assets the actors are loaded from. */
     const char *assets_dir;
-    /* Humanoids the windowed client stages and measures instead of a visit; 0 for a visit. */
-    uint32_t crowd;
-    /* Frames the crowd is measured over, after it has settled. */
-    uint32_t crowd_frames;
+    /* Actors the session holds and the windowed client draws, when given, in place of the content's. */
+    uint32_t actors;
+    bool actors_given;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log);
 
-/* The client's content, as the core read and validated it. False, after saying why on stderr, when
-   it is unusable. */
+/* The client's content, as the core read and validated it, with the actors the command line gives.
+   False, after saying why on stderr, when it is unusable. */
 bool settings_load(const Options *options, MorkSettings *settings);
 
 /* Ticks a visit listens to: the command line's, else the content's. */
@@ -43,13 +42,15 @@ uint64_t visit_ticks(const Options *options, const MorkSettings *settings);
 
 typedef struct Host {
     void *block;
+    uint64_t block_bytes;
     MorkCore *core;
 } Host;
 
 /* Installs the crash log when the options name one, and starts the core. False, after saying why
    on stderr, on refusal. */
 bool host_open(Host *host, const Options *options, const MorkSettings *settings);
-/* Stops the core and frees its block. Safe on a host that did not open. */
-void host_close(Host *host);
+/* Stops the core and frees its block. Safe on a host that did not open. False when the core did
+   not stop: it may still run on every block it was given, so none of them may be freed. */
+bool host_close(Host *host);
 
 #endif
