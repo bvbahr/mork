@@ -114,9 +114,18 @@ struct LatticeCache {
 }
 
 impl LatticeCache {
+    /// A chunk spans at most EDGE >> shift + 1 cells (unaligned), so this many points per axis.
+    const fn points(shift: u32) -> usize {
+        (EDGE >> shift) + 2
+    }
+
+    /// The bytes the lattice of a field with this cell size holds.
+    const fn bytes(shift: u32) -> usize {
+        Self::points(shift).pow(3) * size_of::<u32>()
+    }
+
     fn new(salt: u64, shift: u32) -> Self {
-        // A chunk spans at most EDGE >> shift + 1 cells (unaligned), so this many points per axis.
-        let points = (EDGE >> shift) + 2;
+        let points = Self::points(shift);
         Self { salt, shift, origin: [0; 3], points, values: vec![0; points * points * points] }
     }
 
@@ -332,6 +341,11 @@ impl Generator {
             bound: [0; AREA],
             building: [None; AREA],
         }
+    }
+
+    /// The bytes a generator holds on the heap, its lattices, besides the `size_of` of the struct.
+    pub const fn heap_bytes() -> usize {
+        LatticeCache::bytes(OVERHANG_SHIFT) + 2 * LatticeCache::bytes(TUNNEL_SHIFT) + LatticeCache::bytes(CAVERN_SHIFT)
     }
 
     /// Fills the per-column fields for the chunk column (`cx`, `cz`); plots are looked up once each.

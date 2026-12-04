@@ -116,6 +116,16 @@ pub const MAX_STREAM_KBIT_PER_S: u32 = 1_000_000;
 /// The most slots a session block holds, resident and spare together.
 pub const MAX_SLOTS: u32 = 8192;
 
+/// The most players a server holds places for: each has its queues, answer slots and
+/// subscriptions in the server's block, so this bounds that block.
+pub const MAX_PLAYERS: u32 = 64;
+
+/// The deepest any one queue of the server's may be, for the same reason.
+pub const MAX_QUEUE_DEPTH: u32 = 1 << 12;
+
+/// The most answers one client may have in flight: each holds a chunk and its encoding.
+pub const MAX_ANSWERS_IN_FLIGHT: u32 = 256;
+
 /// The world as the server makes it and tells it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -126,7 +136,8 @@ pub struct ServerWorldContent {
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
     /// How many chunks each client may follow at once; a client that asks for more is refused
-    /// the extra ones and stays connected.
+    /// the extra ones and stays connected. The shipped value holds the 128 m by 48 m view of
+    /// D-CBCY4M2MH23FPM7A, 17 by 17 by 7 chunks, with a little to spare.
     pub max_subscriptions: u32,
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
@@ -138,6 +149,28 @@ pub struct ServerWorldContent {
     pub stream_kbit_per_s: u32,
 }
 
+/// What the server holds places for. Its memory is sized from these when it starts and never
+/// grows, so a table that fills is a refusal (D-NQZOY45L24TQMRQ7).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerCapacityContent {
+    /// Players at once; a join past it is refused with `JoinRefusal::ServerFull`.
+    pub players: u32,
+    /// Joins that may wait for the next tick at once.
+    pub pending_joins: u32,
+    /// Messages one client may have sent that the sim has not yet taken; past it the client's
+    /// control stream is not read, so that the client alone waits.
+    pub input_ring: u32,
+    /// Datagrams one client may have waiting to be sent; past it that client's datagrams for the
+    /// tick are dropped, which digests repair.
+    pub outbox: u32,
+    /// Chunk answers one client may have generated or waiting on the wire at once, which ties
+    /// generation to the client's link.
+    pub answers_in_flight: u32,
+    /// Requests from the server's own process (edits, state reads) that may wait for a tick.
+    pub operator_requests: u32,
+}
+
 /// `server.json`: how this server runs (rates, threads, limits). Local: a client plays on a server
 /// of any tuning, and what the tuning makes of the world reaches it as chunks.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -146,11 +179,13 @@ pub struct ServerContent {
     pub tick_hz: u32,
     /// Where the server listens unless told otherwise.
     pub port: u16,
-    /// Threads of the server's async runtime: networking and the tick loop share them.
+    /// Threads of the server's async runtime, which is its networking; the sim and the
+    /// generation pool have threads of their own.
     pub threads: u32,
     /// How long a session may be silent before the server counts it lost. Live clients are never
     /// silent, as they acknowledge every tick, so this is how fast a vanished one is noticed.
     pub idle_timeout_ms: u32,
+    pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,
 }
 
@@ -162,6 +197,14 @@ impl Content for ServerContent {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
         within("threads", self.threads, MAX_THREADS)?;
         between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)?;
+        let capacity = &self.capacity;
+        within("capacity.players", capacity.players, MAX_PLAYERS)?;
+        within("capacity.pending_joins", capacity.pending_joins, MAX_PLAYERS)?;
+        within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
+        // A tick sends its tick and its digests, two datagrams, and an edit another.
+        between("capacity.outbox", capacity.outbox, 3, MAX_QUEUE_DEPTH)?;
+        within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
+        within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         within("world.max_subscriptions", world.max_subscriptions, MAX_SUBSCRIPTIONS)?;
@@ -338,6 +381,7 @@ pub struct RefusalContent {
     pub worldgen_version: String,
     pub structural_content: String,
     pub full_content: String,
+    pub server_full: String,
 }
 
 impl RefusalContent {
@@ -348,6 +392,7 @@ impl RefusalContent {
             JoinRefusal::WorldgenVersion => &self.worldgen_version,
             JoinRefusal::StructuralContent => &self.structural_content,
             JoinRefusal::FullContent => &self.full_content,
+            JoinRefusal::ServerFull => &self.server_full,
         }
     }
 }
@@ -385,6 +430,7 @@ mod tests {
             worldgen_version: "x".to_owned(),
             structural_content: "x".to_owned(),
             full_content: "x".to_owned(),
+            server_full: "x".to_owned(),
         };
         assert!(said("Der Server ist älter: 古い").validate().is_ok());
         // 128 two-byte characters are 256 bytes, one more than the client's field holds with its NUL.
@@ -431,10 +477,34 @@ mod tests {
         )
     }
 
-    fn server(tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
+    const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
+        "answers_in_flight": 4, "operator_requests": 4}"#;
+
+    fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {world}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {capacity}, {world}}}"#
         ))
+    }
+
+    fn server(tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
+        server_with(CAPACITY, tick_hz, idle_timeout_ms, world)
+    }
+
+    #[test]
+    fn the_servers_capacities_are_checked() {
+        let world = world(8, 64, 4, 1000);
+        let checked = |name: &str, value: u32| {
+            let mut capacity: serde_json::Value = serde_json::from_str(&format!("{{{CAPACITY}}}")).expect("JSON");
+            capacity["capacity"][name] = value.into();
+            let capacity = capacity.to_string();
+            server_with(&capacity[1..capacity.len() - 1], 20, 5000, &world).is_ok()
+        };
+        assert!(checked("players", MAX_PLAYERS) && !checked("players", 0) && !checked("players", MAX_PLAYERS + 1));
+        assert!(checked("pending_joins", 1) && !checked("pending_joins", 0));
+        assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
+        assert!(checked("outbox", 3) && !checked("outbox", 2), "a tick sends two datagrams and an edit one");
+        assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
+        assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
     }
 
     #[test]
