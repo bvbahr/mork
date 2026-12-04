@@ -17,10 +17,11 @@ export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the
 export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's posedActor cross-checks the reference");
 export const PACK = 'skelly.bestiary';
 
-// The composer's modules import Jsonnet outputs and the mobs come from the built pack; skelly-assets ignores both, so a
-// fresh checkout has neither until it is built once.
+// The composer's modules import Jsonnet outputs (made by the model build) and the mobs come from the mob build;
+// skelly-assets ignores both, so a fresh checkout has neither until both builds have run.
 if (!fs.existsSync(path.join(ASSETS, 'built', PACK, 'actors'))) {
-  throw new Error(`${ASSETS} is not built: run ${path.join(ASSETS, 'tools/build_models.sh')} once, then retry`);
+  const run = (script) => path.join(ASSETS, 'tools', script);
+  throw new Error(`${ASSETS} has no built mobs: run ${run('build_models.sh')}, then ${run('build_mobs.sh')}, once`);
 }
 
 const tools = path.join(ASSETS, 'tools');
