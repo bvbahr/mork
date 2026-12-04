@@ -6,6 +6,7 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 out=$1 variant=${2:-normal}
+[ -n "$hang_case" ] || { echo "abandon: not applicable, $ui_host has no hang inside one C call"; exit 0; }
 render_shots "$variant" "$0" "$@"
 mkdir -p "$out"
 script="$out/abandon.$script_ext" log="$out/abandon.log"

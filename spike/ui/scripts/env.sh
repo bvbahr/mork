@@ -16,11 +16,12 @@ esac
 script_ext=$ui_host
 # What a script of this language that does not parse is, and the error the host reports for it.
 case "$ui_host" in
+    # hang_case: the script that hangs inside one C call, which an interrupt cannot stop. Luau has
+    # none, as its patterns are off and its other built-ins are linear in memory the pool bounds.
     janet) broken_script='(defn ui [vm]' broken_error='unexpected end of source' comment='#'
-           # The case that hangs inside one C call, which an interrupt cannot stop.
            hang_case=eq_dag_hang ;;
     luau) broken_script='local function ui(vm' broken_error="Expected ')' (to close '(' at line 1)" comment='--'
-          hang_case=pattern_hang ;;
+          hang_case="" ;;
 esac
 
 # The Khronos EGL headers, pinned as chunk-light pins them; setup fetches them into the deps dir.
