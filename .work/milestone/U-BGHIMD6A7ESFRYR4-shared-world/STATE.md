@@ -9,13 +9,14 @@ success_criteria:
   - Two clients and one server on a LAN share a generated cubic-chunk world, streamed as seed plus edits with hash checks
   - Players break and place blocks with predicted actions that the server acknowledges or refuses, and every client sees the result
   - Own movement and block actions are predicted against voxel collision, and feel is measured under 100 ms latency with 2 % loss
-  - The server announces its content identity and pack list, and a client with a mismatched cache refuses or refetches before play
+  - The server announces its build id, protocol version, content identity and pack list; a client refuses version skew with a message, and with a mismatched cache refuses or refetches before play
   - The zombie is posed by the composer in the core, held to conformance fixtures generated from skelly-assets' JavaScript
   - One zombie perceives players (light-aware) and chases them, simulated by the server
-  - Night is pitch black without light sources and moonlit blue in good weather; the spawn kit's glowstick comes from content
+  - Night is pitch black without light sources and moonlit blue under open sky; the spawn kit's glowstick comes from content
   - The server world saves and restores with identity checks (save-format version, worldgen version, content identity), and a save whose identities mismatch is refused with a message saying why
   - A character persists across a reconnect, keyed by the player's identity (a client keypair)
   - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on rob1
+  - Every value the milestone uses (block palette, spawn kit, glowstick, the zombie's kind and perception) comes from content compiled through the declarative pipeline, and a new block or light item needs no code change
 ---
 
 # milestone/shared-world
@@ -63,3 +64,4 @@ The slices and their order are in PLAN.md.
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 owner (BR) ruled on review-1 finding 7: own-movement and block prediction and the content handshake move into shared-world; horde keeps only widening prediction; moddable keeps third-party packs
+- 2026-12-04 purpose review of the slice plan applied: walking skeleton by slice 6 (server-simulated walk and dig, prediction after), the worker spike first, world split from rendering, terrain-fits-rob1 its own slice, composer its own slice, test instruments in foundation, version skew in the handshake, values from content as a criterion, walkability left to horde, single-player and weather out
