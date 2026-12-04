@@ -49,7 +49,9 @@ A mise task that builds the release bundle here (binaries plus content and the b
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: measurement runs on rob1 draw to its real display, by the owner; xvfb and headless EGL stay for hosts without one (L-HIBYQSNT77ESV437)
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 owner: runs on rob1 use its real display, not xvfb or a headless EGL display (2026-12-04)
