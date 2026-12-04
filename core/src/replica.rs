@@ -154,7 +154,7 @@ struct Drawing {
 }
 
 /// Where a column's heights are in being fetched.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fetch {
     Idle,
     /// A `WantColumn` has been sent and not answered.
@@ -1049,5 +1049,216 @@ impl Replica {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::announcement::MorkAnnouncement;
+    use crate::session::{BLOCK_ALIGNMENT, MorkSessionSpec, Session, footprint};
+    use crate::world::block::MorkBlockTable;
+    use crate::world::sky::encode_heights;
+    use std::alloc::{Layout, alloc_zeroed};
+
+    const SPEC: MorkSessionSpec =
+        MorkSessionSpec { resident_chunks: 12, spare_slots: 1, actors: 0, columns: 18, mesh_pages: 8 };
+    const HOME: ColumnPos = ColumnPos::new(0, 0);
+
+    /// A replica over a session of its own and no workers: what it asks for it is not given, so
+    /// each test says what the server answered. The block and the shared state live for the process.
+    #[allow(unsafe_code)]
+    fn replica() -> Replica {
+        let announcement = MorkAnnouncement { block_kinds: 9, ..MorkAnnouncement::default() };
+        let size = footprint(&SPEC, &announcement).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
+        // SAFETY: a non-zero size.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: the block is `size` bytes, aligned, and never freed.
+        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &MorkBlockTable::default()) };
+        // SAFETY: the one handle, and the block outlives it.
+        let api = unsafe { ApiSide::new(session.expect("fits")) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        Replica::new(shared, pool, api, 1, SPEC.resident_chunks as usize)
+    }
+
+    /// A replica that wants the chunk at the home column's origin, and so every column around it.
+    fn wanting() -> Replica {
+        let mut replica = replica();
+        replica.want(ChunkPos::new(0, 0, 0)).expect("room");
+        replica
+    }
+
+    fn roofed(height: i32) -> Heights {
+        let mut heights = [SEEDED; AREA];
+        heights[5] = height;
+        heights
+    }
+
+    fn state_of(version: u32, heights: &Heights) -> ColumnState {
+        ColumnState { version, hash: heights_hash(heights) }
+    }
+
+    /// The server's answer for the home column holding `heights` at `version`.
+    fn answer(replica: &mut Replica, version: u32, heights: &Heights) {
+        let mut bytes = Vec::new();
+        encode_heights(heights, &mut bytes);
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ColumnState { column: HOME, state: state_of(version, heights), parcel: Some(parcel) });
+    }
+
+    /// The change that makes the home column's height at `index` what `heights` has it.
+    fn edit(version: u32, heights: &Heights, index: u8) -> ColumnEdit {
+        ColumnEdit { column: HOME, version, index, top: heights[usize::from(index)], hash: heights_hash(heights) }
+    }
+
+    fn home(replica: &Replica) -> &Column {
+        &replica.columns[replica.column_index(HOME).expect("wanted")]
+    }
+
+    fn home_height(replica: &Replica) -> i32 {
+        replica.heights[replica.column_index(HOME).expect("wanted")][5]
+    }
+
+    #[test]
+    fn a_column_is_asked_for_once_it_is_wanted() {
+        let replica = wanting();
+        assert_eq!(replica.columns.len(), NEIGHBOUR_COLUMNS);
+        assert!(replica.columns.iter().all(|column| column.fetch == Fetch::Asked));
+    }
+
+    #[test]
+    fn a_change_that_follows_the_heights_held_is_applied_at_once() {
+        let mut replica = wanting();
+        answer(&mut replica, 1, &roofed(40));
+        assert_eq!(home(&replica).held, Some(state_of(1, &roofed(40))));
+        replica.on_column_edit(&edit(2, &roofed(60), 5));
+        assert_eq!(replica.column_state(HOME), Some(state_of(2, &roofed(60))));
+        assert_eq!(replica.stats().column_edits_applied, 1);
+        assert_eq!(home(&replica).pending, Some(ColumnMode::Edit), "an edit only sets a height");
+    }
+
+    #[test]
+    fn a_change_that_does_not_come_out_as_said_is_not_applied() {
+        let mut replica = wanting();
+        answer(&mut replica, 1, &roofed(40));
+        replica.on_column_edit(&edit(2, &roofed(60), 6));
+        assert_eq!(replica.stats().column_edits_applied, 0);
+        assert_eq!(replica.column_state(HOME).map(|state| state.version), Some(1));
+        assert_eq!(home(&replica).fetch, Fetch::Asked, "the server's state is ahead, so the column is fetched");
+    }
+
+    #[test]
+    fn a_gap_in_the_changes_is_repaired_by_fetching_the_column() {
+        let mut replica = wanting();
+        answer(&mut replica, 1, &roofed(40));
+        replica.on_column_edit(&edit(3, &roofed(60), 5));
+        assert_eq!(replica.stats().column_edits_applied, 0);
+        assert_eq!(replica.column_state(HOME).map(|state| state.version), Some(1));
+        assert_eq!((home(&replica).fetch, replica.stats().column_refetches), (Fetch::Asked, 1));
+        answer(&mut replica, 3, &roofed(60));
+        assert_eq!(replica.column_state(HOME).map(|state| state.version), Some(3));
+        assert_eq!(home(&replica).fetch, Fetch::Idle);
+    }
+
+    #[test]
+    fn a_change_no_newer_than_what_is_held_is_dropped() {
+        let mut replica = wanting();
+        answer(&mut replica, 2, &roofed(60));
+        replica.on_column_edit(&edit(2, &roofed(40), 5));
+        replica.on_column_edit(&edit(1, &roofed(40), 5));
+        assert_eq!(replica.stats().column_edits_applied, 0);
+        assert_eq!(home_height(&replica), 60);
+        assert_eq!(home(&replica).server.map(|state| state.version), Some(2));
+    }
+
+    #[test]
+    fn an_answer_older_than_what_is_held_does_not_take_the_heights_back() {
+        let mut replica = wanting();
+        answer(&mut replica, 2, &roofed(60));
+        answer(&mut replica, 1, &roofed(40));
+        assert_eq!(replica.column_state(HOME).map(|state| state.version), Some(2));
+        assert_eq!(home_height(&replica), 60);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_the_state_it_names_is_not_taken_and_is_asked_for_again() {
+        let mut replica = wanting();
+        let mut bytes = Vec::new();
+        encode_heights(&roofed(40), &mut bytes);
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        let state = ColumnState { version: 1, hash: 0 };
+        replica.on_event(Event::ColumnState { column: HOME, state, parcel: Some(parcel) });
+        assert_eq!(replica.column_state(HOME), None);
+        assert_eq!(home(&replica).fetch, Fetch::Asked);
+    }
+
+    #[test]
+    fn the_same_version_with_another_hash_is_the_servers_word_against_ours() {
+        let mut replica = wanting();
+        answer(&mut replica, 2, &roofed(60));
+        replica.on_event(Event::ColumnDigest { column: HOME, state: state_of(2, &roofed(40)) });
+        assert_eq!((home(&replica).fetch, replica.stats().column_refetches), (Fetch::Asked, 1));
+        answer(&mut replica, 2, &roofed(40));
+        assert_eq!(replica.column_state(HOME), Some(state_of(2, &roofed(40))));
+        assert_eq!(home_height(&replica), 40);
+    }
+
+    #[test]
+    fn a_refused_column_is_taken_as_open_sky() {
+        let mut replica = wanting();
+        replica.on_event(Event::ColumnRefused { column: HOME, reason: Refusal::TooManyFollowed });
+        assert_eq!(replica.stats().columns_refused, 1);
+        assert_eq!(home_height(&replica), NO_TOP);
+        assert_eq!(home(&replica).fetch, Fetch::Refused);
+    }
+
+    /// Makes the chunks at (`x`, each of `ys`, `z`) held, with no mesh due.
+    fn hold(replica: &mut Replica, x: i32, z: i32, ys: &[i32]) {
+        for &y in ys {
+            let pos = ChunkPos::new(x, y, z);
+            replica.want(pos).expect("room");
+            let index = replica.entry_of(pos).expect("wanted");
+            replica.entries[index].resident = Some(Resident { slot: 0, state: ChunkState { version: 0, hash: 0 } });
+            replica.entries[index].drawing.due = false;
+        }
+    }
+
+    fn due(replica: &Replica) -> Vec<ChunkPos> {
+        let mut due: Vec<_> = replica.entries.iter().filter(|e| e.drawing.due).map(|e| e.pos).collect();
+        due.sort();
+        due
+    }
+
+    #[test]
+    fn only_the_chunks_light_can_reach_from_a_moved_top_are_meshed_again() {
+        let mut replica = replica();
+        hold(&mut replica, 0, 0, &[-1, 0, 1, 2, 3, 4]);
+        hold(&mut replica, 5, 5, &[2]);
+        let column = replica.column_of[&HOME];
+        // A top at voxel 40 lights what lies within 15 voxels of it: voxels 25 to 55, which is chunks 1 to 3.
+        replica.relight(column, TopsChanged { lowest: 40, highest: 40 });
+        let expected: Vec<_> = (1..=3).map(|y| ChunkPos::new(0, y, 0)).collect();
+        assert_eq!(due(&replica), expected);
+    }
+
+    #[test]
+    fn a_range_of_moved_tops_reaches_as_far_either_way_as_light_floods() {
+        let mut replica = replica();
+        hold(&mut replica, 0, 0, &[-2, -1, 0, 1, 2, 3, 4, 5]);
+        let column = replica.column_of[&HOME];
+        // Voxels 15 to 48 moved: light from them reaches voxels 0 to 63, which is chunks 0 to 3.
+        replica.relight(column, TopsChanged { lowest: 15, highest: 48 });
+        let expected: Vec<_> = (0..=3).map(|y| ChunkPos::new(0, y, 0)).collect();
+        assert_eq!(due(&replica), expected);
+    }
+
+    #[test]
+    fn tops_that_did_not_move_remesh_nothing() {
+        let mut replica = replica();
+        hold(&mut replica, 0, 0, &[0, 1, 2]);
+        let column = replica.column_of[&HOME];
+        replica.relight(column, TopsChanged::NONE);
+        assert_eq!(due(&replica), []);
     }
 }
