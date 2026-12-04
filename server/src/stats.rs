@@ -59,6 +59,8 @@ pub struct ServerStats {
     pub input_pushbacks: u64,
     /// Inputs that reached the sim after the tick they were made for, and so took effect at the next.
     pub inputs_late: u64,
+    /// Ticks a player stood still for want of the chunks around it: its residency was behind.
+    pub steps_held: u64,
     /// Inputs the sim refused: stamped past the content's lead window, or with no room to wait in.
     pub inputs_refused: u64,
     /// Datagrams dropped because the client's outbox was full, which the digests make good.
@@ -93,6 +95,7 @@ pub(crate) struct Counters {
     work: Histogram,
     input_pushbacks: AtomicU64,
     inputs_late: AtomicU64,
+    steps_held: AtomicU64,
     inputs_refused: AtomicU64,
     datagrams_dropped: AtomicU64,
     seats_held: AtomicU64,
@@ -121,6 +124,7 @@ impl Default for Counters {
             work: Histogram::default(),
             input_pushbacks: AtomicU64::default(),
             inputs_late: AtomicU64::default(),
+            steps_held: AtomicU64::default(),
             inputs_refused: AtomicU64::default(),
             datagrams_dropped: AtomicU64::default(),
             seats_held: AtomicU64::default(),
@@ -158,6 +162,10 @@ impl Counters {
 
     pub(crate) fn inputs_late(&self, count: usize) {
         self.inputs_late.fetch_add(count as u64, Relaxed);
+    }
+
+    pub(crate) fn step_held(&self) {
+        self.steps_held.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn input_refused(&self) {
@@ -218,6 +226,7 @@ impl Counters {
             world_work: self.work.snapshot(),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
             inputs_late: self.inputs_late.load(Relaxed),
+            steps_held: self.steps_held.load(Relaxed),
             inputs_refused: self.inputs_refused.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
             seats_held: self.seats_held.load(Relaxed),

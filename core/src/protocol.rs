@@ -147,6 +147,9 @@ pub struct ChunkDigest {
 pub struct ActorWire {
     /// Which actor, among those the server holds; the client's own is in its `Welcome`.
     pub id: u16,
+    /// Which actor has held the id: a count of its spawns that wraps within `INCARNATIONS`, so that
+    /// a client that missed an actor's leaving still sees the next one to take the id as another.
+    pub incarnation: u8,
     /// Its kind, a number among the actors content's.
     pub kind: u8,
     pub state: ActorState,
@@ -377,7 +380,6 @@ impl<'a> Reader<'a> {
 
     fn actor(&mut self) -> Option<ActorWire> {
         let (id, kind, flags) = (self.u16()?, self.u8()?, self.u8()?);
-        (flags & !GROUNDED_FLAG == 0).then_some(())?;
         let chunk = [self.i32()?, self.i32()?, self.i32()?];
         let mut offset = [0.0; 3];
         for value in &mut offset {
@@ -390,7 +392,8 @@ impl<'a> Reader<'a> {
         let yaw = self.u16()?;
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
-        Some(ActorWire { id, kind, state: ActorState { position, velocity, grounded, yaw } })
+        let incarnation = flags >> INCARNATION_SHIFT;
+        Some(ActorWire { id, incarnation, kind, state: ActorState { position, velocity, grounded, yaw } })
     }
 
     fn u32(&mut self) -> Option<u32> {
@@ -453,7 +456,11 @@ fn put_state(out: &mut impl BufMut, state: ChunkState) {
     out.put_u64_le(state.hash);
 }
 
+/// An actor's flags byte: whether it stands on something, and above that bit its incarnation.
 const GROUNDED_FLAG: u8 = 1;
+const INCARNATION_SHIFT: u32 = 1;
+/// How many incarnations of an id the wire tells apart.
+pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
 
 /// A value in steps, rounded to the nearest and held to what the field can say.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to the field first
@@ -469,7 +476,8 @@ fn to_steps_i16(metres_per_second: f32) -> i16 {
 fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
     out.put_u16_le(actor.id);
     out.put_u8(actor.kind);
-    out.put_u8(if actor.state.grounded { GROUNDED_FLAG } else { 0 });
+    let grounded = if actor.state.grounded { GROUNDED_FLAG } else { 0 };
+    out.put_u8(grounded | (actor.incarnation % INCARNATIONS) << INCARNATION_SHIFT);
     put_pos(
         out,
         ChunkPos::new(actor.state.position.chunk[0], actor.state.position.chunk[1], actor.state.position.chunk[2]),
@@ -731,6 +739,7 @@ mod tests {
         let position = MorkPosition { chunk: [-3, 7, i32::MAX], offset: [0.0, 3.5, 65535.0 / 8192.0] };
         ActorWire {
             id,
+            incarnation: INCARNATIONS - 1,
             kind: 2,
             state: ActorState { position, velocity: [-1.5, 0.0, 49.996_094], grounded: true, yaw: 40000 },
         }
@@ -863,10 +872,7 @@ mod tests {
     }
 
     #[test]
-    fn an_actor_with_flags_no_server_sets_or_an_input_with_a_flag_that_is_not_one_is_refused() {
-        let mut bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
-        bytes[ACTORS_HEADER_BYTES + 3] = 2;
-        assert_eq!(Message::decode(&bytes), None);
+    fn an_input_with_a_flag_that_is_not_one_is_refused() {
         let mut input = Message::Input { seq: 1, tick: 1, input: MoveInput::default() }.encode();
         *input.last_mut().expect("not empty") = 2;
         assert_eq!(Message::decode(&input), None);

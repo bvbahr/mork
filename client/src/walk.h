@@ -24,6 +24,8 @@ typedef struct Walk {
     bool held[WALK_KEYS];
     /* The facing, in turns from +z toward +x. */
     float turns;
+    /* How fast the keys turn the player, in turns a second; from the content. */
+    float turn_rate;
     /* The last server tick an input was sent for. */
     uint64_t sent_for;
 } Walk;

@@ -16,7 +16,7 @@ use mork_capi::state::{
     MorkView,
 };
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, Content, MovementContent, ServerContent};
+use mork_core::content::{ActorsContent, ClientContent, Content, MovementContent, ServerContent};
 use mork_core::metrics::Distribution;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -43,6 +43,11 @@ fn crash_log_path() -> PathBuf {
 fn content_folder() -> PathBuf {
     std::env::var_os("MORK_CONTENT")
         .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"), PathBuf::from)
+}
+
+/// How the scenarios' actors move, from the content they run on.
+pub fn movement() -> MovementContent {
+    MovementContent::load(&content_folder()).expect("the shipped movement loads")
 }
 
 /// A block of memory the client lends the core, freed when dropped.
@@ -87,6 +92,7 @@ impl ScriptedClient {
         // instead of unwinding into a test that would hang or pass.
         panic_hook::install();
         panic_hook::set_crash_log(crash_log_path());
+        let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
             net_threads: 1,
@@ -97,6 +103,8 @@ impl ScriptedClient {
             link_seed: link.map_or(0, |link| link.seed),
             local: shipped_announcement().content,
             crash_log_path: std::ptr::null(),
+            remote_blend_per_second: client.world.remote_blend_per_second,
+            remote_carry_ms: client.world.remote_carry_ms,
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
@@ -274,10 +282,11 @@ pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
 }
 
 fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announcement: &MorkAnnouncement) -> Server {
+    content.validate().expect("a scenario runs on content a server would load");
     let options = ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
-        movement: MovementContent::load(&content_folder()).expect("the shipped movement loads"),
+        movement: movement(),
         player_kind: ActorsContent::load(&content_folder()).expect("the shipped actors load").player_kind(),
         link,
         stop_after_sessions: None,

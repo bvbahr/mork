@@ -2,12 +2,10 @@
 //! does not fall off with distance from the origin (D-NSOU4ADVCOQXUYOB). All arithmetic across
 //! chunk borders goes through here.
 
-use crate::world::coords::EDGE;
+use crate::world::coords::{EDGE, SHIFT, VOXEL_METRES};
 
-/// A voxel's edge in metres, skelly's block size: the scale the actor rigs are authored at.
-const VOXEL_METRES: f64 = 0.5;
 #[allow(clippy::cast_precision_loss)] // 16
-const CHUNK_METRES: f64 = EDGE as f64 * VOXEL_METRES;
+const CHUNK_METRES: f64 = EDGE as f64 * VOXEL_METRES as f64;
 #[allow(clippy::cast_possible_truncation)] // 8, exactly
 const CHUNK_METRES_F32: f32 = CHUNK_METRES as f32;
 
@@ -24,6 +22,20 @@ pub struct MorkPosition {
 pub const MAX_MOVE_METRES: f32 = 1024.0;
 
 impl MorkPosition {
+    /// The middle of the voxel at `voxel`, which no wall of its column is near.
+    pub fn of_voxel_centre(voxel: [i32; 3]) -> Self {
+        Self {
+            chunk: voxel.map(|at| at >> SHIFT),
+            offset: voxel.map(|at| {
+                let local = at.rem_euclid(1 << SHIFT);
+                // A voxel index within a chunk is at most 15, exact in an f32.
+                #[allow(clippy::cast_precision_loss)]
+                let local = local as f32;
+                (local + 0.5) * VOXEL_METRES
+            }),
+        }
+    }
+
     /// Moved by `delta` metres, carried into the chunk coordinate so the offset stays inside its
     /// chunk; `None` for a delta that is not finite or is longer than `MAX_MOVE_METRES` on an axis,
     /// or a move past the world's last chunk.

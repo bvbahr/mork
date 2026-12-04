@@ -5,7 +5,7 @@ use std::ffi::c_char;
 use std::path::Path;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ClientContent, Content, ContentError, RefusalContent};
+use mork_core::content::{ClientContent, Content, ContentError, MovementContent, RefusalContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
@@ -53,7 +53,7 @@ impl MorkText {
 
 /// What the client needs from its content before it can open a window or a connection.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkSettings {
     /// Goes into `MorkConfig::net_threads`.
     pub net_threads: u32,
@@ -65,6 +65,13 @@ pub struct MorkSettings {
     /// The room for other players' actors the session's table needs besides its own actors, for a
     /// client that draws them: the client adds it to `session.actors`.
     pub remote_actors: u32,
+    /// How the other players' actors follow the server: goes into `MorkConfig`.
+    pub remote_blend_per_second: u32,
+    pub remote_carry_ms: u32,
+    /// How long a held turn key takes to turn the player once around.
+    pub full_turn_ms: u32,
+    /// How high above its feet the player's eyes are, in metres.
+    pub eye_height_m: f32,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -85,10 +92,16 @@ impl MorkSettings {
         let client = ClientContent::load(folder)?;
         let refusals = RefusalContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
-        Ok(Self::from_content(client, &refusals, local))
+        let eye_height_m = MovementContent::load(folder)?.eye_height;
+        Ok(Self::from_content(client, &refusals, local, eye_height_m))
     }
 
-    fn from_content(content: ClientContent, refusals: &RefusalContent, local: MorkContentIdentity) -> Self {
+    fn from_content(
+        content: ClientContent,
+        refusals: &RefusalContent,
+        local: MorkContentIdentity,
+        eye_height_m: f32,
+    ) -> Self {
         let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];
         for refusal in JoinRefusal::all() {
             refusal_texts[MorkRefusal::from(refusal) as usize] = MorkText::of(refusals.text(refusal));
@@ -102,6 +115,10 @@ impl MorkSettings {
                 actors: content.world.actors,
             },
             remote_actors: content.world.remote_actors,
+            remote_blend_per_second: content.world.remote_blend_per_second,
+            remote_carry_ms: content.world.remote_carry_ms,
+            full_turn_ms: content.controls.full_turn_ms,
+            eye_height_m,
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,

@@ -10,12 +10,27 @@ use mork_core::actors::table::{Locomotion, MorkActorHandle, Table};
 use mork_core::movement::{ActorState, heading_radians};
 use mork_core::protocol::ActorWire;
 
-/// How long a silent actor is carried on at its last velocity: past this the server is gone, or
-/// the actor, and walking on would only walk it through walls.
-const MAX_CARRY_SECONDS: f32 = 0.25;
+/// How the drawn actors follow the server's words, from the client's content.
+#[derive(Clone, Copy)]
+pub struct Easing {
+    /// How quickly they close on where the server has them, in a second's fraction.
+    blend_per_second: f32,
+    /// How long a silent actor is carried on at its last velocity: past this the server is gone, or
+    /// the actor, and walking on would only walk it through walls.
+    carry_seconds: f32,
+}
+
+impl Easing {
+    pub fn new(blend_per_second: u32, carry_ms: u32) -> Self {
+        // Small whole numbers of content, exact in an f32.
+        #[allow(clippy::cast_precision_loss)]
+        Self { blend_per_second: blend_per_second as f32, carry_seconds: carry_ms as f32 / 1000.0 }
+    }
+}
 
 struct Remote {
     id: u16,
+    incarnation: u8,
     kind: u8,
     handle: MorkActorHandle,
     told: ActorState,
@@ -25,20 +40,23 @@ struct Remote {
     named: bool,
 }
 
+impl Remote {
+    /// Whether `wire` tells of the actor this entry shows, not of another that was given its id.
+    const fn is_the_actor_of(&self, wire: &ActorWire) -> bool {
+        self.incarnation == wire.incarnation && self.kind == wire.kind
+    }
+}
+
 pub struct Remotes {
     entries: Vec<Remote>,
-    /// How quickly the drawn actors close on where the server has them, in a second's fraction.
-    blend_per_second: f32,
+    easing: Easing,
     /// Actors of the frame being read that are yet to arrive.
     expecting: u8,
 }
 
 impl Remotes {
-    pub fn new(capacity: usize, blend_per_second: u32) -> Self {
-        // The rate is a small whole number of content, exact in an f32.
-        #[allow(clippy::cast_precision_loss)]
-        let blend_per_second = blend_per_second as f32;
-        Self { entries: Vec::with_capacity(capacity), blend_per_second, expecting: 0 }
+    pub fn new(capacity: usize, easing: Easing) -> Self {
+        Self { entries: Vec::with_capacity(capacity), easing, expecting: 0 }
     }
 
     /// A frame of `count` actors begins; they follow one by one.
@@ -79,15 +97,16 @@ impl Remotes {
     fn entry_for(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire) -> Option<usize> {
         let at = self.entries.iter().position(|remote| remote.id == wire.id);
         if let Some(at) = at {
-            if self.entries[at].kind == wire.kind {
+            if self.entries[at].is_the_actor_of(wire) {
                 return Some(at);
             }
-            // The id was let go and given to another between two frames.
+            // The id was let go and given to another, which a lost frame may have hidden.
             let _ = table.despawn(self.entries.swap_remove(at).handle);
         }
         let heading = heading_radians(wire.state.yaw);
         let handle = table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
-        self.entries.push(Remote { id: wire.id, kind: wire.kind, handle, told: wire.state, age: 0.0, named: true });
+        let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
+        self.entries.push(Remote { id, incarnation, kind, handle, told: wire.state, age: 0.0, named: true });
         Some(self.entries.len() - 1)
     }
 
@@ -116,9 +135,9 @@ impl Remotes {
 
     /// Eases every actor toward where its last word and its velocity put it now, over `dt` seconds.
     pub fn advance(&mut self, table: &mut Table<'_>, dt: f32) {
-        let ease = 1.0 - (-self.blend_per_second * dt).exp();
+        let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
         for remote in &mut self.entries {
-            remote.age = (remote.age + dt).min(MAX_CARRY_SECONDS);
+            remote.age = (remote.age + dt).min(self.easing.carry_seconds);
             let ahead = remote.told.velocity.map(|speed| speed * remote.age);
             let Some(goal) = remote.told.position.moved(ahead) else { continue };
             let Ok(here) = table.position_of(remote.handle) else { continue };

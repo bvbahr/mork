@@ -24,6 +24,8 @@ typedef struct ActorsScene {
     uint32_t capacity;
     ActorsRenderer renderer;
     Camera camera;
+    /* How high above its feet the player's eyes are, in metres; from the movement content. */
+    float eye_height;
     /* Where the ground is drawn: under the crowd, or under the player once the server has said where it is. */
     MorkPosition ground;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor

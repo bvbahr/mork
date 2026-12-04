@@ -5,12 +5,9 @@
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::ServerPlayersContent;
 use mork_core::movement::ActorState;
-use mork_core::protocol::{ActorWire, MAX_ACTORS};
-use mork_core::world::coords::{EDGE, SHIFT};
+use mork_core::protocol::{ActorWire, INCARNATIONS, MAX_ACTORS};
+use mork_core::world::coords::VOXELS_PER_METRE;
 use mork_core::world::worldgen::surface_height;
-
-/// A voxel's edge in metres.
-const VOXEL_METRES: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Actor {
@@ -21,21 +18,25 @@ pub(crate) struct Actor {
 
 pub(crate) struct ActorTable {
     slots: Box<[Option<Actor>]>,
+    /// How many actors each slot has held, wrapping as the wire does, so that clients tell the
+    /// actor of a slot from the one that held it before.
+    incarnations: Box<[u8]>,
 }
 
 impl ActorTable {
     pub(crate) fn new(capacity: usize) -> Self {
-        Self { slots: vec![None; capacity].into_boxed_slice() }
+        Self { slots: vec![None; capacity].into_boxed_slice(), incarnations: vec![0; capacity].into_boxed_slice() }
     }
 
     pub(crate) const fn bytes(capacity: usize) -> usize {
-        capacity * size_of::<Option<Actor>>()
+        capacity * (size_of::<Option<Actor>>() + size_of::<u8>())
     }
 
     /// Puts `actor` in the first free slot and returns its id; `None` when the table is full.
     pub(crate) fn spawn(&mut self, actor: Actor) -> Option<u16> {
         let (id, slot) = self.slots.iter_mut().enumerate().find(|(_, slot)| slot.is_none())?;
         *slot = Some(actor);
+        self.incarnations[id] = (self.incarnations[id] + 1) % INCARNATIONS;
         Some(u16::try_from(id).expect("content bounds the actors to what an id holds"))
     }
 
@@ -51,26 +52,21 @@ impl ActorTable {
         self.slots.get_mut(usize::from(id))?.as_mut()
     }
 
-    /// Every actor with its id, in id order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u16, &Actor)> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(id, slot)| Some((u16::try_from(id).expect("an id fits"), slot.as_ref()?)))
+    /// Every actor with its id and incarnation, in id order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u16, u8, &Actor)> {
+        self.slots.iter().zip(&self.incarnations).enumerate().filter_map(|(id, (slot, incarnation))| {
+            Some((u16::try_from(id).expect("an id fits"), *incarnation, slot.as_ref()?))
+        })
     }
 }
 
 /// Where a new player stands: above the terrain of the spawn column, high enough to land.
 pub(crate) fn spawn_state(players: &ServerPlayersContent, terrain_seed: u64) -> ActorState {
     let ground = surface_height(terrain_seed, players.spawn_x, players.spawn_z);
-    let height_voxels = i32::try_from(players.spawn_height_m * 2).expect("content bounds a spawn height to a view");
+    let height_voxels =
+        i32::try_from(players.spawn_height_m * VOXELS_PER_METRE).expect("content bounds a spawn height to a view");
     let voxel = [players.spawn_x, ground + height_voxels + 1, players.spawn_z];
-    let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
-    let local = |at: i32| f32::from(u8::try_from(at.rem_euclid(edge)).expect("a chunk's edge fits a byte"));
-    // The middle of the voxel, which no wall of the column is near.
-    let position =
-        MorkPosition { chunk: voxel.map(|at| at >> SHIFT), offset: voxel.map(|at| (local(at) + 0.5) * VOXEL_METRES) };
-    ActorState { position, ..ActorState::default() }
+    ActorState { position: MorkPosition::of_voxel_centre(voxel), ..ActorState::default() }
 }
 
 /// The actors one client is told of: those within its interest, the nearest first when more than a
@@ -85,6 +81,7 @@ pub(crate) struct Interest {
 
 const NOBODY: ActorWire = ActorWire {
     id: 0,
+    incarnation: 0,
     kind: 0,
     state: ActorState {
         position: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
@@ -103,14 +100,14 @@ impl Interest {
     pub(crate) fn select(&mut self, table: &ActorTable, own: u16, horizontal_m: f32, vertical_m: f32) -> &[ActorWire] {
         self.len = 0;
         let Some(centre) = table.get(own).map(|actor| actor.state.position) else { return &[] };
-        for (id, actor) in table.iter() {
+        for (id, incarnation, actor) in table.iter() {
             let [dx, dy, dz] = centre.to(&actor.state.position);
             let near = dx.abs() <= horizontal_m && dz.abs() <= horizontal_m && dy.abs() <= vertical_m;
             if id != own && !near {
                 continue;
             }
             let rank = if id == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
-            self.offer(rank, ActorWire { id, kind: actor.kind, state: actor.state });
+            self.offer(rank, ActorWire { id, incarnation, kind: actor.kind, state: actor.state });
         }
         &self.wire[..self.len]
     }
@@ -156,7 +153,23 @@ mod tests {
         table.despawn(0);
         assert!(table.get(0).is_none());
         assert_eq!(table.spawn(walker(0.0)), Some(0));
-        assert_eq!(table.iter().map(|(id, _)| id).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(table.iter().map(|(id, _, _)| id).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn a_slot_given_to_another_actor_is_another_incarnation() {
+        let mut table = ActorTable::new(1);
+        let id = table.spawn(walker(0.0)).expect("room");
+        let first = table.iter().next().expect("one").1;
+        table.despawn(id);
+        table.spawn(walker(0.0)).expect("room");
+        let second = table.iter().next().expect("one").1;
+        assert_ne!(first, second);
+        for _ in 0..INCARNATIONS {
+            table.despawn(id);
+            table.spawn(walker(0.0)).expect("room");
+        }
+        assert_eq!(table.iter().next().expect("one").1, second, "the count wraps as the wire's does");
     }
 
     fn ids(told: &[ActorWire]) -> Vec<u16> {

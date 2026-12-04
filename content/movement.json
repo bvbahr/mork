@@ -7,5 +7,6 @@
   "terminal_speed": 50.0,
   "step_height": 0.6,
   "radius": 0.3,
-  "height": 1.8
+  "height": 1.8,
+  "eye_height": 1.6
 }

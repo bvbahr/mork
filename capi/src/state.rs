@@ -19,7 +19,7 @@ use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MoveInput, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
@@ -31,6 +31,7 @@ use mork_core::world::ChunkPos;
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
+use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
 pub const MORK_API_VERSION: u32 = 6;
@@ -61,6 +62,10 @@ pub struct MorkConfig {
     pub local: MorkContentIdentity,
     /// Where a panic's report is appended besides stderr; null for nowhere. Read once, by init.
     pub crash_log_path: *const c_char,
+    /// How quickly the other players' actors close on where the server has them, and how long a
+    /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
+    pub remote_blend_per_second: u32,
+    pub remote_carry_ms: u32,
 }
 
 /// What the core needs from the client's block.
@@ -209,6 +214,8 @@ pub struct MorkPlayer {
     pub grounded: bool,
     /// Which way the player faces, in 65536ths of a turn.
     pub yaw: u16,
+    /// `yaw` in radians, the unit a view and the actors' poses take.
+    pub heading_radians: f32,
     /// The last input of the client's the server applied, by its sequence number from `send_input`,
     /// and the tick it took effect at: later than the one it was stamped for if it came late.
     pub applied_seq: u32,
@@ -290,6 +297,9 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
+    if config.remote_blend_per_second == 0 || config.remote_carry_ms == 0 {
+        return Err(MorkResult::BadArgument);
+    }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
         return Err(MorkResult::BadArgument);
     }
@@ -361,7 +371,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
-            actors: Actors::default(),
+            actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
             input_seq: 0,
             timings,
         };
@@ -415,7 +425,7 @@ impl CoreApi {
         // The one call that waits for the workers: after it the core refuses every call.
         self.end_session_and_wait();
         // The content block is the client's again once shutdown returns.
-        self.actors = Actors::default();
+        self.actors = Actors::new(self.actors.easing());
         self.pool.stop();
         for worker in std::mem::take(&mut self.workers) {
             // A worker that panicked has already aborted the process.
@@ -699,6 +709,7 @@ impl CoreApi {
                     let player = &mut self.view.player;
                     (player.position, player.velocity, player.grounded, player.yaw) =
                         (own.position, own.velocity, own.grounded, own.yaw);
+                    player.heading_radians = heading_radians(own.yaw);
                 }
             }
             Event::Closed => self.view.state = MorkConnState::Closed,

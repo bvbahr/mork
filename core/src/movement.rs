@@ -10,10 +10,7 @@
 
 use crate::actors::position::MorkPosition;
 use crate::content::MovementContent;
-use crate::world::coords::EDGE;
-
-/// A voxel's edge in metres.
-const VOXEL: f32 = 0.5;
+use crate::world::coords::{EDGE, VOXEL_METRES};
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
 /// the face it rests on.
@@ -148,15 +145,14 @@ impl<S: Solids> Body<'_, S> {
         }
         let Some(step) = step else { return true };
         let top = before[Y] + step;
-        let mut lift = layer_start(floor_layer(before[Y]) + 1) + SKIN;
-        while lift <= top {
+        // A lift is a voxel layer's start, so the ledges are counted in layers and no sum of steps drifts.
+        for layer in floor_layer(before[Y]) + 1..=floor_layer(top - SKIN) {
             let mut lifted = before;
-            lifted[Y] = lift;
+            lifted[Y] = layer_start(layer) + SKIN;
             if !self.overlaps(lifted) && !self.slide(&mut lifted, axis, delta) {
                 *position = lifted;
                 return false;
             }
-            lift += VOXEL;
         }
         true
     }
@@ -173,12 +169,12 @@ const fn other_axes(axis: usize) -> [usize; 2] {
 
 #[allow(clippy::cast_possible_truncation)] // a position within a few chunks of its frame's origin
 fn floor_layer(metres: f32) -> i32 {
-    (metres / VOXEL).floor() as i32
+    (metres / VOXEL_METRES).floor() as i32
 }
 
 #[allow(clippy::cast_precision_loss)] // a layer within a few chunks of the frame's origin
 fn layer_start(layer: i32) -> f32 {
-    layer as f32 * VOXEL
+    layer as f32 * VOXEL_METRES
 }
 
 /// Moves `value` toward `target` by at most `by`.
@@ -233,8 +229,10 @@ pub fn step<S: Solids>(
         velocity[Y] = 0.0;
     }
 
-    let placed = MorkPosition { chunk, offset: position }.moved([0.0; 3]);
-    ActorState { position: placed.unwrap_or(state.position), velocity, grounded, yaw: input.yaw }
+    match (MorkPosition { chunk, offset: position }).moved([0.0; 3]) {
+        Some(position) => ActorState { position, velocity, grounded, yaw: input.yaw },
+        None => ActorState { yaw: input.yaw, ..*state },
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +389,17 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_cannot_be_placed_leaves_the_actor_as_it_was_but_for_its_facing() {
+        // The far edge of the numbers, which a step east would leave.
+        let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.99, 0.0, 0.0] };
+        let state = ActorState { position: edge, velocity: [1.0, 0.0, 0.0], ..ActorState::default() };
+        let east = MoveInput { forward: 127, strafe: 0, yaw: 16384, jump: false };
+        let stepped = step(&movement(), DT, &state, east, &Scene { solid: vec![] });
+        assert_eq!((stepped.position, stepped.velocity), (state.position, state.velocity));
+        assert_eq!(stepped.yaw, east.yaw);
+    }
+
+    #[test]
     fn a_jump_rises_by_what_the_jump_speed_and_gravity_make_of_it() {
         let movement = movement();
         let mut state = standing_at(4.0, 4.0);
@@ -436,7 +445,7 @@ mod tests {
             }
         }
         let state = run(&Held(floor()), standing_at(4.0, 2.0), FORWARD, 90);
-        assert!(metres(&state)[Z] < 16.0 * VOXEL, "no further than what is held");
+        assert!(metres(&state)[Z] < 16.0 * VOXEL_METRES, "no further than what is held");
     }
 
     #[test]

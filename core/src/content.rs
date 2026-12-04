@@ -148,7 +148,7 @@ pub const MAX_ANSWERS_IN_FLIGHT: u32 = 256;
 
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
 /// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
-pub const MAX_ACTORS: u32 = 4096;
+pub const MAX_DRAWN_ACTORS: u32 = 4096;
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
 pub const MAX_ACTOR_KINDS: usize = 64;
@@ -249,7 +249,19 @@ pub struct MovementContent {
     pub radius: f32,
     /// The height of an actor's box, in metres.
     pub height: f32,
+    /// How high above its feet the player's eyes are, in metres: a view looks out from there.
+    pub eye_height: f32,
 }
+
+/// The least a speed, an acceleration or a gravity may be: a body that cannot move is no content.
+const LEAST_RATE: f32 = f32::MIN_POSITIVE;
+/// The most an acceleration or a gravity may be, in metres a second each second: past it a body
+/// is at its speed within a tick.
+const MAX_ACCELERATION_METRES: f32 = 1000.0;
+/// The least an actor's box may be across, and so what its radius is held to, in metres.
+const LEAST_RADIUS_METRES: f32 = 0.05;
+/// The least height an actor's box may have, in metres.
+const LEAST_HEIGHT_METRES: f32 = 0.1;
 
 fn ranged(name: &str, value: f32, least: f32, most: f32) -> Result<(), String> {
     if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
@@ -277,14 +289,15 @@ impl Content for MovementContent {
     type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
-        ranged("walk_speed", self.walk_speed, f32::MIN_POSITIVE, MAX_SPEED_METRES)?;
-        ranged("ground_acceleration", self.ground_acceleration, f32::MIN_POSITIVE, 1000.0)?;
-        ranged("air_acceleration", self.air_acceleration, 0.0, 1000.0)?;
-        ranged("gravity", self.gravity, f32::MIN_POSITIVE, 1000.0)?;
+        ranged("walk_speed", self.walk_speed, LEAST_RATE, MAX_SPEED_METRES)?;
+        ranged("ground_acceleration", self.ground_acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?;
+        ranged("air_acceleration", self.air_acceleration, 0.0, MAX_ACCELERATION_METRES)?;
+        ranged("gravity", self.gravity, LEAST_RATE, MAX_ACCELERATION_METRES)?;
         ranged("jump_speed", self.jump_speed, 0.0, MAX_SPEED_METRES)?;
-        ranged("terminal_speed", self.terminal_speed, f32::MIN_POSITIVE, MAX_SPEED_METRES)?;
-        ranged("radius", self.radius, 0.05, MAX_BODY_METRES / 2.0)?;
-        ranged("height", self.height, 0.1, MAX_BODY_METRES)?;
+        ranged("terminal_speed", self.terminal_speed, LEAST_RATE, MAX_SPEED_METRES)?;
+        ranged("radius", self.radius, LEAST_RADIUS_METRES, MAX_BODY_METRES / 2.0)?;
+        ranged("height", self.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?;
+        ranged("eye_height", self.eye_height, 0.0, self.height)?;
         ranged("step_height", self.step_height, 0.0, self.height / 2.0)
     }
 }
@@ -301,6 +314,7 @@ impl Identified for MovementContent {
             step_height: _,
             radius: _,
             height: _,
+            eye_height: _,
         } = self;
     }
 
@@ -315,6 +329,7 @@ impl Identified for MovementContent {
             step_height,
             radius,
             height,
+            eye_height,
         } = self;
         for value in [
             walk_speed,
@@ -326,6 +341,7 @@ impl Identified for MovementContent {
             step_height,
             radius,
             height,
+            eye_height,
         ] {
             into.f32(*value);
         }
@@ -367,11 +383,15 @@ pub struct ServerWorldContent {
     pub interest_vertical_m: u32,
 }
 
-/// The chunks in a box that reaches `horizontal_m` and `vertical_m` metres each way around a chunk:
-/// each side reaches as many whole chunks as cover the metres. At least one, its own.
+/// How many whole chunks cover `metres`: what a box reaching that far goes each way from a chunk.
+const fn reach_chunks(metres: u32) -> u32 {
+    metres.div_ceil(CHUNK_EDGE_METRES)
+}
+
+/// The chunks in a box that reaches `horizontal_m` and `vertical_m` metres each way around a chunk,
+/// its own included.
 fn chunks_in_reach(horizontal_m: u32, vertical_m: u32) -> u32 {
-    let reach = |metres: u32| u64::from(metres.div_ceil(CHUNK_EDGE_METRES));
-    let (across, tall) = (2 * reach(horizontal_m) + 1, 2 * reach(vertical_m) + 1);
+    let (across, tall) = (2 * u64::from(reach_chunks(horizontal_m)) + 1, 2 * u64::from(reach_chunks(vertical_m)) + 1);
     u32::try_from(across * across * tall).unwrap_or(u32::MAX)
 }
 
@@ -389,7 +409,7 @@ impl ServerWorldContent {
 
     /// How many chunks the sim holds each way around a player, horizontally and vertically.
     pub fn sim_reach_chunks(&self) -> (i32, i32) {
-        let reach = |metres: u32| i32::try_from(metres.div_ceil(CHUNK_EDGE_METRES)).unwrap_or(i32::MAX);
+        let reach = |metres: u32| i32::try_from(reach_chunks(metres)).unwrap_or(i32::MAX);
         (reach(self.sim_horizontal_m), reach(self.sim_vertical_m))
     }
 }
@@ -570,10 +590,28 @@ pub struct ClientWorldContent {
     /// of times a second would close the gap if it were alone: higher follows the server more
     /// closely and shows its steps more, lower is smoother and lags more.
     pub remote_blend_per_second: u32,
+    /// How long, in milliseconds, an actor the server has gone quiet on is carried on at the
+    /// velocity it was last told, before it is held where it is: past it the server is gone, or
+    /// the actor, and walking on would only walk it through walls.
+    pub remote_carry_ms: u32,
 }
 
 /// The fastest the other players' actors may be eased: past it a frame closes the whole gap.
 const MAX_REMOTE_BLEND_PER_SECOND: u32 = 1000;
+/// The longest a silent actor may be carried on, in milliseconds.
+const MAX_REMOTE_CARRY_MS: u32 = 5000;
+
+/// How the player steers the client's view.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ControlsContent {
+    /// How long a held turn key takes to turn the player once around, in milliseconds.
+    pub full_turn_ms: u32,
+}
+
+/// The quickest and the slowest a full turn may take, in milliseconds.
+const MIN_FULL_TURN_MS: u32 = 100;
+const MAX_FULL_TURN_MS: u32 = 60_000;
 
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
@@ -587,6 +625,7 @@ pub struct ClientContent {
     pub window: WindowContent,
     pub visit: VisitContent,
     pub world: ClientWorldContent,
+    pub controls: ControlsContent,
 }
 
 impl Content for ClientContent {
@@ -598,9 +637,11 @@ impl Content for ClientContent {
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         within("world.resident_chunks", self.world.resident_chunks, MAX_SLOTS)?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
-        between("world.actors", self.world.actors, 0, MAX_ACTORS)?;
-        between("world.remote_actors", self.world.remote_actors, 0, MAX_ACTORS - self.world.actors)?;
+        between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
+        between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         between("world.remote_blend_per_second", self.world.remote_blend_per_second, 1, MAX_REMOTE_BLEND_PER_SECOND)?;
+        between("world.remote_carry_ms", self.world.remote_carry_ms, 1, MAX_REMOTE_CARRY_MS)?;
+        between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -906,7 +947,8 @@ mod tests {
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
-                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0, "remote_blend_per_second": 12}}}}"#
+                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0, "remote_blend_per_second": 12, "remote_carry_ms": 250}},
+                "controls": {{"full_turn_ms": 2850}}}}"#
         ))
     }
 

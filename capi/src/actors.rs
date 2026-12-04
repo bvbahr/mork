@@ -15,13 +15,13 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, ClientContent, Content};
+use mork_core::content::{ActorsContent, Content};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
 use mork_core::protocol::ActorWire;
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 
-use crate::remotes::Remotes;
+use crate::remotes::{Easing, Remotes};
 use crate::state::MorkResult;
 
 /// A bone's floats in the palette: a row-major 3x4 transform, three RGBA texels. Restated here, as
@@ -62,15 +62,14 @@ impl From<ActorError> for MorkResult {
 struct Held {
     identity: MorkContentIdentity,
     rigs: Rigs<'static>,
-    /// From the client's content: how fast other players' actors close on where the server has them.
-    blend_per_second: u32,
 }
 
 /// The actors of a core: the kinds once content is loaded, and the table while a session with
 /// actors is open. Both borrow the client's blocks, which the client keeps until it is told it may
 /// have them back.
-#[derive(Default)]
 pub struct Actors {
+    /// How the other players are drawn following the server, from the client's content.
+    easing: Easing,
     content: Option<Held>,
     table: Option<Table<'static>>,
     /// The other players the server tells of, drawn in the table.
@@ -81,6 +80,14 @@ pub struct Actors {
 }
 
 impl Actors {
+    pub fn new(easing: Easing) -> Self {
+        Self { easing, content: None, table: None, remotes: None, next_generation: 0 }
+    }
+
+    pub const fn easing(&self) -> Easing {
+        self.easing
+    }
+
     /// Loads the kinds into `block`; a second load before a release is refused.
     ///
     /// # Safety
@@ -104,11 +111,7 @@ impl Actors {
         let arena = unsafe { Arena::fill(block, len) }
             .ok_or_else(|| (MorkResult::BadBlock, "the block is null or misaligned".into()))?;
         let rigs = Rigs::load(&arena, &files).map_err(|error| (MorkResult::BadContent, error.to_string()))?;
-        let blend_per_second = ClientContent::load(content_dir)
-            .map_err(|error| (MorkResult::BadContent, error.to_string()))?
-            .world
-            .remote_blend_per_second;
-        self.content = Some(Held { identity, rigs, blend_per_second });
+        self.content = Some(Held { identity, rigs });
         Ok(())
     }
 
@@ -141,7 +144,7 @@ impl Actors {
         if spec.actors == 0 {
             return Ok((world, world));
         }
-        if spec.actors > mork_core::content::MAX_ACTORS {
+        if spec.actors > mork_core::content::MAX_DRAWN_ACTORS {
             return Err(MorkResult::BadArgument);
         }
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
@@ -185,7 +188,7 @@ impl Actors {
             unreachable!("`check_session` accepted the spec, which needs the rigs");
         };
         let rigs = &held.rigs;
-        self.remotes = Some(Remotes::new(spec.actors as usize, held.blend_per_second));
+        self.remotes = Some(Remotes::new(spec.actors as usize, self.easing));
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");

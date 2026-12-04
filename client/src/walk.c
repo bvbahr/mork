@@ -3,8 +3,6 @@
 #include <math.h>
 #include <stdio.h>
 
-/* How fast the keys turn the player, in turns a second; the feel of it is the owner's to tune. */
-constexpr float TURN_RATE = 0.35f;
 constexpr int8_t FULL = 127;
 constexpr float YAW_STEPS = 65536.0f;
 
@@ -20,7 +18,7 @@ static int8_t axis(bool positive, bool negative)
 
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
 {
-    walk->turns += TURN_RATE * dt * (float)((int)walk->held[WALK_TURN_RIGHT] - (int)walk->held[WALK_TURN_LEFT]);
+    walk->turns += walk->turn_rate * dt * (float)((int)walk->held[WALK_TURN_RIGHT] - (int)walk->held[WALK_TURN_LEFT]);
     walk->turns -= floorf(walk->turns);
     /* A server that has not said where the player is has not put it in the world. */
     if (view->state != MorkConnState_Connected || view->player.tick == 0) {

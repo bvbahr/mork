@@ -14,10 +14,6 @@ constexpr float ORBIT_RADIANS_PER_SECOND = 0.1f;
 constexpr float ORBIT_START = 0.6f;
 constexpr float CAMERA_FOV_Y = 1.0f;
 constexpr float LOOK_AT_HEIGHT = 1.0f;
-/* Where a player's eyes are above its feet, in metres: the body is 1.8 high. */
-constexpr float EYE_HEIGHT = 1.6f;
-/* A facing is in 65536ths of a turn; the actors turn in radians. */
-constexpr float YAW_RADIANS = 6.2831853f / 65536.0f;
 constexpr size_t REASON_CAPACITY = 256;
 
 static bool refused(MorkResult result, const char *what)
@@ -109,8 +105,8 @@ static bool place_camera(ActorsScene *scene)
 /* Looks out from the player's own eyes, along the way it faces. */
 static bool place_camera_on_player(ActorsScene *scene, const MorkPlayer *player)
 {
-    float up[3] = { 0.0f, EYE_HEIGHT, 0.0f };
-    float heading = (float)player->yaw * YAW_RADIANS;
+    float up[3] = { 0.0f, scene->eye_height, 0.0f };
+    float heading = player->heading_radians;
     if (refused(mork_position_moved(&player->position, up[0], up[1], up[2], &scene->camera.eye), "the camera")) {
         return false;
     }

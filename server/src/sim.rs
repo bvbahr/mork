@@ -380,6 +380,8 @@ impl Sim {
             shared.stats.inputs_late(applied.late);
             actor.state =
                 step(&shared.options.movement, self.step_seconds, &actor.state, applied.intent, &self.residency);
+        } else {
+            shared.stats.step_held();
         }
     }
 
