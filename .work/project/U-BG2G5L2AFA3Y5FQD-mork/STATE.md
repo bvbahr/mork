@@ -5,7 +5,7 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (turd1)
+  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (rob1, D-RT4GMB2MWNBOLGCO)
   - Content and mods load through the declarative pipeline; a new content entry that uses an existing mechanism needs no code change
 ---
 
@@ -35,9 +35,9 @@ starts in shared-world, because the first slice already loads content; moddable 
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
 - The founding riff material is in `riff/` beside this file: the two survey reports (`harvest.md`, `siblings.md`), the synthesis of both, the protocol write-up, and the answered question sheets. It is reading material, to be deleted once founding-spikes settles what it informs; git keeps it.
-- Reference machine "turd1": an 11th-gen i7 laptop with Iris Xe graphics, the owner's daily driver. Hundreds of actors must be smooth on it.
+- Reference machine rob1: an i7-6820HQ laptop with a 2013 Radeon HD 8890M, which agents measure on without the owner (D-RT4GMB2MWNBOLGCO). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
-- Build output and caches go under `/scratch/$USER/mork`, never in /home.
+- Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.
 - Process: dev-proc for work; dert for reviews and owner questions.
 
 ## Evidence

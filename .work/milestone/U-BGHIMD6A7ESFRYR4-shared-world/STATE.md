@@ -15,7 +15,7 @@ success_criteria:
   - Night is pitch black without light sources and moonlit blue in good weather; the spawn kit's glowstick comes from content
   - The server world saves and restores with identity checks (save-format version, worldgen version, content identity), and a save whose identities mismatch is refused with a message saying why
   - A character persists across a reconnect, keyed by the player's identity (a client keypair)
-  - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on turd1
+  - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on rob1
 ---
 
 # milestone/shared-world
@@ -24,11 +24,25 @@ success_criteria:
 First playable: prove server authority, streaming, persistence and the content pipeline with two players before any depth system.
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- The real repo: the core, server and client that the game grows from, with the tasks, checks and CI every later milestone relies on.
+- Everything the criteria name, at the thinnest depth that proves it: one block palette, one zombie, one light item, two players.
+- The game's performance budgets on rob1, set early so every slice measures against them.
+
+Out:
+- Depth systems: scavenging, crafting, bodies, inventory beyond the spawn kit (survival-loop).
+- Crowds, activity tiers, widened prediction, bandwidth budgets per entity (horde).
+- Third-party packs and mod stacks (moddable); the handshake here carries the base game's packs only.
+- The in-game UI beyond what play needs; the Janet UI host lands where a slice needs a screen.
+- Real Windows runs in CI (B-62X67LUUJ2HQHUJN), unless a slice needs them; cross-builds stay green.
+
+The slices and their order are in PLAN.md.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- The founding spikes settled the stack, chunk size, light, actor posing and the UI approach; their code is frozen reference under `spike/`, never extended. Real code starts fresh and takes from it what the decisions keep.
+- The reference machine is rob1 (D-RT4GMB2MWNBOLGCO); agents run it headless without the owner.
+- The test suite stays under 120 s (D-LLHSP6UXEYNJMLBR); headless scenario tests against the server grow with every slice, rather than arriving at the end.
+- Every slice accounts for its performance (D-N7G7P7MV55V2NHX2) against the budgets once they exist.
 
 
 ## Next
