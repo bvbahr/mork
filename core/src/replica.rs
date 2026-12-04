@@ -243,7 +243,7 @@ impl Replica {
             Event::Edit(edit) => self.on_edit(&edit),
             Event::Digest { pos, state } => self.on_digest(pos, state),
             Event::Refused { pos, reason } => self.on_refused(pos, reason),
-            Event::Connected { .. } | Event::Closed | Event::Failed(_) => {}
+            Event::Connected { .. } | Event::Declined(_) | Event::Closed | Event::Failed(_) => {}
         }
     }
 

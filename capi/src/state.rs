@@ -14,13 +14,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mork_core::actors::position::MorkPosition;
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
+use mork_core::protocol::JoinRefusal;
 use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
-use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkAnnouncement, MorkSessionSpec, Session};
+use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::ChunkPos;
@@ -29,7 +32,7 @@ use tokio::runtime::{Builder, Runtime};
 use crate::actors::{self, Actors};
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 4;
+pub const MORK_API_VERSION: u32 = 5;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -52,6 +55,9 @@ pub struct MorkConfig {
     /// Chance, in thousandths, that the link conditioner discards a datagram the client sends.
     pub link_loss_permille: u32,
     pub link_seed: u64,
+    /// What the client's content makes of it, which it holds the server's announcement against.
+    /// From `MorkSettings::local`; the versions and the build are the core's own, not content.
+    pub local: MorkContentIdentity,
     /// Where a panic's report is appended besides stderr; null for nowhere. Read once, by init.
     pub crash_log_path: *const c_char,
 }
@@ -96,6 +102,45 @@ pub enum MorkResult {
     StaleHandle = 12,
 }
 
+/// Why a join was refused, as the core's `JoinRefusal` with a value for "not refused", so that a
+/// view can hold it always. The codes are the wire's, and index the client's refusal texts.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MorkRefusal {
+    None = 0,
+    ProtocolVersion = 1,
+    WorldgenVersion = 2,
+    StructuralContent = 3,
+    FullContent = 4,
+}
+
+impl MorkRefusal {
+    const fn from_join(reason: JoinRefusal) -> Self {
+        match reason {
+            JoinRefusal::ProtocolVersion => Self::ProtocolVersion,
+            JoinRefusal::WorldgenVersion => Self::WorldgenVersion,
+            JoinRefusal::StructuralContent => Self::StructuralContent,
+            JoinRefusal::FullContent => Self::FullContent,
+        }
+    }
+}
+
+impl From<JoinRefusal> for MorkRefusal {
+    fn from(reason: JoinRefusal) -> Self {
+        Self::from_join(reason)
+    }
+}
+
+// The codes are the protocol's own, so that a text indexed by one is the text of the other.
+const _: () = {
+    let mut at = 0;
+    while at < JoinRefusal::all().len() {
+        let reason = JoinRefusal::all()[at];
+        assert!(MorkRefusal::from_join(reason) as u32 == reason as u32);
+        at += 1;
+    }
+};
+
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MorkConnState {
@@ -106,6 +151,9 @@ pub enum MorkConnState {
     /// The session ended in an orderly way.
     Closed = 4,
     Failed = 5,
+    /// The join was refused: the view's `refusal` says why, and its `announcement` is what the
+    /// server announced when it got that far. Nothing is wrong, and the client may connect again.
+    Declined = 6,
 }
 
 /// Whether the client's session block is in the core's hands.
@@ -157,6 +205,12 @@ pub struct MorkView {
     pub last_server_tick: u64,
     /// The terrain seed from the server's welcome; 0 before.
     pub terrain_seed: u64,
+    /// What the server announced in its welcome, or before it declined the join; zeroed before.
+    /// The session block is sized from it.
+    pub announcement: MorkAnnouncement,
+    /// Why the join was refused (the client indexes the content's texts by it); `None` unless the
+    /// state is `Declined`.
+    pub refusal: MorkRefusal,
     /// Whether the core holds the block of a session; the client may reuse a block only when
     /// this is `Absent`.
     pub session: MorkSessionState,
@@ -278,7 +332,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             timings,
         };
         addr_of_mut!((*at).api).write(api);
-        handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
+        handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions), local: config.local }));
     }
     Ok(core)
 }
@@ -402,28 +456,24 @@ impl CoreApi {
         pumped
     }
 
-    /// Starts holding the world in `block`, for a connected client. The announcement stands in for
-    /// the handshake's until slice 5.
+    /// Starts holding the world in `block`, for a connected client, sized from the announcement
+    /// the view shows (`session_footprint` of that announcement is the size asked for).
     ///
     /// # Safety
     /// `block` must be valid for `len` bytes and stay untouched by the client until the view's
     /// `session` shows `Absent` after `end_session`, or `shutdown` has returned.
-    pub unsafe fn begin_session(
-        &mut self,
-        block: *mut u8,
-        len: usize,
-        spec: &MorkSessionSpec,
-        announcement: &MorkAnnouncement,
-    ) -> MorkResult {
+    pub unsafe fn begin_session(&mut self, block: *mut u8, len: usize, spec: &MorkSessionSpec) -> MorkResult {
         if self.runtime.is_none() || self.view.state != MorkConnState::Connected || self.replica.is_some() {
             return MorkResult::BadState;
         }
-        let fits = self.actors.check_session(len, spec, announcement);
+        // The session is the world the server announced, which the view holds.
+        let announcement = self.view.announcement;
+        let fits = self.actors.check_session(len, spec, &announcement);
         if fits != MorkResult::Ok {
             return fits;
         }
         // SAFETY: from the caller.
-        let session = match unsafe { Session::init(block, len, spec, announcement) } {
+        let session = match unsafe { Session::init(block, len, spec, &announcement) } {
             Ok(session) => session,
             Err(InitError::BadSpec) => return MorkResult::BadArgument,
             Err(InitError::BadBlock) => return MorkResult::BadBlock,
@@ -435,7 +485,7 @@ impl CoreApi {
         self.replica =
             Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec.resident_chunks as usize));
         // SAFETY: from the caller; `check_session` accepted the block.
-        unsafe { self.actors.begin_session(block, len, spec, announcement) };
+        unsafe { self.actors.begin_session(block, len, spec, &announcement) };
         self.view.session = MorkSessionState::Open;
         MorkResult::Ok
     }
@@ -498,7 +548,10 @@ impl CoreApi {
         // A session is released by the client's own request, never as a side effect of a call that
         // can fail: the client ends it and waits for `Absent` before it connects again.
         if self.runtime.is_none()
-            || !matches!(self.view.state, MorkConnState::Idle | MorkConnState::Closed | MorkConnState::Failed)
+            || !matches!(
+                self.view.state,
+                MorkConnState::Idle | MorkConnState::Closed | MorkConnState::Failed | MorkConnState::Declined
+            )
             || self.view.session != MorkSessionState::Absent
         {
             return MorkResult::BadState;
@@ -573,7 +626,13 @@ impl CoreApi {
                 self.view.server_tick_hz = tick_hz;
                 self.view.join_tick = tick;
                 self.view.terrain_seed = terrain_seed;
+                self.view.announcement = self.shared.announced();
                 self.view.state = MorkConnState::Connected;
+            }
+            Event::Declined(reason) => {
+                self.view.announcement = self.shared.announced();
+                self.view.refusal = reason.into();
+                self.view.state = MorkConnState::Declined;
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
             Event::Failed(failure) => {
@@ -602,6 +661,8 @@ impl MorkView {
             ticks_received: 0,
             last_server_tick: 0,
             terrain_seed: 0,
+            announcement: MorkAnnouncement::default(),
+            refusal: MorkRefusal::None,
             session: MorkSessionState::Absent,
             world: MorkWorldStats::default(),
             workers: MorkWorkerStats::default(),

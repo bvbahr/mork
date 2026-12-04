@@ -22,6 +22,7 @@ use std::sync::atomic::{
     Ordering::{Acquire, Relaxed, Release},
 };
 
+use crate::announcement::MorkAnnouncement;
 use crate::content::MAX_SLOTS;
 use crate::world::block::BlockId;
 use crate::world::{ChunkPos, VoxelWidth};
@@ -58,26 +59,6 @@ pub enum InitError {
     BadSpec,
     /// The block is too small or not aligned.
     BadBlock,
-}
-
-/// What the server tells a client about its world before it streams it, and the session block is
-/// sized from. Until slice 5's handshake announces it, the stub says what worldgen's palette needs.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MorkAnnouncement {
-    /// How many block ids the world uses: the ids are `0..block_kinds`.
-    pub block_kinds: u32,
-}
-
-impl MorkAnnouncement {
-    /// The announcement until the handshake brings the real one.
-    pub fn stub() -> Self {
-        Self { block_kinds: crate::world::block::KINDS }
-    }
-
-    pub fn voxel_width(&self) -> Option<VoxelWidth> {
-        VoxelWidth::for_kinds(self.block_kinds)
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -467,31 +448,28 @@ mod tests {
     use super::*;
     use std::alloc::{Layout as AllocLayout, alloc_zeroed, dealloc};
 
+    /// An announcement of a palette of `kinds` blocks; the session cares for nothing else of it.
+    fn palette(kinds: u32) -> MorkAnnouncement {
+        MorkAnnouncement { block_kinds: kinds, ..MorkAnnouncement::default() }
+    }
+
     #[test]
     fn the_footprint_follows_the_width_and_the_slot_count() {
         let spec = MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0 };
-        let narrow = footprint(&spec, &MorkAnnouncement { block_kinds: 256 }).expect("accepted");
-        let wide = footprint(&spec, &MorkAnnouncement { block_kinds: 257 }).expect("accepted");
+        let narrow = footprint(&spec, &palette(256)).expect("accepted");
+        let wide = footprint(&spec, &palette(257)).expect("accepted");
         assert_eq!(wide - narrow, 5 * 4096, "five slots, each one byte a voxel wider");
-        assert_eq!(
-            footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 0, actors: 0 }, &MorkAnnouncement::stub()),
-            None
-        );
-        assert_eq!(
-            footprint(&MorkSessionSpec { resident_chunks: 4, spare_slots: 0, actors: 0 }, &MorkAnnouncement::stub()),
-            None
-        );
-        assert_eq!(
-            footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 1, actors: 0 }, &MorkAnnouncement::stub()),
-            None
-        );
-        assert_eq!(footprint(&spec, &MorkAnnouncement { block_kinds: 0 }), None);
+        let spec_of = |resident_chunks, spare_slots| MorkSessionSpec { resident_chunks, spare_slots, actors: 0 };
+        assert_eq!(footprint(&spec_of(0, 0), &palette(9)), None);
+        assert_eq!(footprint(&spec_of(4, 0), &palette(9)), None);
+        assert_eq!(footprint(&spec_of(0, 1), &palette(9)), None);
+        assert_eq!(footprint(&spec, &palette(0)), None);
     }
 
     #[test]
     fn a_job_survives_its_trip_through_the_header() {
         let spec = MorkSessionSpec { resident_chunks: 2, spare_slots: 1, actors: 0 };
-        let announcement = MorkAnnouncement::stub();
+        let announcement = palette(9);
         let size = footprint(&spec, &announcement).expect("accepted");
         let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.

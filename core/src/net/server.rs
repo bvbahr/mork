@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use quinn::{Connection, Endpoint, Incoming, SendStream, VarInt};
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::server_config;
 use super::{Failure, MorkFailure, close, read_message, socket, write_message};
-use crate::protocol::{CloseCode, Message};
+use crate::announcement::MorkAnnouncement;
+use crate::protocol::{CloseCode, JoinRefusal, Message};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -61,11 +63,17 @@ impl Pending {
     }
 }
 
+/// How long a declined client may take to acknowledge the answer before the server closes anyway.
+const DECLINE_PATIENCE: Duration = Duration::from_secs(2);
+
 /// How a client's visit ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SessionEnd {
     /// The client said goodbye.
     Clean,
+    /// The join was refused, by the server at the hello or by the client on the announcement; no
+    /// place in the world was taken.
+    Declined(JoinRefusal),
     /// The connection broke or the client broke the protocol.
     Lost,
 }
@@ -171,10 +179,10 @@ impl Session {
         self.inbound.recv().await.unwrap_or(Err(Failure(MorkFailure::Transport)))
     }
 
-    /// Reads the client's `Hello`.
-    pub async fn receive_hello(&mut self) -> Result<(), Failure> {
+    /// Reads the client's `Hello`, and returns the protocol version it speaks.
+    pub async fn receive_hello(&mut self) -> Result<u32, Failure> {
         match self.next_message().await? {
-            Message::Hello => Ok(()),
+            Message::Hello { protocol_version } => Ok(protocol_version),
             _ => Err(Failure(MorkFailure::Protocol)),
         }
     }
@@ -184,11 +192,25 @@ impl Session {
         write_message(&mut self.send, message, &mut self.outgoing).await
     }
 
+    /// Tells the client what this server is, for it to judge before it asks to join.
+    pub async fn announce(&mut self, announcement: &MorkAnnouncement) -> Result<(), Failure> {
+        self.send(&Message::Announce { announcement: *announcement }).await.map(drop)
+    }
+
     /// Welcomes the client, telling it the tick rate and the tick it joins on. The caller makes
     /// the ticker known to the tick loop before it reads that tick, so the client hears every tick
     /// after it and none before.
     pub async fn welcome(&mut self, tick_hz: u32, tick: u64, terrain_seed: u64) -> Result<(), Failure> {
         self.send(&Message::Welcome { tick_hz, tick, terrain_seed }).await.map(drop)
+    }
+
+    /// Tells the client why it may not join, waits for the client to have the answer, and ends the
+    /// connection: the close would otherwise be free to overtake the answer.
+    pub async fn decline(&mut self, reason: JoinRefusal) {
+        if self.send(&Message::Declined { reason }).await.is_ok() && self.send.finish().is_ok() {
+            let _ = timeout(DECLINE_PATIENCE, self.send.stopped()).await;
+        }
+        close(&self.connection, CloseCode::Done);
     }
 
     pub fn ticker(&self) -> Ticker {
@@ -209,7 +231,7 @@ impl Session {
     /// Closes the connection, saying whether the session ended in an orderly way.
     pub fn end(&self, end: SessionEnd) {
         let code = match end {
-            SessionEnd::Clean => CloseCode::Done,
+            SessionEnd::Clean | SessionEnd::Declined(_) => CloseCode::Done,
             SessionEnd::Lost => CloseCode::Violation,
         };
         close(&self.connection, code);

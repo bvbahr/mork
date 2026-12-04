@@ -25,7 +25,7 @@ cp -R "$assets_dir" "$bundle/out/assets"
 for script in env.sh stamp.sh bench.sh frames.sh frame.sh play.sh crowd.sh client-test.sh world.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
-cp -R "$here/scripts/test-content" "$bundle/scripts/test-content"
+cp -R "$here/scripts/test-content" "$here/scripts/test-content-skewed" "$bundle/scripts/"
 
 {
     echo "$identity"

@@ -4,9 +4,11 @@
 //! the C side only pumps (D-WAITJHUJJGGWCIPM).
 
 pub mod actors;
+pub mod announcement;
 pub mod clock;
 pub mod content;
 mod fifo;
+pub mod identity;
 mod inbox;
 pub mod metrics;
 pub mod net;

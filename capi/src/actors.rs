@@ -14,8 +14,9 @@ use mork_core::actors::arena::Arena;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ActorsContent, Content};
-use mork_core::session::{self, BLOCK_ALIGNMENT, MorkAnnouncement, MorkSessionSpec};
+use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 
 use crate::state::MorkResult;
 
@@ -102,10 +103,10 @@ impl Actors {
     fn session_layout(
         &self,
         spec: &MorkSessionSpec,
-        announcement: MorkAnnouncement,
+        announcement: &MorkAnnouncement,
     ) -> Result<(usize, usize), MorkResult> {
         let world =
-            session::footprint(spec, &announcement).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
+            session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
         if spec.actors == 0 {
             return Ok((world, world));
         }
@@ -123,12 +124,12 @@ impl Actors {
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
     ) -> Result<usize, MorkResult> {
-        self.session_layout(spec, *announcement).map(|(_, total)| total)
+        self.session_layout(spec, announcement).map(|(_, total)| total)
     }
 
     /// Checks a session block can take the table, before the world is started in it.
     pub fn check_session(&self, len: usize, spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> MorkResult {
-        match self.session_layout(spec, *announcement) {
+        match self.session_layout(spec, announcement) {
             Ok((_, total)) if len < total => MorkResult::BadBlock,
             Ok(_) => MorkResult::Ok,
             Err(refusal) => refusal,
@@ -149,7 +150,7 @@ impl Actors {
         if spec.actors == 0 {
             return;
         }
-        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, *announcement), self.rigs.as_ref()) else {
+        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, announcement), self.rigs.as_ref()) else {
             unreachable!("`check_session` accepted the spec, which needs the rigs");
         };
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
