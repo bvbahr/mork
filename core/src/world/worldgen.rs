@@ -486,7 +486,8 @@ mod tests {
 
     /// A box of 64 voxels a side, spanning terrain, caves and the first plot's building, hashes to
     /// one pinned value on every platform and build: the contract of D-276Z5EFVMZJ73CIW. The
-    /// value was first computed by the chunk spike (spike/chunk-light), which this code is a port of.
+    /// value was first computed by the chunk spike (spike/chunk-light, as of 06f11ca), which this
+    /// code is a port of.
     #[test]
     fn worldgen_is_pinned_across_builds() {
         const SIDE: i32 = 64;
