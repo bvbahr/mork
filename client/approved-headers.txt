@@ -1,0 +1,20 @@
+# The only angle-bracket headers the client's own sources may include: the C standard library,
+# the platform's few system interfaces, and the GL header the screenshot readback needs.
+# Anything else gets added here on purpose, in review.
+errno.h
+inttypes.h
+stdarg.h
+stddef.h
+stdint.h
+stdio.h
+stdlib.h
+string.h
+time.h
+signal.h
+fcntl.h
+unistd.h
+execinfo.h
+windows.h
+process.h
+malloc.h
+GL/gl.h

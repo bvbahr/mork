@@ -1,0 +1,17 @@
+# C functions the client may not call. Each has an unbounded or unchecked form that a bounded
+# or checked one replaces: snprintf for sprintf, memcpy with a checked length for strcpy and
+# strcat, strtoull and friends for atoi, a loop over the string for strtok.
+gets
+strcpy
+strncpy
+strcat
+strncat
+sprintf
+vsprintf
+strtok
+atoi
+atol
+atof
+system
+alloca
+rand

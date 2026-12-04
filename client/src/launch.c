@@ -1,0 +1,182 @@
+#include "launch.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "crash_log.h"
+#include "platform.h"
+
+/* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
+#define DEFAULT_CONTENT_DIR "content"
+constexpr size_t REASON_CAPACITY = 256;
+
+static bool parse_number(const char *text, uint64_t *out)
+{
+    char *end = nullptr;
+    errno = 0;
+    unsigned long long value = strtoull(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0') {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+/* The value after the flag at argv[*i], advancing past it; nullptr, after saying so, when it is missing. */
+static const char *flag_value(int argc, char **argv, int *i)
+{
+    if (*i + 1 >= argc) {
+        fprintf(stderr, "%s needs a value\n", argv[*i]);
+        return nullptr;
+    }
+    *i += 1;
+    return argv[*i];
+}
+
+static bool number_flag(int argc, char **argv, int *i, uint64_t *out)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    if (!parse_number(text, out)) {
+        fprintf(stderr, "%s needs a number, not '%s'\n", flag, text);
+        return false;
+    }
+    return true;
+}
+
+static bool u32_flag(int argc, char **argv, int *i, uint32_t *out)
+{
+    const char *flag = argv[*i];
+    uint64_t number = 0;
+    if (!number_flag(argc, argv, i, &number)) {
+        return false;
+    }
+    if (number > UINT32_MAX) {
+        fprintf(stderr, "%s needs a number that fits 32 bits\n", flag);
+        return false;
+    }
+    *out = (uint32_t)number;
+    return true;
+}
+
+bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log)
+{
+    memset(options, 0, sizeof *options);
+    options->crash_log = default_crash_log;
+    options->content_dir = DEFAULT_CONTENT_DIR;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--content") == 0) {
+            if ((options->content_dir = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--crash-log") == 0) {
+            if ((options->crash_log = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--shot") == 0) {
+            if ((options->shot_path = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--ticks") == 0) {
+            if (!number_flag(argc, argv, &i, &options->ticks)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--latency-ms") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->latency_ms)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--loss-permille") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->loss_permille)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--seed") == 0) {
+            if (!number_flag(argc, argv, &i, &options->seed)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--crash-test") == 0) {
+            options->crash_test = true;
+        } else if (options->address == nullptr && argv[i][0] != '-') {
+            options->address = argv[i];
+        } else {
+            fprintf(stderr, "unknown argument '%s'\n", argv[i]);
+            return false;
+        }
+    }
+    if (options->address == nullptr) {
+        fprintf(stderr, "usage: %s [--content DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] [--loss-permille N] [--seed N] "
+                        "[--shot PATH] [--crash-test] ADDRESS\n",
+                argv[0]);
+        return false;
+    }
+    return true;
+}
+
+bool settings_load(const Options *options, MorkSettings *settings)
+{
+    char reason[REASON_CAPACITY] = "";
+    if (mork_core_load_settings(options->content_dir, settings, reason, sizeof reason) != MorkResult_Ok) {
+        fprintf(stderr, "the client's content is unusable: %s\n", reason);
+        return false;
+    }
+    return true;
+}
+
+uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
+{
+    return options->ticks != 0 ? options->ticks : settings->visit_ticks;
+}
+
+bool host_open(Host *host, const Options *options, const MorkSettings *settings)
+{
+    memset(host, 0, sizeof *host);
+    if (options->crash_log != nullptr) {
+        crash_log_install(options->crash_log);
+    }
+    MorkConfig config = {
+        .api_version = MORK_API_VERSION,
+        .net_threads = settings->net_threads,
+        .link_latency_ms = options->latency_ms,
+        .link_loss_permille = options->loss_permille,
+        .link_seed = options->seed,
+        .crash_log_path = options->crash_log,
+    };
+    MorkFootprint footprint = {};
+    MorkResult sized = mork_core_footprint(&config, &footprint);
+    if (sized != MorkResult_Ok) {
+        fprintf(stderr, "the core refused the config (result %u)\n", (unsigned)sized);
+        return false;
+    }
+    host->block = block_alloc(footprint.bytes, footprint.alignment);
+    if (host->block == nullptr) {
+        fprintf(stderr, "no memory for the core's block\n");
+        return false;
+    }
+    MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core);
+    if (started != MorkResult_Ok) {
+        fprintf(stderr, "the core did not start (result %u)\n", (unsigned)started);
+        host_close(host);
+        return false;
+    }
+    return true;
+}
+
+void host_close(Host *host)
+{
+    if (host->core != nullptr) {
+        MorkResult stopped = mork_core_shutdown(host->core);
+        if (stopped != MorkResult_Ok) {
+            /* The core may still run on the block, so it is leaked rather than freed under it. */
+            fprintf(stderr, "the core did not shut down (result %u); its block is left allocated\n",
+                    (unsigned)stopped);
+            memset(host, 0, sizeof *host);
+            return;
+        }
+    }
+    block_free(host->block);
+    memset(host, 0, sizeof *host);
+}

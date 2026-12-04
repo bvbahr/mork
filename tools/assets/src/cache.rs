@@ -1,0 +1,230 @@
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::digest::sha256_hex;
+use crate::pin::{Pin, PinnedFile};
+
+#[derive(Debug)]
+pub enum CacheError {
+    Io(String),
+    /// A download or a cached file whose bytes are not the pinned ones.
+    Digest {
+        file: String,
+        expected: String,
+        actual: String,
+    },
+    /// `curl` or `git` failed or is missing.
+    Tool(String),
+    /// The tag points somewhere other than the pinned commit.
+    Moved {
+        tag: String,
+        pinned: String,
+        actual: String,
+    },
+}
+
+impl fmt::Display for CacheError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(why) | Self::Tool(why) => f.write_str(why),
+            Self::Digest { file, expected, actual } => {
+                write!(f, "{file} has sha256 {actual}, the pin says {expected}")
+            }
+            Self::Moved { tag, pinned, actual } => {
+                write!(f, "tag {tag} points at {actual}, the pin says {pinned}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CacheError {}
+
+fn io(path: &Path, error: &std::io::Error) -> CacheError {
+    CacheError::Io(format!("{}: {error}", path.display()))
+}
+
+/// Verified downloads, keyed by digest: a file's place names its content, so a hit needs no
+/// network and a different release never overwrites another's files.
+pub struct Cache {
+    root: PathBuf,
+}
+
+impl Cache {
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// `MORK_CACHE`, else `$XDG_CACHE_HOME/mork`, else `$HOME/.cache/mork`; none when the
+    /// environment names no place, because a guess inside the working folder would litter the repo.
+    #[must_use]
+    pub fn default_root() -> Option<PathBuf> {
+        let var = |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+        var("MORK_CACHE")
+            .or_else(|| var("XDG_CACHE_HOME").map(|dir| dir.join("mork")))
+            .or_else(|| var("HOME").map(|dir| dir.join(".cache").join("mork")))
+    }
+
+    #[must_use]
+    pub fn path_of(&self, file: &PinnedFile) -> PathBuf {
+        self.root.join(&file.sha256).join(&file.file)
+    }
+
+    /// The cached file's bytes, if it is cached and still has its digest.
+    pub fn cached(&self, file: &PinnedFile) -> Result<Option<Vec<u8>>, CacheError> {
+        let path = self.path_of(file);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io(&path, &error)),
+        };
+        verify(file, &bytes)?;
+        Ok(Some(bytes))
+    }
+
+    /// The pinned file's bytes: from the cache, or from `download` and then cached. Bytes that do
+    /// not have the pinned digest are never stored, and a cached file that no longer has it is
+    /// fetched again: the cache holds nothing that cannot be regenerated.
+    pub fn ensure(
+        &self,
+        file: &PinnedFile,
+        download: impl FnOnce() -> Result<Vec<u8>, CacheError>,
+    ) -> Result<Vec<u8>, CacheError> {
+        match self.cached(file) {
+            Ok(Some(bytes)) => return Ok(bytes),
+            Ok(None) | Err(CacheError::Digest { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        let bytes = download()?;
+        verify(file, &bytes)?;
+        let path = self.path_of(file);
+        let folder = path.parent().unwrap_or(&self.root);
+        std::fs::create_dir_all(folder).map_err(|error| io(folder, &error))?;
+        // Written beside its place under a name of this process's own, and renamed in, so neither
+        // a reader nor a second fetcher ever sees half a file.
+        let partial = path.with_file_name(format!("{}.{}.partial", file.file, std::process::id()));
+        let stored = std::fs::write(&partial, &bytes)
+            .map_err(|error| io(&partial, &error))
+            .and_then(|()| std::fs::rename(&partial, &path).map_err(|error| io(&path, &error)));
+        if stored.is_err() {
+            // Best effort: a leftover would only be clutter, and the error already says what failed.
+            let _ = std::fs::remove_file(&partial);
+        }
+        stored?;
+        Ok(bytes)
+    }
+}
+
+fn verify(file: &PinnedFile, bytes: &[u8]) -> Result<(), CacheError> {
+    let actual = sha256_hex(bytes);
+    if actual == file.sha256 {
+        Ok(())
+    } else {
+        Err(CacheError::Digest { file: file.file.clone(), expected: file.sha256.clone(), actual })
+    }
+}
+
+/// Downloads `file` of the pinned release with curl.
+pub fn download(pin: &Pin, file: &PinnedFile) -> Result<Vec<u8>, CacheError> {
+    let url = pin.url(file);
+    let output = Command::new("curl")
+        .args(["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "300", &url])
+        .output()
+        .map_err(|error| CacheError::Tool(format!("curl: {error}")))?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(CacheError::Tool(format!("downloading {url}: {}", String::from_utf8_lossy(&output.stderr).trim())))
+    }
+}
+
+/// Fails unless the pinned tag still points at the pinned commit on the remote.
+pub fn verify_tag(pin: &Pin) -> Result<(), CacheError> {
+    let url = format!("https://github.com/{}.git", pin.repository);
+    let tag = format!("refs/tags/{}", pin.tag);
+    let output = Command::new("git")
+        .args(["ls-remote", &url, &tag, &format!("{tag}^{{}}")])
+        .output()
+        .map_err(|error| CacheError::Tool(format!("git: {error}")))?;
+    if !output.status.success() {
+        return Err(CacheError::Tool(format!(
+            "git ls-remote {url}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let actual =
+        commit_of_tag(&listing, &tag).ok_or_else(|| CacheError::Tool(format!("{url} has no tag {}", pin.tag)))?;
+    if actual == pin.commit {
+        Ok(())
+    } else {
+        Err(CacheError::Moved { tag: pin.tag.clone(), pinned: pin.commit.clone(), actual })
+    }
+}
+
+/// The commit a tag names in `git ls-remote` output: the peeled entry of an annotated tag, else the tag's own.
+fn commit_of_tag(listing: &str, tag: &str) -> Option<String> {
+    let peeled = format!("{tag}^{{}}");
+    let find = |reference: &str| {
+        listing.lines().find_map(|line| {
+            let (commit, name) = line.split_once('\t')?;
+            (name == reference).then(|| commit.to_owned())
+        })
+    };
+    find(&peeled).or_else(|| find(tag))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file_with(bytes: &[u8]) -> PinnedFile {
+        PinnedFile { file: "f.bin".into(), sha256: sha256_hex(bytes) }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("mork-assets-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    #[test]
+    fn a_download_is_verified_stored_by_digest_and_not_fetched_twice() {
+        let cache = Cache::new(scratch("hit"));
+        let file = file_with(b"pack");
+        let first = cache.ensure(&file, || Ok(b"pack".to_vec())).expect("downloads");
+        assert_eq!(first, b"pack");
+        assert!(cache.path_of(&file).starts_with(cache.root.join(&file.sha256)));
+        let second = cache.ensure(&file, || panic!("the cache should answer")).expect("hits");
+        assert_eq!(second, b"pack");
+    }
+
+    #[test]
+    fn a_download_with_the_wrong_digest_is_refused_and_not_stored() {
+        let cache = Cache::new(scratch("bad"));
+        let file = file_with(b"pack");
+        let result = cache.ensure(&file, || Ok(b"tampered".to_vec()));
+        assert!(matches!(result, Err(CacheError::Digest { .. })));
+        assert_eq!(cache.cached(&file).expect("reads"), None);
+    }
+
+    #[test]
+    fn a_cached_file_that_changed_on_disk_is_caught_and_fetched_again() {
+        let cache = Cache::new(scratch("rot"));
+        let file = file_with(b"pack");
+        cache.ensure(&file, || Ok(b"pack".to_vec())).expect("downloads");
+        std::fs::write(cache.path_of(&file), b"rotten").expect("writes");
+        assert!(matches!(cache.cached(&file), Err(CacheError::Digest { .. })));
+        assert_eq!(cache.ensure(&file, || Ok(b"pack".to_vec())).expect("repairs"), b"pack");
+        assert_eq!(cache.cached(&file).expect("reads"), Some(b"pack".to_vec()));
+    }
+
+    #[test]
+    fn an_annotated_tag_is_read_through_its_peeled_commit() {
+        let listing = "1111\trefs/tags/v1\n2222\trefs/tags/v1^{}\n";
+        assert_eq!(commit_of_tag(listing, "refs/tags/v1").as_deref(), Some("2222"));
+        assert_eq!(commit_of_tag("3333\trefs/tags/v1\n", "refs/tags/v1").as_deref(), Some("3333"));
+        assert_eq!(commit_of_tag("", "refs/tags/v1"), None);
+    }
+}

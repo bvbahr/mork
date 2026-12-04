@@ -1,0 +1,5 @@
+#!/bin/sh
+#MISE description="Build, then open the windowed client against a local server"
+#MISE depends=["build"]
+set -eu
+exec scripts/play.sh

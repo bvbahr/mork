@@ -1,0 +1,4 @@
+#!/bin/sh
+#MISE description="The suite: Rust tests, then the C client against a real server, plain and under ASan"
+set -eu
+exec scripts/test.sh

@@ -1,0 +1,5 @@
+#!/bin/sh
+#MISE description="Build, then save a screenshot of a finished visit: mise run shot [path.png]"
+#MISE depends=["build"]
+set -eu
+exec scripts/play.sh "${1:-$MORK_BUILD/shots/visit.png}"

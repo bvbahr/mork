@@ -1,0 +1,45 @@
+#!/bin/sh
+# Generates the core's C header from the Rust source into the build folder. It is never committed.
+# A failed generation leaves no header behind, so a stale one cannot pass for a fresh one.
+set -eu
+. "$(dirname "$0")/env.sh"
+
+mkdir -p "$include_dir"
+header=$include_dir/mork_core.h
+rm -f "$header"
+if ! (cd "$here" && cbindgen --config capi/cbindgen.toml --crate mork-capi --output "$header" 2> "$header.log"); then
+    cat "$header.log" >&2
+    echo "header: generation failed" >&2
+    exit 1
+fi
+rm -f "$header.log"
+[ -s "$header" ] || { echo "header: generation made nothing" >&2; exit 1; }
+
+# The header shares the C client's namespace, so every name in it carries the project's prefix.
+unprefixed=$(grep -E '^#define ' "$header" | grep -vE '^#define MORK_' || true)
+if [ -n "$unprefixed" ]; then
+    rm -f "$header"
+    echo "header: names without the MORK_ prefix would leak into C:" >&2
+    echo "$unprefixed" >&2
+    exit 1
+fi
+
+# A refusal nobody reads becomes a crash somewhere else, so the compiler must make the caller look
+# at everything a function returns.
+unchecked=$(awk '/^[A-Za-z].*[ *]mork_[a-z_]+\(/ && !/^void / && !/^MORK_NODISCARD/ && previous != "MORK_NODISCARD" { print }
+                 { previous = $0 }' "$header")
+if [ -n "$unchecked" ]; then
+    rm -f "$header"
+    echo "header: functions returning a value need #[must_use = \"..\"] to carry MORK_NODISCARD:" >&2
+    echo "$unchecked" >&2
+    exit 1
+fi
+
+# The core never calls back: it is asked and it answers.
+callbacks=$(grep -vE '^[[:space:]]*(/\*|\*)' "$header" | grep -E '\([[:space:]]*\*[[:space:]]*[A-Za-z_]*[[:space:]]*\)[[:space:]]*\(' || true)
+if [ -n "$callbacks" ]; then
+    rm -f "$header"
+    echo "header: a function-pointer type would be a callback into C:" >&2
+    echo "$callbacks" >&2
+    exit 1
+fi

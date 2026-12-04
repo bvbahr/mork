@@ -1,0 +1,4 @@
+#!/bin/sh
+#MISE description="Build the core, its header, the server and both clients for Linux (zig cc)"
+set -eu
+exec scripts/build.sh linux

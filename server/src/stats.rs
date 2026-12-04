@@ -1,0 +1,163 @@
+//! The server's counters: how the tick loop keeps its rate, how sessions end, and what the wire
+//! carries per connection. They are what the performance budgets are measured with: the tick
+//! budget is a percentile, so durations are histograms, and bandwidth is a rate per player, so
+//! bytes come with the time they were carried in.
+
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::{Duration, Instant};
+
+use mork_core::metrics::{Distribution, Histogram};
+use mork_core::net::MorkLinkStats;
+use mork_core::net::server::Traffic;
+
+/// What the connections that have ended carried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EndedTraffic {
+    pub connections: u64,
+    pub sent_bytes: u64,
+    pub received_bytes: u64,
+    /// Their ages added up: the time base of the byte totals.
+    pub age: Duration,
+    /// The highest rate any one of them sent at over its life.
+    pub peak_sent_kbit_per_s: u64,
+}
+
+/// A snapshot of the server's counters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerStats {
+    pub ticks: u64,
+    /// Ticks skipped because the loop fell a whole period or more behind.
+    pub missed_ticks: u64,
+    /// How late ticks began, against their due time.
+    pub lateness: Distribution,
+    /// How long each tick's work took.
+    pub busy: Distribution,
+    pub sessions_started: u64,
+    /// Sessions the client ended with a goodbye.
+    pub sessions_ended_clean: u64,
+    /// Sessions that broke: a lost connection or a protocol breach.
+    pub sessions_ended_lost: u64,
+    /// Everything the server's socket has carried, over `uptime`.
+    pub link: MorkLinkStats,
+    pub uptime: Duration,
+    /// The connections open now, one reading each.
+    pub connections: Vec<Traffic>,
+    pub ended: EndedTraffic,
+}
+
+#[derive(Debug)]
+pub(crate) struct Counters {
+    started: Instant,
+    ticks: AtomicU64,
+    missed_ticks: AtomicU64,
+    lateness: Histogram,
+    busy: Histogram,
+    sessions_started: AtomicU64,
+    sessions_ended_clean: AtomicU64,
+    sessions_ended_lost: AtomicU64,
+    ended_connections: AtomicU64,
+    ended_sent_bytes: AtomicU64,
+    ended_received_bytes: AtomicU64,
+    ended_age_micros: AtomicU64,
+    ended_peak_sent_kbit_per_s: AtomicU64,
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        Self {
+            started: Instant::now(),
+            ticks: AtomicU64::default(),
+            missed_ticks: AtomicU64::default(),
+            lateness: Histogram::default(),
+            busy: Histogram::default(),
+            sessions_started: AtomicU64::default(),
+            sessions_ended_clean: AtomicU64::default(),
+            sessions_ended_lost: AtomicU64::default(),
+            ended_connections: AtomicU64::default(),
+            ended_sent_bytes: AtomicU64::default(),
+            ended_received_bytes: AtomicU64::default(),
+            ended_age_micros: AtomicU64::default(),
+            ended_peak_sent_kbit_per_s: AtomicU64::default(),
+        }
+    }
+}
+
+impl Counters {
+    pub(crate) fn record_tick(&self, lateness: Duration, busy: Duration, missed: u64) {
+        self.ticks.fetch_add(1, Relaxed);
+        self.missed_ticks.fetch_add(missed, Relaxed);
+        self.lateness.record(lateness);
+        self.busy.record(busy);
+    }
+
+    pub(crate) fn session_started(&self) {
+        self.sessions_started.fetch_add(1, Relaxed);
+    }
+
+    /// Returns how many sessions have ended, this one included.
+    pub(crate) fn session_ended(&self, clean: bool, traffic: Traffic) -> u64 {
+        self.ended_connections.fetch_add(1, Relaxed);
+        self.ended_sent_bytes.fetch_add(traffic.sent_bytes, Relaxed);
+        self.ended_received_bytes.fetch_add(traffic.received_bytes, Relaxed);
+        self.ended_age_micros.fetch_add(u64::try_from(traffic.age.as_micros()).unwrap_or(u64::MAX), Relaxed);
+        self.ended_peak_sent_kbit_per_s.fetch_max(traffic.sent_kbit_per_s(), Relaxed);
+        let ended = if clean { &self.sessions_ended_clean } else { &self.sessions_ended_lost };
+        ended.fetch_add(1, Relaxed);
+        self.sessions_ended_clean.load(Relaxed) + self.sessions_ended_lost.load(Relaxed)
+    }
+
+    pub(crate) fn snapshot(&self, link: MorkLinkStats, connections: Vec<Traffic>) -> ServerStats {
+        ServerStats {
+            ticks: self.ticks.load(Relaxed),
+            missed_ticks: self.missed_ticks.load(Relaxed),
+            lateness: self.lateness.snapshot(),
+            busy: self.busy.snapshot(),
+            sessions_started: self.sessions_started.load(Relaxed),
+            sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
+            sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
+            link,
+            uptime: self.started.elapsed(),
+            connections,
+            ended: EndedTraffic {
+                connections: self.ended_connections.load(Relaxed),
+                sent_bytes: self.ended_sent_bytes.load(Relaxed),
+                received_bytes: self.ended_received_bytes.load(Relaxed),
+                age: Duration::from_micros(self.ended_age_micros.load(Relaxed)),
+                peak_sent_kbit_per_s: self.ended_peak_sent_kbit_per_s.load(Relaxed),
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for ServerStats {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "tick: ticks {} missed {}", self.ticks, self.missed_ticks)?;
+        writeln!(f, "tick lateness: {}", self.lateness)?;
+        writeln!(f, "tick busy: {}", self.busy)?;
+        writeln!(
+            f,
+            "sessions: started {} clean {} lost {}",
+            self.sessions_started, self.sessions_ended_clean, self.sessions_ended_lost
+        )?;
+        writeln!(
+            f,
+            "connections: ended {} sent {} bytes received {} bytes in {} ms, peak send {} kbit/s",
+            self.ended.connections,
+            self.ended.sent_bytes,
+            self.ended.received_bytes,
+            self.ended.age.as_millis(),
+            self.ended.peak_sent_kbit_per_s
+        )?;
+        write!(
+            f,
+            "link: sent {} datagrams {} bytes, received {} datagrams {} bytes, dropped {}, over {} ms",
+            self.link.datagrams_sent,
+            self.link.bytes_sent,
+            self.link.datagrams_received,
+            self.link.bytes_received,
+            self.link.datagrams_dropped,
+            self.uptime.as_millis()
+        )
+    }
+}

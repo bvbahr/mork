@@ -1,0 +1,4 @@
+#!/bin/sh
+#MISE description="Cross-build the core, the server and both clients for x86_64-windows-gnu"
+set -eu
+exec scripts/build.sh windows

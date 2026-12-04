@@ -2,6 +2,10 @@
 
 Work here runs through dev-proc (`.work/`). These rules add to it.
 
+## Pillars
+
+`PILLARS.md` holds the rules every change is held to, with the reasons. Read it before changing code.
+
 ## Unit records live on main
 
 `.work/` is edited on main only. An agent working on another branch reports its evidence and harvest to the lead,

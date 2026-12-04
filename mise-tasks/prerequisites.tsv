@@ -18,9 +18,13 @@ cargo	cmd:cargo>=1.99	builds the Rust workspace	mise
 rust windows-gnu	target:x86_64-pc-windows-gnu	cross-builds the Windows client and server	mise
 zig	cmd:zig>=0.17	C compiler and linker for the Linux and Windows builds (zig cc)	mise
 cbindgen	cmd:cbindgen==0.29.4	generates the shared core's C header (the core needs 0.28+ for Rust 2024 exports)	mise
-gcc	cmd:gcc	the ASan build (zig cc cannot link the ASan runtime)	apt gcc
-wine	cmd:wine	runs the Windows build on Linux	apt wine
-wine64	file:/usr/lib/wine/wine64	the 64-bit Wine loader the Windows build needs	apt wine64
+gcc	cmd:gcc>=14	the ASan build (zig cc cannot link the ASan runtime) and the C static analysis, both in C23	apt gcc
+pkill	cmd:pkill	ends the client the abrupt-end scenario kills, which runs under timeout	apt procps
+readelf	cmd:readelf	checks the Linux binaries against the glibc floor	apt binutils
+curl	cmd:curl	downloads the pinned skelly-assets	apt curl
+shellcheck	cmd:shellcheck	checks the scripts	mise
+actionlint	cmd:actionlint	checks the CI workflow	mise
+wine	cmd:wine	runs the Windows build on Linux	apt wine wine64
 xvfb-run	cmd:xvfb-run	renders headless screenshots	apt xvfb
 pkg-config	cmd:pkg-config	locates the Linux client's system libraries	apt pkgconf
 libgl	pc:gl	OpenGL headers for sokol on Linux	apt libgl-dev

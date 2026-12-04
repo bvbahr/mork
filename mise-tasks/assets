@@ -1,0 +1,4 @@
+#!/bin/sh
+#MISE description="Fetch the pinned skelly-assets into the cache and verify them; --remote also checks the tag"
+set -eu
+exec cargo run --quiet --release -p mork-assets -- fetch "$@"

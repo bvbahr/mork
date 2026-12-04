@@ -1,0 +1,16 @@
+[package]
+name = "mork-server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mork-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
+
+[dev-dependencies]
+# The scenario tests drive the client's core through the same calls the C client makes.
+mork-capi = { path = "../capi" }

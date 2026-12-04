@@ -1,7 +1,7 @@
 [tools]
 # One place for every toolchain pin. The Windows target rides on the Rust entry so that
 # `mise install` provides it; the system-level prerequisites live in mise-tasks/prerequisites.tsv.
-rust = { version = "1.99.1", profile = "minimal", targets = "x86_64-pc-windows-gnu" }
+rust = { version = "1.99.1", profile = "minimal", components = "rustfmt,clippy", targets = "x86_64-pc-windows-gnu" }
 # The C compiler and linker for both Linux and Windows builds, through `zig cc`.
 zig = "0.17.1"
 # Generates the shared core's C header. Prebuilt, since cbindgen is not in mise's registry and
@@ -9,8 +9,19 @@ zig = "0.17.1"
 # bare binary named after the distro, which newer mise keeps as its name, so `bin` names it.
 "github:mozilla/cbindgen" = { version = "0.29.4", asset_pattern = "cbindgen-ubuntu22.04", bin = "cbindgen" }
 
+# Static analysis of the scripts and of the CI workflow, run by `mise run check`.
+shellcheck = "0.11.0"
+actionlint = "1.7.12"
+
 [env]
 # Every build writes under MORK_BUILD. It defaults to the checkout's ignored build/ folder; a host
 # that wants it elsewhere sets MORK_BUILD in its own mise config, so no repo file names a host path.
 MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
-CARGO_TARGET_DIR = "{{ env.MORK_BUILD }}/cargo"
+# Checkouts share MORK_BUILD, so each keeps its artefacts (header, binaries, run logs, cargo output)
+# in a folder keyed by its own path: one checkout's build never replaces what another is using.
+MORK_OUT = "{{ env.MORK_OUT | default(value=env.MORK_BUILD ~ \"/\" ~ (config_root | hash(len=12))) }}"
+CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
+# The time budgets, in seconds, that `check` (run before every commit) and the suite's own steps
+# (not its builds, which a cold cache makes slow) fail beyond.
+CHECK_BUDGET_SECONDS = "60"
+TEST_BUDGET_SECONDS = "120"

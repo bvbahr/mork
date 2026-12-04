@@ -1,0 +1,188 @@
+//! The server side of the transport: accepts connections and speaks the control stream and the
+//! tick datagrams. What the server does with a session is the server crate's business.
+
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
+
+use super::conditioner::LinkConditions;
+use super::counters::LinkCounters;
+use super::tls::server_config;
+use super::{Failure, MorkFailure, close, read_frame, socket, write_frame};
+use crate::protocol::{CloseCode, Frame, Tag};
+
+pub struct Listener {
+    endpoint: Endpoint,
+    counters: Arc<LinkCounters>,
+}
+
+impl Listener {
+    /// Must be called inside the runtime.
+    pub fn bind(address: SocketAddr, conditions: Option<LinkConditions>, idle_timeout: Duration) -> io::Result<Self> {
+        let counters = Arc::new(LinkCounters::default());
+        let endpoint = socket::open(address, Some(server_config(idle_timeout)), conditions, counters.clone())?;
+        Ok(Self { endpoint, counters })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.endpoint.local_addr().expect("a bound socket has an address")
+    }
+
+    pub fn link_counters(&self) -> Arc<LinkCounters> {
+        self.counters.clone()
+    }
+
+    /// The next connection attempt; `None` once the listener is closed.
+    pub async fn accept(&self) -> Option<Pending> {
+        self.endpoint.accept().await.map(Pending)
+    }
+
+    /// Refuses new connections, ends the open ones, and waits for the endpoint to flush.
+    pub async fn close(&self) {
+        self.endpoint.close(VarInt::from_u32(CloseCode::Done as u32), &[]);
+        self.endpoint.wait_idle().await;
+    }
+}
+
+/// A connection attempt, not yet established.
+pub struct Pending(Incoming);
+
+impl Pending {
+    /// Completes the QUIC handshake and waits for the client's control stream.
+    pub async fn establish(self) -> Result<Session, Failure> {
+        let connection = self.0.await?;
+        let (send, recv) = connection.accept_bi().await?;
+        Ok(Session::new(connection, send, recv))
+    }
+}
+
+/// How a client's visit ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SessionEnd {
+    /// The client said goodbye.
+    Clean,
+    /// The connection broke or the client broke the protocol.
+    Lost,
+}
+
+/// What one connection has carried on the wire, with the time base that turns it into a rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    pub sent_bytes: u64,
+    pub received_bytes: u64,
+    /// How long the connection has existed, handshake included.
+    pub age: Duration,
+}
+
+impl Traffic {
+    /// Kilobits a second the connection has sent over its life; zero before it has an age.
+    #[must_use]
+    pub fn sent_kbit_per_s(&self) -> u64 {
+        Self::kbit_per_s(self.sent_bytes, self.age)
+    }
+
+    /// The same rate over the time between two readings of one connection.
+    #[must_use]
+    pub fn sent_kbit_per_s_since(&self, earlier: &Self) -> u64 {
+        Self::kbit_per_s(self.sent_bytes.saturating_sub(earlier.sent_bytes), self.age.saturating_sub(earlier.age))
+    }
+
+    fn kbit_per_s(bytes: u64, age: Duration) -> u64 {
+        // Bits per millisecond are kilobits per second.
+        let millis = u64::try_from(age.as_millis()).unwrap_or(u64::MAX);
+        (bytes * 8).checked_div(millis).unwrap_or(0)
+    }
+}
+
+/// A connection's wire traffic, read from quinn's own counters for it.
+#[derive(Clone)]
+struct Meter {
+    connection: Connection,
+    started: Instant,
+}
+
+impl Meter {
+    fn traffic(&self) -> Traffic {
+        let stats = self.connection.stats();
+        Traffic { sent_bytes: stats.udp_tx.bytes, received_bytes: stats.udp_rx.bytes, age: self.started.elapsed() }
+    }
+}
+
+pub struct Session {
+    connection: Connection,
+    send: SendStream,
+    recv: RecvStream,
+    meter: Meter,
+}
+
+impl Session {
+    fn new(connection: Connection, send: SendStream, recv: RecvStream) -> Self {
+        let meter = Meter { connection: connection.clone(), started: Instant::now() };
+        Self { connection, send, recv, meter }
+    }
+
+    /// Reads the client's `Hello`.
+    pub async fn receive_hello(&mut self) -> Result<(), Failure> {
+        let hello = read_frame(&mut self.recv).await?;
+        if hello.tag != Tag::Hello {
+            return Err(Failure(MorkFailure::Protocol));
+        }
+        Ok(())
+    }
+
+    /// Welcomes the client, telling it the tick rate and the tick it joins on. The caller makes
+    /// the ticker known to the tick loop before it reads that tick, so the client hears every tick
+    /// after it and none before.
+    pub async fn welcome(&mut self, tick_hz: u32, tick: u64) -> Result<(), Failure> {
+        write_frame(&mut self.send, Frame::welcome(tick_hz, tick)).await?;
+        Ok(())
+    }
+
+    pub fn ticker(&self) -> Ticker {
+        Ticker { connection: self.connection.clone(), meter: self.meter.clone() }
+    }
+
+    pub fn traffic(&self) -> Traffic {
+        self.meter.traffic()
+    }
+
+    /// Closes a connection whose session never got going. The tick loop's ticker holds the
+    /// connection too, so only closing it, not dropping the session, stops the ticks, which the
+    /// loop then notices and forgets.
+    pub fn abandon(&self) {
+        close(&self.connection, CloseCode::Violation);
+    }
+
+    /// Waits for the client to leave, then closes the connection.
+    pub async fn until_end(&mut self) -> SessionEnd {
+        let (end, code) = match read_frame(&mut self.recv).await {
+            Ok(frame) if frame.tag == Tag::Bye => (SessionEnd::Clean, CloseCode::Done),
+            _ => (SessionEnd::Lost, CloseCode::Violation),
+        };
+        close(&self.connection, code);
+        end
+    }
+}
+
+/// Sends tick datagrams to one client, and can say what the connection has carried.
+#[derive(Clone)]
+pub struct Ticker {
+    connection: Connection,
+    meter: Meter,
+}
+
+impl Ticker {
+    /// False once the connection is gone, so the caller can forget it.
+    pub fn send(&self, tick: u64) -> bool {
+        let datagram = Bytes::copy_from_slice(&Frame::tick(tick).encode());
+        self.connection.send_datagram(datagram).is_ok()
+    }
+
+    pub fn traffic(&self) -> Traffic {
+        self.meter.traffic()
+    }
+}
