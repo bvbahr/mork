@@ -5,7 +5,7 @@ use std::ffi::c_char;
 use std::path::Path;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ClientContent, Content, ContentError, MovementContent, RefusalContent};
+use mork_core::content::{ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
@@ -68,8 +68,8 @@ pub struct MorkSettings {
     /// How the other players' actors follow the server: goes into `MorkConfig`.
     pub remote_blend_per_second: u32,
     pub remote_carry_ms: u32,
-    /// How long a held turn key takes to turn the player once around.
-    pub full_turn_ms: u32,
+    /// How fast a held turn key turns the player, in turns a second.
+    pub turn_rate: f32,
     /// How high above its feet the player's eyes are, in metres.
     pub eye_height_m: f32,
     pub window_width: u32,
@@ -117,7 +117,9 @@ impl MorkSettings {
             remote_actors: content.world.remote_actors,
             remote_blend_per_second: content.world.remote_blend_per_second,
             remote_carry_ms: content.world.remote_carry_ms,
-            full_turn_ms: content.controls.full_turn_ms,
+            // A time of at least 100 ms, which an f32 holds exactly.
+            #[allow(clippy::cast_precision_loss)]
+            turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
             eye_height_m,
             window_width: content.window.width,
             window_height: content.window.height,

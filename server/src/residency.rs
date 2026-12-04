@@ -25,6 +25,10 @@ use crate::lane::{Handoff, Phase};
 /// less than a chunk, which `MovementContent::check_for_tick` holds the content to.
 pub(crate) const STEP_REACH: i32 = 1;
 
+/// How many load slots only the chunks of a step may fill, so that a player who crosses into
+/// chunks nobody holds is not kept waiting behind another's far ones.
+const SLOTS_FOR_STEPS: usize = 1;
+
 struct Resident {
     /// What the chunk is, or `None` while the place is free.
     pos: Option<ChunkPos>,
@@ -106,6 +110,11 @@ fn ring_of(centre: ChunkPos, reach: (i32, i32), ring: i32) -> impl Iterator<Item
     })
 }
 
+/// Whether `pos` is one of the chunks within `reach` of `centre`.
+fn near(centre: ChunkPos, pos: ChunkPos, reach: (i32, i32)) -> bool {
+    (pos.x - centre.x).abs() <= reach.0 && (pos.z - centre.z).abs() <= reach.0 && (pos.y - centre.y).abs() <= reach.1
+}
+
 /// The chunks within `reach` of `centre`, nearest first.
 fn around(centre: ChunkPos, reach: (i32, i32)) -> impl Iterator<Item = ChunkPos> {
     (0..=reach.0.max(reach.1)).flat_map(move |ring| ring_of(centre, reach, ring))
@@ -143,15 +152,24 @@ impl Residency {
         }
     }
 
+    /// The seat whose player's chunks come first at `tick`: the players take the lead in turn, each
+    /// a tick after the last, whichever seats are empty (D-NQZOY45L24TQMRQ7). `None` with no player.
+    fn first_seat(&self, tick: u64) -> Option<usize> {
+        let players = self.centres.iter().flatten().count() as u64;
+        let turn = usize::try_from(tick.checked_rem(players)?).expect("a count of seats fits");
+        self.centres.iter().enumerate().filter(|(_, centre)| centre.is_some()).nth(turn).map(|(seat, _)| seat)
+    }
+
     /// Holds the chunks around the players as of `tick`: takes in the ones the threads have built,
     /// and sends for at most the content's loads of the missing ones. The nearest to any player
-    /// come first, a ring of chunks at a time for all of them in an order that starts at seat
-    /// `first`, so that a step's own chunks are held before any player's far ones. A place no
-    /// player wants is given up when another is needed.
-    pub(crate) fn keep(&mut self, first: usize, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) {
+    /// come first, a ring of chunks at a time for all of them in an order that starts at the seat
+    /// whose turn it is, so that a step's own chunks are held before any player's far ones. A
+    /// place no player wants is given up when another is needed.
+    pub(crate) fn keep(&mut self, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) {
         if self.settled && !self.moved {
             return;
         }
+        let first = self.first_seat(tick).unwrap_or(0);
         let reach = self.reach;
         for centre in self.centres.iter().flatten() {
             for pos in around(*centre, reach) {
@@ -175,7 +193,8 @@ impl Residency {
                     if self.pending.contains(&Some(pos)) {
                         continue;
                     }
-                    if starts == 0 || !self.start(pos, tick, store, loads, jobs) {
+                    let near = ring <= STEP_REACH;
+                    if starts == 0 || !self.start(pos, near, tick, store, loads, jobs) {
                         break 'rings;
                     }
                     starts -= 1;
@@ -187,13 +206,18 @@ impl Residency {
     }
 
     /// Makes `pos` held, or sends it to be generated; false when there is no place or slot for it.
-    fn start(&mut self, pos: ChunkPos, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> bool {
+    /// A chunk that is not `near`, one no step reads yet, leaves the last slot to ones that are.
+    fn start(&mut self, pos: ChunkPos, near: bool, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> bool {
         let Some(at) = self.free_place(tick) else { return false };
         if store.copy_edited(pos, &mut self.places[at].blocks).is_some() {
             self.hold(at, pos, tick);
             return true;
         }
-        let Some(slot) = self.pending.iter().position(Option::is_none) else { return false };
+        let free = self.pending.iter().filter(|pending| pending.is_none()).count();
+        if free == 0 || (!near && free <= SLOTS_FOR_STEPS) {
+            return false;
+        }
+        let slot = self.pending.iter().position(Option::is_none).expect("a free slot was counted");
         loads.load(slot).pos = pos;
         self.pending[slot] = Some(pos);
         loads.0[slot].handoff.pass_to(Phase::Queued);
@@ -208,8 +232,10 @@ impl Residency {
             if loads.0[slot].handoff.phase() != Phase::Done {
                 continue;
             }
-            // An edit may have come since it was sent, and the store's chunk is the truth.
-            if let Some(at) = self.free_place(tick) {
+            // An edit may have come since it was sent, and the store's chunk is the truth. One
+            // whose player has gone on is let go, as it would take the place of one that is wanted.
+            let wanted = self.centres.iter().flatten().any(|centre| near(*centre, pos, self.reach));
+            if let Some(at) = self.free_place(tick).filter(|_| wanted) {
                 let place = &mut self.places[at];
                 if store.copy_edited(pos, &mut place.blocks).is_none() {
                     place.blocks.copy_from_slice(&loads.load(slot).blocks[..]);
@@ -308,9 +334,9 @@ mod tests {
         }
 
         /// One tick of keeping, then the threads finish what was sent.
-        fn tick(&mut self, first: usize) {
+        fn tick(&mut self) {
             self.tick += 1;
-            self.residency.keep(first, self.tick, &self.store, &self.loads, &self.jobs);
+            self.residency.keep(self.tick, &self.store, &self.loads, &self.jobs);
             while let Some(Job::Load { slot }) = self.jobs.take() {
                 self.loads.build(slot as usize, &mut self.generator, SEED);
             }
@@ -318,7 +344,7 @@ mod tests {
 
         fn ticks_until_held_around(&mut self, centre: ChunkPos) -> u64 {
             while !self.residency.holds_around(centre) {
-                self.tick(0);
+                self.tick();
             }
             self.tick
         }
@@ -328,9 +354,9 @@ mod tests {
     fn the_chunks_around_a_player_are_held_at_a_bounded_rate_nearest_first() {
         let mut rig = Rig::new(27, 1, 8);
         rig.residency.centre(0, Some(centre()));
-        rig.tick(0);
+        rig.tick();
         assert_eq!(rig.residency.held(), 0, "a chunk is held a tick after it is sent for");
-        rig.tick(0);
+        rig.tick();
         assert_eq!(rig.residency.held(), 8, "no more than the loads of a tick");
         assert!(rig.residency.index.get(centre()).is_some(), "the player's own chunk first");
         // 27 chunks at 8 a tick: the fourth tick sends the last, the fifth takes it in.
@@ -368,7 +394,7 @@ mod tests {
         rig.residency.centre(0, Some(centre()));
         rig.residency.centre(1, Some(ChunkPos::new(centre().x + 1, centre().y, centre().z)));
         for _ in 0..12 {
-            rig.tick(0);
+            rig.tick();
         }
         assert_eq!(rig.residency.held(), 36, "a 3x3x3 and a 3x3x3 one chunk over overlap in 18");
     }
@@ -381,7 +407,7 @@ mod tests {
         rig.residency.centre(1, Some(apart));
         let mut ticks = 0;
         while !(rig.residency.holds_around(centre()) && rig.residency.holds_around(apart)) {
-            rig.tick(0);
+            rig.tick();
             ticks += 1;
             assert!(ticks <= 10, "54 chunks at 8 a tick are held in seven ticks and the step ones in less");
         }
@@ -389,18 +415,32 @@ mod tests {
     }
 
     #[test]
-    fn the_seat_that_goes_first_rotates_so_that_none_is_always_last() {
-        let apart = ChunkPos::new(40, 1, 40);
-        for first in 0..2 {
-            let mut rig = Rig::new(54, 2, 1);
-            rig.residency.centre(0, Some(centre()));
-            rig.residency.centre(1, Some(apart));
-            rig.tick(first);
-            rig.tick(first);
-            let own = [centre(), apart];
-            assert!(rig.residency.index.get(own[first]).is_some(), "seat {first} went first");
-            assert!(rig.residency.index.get(own[1 - first]).is_none(), "and the other is next");
+    fn the_players_take_the_lead_in_turn_whichever_seats_are_empty() {
+        let mut rig = Rig::new(54, 16, 1);
+        assert_eq!(rig.residency.first_seat(5), None, "no one to lead");
+        for seat in [0, 3, 9] {
+            rig.residency.centre(seat, Some(centre()));
         }
+        let led: Vec<_> = (6..12).map(|tick| rig.residency.first_seat(tick)).collect();
+        assert_eq!(
+            led,
+            [0, 3, 9, 0, 3, 9].map(Some),
+            "each leads as often as another, as seats 1 to 15 are not players"
+        );
+    }
+
+    #[test]
+    fn the_player_whose_turn_it_is_has_its_own_chunk_first() {
+        let apart = ChunkPos::new(40, 1, 40);
+        let mut rig = Rig::new(54, 2, 1);
+        rig.residency.centre(0, Some(centre()));
+        rig.residency.centre(1, Some(apart));
+        let first = rig.residency.first_seat(1).expect("two players");
+        rig.tick();
+        rig.tick();
+        let own = [centre(), apart];
+        assert!(rig.residency.index.get(own[first]).is_some(), "seat {first} led");
+        assert!(rig.residency.index.get(own[1 - first]).is_none(), "and the other is next");
     }
 
     #[test]
@@ -419,7 +459,7 @@ mod tests {
     fn a_chunk_edited_while_it_was_generated_is_held_as_edited() {
         let mut rig = Rig::new(27, 1, 8);
         rig.residency.centre(0, Some(centre()));
-        rig.tick(0);
+        rig.tick();
         let at = centre().voxel(100);
         let mut generator = Generator::new();
         rig.store.edit(at, mork_core::world::block::STONE, &mut generator).expect("the edit is allowed");

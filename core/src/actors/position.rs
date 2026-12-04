@@ -28,7 +28,7 @@ impl MorkPosition {
             chunk: voxel.map(|at| at >> SHIFT),
             offset: voxel.map(|at| {
                 let local = at.rem_euclid(1 << SHIFT);
-                // A voxel index within a chunk is at most 15, exact in an f32.
+                // A voxel's place within its chunk is below the chunk's edge, exact in an f32.
                 #[allow(clippy::cast_precision_loss)]
                 let local = local as f32;
                 (local + 0.5) * VOXEL_METRES

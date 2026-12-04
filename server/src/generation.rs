@@ -44,10 +44,15 @@ impl Jobs {
         self.queue.lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
+    /// Queues the job. A load goes ahead of the answers: a player waits on it to take its next
+    /// step, and there are only as many as the content's loads in flight.
     pub(crate) fn push(&self, job: Job) {
         let mut queue = self.lock();
-        assert!(queue.len() < queue.capacity(), "an answer slot has one job, so the queue has room for it");
-        queue.push_back(job);
+        assert!(queue.len() < queue.capacity(), "a slot has one job, so the queue has room for it");
+        match job {
+            Job::Answer { .. } => queue.push_back(job),
+            Job::Load { .. } => queue.push_front(job),
+        }
         drop(queue);
         self.available.notify_one();
     }

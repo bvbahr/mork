@@ -146,6 +146,14 @@ pub const MAX_QUEUE_DEPTH: u32 = 1 << 12;
 /// The most answers one client may have in flight: each holds a chunk and its encoding.
 pub const MAX_ANSWERS_IN_FLIGHT: u32 = 256;
 
+/// The most chunks the sim may have on their way to its pool at once: its own limit, the same
+/// order as the answers a client may have, since both are built by the generation threads.
+pub const MAX_LOADS_IN_FLIGHT: u32 = 256;
+
+/// The most ticks a held input may stand in for a client that has gone quiet: no longer than the
+/// lead window of the inputs it was sent in.
+pub const MAX_STALE_AFTER_TICKS: u32 = MAX_INPUT_LEAD_TICKS;
+
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
 /// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
 pub const MAX_DRAWN_ACTORS: u32 = 4096;
@@ -491,7 +499,7 @@ impl Content for ServerContent {
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
         between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
-        within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
+        within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_LOADS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
         let world = &self.world;
@@ -515,7 +523,7 @@ impl Content for ServerContent {
         between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_VIEW_METRES)?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
-        within("players.stale_after_ticks", players.stale_after_ticks, MAX_INPUT_LEAD_TICKS)?;
+        within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
         between("players.spawn_height_m", players.spawn_height_m, 0, MAX_VIEW_METRES)?;
         for (name, voxel) in [("spawn_x", players.spawn_x), ("spawn_z", players.spawn_z)] {
             if voxel.abs() > MAX_SPAWN_VOXELS {
@@ -596,10 +604,20 @@ pub struct ClientWorldContent {
     pub remote_carry_ms: u32,
 }
 
+/// Content gives its times in milliseconds; the client works in seconds.
+pub const MS_PER_SECOND: u32 = 1000;
+
 /// The fastest the other players' actors may be eased: past it a frame closes the whole gap.
 const MAX_REMOTE_BLEND_PER_SECOND: u32 = 1000;
 /// The longest a silent actor may be carried on, in milliseconds.
 const MAX_REMOTE_CARRY_MS: u32 = 5000;
+
+/// Whether the easing of the other players' actors is within what content allows, for the core
+/// to hold what a client hands it to the same bounds as the content it came from.
+pub fn check_remote_easing(blend_per_second: u32, carry_ms: u32) -> Result<(), String> {
+    between("world.remote_blend_per_second", blend_per_second, 1, MAX_REMOTE_BLEND_PER_SECOND)?;
+    between("world.remote_carry_ms", carry_ms, 1, MAX_REMOTE_CARRY_MS)
+}
 
 /// How the player steers the client's view.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -639,8 +657,7 @@ impl Content for ClientContent {
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
         between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
-        between("world.remote_blend_per_second", self.world.remote_blend_per_second, 1, MAX_REMOTE_BLEND_PER_SECOND)?;
-        between("world.remote_carry_ms", self.world.remote_carry_ms, 1, MAX_REMOTE_CARRY_MS)?;
+        check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;

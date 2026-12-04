@@ -91,7 +91,7 @@ static void init(void)
         return;
     }
     app.actors.eye_height = app.settings.eye_height_m;
-    app.walk.turn_rate = 1000.0f / (float)app.settings.full_turn_ms;
+    app.walk.turn_rate = app.settings.turn_rate;
     /* The session's table holds the crowd and the other players. */
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),

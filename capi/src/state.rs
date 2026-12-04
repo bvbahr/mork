@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, heading_radians};
@@ -297,9 +297,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
-    if config.remote_blend_per_second == 0 || config.remote_carry_ms == 0 {
-        return Err(MorkResult::BadArgument);
-    }
+    check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
         return Err(MorkResult::BadArgument);
     }

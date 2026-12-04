@@ -7,6 +7,7 @@
 
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{Locomotion, MorkActorHandle, Table};
+use mork_core::content::MS_PER_SECOND;
 use mork_core::movement::{ActorState, heading_radians};
 use mork_core::protocol::ActorWire;
 
@@ -24,7 +25,7 @@ impl Easing {
     pub fn new(blend_per_second: u32, carry_ms: u32) -> Self {
         // Small whole numbers of content, exact in an f32.
         #[allow(clippy::cast_precision_loss)]
-        Self { blend_per_second: blend_per_second as f32, carry_seconds: carry_ms as f32 / 1000.0 }
+        Self { blend_per_second: blend_per_second as f32, carry_seconds: carry_ms as f32 / MS_PER_SECOND as f32 }
     }
 }
 

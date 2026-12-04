@@ -267,7 +267,7 @@ impl Sim {
         for turn in 0..seats {
             self.take_asks(order(turn), shared, tick);
         }
-        self.keep_residency(first, tick, shared);
+        self.keep_residency(tick, shared);
         for turn in 0..seats {
             self.step_player(order(turn), shared, tick);
         }
@@ -356,7 +356,7 @@ impl Sim {
     }
 
     /// Holds the chunks around the players, loading a bounded few of the missing ones.
-    fn keep_residency(&mut self, first: usize, tick: u64, shared: &Shared) {
+    fn keep_residency(&mut self, tick: u64, shared: &Shared) {
         for (seat, client) in self.clients.iter().enumerate() {
             let centre = client.actor.and_then(|id| self.actors.get(id)).map(|actor| {
                 let [x, y, z] = actor.state.position.chunk;
@@ -364,7 +364,7 @@ impl Sim {
             });
             self.residency.centre(seat, centre);
         }
-        self.residency.keep(first, tick, &self.store, &shared.loads, &shared.jobs);
+        self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
     }
 
     /// Applies the inputs due at this tick to the client's player and steps it, where the chunks
