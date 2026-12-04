@@ -1,5 +1,4 @@
 # The same exponential `=`, at load time, through `case` (which expands to `=`).
-# client flags: --seconds 1.5
 # expect: abandoned its thread
 (var a [1])
 (var b [1])

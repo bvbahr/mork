@@ -1,4 +1,3 @@
-# client flags: --seconds 1.5
 # expect: abandoned its thread
 # Two structurally equal tuple DAGs of distinct identity (130 tuples, a few KiB): `=` walks every
 # path (2^64) inside one C call, with no allocation, so neither the watchdog's interrupt nor the
