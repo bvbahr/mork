@@ -4,12 +4,13 @@
 
 use serde::Deserialize;
 
-use crate::figure::LoadError;
+use super::arena::Arena;
+use super::rig::LoadError;
 
 /// One vertex at rest, in the actor's frame: metres, facing +z.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ActorsVertex {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MorkActorVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     /// Linear RGBA.
@@ -18,11 +19,12 @@ pub struct ActorsVertex {
     pub bone: u32,
 }
 
-pub struct Mesh {
-    pub vertices: Vec<ActorsVertex>,
-    pub indices: Vec<u32>,
+#[derive(Clone, Copy)]
+pub struct Mesh<'a> {
+    pub vertices: &'a [MorkActorVertex],
+    pub indices: &'a [u32],
     /// Bone names in the order the bone indices count.
-    pub bones: Vec<String>,
+    pub bones: &'a [&'a str],
 }
 
 #[derive(Deserialize)]
@@ -92,11 +94,11 @@ struct Accessor {
 #[derive(Deserialize)]
 struct BufferView {
     #[serde(default, rename = "byteOffset")]
-    byte_offset: usize,
+    offset: usize,
     #[serde(rename = "byteLength")]
-    byte_length: usize,
+    length: usize,
     #[serde(rename = "byteStride")]
-    byte_stride: Option<usize>,
+    stride: Option<usize>,
 }
 
 const FLOAT: u32 = 5126;
@@ -149,9 +151,14 @@ fn elements<T>(
 ) -> Result<Vec<T>, LoadError> {
     let Some(accessor) = gltf.accessors.get(index) else { return fail(format!("no accessor {index}")) };
     if accessor.kind != kind || accessor.component_type != component_type {
-        return fail(format!("accessor {index} is {} of {}, not {kind} of {component_type}", accessor.kind, accessor.component_type));
+        return fail(format!(
+            "accessor {index} is {} of {}, not {kind} of {component_type}",
+            accessor.kind, accessor.component_type
+        ));
     }
-    let Some(view) = gltf.buffer_views.get(accessor.buffer_view) else { return fail(format!("no buffer view for accessor {index}")) };
+    let Some(view) = gltf.buffer_views.get(accessor.buffer_view) else {
+        return fail(format!("no buffer view for accessor {index}"));
+    };
     let component = if component_type == UNSIGNED_SHORT { 2 } else { 4 };
     let width = match kind {
         "SCALAR" => 1,
@@ -161,10 +168,10 @@ fn elements<T>(
         _ => return fail(format!("accessor type {kind}")),
     };
     let element = component * width;
-    let stride = view.byte_stride.unwrap_or(element);
-    let start = view.byte_offset + accessor.byte_offset;
+    let stride = view.stride.unwrap_or(element);
+    let start = view.offset + accessor.byte_offset;
     let end = start + stride * accessor.count.saturating_sub(1) + element;
-    if accessor.count > 0 && (end > view.byte_offset + view.byte_length || end > bin.len()) {
+    if accessor.count > 0 && (end > view.offset + view.length || end > bin.len()) {
         return fail(format!("accessor {index} runs past its buffer view"));
     }
     let mut out = Vec::with_capacity(accessor.count * width);
@@ -181,9 +188,10 @@ fn f32_of(bytes: &[u8]) -> f32 {
     f32::from_le_bytes(bytes.try_into().expect("four bytes"))
 }
 
-impl Mesh {
-    /// Parses a GLB holding one mesh of one indexed triangle list.
-    pub fn from_glb(bytes: &[u8]) -> Result<Self, LoadError> {
+impl<'a> Mesh<'a> {
+    /// Parses a GLB holding one mesh of one indexed triangle list into `arena`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a whole, non-negative index below the bone count
+    pub fn from_glb(arena: &Arena<'a>, bytes: &[u8]) -> Result<Self, LoadError> {
         let (json, bin) = chunks(bytes)?;
         let gltf: Gltf = serde_json::from_slice(json).map_err(|e| LoadError(format!("glb json: {e}")))?;
         let [mesh] = &gltf.meshes[..] else { return fail("needs exactly one mesh") };
@@ -206,26 +214,34 @@ impl Mesh {
         }
         let index_type = gltf.accessors.get(primitive.indices).map_or(UNSIGNED_INT, |accessor| accessor.component_type);
         let indices = if index_type == UNSIGNED_SHORT {
-            elements(&gltf, bin, primitive.indices, "SCALAR", UNSIGNED_SHORT, |b| u32::from(u16::from_le_bytes([b[0], b[1]])))?
+            elements(&gltf, bin, primitive.indices, "SCALAR", UNSIGNED_SHORT, |b| {
+                u32::from(u16::from_le_bytes([b[0], b[1]]))
+            })?
         } else {
-            elements(&gltf, bin, primitive.indices, "SCALAR", UNSIGNED_INT, |b| u32::from_le_bytes(b.try_into().expect("four bytes")))?
+            elements(&gltf, bin, primitive.indices, "SCALAR", UNSIGNED_INT, |b| {
+                u32::from_le_bytes(b.try_into().expect("four bytes"))
+            })?
         };
         if indices.len() % 3 != 0 || indices.iter().any(|&i| i as usize >= count) {
             return fail("indices are not whole triangles over the vertices");
         }
-        let mut vertices = Vec::with_capacity(count);
-        for n in 0..count {
+        let names = bones.bones.len();
+        let vertices = arena.collect(0..count, |n| {
             let index = bone[n * 2];
-            if index < 0.0 || index.fract() != 0.0 || index as usize >= bones.bones.len() {
-                return fail(format!("vertex {n} has bone index {index}, not one of {} bones", bones.bones.len()));
+            if index < 0.0 || index.fract() != 0.0 || index as usize >= names {
+                return fail(format!("vertex {n} has bone index {index}, not one of {names} bones"));
             }
-            vertices.push(ActorsVertex {
+            Ok(MorkActorVertex {
                 position: [position[n * 3], position[n * 3 + 1], position[n * 3 + 2]],
                 normal: [normal[n * 3], normal[n * 3 + 1], normal[n * 3 + 2]],
                 color: [color[n * 4], color[n * 4 + 1], color[n * 4 + 2], color[n * 4 + 3]],
                 bone: index as u32,
-            });
-        }
-        Ok(Self { vertices, indices, bones: bones.bones.clone() })
+            })
+        })?;
+        Ok(Self {
+            vertices,
+            indices: arena.collect(indices.into_iter(), Ok::<_, LoadError>)?,
+            bones: arena.collect(bones.bones.iter(), |name| arena.str(name))?,
+        })
     }
 }

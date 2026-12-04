@@ -9,7 +9,7 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use crate::math::Vec3;
+use super::math::Vec3;
 
 /// A JSON object kept in file order, which a plain map would lose. The ground fit sums over the extents in
 /// that order, and floating-point sums depend on it.

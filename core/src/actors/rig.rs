@@ -1,11 +1,12 @@
-//! A humanoid figure ready to compose: the built body and clips files resolved once, at load, into dense arrays
-//! indexed by bone, so that composing a frame looks up no names and allocates nothing.
+//! A humanoid rig ready to compose: the built body and clips files resolved once, at load, into
+//! dense arrays indexed by bone and placed in the content block, so that composing a frame looks
+//! up no names and allocates nothing. Only the clips a role plays are kept.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::math::{IDENTITY, IDENTITY_Q, Mat3, Quat, Vec3, quat_to_mat};
-use crate::raw;
+use super::arena::{Arena, Full};
+use super::math::{IDENTITY_Q, Mat3, Quat, Vec3, quat_to_mat};
+use super::raw;
 
 #[derive(Debug)]
 pub struct LoadError(pub String);
@@ -18,11 +19,18 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
+impl From<Full> for LoadError {
+    fn from(_: Full) -> Self {
+        Self("the content block is smaller than its content: the files changed since it was measured".into())
+    }
+}
+
 fn fail<T>(message: impl Into<String>) -> Result<T, LoadError> {
     Err(LoadError(message.into()))
 }
 
 /// A bone's joint, for a bone that states both its frame and its limits.
+#[derive(Clone, Copy)]
 pub struct Joint {
     /// The frame's axes as columns.
     pub frame: Mat3,
@@ -31,12 +39,14 @@ pub struct Joint {
     pub abduct: [f64; 2],
 }
 
+#[derive(Clone, Copy)]
 pub struct Bone {
     pub parent: Option<usize>,
     pub head: Vec3,
     pub joint: Option<Joint>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Extent {
     pub bone: usize,
     pub min: Vec3,
@@ -52,19 +62,20 @@ pub struct Look {
     pub turn_rate: f64,
 }
 
-pub struct Body {
-    pub names: Vec<String>,
+#[derive(Clone, Copy)]
+pub struct Body<'a> {
+    pub names: &'a [&'a str],
     /// Parents first.
-    pub bones: Vec<Bone>,
+    pub bones: &'a [Bone],
     /// In file order: the ground fit's sum depends on it.
-    pub extents: Vec<Extent>,
+    pub extents: &'a [Extent],
     pub head: usize,
     pub look: Look,
 }
 
-impl Body {
+impl Body<'_> {
     pub fn bone_index(&self, id: &str) -> Option<usize> {
-        self.names.iter().position(|name| name == id)
+        self.names.iter().position(|name| *name == id)
     }
 
     fn index_of(&self, id: &str, what: &str) -> Result<usize, LoadError> {
@@ -72,29 +83,43 @@ impl Body {
     }
 }
 
-/// A pose: a root translation and one rotation per bone, about the bone's head, in rest-world axes.
-#[derive(Clone)]
-pub struct Pose {
+/// A pose being written: a root translation and one rotation per bone, about the bone's head, in
+/// rest-world axes.
+pub struct Pose<'p> {
     pub root: Vec3,
-    pub rot: Vec<Mat3>,
+    pub rot: &'p mut [Mat3],
 }
 
-impl Pose {
-    pub fn new(bones: usize) -> Self {
-        Self { root: [0.0; 3], rot: vec![IDENTITY; bones] }
+/// A pose to read.
+#[derive(Clone, Copy)]
+pub struct PoseRef<'p> {
+    pub root: Vec3,
+    pub rot: &'p [Mat3],
+}
+
+impl Pose<'_> {
+    pub fn as_ref(&self) -> PoseRef<'_> {
+        PoseRef { root: self.root, rot: self.rot }
     }
 
-    pub fn copy_from(&mut self, other: &Pose) {
+    pub fn copy_from(&mut self, other: PoseRef<'_>) {
         self.root = other.root;
-        self.rot.copy_from_slice(&other.rot);
+        self.rot.copy_from_slice(other.rot);
     }
 }
 
 /// A stored pose frame, as quaternions to blend and as matrices to use.
-pub struct Frame {
+#[derive(Clone, Copy)]
+pub struct Frame<'a> {
     pub root: Vec3,
-    pub quat: Vec<Quat>,
-    pub mat: Vec<Mat3>,
+    pub quat: &'a [Quat],
+    pub mat: &'a [Mat3],
+}
+
+impl<'a> Frame<'a> {
+    pub fn pose(&self) -> PoseRef<'a> {
+        PoseRef { root: self.root, rot: self.mat }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,13 +130,14 @@ pub enum Easing {
     EaseOut,
 }
 
-pub struct PoseClip {
+#[derive(Clone, Copy)]
+pub struct PoseClip<'a> {
     pub looping: bool,
-    pub frames: Vec<Frame>,
+    pub frames: &'a [Frame<'a>],
     /// Where each frame stands in the span, rising from 0.
-    pub phases: Vec<f64>,
+    pub phases: &'a [f64],
     /// How the move from each frame is eased.
-    pub easing: Vec<Easing>,
+    pub easing: &'a [Easing],
     /// Seconds a finite clip runs over; unused by a loop.
     pub span: f64,
     pub cycles: Option<f64>,
@@ -120,53 +146,65 @@ pub struct PoseClip {
     pub stride_metres: Option<f64>,
 }
 
-pub struct Oscillator {
+/// One bone an oscillator turns.
+#[derive(Clone, Copy)]
+pub struct Swing {
+    pub bone: usize,
+    /// 0 x, 1 y, 2 z.
+    pub axis: u8,
+    pub scale: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Oscillator<'a> {
     pub period: f64,
     pub amplitude: f64,
     pub salt: f64,
-    /// Bone, axis (0 x, 1 y, 2 z) and scale, in the file's order: the products do not commute.
-    pub bones: Vec<(usize, u8, f64)>,
+    /// In the file's order: the products do not commute.
+    pub bones: &'a [Swing],
 }
 
-pub struct Stance {
-    pub base: Pose,
-    pub motion: Vec<Oscillator>,
+#[derive(Clone, Copy)]
+pub struct Stance<'a> {
+    pub base: Frame<'a>,
+    pub motion: &'a [Oscillator<'a>],
 }
 
-pub struct OverlayFrame {
-    pub present: Vec<bool>,
-    pub angles: Vec<Vec3>,
+#[derive(Clone, Copy)]
+pub struct OverlayFrame<'a> {
+    pub present: &'a [bool],
+    pub angles: &'a [Vec3],
     pub walk_blend_weight: f64,
     pub drop_metres: f64,
 }
 
-pub struct OverlayClip {
+#[derive(Clone, Copy)]
+pub struct OverlayClip<'a> {
     pub duration: f64,
     pub hit_at: Option<f64>,
     pub side_scales_z: bool,
-    pub walk_blend: Vec<bool>,
-    pub frames: Vec<OverlayFrame>,
+    pub walk_blend: &'a [bool],
+    pub frames: &'a [OverlayFrame<'a>],
 }
 
-pub struct Humanoid {
-    pub body: Body,
-    pub slack: Stance,
-    pub aggravated: Stance,
-    pub walk: PoseClip,
-    /// Every pose clip of the standing set, the walk's too, by its path: its keys joined by `/`.
-    pub poses: BTreeMap<String, PoseClip>,
-    pub attack: OverlayClip,
-    pub flinch: OverlayClip,
+#[derive(Clone, Copy)]
+pub struct Humanoid<'a> {
+    pub body: Body<'a>,
+    pub slack: Stance<'a>,
+    pub aggravated: Stance<'a>,
+    pub walk: PoseClip<'a>,
+    pub attack: OverlayClip<'a>,
+    pub flinch: OverlayClip<'a>,
     /// The path of the clip each role plays.
-    pub roles: RolePaths,
+    pub roles: RolePaths<'a>,
 }
 
 /// The paths of the clips a figure's roles play in its standing set, its keys joined by `/`.
-#[derive(Debug, PartialEq, Eq)]
-pub struct RolePaths {
-    pub walk: String,
-    pub attack: String,
-    pub flinch: String,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RolePaths<'a> {
+    pub walk: &'a str,
+    pub attack: &'a str,
+    pub flinch: &'a str,
 }
 
 // The keys a role's clip is filed under in a stance's set, in the order they are looked for. Under a key is the clip,
@@ -176,47 +214,55 @@ const WALK_KEYS: &[&str] = &["walk", "move"];
 const ATTACK_KEYS: &[&str] = &["attack"];
 const FLINCH_KEYS: &[&str] = &["flinch"];
 
-impl Humanoid {
-    /// Parses a built body file and the clips file beside it.
-    pub fn from_json(body: &str, clips: &str) -> Result<Self, LoadError> {
+impl<'a> Humanoid<'a> {
+    /// Parses a built body file and the clips file beside it into `arena`.
+    pub fn from_json(arena: &Arena<'a>, body: &str, clips: &str) -> Result<Self, LoadError> {
         let body: raw::Body = serde_json::from_str(body).map_err(|e| LoadError(format!("body: {e}")))?;
-        let clips: raw::Clips = serde_json::from_str(clips).map_err(|e| LoadError(format!("clips: {e}")))?;
-        let Some(set) = clips.standing else { return fail("a humanoid needs standing clips") };
-        let body = resolve_body(&body)?;
+        let set = standing_set(clips)?;
+        let body = resolve_body(arena, &body)?;
         let mut clips = Vec::new();
         clip_entries(&set.nodes, "", &mut clips);
-        let mut poses = BTreeMap::new();
-        for (path, kind, text) in &clips {
-            if *kind == Some("pose") {
-                poses.insert(path.clone(), resolve_pose_clip(&body, &parse_clip(path, text)?, path)?);
-            }
-        }
         let (walk_path, _, walk) = role_clip(&clips, WALK_KEYS)?;
         let (attack_path, _, attack) = role_clip(&clips, ATTACK_KEYS)?;
         let (flinch_path, _, flinch) = role_clip(&clips, FLINCH_KEYS)?;
         Ok(Self {
-            slack: resolve_stance(&body, &set.idle.slack)?,
-            aggravated: resolve_stance(&body, &set.idle.aggravated)?,
-            walk: resolve_pose_clip(&body, &parse_clip(walk_path, walk)?, walk_path)?,
-            poses,
-            attack: resolve_overlay(&body, &parse_clip(attack_path, attack)?, attack_path)?,
-            flinch: resolve_overlay(&body, &parse_clip(flinch_path, flinch)?, flinch_path)?,
-            roles: RolePaths { walk: walk_path.clone(), attack: attack_path.clone(), flinch: flinch_path.clone() },
+            slack: resolve_stance(arena, &body, &set.idle.slack)?,
+            aggravated: resolve_stance(arena, &body, &set.idle.aggravated)?,
+            walk: resolve_pose_clip(arena, &body, &parse_clip(walk_path, walk)?, walk_path)?,
+            attack: resolve_overlay(arena, &body, &parse_clip(attack_path, attack)?, attack_path)?,
+            flinch: resolve_overlay(arena, &body, &parse_clip(flinch_path, flinch)?, flinch_path)?,
+            roles: RolePaths {
+                walk: arena.str(walk_path)?,
+                attack: arena.str(attack_path)?,
+                flinch: arena.str(flinch_path)?,
+            },
             body,
         })
     }
 
-    /// A pose clip of the standing set by its path.
-    pub fn pose_clip(&self, path: &str) -> Option<&PoseClip> {
-        self.poses.get(path)
+    /// Any pose clip of the standing set in `clips`, by its path, posing this rig. The rig keeps only
+    /// the clips its roles play; this reads another, as a tool or a test does.
+    pub fn pose_clip(&self, arena: &Arena<'a>, clips: &str, path: &str) -> Result<PoseClip<'a>, LoadError> {
+        let set = standing_set(clips)?;
+        let mut entries = Vec::new();
+        clip_entries(&set.nodes, "", &mut entries);
+        match entries.iter().find(|(at, _, _)| at == path) {
+            Some((_, Some("pose"), text)) => resolve_pose_clip(arena, &self.body, &parse_clip(path, text)?, path),
+            _ => fail(format!("the standing set has no pose clip {path}")),
+        }
     }
 }
 
+fn standing_set(clips: &str) -> Result<raw::ClipSet, LoadError> {
+    let clips: raw::Clips = serde_json::from_str(clips).map_err(|e| LoadError(format!("clips: {e}")))?;
+    clips.standing.map_or_else(|| fail("a humanoid needs standing clips"), Ok)
+}
+
 /// A clip of the set: its path, its kind if it names one, and its text.
-type ClipEntry<'a> = (String, Option<&'a str>, &'a serde_json::value::RawValue);
+type ClipEntry<'r> = (String, Option<&'r str>, &'r serde_json::value::RawValue);
 
 /// Every clip at or under `nodes`, depth first in file order, with its path.
-fn clip_entries<'a>(nodes: &'a [(String, raw::ClipNode)], prefix: &str, out: &mut Vec<ClipEntry<'a>>) {
+fn clip_entries<'r>(nodes: &'r [(String, raw::ClipNode)], prefix: &str, out: &mut Vec<ClipEntry<'r>>) {
     for (key, node) in nodes {
         let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}/{key}") };
         match node {
@@ -228,21 +274,24 @@ fn clip_entries<'a>(nodes: &'a [(String, raw::ClipNode)], prefix: &str, out: &mu
 
 /// The clip filed under the first of `keys` the set has: the clip there, or the first of the group there, since the
 /// entries are in file order.
-fn role_clip<'c, 'a>(clips: &'c [ClipEntry<'a>], keys: &[&str]) -> Result<&'c ClipEntry<'a>, LoadError> {
-    let under = |key: &str, path: &str| path.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+fn role_clip<'c, 'r>(clips: &'c [ClipEntry<'r>], keys: &[&str]) -> Result<&'c ClipEntry<'r>, LoadError> {
+    let under =
+        |key: &str, path: &str| path.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     keys.iter()
         .find_map(|key| clips.iter().find(|(path, _, _)| under(key, path)))
         .ok_or_else(|| LoadError(format!("the standing set has no clip under {}", keys.join(" or "))))
 }
 
-fn parse_clip<'a, T: serde::Deserialize<'a>>(path: &str, text: &'a serde_json::value::RawValue) -> Result<T, LoadError> {
+fn parse_clip<'r, T: serde::Deserialize<'r>>(
+    path: &str,
+    text: &'r serde_json::value::RawValue,
+) -> Result<T, LoadError> {
     serde_json::from_str(text.get()).map_err(|e| LoadError(format!("clip {path}: {e}")))
 }
 
-fn resolve_body(raw: &raw::Body) -> Result<Body, LoadError> {
-    let names: Vec<String> = raw.bones.iter().map(|bone| bone.id.clone()).collect();
-    let mut bones = Vec::with_capacity(names.len());
-    for (index, bone) in raw.bones.iter().enumerate() {
+fn resolve_body<'a>(arena: &Arena<'a>, raw: &raw::Body) -> Result<Body<'a>, LoadError> {
+    let names = arena.collect(raw.bones.iter(), |bone| arena.str(&bone.id))?;
+    let bones = arena.collect(raw.bones.iter().enumerate(), |(index, bone)| {
         let parent = match &bone.parent {
             None => None,
             Some(id) => match names.iter().position(|name| name == id) {
@@ -259,55 +308,51 @@ fn resolve_body(raw: &raw::Body) -> Result<Body, LoadError> {
             }),
             _ => None,
         };
-        bones.push(Bone { parent, head: bone.head, joint });
-    }
+        Ok(Bone { parent, head: bone.head, joint })
+    })?;
     let look = match &raw.look_at {
         Some(raw::LookAt { head: Some(limit), turn_rate: Some(rate), .. }) => {
             Look { yaw_limit: limit.yaw.to_radians(), turn_rate: rate.to_radians() }
         }
         _ => Look::default(),
     };
-    let mut body = Body { names, bones, extents: Vec::new(), head: 0, look };
+    let mut body = Body { names, bones, extents: &[], head: 0, look };
     let head_id = raw.look_at.as_ref().and_then(|look| look.head_bone.as_deref()).unwrap_or("head");
     body.head = body.index_of(head_id, "the look-at head")?;
-    for (id, extent) in &raw.extents.0 {
-        let bone = body.index_of(id, "extents")?;
-        body.extents.push(Extent { bone, min: extent.min, max: extent.max });
-    }
+    body.extents = arena.collect(raw.extents.0.iter(), |(id, extent)| {
+        Ok::<_, LoadError>(Extent { bone: body.index_of(id, "extents")?, min: extent.min, max: extent.max })
+    })?;
     Ok(body)
 }
 
-fn dense_quats(body: &Body, rotations: &BTreeMap<String, Quat>) -> Result<Vec<Quat>, LoadError> {
-    let mut quats = vec![IDENTITY_Q; body.bones.len()];
-    for (id, quat) in rotations {
-        quats[body.index_of(id, "a frame")?] = *quat;
+fn resolve_frame<'a>(arena: &Arena<'a>, body: &Body<'_>, frame: &raw::PoseFrame) -> Result<Frame<'a>, LoadError> {
+    let quat = arena.slice(body.bones.len(), IDENTITY_Q)?;
+    for (id, value) in &frame.rotations {
+        quat[body.index_of(id, "a frame")?] = *value;
     }
-    Ok(quats)
-}
-
-fn resolve_frame(body: &Body, frame: &raw::PoseFrame) -> Result<Frame, LoadError> {
-    let quat = dense_quats(body, &frame.rotations)?;
-    let mat = quat.iter().map(quat_to_mat).collect();
+    let mat = arena.collect(quat.iter(), |q| Ok::<_, LoadError>(quat_to_mat(q)))?;
     Ok(Frame { root: frame.root, quat, mat })
 }
 
-fn resolve_stance(body: &Body, stance: &raw::Stance) -> Result<Stance, LoadError> {
-    let base = resolve_frame(body, &stance.base)?;
-    let mut motion = Vec::new();
-    for oscillator in &stance.motion {
-        let mut bones = Vec::new();
-        for target in &oscillator.bones {
+fn resolve_stance<'a>(arena: &Arena<'a>, body: &Body<'_>, stance: &raw::Stance) -> Result<Stance<'a>, LoadError> {
+    let motion = arena.collect(stance.motion.iter(), |oscillator| {
+        let bones = arena.collect(oscillator.bones.iter(), |target| {
             let axis = match target.axis.as_str() {
                 "x" => 0,
                 "y" => 1,
                 "z" => 2,
                 other => return fail(format!("oscillator axis {other} is none of x, y, z")),
             };
-            bones.push((body.index_of(&target.bone, "an oscillator")?, axis, target.scale));
-        }
-        motion.push(Oscillator { period: oscillator.period, amplitude: oscillator.amplitude, salt: oscillator.salt, bones });
-    }
-    Ok(Stance { base: Pose { root: base.root, rot: base.mat }, motion })
+            Ok(Swing { bone: body.index_of(&target.bone, "an oscillator")?, axis, scale: target.scale })
+        })?;
+        Ok::<_, LoadError>(Oscillator {
+            period: oscillator.period,
+            amplitude: oscillator.amplitude,
+            salt: oscillator.salt,
+            bones,
+        })
+    })?;
+    Ok(Stance { base: resolve_frame(arena, body, &stance.base)?, motion })
 }
 
 fn easing_named(name: &str) -> Result<Easing, LoadError> {
@@ -319,7 +364,14 @@ fn easing_named(name: &str) -> Result<Easing, LoadError> {
     }
 }
 
-fn resolve_pose_clip(body: &Body, clip: &raw::PoseClip, name: &str) -> Result<PoseClip, LoadError> {
+#[allow(clippy::cast_precision_loss)] // frame counts are small
+#[allow(clippy::float_cmp)] // the key phases must be exactly 0 and 1 at the ends, as skelly-assets writes them
+fn resolve_pose_clip<'a>(
+    arena: &Arena<'a>,
+    body: &Body<'_>,
+    clip: &raw::PoseClip,
+    name: &str,
+) -> Result<PoseClip<'a>, LoadError> {
     let count = clip.frames.len();
     if count == 0 {
         return fail(format!("clip {name} has no frames"));
@@ -327,35 +379,46 @@ fn resolve_pose_clip(body: &Body, clip: &raw::PoseClip, name: &str) -> Result<Po
     if clip.cursor.as_deref().is_some_and(|cursor| cursor == "progress") {
         return fail(format!("clip {name}: progress cursors are not ported"));
     }
-    let phases = clip.key_phases.clone().unwrap_or_else(|| {
-        let divisor = if clip.looping { count } else { count - 1 };
-        (0..count).map(|k| k as f64 / divisor as f64).collect()
-    });
-    let rising = phases.iter().enumerate().all(|(k, at)| k == 0 || *at > phases[k - 1]);
-    if count > 1 && (phases.len() != count || phases[0] != 0.0 || !rising) {
+    let phases = arena.slice(count, 0.0)?;
+    match &clip.key_phases {
+        Some(given) if given.len() == count => phases.copy_from_slice(given),
+        Some(_) => return fail(format!("clip {name}: key phases are not {count} rising places from 0")),
+        None => {
+            let divisor = if clip.looping { count } else { count - 1 };
+            for (k, at) in phases.iter_mut().enumerate() {
+                *at = k as f64 / divisor as f64;
+            }
+        }
+    }
+    let rising = phases.windows(2).all(|pair| pair[1] > pair[0]);
+    if count > 1 && (phases[0] != 0.0 || !rising) {
         return fail(format!("clip {name}: key phases are not {count} rising places from 0"));
     }
     if count > 1 && !clip.looping && phases[count - 1] != 1.0 {
         return fail(format!("clip {name}: a finite clip's last key phase is 1"));
     }
-    let easing = match &clip.easing {
-        None => vec![Easing::Linear; count],
-        Some(raw::Easing::One(one)) => vec![easing_named(one)?; count],
+    let easing = arena.slice(count, Easing::Linear)?;
+    match &clip.easing {
+        None => {}
+        Some(raw::Easing::One(one)) => easing.fill(easing_named(one)?),
         Some(raw::Easing::Each(each)) => {
-            let mut list = each.iter().map(|one| easing_named(one)).collect::<Result<Vec<_>, _>>()?;
-            list.resize(count, Easing::Linear);
-            list
+            for (slot, one) in easing.iter_mut().zip(each) {
+                *slot = easing_named(one)?;
+            }
         }
-    };
+    }
     let span = match (clip.duration_sim, clip.duration_real) {
         (Some(span), None) | (None, Some(span)) => span,
         (None, None) if clip.looping => 0.0,
-        _ => return fail(format!("clip {name}: a finite clip carries exactly one of durationSimSeconds, durationRealSeconds")),
+        _ => {
+            return fail(format!(
+                "clip {name}: a finite clip carries exactly one of durationSimSeconds, durationRealSeconds"
+            ));
+        }
     };
-    let frames = clip.frames.iter().map(|frame| resolve_frame(body, frame)).collect::<Result<_, _>>()?;
     Ok(PoseClip {
         looping: clip.looping,
-        frames,
+        frames: arena.collect(clip.frames.iter(), |frame| resolve_frame(arena, body, frame))?,
         phases,
         easing,
         span,
@@ -365,27 +428,43 @@ fn resolve_pose_clip(body: &Body, clip: &raw::PoseClip, name: &str) -> Result<Po
     })
 }
 
-fn resolve_overlay(body: &Body, clip: &raw::OverlayClip, name: &str) -> Result<OverlayClip, LoadError> {
+fn resolve_overlay<'a>(
+    arena: &Arena<'a>,
+    body: &Body<'_>,
+    clip: &raw::OverlayClip,
+    name: &str,
+) -> Result<OverlayClip<'a>, LoadError> {
     if clip.frames.is_empty() {
         return fail(format!("clip {name} has no frames"));
     }
-    let mut walk_blend = vec![false; body.bones.len()];
+    let bones = body.bones.len();
+    let walk_blend = arena.slice(bones, false)?;
     for id in &clip.walk_blend_bones {
         // A blend bone the body lacks can never be among a frame's angles, so it changes nothing.
         if let Some(bone) = body.bone_index(id) {
             walk_blend[bone] = true;
         }
     }
-    let mut frames = Vec::with_capacity(clip.frames.len());
-    for frame in &clip.frames {
-        let mut present = vec![false; body.bones.len()];
-        let mut angles = vec![[0.0; 3]; body.bones.len()];
+    let frames = arena.collect(clip.frames.iter(), |frame| {
+        let present = arena.slice(bones, false)?;
+        let angles = arena.slice(bones, [0.0; 3])?;
         for (id, angle) in &frame.angles {
             let bone = body.index_of(id, "an overlay")?;
             present[bone] = true;
             angles[bone] = *angle;
         }
-        frames.push(OverlayFrame { present, angles, walk_blend_weight: frame.walk_blend_weight, drop_metres: frame.drop_metres });
-    }
-    Ok(OverlayClip { duration: clip.duration, hit_at: clip.hit_at, side_scales_z: clip.side_scales_z, walk_blend, frames })
+        Ok::<_, LoadError>(OverlayFrame {
+            present,
+            angles,
+            walk_blend_weight: frame.walk_blend_weight,
+            drop_metres: frame.drop_metres,
+        })
+    })?;
+    Ok(OverlayClip {
+        duration: clip.duration,
+        hit_at: clip.hit_at,
+        side_scales_z: clip.side_scales_z,
+        walk_blend,
+        frames,
+    })
 }

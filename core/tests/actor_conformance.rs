@@ -1,31 +1,39 @@
-//! The Rust composer against fixtures that skelly-assets' own JavaScript generates (`fixtures/gen.mjs`):
-//! every output within 1e-9 of the JavaScript's, as matrix entries and metres. The port is f64 like the
-//! JavaScript, so observed differences are rounding noise, near 1e-15; 1e-9 still catches any logic error.
+//! The Rust composer against fixtures that skelly-assets' own JavaScript generates
+//! (tools/fixtures/gen.mjs): every output within 1e-11 of the JavaScript's, as matrix entries and
+//! metres (D-BRIC4XEFD4VCJ7SO). The port is f64 like the JavaScript, so observed differences are
+//! rounding noise, near 1e-15; 1e-11 still catches any logic error.
+
+// A pose's `root` and `rot` keep the composer's names.
+#![allow(clippy::similar_names)]
+
+mod fixtures;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
-use actors_core::compose::flinch_side_for_id;
-use actors_core::layers::{FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, phase_for};
-use actors_core::math::clamp;
-use actors_core::pose::{blend, forward_kinematics, sample_clip};
-use actors_core::{ActorInput, BoneXform, Humanoid, Pose, Scratch};
+use mork_core::actors::arena::{Arena, OwnedBlock};
+use mork_core::actors::compose::{ActorInput, Scratch, flinch_side_for_id};
+use mork_core::actors::layers::{FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, phase_for};
+use mork_core::actors::math::{Mat3, clamp};
+use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
+use mork_core::actors::rig::{Humanoid, Pose, PoseClip, PoseRef};
 use serde_json::Value;
 
-const TOLERANCE: f64 = 1e-9;
+const TOLERANCE: f64 = 1e-11;
 
-fn fixtures() -> PathBuf {
-    PathBuf::from(std::env::var("ACTORS_FIXTURES").expect("ACTORS_FIXTURES: run the tests through `mise run test`"))
-}
-
-fn read(path: &str) -> Value {
-    let text = std::fs::read_to_string(fixtures().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
-}
-
-fn load(name: &str) -> Humanoid {
-    let read_text = |kind: &str| std::fs::read_to_string(fixtures().join(format!("mobs/{name}.{kind}.json"))).unwrap();
-    Humanoid::from_json(&read_text("body"), &read_text("clips")).unwrap_or_else(|e| panic!("{name}: {e}"))
+/// Every fixture mob, by name, in `arena`.
+fn load_all<'a>(arena: &Arena<'a>) -> BTreeMap<String, Humanoid<'a>> {
+    let manifest = fixtures::read("manifest.json");
+    let names = manifest["mobs"].as_array().expect("the manifest's mobs");
+    names
+        .iter()
+        .map(|name| {
+            let name = name.as_str().expect("a mob name");
+            let figure =
+                Humanoid::from_json(arena, &fixtures::mob_text(name, "body"), &fixtures::mob_text(name, "clips"))
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+            (name.to_string(), figure)
+        })
+        .collect()
 }
 
 fn numbers(value: &Value) -> Vec<f64> {
@@ -56,9 +64,9 @@ impl Worst {
     }
 }
 
-fn world_of(figure: &Humanoid, pose: &Pose) -> Vec<f64> {
+fn world_of(figure: &Humanoid<'_>, pose: PoseRef<'_>) -> Vec<f64> {
     let mut out = vec![BoneXform::IDENTITY; pose.rot.len()];
-    forward_kinematics(&figure.body, pose.root, &pose.rot, &mut out);
+    forward_kinematics(&figure.body, pose.root, pose.rot, &mut out);
     out.iter().flat_map(|x| x.r.into_iter().chain(x.t)).collect()
 }
 
@@ -66,7 +74,7 @@ fn f(case: &Value, key: &str) -> f64 {
     case[key].as_f64().unwrap_or_else(|| panic!("{key} of {case}"))
 }
 
-fn check_pose(worst: &mut Worst, kind: &str, case: &Value, figure: &Humanoid, pose: &Pose) {
+fn check_pose(worst: &mut Worst, kind: &str, case: &Value, figure: &Humanoid<'_>, pose: PoseRef<'_>) {
     let expected = &case["expected"];
     worst.check(&format!("{kind} root"), case, &pose.root, &expected["root"]);
     let rotations: Vec<f64> = pose.rot.iter().flatten().copied().collect();
@@ -74,78 +82,104 @@ fn check_pose(worst: &mut Worst, kind: &str, case: &Value, figure: &Humanoid, po
     worst.check(&format!("{kind} bone transforms"), case, &world_of(figure, pose), &expected["world"]);
 }
 
-fn walk_pose(figure: &Humanoid, cursor: f64) -> Pose {
-    let mut pose = Pose::new(figure.body.bones.len());
-    sample_clip(&figure.walk, cursor, &mut pose);
-    pose
+/// Room for one pose of a rig.
+fn rotations(figure: &Humanoid<'_>) -> Vec<Mat3> {
+    vec![[0.0; 9]; figure.body.bones.len()]
+}
+
+/// A stored pose, copied to be written on.
+fn copied(pose: PoseRef<'_>) -> (Vec<Mat3>, [f64; 3]) {
+    (pose.rot.to_vec(), pose.root)
+}
+
+fn sampled(clip: &PoseClip<'_>, cursor: f64, rot: &mut [Mat3]) -> [f64; 3] {
+    let mut pose = Pose { root: [0.0; 3], rot };
+    sample_clip(clip, cursor, &mut pose);
+    pose.root
 }
 
 /// Each role plays the clip skelly-assets' reference picks for it, so the role keys here and there cannot drift apart.
 #[test]
 fn role_paths_match() {
-    let roles = read("manifest.json")["roles"].clone();
+    let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+    let arena = block.arena();
+    let figures = load_all(&arena);
+    let roles = fixtures::read("manifest.json")["roles"].clone();
     let roles = roles.as_object().expect("the manifest's roles: regenerate the fixtures");
     for (name, expected) in roles {
-        let paths = load(name).roles;
-        let got = [("walk", &paths.walk), ("attack", &paths.attack), ("flinch", &paths.flinch)];
-        for (role, path) in got {
-            assert_eq!(Some(path.as_str()), expected[role].as_str(), "{name}: the {role} clip");
+        let paths = figures[name].roles;
+        for (role, path) in [("walk", paths.walk), ("attack", paths.attack), ("flinch", paths.flinch)] {
+            assert_eq!(Some(path), expected[role].as_str(), "{name}: the {role} clip");
         }
     }
 }
 
 #[test]
 fn low_level_cases_match() {
+    let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+    let arena = block.arena();
+    let figures = load_all(&arena);
+    let max_bones = figures.values().map(|f| f.body.bones.len()).max().expect("mobs");
+    let max_extents = figures.values().map(|f| f.body.extents.len()).max().expect("mobs");
+    let mut fit = FitScratch::new(&arena, max_bones, max_extents).expect("room");
+    let mut clips: BTreeMap<(String, String), PoseClip<'_>> = BTreeMap::new();
     let mut worst = Worst::default();
-    let mut figures: BTreeMap<String, Humanoid> = BTreeMap::new();
-    let cases = read("low.json");
-    for case in cases.as_array().unwrap() {
-        let kind = case["kind"].as_str().unwrap();
+    for case in fixtures::read("low.json").as_array().expect("cases") {
+        let kind = case["kind"].as_str().expect("a kind");
         let name = case["mob"].as_str().unwrap_or("shambler").to_string();
-        let figure = figures.entry(name.clone()).or_insert_with(|| load(&name));
-        let mut scratch = Scratch::new(figure);
-        let bones = figure.body.bones.len();
+        let figure = &figures[&name];
+        let mut rot = rotations(figure);
         match kind {
             "clip" => {
-                let mut pose = Pose::new(bones);
-                sample_clip(figure.pose_clip(case["clip"].as_str().unwrap()).unwrap(), f(case, "cursor"), &mut pose);
-                check_pose(&mut worst, kind, case, figure, &pose);
+                let path = case["clip"].as_str().expect("a clip path").to_string();
+                let clip = clips.entry((name.clone(), path.clone())).or_insert_with(|| {
+                    figure.pose_clip(&arena, &fixtures::mob_text(&name, "clips"), &path).expect("the clip")
+                });
+                let root = sampled(clip, f(case, "cursor"), &mut rot);
+                check_pose(&mut worst, kind, case, figure, PoseRef { root, rot: &rot });
             }
             "motion" => {
                 let stance = if case["stance"] == "slack" { &figure.slack } else { &figure.aggravated };
-                let mut pose = stance.base.clone();
-                apply_motion(&stance.motion, &mut pose, f(case, "time"), f(case, "seed"));
-                check_pose(&mut worst, kind, case, figure, &pose);
+                let (mut rot, root) = copied(stance.base.pose());
+                let mut pose = Pose { root, rot: &mut rot };
+                apply_motion(stance.motion, &mut pose, f(case, "time"), f(case, "seed"));
+                check_pose(&mut worst, kind, case, figure, pose.as_ref());
             }
             "overlay" => {
                 let clip = if case["role"] == "attack" { &figure.attack } else { &figure.flinch };
-                let mut pose = figure.slack.base.clone();
-                apply_overlay(figure, clip, &mut pose, f(case, "time"), f(case, "side"), scratch.fit());
-                check_pose(&mut worst, kind, case, figure, &pose);
+                let (mut rot, root) = copied(figure.slack.base.pose());
+                let mut pose = Pose { root, rot: &mut rot };
+                apply_overlay(&figure.body, clip, &mut pose, f(case, "time"), f(case, "side"), &mut fit);
+                check_pose(&mut worst, kind, case, figure, pose.as_ref());
             }
             "ground" => {
-                let pose = walk_pose(figure, f(case, "cursor"));
-                let value = ground_offset(figure, &pose.rot, f(case, "smoothing"), &mut FitScratch::new(figure));
+                sampled(&figure.walk, f(case, "cursor"), &mut rot);
+                let value = ground_offset(&figure.body, &rot, f(case, "smoothing"), &mut fit);
                 worst.check(kind, case, &[value], &case["expected"]["value"]);
             }
             "walkToIdle" => {
-                let walk = walk_pose(figure, f(case, "cursor"));
-                let mut idle = Pose::new(bones);
-                blend(&figure.slack.base, &figure.aggravated.base, f(case, "stanceWeight"), &mut idle);
-                apply_motion(&figure.slack.motion, &mut idle, 1.5, 9.0);
-                let t = clamp(1.0 - f(case, "speed") / figure.walk.idle_blend_speed.unwrap(), 0.0, 1.0);
-                let mut pose = Pose::new(bones);
-                blend(&walk, &idle, t, &mut pose);
-                check_pose(&mut worst, kind, case, figure, &pose);
+                let walk_root = sampled(&figure.walk, f(case, "cursor"), &mut rot);
+                let mut idle_rot = rotations(figure);
+                let mut idle = Pose { root: [0.0; 3], rot: &mut idle_rot };
+                blend(figure.slack.base.pose(), figure.aggravated.base.pose(), f(case, "stanceWeight"), &mut idle);
+                apply_motion(figure.slack.motion, &mut idle, 1.5, 9.0);
+                let t = clamp(1.0 - f(case, "speed") / figure.walk.idle_blend_speed.expect("a walk blend"), 0.0, 1.0);
+                let mut out_rot = rotations(figure);
+                let mut out = Pose { root: [0.0; 3], rot: &mut out_rot };
+                blend(PoseRef { root: walk_root, rot: &rot }, idle.as_ref(), t, &mut out);
+                check_pose(&mut worst, kind, case, figure, out.as_ref());
             }
             "headYaw" => {
-                let mut pose = walk_pose(figure, f(case, "cursor"));
-                apply_head_yaw(figure, &mut pose, f(case, "headYaw"));
-                check_pose(&mut worst, kind, case, figure, &pose);
+                let root = sampled(&figure.walk, f(case, "cursor"), &mut rot);
+                let mut pose = Pose { root, rot: &mut rot };
+                apply_head_yaw(&figure.body, &mut pose, f(case, "headYaw"));
+                check_pose(&mut worst, kind, case, figure, pose.as_ref());
             }
-            "phase" => worst.check(kind, case, &[phase_for(f(case, "seed"), f(case, "salt"))], &case["expected"]["value"]),
+            "phase" => {
+                worst.check(kind, case, &[phase_for(f(case, "seed"), f(case, "salt"))], &case["expected"]["value"])
+            }
             "flinchSide" => {
-                let id = case["id"].as_u64().unwrap() as u32;
+                let id = u32::try_from(case["id"].as_u64().expect("an id")).expect("a u32 id");
                 worst.check(kind, case, &[flinch_side_for_id(id)], &case["expected"]["value"]);
             }
             other => panic!("unknown case kind {other}"),
@@ -156,40 +190,42 @@ fn low_level_cases_match() {
 
 fn input_of(spec: &Value) -> ActorInput {
     let opt = |key: &str| spec.get(key).and_then(Value::as_f64);
+    let required = |key: &str| opt(key).unwrap_or_else(|| panic!("{key} of {spec}"));
     ActorInput {
-        id: spec.get("id").and_then(Value::as_u64).map(|id| id as u32),
-        seed: opt("seed").unwrap(),
-        gait_phase: opt("gaitPhase").unwrap(),
-        speed: opt("speed").unwrap(),
-        chasing: spec["chasing"].as_bool().unwrap(),
-        attack_windup: opt("attackWindup").unwrap(),
-        attack_windup_seconds: opt("attackWindupSeconds").unwrap(),
+        id: spec.get("id").and_then(Value::as_u64).map(|id| u32::try_from(id).expect("a u32 id")),
+        seed: required("seed"),
+        gait_phase: required("gaitPhase"),
+        speed: required("speed"),
+        chasing: spec["chasing"].as_bool().expect("chasing"),
+        attack_windup: required("attackWindup"),
+        attack_windup_seconds: required("attackWindupSeconds"),
         attack_wait: opt("attackWait"),
         attack_cooldown: opt("attackCooldown"),
         idle_time: opt("idleTime"),
         stance_weight: opt("stanceWeight"),
         hit_flinch_time: opt("hitFlinchTime"),
-        head_yaw: opt("headYaw").unwrap(),
+        head_yaw: required("headYaw"),
     }
 }
 
 #[test]
 fn orchestrated_humanoids_match() {
+    let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+    let arena = block.arena();
+    let figures = load_all(&arena);
+    let max_bones = figures.values().map(|f| f.body.bones.len()).max().expect("mobs");
+    let max_extents = figures.values().map(|f| f.body.extents.len()).max().expect("mobs");
+    // One scratch for every rig, as the actor table composes them.
+    let mut scratch = Scratch::new(&arena, max_bones, max_extents).expect("room");
     let mut worst = Worst::default();
-    let mut figures: BTreeMap<String, (Humanoid, Scratch)> = BTreeMap::new();
-    let cases = read("orchestrated.json");
-    for case in cases.as_array().unwrap() {
-        let name = case["mob"].as_str().unwrap().to_string();
-        let (figure, scratch) = figures.entry(name.clone()).or_insert_with(|| {
-            let figure = load(&name);
-            let scratch = Scratch::new(&figure);
-            (figure, scratch)
-        });
-        let mut out = vec![BoneXform::IDENTITY; figure.body.bones.len()];
-        figure.compose(&input_of(&case["input"]), scratch, &mut out);
+    for case in fixtures::read("orchestrated.json").as_array().expect("cases") {
+        let figure = &figures[case["mob"].as_str().expect("a mob")];
+        let bones = figure.body.bones.len();
+        let mut out = vec![BoneXform::IDENTITY; bones];
+        figure.compose(&input_of(&case["input"]), &mut scratch, &mut out);
         let world: Vec<f64> = out.iter().flat_map(|x| x.r.into_iter().chain(x.t)).collect();
         worst.check("bone transforms", case, &world, &case["expected"]["world"]);
-        worst.check("root", case, &scratch.pose().root, &case["expected"]["root"]);
+        worst.check("root", case, &scratch.pose(bones).root, &case["expected"]["root"]);
     }
     worst.report();
 }
@@ -198,8 +234,8 @@ fn orchestrated_humanoids_match() {
 fn walk_and_idle_are_reached_by_the_cases() {
     // A guard on the fixtures themselves: the generator's inputs must reach every layer, or a passing
     // conformance run proves less than it seems to.
-    let cases = read("orchestrated.json");
-    let inputs: Vec<&Value> = cases.as_array().unwrap().iter().map(|c| &c["input"]).collect();
+    let cases = fixtures::read("orchestrated.json");
+    let inputs: Vec<&Value> = cases.as_array().expect("cases").iter().map(|c| &c["input"]).collect();
     let any = |test: &dyn Fn(&Value) -> bool| inputs.iter().any(|input| test(input));
     assert!(any(&|i| i["speed"].as_f64() == Some(0.0)), "standing cases");
     assert!(any(&|i| i["speed"].as_f64().is_some_and(|s| s > 0.0 && s < 0.3)), "walk blended into idle");

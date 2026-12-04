@@ -4,10 +4,11 @@
 
 use std::f64::consts::PI;
 
-use crate::figure::{Humanoid, OverlayClip, Pose};
-use crate::layers::{FitScratch, GROUND_SMOOTHING, apply_head_yaw, apply_motion, apply_overlay, ground_offset};
-use crate::math::{Mat3, Vec3, clamp, rot_y};
-use crate::pose::{BoneXform, blend, forward_kinematics, sample_clip};
+use super::arena::{Arena, Full};
+use super::layers::{FitScratch, GROUND_SMOOTHING, apply_head_yaw, apply_motion, apply_overlay, ground_offset};
+use super::math::{IDENTITY, Mat3, Vec3, clamp, rot_y};
+use super::pose::{BoneXform, blend, forward_kinematics, sample_clip};
+use super::rig::{Humanoid, OverlayClip, Pose, PoseRef};
 
 /// What the game says about one actor this frame.
 #[derive(Clone, Debug, Default)]
@@ -32,26 +33,33 @@ pub struct ActorInput {
     pub head_yaw: f64,
 }
 
-/// Everything compose needs to work in, allocated once per figure shape and reused for every actor.
-pub struct Scratch {
-    pose: Pose,
-    walk: Pose,
-    idle: Pose,
-    fit: FitScratch,
+/// Everything compose needs to work in, placed once for the largest rig it serves and reused for
+/// every actor.
+pub struct Scratch<'a> {
+    pose: &'a mut [Mat3],
+    walk: &'a mut [Mat3],
+    idle: &'a mut [Mat3],
+    root: Vec3,
+    fit: FitScratch<'a>,
 }
 
-impl Scratch {
-    pub fn new(figure: &Humanoid) -> Self {
-        let bones = figure.body.bones.len();
-        Self { pose: Pose::new(bones), walk: Pose::new(bones), idle: Pose::new(bones), fit: FitScratch::new(figure) }
+impl<'a> Scratch<'a> {
+    pub fn new(arena: &Arena<'a>, bones: usize, extents: usize) -> Result<Self, Full> {
+        Ok(Self {
+            pose: arena.slice(bones, IDENTITY)?,
+            walk: arena.slice(bones, IDENTITY)?,
+            idle: arena.slice(bones, IDENTITY)?,
+            root: [0.0; 3],
+            fit: FitScratch::new(arena, bones, extents)?,
+        })
     }
 
-    /// The pose the last compose ended on.
-    pub fn pose(&self) -> &Pose {
-        &self.pose
+    /// The pose the last compose ended on, for a rig of `bones` bones.
+    pub fn pose(&self, bones: usize) -> PoseRef<'_> {
+        PoseRef { root: self.root, rot: &self.pose[..bones] }
     }
 
-    pub fn fit(&mut self) -> &mut FitScratch {
+    pub fn fit(&mut self) -> &mut FitScratch<'a> {
         &mut self.fit
     }
 }
@@ -61,12 +69,12 @@ fn attack_elapsed(input: &ActorInput) -> Option<f64> {
     if let (Some(wait), Some(cooldown)) = (input.attack_wait, input.attack_cooldown) {
         return (wait > 0.0).then(|| 0f64.max(cooldown - wait));
     }
-    (input.attack_windup > 0.0).then(|| input.attack_windup_seconds - input.attack_windup)
+    (input.attack_windup > 0.0).then_some(input.attack_windup_seconds - input.attack_windup)
 }
 
 /// How far into the attack clip the actor is, if it still is. The wind-up ends on the hit, so a short wind-up
 /// starts the clip part way through.
-pub fn attack_clip_time(input: &ActorInput, clip: &OverlayClip) -> Option<f64> {
+pub fn attack_clip_time(input: &ActorInput, clip: &OverlayClip<'_>) -> Option<f64> {
     let elapsed = attack_elapsed(input)?;
     let hit_at = clip.hit_at.expect("an attack clip states when it hits");
     let time = 0f64.max(hit_at - input.attack_windup_seconds) + elapsed;
@@ -74,7 +82,7 @@ pub fn attack_clip_time(input: &ActorInput, clip: &OverlayClip) -> Option<f64> {
 }
 
 /// The stance an actor is heading for: aggravated while chasing, winding up or attacking.
-pub fn target_stance_weight(input: &ActorInput, attack: &OverlayClip) -> f64 {
+pub fn target_stance_weight(input: &ActorInput, attack: &OverlayClip<'_>) -> f64 {
     if input.chasing || input.attack_windup > 0.0 || attack_clip_time(input, attack).is_some() { 1.0 } else { 0.0 }
 }
 
@@ -108,42 +116,52 @@ fn walk_cursor(gait_phase: f64, cycles: f64) -> f64 {
     ((gait_phase / (2.0 * PI * cycles) % 1.0) + 1.0) % 1.0
 }
 
-impl Humanoid {
+impl Humanoid<'_> {
     /// The actor's pose: root and a rotation per bone, in `scratch`.
-    pub fn compose_pose<'s>(&self, input: &ActorInput, scratch: &'s mut Scratch) -> &'s Pose {
-        let Scratch { pose, walk, idle, fit } = scratch;
+    ///
+    /// # Panics
+    /// If the rig is larger than `scratch` was placed for.
+    pub fn compose_pose<'s>(&self, input: &ActorInput, scratch: &'s mut Scratch<'_>) -> PoseRef<'s> {
+        let bones = self.body.bones.len();
+        let Scratch { pose, walk, idle, root, fit } = scratch;
+        let mut pose = Pose { root: *root, rot: &mut pose[..bones] };
+        let mut walk = Pose { root: [0.0; 3], rot: &mut walk[..bones] };
+        let mut idle = Pose { root: [0.0; 3], rot: &mut idle[..bones] };
         let stance_weight = input.stance_weight.unwrap_or_else(|| target_stance_weight(input, &self.attack));
-        // A standing actor's idle is its pose; a walking one blends the walk into the idle.
-        let idle_target: &mut Pose = if input.speed <= 0.0 { &mut *pose } else { &mut *idle };
-        self.idle_pose(input, stance_weight, idle_target);
-        if input.speed > 0.0 {
+        if input.speed <= 0.0 {
+            // A standing actor's idle is its pose.
+            self.idle_pose(input, stance_weight, &mut pose);
+        } else {
+            // A walking one blends the walk into the idle.
+            self.idle_pose(input, stance_weight, &mut idle);
             let clip = &self.walk;
-            sample_clip(clip, walk_cursor(input.gait_phase, clip.cycles.expect("a walk clip needs cycles")), walk);
-            walk.root[1] = ground_offset(self, &walk.rot, GROUND_SMOOTHING, fit);
+            sample_clip(clip, walk_cursor(input.gait_phase, clip.cycles.expect("a walk clip needs cycles")), &mut walk);
+            walk.root[1] = ground_offset(&self.body, walk.rot, GROUND_SMOOTHING, fit);
             let idle_blend_speed = clip.idle_blend_speed.expect("a standing walk needs idleBlendSpeed");
-            blend(walk, idle, clamp(1.0 - input.speed / idle_blend_speed, 0.0, 1.0), pose);
+            blend(walk.as_ref(), idle.as_ref(), clamp(1.0 - input.speed / idle_blend_speed, 0.0, 1.0), &mut pose);
         }
         if let Some(time) = attack_clip_time(input, &self.attack) {
-            apply_overlay(self, &self.attack, pose, time, 0.0, fit);
+            apply_overlay(&self.body, &self.attack, &mut pose, time, 0.0, fit);
         }
-        apply_head_yaw(self, pose, input.head_yaw);
+        apply_head_yaw(&self.body, &mut pose, input.head_yaw);
         if let Some(time) = input.hit_flinch_time {
-            apply_overlay(self, &self.flinch, pose, time, flinch_side_for_id(input.id.unwrap_or(0)), fit);
+            apply_overlay(&self.body, &self.flinch, &mut pose, time, flinch_side_for_id(input.id.unwrap_or(0)), fit);
         }
-        pose
+        *root = pose.root;
+        PoseRef { root: *root, rot: pose.rot }
     }
 
     /// The stance idle: the slack and aggravated bases blended, with the chosen stance's oscillators on top.
-    fn idle_pose(&self, input: &ActorInput, stance_weight: f64, out: &mut Pose) {
-        blend(&self.slack.base, &self.aggravated.base, stance_weight, out);
+    fn idle_pose(&self, input: &ActorInput, stance_weight: f64, out: &mut Pose<'_>) {
+        blend(self.slack.base.pose(), self.aggravated.base.pose(), stance_weight, out);
         let stance = if stance_weight < 0.5 { &self.slack } else { &self.aggravated };
         let seed = input.id.map_or(input.seed, f64::from);
-        apply_motion(&stance.motion, out, input.idle_time.unwrap_or(0.0), seed);
+        apply_motion(stance.motion, out, input.idle_time.unwrap_or(0.0), seed);
     }
 
     /// Composes the actor and writes every bone's rigid transform, in body order, to `out`.
-    pub fn compose(&self, input: &ActorInput, scratch: &mut Scratch, out: &mut [BoneXform]) {
+    pub fn compose(&self, input: &ActorInput, scratch: &mut Scratch<'_>, out: &mut [BoneXform]) {
         let pose = self.compose_pose(input, scratch);
-        forward_kinematics(&self.body, pose.root, &pose.rot, out);
+        forward_kinematics(&self.body, pose.root, pose.rot, out);
     }
 }

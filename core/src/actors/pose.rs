@@ -1,8 +1,8 @@
 //! Poses: sampling a clip, blending two poses, and forward kinematics to rigid bone transforms. Every function
 //! writes into a caller-owned buffer.
 
-use crate::figure::{Body, Easing, Pose, PoseClip};
-use crate::math::{Mat3, Vec3, clamp, mat_to_quat, quat_to_mat, slerp};
+use super::math::{IDENTITY, Mat3, Vec3, clamp, mat_to_quat, quat_to_mat, slerp};
+use super::rig::{Body, Easing, Pose, PoseClip, PoseRef};
 
 /// A bone's rigid transform from rest to posed: `p' = r * p + t`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,12 +12,12 @@ pub struct BoneXform {
 }
 
 impl BoneXform {
-    pub const IDENTITY: Self = Self { r: crate::math::IDENTITY, t: [0.0; 3] };
+    pub const IDENTITY: Self = Self { r: IDENTITY, t: [0.0; 3] };
 }
 
 /// World transforms of every bone for `rot` about each bone's head, the root translated by `root`.
-/// T_b = T_parent * translate(head) * R_b * translate(-head); bones come parents first.
-pub fn forward_kinematics(body: &Body, root: Vec3, rot: &[Mat3], out: &mut [BoneXform]) {
+/// `T_b = T_parent * translate(head) * R_b * translate(-head)`; bones come parents first.
+pub fn forward_kinematics(body: &Body<'_>, root: Vec3, rot: &[Mat3], out: &mut [BoneXform]) {
     for (i, bone) in body.bones.iter().enumerate() {
         let r = &rot[i];
         let [hx, hy, hz] = bone.head;
@@ -51,7 +51,7 @@ pub fn forward_kinematics(body: &Body, root: Vec3, rot: &[Mat3], out: &mut [Bone
 }
 
 /// `a` at `t` of 0 and `b` at 1: the root by lerp, each rotation by quaternion slerp.
-pub fn blend(a: &Pose, b: &Pose, t: f64, out: &mut Pose) {
+pub fn blend(a: PoseRef<'_>, b: PoseRef<'_>, t: f64, out: &mut Pose<'_>) {
     if t <= 0.0 {
         out.copy_from(a);
         return;
@@ -63,7 +63,7 @@ pub fn blend(a: &Pose, b: &Pose, t: f64, out: &mut Pose) {
     for k in 0..3 {
         out.root[k] = a.root[k] * (1.0 - t) + b.root[k] * t;
     }
-    for ((o, ra), rb) in out.rot.iter_mut().zip(&a.rot).zip(&b.rot) {
+    for ((o, ra), rb) in out.rot.iter_mut().zip(a.rot).zip(b.rot) {
         *o = quat_to_mat(&slerp(&mat_to_quat(ra), &mat_to_quat(rb), t));
     }
 }
@@ -79,7 +79,7 @@ fn ease(easing: Easing, w: f64) -> f64 {
 
 /// The two stored frames a cursor falls between and the weight of the later one. A loop's cursor is its phase,
 /// wrapped; a finite clip's is seconds over its span, held at its ends.
-fn clip_keys(clip: &PoseClip, cursor: f64) -> (usize, usize, f64) {
+fn clip_keys(clip: &PoseClip<'_>, cursor: f64) -> (usize, usize, f64) {
     let count = clip.frames.len();
     if count == 1 {
         return (0, 0, 0.0);
@@ -95,12 +95,11 @@ fn clip_keys(clip: &PoseClip, cursor: f64) -> (usize, usize, f64) {
 }
 
 /// The clip's pose at `cursor`; a stored frame exactly at a key.
-pub fn sample_clip(clip: &PoseClip, cursor: f64, out: &mut Pose) {
+pub fn sample_clip(clip: &PoseClip<'_>, cursor: f64, out: &mut Pose<'_>) {
     let (i, j, w) = clip_keys(clip, cursor);
     let a = &clip.frames[i];
     if w == 0.0 {
-        out.root = a.root;
-        out.rot.copy_from_slice(&a.mat);
+        out.copy_from(a.pose());
         return;
     }
     let b = &clip.frames[j];

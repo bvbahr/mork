@@ -1,41 +1,22 @@
-//! The actor table: a fixed number of slots keyed by generational handle (D-JVZKFAZKHJMQBQBJ), each actor a
-//! humanoid of a loaded kind. A pump advances every actor's clocks and position, composes it, and writes the
-//! frame's view: one palette row and one camera-relative placement per actor, grouped by kind so that a
-//! client draws each kind with one instanced call.
+//! The live actors: a fixed number of slots keyed by generational handle (D-JVZKFAZKHJMQBQBJ),
+//! placed in the session block, each actor a humanoid of a loaded kind. A pump advances every
+//! actor's clocks and position, composes it, and writes the frame's view: one palette row and one
+//! camera-relative placement per actor, grouped by kind so that a client draws each kind with one
+//! instanced call. Nothing here allocates.
 
 use std::f64::consts::{PI, TAU};
-use std::path::Path;
 
-use crate::compose::{ActorInput, Scratch, advance_stance_weight, attack_clip_time, target_stance_weight};
-use crate::figure::{Humanoid, LoadError};
-use crate::glb::{ActorsVertex, Mesh};
-use crate::pose::BoneXform;
-use crate::position::ActorsPosition;
-
-/// What a call into the core came to. Expected failures are results, never panics (D-WAITJHUJJGGWCIPM).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActorsResult {
-    Ok,
-    /// A pointer the call needs was null, or the core was already destroyed.
-    NullArgument,
-    VersionMismatch,
-    /// A number out of range or not finite.
-    InvalidArgument,
-    /// A kind's files are missing or malformed; `actors_last_error` says how.
-    LoadFailed,
-    TooManyKinds,
-    TooManyBones,
-    UnknownKind,
-    TableFull,
-    /// The handle's actor is gone, or the handle never named one.
-    StaleHandle,
-}
+use super::arena::{Arena, Full};
+use super::compose::{ActorInput, Scratch, advance_stance_weight, attack_clip_time, target_stance_weight};
+use super::glb::MorkActorVertex;
+use super::pose::BoneXform;
+use super::position::MorkPosition;
+use super::rigs::{Kind, Rigs};
 
 /// Names an actor. Generation 0 never names one, so a zeroed handle is a null handle.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActorsHandle {
+pub struct MorkActorHandle {
     pub slot: u32,
     pub generation: u32,
 }
@@ -43,7 +24,7 @@ pub struct ActorsHandle {
 /// How an actor moves: it walks at `speed` along `heading`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ActorsLocomotion {
+pub struct MorkLocomotion {
     /// Metres per second; 0 stands.
     pub speed: f32,
     /// Radians about +y from +z toward +x; the actor faces this way.
@@ -55,7 +36,7 @@ pub struct ActorsLocomotion {
 /// Where an actor's palette row is drawn: its origin in metres from the camera, and its heading.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ActorsPlacement {
+pub struct MorkPlacement {
     pub offset: [f32; 3],
     pub yaw: f32,
 }
@@ -63,7 +44,7 @@ pub struct ActorsPlacement {
 /// The palette rows of one kind.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActorsKindRange {
+pub struct MorkKindRange {
     pub first_row: u32,
     pub rows: u32,
 }
@@ -72,22 +53,24 @@ pub struct ActorsKindRange {
 /// `placements[r]`, posed by `palette[r * row_floats ..]`: per bone, in body order, a row-major 3x4 rigid
 /// transform from rest to posed in the actor's frame (r0 r1 r2 tx, r3 r4 r5 ty, r6 r7 r8 tz).
 #[repr(C)]
-pub struct ActorsView {
+#[derive(Clone, Copy, Debug)]
+pub struct MorkActorsView {
     pub pumps: u64,
     pub rows: u32,
     pub row_floats: u32,
     pub palette: *const f32,
-    pub placements: *const ActorsPlacement,
-    pub handles: *const ActorsHandle,
+    pub placements: *const MorkPlacement,
+    pub handles: *const MorkActorHandle,
     pub kind_count: u32,
     /// Indexed by kind.
-    pub kinds: *const ActorsKindRange,
+    pub kinds: *const MorkKindRange,
 }
 
-/// A loaded kind's static mesh, valid until the core is destroyed.
+/// A loaded kind's static mesh, valid while the content is held.
 #[repr(C)]
-pub struct ActorsMeshView {
-    pub vertices: *const ActorsVertex,
+#[derive(Clone, Copy, Debug)]
+pub struct MorkActorMesh {
+    pub vertices: *const MorkActorVertex,
     pub vertex_count: u32,
     pub indices: *const u32,
     pub index_count: u32,
@@ -95,57 +78,33 @@ pub struct ActorsMeshView {
 }
 
 /// A bone's 3x4 transform in the palette.
-pub const ACTORS_FLOATS_PER_BONE: u32 = 12;
-const FLOATS_PER_BONE: usize = ACTORS_FLOATS_PER_BONE as usize;
+pub const MORK_FLOATS_PER_BONE: u32 = 12;
+const FLOATS_PER_BONE: usize = MORK_FLOATS_PER_BONE as usize;
 /// Longest wind-up an attack may be given.
-pub const ACTORS_MAX_WINDUP_SECONDS: f32 = 10.0;
+pub const MORK_MAX_WINDUP_SECONDS: f32 = 10.0;
 
-struct Kind {
-    figure: Humanoid,
-    scratch: Scratch,
-    mesh: Mesh,
-    xforms: Vec<BoneXform>,
-    stride_metres: f64,
-    /// Gait phase over one span of the walk clip; the phase wraps at it, so it never grows coarse.
-    gait_period: f64,
+/// Why the table refused a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActorError {
+    UnknownKind,
+    /// A number out of range or not finite.
+    BadArgument,
+    Full,
+    /// The handle's actor is gone, or the handle never named one.
+    StaleHandle,
 }
 
-impl Kind {
-    fn load(dir: &Path, name: &str) -> Result<Self, LoadError> {
-        let read = |suffix: &str| {
-            let path = dir.join(format!("{name}.{suffix}"));
-            std::fs::read(&path).map_err(|e| LoadError(format!("{}: {e}", path.display())))
-        };
-        let text = |suffix: &str| String::from_utf8(read(suffix)?).map_err(|e| LoadError(format!("{name}.{suffix}: {e}")));
-        let figure = Humanoid::from_json(&text("body.json")?, &text("clips.json")?)?;
-        let mesh = Mesh::from_glb(&read("glb")?)?;
-        if mesh.bones != figure.body.names {
-            return Err(LoadError(format!("{name}: the mesh's bones differ from the body's")));
-        }
-        let (Some(stride_metres), Some(cycles)) = (figure.walk.stride_metres, figure.walk.cycles) else {
-            return Err(LoadError(format!("{name}: the walk states no strideMetres or cycles")));
-        };
-        let bones = figure.body.bones.len();
-        Ok(Self {
-            scratch: Scratch::new(&figure),
-            xforms: vec![BoneXform::IDENTITY; bones],
-            figure,
-            mesh,
-            stride_metres,
-            gait_period: TAU * cycles,
-        })
-    }
-}
-
+#[derive(Clone, Copy)]
 struct Attack {
     windup_seconds: f64,
     elapsed: f64,
 }
 
+#[derive(Clone, Copy)]
 struct Actor {
     kind: usize,
     seed: u32,
-    position: ActorsPosition,
+    position: MorkPosition,
     speed: f64,
     heading: f64,
     chasing: bool,
@@ -158,23 +117,10 @@ struct Actor {
     head_target: f64,
 }
 
+#[derive(Clone, Copy)]
 struct Slot {
     generation: u32,
     actor: Option<Actor>,
-}
-
-pub struct Table {
-    kinds: Vec<Kind>,
-    max_kinds: usize,
-    max_bones: usize,
-    slots: Vec<Slot>,
-    free: Vec<u32>,
-    pumps: u64,
-    rows: usize,
-    palette: Vec<f32>,
-    placements: Vec<ActorsPlacement>,
-    handles: Vec<ActorsHandle>,
-    ranges: Vec<ActorsKindRange>,
 }
 
 /// `angle` wrapped into [-PI, PI).
@@ -183,7 +129,7 @@ fn wrapped(angle: f64) -> f64 {
 }
 
 impl Actor {
-    fn input(&self, kind: &Kind) -> ActorInput {
+    fn input(&self, kind: &Kind<'_>) -> ActorInput {
         let mut input = ActorInput {
             id: Some(self.seed),
             seed: f64::from(self.seed),
@@ -207,7 +153,8 @@ impl Actor {
         input
     }
 
-    fn advance(&mut self, kind: &Kind, dt: f64) {
+    #[allow(clippy::cast_possible_truncation)] // a step of one frame, in metres
+    fn advance(&mut self, kind: &Kind<'_>, dt: f64) {
         let travelled = self.speed * dt;
         let step = [(self.heading.sin() * travelled) as f32, 0.0, (self.heading.cos() * travelled) as f32];
         self.position = self.position.moved(step);
@@ -230,60 +177,79 @@ impl Actor {
     }
 }
 
-impl Table {
-    pub fn new(capacity: usize, max_kinds: usize, max_bones: usize) -> Self {
-        Self {
-            kinds: Vec::with_capacity(max_kinds),
-            max_kinds,
-            max_bones,
-            slots: (0..capacity).map(|_| Slot { generation: 1, actor: None }).collect(),
-            // Popped from the end, so the lowest slot goes first.
-            free: (0..capacity as u32).rev().collect(),
+/// The actor table, for the rigs it was placed for: every call that names a kind must be given
+/// those same rigs.
+pub struct Table<'a> {
+    slots: &'a mut [Slot],
+    /// Free slots, popped from `free_count - 1` down, so the lowest slot goes first.
+    free: &'a mut [u32],
+    free_count: usize,
+    pumps: u64,
+    rows: usize,
+    row_floats: usize,
+    palette: &'a mut [f32],
+    placements: &'a mut [MorkPlacement],
+    handles: &'a mut [MorkActorHandle],
+    ranges: &'a mut [MorkKindRange],
+    scratch: Scratch<'a>,
+    xforms: &'a mut [BoneXform],
+}
+
+impl Table<'_> {
+    /// The bytes `new` places for `capacity` slots and `rigs`.
+    pub fn footprint(capacity: u32, rigs: &Rigs<'_>) -> Result<usize, Full> {
+        Arena::measure(|arena| Table::new(arena, capacity, rigs).map(drop))
+    }
+}
+
+impl<'a> Table<'a> {
+    /// A table of `capacity` slots for `rigs`, placed in `arena`.
+    pub fn new(arena: &Arena<'a>, capacity: u32, rigs: &Rigs<'_>) -> Result<Self, Full> {
+        let rows = capacity as usize;
+        let row_floats = rigs.max_bones * FLOATS_PER_BONE;
+        let free = arena.slice(rows, 0u32)?;
+        for (n, slot) in free.iter_mut().rev().enumerate() {
+            *slot = u32::try_from(n).expect("a slot count fits u32");
+        }
+        Ok(Self {
+            slots: arena.slice(rows, Slot { generation: 1, actor: None })?,
+            free,
+            free_count: rows,
             pumps: 0,
             rows: 0,
-            palette: vec![0.0; capacity * max_bones * FLOATS_PER_BONE],
-            placements: vec![ActorsPlacement::default(); capacity],
-            handles: vec![ActorsHandle::default(); capacity],
-            ranges: Vec::with_capacity(max_kinds),
-        }
-    }
-
-    /// Loads `<dir>/<name>.body.json`, `.clips.json` and `.glb` as the next kind.
-    pub fn load_kind(&mut self, dir: &Path, name: &str) -> Result<u32, (ActorsResult, Option<LoadError>)> {
-        if self.kinds.len() == self.max_kinds {
-            return Err((ActorsResult::TooManyKinds, None));
-        }
-        let kind = Kind::load(dir, name).map_err(|e| (ActorsResult::LoadFailed, Some(e)))?;
-        if kind.figure.body.bones.len() > self.max_bones {
-            return Err((ActorsResult::TooManyBones, None));
-        }
-        self.kinds.push(kind);
-        self.ranges.push(ActorsKindRange::default());
-        Ok(self.kinds.len() as u32 - 1)
-    }
-
-    pub fn mesh(&self, kind: u32) -> Result<ActorsMeshView, ActorsResult> {
-        let kind = self.kinds.get(kind as usize).ok_or(ActorsResult::UnknownKind)?;
-        Ok(ActorsMeshView {
-            vertices: kind.mesh.vertices.as_ptr(),
-            vertex_count: kind.mesh.vertices.len() as u32,
-            indices: kind.mesh.indices.as_ptr(),
-            index_count: kind.mesh.indices.len() as u32,
-            bones: kind.figure.body.bones.len() as u32,
+            row_floats,
+            palette: arena.slice(rows * row_floats, 0.0)?,
+            placements: arena.slice(rows, MorkPlacement::default())?,
+            handles: arena.slice(rows, MorkActorHandle::default())?,
+            ranges: arena.slice(rigs.kinds.len(), MorkKindRange::default())?,
+            scratch: Scratch::new(arena, rigs.max_bones, rigs.max_extents)?,
+            xforms: arena.slice(rigs.max_bones, BoneXform::IDENTITY)?,
         })
     }
 
-    pub fn spawn(&mut self, kind: u32, seed: u32, position: ActorsPosition, heading: f32) -> Result<ActorsHandle, ActorsResult> {
-        if kind as usize >= self.kinds.len() {
-            return Err(ActorsResult::UnknownKind);
+    pub fn spawn(
+        &mut self,
+        rigs: &Rigs<'_>,
+        kind: u32,
+        seed: u32,
+        position: MorkPosition,
+        heading: f32,
+    ) -> Result<MorkActorHandle, ActorError> {
+        let kind = kind as usize;
+        if kind >= rigs.kinds.len() {
+            return Err(ActorError::UnknownKind);
         }
         if !position.is_valid() || !heading.is_finite() {
-            return Err(ActorsResult::InvalidArgument);
+            return Err(ActorError::BadArgument);
         }
-        let slot = self.free.pop().ok_or(ActorsResult::TableFull)?;
+        if self.free_count == 0 {
+            return Err(ActorError::Full);
+        }
+        self.free_count -= 1;
+        let slot = self.free[self.free_count];
         let entry = &mut self.slots[slot as usize];
         entry.actor = Some(Actor {
-            kind: kind as usize,
+            kind,
             seed,
             position,
             speed: 0.0,
@@ -297,35 +263,36 @@ impl Table {
             head_yaw: 0.0,
             head_target: 0.0,
         });
-        Ok(ActorsHandle { slot, generation: entry.generation })
+        Ok(MorkActorHandle { slot, generation: entry.generation })
     }
 
-    fn actor_mut(&mut self, handle: ActorsHandle) -> Result<&mut Actor, ActorsResult> {
+    fn actor_mut(&mut self, handle: MorkActorHandle) -> Result<&mut Actor, ActorError> {
         match self.slots.get_mut(handle.slot as usize) {
             Some(Slot { generation, actor: Some(actor) }) if *generation == handle.generation => Ok(actor),
-            _ => Err(ActorsResult::StaleHandle),
+            _ => Err(ActorError::StaleHandle),
         }
     }
 
-    fn actor(&self, handle: ActorsHandle) -> Result<&Actor, ActorsResult> {
+    fn actor(&self, handle: MorkActorHandle) -> Result<&Actor, ActorError> {
         match self.slots.get(handle.slot as usize) {
             Some(Slot { generation, actor: Some(actor) }) if *generation == handle.generation => Ok(actor),
-            _ => Err(ActorsResult::StaleHandle),
+            _ => Err(ActorError::StaleHandle),
         }
     }
 
-    pub fn despawn(&mut self, handle: ActorsHandle) -> Result<(), ActorsResult> {
+    pub fn despawn(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
         self.actor_mut(handle)?;
         let slot = &mut self.slots[handle.slot as usize];
         slot.actor = None;
         slot.generation = slot.generation.checked_add(1).unwrap_or(1);
-        self.free.push(handle.slot);
+        self.free[self.free_count] = handle.slot;
+        self.free_count += 1;
         Ok(())
     }
 
-    pub fn set_locomotion(&mut self, handle: ActorsHandle, locomotion: ActorsLocomotion) -> Result<(), ActorsResult> {
+    pub fn set_locomotion(&mut self, handle: MorkActorHandle, locomotion: MorkLocomotion) -> Result<(), ActorError> {
         if !(locomotion.speed.is_finite() && locomotion.speed >= 0.0 && locomotion.heading.is_finite()) {
-            return Err(ActorsResult::InvalidArgument);
+            return Err(ActorError::BadArgument);
         }
         let actor = self.actor_mut(handle)?;
         actor.speed = f64::from(locomotion.speed);
@@ -335,53 +302,56 @@ impl Table {
     }
 
     /// Starts an attack that hits after `windup_seconds`; one already under way starts over.
-    pub fn start_attack(&mut self, handle: ActorsHandle, windup_seconds: f32) -> Result<(), ActorsResult> {
-        if !(0.0..=ACTORS_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
-            return Err(ActorsResult::InvalidArgument);
+    pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
+        if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
+            return Err(ActorError::BadArgument);
         }
         self.actor_mut(handle)?.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: 0.0 });
         Ok(())
     }
 
-    pub fn start_flinch(&mut self, handle: ActorsHandle) -> Result<(), ActorsResult> {
+    pub fn start_flinch(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
         self.actor_mut(handle)?.flinch_time = Some(0.0);
         Ok(())
     }
 
     /// Where the head should turn, in radians from the heading; it turns there at the body's rate, as far as
     /// the body allows.
-    pub fn set_head_yaw(&mut self, handle: ActorsHandle, radians: f32) -> Result<(), ActorsResult> {
+    pub fn set_head_yaw(&mut self, handle: MorkActorHandle, radians: f32) -> Result<(), ActorError> {
         if !radians.is_finite() {
-            return Err(ActorsResult::InvalidArgument);
+            return Err(ActorError::BadArgument);
         }
         self.actor_mut(handle)?.head_target = f64::from(radians);
         Ok(())
     }
 
     /// What compose is given for the actor in the next pump with no time passing.
-    pub fn input_of(&self, handle: ActorsHandle) -> Result<ActorInput, ActorsResult> {
+    pub fn input_of(&self, rigs: &Rigs<'_>, handle: MorkActorHandle) -> Result<ActorInput, ActorError> {
         let actor = self.actor(handle)?;
-        Ok(actor.input(&self.kinds[actor.kind]))
+        Ok(actor.input(&rigs.kinds[actor.kind]))
     }
 
     /// Advances every actor by `dt` seconds, composes it, and writes the view relative to `camera`.
-    pub fn pump(&mut self, dt: f32, camera: ActorsPosition) -> Result<(), ActorsResult> {
-        if !(dt.is_finite() && dt >= 0.0) || !camera.is_valid() {
-            return Err(ActorsResult::InvalidArgument);
+    #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
+    pub fn pump(&mut self, rigs: &Rigs<'_>, dt: f32, camera: MorkPosition) -> Result<(), ActorError> {
+        if !(dt.is_finite() && dt >= 0.0 && camera.is_valid()) {
+            return Err(ActorError::BadArgument);
         }
         let dt = f64::from(dt);
         for actor in self.slots.iter_mut().filter_map(|slot| slot.actor.as_mut()) {
-            actor.advance(&self.kinds[actor.kind], dt);
+            actor.advance(&rigs.kinds[actor.kind], dt);
         }
-        let row_floats = self.max_bones * FLOATS_PER_BONE;
         let mut row = 0;
-        for (index, kind) in self.kinds.iter_mut().enumerate() {
+        for (index, kind) in rigs.kinds.iter().enumerate() {
             let first_row = row;
+            let xforms = &mut self.xforms[..kind.figure.body.bones.len()];
             for (slot, entry) in self.slots.iter().enumerate() {
                 let Some(actor) = entry.actor.as_ref().filter(|actor| actor.kind == index) else { continue };
-                kind.figure.compose(&actor.input(kind), &mut kind.scratch, &mut kind.xforms);
-                let palette = &mut self.palette[row * row_floats..][..kind.xforms.len() * FLOATS_PER_BONE];
-                for (out, BoneXform { r, t }) in palette.chunks_exact_mut(FLOATS_PER_BONE).zip(&kind.xforms) {
+                kind.figure.compose(&actor.input(kind), &mut self.scratch, xforms);
+                let palette = &mut self.palette[row * self.row_floats..][..xforms.len() * FLOATS_PER_BONE];
+                for (out, BoneXform { r, t }) in
+                    palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter())
+                {
                     for axis in 0..3 {
                         for column in 0..3 {
                             out[axis * 4 + column] = r[axis * 3 + column] as f32;
@@ -389,45 +359,62 @@ impl Table {
                         out[axis * 4 + 3] = t[axis] as f32;
                     }
                 }
-                self.placements[row] = ActorsPlacement { offset: camera.to(&actor.position), yaw: actor.heading as f32 };
-                self.handles[row] = ActorsHandle { slot: slot as u32, generation: entry.generation };
+                self.placements[row] = MorkPlacement { offset: camera.to(&actor.position), yaw: actor.heading as f32 };
+                self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
                 row += 1;
             }
-            self.ranges[index] = ActorsKindRange { first_row: first_row as u32, rows: (row - first_row) as u32 };
+            self.ranges[index] = MorkKindRange { first_row: first_row as u32, rows: (row - first_row) as u32 };
         }
         self.rows = row;
         self.pumps += 1;
         Ok(())
     }
 
-    pub fn view(&self) -> ActorsView {
-        ActorsView {
+    #[allow(clippy::cast_possible_truncation)] // below the capacity, a u32
+    pub fn view(&self) -> MorkActorsView {
+        MorkActorsView {
             pumps: self.pumps,
             rows: self.rows as u32,
-            row_floats: (self.max_bones * FLOATS_PER_BONE) as u32,
+            row_floats: self.row_floats as u32,
             palette: self.palette.as_ptr(),
             placements: self.placements.as_ptr(),
             handles: self.handles.as_ptr(),
-            kind_count: self.kinds.len() as u32,
+            kind_count: self.ranges.len() as u32,
             kinds: self.ranges.as_ptr(),
         }
     }
 
-    /// The pumped palette as a slice, for tests on the Rust side.
+    /// Row `row` of the pumped palette.
     pub fn palette_row(&self, row: usize) -> &[f32] {
-        let row_floats = self.max_bones * FLOATS_PER_BONE;
-        &self.palette[row * row_floats..(row + 1) * row_floats]
+        &self.palette[row * self.row_floats..(row + 1) * self.row_floats]
     }
 
-    pub fn row_handle(&self, row: usize) -> ActorsHandle {
-        self.handles[row]
+    pub fn placements(&self) -> &[MorkPlacement] {
+        &self.placements[..self.rows]
+    }
+
+    pub fn row_handles(&self) -> &[MorkActorHandle] {
+        &self.handles[..self.rows]
+    }
+
+    pub fn kind_ranges(&self) -> &[MorkKindRange] {
+        self.ranges
     }
 
     pub fn rows(&self) -> usize {
         self.rows
     }
+}
 
-    pub fn figure(&self, kind: u32) -> Option<&Humanoid> {
-        self.kinds.get(kind as usize).map(|kind| &kind.figure)
+impl Kind<'_> {
+    #[allow(clippy::cast_possible_truncation)] // a loaded mesh's counts fit u32
+    pub fn mesh_view(&self) -> MorkActorMesh {
+        MorkActorMesh {
+            vertices: self.mesh.vertices.as_ptr(),
+            vertex_count: self.mesh.vertices.len() as u32,
+            indices: self.mesh.indices.as_ptr(),
+            index_count: self.mesh.indices.len() as u32,
+            bones: self.figure.body.bones.len() as u32,
+        }
     }
 }
