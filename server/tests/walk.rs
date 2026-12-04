@@ -15,14 +15,12 @@ use mork_core::world::VoxelPos;
 use mork_core::world::block::LAMP;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use mork_server::Server;
-use support::{ScriptedClient, start_server, wait_for};
+use support::{ScriptedClient, start_server, start_server_with, wait_for};
 
 const TICK_HZ: u32 = 30;
 /// The wall's extent around the player's voxel: across, and from below the feet to above the head.
 const WALL_X: std::ops::RangeInclusive<i32> = -3..=3;
 const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
-/// How many ticks past the last one heard a late input may take effect at, over loopback.
-const LATE_BOUNDARY_SLACK_TICKS: u64 = 6;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };
 const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, jump: false };
 const SPEC: MorkSessionSpec =
@@ -80,15 +78,14 @@ fn a_player_falls_to_the_ground_walks_and_is_stopped_by_a_wall() {
 
     // A wall across the way ahead, a voxel thick, from below the feet to above the head.
     let radius = f64::from(support::movement().radius);
-    let wall_voxels = u64::try_from(WALL_X.count() * WALL_Y.count()).expect("a few dozen");
     let [vx, vy, vz] = voxel_of(&start.position);
     let wall_z = vz + 8;
+    // An edit is answered once the sim has applied it, so the wall stands when the loop ends.
     for x in WALL_X.map(|at| vx + at) {
         for y in WALL_Y.map(|at| vy + at) {
             let _ = server.edit(VoxelPos::new(x, y, wall_z), LAMP).expect("the edit is allowed");
         }
     }
-    wait_for("the wall to be built", || server.stats().edits_applied, |&edits| edits >= wall_voxels);
 
     hold(&mut client, FORWARD, 75);
     let player = client.player();
@@ -107,6 +104,42 @@ fn a_player_falls_to_the_ground_walks_and_is_stopped_by_a_wall() {
 }
 
 #[test]
+fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
+    /// How far the ledge reaches ahead of its face, in voxels, and how many each side of the player's column it spans.
+    const LEDGE_DEPTH: i32 = 16;
+    const LEDGE_SIDE: i32 = 1;
+    /// Ticks enough to reach the face and climb on, and not to walk off the far end.
+    const WALKING_TICKS: u64 = 45;
+    let server = start_server(TICK_HZ, None);
+    let mut client = join(&server);
+    let start = landed(&mut client);
+
+    // One voxel, half a metre, which is under the content's step height: a slab from its face on,
+    // at the layer the player's feet are in.
+    let [vx, vy, vz] = voxel_of(&start.position);
+    let face = vz + 8;
+    for x in vx - LEDGE_SIDE..=vx + LEDGE_SIDE {
+        for z in face..face + LEDGE_DEPTH {
+            let _ = server.edit(VoxelPos::new(x, vy, z), LAMP).expect("the edit is allowed");
+        }
+    }
+
+    hold(&mut client, FORWARD, WALKING_TICKS);
+    let player = client.player();
+    let (from, to) = (metres(&start.position), metres(&player.position));
+    let (face, far_end) = (f64::from(face) * voxel(), f64::from(face + LEDGE_DEPTH) * voxel());
+    assert!(to[2] > face + f64::from(support::movement().radius), "the player is at z {} short of the ledge", to[2]);
+    assert!(to[2] < far_end, "the player walked off the ledge's far end, at z {}", to[2]);
+    assert!(
+        (to[1] - from[1] - voxel()).abs() < 1e-3,
+        "the player rose {} m, not the ledge's one voxel",
+        to[1] - from[1]
+    );
+    assert!(player.grounded, "a player on a ledge stands on it");
+    server.stop();
+}
+
+#[test]
 fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is_refused() {
     let server = start_server(TICK_HZ, None);
     let mut client = join(&server);
@@ -119,11 +152,12 @@ fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is
     let late = client.send_input(1, FORWARD);
     let acknowledged = client.pump_until("the late input to be applied", |view| view.player.applied_seq == late);
     let player = client.player();
-    // The boundary after the one the sim was at when it came, which a loopback datagram reaches
-    // within a tick or two of the last tick the client had heard.
+    // The first boundary the sim reached after the input came: the client cannot know which tick
+    // that was, but it is after the last it had heard and no later than the one that told of it.
+    let told_at = client.view().last_server_tick;
     assert!(
-        (heard + 1..=heard + LATE_BOUNDARY_SLACK_TICKS).contains(&player.applied_tick),
-        "an input stamped for tick 1 was applied at {}, after tick {heard} was heard",
+        (heard + 1..=told_at).contains(&player.applied_tick),
+        "an input stamped for tick 1 was applied at {}, after tick {heard} was heard and told at {told_at}",
         player.applied_tick
     );
     assert!(acknowledged < Duration::from_secs(5));
@@ -203,7 +237,11 @@ const AHEAD_TICKS: u64 = 4;
 
 #[test]
 fn the_same_inputs_take_every_seat_to_the_same_place() {
-    let server = start_server(TICK_HZ, None);
+    // Seats that spawn apart walk on different ground, so these spawn together.
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.players.spawn_spacing_voxels = 0;
+        content
+    });
     let mut clients: Vec<ScriptedClient> = (0..WALKERS).map(|_| join(&server)).collect();
     for client in &mut clients {
         landed(client);
