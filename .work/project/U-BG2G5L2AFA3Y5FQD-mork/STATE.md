@@ -55,3 +55,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 drive: budgets accepted by the owner (D-CBCY4M2MH23FPM7A); task closed
 - 2026-12-04 drive: worker spike merged and closed (D-AHGQ7ATNXARUGNTS)
 - 2026-12-04 drive: foundation fixed and pushed as slice/foundation; gated on the owner (no CI runner on Gitea, PILLARS.md, shutdown wait)
+- 2026-12-04 drive: foundation (U-WBPZQCAOQX7LXJMB) merged and closed; started world (U-XC5MJV4UHPCJPIYD) and deploy-rob1 (U-UWXOCE2NIZRQNM4X); luau-probe awaits the owner's UI language sheet
