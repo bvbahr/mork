@@ -9,6 +9,7 @@
     "input_ring": 64,
     "outbox": 64,
     "answers_in_flight": 32,
+    "loads_in_flight": 8,
     "operator_requests": 32,
     "actors": 16
   },
@@ -28,6 +29,7 @@
   },
   "players": {
     "input_lead_ticks": 15,
+    "stale_after_ticks": 15,
     "spawn_x": 0,
     "spawn_z": 0,
     "spawn_height_m": 6

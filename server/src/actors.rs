@@ -199,7 +199,13 @@ mod tests {
 
     #[test]
     fn a_player_spawns_above_the_ground_of_its_column() {
-        let players = ServerPlayersContent { input_lead_ticks: 4, spawn_x: -3, spawn_z: 5, spawn_height_m: 6 };
+        let players = ServerPlayersContent {
+            input_lead_ticks: 4,
+            stale_after_ticks: 4,
+            spawn_x: -3,
+            spawn_z: 5,
+            spawn_height_m: 6,
+        };
         let state = spawn_state(&players, 7);
         let height = state.position.chunk[1] as f32 * 8.0 + state.position.offset[1];
         let ground = surface_height(7, -3, 5) as f32 / 2.0;

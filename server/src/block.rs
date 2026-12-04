@@ -15,6 +15,7 @@ use crate::desk::Desk;
 use crate::gate::Gate;
 use crate::generation::Jobs;
 use crate::lane::Lane;
+use crate::residency::Loads;
 use crate::server::ServerOptions;
 use crate::sim::Sim;
 use crate::stats::Counters;
@@ -33,6 +34,8 @@ pub(crate) struct Shared {
     /// Where edits and reads of the edited chunks wait for the sim.
     pub(crate) desk: Desk,
     pub(crate) jobs: Jobs,
+    /// The slots the sim's pool of chunks is generated in.
+    pub(crate) loads: Loads,
     pub(crate) stats: Counters,
     stopping: AtomicBool,
     stopped: Notify,
@@ -48,7 +51,8 @@ impl Shared {
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
             desk: Desk::new(capacity.operator_requests as usize),
-            jobs: Jobs::new(answers),
+            jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
+            loads: Loads::new(capacity.loads_in_flight as usize),
             stats: Counters::default(),
             stopping: AtomicBool::new(false),
             stopped: Notify::new(),
@@ -64,7 +68,8 @@ impl Shared {
             + capacity.players as usize * Lane::bytes(capacity)
             + capacity.pending_joins as usize * size_of::<Gate>()
             + Desk::bytes(capacity.operator_requests as usize)
-            + Jobs::bytes(answers)
+            + Jobs::bytes(answers + capacity.loads_in_flight as usize)
+            + Loads::bytes(capacity.loads_in_flight as usize)
     }
 
     pub(crate) fn is_stopping(&self) -> bool {
@@ -167,7 +172,8 @@ mod tests {
     type Change = fn(&mut ServerContent);
 
     /// Each capacity that sizes the block, changed alone.
-    const CAPACITIES: [(&str, Change); 13] = [
+    const CAPACITIES: [(&str, Change); 14] = [
+        ("loads_in_flight", |content| content.capacity.loads_in_flight += 1),
         ("actors", |content| content.capacity.actors += 1),
         ("input_lead_ticks", |content| content.players.input_lead_ticks += 1),
         ("sim_horizontal_m", |content| content.world.sim_horizontal_m += CHUNK_EDGE_METRES),

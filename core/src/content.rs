@@ -412,6 +412,9 @@ pub struct ServerCapacityContent {
     /// Chunk answers one client may have generated or waiting on the wire at once, which ties
     /// generation to the client's link.
     pub answers_in_flight: u32,
+    /// Chunks the sim's pool may have waiting for a generation thread at once, so that a player
+    /// who walks into new ground never makes the tick generate.
+    pub loads_in_flight: u32,
     /// Requests from the server's own process (edits, state reads) that may wait for a tick.
     pub operator_requests: u32,
     /// Actors the sim holds at once, the players' among them.
@@ -423,8 +426,11 @@ pub struct ServerCapacityContent {
 #[serde(deny_unknown_fields)]
 pub struct ServerPlayersContent {
     /// How many ticks ahead of the sim an input may be stamped (D-NQZOY45L24TQMRQ7); a later one is
-    /// refused. Also how many inputs one client may have waiting for their tick.
+    /// refused. Also how far the queue of inputs waiting for their tick reaches.
     pub input_lead_ticks: u32,
+    /// How many ticks a player may hold its last input without a new one, before it stands: a
+    /// client that fell silent must not walk on forever.
+    pub stale_after_ticks: u32,
     /// The voxel column a player appears above.
     pub spawn_x: i32,
     pub spawn_z: i32,
@@ -465,6 +471,7 @@ impl Content for ServerContent {
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
         between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
+        within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
         let world = &self.world;
@@ -488,6 +495,7 @@ impl Content for ServerContent {
         between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_VIEW_METRES)?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
+        within("players.stale_after_ticks", players.stale_after_ticks, MAX_INPUT_LEAD_TICKS)?;
         between("players.spawn_height_m", players.spawn_height_m, 0, MAX_VIEW_METRES)?;
         for (name, voxel) in [("spawn_x", players.spawn_x), ("spawn_z", players.spawn_z)] {
             if voxel.abs() > MAX_SPAWN_VOXELS {
@@ -812,9 +820,9 @@ mod tests {
     }
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
-        "answers_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
+        "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
 
-    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_height_m": 4}"#;
+    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_height_m": 4}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
@@ -844,6 +852,7 @@ mod tests {
         assert!(checked("outbox", 4) && !checked("outbox", 3), "a tick sends three datagrams and an edit one");
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
+        assert!(checked("loads_in_flight", 1) && !checked("loads_in_flight", 0));
         assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
     }
 

@@ -103,6 +103,24 @@ impl Phase {
     }
 }
 
+/// The phase of a slot that threads pass between them: whoever holds the phase owns the slot.
+pub(crate) struct Handoff(AtomicU8);
+
+impl Handoff {
+    pub(crate) fn new() -> Self {
+        Self(AtomicU8::new(Phase::Free as u8))
+    }
+
+    pub(crate) fn phase(&self) -> Phase {
+        Phase::from_byte(self.0.load(Acquire))
+    }
+
+    /// Hands the slot on; what its previous owner wrote is the next one's to read.
+    pub(crate) fn pass_to(&self, phase: Phase) {
+        self.0.store(phase as u8, Release);
+    }
+}
+
 /// What an answer is to say, and so what to do to make it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AnswerKind {
@@ -126,7 +144,7 @@ pub(crate) struct Answer {
 /// One chunk answer in flight. The phase says whose it is, so the lock around its contents is
 /// never contended: it is taken only by the owner of the moment.
 pub(crate) struct AnswerSlot {
-    phase: AtomicU8,
+    handoff: Handoff,
     /// When the sim dispatched it, so that of the answers ready to send the earliest asked goes
     /// first; one still being built is overtaken.
     order: AtomicU64,
@@ -136,7 +154,7 @@ pub(crate) struct AnswerSlot {
 impl AnswerSlot {
     fn new() -> Self {
         Self {
-            phase: AtomicU8::new(Phase::Free as u8),
+            handoff: Handoff::new(),
             order: AtomicU64::new(0),
             data: Mutex::new(Answer {
                 pos: ChunkPos::new(0, 0, 0),
@@ -149,12 +167,11 @@ impl AnswerSlot {
     }
 
     pub(crate) fn phase(&self) -> Phase {
-        Phase::from_byte(self.phase.load(Acquire))
+        self.handoff.phase()
     }
 
-    /// Hands the slot on; what its previous owner wrote is the next one's to read.
     pub(crate) fn pass_to(&self, phase: Phase) {
-        self.phase.store(phase as u8, Release);
+        self.handoff.pass_to(phase);
     }
 
     pub(crate) fn order(&self) -> u64 {

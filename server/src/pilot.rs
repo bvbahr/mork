@@ -88,6 +88,12 @@ impl Pilot {
         }
         self.newest_seq = input.seq;
         let too_far = input.tick > now.saturating_add(u64::from(lead_ticks));
+        // Overdue inputs all apply at the next boundary and the newest wins, so a burst of them, from
+        // a client that stalled or an actor that waits for its chunks, takes one place.
+        if input.tick <= now && self.len > 0 && self.waiting[self.len - 1].tick <= now {
+            self.waiting[self.len - 1] = input;
+            return Received::Waiting;
+        }
         match self.waiting.get_mut(self.len) {
             Some(place) if !too_far => {
                 *place = input;
@@ -195,6 +201,19 @@ mod tests {
         }
         let stale = intent(&mut pilot, 2 + u64::from(LEAD));
         assert_eq!((stale.forward, stale.yaw), (0, 9), "stopped, still facing the way it was");
+    }
+
+    #[test]
+    fn a_burst_of_overdue_inputs_takes_one_place_and_the_newest_wins() {
+        let mut pilot = Pilot::new(2);
+        pilot.receive(forward(1, 9), 12, LEAD);
+        for seq in 2..20 {
+            assert_eq!(pilot.receive(forward(seq, 10), 12, LEAD), Received::Waiting);
+        }
+        assert_eq!(pilot.len, 1);
+        assert_eq!(pilot.receive(forward(20, 13), 12, LEAD), Received::Waiting, "a later one still has room");
+        intent(&mut pilot, 12);
+        assert_eq!(pilot.acknowledgement().applied_seq, 19);
     }
 
     #[test]

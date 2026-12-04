@@ -15,15 +15,17 @@ use mork_core::world::worldgen::Generator;
 use crate::block::Shared;
 use crate::lane::{Answer, AnswerKind, Phase};
 
-/// An answer slot to build: which lane, and which of its slots.
+/// A slot to build.
 #[derive(Clone, Copy)]
-pub(crate) struct Job {
-    pub(crate) lane: u32,
-    pub(crate) answer: u32,
+pub(crate) enum Job {
+    /// An answer for a client: which lane, and which of its slots.
+    Answer { lane: u32, answer: u32 },
+    /// A chunk for the sim's pool: which load slot.
+    Load { slot: u32 },
 }
 
-/// What waits for a generation thread. Every answer slot holds at most one job, so a queue with
-/// a place for each slot cannot be full.
+/// What waits for a generation thread. Every answer slot and load slot holds at most one job, so
+/// a queue with a place for each slot cannot be full.
 pub(crate) struct Jobs {
     queue: Mutex<VecDeque<Job>>,
     available: Condvar,
@@ -48,6 +50,12 @@ impl Jobs {
         queue.push_back(job);
         drop(queue);
         self.available.notify_one();
+    }
+
+    /// The next job, if one waits.
+    #[cfg(test)]
+    pub(crate) fn take(&self) -> Option<Job> {
+        self.lock().pop_front()
     }
 
     /// Ends the wait of every thread that has nothing to build, once the server is stopping.
@@ -75,13 +83,21 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
     let seed = shared.options.content.world.terrain_seed;
     while let Some(job) = shared.jobs.next(shared) {
         let started = Instant::now();
-        let lane = &shared.lanes[job.lane as usize];
-        let slot = &lane.answers[job.answer as usize];
-        build(&mut generator, seed, &mut slot.answer());
-        shared.stats.record_work(started.elapsed());
-        // On to the wire at once; the sim learns what it needs when the slot comes back to it.
-        slot.pass_to(Phase::Deliver);
-        lane.wake.notify_one();
+        match job {
+            Job::Answer { lane, answer } => {
+                let lane = &shared.lanes[lane as usize];
+                let slot = &lane.answers[answer as usize];
+                build(&mut generator, seed, &mut slot.answer());
+                shared.stats.record_work(started.elapsed());
+                // On to the wire at once; the sim learns what it needs when the slot comes back to it.
+                slot.pass_to(Phase::Deliver);
+                lane.wake.notify_one();
+            }
+            Job::Load { slot } => {
+                shared.loads.build(slot as usize, &mut generator, seed);
+                shared.stats.record_work(started.elapsed());
+            }
+        }
     }
 }
 

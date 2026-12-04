@@ -214,6 +214,8 @@ impl Sim {
             actors: ActorTable::new(content.capacity.actors as usize),
             residency: Residency::new(
                 resident_places(content),
+                content.capacity.players as usize,
+                content.capacity.loads_in_flight as usize,
                 content.world.sim_reach_chunks(),
                 content.world.chunk_loads_per_tick as usize,
             ),
@@ -230,7 +232,11 @@ impl Sim {
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
             + ActorTable::bytes(content.capacity.actors as usize)
-            + Residency::bytes(resident_places(content))
+            + Residency::bytes(
+                resident_places(content),
+                content.capacity.players as usize,
+                content.capacity.loads_in_flight as usize,
+            )
     }
 
     /// The sim thread's whole life.
@@ -261,7 +267,7 @@ impl Sim {
         for turn in 0..seats {
             self.take_asks(order(turn), shared, tick);
         }
-        self.keep_residency(tick);
+        self.keep_residency(first, tick, shared);
         for turn in 0..seats {
             self.step_player(order(turn), shared, tick);
         }
@@ -350,13 +356,15 @@ impl Sim {
     }
 
     /// Holds the chunks around the players, loading a bounded few of the missing ones.
-    fn keep_residency(&mut self, tick: u64) {
-        let actors = &self.actors;
-        let centres = self.clients.iter().filter_map(|client| {
-            let [x, y, z] = actors.get(client.actor?)?.state.position.chunk;
-            Some(ChunkPos::new(x, y, z))
-        });
-        self.residency.keep(centres, tick, &self.store, &mut self.generator);
+    fn keep_residency(&mut self, first: usize, tick: u64, shared: &Shared) {
+        for (seat, client) in self.clients.iter().enumerate() {
+            let centre = client.actor.and_then(|id| self.actors.get(id)).map(|actor| {
+                let [x, y, z] = actor.state.position.chunk;
+                ChunkPos::new(x, y, z)
+            });
+            self.residency.centre(seat, centre);
+        }
+        self.residency.keep(first, tick, &self.store, &shared.loads, &shared.jobs);
     }
 
     /// Applies the inputs due at this tick to the client's player and steps it, where the chunks
@@ -368,7 +376,7 @@ impl Sim {
         let [x, y, z] = actor.state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if self.residency.holds_around(ChunkPos::new(x, y, z)) {
-            let applied = client.pilot.apply_due(tick, shared.options.content.players.input_lead_ticks);
+            let applied = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
             shared.stats.inputs_late(applied.late);
             actor.state =
                 step(&shared.options.movement, self.step_seconds, &actor.state, applied.intent, &self.residency);
@@ -449,7 +457,7 @@ impl Sim {
         drop(answer);
         slot.pass_to(Phase::Queued);
         let (lane_at, answer_at) = (u32::try_from(seat), u32::try_from(at));
-        shared.jobs.push(Job {
+        shared.jobs.push(Job::Answer {
             lane: lane_at.expect("a seat number fits"),
             answer: answer_at.expect("an answer slot number fits"),
         });
