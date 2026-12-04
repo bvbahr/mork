@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -42,6 +42,11 @@ For the UI host slice, per D-XWZZ4ZLC54CTEBWR: start from the probe's allowlist 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Luau host on its own thread, data tree lowered to a bounded draw list: ui-test 372 checks on linux, 375 under ASan+UBSan, 372 on windows under wine; the spike's hostile cases ported (runaway, hang abandoned, memory, DAG walk, forbidden globals) plus command_flood; spike/ui deleted, records repointed.
+- Base UI is a mod: the core resolves content/ui's script and limits from ui.json and hands over the bytes; text from refusals.json, look from ui.json's look section. window-ui.sh drives refused, retry, refused, quit against a skewed server. Shots (connecting, structural/full-content/server-full refusals, failed, play hidden): http://192.168.9.21:8766/_/s/isalcdztup ; logs: http://192.168.9.21:8766/_/s/nyxuxkw46j
+- Allowlist: only require (returning {}), read-only globals, no string metatable; test_builtins refuses all 101 Luau builtins with the exact nil error; luau-analyze (pinned) passes the base mod strict and rejects 4 bad scripts; types.luau checked against the client's names both ways.
+- Memory: 0 allocations over 400 frames after start under ASan; UI block frozen at 12.97 MB; ImGui allocates from the pool. rob1 ui-screen run at 4afeb47 (load 0.06/0.18, VERDE, :0): UI main thread p99 184 us with the refusal screen up 607 frames (budget 3 ms), whole frame p99 0.71 ms; play run with the screen hidden p99 97 us.
+- Review: Opus review found a draw-list overflow (fixed, H1) and 4 mediums (fixed); Opus verify review at the branch tip: merge, lows only (B-XEFXTFTCX2Y63TAX). mise run test on the branch 51 s of 120 twice.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,8 +55,17 @@ For the UI host slice, per D-XWZZ4ZLC54CTEBWR: start from the probe's allowlist 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] learning: an ImGui window moves for a frame or two after it appears → L-VQUQGAEQS4P3WFES
+- [x] learning: gcc's libasan hooks have no header → L-BFX37SMCV4W34GRO
+- [x] learning: luau-analyze and union return types → L-QFXQO7FVRYRW3G25
+- [x] backlog: shots of the protocol and worldgen refusals → B-HB433MRVUFQ6KDI7
+- [x] backlog: the final review's lows, TSan, script reload, per-category memory → B-XEFXTFTCX2Y63TAX
+- [x] backlog: B-OTZWME4ZA6AUNRJY's hardening is done here; dropped, its untried per-category limits carried into B-XEFXTFTCX2Y63TAX
+- [x] commit: a shot waits for the UI to show the visit as it stands; a click on quit exits 0; a draw list is copied out before its host stops; a shrink in place unpoisons before a grow copies it
+- [x] perf: done: UI main thread p99 184 us on rob1 with the screen up (97 us hidden) against 3 ms, the ui-screen run standing in deploy, no allocation after start proven under ASan, block fixed at start. Not done: a script that works every frame, Windows timing (coarse ticks). Gaps: both in B-XEFJO63PLFZXO4AF, marked performance work
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 Narrowed after reading: the trust prompt moves to 11a, which brings the core's prompt path; Luau and ImGui building in all three client builds made explicit
+- 2026-12-04 phase execute → finalize

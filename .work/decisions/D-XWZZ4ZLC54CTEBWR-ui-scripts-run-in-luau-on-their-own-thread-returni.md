@@ -6,11 +6,11 @@ read_if:
   - you give UI scripts a built-in, a library, a node kind or an intent
   - you choose or change the UI scripting language
 refs:
-  - spike/ui/src/ui_supervisor.c#ui_supervisor_frame
-  - spike/ui/src/luau_env.c#luau_env_install
-  - spike/ui/src/luau_host.c#on_interrupt
-  - spike/ui/src/draw_list.h
-  - spike/ui/ui/types.luau
+  - client/src/ui_host.c#judge
+  - client/src/luau_env.c#luau_env_install
+  - client/src/ui_script.c#on_interrupt
+  - client/src/ui_draw_list.h
+  - content/ui/types.luau
 supersedes:
   - D-LA45IPBMOXEW5VSL
 ---

@@ -1,2 +1,0 @@
-# Mesa's GLX keeps per-display state it never frees.
-leak:libGLX_mesa.so

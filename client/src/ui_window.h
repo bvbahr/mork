@@ -1,0 +1,68 @@
+#ifndef MORK_CLIENT_UI_WINDOW_H
+#define MORK_CLIENT_UI_WINDOW_H
+
+#include <stddef.h>
+
+#include "launch.h"
+#include "mork_core.h"
+#include "sokol_app.h"
+#include "ui_host.h"
+#include "ui_pool.h"
+#include "ui_render.h"
+#include "ui_view_model.h"
+#include "visit.h"
+
+/* The windowed client's UI: the content's UI mod run by the UI host, drawn through Dear ImGui over
+   the frame. It lives in one block, sized by its footprint and fixed once open: the script's
+   thread, its heap and Dear ImGui's. It shows the visit, and turns the buttons the player presses
+   into what the client does next. */
+
+typedef struct UiWindow {
+    void *block;
+    size_t block_bytes;
+    UiHost *host;
+    UiPool draw_pool;
+    MorkUiLook look;
+    bool imgui;
+    UiViewModel model;
+    /* The last frame's: where its buttons were, whether the player's input is the UI's, the
+       revision of the view model its list showed, and whether the script was stopped. */
+    UiRendered rendered;
+    uint64_t rendered_revision;
+    bool stopped;
+    /* The clicks the client is still to make by itself (Options.ui_clicks), and whether the one
+       under way has pressed the button and releases it this frame. The next waits for a list that
+       shows what the last one did: one drawn past the model's revision when it was let go. */
+    const char *clicks;
+    /* Frames the next click's button is to stand still before it is pressed, and has so far. */
+    uint32_t hold;
+    uint32_t held;
+    bool pressing;
+    uint64_t clicked_revision;
+    /* Where the button to press stood the frame before. */
+    float aim[2];
+} UiWindow;
+
+/* Loads the UI mod from the content and starts it; after sokol_gfx is set up. False, after saying
+   why on stderr, when the mod cannot run. */
+bool ui_window_open(UiWindow *ui, const Options *options);
+
+/* Gives the UI the player's input while it shows a button the player can press; true when it took
+   `event`, which the rest of the client then leaves alone. */
+bool ui_window_event(UiWindow *ui, const sapp_event *event);
+
+/* Shows the visit, lays out this frame's UI and readies it to draw, outside any pass; returns what
+   the player asked for. Counts the main thread's CPU on it, and the script's on each frame it
+   finished, in `core`'s timings. */
+UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit);
+/* Draws the UI, inside the pass to the window. */
+void ui_window_draw(const UiWindow *ui);
+
+/* Whether every click the command line asked for is made, and the UI shows the visit as it last
+   saw it, or never will as its script is stopped. */
+bool ui_window_settled(const UiWindow *ui);
+
+/* Stops the script and Dear ImGui, and frees the block unless the script's thread kept it. */
+void ui_window_close(UiWindow *ui);
+
+#endif

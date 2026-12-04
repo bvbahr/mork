@@ -25,6 +25,8 @@ typedef struct Visit {
     MorkCore *core;
     const char *address;
     uint64_t ticks_wanted;
+    /* What a retry starts again from. */
+    const MorkSettings *settings;
     MorkSessionSpec spec;
     /* What the player is told when the join is refused, indexed by the view's refusal code. */
     const MorkText *refusal_texts;
@@ -44,6 +46,10 @@ typedef struct Visit {
     uint64_t session_bytes;
     VisitStage stage;
     bool ok;
+    /* Whether the server let the client in; until it does, a visit that ended may be retried. */
+    bool joined;
+    /* Why the server turned the join away; MorkRefusal_None when it did not. */
+    MorkRefusal refusal;
     int log_count;
     char log[VISIT_LOG_LINES][VISIT_LOG_WIDTH];
 } Visit;
@@ -55,6 +61,10 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
                 const MorkSettings *settings);
 void visit_step(Visit *visit);
 bool visit_done(const Visit *visit);
+/* A visit that ended before the server let the client in holds nothing, so it can begin again. */
+bool visit_can_retry(const Visit *visit);
+/* Begins the visit again, with its time limit afresh. Only when visit_can_retry. */
+void visit_retry(Visit *visit);
 /* Frees the session's block if the visit still has one. Call only once the core has shut down,
    as only then is the block the client's whatever the visit's stage. */
 void visit_release(Visit *visit);

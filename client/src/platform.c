@@ -113,18 +113,25 @@ const char *const THREAD_CPU_CLOCK = "thread cpu, per scheduler tick";
 const char *const THREAD_CPU_CLOCK = "thread cpu";
 #endif
 
-bool thread_cpu_ns(uint64_t *out)
-{
 #ifdef _WIN32
+bool windows_thread_cpu_ns(void *thread, uint64_t *out)
+{
     FILETIME created;
     FILETIME exited;
     FILETIME kernel;
     FILETIME user;
-    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+    if (!GetThreadTimes(thread, &created, &exited, &kernel, &user)) {
         return false;
     }
     *out = ticks_to_ns(filetime_units(kernel) + filetime_units(user), FILETIME_HZ);
     return true;
+}
+#endif
+
+bool thread_cpu_ns(uint64_t *out)
+{
+#ifdef _WIN32
+    return windows_thread_cpu_ns(GetCurrentThread(), out);
 #else
     struct timespec used;
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used) != 0) {

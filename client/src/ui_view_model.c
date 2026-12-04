@@ -1,0 +1,24 @@
+#include "ui_view_model.h"
+
+#include <string.h>
+
+const char *const UI_STAGE_NAMES[UI_STAGES] = {
+    [UI_STAGE_PLAYING] = "playing",
+    [UI_STAGE_CONNECTING] = "connecting",
+    [UI_STAGE_REFUSED] = "refused",
+    [UI_STAGE_FAILED] = "failed",
+};
+
+const char *const UI_REFUSAL_NAMES[MORK_REFUSAL_TEXTS] = {
+    [MorkRefusal_ProtocolVersion] = "protocol-version",
+    [MorkRefusal_WorldgenVersion] = "worldgen-version",
+    [MorkRefusal_StructuralContent] = "structural-content",
+    [MorkRefusal_FullContent] = "full-content",
+    [MorkRefusal_ServerFull] = "server-full",
+};
+
+bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b)
+{
+    return a->stage == b->stage && a->refusal == b->refusal && strcmp(a->address, b->address) == 0
+        && strcmp(a->reason, b->reason) == 0;
+}

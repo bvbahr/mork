@@ -795,6 +795,126 @@ impl Content for RefusalContent {
     }
 }
 
+/// The largest UI script the client takes: the client holds its text, and compiles it once.
+pub const MORK_UI_SCRIPT_BYTES: usize = 64 * 1024;
+
+/// The longest name of a UI script, with its NUL: the client names the script in what it reports.
+pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
+
+/// The most memory a UI script or the UI's drawing may be lent: past this a screen is not a
+/// screen.
+pub const MAX_UI_HEAP_KIB: u32 = 64 * 1024;
+
+/// The least: a Luau VM with the script loaded takes some hundred KiB, though it opens none of
+/// Luau's libraries, and the font atlas the UI is drawn with as much.
+pub const MIN_UI_HEAP_KIB: u32 = 512;
+
+/// The most script frames whose CPU a frame's allowance looks back over; the host keeps each.
+pub const MAX_UI_WINDOW_FRAMES: u32 = 64;
+
+/// The longest any UI time limit may be: a UI that needs more than a second is a hang.
+pub const MAX_UI_BUDGET_MS: u32 = 1000;
+
+/// `ui.json`: the UI mod the client runs, and the limits it runs under (D-XWZZ4ZLC54CTEBWR).
+/// Local: a UI is the player's own, and never crosses the wire.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UiContent {
+    /// The mod's script: a path inside the content folder.
+    pub script: String,
+    /// The script's memory, which it may fill within a frame, and what it may keep across frames.
+    pub script_heap_kib: u32,
+    pub script_keeps_kib: u32,
+    /// The memory the UI is drawn in.
+    pub draw_heap_kib: u32,
+    /// The script's CPU allowance: a frame's budget, which unused frames of the window lend it.
+    pub frame_budget_us: u32,
+    pub window_frames: u32,
+    /// The CPU the script's top level may take to load.
+    pub load_budget_ms: u32,
+    /// How long a script stuck in one call is waited for after its interrupt, before its thread is
+    /// given up.
+    pub grace_ms: u32,
+    pub look: UiLookContent,
+}
+
+/// The longest any length of the UI's look may be: past it a margin or a gap is off the screen.
+pub const MAX_UI_LOOK_PX: u32 = 4096;
+
+/// What the client draws around whatever the script draws, in pixels: where a window the script
+/// did not place opens, and how far each next one steps from it; the script's error, its margin
+/// from the screen's bottom left corner, the width it wraps at, and its colour (sRGB); and the
+/// height of a space node that names none.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UiLookContent {
+    pub first_window_px: u32,
+    pub window_cascade_px: u32,
+    pub error_margin_px: u32,
+    pub error_wrap_px: u32,
+    pub error_colour: [u8; 3],
+    pub space_px: u32,
+}
+
+impl UiLookContent {
+    fn validate(&self) -> Result<(), String> {
+        between("look.first_window_px", self.first_window_px, 0, MAX_UI_LOOK_PX)?;
+        between("look.window_cascade_px", self.window_cascade_px, 0, MAX_UI_LOOK_PX)?;
+        between("look.error_margin_px", self.error_margin_px, 0, MAX_UI_LOOK_PX)?;
+        within("look.error_wrap_px", self.error_wrap_px, MAX_UI_LOOK_PX)?;
+        between("look.space_px", self.space_px, 0, MAX_UI_LOOK_PX)
+    }
+}
+
+impl UiContent {
+    /// The script's text. Its bytes are the mod's, read through the core like any content, so the
+    /// client never looks in the content folder itself.
+    pub fn script_source(&self, folder: &Path) -> Result<Vec<u8>, ContentError> {
+        let path = folder.join(&self.script);
+        let source =
+            std::fs::read(&path).map_err(|error| ContentError::Unreadable(format!("{}: {error}", path.display())))?;
+        Self::check_source(&source).map_err(|why| ContentError::Invalid(format!("{}: {why}", path.display())))?;
+        Ok(source)
+    }
+
+    fn check_source(source: &[u8]) -> Result<(), String> {
+        if source.is_empty() || source.len() > MORK_UI_SCRIPT_BYTES {
+            return Err(format!("a UI script is 1..={MORK_UI_SCRIPT_BYTES} bytes, not {}", source.len()));
+        }
+        // The client hands the text to Luau as a C string's bytes and a length; UTF-8 is what Luau reads.
+        if std::str::from_utf8(source).is_err() || source.contains(&0) {
+            return Err("a UI script is UTF-8 text without NUL bytes".to_owned());
+        }
+        Ok(())
+    }
+}
+
+impl Content for UiContent {
+    const FILE: &'static str = "ui.json";
+    type Scope = Local;
+
+    fn validate(&self) -> Result<(), String> {
+        // Inside the content folder: a mod names its own files, never another's or the machine's.
+        let script = Path::new(&self.script);
+        let inside = script.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !inside || script.extension().is_none_or(|extension| extension != "luau") {
+            return Err(format!("script {:?} is not a .luau file inside the content folder", self.script));
+        }
+        if self.script.len() >= MORK_UI_SCRIPT_NAME_BYTES || self.script.chars().any(char::is_control) {
+            return Err(format!("script {:?} is not a name of under {MORK_UI_SCRIPT_NAME_BYTES} bytes", self.script));
+        }
+        between("script_heap_kib", self.script_heap_kib, MIN_UI_HEAP_KIB, MAX_UI_HEAP_KIB)?;
+        between("script_keeps_kib", self.script_keeps_kib, 1, self.script_heap_kib - 1)?;
+        between("draw_heap_kib", self.draw_heap_kib, MIN_UI_HEAP_KIB, MAX_UI_HEAP_KIB)?;
+        within("frame_budget_us", self.frame_budget_us, MAX_UI_BUDGET_MS * 1000)?;
+        // The window holds the current frame and at least one before it, which lends it time.
+        between("window_frames", self.window_frames, 2, MAX_UI_WINDOW_FRAMES)?;
+        within("load_budget_ms", self.load_budget_ms, MAX_UI_BUDGET_MS)?;
+        within("grace_ms", self.grace_ms, MAX_UI_BUDGET_MS)?;
+        self.look.validate()
+    }
+}
+
 /// What the core's own tests read of the shipped content.
 #[cfg(test)]
 pub(crate) mod tests_support {
@@ -832,7 +952,34 @@ mod tests {
     }
 
     #[test]
+    fn a_ui_script_stays_inside_the_content_folder() {
+        let shipped = std::fs::read_to_string(shipped().join(UiContent::FILE)).expect("the shipped UI content");
+        let naming = |script: &str| {
+            let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+            values["script"] = script.into();
+            UiContent::parse(&values.to_string())
+        };
+        assert!(naming("ui/base.luau").is_ok());
+        assert!(naming("../ui/base.luau").is_err());
+        assert!(naming("/etc/base.luau").is_err());
+        assert!(naming("ui/./base.luau").is_ok(), "a `.` is dropped, not a step outside");
+        assert!(naming("ui/base.lua").is_err());
+    }
+
+    #[test]
+    fn a_ui_script_is_bounded_text() {
+        assert!(UiContent::check_source(b"return {}").is_ok());
+        assert!(UiContent::check_source(b"").is_err());
+        assert!(UiContent::check_source(b"return {}\0").is_err());
+        assert!(UiContent::check_source(&[0xff, 0xfe]).is_err());
+        assert!(UiContent::check_source(&vec![b' '; MORK_UI_SCRIPT_BYTES]).is_ok());
+        assert!(UiContent::check_source(&vec![b' '; MORK_UI_SCRIPT_BYTES + 1]).is_err());
+    }
+
+    #[test]
     fn the_shipped_content_is_valid() {
+        let ui = UiContent::load(&shipped()).expect("the shipped UI content loads");
+        assert!(ui.script_source(&shipped()).is_ok());
         assert!(ServerContent::load(&shipped()).is_ok());
         assert!(ClientContent::load(&shipped()).is_ok());
         assert!(ActorsContent::load(&shipped()).is_ok());

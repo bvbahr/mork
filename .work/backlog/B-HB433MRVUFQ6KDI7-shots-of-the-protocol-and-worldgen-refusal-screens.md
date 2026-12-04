@@ -1,0 +1,12 @@
+---
+created: 2026-12-04
+---
+
+# B-HB433MRVUFQ6KDI7 Shots of the protocol and worldgen refusal screens
+
+## Why
+The owner judges every refusal screen from shots, and two of the five refusals have none.
+
+## Notes
+- The protocol-version and worldgen-version refusals need a server from another build. Their screens are checked in ui-test and differ from the shot ones only in the text from refusals.json.
+- A test-only server switch that claims another version would reach both without a second build.

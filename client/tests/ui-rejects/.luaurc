@@ -1,0 +1,6 @@
+{
+    "languageMode": "strict",
+    "aliases": {
+        "mork": "../../../content/ui"
+    }
+}

@@ -12,7 +12,9 @@ set -eu
 variant=${1:-linux}
 
 headless_sources="platform crash_log launch visit report headless_main"
-window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene"
+window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene ui_window"
+# The UI host, which the windowed client runs and ui-test tests in every variant.
+ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes
 sokol=$deps_dir/sokol
 
@@ -21,7 +23,10 @@ case "$variant" in
         target_dir=$cargo_dir/release
         cargo_target=""
         cc="zig cc -target $linux_target"
-        cflags="-O2 -g"
+        cxx="zig c++ -target $linux_target"
+        opt="-O2 -g"
+        cflags=$opt
+        vendor_sanitize=""
         # Rust's std wants the unwinder (libgcc_s elsewhere); zig bundles libunwind.
         ldflags="-lpthread -ldl -lm -lunwind"
         # sokol_app's X11 and GL come from the system, wherever pkg-config says its distro keeps them;
@@ -37,8 +42,12 @@ case "$variant" in
         target_dir=$cargo_dir/release
         cargo_target=""
         cc="gcc"
+        cxx="g++"
         build_window=no
-        cflags="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+        opt="-O1 -g -fno-omit-frame-pointer"
+        cflags="$opt -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+        # UBSan stays off third-party code: its findings there are not ours to fix.
+        vendor_sanitize="-fsanitize=address"
         ldflags="-lpthread -ldl -lm"
         exe_suffix=""
         ;;
@@ -46,7 +55,10 @@ case "$variant" in
         target_dir=$cargo_dir/x86_64-pc-windows-gnu/release
         cargo_target="--target x86_64-pc-windows-gnu"
         cc="zig cc -target $windows_target"
-        cflags="-O2 -g"
+        cxx="zig c++ -target $windows_target"
+        opt="-O2 -g"
+        cflags=$opt
+        vendor_sanitize=""
         # What Rust's std and the sockets need from Windows, from `rustc --print native-static-libs`.
         # psapi for the client's resident memory.
         ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind -lpsapi"
@@ -64,7 +76,7 @@ built_from=$("$here/scripts/stamp.sh" identity)
 rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_identity "$variant")"
 
 "$here/scripts/header.sh"
-[ "$build_window" = no ] || "$here/scripts/deps.sh"
+"$here/scripts/deps.sh"
 
 # The linker wrapper and the C compiler cargo's build scripts use for ring's C and assembly.
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
@@ -89,6 +101,30 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 dir=$(variant_dir "$variant")
 mkdir -p "$dir/obj"
 
+# The UI host's third-party code, in every variant: Luau's compiler and VM, Dear ImGui through
+# dcimgui's C bindings, and TLSF, which manages the UI's block. TLSF is never instrumented: under
+# ASan its bookkeeping lives in memory the pool poisons.
+luau=$deps_dir/luau dcimgui=$deps_dir/dcimgui tlsf=$deps_dir/tlsf
+luau_sources=$(ls "$luau"/Common/src/*.cpp "$luau"/Ast/src/*.cpp "$luau"/Bytecode/src/*.cpp \
+    "$luau"/Compiler/src/*.cpp "$luau"/VM/src/*.cpp)
+luau_includes="-I$luau/Common/include -I$luau/Ast/include -I$luau/Bytecode/include -I$luau/Compiler/include \
+-I$luau/VM/include -I$luau/VM/src"
+# The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets.
+imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS"
+# A dependency's commit, as client/deps.pin names it.
+pin() { awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin"; }
+luau_config=$here/client/vendor/luau_config.h
+# shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
+vendor_objects="$("$here/scripts/vendor.sh" "$dir/vendor/luau" "$(pin luau) $(cksum < "$luau_config")" \
+    "$cxx -std=c++17 -w $opt $vendor_sanitize -include $luau_config $luau_includes" $luau_sources)
+$("$here/scripts/vendor.sh" "$dir/vendor/imgui" "$(pin dcimgui)" \
+    "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
+    "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
+    "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
+$("$here/scripts/vendor.sh" "$dir/vendor/tlsf" "$(pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
+# Third-party headers are system headers to the strict warnings.
+ui_includes="-isystem $luau/VM/include -isystem $luau/Compiler/include -isystem $dcimgui/src -isystem $tlsf"
+
 # compile <source> <object name> <flags...>: first-party code, held to the strict warnings.
 compile() {
     src=$1 name=$2
@@ -106,19 +142,27 @@ for name in $headless_sources; do compile "$here/client/src/$name.c" "$name"; do
 $cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_capi.a" $ldflags
 built="$dir/client$exe_suffix"
 
+# shellcheck disable=SC2086
+for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
+# Linked as C++, which Luau and Dear ImGui are written in.
+# shellcheck disable=SC2046,SC2086
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform $ui_sources) $vendor_objects \
+    "$target_dir/libmork_capi.a" $ldflags
+built="$built, $dir/ui-test$exe_suffix"
+
 if [ "$build_window" = yes ]; then
     # sokol is third-party: its own relaxed flags, compiled once, never with -Werror, and its
     # headers are system headers to the strict warnings.
     # shellcheck disable=SC2086
-    $cc -std=gnu17 -w $cflags $window_cflags -I"$sokol" -I"$sokol/util" -c "$here/client/vendor/sokol_impl.c" \
-        -o "$dir/obj/sokol_impl.o"
+    $cc -std=gnu17 -w $cflags $window_cflags -I"$sokol" -I"$sokol/util" -I"$dcimgui/src" \
+        -c "$here/client/vendor/sokol_impl.c" -o "$dir/obj/sokol_impl.o"
     for name in $window_sources; do
         # shellcheck disable=SC2086
-        compile "$here/client/src/$name.c" "$name" -isystem "$sokol" -isystem "$sokol/util" $window_cflags
+        compile "$here/client/src/$name.c" "$name" -isystem "$sokol" -isystem "$sokol/util" $ui_includes $window_cflags
     done
     # shellcheck disable=SC2046,SC2086
-    $cc $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources) "$dir/obj/sokol_impl.o" \
-        "$target_dir/libmork_capi.a" $ldflags $window_ldflags
+    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $ui_sources) "$dir/obj/sokol_impl.o" \
+        $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi
 
