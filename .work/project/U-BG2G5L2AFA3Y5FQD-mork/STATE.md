@@ -59,3 +59,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 drive: CI moves to GitHub (owner); its first run failed (gcc 13 lacks -std=c23, empty cargo cache path); a coder is fixing it
 - 2026-12-04 drive: closed bench-stamp; CI green on GitHub
 - 2026-12-04 drive: closed block-lifecycle (D-VJ4AJBXXRDPTBKNA) and the world slice
+- 2026-12-04 drive: closed server-sim-decision (D-NQZOY45L24TQMRQ7); world server rework is B-MUUEVTDCI6YLCOR6
