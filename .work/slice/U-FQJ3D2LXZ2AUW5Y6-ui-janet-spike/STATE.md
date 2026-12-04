@@ -48,3 +48,4 @@ Independent adversarial review of the host (escape and DoS hunting). Then step 3
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 independent review of the step-2 host found client crashes (ImGui asserts on titles/ids, window-count overflow), hangs in uninterruptible C built-ins (deep compare on DAGs) and in the walker (shared subtrees), and over-eager parking; report in host-review.md
