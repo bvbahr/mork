@@ -54,3 +54,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 drive: owner set 60 fps at a 720p world render; budgets drafted as D-CBCY4M2MH23FPM7A, awaiting the owner's acceptance
 - 2026-12-04 drive: budgets accepted by the owner (D-CBCY4M2MH23FPM7A); task closed
 - 2026-12-04 drive: worker spike merged and closed (D-AHGQ7ATNXARUGNTS)
+- 2026-12-04 drive: foundation fixed and pushed as slice/foundation; gated on the owner (no CI runner on Gitea, PILLARS.md, shutdown wait)

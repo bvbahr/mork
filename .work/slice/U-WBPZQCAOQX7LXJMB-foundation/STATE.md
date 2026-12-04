@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-04
+awaiting: owner
 success_criteria:
   - A Cargo workspace for core and server, the C client and the generated header, laid out as the stack decisions say, build from mise tasks on Linux and cross-build for Windows
   - mise tasks setup, build, run, test, check, shot and bench exist; a pre-commit check runs within a stated time budget; CI on Linux runs the suite and the Windows cross-build, green on a clean clone
@@ -36,13 +37,13 @@ Opens shared-world, after founding-spikes settles the toolchains. Port skelly's 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+awaiting the owner on the CI runner, PILLARS.md and the shutdown wait, asked on /opt/coding/share/mork/drive-calls/2026-12-04-foundation.ask.json; Opus verification of the fix round runs meanwhile
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch worktree-agent-a924e5d90f4c5a1fa (7aeb2de..0c9de62): workspace core/server/tools-assets, C client, mise tasks, pre-commit hook, CI workflow, PILLARS.md, skelly-assets pin. Lead run on the tip: check + test pass, suite 10 s of 120 s warm (46 s on a clean clone per the coder). Three scenario tests (clean join, 25 ms / 20 % loss, quit while connected) read tick and bandwidth counters; crash log checked by a SIGABRT scenario; Windows client passes under wine. CI verified locally only. Full-branch Opus review running.
 - Full-branch Opus review: merge after fixes. Blockers: rustfmt/clippy missing from the pinned toolchain (CI would fail), CI never run. Should-fix: budget counts cold builds, worktrees share one MORK_BUILD (header and run-folder races), shutdown during Closing drops the goodbye, double init is UB, join-tick race hidden by +2, counters cannot give p99 tick or per-player kbit/s, Debian-only paths and no glibc floor check, content loading and the C-API crate split, PILLARS.md copies drifting facts, values in code. Sent back to the coder; branch to be pushed for a real CI run before merge.
+- Fix round bc8e193, 67713c6 (all 13 findings). Lead run on the tip: check + test pass, suite 7 s of 120 s; coder's clean clone 93 s total cold. Pushed as origin slice/foundation. origin is Gitea (gitea.lan.bjro.dev), not GitHub: Actions enabled but no run has ever happened on mork or the sibling repos, so no runner; criterion 2's CI run needs the owner. Opus verification of the fix round running.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
