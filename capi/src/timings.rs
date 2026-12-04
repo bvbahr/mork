@@ -3,6 +3,9 @@
 //! own systems; the client times its own and hands the core the durations, so one histogram
 //! mechanism serves both languages and lives in the process block.
 
+// The timings are made in their place in the client's block.
+#![allow(unsafe_code)]
+
 use std::time::Duration;
 
 use mork_core::metrics::{Histogram, MorkSummary};
@@ -51,15 +54,12 @@ impl MorkTiming {
     pub fn from_code(code: u32) -> Option<Self> {
         Self::ALL.into_iter().find(|timing| *timing as u32 == code)
     }
-
-    /// Whether the client records it, rather than the core.
-    pub fn is_the_clients(self) -> bool {
-        !matches!(self, Self::Pump | Self::WorkerJob | Self::WorkerLatency)
-    }
 }
 
-/// The histograms of the timings the API thread records; the workers' live in their pool.
-#[derive(Default)]
+/// The histograms of the timings the API thread records; the workers' live in their pool. Six
+/// histograms are about a hundred kilobytes, so they are made in their place in the block
+/// (`init_in_place`), never on a stack.
+#[cfg_attr(test, derive(Default))]
 pub struct Timings {
     pump: Histogram,
     frame: Histogram,
@@ -70,16 +70,31 @@ pub struct Timings {
 }
 
 impl Timings {
-    /// Counts a duration of one of the timings the API thread records; false for a worker's.
-    pub fn record(&self, timing: MorkTiming, duration: Duration) -> bool {
+    /// Makes empty timings at `at`.
+    ///
+    /// # Safety
+    /// `at` must be valid for a write of a `Timings` and aligned for one.
+    pub unsafe fn init_in_place(at: *mut Self) {
+        // SAFETY: the caller guarantees the place. Every field is a histogram of atomic counters
+        // only, and all of them at zero is an empty histogram.
+        unsafe { at.write_bytes(0, 1) };
+    }
+
+    /// Counts the core's own pump.
+    pub fn record_pump(&self, duration: Duration) {
+        self.pump.record(duration);
+    }
+
+    /// Counts a duration the client measured; false for a timing the core measures itself. This is
+    /// the one place that says which timings are the client's.
+    pub fn record_clients(&self, timing: MorkTiming, duration: Duration) -> bool {
         let histogram = match timing {
-            MorkTiming::Pump => &self.pump,
             MorkTiming::Frame => &self.frame,
             MorkTiming::FrameInterval => &self.frame_interval,
             MorkTiming::Visit => &self.visit,
             MorkTiming::Draw => &self.draw,
             MorkTiming::Gpu => &self.gpu,
-            MorkTiming::WorkerJob | MorkTiming::WorkerLatency => return false,
+            MorkTiming::Pump | MorkTiming::WorkerJob | MorkTiming::WorkerLatency => return false,
         };
         histogram.record(duration);
         true
@@ -115,12 +130,28 @@ mod tests {
     }
 
     #[test]
-    fn the_api_thread_records_what_the_client_measures_and_the_pump() {
+    fn the_client_records_its_own_timings_and_not_the_cores() {
         let (timings, pool) = (Timings::default(), Pool::new());
+        let cores = [MorkTiming::Pump, MorkTiming::WorkerJob, MorkTiming::WorkerLatency];
         for timing in MorkTiming::ALL {
-            let recorded = timings.record(timing, Duration::from_micros(5));
-            assert_eq!(recorded, timing.is_the_clients() || timing == MorkTiming::Pump, "{timing:?}");
+            let recorded = timings.record_clients(timing, Duration::from_micros(5));
+            assert_eq!(recorded, !cores.contains(&timing), "{timing:?}");
             assert_eq!(timings.summary(timing, &pool).count, u64::from(recorded), "{timing:?}");
+        }
+        timings.record_pump(Duration::from_micros(5));
+        assert_eq!(timings.summary(MorkTiming::Pump, &pool).count, 1);
+    }
+
+    #[test]
+    fn timings_made_in_place_are_empty() {
+        let mut place = std::mem::MaybeUninit::<Timings>::uninit();
+        // SAFETY: the place is a `Timings`' own.
+        unsafe { Timings::init_in_place(place.as_mut_ptr()) };
+        // SAFETY: just made.
+        let timings = unsafe { place.assume_init_ref() };
+        let pool = Pool::new();
+        for timing in [MorkTiming::Pump, MorkTiming::Frame, MorkTiming::Gpu] {
+            assert_eq!(timings.summary(timing, &pool).count, 0, "{timing:?}");
         }
     }
 }

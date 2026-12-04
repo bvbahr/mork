@@ -172,6 +172,7 @@ pub struct MorkView {
 pub struct MorkCore {
     shared: Shared,
     pool: Pool,
+    timings: Timings,
     api: CoreApi,
 }
 
@@ -187,7 +188,7 @@ pub struct CoreApi {
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
-    timings: Timings,
+    timings: &'static Timings,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -246,12 +247,15 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     let handle = runtime.handle().clone();
     let at = core.as_ptr();
     // SAFETY: the block is large enough and aligned, checked above. `shared` is written first,
-    // in its place, because `api` refers to it; the block outlives the runtime, which `shutdown`
+    // in its place, because `api` refers to it, as it does to the pool and the timings, which are
+    // made in their places too; the block outlives the runtime, which `shutdown`
     // ends before the client frees it.
     unsafe {
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
         addr_of_mut!((*at).pool).write(Pool::new());
+        Timings::init_in_place(addr_of_mut!((*at).timings));
+        let timings: &'static Timings = &*addr_of!((*at).timings);
         let shared: &'static Shared = &*addr_of!((*at).shared);
         let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
         let pool: &'static Pool = &*pool_at.as_ptr();
@@ -265,7 +269,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
-            timings: Timings::default(),
+            timings,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
@@ -456,9 +460,10 @@ impl CoreApi {
     /// Counts a duration the client measured, for the timing whose code it names. Only the
     /// client's own timings take one: the core measures the rest itself.
     pub fn record_timing(&self, code: u32, duration: Duration) -> MorkResult {
-        match MorkTiming::from_code(code).filter(|timing| timing.is_the_clients()) {
-            Some(timing) if self.timings.record(timing, duration) => MorkResult::Ok,
-            _ => MorkResult::BadArgument,
+        if MorkTiming::from_code(code).is_some_and(|timing| self.timings.record_clients(timing, duration)) {
+            MorkResult::Ok
+        } else {
+            MorkResult::BadArgument
         }
     }
 
@@ -472,7 +477,7 @@ impl CoreApi {
     pub fn pump(&mut self) {
         let started = Instant::now();
         self.pump_untimed();
-        self.timings.record(MorkTiming::Pump, started.elapsed());
+        self.timings.record_pump(started.elapsed());
     }
 
     fn pump_untimed(&mut self) {
