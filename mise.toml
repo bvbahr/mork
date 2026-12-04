@@ -1,0 +1,6 @@
+[tools]
+# One place for every toolchain pin. The Windows target rides on the Rust entry so that
+# `mise install` provides it; the system-level prerequisites live in mise-tasks/prerequisites.tsv.
+rust = { version = "1.99.1", profile = "minimal", targets = "x86_64-pc-windows-gnu" }
+# The C compiler and linker for both Linux and Windows builds, through `zig cc`.
+zig = "0.17.1"

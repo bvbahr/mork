@@ -30,6 +30,11 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- `mise run doctor` on this machine lists 16 prerequisites with why and fix; 15 ok, clang MISSING (the mise shim exists but no clang is installed); exits 1.
+- `mise run setup` runs `mise install`, prints `sudo apt install clang`, runs doctor, exits with its status; a second run gives the same output.
+- Version checks verified by hand: `cbindgen==0.28.0` gives WRONG VERSION, `zig>=9.0` gives WRONG VERSION, `cbindgen==0.27.0` ok.
+- shellcheck 0.11.0 reports nothing on the three scripts.
+- Adding a prerequisite is one line of `mise-tasks/prerequisites.tsv`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -42,3 +47,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 root mise.toml pins Rust (with the windows-gnu target) and zig; doctor and setup tasks read mise-tasks/prerequisites.tsv
