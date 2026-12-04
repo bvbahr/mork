@@ -10,7 +10,7 @@ set -eu
 variant=${1:-linux}
 
 headless_sources="platform crash_log launch visit headless_main"
-window_sources="platform crash_log launch visit window_main shot png"
+window_sources="platform crash_log launch visit window_main shot png gpu"
 build_window=yes
 sokol=$deps_dir/sokol
 

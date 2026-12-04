@@ -1,5 +1,5 @@
 # The only angle-bracket headers the client's own sources may include: the C standard library,
-# the platform's few system interfaces, and the GL header the screenshot readback needs.
+# the platform's few system interfaces, and the GL header the screenshot readback and the GPU report need.
 # Anything else gets added here on purpose, in review.
 errno.h
 inttypes.h
