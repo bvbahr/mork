@@ -40,6 +40,7 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - Step 4 (spike/ui-janet 5fa476f): footprint grids with rotation, rog1's grid rules ported to a Rust core staticlib and passing rog1's cases, stacks (merge, split, per-kind limits from content) and pile pockets, a three-column screen (person | selected item details and actions with disabled reasons | vicinity with a plank pile and a crate). Fit ghost (green, red, amber merge) previewed on the render thread through the core: 2 us p50 per hover. Script frame p50/p99 1.32/2.30 ms, render draw 0.085/0.28 ms. Suite 46 s; TSan 0 reports
 - step 5 (591a119 on spike/ui-janet): skelly-style three-pane inventory with weighted panes and splitters, timed moves with progress bar and Stop, find box dimming non-matches, floor pile as counted rows with join previews, keyboard play (Tab into panes, arrows, space), shortened names; shots reviewed by the agent. Script frame on this host (panel thread CPU, p50/p99): 0.74/1.14 ms on the new inventory, GC 0.16/0.45 ms, heap 326 KiB, after dc00a5c let the VM drop the core library image (GC had been about half of each frame: 1.08/2.07 ms before). Suite 33 s normal, 35 s ASan+UBSan, all passing.
 - rob1 at 591a119 (Xvfb, since the client has no headless GPU path yet; script-thread CPU times do not depend on it): bench 200-item tree frame 0.97/1.21 ms p50/p99 (1.24/1.51 at e2e4406), of which ui call 0.60/0.73, tree build 0.13/0.17, GC 0.23/0.34 (0.52/0.70 before dc00a5c), heap 308 KiB flat; HUD thread 0.13/0.16 ms. Suite 25–27 s: 12 core tests and 73 adversarial scripts pass; reload and abandon failed in both runs (at e2e4406 reload failed 1 in 3, abandon 0 in 3) — fixed sleeps racing a 4.3 s Xvfb start.
+- fix round (80801bd on spike/ui-janet): the review's findings fixed (tables nest at most 8 deep, built and drawn; at most 4 inputs with text freed when gone; a double click sends no extra click; :panes takes a measured :footer; pile text comes from the script; timed bars take elapsed and duration), 76 adversarial scripts incl. the step-5 nodes; bar text centred and fixed with an outline (owner's ask); headless on the GPU through EGL with Xvfb only on exit 3; checks wait for the client's 'panel: loaded' line through waitfor. This host, RTX 3080 Ti headless: suite 11 s normal, 12 s ASan, 20 s on the Xvfb fallback, TSan 8 runs clean; bench script frame 0.59/0.78 ms p50/p99. Window input path (src/imgui_window.c) has no automated check: needs a hand run of mise run inventory.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -59,6 +60,10 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - [ ] perf: gap: script frame p99 1.14 ms on this host, over the 1 ms target; next is cutting what ui allocates per frame
 - [ ] backlog: reload and other checks race the client's start with fixed sleeps; rob1 (4.3 s Xvfb start) fails reload 1 run in 3. Checks wait for a ready line instead.
 - [ ] backlog: the UI client renders through Xvfb (llvmpipe) when headless; adopt the EGL device path the other spikes use
+- [ ] learning: headless frames run unpaced, so a bench needs a wall-time bound or the script thread is barely timed
+- [ ] learning: sokol_imgui must be built without sokol_app to run headless; the client feeds ImGui the window's input itself
+- [ ] decision: libEGL stays loaded at exit, unlike chunk-light's seam: unloading it shows the NVIDIA driver's memory as leaked under ASan and fails TSan
+- [ ] backlog: perf: cut what the inventory's ui allocates per frame (script frame p99 over 1 ms)
 
 ## Log
 - 2026-12-04 initialized
