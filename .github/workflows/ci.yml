@@ -8,9 +8,8 @@ on:
 permissions:
   contents: read
 
-# This runs on a self-hosted Gitea. The mise action would send the workflow's token to api.github.com
-# to look up tool releases, and on Gitea that token is Gitea's: so the action is given none.
-# The runner needs the ubuntu-24.04 label and its cache server enabled, for rust-cache.
+# The mise action looks tool releases up on api.github.com; it is given the workflow's token so
+# those calls are not held to the anonymous rate limit, which a shared runner exhausts.
 env:
   # One folder inside the workspace for everything a build makes. mise.toml keys the checkout's own
   # folder inside it, so each job asks mise where cargo builds and hands that to the cache.
@@ -22,14 +21,18 @@ jobs:
     # Loose until a first run shows how long the tool installs take; tighten it then.
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: System packages
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc binutils curl xvfb pkg-config libgl-dev libx11-dev libxi-dev libxcursor-dev
-      - uses: jdx/mise-action@v2
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-14 binutils curl xvfb pkg-config libgl-dev libx11-dev libxi-dev libxcursor-dev
+      # The scripts call plain gcc and need the floor in mise-tasks/prerequisites.tsv; 24.04's default
+      # gcc 13 does not take -std=c23.
+      - name: Make gcc 14 the default
+        run: sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
+      - uses: jdx/mise-action@v5
         with:
-          github_token: ""
+          github_token: ${{ github.token }}
       - name: Locate the cargo target
-        run: echo "CARGO_TARGET_RELATIVE=$(realpath --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
+        run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
@@ -44,12 +47,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
         with:
-          github_token: ""
+          github_token: ${{ github.token }}
       - name: Locate the cargo target
-        run: echo "CARGO_TARGET_RELATIVE=$(realpath --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
+        run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
