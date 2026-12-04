@@ -1,16 +1,18 @@
 #!/bin/sh
 # Compiles third-party sources into <obj dir>, in parallel, and prints the objects:
-# `vendor.sh <obj dir> <compiler and flags> <sources...>`. They are never held to the client's own
-# warnings. A pinned dependency changes only with its pin, so an object is rebuilt only when its
-# source is newer or the command that builds it changed; a cold build of Luau and ImGui is slow.
+# `vendor.sh <obj dir> <pin> <compiler and flags> <sources...>`, where <pin> names what the sources
+# are, such as the dependency's pinned commit. They are never held to the client's own warnings. A
+# cold build of Luau and ImGui is slow, so an object is rebuilt only when its source is newer, or
+# when the pin or the command changed: a new pin changes headers that no object's time tracks.
 set -eu
-obj_dir=$1 command=$2
-shift 2
+obj_dir=$1 pin=$2 command=$3
+shift 3
 mkdir -p "$obj_dir"
-stamp=$obj_dir/command
-if [ "$(cat "$stamp" 2> /dev/null || true)" != "$command" ]; then
+stamp=$obj_dir/stamp
+built_from=$(printf '%s\n%s' "$pin" "$command")
+if [ "$(cat "$stamp" 2> /dev/null || true)" != "$built_from" ]; then
     find "$obj_dir" -name '*.o' -delete
-    printf '%s\n' "$command" > "$stamp"
+    printf '%s\n' "$built_from" > "$stamp"
 fi
 # An object is named by its source's path, as two folders of one dependency may share a file name.
 object() { printf '%s/%s.o\n' "$obj_dir" "$(printf %s "$1" | tr / _)"; }

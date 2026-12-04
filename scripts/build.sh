@@ -111,13 +111,17 @@ luau_includes="-I$luau/Common/include -I$luau/Ast/include -I$luau/Bytecode/inclu
 -I$luau/VM/include -I$luau/VM/src"
 # The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets.
 imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS"
+# A dependency's commit, as client/deps.pin names it.
+pin() { awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin"; }
+luau_config=$here/client/vendor/luau_config.h
 # shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
-vendor_objects="$("$here/scripts/vendor.sh" "$dir/vendor/luau" \
-    "$cxx -std=c++17 -w $opt $vendor_sanitize -include $here/client/vendor/luau_config.h $luau_includes" $luau_sources)
-$("$here/scripts/vendor.sh" "$dir/vendor/imgui" "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
+vendor_objects="$("$here/scripts/vendor.sh" "$dir/vendor/luau" "$(pin luau) $(cksum < "$luau_config")" \
+    "$cxx -std=c++17 -w $opt $vendor_sanitize -include $luau_config $luau_includes" $luau_sources)
+$("$here/scripts/vendor.sh" "$dir/vendor/imgui" "$(pin dcimgui)" \
+    "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
     "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
     "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
-$("$here/scripts/vendor.sh" "$dir/vendor/tlsf" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
+$("$here/scripts/vendor.sh" "$dir/vendor/tlsf" "$(pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
 # Third-party headers are system headers to the strict warnings.
 ui_includes="-isystem $luau/VM/include -isystem $luau/Compiler/include -isystem $dcimgui/src -isystem $tlsf"
 
