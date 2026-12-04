@@ -36,9 +36,9 @@ int main(int argc, char **argv)
             pumped = false;
             break;
         }
-        uint64_t visit_start = now_ns();
+        uint64_t visit_start = thread_cpu_ns();
         visit_step(&visit);
-        report_timing(host.core, MorkTiming_Visit, now_ns() - visit_start);
+        report_timing(host.core, MorkTiming_Visit, thread_cpu_ns() - visit_start);
         if (options.crash_test && visit.stage == VISIT_LISTEN) {
             /* The signal a failed assert raises, in the middle of a visit, so the server loses a
                session it had; a bad pointer would be caught by the sanitizers first. */

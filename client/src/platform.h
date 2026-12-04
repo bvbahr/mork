@@ -16,6 +16,11 @@ void sleep_ms(unsigned milliseconds);
 uint64_t now_ns(void);
 uint64_t now_ms(void);
 
+/* Nanoseconds of CPU the calling thread has used. A thread that waits on the driver, as a frame
+   does for the screen, uses none, so this measures the work and not the wait. Windows counts it
+   only at each scheduler tick (about 16 ms), so there a short span reads as 0 or a tick. */
+uint64_t thread_cpu_ns(void);
+
 /* The process's resident memory, in bytes, stored in `out`; false when the system will not say. */
 bool resident_bytes(uint64_t *out);
 

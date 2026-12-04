@@ -59,6 +59,8 @@ static struct {
 
 static void init(void)
 {
+    /* What the window and its graphics context took, apart from the rest of the first frame. */
+    report_mark("launch-to-init", app.launch_ns);
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
     gpu_report();
@@ -98,8 +100,11 @@ static void frame(void)
     if (app.host.core == nullptr) {
         return;
     }
+    /* The scopes count the main thread's CPU, as the budget does: the driver makes a frame wait
+       for the screen inside whichever call first needs the GPU, and that wait is no system's. */
     MorkCore *core = app.host.core;
     uint64_t start = now_ns();
+    uint64_t cpu_start = thread_cpu_ns();
     bool first = app.frame_start_ns == 0;
     if (!first) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
@@ -114,9 +119,9 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
-    uint64_t visit_start = now_ns();
+    uint64_t visit_start = thread_cpu_ns();
     visit_step(&app.visit);
-    report_timing(core, MorkTiming_Visit, now_ns() - visit_start);
+    report_timing(core, MorkTiming_Visit, thread_cpu_ns() - visit_start);
 
     uint64_t gpu_ns = 0;
     if (gpu_timer_begin(&gpu_ns)) {
@@ -126,10 +131,10 @@ static void frame(void)
         .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { 0.06f, 0.07f, 0.10f, 1.0f } } },
         .swapchain = sglue_swapchain(),
     });
-    uint64_t draw_start = now_ns();
+    uint64_t draw_start = thread_cpu_ns();
     draw_text(view);
     sdtx_draw();
-    report_timing(core, MorkTiming_Draw, now_ns() - draw_start);
+    report_timing(core, MorkTiming_Draw, thread_cpu_ns() - draw_start);
     sg_end_pass();
     gpu_timer_end();
 
@@ -141,7 +146,7 @@ static void frame(void)
         sapp_request_quit();
     }
     sg_commit();
-    report_timing(core, MorkTiming_Frame, now_ns() - start);
+    report_timing(core, MorkTiming_Frame, thread_cpu_ns() - cpu_start);
     if (first) {
         report_mark("launch-to-first-frame", app.launch_ns);
     }

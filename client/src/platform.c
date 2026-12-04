@@ -78,6 +78,28 @@ uint64_t now_ms(void)
     return now_ns() / NANOS_PER_MILLI;
 }
 
+uint64_t thread_cpu_ns(void)
+{
+#ifdef _WIN32
+    /* Kernel and user time, in units of 100 ns. */
+    constexpr uint64_t NANOS_PER_FILETIME_UNIT = 100u;
+    FILETIME created;
+    FILETIME exited;
+    FILETIME kernel;
+    FILETIME user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        return 0;
+    }
+    uint64_t units = ((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime)
+                     + ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime);
+    return units * NANOS_PER_FILETIME_UNIT;
+#else
+    struct timespec used;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used);
+    return (uint64_t)used.tv_sec * NANOS_PER_SECOND + (uint64_t)used.tv_nsec;
+#endif
+}
+
 bool resident_bytes(uint64_t *out)
 {
 #ifdef _WIN32

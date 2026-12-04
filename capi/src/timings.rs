@@ -9,23 +9,26 @@ use mork_core::metrics::{Histogram, MorkSummary};
 use mork_core::workers::Pool;
 
 /// What a timing measures. The core measures the first ones itself; the client records the rest.
-/// Codes are appended, never renumbered: the client compiles them in.
+/// The client's main-thread systems count that thread's CPU, not the wall clock: the graphics driver
+/// makes a frame wait for the screen inside whichever call first needs the GPU, and that wait
+/// belongs to no system. Codes are appended, never renumbered: the client compiles them in.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MorkTiming {
-    /// One pump: the runtime's events merged and the replica advanced.
+    /// One pump: the runtime's events merged and the replica advanced, by the wall clock; it never
+    /// waits on the GPU.
     Pump = 0,
     /// A worker's job, from its start to its end.
     WorkerJob = 1,
     /// A worker's job, from its request to its completion.
     WorkerLatency = 2,
-    /// A frame's work on the main thread, from the frame's start to its commit.
+    /// The main thread's CPU over a frame, from its start to its commit.
     Frame = 3,
-    /// From one frame's start to the next one's.
+    /// From one frame's start to the next one's, by the wall clock: the frame rate as seen.
     FrameInterval = 4,
-    /// The visit's step: what the client does with the view.
+    /// The main thread's CPU on the visit's step: what the client does with the view.
     Visit = 5,
-    /// Recording the frame's draws.
+    /// The main thread's CPU recording the frame's draws.
     Draw = 6,
     /// The GPU's time on a frame, from timer queries.
     Gpu = 7,
