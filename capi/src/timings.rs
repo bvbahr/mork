@@ -33,7 +33,7 @@ pub enum MorkTiming {
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
