@@ -1,7 +1,7 @@
 // Writes the conformance fixtures: `node gen.mjs <out dir> <mob build dir>`, the mobs first built into the latter
 // from the pinned skelly-assets checkout.
 //
-//   manifest.json        the pinned skelly-assets tag and commit, the generator's digest, each mob's role clip paths,
+//   manifest.json        the pinned reference's tags and commits, the generator's digest, each mob's role clip paths,
 //                        and the case counts
 //   mobs/<name>.body.json, mobs/<name>.clips.json
 //                        the inputs the composer reads, in skelly-assets' built format, minus the voxel lists
@@ -187,7 +187,7 @@ if (worst > SK_AGREEMENT) throw new Error(`skelly's posedActor differs from the 
 write('orchestrated.json', orchestrated);
 
 write('manifest.json', {
-  skellyAssets: ref.PINNED,
+  reference: ref.PINNED,
   generator: generator(),
   node: process.version,
   mobs: mobs.all,

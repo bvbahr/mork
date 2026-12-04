@@ -11,40 +11,33 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-// Where the sources are checked out is the host's business: no repo file names a host path.
+// scripts/fixtures.sh chooses the checkouts and has checked that they are at the pin, clean and prepared.
 const required = (name, what) => {
   const value = process.env[name];
-  if (!value) throw new Error(`set ${name} to ${what}`);
+  if (!value) throw new Error(`set ${name} to ${what}: run scripts/fixtures.sh, which does`);
   return value;
 };
-export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the release skelly-assets.pin names');
+export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the commit reference.pin names');
 export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's posedActor cross-checks the reference");
 export const PACK = 'skelly.bestiary';
 
-// Read-only: git would otherwise refresh the checkout's index.
-const git = (...args) => execFileSync('git', ['--no-optional-locks', '-C', ASSETS, ...args], { encoding: 'utf8' }).trim();
-
-/** The release skelly-assets.pin names: its tag and commit. */
+/** The commits reference.pin names, by repository: { tag, commit } for each. */
 export const PINNED = (() => {
-  const text = fs.readFileSync(path.join(import.meta.dirname, 'skelly-assets.pin'), 'utf8');
-  const [tag, commit] = text.split('\n').find((line) => line.trim() && !line.startsWith('#')).trim().split(/\s+/);
-  return { tag, commit };
+  const text = fs.readFileSync(path.join(import.meta.dirname, 'reference.pin'), 'utf8');
+  const lines = text.split('\n').filter((line) => line.trim() && !line.startsWith('#'));
+  return Object.fromEntries(
+    lines.map((line) => {
+      const [name, tag, commit] = line.trim().split(/\s+/);
+      return [name, { tag, commit }];
+    }),
+  );
 })();
 
 const tools = path.join(ASSETS, 'tools');
 
-// A checkout off the pin, or with edits, would build other mobs than the release's.
-const head = git('rev-parse', 'HEAD');
-if (head !== PINNED.commit) {
-  throw new Error(`${ASSETS} is at ${head}, not ${PINNED.tag} (${PINNED.commit}): check out ${PINNED.tag}`);
-}
-if (git('status', '--porcelain', '--untracked-files=no')) throw new Error(`${ASSETS} has local changes`);
-
-// The mob build and the composer's modules import the Jsonnet twins of the mob models, and the tools' packages, the
-// pinned Jsonnet compiler among them. skelly-assets ignores both, so a fresh checkout has neither until its model build
-// has run once, and twins left by another release's build would pass for this one's.
-const rebuild = `run ${path.join(tools, 'build_models.sh')}`;
-if (!fs.existsSync(path.join(tools, 'node_modules'))) throw new Error(`${ASSETS} has no tools/node_modules: ${rebuild}`);
+// The mob build and the composer's modules import the Jsonnet twins of the mob models. skelly-assets ignores them, so
+// twins left by another release's build would pass for this one's unless compared with what the Jsonnet compiles to.
+const rebuild = `run node ${path.join(tools, 'sources.mjs')}`;
 const { compileJsonnetFiles } = await import(path.join(tools, 'jsonnet/index.mjs'));
 
 /** The mob models' twins that are not what their Jsonnet compiles to now, as paths in the checkout. */
