@@ -40,6 +40,7 @@ A mise task that builds the release bundle here (binaries plus content and the b
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch a7d063c: mise run deploy <unit> bench|shot|client-test builds a bundle laid out like a built checkout (61 MB unstripped), ships it to MORK_DEPLOY_HOST under <unit>-<commit>, runs it, brings logs back. On rob1: shot visit OK (xvfb), client-test's four scenarios pass, bench 402 ticks none missed; 9 s, 9 s and 24 s start to logs back with a cached build; rob1's non-interactive PATH has no mise, cargo, zig or git. check passes. Opus review pending.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
