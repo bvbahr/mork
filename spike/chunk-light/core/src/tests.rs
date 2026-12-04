@@ -214,6 +214,13 @@ fn night_is_dark_underground_and_moonlit_outside() {
     assert_eq!(world.cone_light(&cone, at(c.offset([2, 2, -2]))), 0, "outside the cone");
     world.set_block(c.offset([1, 0, 0]), STONE).expect("loaded");
     assert_eq!(world.perceived_light(target, moon, &[cone]), 0);
+
+    // The pillar is what a ray from the wall strikes; the box's wall is past it.
+    let hit = world.raycast(cone.origin, cone.direction, 16.0).expect("the pillar");
+    assert_eq!((hit.voxel, hit.before), (c.offset([1, 0, 0]), c));
+    let up = world.raycast(at(c), [0.0, 1.0, 0.0], 16.0).expect("the ceiling");
+    assert_eq!(up.voxel, c.offset([0, 3, 0]));
+    assert_eq!(world.raycast(at(c), [0.0, 1.0, 0.0], 2.0), None, "short of the ceiling");
 }
 
 #[test]

@@ -240,6 +240,15 @@ pub fn plot_building(seed: u64, px: i32, pz: i32) -> Option<Building> {
     })
 }
 
+/// The first tower (ten storeys or more) on the plots within `plots` of the origin plot, scanning
+/// rows from the most negative corner: a landmark the bench and the client agree on.
+pub fn tower_near_origin(seed: u64, plots: i32) -> Option<Building> {
+    (-plots..plots)
+        .flat_map(|pz| (-plots..plots).map(move |px| (px, pz)))
+        .filter_map(|(px, pz)| plot_building(seed, px, pz))
+        .find(|b| b.storeys() >= 10)
+}
+
 pub fn building_at(seed: u64, x: i32, z: i32) -> Option<Building> {
     plot_building(seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
 }

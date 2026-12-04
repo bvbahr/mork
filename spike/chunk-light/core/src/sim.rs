@@ -64,14 +64,53 @@ impl World {
         cones.iter().map(|c| self.cone_light(c, p)).fold(self.light_at(p, sky), u8::max)
     }
 
-    /// Whether the segment from `from` to `to` passes no opaque voxel, the end voxels excluded:
-    /// an Amanatides-Woo walk in `from`'s chunk frame. Unloaded voxels block.
+    /// Whether the segment from `from` to `to` passes no opaque voxel, the end voxels excluded.
+    /// Unloaded voxels block.
     pub fn clear_line(&self, from: WorldPos, to: WorldPos) -> bool {
-        let base = from.chunk.voxel(0);
+        let target = to.voxel();
+        VoxelWalk::new(from, to)
+            .take_while(|&v| v != target)
+            .all(|v| self.block(v).is_some_and(|id| !is_opaque(id)))
+    }
+
+    /// The first opaque voxel within `range` voxels of `from` along unit `direction`, and the
+    /// voxel just before it, where a placed block would go. Unloaded voxels end the ray.
+    pub fn raycast(&self, from: WorldPos, direction: [f32; 3], range: f32) -> Option<Hit> {
+        let mut before = from.voxel();
+        for v in VoxelWalk::new(from, from.translated(direction.map(|c| c * range))) {
+            if is_opaque(self.block(v)?) {
+                return Some(Hit { voxel: v, before });
+            }
+            before = v;
+        }
+        None
+    }
+}
+
+/// What a ray struck: the opaque voxel, and the open one it came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub voxel: VoxelPos,
+    pub before: VoxelPos,
+}
+
+/// The voxels a segment passes through after its first, up to and including its last: an
+/// Amanatides-Woo walk in the start's chunk frame, so it is as exact far out as at the origin.
+struct VoxelWalk {
+    base: VoxelPos,
+    v: [i32; 3],
+    step: [i32; 3],
+    t_max: [f32; 3],
+    t_delta: [f32; 3],
+    left: i32,
+}
+
+impl VoxelWalk {
+    fn new(from: WorldPos, to: WorldPos) -> Self {
         let a = from.offset;
         let b = to.relative_to(from.chunk);
         let cell = |p: [f32; 3]| p.map(|c| c.floor() as i32);
-        let (mut v, target) = (cell(a), cell(b));
+        let (v, target) = (cell(a), cell(b));
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let mut step = [0i32; 3];
         let mut t_max = [f32::INFINITY; 3];
@@ -87,25 +126,29 @@ impl World {
                 t_delta[k] = -1.0 / d[k];
             }
         }
-        let steps = (0..3).map(|k| (target[k] - v[k]).abs()).sum::<i32>();
-        for _ in 0..steps {
-            let k = if t_max[0] < t_max[1] {
-                if t_max[0] < t_max[2] { 0 } else { 2 }
-            } else if t_max[1] < t_max[2] {
-                1
-            } else {
-                2
-            };
-            v[k] += step[k];
-            t_max[k] += t_delta[k];
-            if v == target {
-                return true;
-            }
-            match self.block(VoxelPos::new(base.x + v[0], base.y + v[1], base.z + v[2])) {
-                Some(id) if !is_opaque(id) => {}
-                _ => return false,
-            }
+        let left = (0..3).map(|k| (target[k] - v[k]).abs()).sum::<i32>();
+        Self { base: from.chunk.voxel(0), v, step, t_max, t_delta, left }
+    }
+}
+
+impl Iterator for VoxelWalk {
+    type Item = VoxelPos;
+
+    fn next(&mut self) -> Option<VoxelPos> {
+        if self.left == 0 {
+            return None;
         }
-        true
+        self.left -= 1;
+        let t = self.t_max;
+        let k = if t[0] < t[1] {
+            if t[0] < t[2] { 0 } else { 2 }
+        } else if t[1] < t[2] {
+            1
+        } else {
+            2
+        };
+        self.v[k] += self.step[k];
+        self.t_max[k] += self.t_delta[k];
+        Some(VoxelPos::new(self.base.x + self.v[0], self.base.y + self.v[1], self.base.z + self.v[2]))
     }
 }

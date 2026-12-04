@@ -4,6 +4,8 @@
 
 pub mod blocks;
 pub mod coords;
+#[cfg(not(feature = "edge32"))]
+pub mod ffi;
 pub mod hash;
 mod light;
 pub mod mesh;
