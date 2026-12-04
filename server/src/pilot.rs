@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn a_hold_never_refuses_a_client_that_stamps_within_the_lead() {
         // The client stamps the full lead, one input a tick, and its player waits far longer than the queue is deep.
-        let mut pilot = Pilot::new((LEAD as usize + 1) * 2);
+        let mut pilot = Pilot::new(LEAD as usize + 2);
         for seq in 1..=200 {
             let tick = u64::from(seq);
             assert_eq!(pilot.receive(forward(seq, tick + u64::from(LEAD)), tick, LEAD), Received::Waiting);

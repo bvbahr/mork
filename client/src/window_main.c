@@ -211,7 +211,7 @@ static void walk_event(const sapp_event *event)
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
         if (KEYS[i].code == event->key_code) {
             walk_key(&app.walk, KEYS[i].key, down);
-            app.walking = true;
+            app.walking = app.walking || down;
         }
     }
 }

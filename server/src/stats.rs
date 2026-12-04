@@ -57,7 +57,8 @@ pub struct ServerStats {
     /// Control messages held back because the client's input ring was full: the client was
     /// asking faster than the sim takes, and its stream waited.
     pub input_pushbacks: u64,
-    /// Inputs that reached the sim after the tick they were made for, and so took effect at the next.
+    /// Inputs that reached the sim after the tick they were made for, and so wait for the next
+    /// boundary: one of a burst is applied, the newest, and the others are replaced by it.
     pub inputs_late: u64,
     /// Ticks a player stood still for want of the chunks around it: its residency was behind.
     pub steps_held: u64,

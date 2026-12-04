@@ -1,7 +1,8 @@
 //! The generation pool: a fixed set of threads that build the chunk answers the sim dispatches,
 //! each into the answer slot its job names (the pattern of the core's workers). A thread
 //! generates, hashes and encodes in place and hands the slot to the client's network task; it
-//! never touches the sim's state, and the sim never waits for it.
+//! never touches the sim's state. The sim does not wait for an answer; it waits for a load, at
+//! the tick the load is due, if the thread has not built it by then (`residency`).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};

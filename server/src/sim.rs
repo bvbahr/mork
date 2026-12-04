@@ -196,10 +196,11 @@ pub(crate) struct Sim {
     step_seconds: f32,
 }
 
-/// How many inputs a player's queue holds: those stamped for every tick from now to the end of
-/// the lead window, and as many again that came late and wait for the next boundary.
+/// How many inputs a player's queue holds: one for every tick from now to the end of the lead
+/// window, and the one overdue input that stands for all the others, which are replaced by it as
+/// they come or folded into it while the player is held.
 fn input_room(content: &ServerContent) -> usize {
-    (content.players.input_lead_ticks as usize + 1) * 2
+    content.players.input_lead_ticks as usize + 2
 }
 
 impl Sim {
