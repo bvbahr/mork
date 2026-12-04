@@ -1,0 +1,13 @@
+[package]
+name = "mork-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "mork_core"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# Exposes mork_core_debug_panic to C, to show the panic hook.
+debug-api = []

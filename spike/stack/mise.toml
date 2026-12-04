@@ -1,0 +1,43 @@
+[tools]
+zig = "0.17.1"
+rust = { version = "1.99.1", targets = "x86_64-pc-windows-gnu" }
+
+[env]
+CARGO_TARGET_DIR = "/scratch/agent2/mork/build/stack-spike/cargo"
+WINEPREFIX = "/scratch/agent2/mork/wine"
+WINEDEBUG = "-all"
+
+[tasks.setup]
+description = "Check the toolchain: system cbindgen version, zig, Rust Windows target"
+run = "scripts/setup.sh"
+
+[tasks.build]
+description = "Build core, header, server and client for Linux (zig cc)"
+run = "scripts/build.sh linux"
+
+[tasks.build-asan]
+description = "Build the client with ASan+UBSan (system gcc: zig cc cannot link ASan)"
+run = "scripts/build.sh asan"
+
+[tasks.build-windows]
+description = "Cross-build core, server and client for x86_64-windows-gnu"
+run = "scripts/build.sh windows"
+
+[tasks.run]
+description = "Run client and server, fail if their worldgen digests differ"
+depends = ["build"]
+run = "scripts/compare.sh linux"
+
+[tasks.run-asan]
+description = "Run the ASan+UBSan client against the server digest"
+depends = ["build", "build-asan"]
+run = "scripts/compare.sh asan"
+
+[tasks.run-windows]
+description = "Run the Windows .exe files under wine; compare with the Linux digests"
+depends = ["build", "build-windows"]
+run = "scripts/compare.sh windows"
+
+[tasks.panic-demo]
+description = "Build the core with the debug API and show the panic hook's output"
+run = "scripts/panic-demo.sh"
