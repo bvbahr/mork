@@ -32,7 +32,7 @@ use tokio::runtime::{Builder, Runtime};
 use crate::actors::{self, Actors};
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 5;
+pub const MORK_API_VERSION: u32 = 6;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -210,6 +210,10 @@ pub struct MorkView {
     pub last_server_tick: u64,
     /// The terrain seed from the server's welcome; 0 before.
     pub terrain_seed: u64,
+    /// The actor the player is among those the server tells of, and how many ticks past the
+    /// server's an input may be stamped; from its welcome, 0 before.
+    pub player_actor: u32,
+    pub input_lead_ticks: u32,
     /// What the server announced in its welcome, or before it declined the join; zeroed before.
     /// The session block is sized from it.
     pub announcement: MorkAnnouncement,
@@ -627,10 +631,12 @@ impl CoreApi {
 
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Connected { tick_hz, tick, terrain_seed } => {
+            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks } => {
                 self.view.server_tick_hz = tick_hz;
                 self.view.join_tick = tick;
                 self.view.terrain_seed = terrain_seed;
+                self.view.player_actor = u32::from(actor);
+                self.view.input_lead_ticks = input_lead_ticks;
                 self.view.announcement = self.shared.announced();
                 self.view.state = MorkConnState::Connected;
             }
@@ -666,6 +672,8 @@ impl MorkView {
             ticks_received: 0,
             last_server_tick: 0,
             terrain_seed: 0,
+            player_actor: 0,
+            input_lead_ticks: 0,
             announcement: MorkAnnouncement::default(),
             refusal: MorkRefusal::None,
             session: MorkSessionState::Absent,

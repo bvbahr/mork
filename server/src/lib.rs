@@ -6,12 +6,15 @@
 
 #![forbid(unsafe_code)]
 
+mod actors;
 mod block;
 mod desk;
 mod gate;
 mod generation;
 mod lane;
 mod pacer;
+mod pilot;
+mod residency;
 mod server;
 mod session;
 mod sim;

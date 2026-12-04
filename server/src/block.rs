@@ -124,7 +124,7 @@ mod tests {
     use std::path::Path;
 
     use mork_core::announcement::MorkAnnouncement;
-    use mork_core::content::Content;
+    use mork_core::content::{Content, MovementContent};
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
@@ -140,6 +140,8 @@ mod tests {
         ServerOptions {
             listen: ([127, 0, 0, 1], 0).into(),
             content,
+            movement: MovementContent::load(&folder).expect("the shipped movement loads"),
+            player_kind: 0,
             link: None,
             stop_after_sessions: None,
             secret_seed: 0,
@@ -165,7 +167,11 @@ mod tests {
     type Change = fn(&mut ServerContent);
 
     /// Each capacity that sizes the block, changed alone.
-    const CAPACITIES: [(&str, Change); 9] = [
+    const CAPACITIES: [(&str, Change); 13] = [
+        ("actors", |content| content.capacity.actors += 1),
+        ("input_lead_ticks", |content| content.players.input_lead_ticks += 1),
+        ("sim_horizontal_m", |content| content.world.sim_horizontal_m += CHUNK_EDGE_METRES),
+        ("sim_vertical_m", |content| content.world.sim_vertical_m += CHUNK_EDGE_METRES),
         ("players", |content| content.capacity.players += 1),
         ("pending_joins", |content| content.capacity.pending_joins += 1),
         ("input_ring", |content| content.capacity.input_ring += 1),

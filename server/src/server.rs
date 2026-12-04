@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::ServerContent;
+use mork_core::content::{MovementContent, ServerContent};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::BlockId;
@@ -33,6 +33,10 @@ const STOP_PATIENCE: Duration = Duration::from_secs(2);
 pub struct ServerOptions {
     pub listen: SocketAddr,
     pub content: ServerContent,
+    /// How actors walk, which the clients that predict their own player share.
+    pub movement: MovementContent,
+    /// The actors content's number of the kind players are drawn as.
+    pub player_kind: u8,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
@@ -64,6 +68,10 @@ pub struct Server {
 
 impl Server {
     pub fn start(options: ServerOptions) -> io::Result<Self> {
+        options
+            .movement
+            .check_for_tick(options.content.tick_hz)
+            .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
         let Block { shared, sim, generators } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)

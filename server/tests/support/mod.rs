@@ -15,7 +15,7 @@ use mork_capi::state::{
     self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkSessionState, MorkView,
 };
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{Content, ServerContent};
+use mork_core::content::{ActorsContent, Content, MovementContent, ServerContent};
 use mork_core::metrics::Distribution;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
@@ -216,6 +216,8 @@ fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announc
     let options = ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
+        movement: MovementContent::load(&content_folder()).expect("the shipped movement loads"),
+        player_kind: ActorsContent::load(&content_folder()).expect("the shipped actors load").player_kind(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

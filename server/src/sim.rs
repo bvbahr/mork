@@ -1,25 +1,30 @@
 //! The sim: one thread that owns the world and ticks at the content's rate against a monotonic
 //! deadline (D-NQZOY45L24TQMRQ7). Everything that reaches the world is an input the sim takes at
-//! a tick boundary: operator requests, joins, then each client's wants and leave, clients in an
-//! order that rotates a place each tick so that none is always last, each client's in the order
-//! it made them. A period the sim overran is counted, not simulated, and the sim never waits for
-//! a thread or a task, so a slow client costs only its own datagrams.
+//! a tick boundary: operator requests, joins, then each client's wants, inputs and leave, clients
+//! in an order that rotates a place each tick so that none is always last, each client's in the
+//! order it made them. The actors then step, and each client is told what it may see. A period
+//! the sim overran is counted, not simulated, and the sim never waits for a thread or a task, so
+//! a slow client costs only its own datagrams.
 
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::content::ServerContent;
-use mork_core::protocol::{ChunkDigest, MAX_DIGESTS, Message, Refusal};
+use mork_core::movement::step;
+use mork_core::protocol::{ActorsHeader, ChunkDigest, MAX_DIGESTS, Message, Refusal};
 use mork_core::world::ChunkPos;
 use mork_core::world::store::{ChunkState, ChunkStore, EditEvent};
 use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::Generator;
 
+use crate::actors::{Actor, ActorTable, Interest, spawn_state};
 use crate::block::Shared;
 use crate::desk::{Reply, Request};
 use crate::generation::Job;
 use crate::lane::{AnswerKind, Datagram, Lane, Phase, Want};
+use crate::pilot::{Pilot, Received};
+use crate::residency::Residency;
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -94,12 +99,17 @@ struct Client {
     cursor: usize,
     /// A want taken from the ring that no answer slot was free for yet.
     held: Option<Want>,
+    /// The actor the client plays, while it holds the seat and the actor is in the world.
+    actor: Option<u16>,
+    pilot: Pilot,
 }
 
 impl Client {
-    fn new(most_subscriptions: usize) -> Self {
+    fn new(most_subscriptions: usize, input_room: usize) -> Self {
         Self {
             seat: Seat::Vacant,
+            actor: None,
+            pilot: Pilot::new(input_room),
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most_subscriptions]
                 .into_boxed_slice(),
             len: 0,
@@ -109,12 +119,17 @@ impl Client {
         }
     }
 
-    const fn bytes(most_subscriptions: usize) -> usize {
-        size_of::<Self>() + most_subscriptions * size_of::<Subscription>() + PosTable::<u32>::bytes(most_subscriptions)
+    const fn bytes(most_subscriptions: usize, input_room: usize) -> usize {
+        size_of::<Self>()
+            + most_subscriptions * size_of::<Subscription>()
+            + PosTable::<u32>::bytes(most_subscriptions)
+            + Pilot::bytes(input_room)
     }
 
     fn vacate(&mut self) {
         self.seat = Seat::Vacant;
+        self.actor = None;
+        self.pilot.reset();
         self.len = 0;
         self.index.clear();
         self.cursor = 0;
@@ -170,27 +185,46 @@ pub(crate) struct Sim {
     digests: [ChunkDigest; MAX_DIGESTS],
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
+    actors: ActorTable,
+    /// The chunks around the players, which their steps collide with.
+    residency: Residency,
+    /// What a client's actors are selected into.
+    interest: Interest,
+    /// How long one tick lasts, in seconds, which is what an actor's step covers.
+    step_seconds: f32,
 }
 
 impl Sim {
     pub(crate) fn new(content: &ServerContent) -> Self {
         let most = content.world.max_subscriptions() as usize;
+        let input_room = content.players.input_lead_ticks as usize;
         Self {
             store: ChunkStore::new(content.world.terrain_seed, content.world.max_edited_chunks as usize),
             generator: Generator::new(),
-            clients: (0..content.capacity.players).map(|_| Client::new(most)).collect(),
+            clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
             dispatched: 0,
+            actors: ActorTable::new(content.capacity.actors as usize),
+            residency: Residency::new(
+                resident_places(content),
+                content.world.sim_reach_chunks(),
+                content.world.chunk_loads_per_tick as usize,
+            ),
+            interest: Interest::new(),
+            step_seconds: 1.0 / f32::from(u16::try_from(content.tick_hz).expect("content bounds the tick rate")),
         }
     }
 
     /// The heap a sim made for `content` holds, besides the struct itself, which lives in the
     /// block's owner.
     pub(crate) fn heap_bytes(content: &ServerContent) -> usize {
-        content.capacity.players as usize * Client::bytes(content.world.max_subscriptions() as usize)
+        let input_room = content.players.input_lead_ticks as usize;
+        content.capacity.players as usize * Client::bytes(content.world.max_subscriptions() as usize, input_room)
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
+            + ActorTable::bytes(content.capacity.actors as usize)
+            + Residency::bytes(resident_places(content))
     }
 
     /// The sim thread's whole life.
@@ -210,14 +244,24 @@ impl Sim {
         }
     }
 
+    /// One tick: the world's changes, then what each client asked, the actors' steps, and what
+    /// each client is told. Clients go in an order that rotates a place each tick.
     fn run_tick(&mut self, shared: &Shared, tick: u64) {
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
         let seats = self.clients.len();
         let first = usize::try_from(tick % seats as u64).expect("a seat count fits");
+        let order = |turn: usize| (first + turn) % seats;
+        for turn in 0..seats {
+            self.take_asks(order(turn), shared, tick);
+        }
+        self.keep_residency(tick);
+        for turn in 0..seats {
+            self.step_player(order(turn), shared, tick);
+        }
         let told = Datagram::of(&Message::Tick { tick });
         for turn in 0..seats {
-            self.serve((first + turn) % seats, shared, &told);
+            self.tell(order(turn), shared, tick, &told);
         }
     }
 
@@ -228,6 +272,7 @@ impl Sim {
                     let edit = self.store.edit(at, block, &mut self.generator);
                     if let Ok(Some(event)) = edit {
                         shared.stats.edit_applied();
+                        self.residency.edited(event.pos, usize::from(event.index), event.block);
                         self.announce_edit(event, shared);
                     }
                     Reply::Edit(edit)
@@ -248,9 +293,11 @@ impl Sim {
         }
     }
 
-    /// Answers every join waiting at a gate: a seat, or a refusal when there is none. A client
-    /// admitted hears every tick after the one before this, so its first tick is this one.
+    /// Answers every join waiting at a gate: a seat and an actor, or a refusal when there is no
+    /// seat or no place in the actor table. A client admitted hears every tick after the one
+    /// before this, so its first tick is this one.
     fn admit_joins(&mut self, shared: &Shared, tick: u64) {
+        let options = &shared.options;
         let gates = shared.gates.len();
         let first = usize::try_from(tick % gates as u64).expect("a gate count fits");
         for turn in 0..gates {
@@ -258,21 +305,32 @@ impl Sim {
             if !gate.is_knocking() {
                 continue;
             }
-            match self.clients.iter().position(|client| client.seat == Seat::Vacant) {
-                Some(seat) => {
+            let state = spawn_state(&options.content.players, options.content.world.terrain_seed);
+            let admitted = self.clients.iter().position(|client| client.seat == Seat::Vacant).and_then(|seat| {
+                let actor = self.actors.spawn(Actor { kind: options.player_kind, state })?;
+                Some((seat, actor))
+            });
+            match admitted {
+                Some((seat, actor)) => {
                     self.clients[seat].seat = Seat::Occupied;
+                    self.clients[seat].actor = Some(actor);
                     shared.stats.seat_taken();
-                    gate.admit(seat, tick - 1);
+                    gate.admit(seat, tick - 1, actor);
                 }
                 None => gate.refuse(),
             }
         }
     }
 
-    fn serve(&mut self, seat: usize, shared: &Shared, tick: &Datagram) {
+    /// Takes what the client asked since the last tick: the chunks it wants answered, and the
+    /// inputs its player is to apply.
+    fn take_asks(&mut self, seat: usize, shared: &Shared, tick: u64) {
         let lane = &shared.lanes[seat];
         if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
             self.clients[seat].seat = Seat::Leaving;
+            if let Some(actor) = self.clients[seat].actor.take() {
+                self.actors.despawn(actor);
+            }
         }
         match self.clients[seat].seat {
             Seat::Vacant => {}
@@ -280,10 +338,33 @@ impl Sim {
             Seat::Occupied => {
                 self.reclaim(seat, lane);
                 self.apply_wants(seat, lane, shared);
-                if self.tell_tick(seat, lane, shared, tick) {
-                    lane.wake.notify_one();
-                }
+                self.take_moves(seat, lane, shared, tick);
             }
+        }
+    }
+
+    /// Holds the chunks around the players, loading a bounded few of the missing ones.
+    fn keep_residency(&mut self, tick: u64) {
+        let actors = &self.actors;
+        let centres = self.clients.iter().filter_map(|client| {
+            let [x, y, z] = actors.get(client.actor?)?.state.position.chunk;
+            Some(ChunkPos::new(x, y, z))
+        });
+        self.residency.keep(centres, tick, &self.store, &mut self.generator);
+    }
+
+    /// Applies the inputs due at this tick to the client's player and steps it, where the chunks
+    /// around it are held: an actor does not move through what the sim cannot see.
+    fn step_player(&mut self, seat: usize, shared: &Shared, tick: u64) {
+        let client = &mut self.clients[seat];
+        let Some(id) = client.actor else { return };
+        let applied = client.pilot.apply_due(tick, shared.options.content.players.input_lead_ticks);
+        shared.stats.inputs_late(applied.late);
+        let Some(actor) = self.actors.get_mut(id) else { return };
+        let [x, y, z] = actor.state.position.chunk;
+        if self.residency.holds_around(ChunkPos::new(x, y, z)) {
+            actor.state =
+                step(&shared.options.movement, self.step_seconds, &actor.state, applied.intent, &self.residency);
         }
     }
 
@@ -367,15 +448,55 @@ impl Sim {
         });
     }
 
-    /// Puts this tick and its digests in the client's outbox.
-    fn tell_tick(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: &Datagram) -> bool {
-        let mut told = send(lane, shared, tick);
-        let per_tick = shared.options.content.world.digests_per_tick as usize;
-        let count = self.clients[seat].next_digests(per_tick, &self.store, &mut self.digests);
-        if count > 0 {
-            told |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
+    /// Hands the client's player the inputs it sent, to apply when their tick comes. One that
+    /// finds no room, or is stamped too far ahead, is refused and the client is told which.
+    fn take_moves(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
+        let lead = shared.options.content.players.input_lead_ticks;
+        let mut popped = false;
+        while let Some(step) = lane.moves.pop() {
+            popped = true;
+            if self.clients[seat].pilot.receive(step, tick, lead) == Received::Refused {
+                shared.stats.input_refused();
+            }
         }
-        told
+        if popped {
+            lane.room.notify_one();
+        }
+    }
+
+    /// Puts this tick, the actors in the client's interest and its digests in its outbox.
+    fn tell(&mut self, seat: usize, shared: &Shared, tick: u64, tick_datagram: &Datagram) {
+        let client = &mut self.clients[seat];
+        if client.seat != Seat::Occupied {
+            return;
+        }
+        let lane = &shared.lanes[seat];
+        let mut queued = send(lane, shared, tick_datagram);
+        if let Some(own) = client.actor {
+            let world = &shared.options.content.world;
+            let nearby = self.interest.select(
+                &self.actors,
+                own,
+                metres(world.interest_horizontal_m),
+                metres(world.interest_vertical_m),
+            );
+            let acknowledged = client.pilot.acknowledgement();
+            let header = ActorsHeader {
+                tick,
+                applied_seq: acknowledged.applied_seq,
+                applied_tick: acknowledged.applied_tick,
+                refused_seq: acknowledged.refused_seq,
+            };
+            queued |= send(lane, shared, &Datagram::of_actors(&header, nearby));
+        }
+        let per_tick = shared.options.content.world.digests_per_tick as usize;
+        let count = client.next_digests(per_tick, &self.store, &mut self.digests);
+        if count > 0 {
+            queued |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
+        }
+        if queued {
+            lane.wake.notify_one();
+        }
     }
 
     /// Frees the seat once no generation thread holds one of its answers: what is left in the
@@ -394,10 +515,21 @@ impl Sim {
         }
         while lane.outbox.pop().is_some() {}
         while lane.inputs.pop().is_some() {}
+        while lane.moves.pop().is_some() {}
         lane.forget_leaving();
         self.clients[seat].vacate();
         shared.stats.seat_freed();
     }
+}
+
+/// A distance of content, in metres.
+fn metres(distance: u32) -> f32 {
+    f32::from(u16::try_from(distance).expect("content bounds a distance to the world's view"))
+}
+
+/// The places of the pool of chunks the sim holds for its players: a window around each of them.
+fn resident_places(content: &ServerContent) -> usize {
+    content.world.resident_per_player() as usize * content.capacity.players as usize
 }
 
 /// Puts a datagram in the client's outbox. A full outbox drops it, counted: what a lost datagram

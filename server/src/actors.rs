@@ -1,0 +1,209 @@
+//! The actors the sim holds: the players' bodies today, and whatever else walks the world when
+//! mobs arrive. One table of a fixed capacity, whose slot numbers are the ids clients are told
+//! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
+
+use mork_core::actors::position::MorkPosition;
+use mork_core::content::ServerPlayersContent;
+use mork_core::movement::ActorState;
+use mork_core::protocol::{ActorWire, MAX_ACTORS};
+use mork_core::world::coords::{EDGE, SHIFT};
+use mork_core::world::worldgen::surface_height;
+
+/// A voxel's edge in metres.
+const VOXEL_METRES: f32 = 0.5;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Actor {
+    /// Which of the actors content's kinds it is drawn as.
+    pub(crate) kind: u8,
+    pub(crate) state: ActorState,
+}
+
+pub(crate) struct ActorTable {
+    slots: Box<[Option<Actor>]>,
+}
+
+impl ActorTable {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self { slots: vec![None; capacity].into_boxed_slice() }
+    }
+
+    pub(crate) const fn bytes(capacity: usize) -> usize {
+        capacity * size_of::<Option<Actor>>()
+    }
+
+    /// Puts `actor` in the first free slot and returns its id; `None` when the table is full.
+    pub(crate) fn spawn(&mut self, actor: Actor) -> Option<u16> {
+        let (id, slot) = self.slots.iter_mut().enumerate().find(|(_, slot)| slot.is_none())?;
+        *slot = Some(actor);
+        Some(u16::try_from(id).expect("content bounds the actors to what an id holds"))
+    }
+
+    pub(crate) fn despawn(&mut self, id: u16) {
+        self.slots[usize::from(id)] = None;
+    }
+
+    pub(crate) fn get(&self, id: u16) -> Option<&Actor> {
+        self.slots.get(usize::from(id))?.as_ref()
+    }
+
+    pub(crate) fn get_mut(&mut self, id: u16) -> Option<&mut Actor> {
+        self.slots.get_mut(usize::from(id))?.as_mut()
+    }
+
+    /// Every actor with its id, in id order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u16, &Actor)> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(id, slot)| Some((u16::try_from(id).expect("an id fits"), slot.as_ref()?)))
+    }
+}
+
+/// Where a new player stands: above the terrain of the spawn column, high enough to land.
+pub(crate) fn spawn_state(players: &ServerPlayersContent, terrain_seed: u64) -> ActorState {
+    let ground = surface_height(terrain_seed, players.spawn_x, players.spawn_z);
+    let height_voxels = i32::try_from(players.spawn_height_m * 2).expect("content bounds a spawn height to a view");
+    let voxel = [players.spawn_x, ground + height_voxels + 1, players.spawn_z];
+    let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
+    let local = |at: i32| f32::from(u8::try_from(at.rem_euclid(edge)).expect("a chunk's edge fits a byte"));
+    // The middle of the voxel, which no wall of the column is near.
+    let position =
+        MorkPosition { chunk: voxel.map(|at| at >> SHIFT), offset: voxel.map(|at| (local(at) + 0.5) * VOXEL_METRES) };
+    ActorState { position, ..ActorState::default() }
+}
+
+/// The actors one client is told of: those within its interest, the nearest first when more than a
+/// datagram holds, and always its own. Its scratch is allocated with the sim, so selecting
+/// allocates nothing.
+pub(crate) struct Interest {
+    wire: [ActorWire; MAX_ACTORS],
+    /// How far each of the first `len` is, squared; the client's own is least.
+    rank: [f32; MAX_ACTORS],
+    len: usize,
+}
+
+const NOBODY: ActorWire = ActorWire {
+    id: 0,
+    kind: 0,
+    state: ActorState {
+        position: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
+        velocity: [0.0; 3],
+        grounded: false,
+        yaw: 0,
+    },
+};
+
+impl Interest {
+    pub(crate) const fn new() -> Self {
+        Self { wire: [NOBODY; MAX_ACTORS], rank: [0.0; MAX_ACTORS], len: 0 }
+    }
+
+    /// The actors `own` is told of, with `horizontal_m` and `vertical_m` of interest each way.
+    pub(crate) fn select(&mut self, table: &ActorTable, own: u16, horizontal_m: f32, vertical_m: f32) -> &[ActorWire] {
+        self.len = 0;
+        let Some(centre) = table.get(own).map(|actor| actor.state.position) else { return &[] };
+        for (id, actor) in table.iter() {
+            let [dx, dy, dz] = centre.to(&actor.state.position);
+            let near = dx.abs() <= horizontal_m && dz.abs() <= horizontal_m && dy.abs() <= vertical_m;
+            if id != own && !near {
+                continue;
+            }
+            let rank = if id == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
+            self.offer(rank, ActorWire { id, kind: actor.kind, state: actor.state });
+        }
+        &self.wire[..self.len]
+    }
+
+    /// Takes the actor if there is room, or in place of the farthest if it is nearer.
+    fn offer(&mut self, rank: f32, actor: ActorWire) {
+        let place = if self.len < MAX_ACTORS {
+            self.len += 1;
+            self.len - 1
+        } else {
+            let (farthest, far) = self
+                .rank
+                .iter()
+                .copied()
+                .enumerate()
+                .fold((0, f32::MIN), |most, (at, rank)| if rank > most.1 { (at, rank) } else { most });
+            if rank >= far {
+                return;
+            }
+            farthest
+        };
+        (self.rank[place], self.wire[place]) = (rank, actor);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_precision_loss)] // small counts and heights
+mod tests {
+    use super::*;
+
+    fn walker(x: f32) -> Actor {
+        let position = MorkPosition { chunk: [0; 3], offset: [x, 0.0, 0.0] };
+        Actor { kind: 0, state: ActorState { position, ..ActorState::default() } }
+    }
+
+    #[test]
+    fn a_table_fills_refuses_and_reuses_what_was_let_go() {
+        let mut table = ActorTable::new(2);
+        assert_eq!(
+            (table.spawn(walker(0.0)), table.spawn(walker(0.0)), table.spawn(walker(0.0))),
+            (Some(0), Some(1), None)
+        );
+        table.despawn(0);
+        assert!(table.get(0).is_none());
+        assert_eq!(table.spawn(walker(0.0)), Some(0));
+        assert_eq!(table.iter().map(|(id, _)| id).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    fn ids(told: &[ActorWire]) -> Vec<u16> {
+        let mut ids: Vec<u16> = told.iter().map(|actor| actor.id).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn a_client_is_told_of_its_own_actor_and_those_within_its_interest() {
+        let mut table = ActorTable::new(4);
+        let own = table.spawn(walker(1.0)).expect("room");
+        let near = table.spawn(walker(3.0)).expect("room");
+        let far = table.spawn(walker(7.9)).expect("room");
+        let mut interest = Interest::new();
+        assert_eq!(ids(interest.select(&table, own, 5.0, 5.0)), [own, near]);
+        assert_eq!(ids(interest.select(&table, own, 0.0, 5.0)), [own], "interest of nothing is still itself");
+        assert_eq!(ids(interest.select(&table, far, 2.0, 5.0)), [far]);
+        assert_eq!(ids(interest.select(&table, 3, 5.0, 5.0)), [] as [u16; 0], "a client with no actor hears of none");
+    }
+
+    #[test]
+    fn what_a_datagram_cannot_hold_is_the_farthest_left_out() {
+        let mut table = ActorTable::new(MAX_ACTORS + 10);
+        let own = table.spawn(walker(0.0)).expect("room");
+        // Far ones first, so that nearer ones must displace them.
+        for step in (1..=MAX_ACTORS + 9).rev() {
+            table.spawn(walker(step as f32 * 0.01)).expect("room");
+        }
+        let mut interest = Interest::new();
+        let told = interest.select(&table, own, 100.0, 100.0);
+        assert_eq!(told.len(), MAX_ACTORS);
+        assert!(told.iter().any(|actor| actor.id == own));
+        let farthest = told.iter().map(|actor| actor.state.position.offset[0]).fold(0.0, f32::max);
+        assert!(
+            farthest <= (MAX_ACTORS as f32 - 1.0) * 0.01 + 1e-4,
+            "the nearest {MAX_ACTORS} are told, not {farthest}"
+        );
+    }
+
+    #[test]
+    fn a_player_spawns_above_the_ground_of_its_column() {
+        let players = ServerPlayersContent { input_lead_ticks: 4, spawn_x: -3, spawn_z: 5, spawn_height_m: 6 };
+        let state = spawn_state(&players, 7);
+        let height = state.position.chunk[1] as f32 * 8.0 + state.position.offset[1];
+        let ground = surface_height(7, -3, 5) as f32 / 2.0;
+        assert!((height - ground - 6.0).abs() < 1.0, "six metres above the surface, not {}", height - ground);
+        assert!(state.position.is_valid());
+    }
+}

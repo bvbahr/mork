@@ -193,7 +193,7 @@ impl StubServer {
             session.receive_hello().await.expect("a hello");
             session.announce(&announcement()).await.expect("an announcement");
             assert!(matches!(session.next_message().await, Ok(Message::Join)), "a join");
-            session.welcome(30, 0, 1).await.expect("a welcome");
+            session.welcome(30, 0, 1, 0, 8).await.expect("a welcome");
             while session.next_message().await.is_ok() {}
         });
         Self { address, _runtime: runtime }

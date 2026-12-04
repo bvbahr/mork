@@ -478,7 +478,11 @@ impl Content for ServerContent {
         between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_VIEW_METRES)?;
         between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_VIEW_METRES)?;
         let resident = u64::from(world.resident_per_player()) * u64::from(capacity.players);
-        within("the chunks resident for the players", u32::try_from(resident).unwrap_or(u32::MAX), MAX_RESIDENT_CHUNKS)?;
+        within(
+            "the chunks resident for the players",
+            u32::try_from(resident).unwrap_or(u32::MAX),
+            MAX_RESIDENT_CHUNKS,
+        )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         between("world.interest_horizontal_m", world.interest_horizontal_m, 0, MAX_VIEW_METRES)?;
         between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_VIEW_METRES)?;
@@ -799,8 +803,7 @@ mod tests {
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
         "answers_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
 
-    const PLAYERS: &str =
-        r#""players": {"input_lead_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_height_m": 4}"#;
+    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_height_m": 4}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(

@@ -7,8 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
 use mork_core::content::ServerCapacityContent;
+use mork_core::movement::MoveInput;
 use mork_core::net::server::{Ticker, Traffic};
-use mork_core::protocol::{ChunkDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_digests};
+use mork_core::protocol::{
+    ActorWire, ActorsHeader, ChunkDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors, encode_digests,
+};
 use mork_core::ring::Spsc;
 use mork_core::world::ChunkPos;
 use mork_core::world::chunk::{Blocks, air};
@@ -23,6 +26,17 @@ use tokio::sync::Notify;
 pub(crate) struct Want {
     pub(crate) pos: ChunkPos,
     pub(crate) full: bool,
+}
+
+/// What a client's player wants for a tick, as the client stamped it. The sim takes these from a
+/// ring of their own, so that chunk asks waiting for an answer slot never hold a step back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Move {
+    /// Counts the client's inputs from 1; the sim applies them in this order.
+    pub(crate) seq: u32,
+    /// The tick the input was made for.
+    pub(crate) tick: u64,
+    pub(crate) input: MoveInput,
 }
 
 /// What a message is written into: a slice that shortens as it is written.
@@ -52,6 +66,11 @@ impl Datagram {
     /// A `Digests` message of at most `MAX_DIGESTS` digests.
     pub(crate) fn of_digests(digests: &[ChunkDigest]) -> Self {
         Self::encoded(|out| encode_digests(out, digests))
+    }
+
+    /// An `Actors` message of at most `MAX_ACTORS` actors.
+    pub(crate) fn of_actors(header: &ActorsHeader, actors: &[ActorWire]) -> Self {
+        Self::encoded(|out| encode_actors(out, header, actors))
     }
 
     pub(crate) fn as_slice(&self) -> &[u8] {
@@ -153,8 +172,10 @@ impl AnswerSlot {
 
 /// A client slot's side of the world that both threads see.
 pub(crate) struct Lane {
-    /// Network task to sim.
+    /// Network task to sim: the chunks the client asks for.
     pub(crate) inputs: Spsc<Want>,
+    /// Network task to sim: what the client's player wants.
+    pub(crate) moves: Spsc<Move>,
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
     pub(crate) outbox: Spsc<Datagram>,
     pub(crate) answers: Box<[AnswerSlot]>,
@@ -173,6 +194,7 @@ impl Lane {
     pub(crate) fn new(capacity: &ServerCapacityContent) -> Self {
         Self {
             inputs: Spsc::new(capacity.input_ring as usize),
+            moves: Spsc::new(capacity.input_ring as usize),
             outbox: Spsc::new(capacity.outbox as usize),
             answers: (0..capacity.answers_in_flight).map(|_| AnswerSlot::new()).collect(),
             wake: Notify::new(),
@@ -186,6 +208,7 @@ impl Lane {
     pub(crate) fn bytes(capacity: &ServerCapacityContent) -> usize {
         size_of::<Self>()
             + Spsc::<Want>::bytes(capacity.input_ring as usize)
+            + Spsc::<Move>::bytes(capacity.input_ring as usize)
             + Spsc::<Datagram>::bytes(capacity.outbox as usize)
             + capacity.answers_in_flight as usize * (size_of::<AnswerSlot>() + size_of::<Blocks>() + MAX_ENCODED_BYTES)
     }

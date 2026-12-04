@@ -200,8 +200,15 @@ impl Session {
     /// Welcomes the client, telling it the tick rate and the tick it joins on. The caller makes
     /// the ticker known to the tick loop before it reads that tick, so the client hears every tick
     /// after it and none before.
-    pub async fn welcome(&mut self, tick_hz: u32, tick: u64, terrain_seed: u64) -> Result<(), Failure> {
-        self.send(&Message::Welcome { tick_hz, tick, terrain_seed }).await.map(drop)
+    pub async fn welcome(
+        &mut self,
+        tick_hz: u32,
+        tick: u64,
+        terrain_seed: u64,
+        actor: u16,
+        input_lead_ticks: u32,
+    ) -> Result<(), Failure> {
+        self.send(&Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks }).await.map(drop)
     }
 
     /// Tells the client why it may not join, waits for the client to have the answer, and ends the

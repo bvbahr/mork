@@ -57,6 +57,10 @@ pub struct ServerStats {
     /// Control messages held back because the client's input ring was full: the client was
     /// asking faster than the sim takes, and its stream waited.
     pub input_pushbacks: u64,
+    /// Inputs that reached the sim after the tick they were made for, and so took effect at the next.
+    pub inputs_late: u64,
+    /// Inputs the sim refused: stamped past the content's lead window, or with no room to wait in.
+    pub inputs_refused: u64,
     /// Datagrams dropped because the client's outbox was full, which the digests make good.
     pub datagrams_dropped: u64,
     /// Everything the server's socket has carried, over `uptime`.
@@ -88,6 +92,8 @@ pub(crate) struct Counters {
     busy: Histogram,
     work: Histogram,
     input_pushbacks: AtomicU64,
+    inputs_late: AtomicU64,
+    inputs_refused: AtomicU64,
     datagrams_dropped: AtomicU64,
     seats_held: AtomicU64,
     sessions_started: AtomicU64,
@@ -114,6 +120,8 @@ impl Default for Counters {
             busy: Histogram::default(),
             work: Histogram::default(),
             input_pushbacks: AtomicU64::default(),
+            inputs_late: AtomicU64::default(),
+            inputs_refused: AtomicU64::default(),
             datagrams_dropped: AtomicU64::default(),
             seats_held: AtomicU64::default(),
             sessions_started: AtomicU64::default(),
@@ -146,6 +154,14 @@ impl Counters {
 
     pub(crate) fn input_pushed_back(&self) {
         self.input_pushbacks.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn inputs_late(&self, count: usize) {
+        self.inputs_late.fetch_add(count as u64, Relaxed);
+    }
+
+    pub(crate) fn input_refused(&self) {
+        self.inputs_refused.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn outbox_dropped(&self) {
@@ -201,6 +217,8 @@ impl Counters {
             busy: self.busy.snapshot(),
             world_work: self.work.snapshot(),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
+            inputs_late: self.inputs_late.load(Relaxed),
+            inputs_refused: self.inputs_refused.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
             seats_held: self.seats_held.load(Relaxed),
             sessions_started: self.sessions_started.load(Relaxed),

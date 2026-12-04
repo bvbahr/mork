@@ -207,12 +207,8 @@ pub fn step<S: Solids>(
 ) -> ActorState {
     let chunk = state.position.chunk;
     let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
-    let body = Body {
-        solids,
-        origin: chunk.map(|c| c.wrapping_mul(edge)),
-        radius: movement.radius,
-        height: movement.height,
-    };
+    let body =
+        Body { solids, origin: chunk.map(|c| c.wrapping_mul(edge)), radius: movement.radius, height: movement.height };
     let mut velocity = state.velocity;
 
     let wanted = wanted_velocity(movement, input);
@@ -257,9 +253,7 @@ mod tests {
 
     impl Solids for Scene {
         fn solid(&self, voxel: [i32; 3]) -> bool {
-            self.solid
-                .iter()
-                .any(|(low, high)| (0..3).all(|axis| (low[axis]..=high[axis]).contains(&voxel[axis])))
+            self.solid.iter().any(|(low, high)| (0..3).all(|axis| (low[axis]..=high[axis]).contains(&voxel[axis])))
         }
     }
 
@@ -275,9 +269,8 @@ mod tests {
     const FLOOR_Y: f32 = 4.0;
 
     fn standing_at(x: f32, z: f32) -> ActorState {
-        let position = MorkPosition { chunk: [0, 0, 0], offset: [x, 0.0, z] }
-            .moved([0.0, FLOOR_Y + SKIN, 0.0])
-            .expect("a place");
+        let position =
+            MorkPosition { chunk: [0, 0, 0], offset: [x, 0.0, z] }.moved([0.0, FLOOR_Y + SKIN, 0.0]).expect("a place");
         ActorState { position, grounded: true, ..ActorState::default() }
     }
 
