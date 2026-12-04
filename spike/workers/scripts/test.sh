@@ -31,6 +31,9 @@ for variant in $variants; do
         tsan) rounds=60 ;;
     esac
     "$out/$variant/test" "$rounds"
+    # A Closed reported before the workers are done must be noticed by every build; under TSan
+    # the race it is may be what reports first.
+    negative "$variant" negative early-close "after reporting it closed\|ThreadSanitizer: data race"
     case "$variant" in
         asan) negative "$variant" negative overrun "AddressSanitizer: use-after-poison\|AddressSanitizer: heap-buffer-overflow" ;;
         tsan) negative "$variant" negative race "ThreadSanitizer: data race" ;;

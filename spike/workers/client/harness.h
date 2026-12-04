@@ -29,6 +29,12 @@ typedef struct Harness {
 
 /* Starts the core with `workers` threads. Returns false when the core refuses. */
 bool harness_start(Harness *harness, unsigned workers);
+
+/* Shuts the core down, with a session open and jobs in flight if need be, and takes back the
+   session block; the process block stays allocated so the core can be asked what it now says. */
+void harness_shutdown(Harness *harness);
+
+/* Shuts down if that has not happened, and frees every block. */
 void harness_stop(Harness *harness);
 
 /* Sizes, lends and freezes a session block for `spec`. */

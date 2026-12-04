@@ -180,6 +180,15 @@ pub unsafe extern "C" fn mork_core_debug_overrun(core: *const MorkCore) {
     unsafe { &*core }.debug_overrun();
 }
 
+/// Makes the next close report Closed without waiting for the workers: the early-close bug,
+/// which the mid-write checks must catch.
+#[cfg(feature = "debug-api")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_debug_close_early(core: *mut MorkCore) {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { &mut *core }.debug_close_early();
+}
+
 /// What a request for (kind, key) must produce.
 #[repr(C)]
 pub struct MorkExpected {

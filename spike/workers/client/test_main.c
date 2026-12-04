@@ -27,9 +27,11 @@
 #define SLOW_WORK_ROUNDS 20000u
 #define HEAVY_WORK_ROUNDS 200000u
 
+#define MAX_TEST_SLOTS 1024
+
 typedef struct Expectations {
-    uint64_t key[256];
-    bool cancel_asked[256];
+    uint64_t key[MAX_TEST_SLOTS];
+    bool cancel_asked[MAX_TEST_SLOTS];
 } Expectations;
 
 static uint32_t slot_capacity(const Harness *harness, uint32_t slot)
@@ -181,8 +183,10 @@ static void check_slot_cancel(Harness *harness)
     Expectations expect;
     uint8_t delivered[SLOTS];
     request_all(harness, &expect, SLOTS, 7000);
-    /* From the back: those are still queued behind the slow work, so some cancels are certain. */
-    for (uint32_t slot = SLOTS - 1; slot < SLOTS; slot -= 2) {
+    /* Every other slot from the back: those are still queued behind the slow work, so some
+       cancels are certain to land before a worker looks at the slot. */
+    for (uint32_t asked = 0; asked < SLOTS / 2; asked++) {
+        uint32_t slot = SLOTS - 1 - 2 * asked;
         if (mork_core_cancel(harness->core, slot) == MorkResult_Ok) {
             expect.cancel_asked[slot] = true;
         }
@@ -203,6 +207,38 @@ static void check_slot_cancel(Harness *harness)
     release_all(harness, SLOTS);
     printf("check slot-cancel ok: %u of %u asked slots cancelled\n", cancelled, SLOTS / 2);
     harness_close(harness);
+}
+
+/* A cancel that arrives while the worker is in the middle of the payload stops the write and
+   completes the slot as Cancelled with no data. A missed window (the write ended first, as a
+   loaded host can make happen) is retried; the check needs every landed cancel to count as
+   mid-write, and enough of them to land. */
+static void check_slot_cancel_mid_write(Harness *harness)
+{
+    enum { LANDED_WANTED = 3, MAX_ATTEMPTS = 40 };
+    MorkSessionSpec spec = { .chunk_slots = 1, .mesh_slots = 0, .work_rounds = HEAVY_WORK_ROUNDS };
+    unsigned landed = 0, attempts = 0;
+    while (landed < LANDED_WANTED && attempts < MAX_ATTEMPTS) {
+        CHECK(harness_open(harness, spec));
+        CHECK(mork_core_request(harness->core, 0, harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, attempts)) == MorkResult_Ok);
+        if (harness_await_writing(harness, 0)) {
+            sleep_us(200 + 100 * landed); /* past the first blocks, well before the last */
+            uint64_t before = harness_pump(harness)->stats.cancelled_mid_write;
+            if (mork_core_cancel(harness->core, 0) == MorkResult_Ok) {
+                uint8_t delivered[1];
+                collect(harness, 1, delivered, 1);
+                bool stopped_mid_write = mork_core_view(harness->core)->stats.cancelled_mid_write == before + 1;
+                if (delivered[0] == MorkSlotState_Cancelled && stopped_mid_write) {
+                    CHECK(mork_core_slot(harness->core, 0).data == NULL);
+                    landed++;
+                }
+            }
+        }
+        attempts++;
+        harness_close(harness);
+    }
+    CHECK(landed == LANDED_WANTED);
+    printf("check slot-cancel-mid-write ok: %u cancels stopped a write, in %u attempts\n", landed, attempts);
 }
 
 /* Disconnecting while workers are in the middle of writing: they stop within a block, the core
@@ -279,6 +315,77 @@ static void check_soak(Harness *harness, unsigned rounds)
     printf("check soak ok: 4 sessions x %u rounds\n", rounds);
 }
 
+/* More completions are waiting than one pump delivers: each pump hands over at most
+   EVENTS_PER_PUMP, the rest carry over to the next, and nothing is lost or delivered twice. */
+static void check_event_cap(Harness *harness)
+{
+    enum { CHUNKS = 600, MESHES = 100, SLOTS = CHUNKS + MESHES };
+    MorkSessionSpec spec = { .chunk_slots = CHUNKS, .mesh_slots = MESHES, .work_rounds = 0 };
+    CHECK(harness_open(harness, spec));
+    Expectations expect;
+    request_all(harness, &expect, SLOTS, 50000);
+    /* Let every worker finish first, so the first pump finds far more than it may deliver. */
+    uint64_t deadline = mork_core_now_ns() + DEADLINE_NS;
+    for (uint32_t slot = 0; slot < SLOTS; slot++) {
+        MorkSlotState state;
+        while ((state = mork_core_slot(harness->core, slot).state) == MorkSlotState_Queued
+            || state == MorkSlotState_Writing) {
+            CHECK(mork_core_now_ns() < deadline);
+        }
+    }
+    uint8_t delivered[SLOTS];
+    memset(delivered, NOT_DELIVERED, sizeof delivered);
+    unsigned arrived = 0, capped_pumps = 0;
+    while (arrived < SLOTS) {
+        CHECK(mork_core_now_ns() < deadline);
+        const MorkView *view = harness_pump(harness);
+        CHECK(view->event_count <= EVENTS_PER_PUMP);
+        capped_pumps += view->event_count == EVENTS_PER_PUMP;
+        for (uint32_t i = 0; i < view->event_count; i++) {
+            CHECK(delivered[view->events[i].slot] == NOT_DELIVERED);
+            delivered[view->events[i].slot] = (uint8_t)view->events[i].state;
+            arrived++;
+        }
+    }
+    CHECK(capped_pumps >= 2);
+    for (uint32_t slot = 0; slot < SLOTS; slot++) {
+        verify_output(harness, slot, expect.key[slot], (MorkSlotState)delivered[slot]);
+    }
+    printf("check event-cap ok: %u completions over %u full pumps of %u\n", SLOTS, capped_pumps, (unsigned)EVENTS_PER_PUMP);
+    harness_close(harness);
+}
+
+/* Shutting down with a session active and jobs in flight stops every worker, takes the session
+   block back, and leaves a core that refuses everything instead of accepting work nobody will do. */
+static void check_shutdown_in_flight(void)
+{
+    enum { SLOTS = 48 };
+    Harness harness;
+    CHECK(harness_start(&harness, 3));
+    MorkSessionSpec spec = { .chunk_slots = SLOTS / 2, .mesh_slots = SLOTS / 2, .work_rounds = HEAVY_WORK_ROUNDS };
+    CHECK(harness_open(&harness, spec));
+    Expectations expect;
+    request_all(&harness, &expect, SLOTS, 900);
+    CHECK(harness_await_writing(&harness, HARNESS_ANY_SLOT));
+    harness_shutdown(&harness);
+
+    CHECK(mork_core_view(harness.core)->state == MorkSessionState_ShutDown);
+    CHECK(mork_core_request(harness.core, 0, 1) == MorkResult_BadState);
+    CHECK(mork_core_cancel(harness.core, 0) == MorkResult_BadState);
+    CHECK(mork_core_release(harness.core, 0) == MorkResult_BadState);
+    CHECK(mork_core_freeze(harness.core) == MorkResult_BadState);
+    CHECK(mork_core_disconnect(harness.core) == MorkResult_BadState);
+    MorkFootprint footprint = mork_core_session_footprint(harness.core, &spec);
+    void *block = block_alloc(footprint.bytes, footprint.alignment);
+    CHECK(block != NULL);
+    CHECK(mork_core_session_begin(harness.core, block, footprint.bytes, &spec) == MorkResult_BadState);
+    block_free(block, footprint.bytes);
+    CHECK(harness_pump(&harness)->state == MorkSessionState_ShutDown);
+    CHECK(mork_core_slot(harness.core, 0).state == MorkSlotState_Free);
+    harness_stop(&harness);
+    printf("check shutdown-in-flight ok: workers joined, every call refused afterwards\n");
+}
+
 static void print_allocations(void)
 {
     MorkAllocReport report;
@@ -316,10 +423,13 @@ int main(int argc, char **argv)
         check_roundtrip(&harness);
         check_refusals(&harness);
         check_slot_cancel(&harness);
+        check_slot_cancel_mid_write(&harness);
         check_disconnect_mid_write(&harness);
+        check_event_cap(&harness);
         check_soak(&harness, soak_rounds);
         harness_stop(&harness);
     }
+    check_shutdown_in_flight();
     Harness harness;
     CHECK(harness_start(&harness, 2));
     print_allocations();

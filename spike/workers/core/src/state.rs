@@ -105,6 +105,10 @@ pub struct MorkCore {
     /// or `&self` call of the one API thread.
     session: Option<ApiSide>,
     view: MorkView,
+    /// Test switch: report Closed without waiting for the workers, the bug the mid-write
+    /// tests exist to catch.
+    #[cfg(feature = "debug-api")]
+    close_early: bool,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -155,6 +159,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Option<No
             worker_count: config.worker_threads,
             session: None,
             view: MorkView::idle(0),
+            #[cfg(feature = "debug-api")]
+            close_early: false,
         });
     }
     for worker in 0..config.worker_threads {
@@ -330,10 +336,26 @@ impl MorkCore {
         self.view.event_count = 0;
         match self.view.state {
             MorkSessionState::Active => self.deliver_completions(),
-            MorkSessionState::Closing if self.shared().is_quiet() => self.close(),
+            MorkSessionState::Closing if self.shared().is_quiet() || self.closes_early() => self.close(),
             _ => {}
         }
         self.view.stats = self.shared().stats();
+    }
+
+    #[cfg(feature = "debug-api")]
+    fn closes_early(&self) -> bool {
+        self.close_early
+    }
+
+    #[cfg(not(feature = "debug-api"))]
+    fn closes_early(&self) -> bool {
+        false
+    }
+
+    /// Makes the next close report Closed without waiting for the workers.
+    #[cfg(feature = "debug-api")]
+    pub fn debug_close_early(&mut self) {
+        self.close_early = true;
     }
 
     fn deliver_completions(&mut self) {

@@ -17,6 +17,7 @@
 
 #define MAX_CLOSE_PUMPS 5000000
 #define AWAIT_WRITING_NS UINT64_C(2000000000)
+#define QUIET_US 5000
 
 static unsigned char *guard_before(const Harness *harness)
 {
@@ -45,14 +46,6 @@ bool harness_start(Harness *harness, unsigned workers)
     return harness->core != NULL;
 }
 
-void harness_stop(Harness *harness)
-{
-    if (harness->core != NULL) {
-        mork_core_shutdown(harness->core);
-    }
-    block_free(harness->process_block, harness->process_bytes);
-    memset(harness, 0, sizeof *harness);
-}
 
 bool harness_open(Harness *harness, MorkSessionSpec spec)
 {
@@ -141,6 +134,32 @@ static bool guards_intact(const Harness *harness)
     return true;
 }
 
+/* Gives up the session block once the core has let go of it. Both are checked: the guards,
+   for a write outside the block, and the block itself over a quiet moment, because a worker
+   still writing, as after a Closed reported too early, would change it. */
+static void release_session(Harness *harness)
+{
+    void *snapshot = malloc(harness->session_bytes);
+    if (snapshot == NULL) {
+        fprintf(stderr, "harness: out of memory\n");
+        exit(1);
+    }
+    memcpy(snapshot, harness->session, harness->session_bytes);
+    sleep_us(QUIET_US);
+    if (memcmp(snapshot, harness->session, harness->session_bytes) != 0) {
+        fprintf(stderr, "harness: the core wrote the session block after reporting it closed\n");
+        exit(1);
+    }
+    free(snapshot);
+    if (!guards_intact(harness)) {
+        fprintf(stderr, "harness: the core wrote outside the session block\n");
+        exit(1);
+    }
+    block_free(harness->session_allocation, harness->session_allocation_bytes);
+    harness->session_allocation = NULL;
+    harness->session = NULL;
+}
+
 uint64_t harness_close(Harness *harness)
 {
     uint64_t started = mork_core_now_ns();
@@ -156,12 +175,23 @@ uint64_t harness_close(Harness *harness)
         }
     }
     uint64_t elapsed = mork_core_now_ns() - started;
-    if (!guards_intact(harness)) {
-        fprintf(stderr, "harness: the core wrote outside the session block\n");
-        exit(1);
-    }
-    block_free(harness->session_allocation, harness->session_allocation_bytes);
-    harness->session_allocation = NULL;
-    harness->session = NULL;
+    release_session(harness);
     return elapsed;
+}
+
+void harness_shutdown(Harness *harness)
+{
+    mork_core_shutdown(harness->core);
+    if (harness->session != NULL) {
+        release_session(harness);
+    }
+}
+
+void harness_stop(Harness *harness)
+{
+    if (harness->core != NULL) {
+        harness_shutdown(harness);
+    }
+    block_free(harness->process_block, harness->process_bytes);
+    memset(harness, 0, sizeof *harness);
 }
