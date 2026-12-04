@@ -126,7 +126,7 @@ impl World {
             columns: (0..column_capacity).map(|_| empty_column()).collect(),
             column_map,
             scratch: vec![AIR; VOLUME].into_boxed_slice().try_into().expect("VOLUME ids"),
-            flood: Flood::new(chunk_capacity),
+            flood: Flood::new(),
             dirty: Vec::with_capacity(chunk_capacity),
         }
     }

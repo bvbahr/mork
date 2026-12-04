@@ -33,9 +33,10 @@ pub(crate) struct Flood {
 }
 
 impl Flood {
-    pub(crate) fn new(chunk_capacity: usize) -> Self {
-        // A guess that the bench's high-water mark checks; growth past it allocates.
-        let capacity = (chunk_capacity * VOLUME / 8).max(1 << 16);
+    pub(crate) fn new() -> Self {
+        // Sized from the bench's high-water mark, which lighting a region from scratch sets;
+        // growth past it allocates.
+        let capacity = 1 << 17;
         Self {
             add: VecDeque::with_capacity(capacity),
             remove: VecDeque::with_capacity(capacity / 4),
