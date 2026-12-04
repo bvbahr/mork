@@ -24,11 +24,13 @@ if [ -n "$unprefixed" ]; then
     exit 1
 fi
 
-# A refusal nobody reads becomes a crash somewhere else, so the compiler must make the caller look.
-unchecked=$(awk '/MorkResult mork_/ && !/^MORK_NODISCARD/ && previous != "MORK_NODISCARD" { print } { previous = $0 }' "$header")
+# A refusal nobody reads becomes a crash somewhere else, so the compiler must make the caller look
+# at everything a function returns.
+unchecked=$(awk '/^[A-Za-z].*[ *]mork_[a-z_]+\(/ && !/^void / && !/^MORK_NODISCARD/ && previous != "MORK_NODISCARD" { print }
+                 { previous = $0 }' "$header")
 if [ -n "$unchecked" ]; then
     rm -f "$header"
-    echo "header: functions returning a MorkResult need #[must_use = \"..\"] to carry MORK_NODISCARD:" >&2
+    echo "header: functions returning a value need #[must_use = \"..\"] to carry MORK_NODISCARD:" >&2
     echo "$unchecked" >&2
     exit 1
 fi

@@ -2,7 +2,8 @@
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
 # Four scenarios: a clean visit, a visit over a slow and lossy link, and two abrupt ends that the
 # server must count as lost sessions and survive, by serving one more visit: a deliberate crash,
-# which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
+# which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in
+# (MORK_WINE=1 for the suite).
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
@@ -18,12 +19,15 @@ runner=""
 client=$(client_binary "$variant")
 server=$(server_binary "$variant")
 
-# A scenario that fails must not leave its server behind.
+# A scenario that fails must not leave its server, or the client it is to kill, behind.
 server_pid=""
-trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
+killed_pid=""
+trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
+      [ -z "$killed_pid" ] || kill "$killed_pid" 2> /dev/null || true' EXIT
 
 # start_server <name> [sessions [content folder]]: serves that many sessions (one by default), then
-# exits, on the shipped content unless a folder says otherwise. Sets server_pid, server_log and server_addr.
+# exits, on the shipped content unless a folder says otherwise. Sets server_pid, server_log and
+# server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
     # shellcheck disable=SC2086 # the runner is a command or empty
@@ -88,15 +92,17 @@ echo "ok: crash log"
 # A client that never says goodbye and never gets to write a report.
 killed_log=$run_dir/client-killed.log
 # shellcheck disable=SC2086
-$runner "$client" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
+timeout 60 $runner "$client" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
 killed_pid=$!
 for _ in $(seq 100); do
     tr -d '\r' < "$killed_log" | grep -q '^joined' && break
     sleep 0.1
 done
 tr -d '\r' < "$killed_log" | grep -q '^joined' || { echo "FAIL: the doomed client never joined" >&2; exit 1; }
-kill -KILL "$killed_pid"
+# The pid is timeout's, so the signal goes to the client it runs.
+pkill -KILL -P "$killed_pid"
 wait "$killed_pid" 2> /dev/null || true
+killed_pid=""
 
 run_client survivor --ticks 10
 stop_server 3 1 2
