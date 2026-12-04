@@ -16,6 +16,7 @@ use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ActorsContent, Content};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 
 use crate::state::MorkResult;
@@ -53,12 +54,19 @@ impl From<ActorError> for MorkResult {
     }
 }
 
+/// Loaded content: the kinds, and the identity of the content they were loaded from, which is the
+/// one a session's world must announce (D-VJ4AJBXXRDPTBKNA).
+struct Held {
+    identity: MorkContentIdentity,
+    rigs: Rigs<'static>,
+}
+
 /// The actors of a core: the kinds once content is loaded, and the table while a session with
 /// actors is open. Both borrow the client's blocks, which the client keeps until it is told it may
 /// have them back.
 #[derive(Default)]
 pub struct Actors {
-    rigs: Option<Rigs<'static>>,
+    content: Option<Held>,
     table: Option<Table<'static>>,
     /// The generation the next session's table starts at, kept apart from the session block so
     /// that a handle from one session names nothing in the next.
@@ -78,15 +86,18 @@ impl Actors {
         content_dir: &Path,
         assets_dir: &Path,
     ) -> Result<(), (MorkResult, String)> {
-        if self.rigs.is_some() {
+        if self.content.is_some() {
             return Err((MorkResult::BadState, "content is already loaded".into()));
         }
+        let identity = MorkAnnouncement::of_this_build(content_dir)
+            .map_err(|error| (MorkResult::BadContent, error.to_string()))?
+            .content;
         let files = kind_files(content_dir, assets_dir).map_err(|why| (MorkResult::BadContent, why))?;
         // SAFETY: from the caller; the block outlives the rigs, which are dropped before it is given back.
         let arena = unsafe { Arena::fill(block, len) }
             .ok_or_else(|| (MorkResult::BadBlock, "the block is null or misaligned".into()))?;
         let rigs = Rigs::load(&arena, &files).map_err(|error| (MorkResult::BadContent, error.to_string()))?;
-        self.rigs = Some(rigs);
+        self.content = Some(Held { identity, rigs });
         Ok(())
     }
 
@@ -95,11 +106,17 @@ impl Actors {
         if self.table.is_some() {
             return MorkResult::BadState;
         }
-        self.rigs = None;
+        self.content = None;
         MorkResult::Ok
     }
 
-    /// Where the table starts in a session block, and the whole block's size.
+    fn rigs(&self) -> Option<&Rigs<'static>> {
+        self.content.as_ref().map(|held| &held.rigs)
+    }
+
+    /// Where the table starts in a session block, and the whole block's size. Held content of
+    /// another identity than the announced world's refuses any session, actors or none: the client
+    /// is to release it and load the world's.
     fn session_layout(
         &self,
         spec: &MorkSessionSpec,
@@ -107,13 +124,16 @@ impl Actors {
     ) -> Result<(usize, usize), MorkResult> {
         let world =
             session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
+        if self.content.as_ref().is_some_and(|held| held.identity != announcement.content) {
+            return Err(MorkResult::OtherContent);
+        }
         if spec.actors == 0 {
             return Ok((world, world));
         }
         if spec.actors > mork_core::content::MAX_ACTORS {
             return Err(MorkResult::BadArgument);
         }
-        let rigs = self.rigs.as_ref().ok_or(MorkResult::BadState)?;
+        let rigs = self.rigs().ok_or(MorkResult::BadState)?;
         let table = Table::footprint(spec.actors, rigs).map_err(|_| MorkResult::BadArgument)?;
         Ok((world, world + table))
     }
@@ -150,7 +170,7 @@ impl Actors {
         if spec.actors == 0 {
             return;
         }
-        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, announcement), self.rigs.as_ref()) else {
+        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, announcement), self.rigs()) else {
             unreachable!("`check_session` accepted the spec, which needs the rigs");
         };
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
@@ -170,20 +190,20 @@ impl Actors {
     }
 
     fn live(&mut self) -> Result<(&Rigs<'static>, &mut Table<'static>), MorkResult> {
-        match (&self.rigs, &mut self.table) {
-            (Some(rigs), Some(table)) => Ok((rigs, table)),
+        match (&self.content, &mut self.table) {
+            (Some(held), Some(table)) => Ok((&held.rigs, table)),
             _ => Err(MorkResult::BadState),
         }
     }
 
     /// The kinds loaded, and kind `kind`'s mesh, valid while the content is held.
     pub fn mesh(&self, kind: u32) -> Result<MorkActorMesh, MorkResult> {
-        let rigs = self.rigs.as_ref().ok_or(MorkResult::BadState)?;
+        let rigs = self.rigs().ok_or(MorkResult::BadState)?;
         rigs.kinds.get(kind as usize).map(Kind::mesh_view).ok_or(MorkResult::BadArgument)
     }
 
     pub fn kind_count(&self) -> Result<u32, MorkResult> {
-        let rigs = self.rigs.as_ref().ok_or(MorkResult::BadState)?;
+        let rigs = self.rigs().ok_or(MorkResult::BadState)?;
         Ok(u32::try_from(rigs.kinds.len()).expect("the content bounds the kinds"))
     }
 

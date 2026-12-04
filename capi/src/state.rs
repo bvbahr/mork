@@ -100,6 +100,9 @@ pub enum MorkResult {
     NoRoom = 11,
     /// The handle's actor is gone, or the handle never named one.
     StaleHandle = 12,
+    /// The content held is not the content the session's world announces; release it and load
+    /// that world's.
+    OtherContent = 13,
 }
 
 /// Why a join was refused, as the core's `JoinRefusal` with a value for "not refused", so that a

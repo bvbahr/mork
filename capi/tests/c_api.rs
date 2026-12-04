@@ -517,6 +517,15 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let session = Block::of(&session_footprint(core, Some(&spec), Some(&announcement)).expect("accepted"));
     let without = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted");
     assert!(session.1.size() > without.bytes, "the table takes room after the world");
+    let mut retuned = announcement;
+    retuned.content.full ^= 1;
+    for spec in [&spec, &SPEC] {
+        assert_eq!(
+            session_footprint(core, Some(spec), Some(&retuned)).err(),
+            Some(MorkResult::OtherContent),
+            "the content block lives for one content identity, with actors or without"
+        );
+    }
     // SAFETY: a live handle, and a NUL-terminated address.
     assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
     pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);

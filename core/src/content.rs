@@ -156,6 +156,20 @@ impl Content for ActorsContent {
     }
 }
 
+impl Identified for ActorsContent {
+    fn feed_structural(&self, into: &mut IdentityHasher) {
+        let Self { pack, kinds } = self;
+        // A kind is told by its number, so the order is part of what a world means; the pack's name
+        // stands in for its contents as the assets' do.
+        into.text(pack);
+        into.texts(kinds.iter().map(String::as_str));
+    }
+
+    fn feed_tunable(&self, _into: &mut IdentityHasher) {
+        let Self { pack: _, kinds: _ } = self;
+    }
+}
+
 /// The world as the server makes it and tells it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
