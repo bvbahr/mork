@@ -51,11 +51,17 @@ pub enum MorkTiming {
     MeshJob = 13,
     /// The main thread's CPU handing the GPU the frame's changed mesh pages.
     TerrainUpload = 14,
+    /// The main thread's CPU on the UI: handing the script its view, judging its thread, and
+    /// lowering its draw list into the frame's drawing.
+    Ui = 15,
+    /// The UI script thread's CPU on one script frame: the script's call, its tree's build and the
+    /// collection after it. The main thread records it when the frame's list arrives.
+    UiScript = 16,
 }
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -71,6 +77,8 @@ impl MorkTiming {
         Self::GpuTerrain,
         Self::MeshJob,
         Self::TerrainUpload,
+        Self::Ui,
+        Self::UiScript,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -96,6 +104,8 @@ pub struct Timings {
     gpu_upload: Histogram,
     gpu_terrain: Histogram,
     terrain_upload: Histogram,
+    ui: Histogram,
+    ui_script: Histogram,
 }
 
 impl Timings {
@@ -133,6 +143,8 @@ impl Timings {
             MorkTiming::GpuUpload => &self.gpu_upload,
             MorkTiming::GpuTerrain => &self.gpu_terrain,
             MorkTiming::TerrainUpload => &self.terrain_upload,
+            MorkTiming::Ui => &self.ui,
+            MorkTiming::UiScript => &self.ui_script,
             MorkTiming::Pump
             | MorkTiming::WorkerJob
             | MorkTiming::WorkerLatency
@@ -160,6 +172,8 @@ impl Timings {
             MorkTiming::GpuUpload => self.gpu_upload.summary(),
             MorkTiming::GpuTerrain => self.gpu_terrain.summary(),
             MorkTiming::TerrainUpload => self.terrain_upload.summary(),
+            MorkTiming::Ui => self.ui.summary(),
+            MorkTiming::UiScript => self.ui_script.summary(),
             MorkTiming::MeshJob => pool.meshing(),
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,

@@ -20,6 +20,7 @@
 #include "sokol_glue.h"
 #include "sokol_log.h"
 #include "terrain.h"
+#include "ui_window.h"
 #include "visit.h"
 #include "walk.h"
 #include "world_target.h"
@@ -71,6 +72,8 @@ static struct {
     Walk walk;
     bool world_failed;
     bool actors_failed;
+    UiWindow ui;
+    bool ui_failed;
     /* Frames begun, and when the last one began. */
     uint64_t frames;
     uint64_t frame_start_ns;
@@ -103,6 +106,11 @@ static void init(void)
     gpu_report();
     gpu_timer_init();
     if (!host_open(&app.host, &app.options, &app.settings)) {
+        sapp_quit();
+        return;
+    }
+    if (!ui_window_open(&app.ui, &app.options)) {
+        app.ui_failed = true;
         sapp_quit();
         return;
     }
@@ -194,7 +202,7 @@ static const struct {
     { SAPP_KEYCODE_SPACE, WALK_JUMP },
 };
 
-static void event(const sapp_event *event)
+static void walk_event(const sapp_event *event)
 {
     bool down = event->type == SAPP_EVENTTYPE_KEY_DOWN;
     if (!down && event->type != SAPP_EVENTTYPE_KEY_UP) {
@@ -285,12 +293,44 @@ static bool shown(void)
 {
     bool views_flown = app.options.view_shots_dir == nullptr || !app.world || !app.visit.ok
                     || camera_path_done(&app.path);
-    return visit_done(&app.visit) && views_flown;
+    return visit_done(&app.visit) && views_flown && ui_window_settled(&app.ui);
+}
+
+/* What the player asked for through the UI. */
+static void act(UiIntent intent)
+{
+    switch (intent) {
+    case UI_INTENT_RETRY:
+        if (visit_can_retry(&app.visit)) {
+            visit_retry(&app.visit);
+        }
+        break;
+    case UI_INTENT_QUIT:
+        printf("ui: the player quit\n");
+        sapp_request_quit();
+        break;
+    case UI_INTENT_NONE:
+        break;
+    }
+}
+
+static void event(const sapp_event *event)
+{
+    /* The UI takes input only while a screen with buttons is up; otherwise every event is the
+       walk's. A key let go while the UI has the input still reaches the walk, so a key held
+       when a screen came up does not stay held. */
+    if (ui_window_event(&app.ui, event)) {
+        if (event->type == SAPP_EVENTTYPE_KEY_UP) {
+            walk_event(event);
+        }
+        return;
+    }
+    walk_event(event);
 }
 
 static void frame(void)
 {
-    if (app.host.core == nullptr || app.actors_failed || app.world_failed) {
+    if (app.host.core == nullptr || app.actors_failed || app.world_failed || app.ui_failed) {
         return;
     }
     /* The scopes count the main thread's CPU, as the budget does: the driver makes a frame wait
@@ -324,6 +364,7 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
+    act(ui_window_update(&app.ui, core, &app.visit));
 
     GpuTimes gpu = {};
     if (gpu_timer_begin(&gpu)) {
@@ -368,6 +409,7 @@ static void frame(void)
     }
     draw_text(view);
     sdtx_draw();
+    ui_window_draw(&app.ui);
     sg_end_pass();
     cpu_scope_end(core, MorkTiming_Draw, draw);
     gpu_span_end(GPU_SPAN_FRAME);
@@ -391,7 +433,7 @@ static void frame(void)
 static void cleanup(void)
 {
     bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
-               || app.core_refused || app.actors_failed || app.world_failed;
+               || app.core_refused || app.actors_failed || app.world_failed || app.ui_failed;
     /* Shut down first, so that the frames whose results were never read count as untimed. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr) {
@@ -403,6 +445,7 @@ static void cleanup(void)
         visit_release(&app.visit);
         actors_scene_release(&app.actors);
     }
+    ui_window_close(&app.ui);
     terrain_shutdown(&app.terrain);
     sdtx_shutdown();
     sg_shutdown();

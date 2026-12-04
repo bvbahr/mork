@@ -1,0 +1,61 @@
+#!/bin/sh
+# The standing UI scenario: the windowed client held on the screen of a join the server refuses,
+# which it shows for the whole run, `ui-screen.sh [frames]`. It reports, under the run's stamp, the
+# UI's cost on the main thread and the script's on its own, with the screen up, which the UI's
+# budget is judged on (U-JYAHWXOWSI7GPI4P). The server's content packs differ from the client's, so
+# it refuses every join (D-VAPE6NASTUK2KL6Y); the client presses quit once the screen has been up
+# for the frames asked.
+set -eu
+. "$(dirname "$0")/env.sh"
+. "$(dirname "$0")/frames.sh"
+frames=${1:-$frames_standing_ticks}
+
+if [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ]; then
+    echo "ui-screen measures a drawing client: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
+    exit 2
+fi
+[ -f "$assets_dir/.unpacked" ] || { echo "ui-screen: no unpacked assets in $assets_dir" >&2; exit 1; }
+mkdir -p "$run_dir"
+cd "$here"
+stamp=$run_dir/ui-screen.stamp
+"$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+
+skewed=$run_dir/ui-screen-skewed-content
+skewed_content "$skewed"
+server_log=$run_dir/ui-screen-server.log
+server_log_fresh "$server_log"
+# A frame a refresh at the slowest screen the scenario expects, 30 Hz, and the start's slack.
+guard=$((frames_guard_base_seconds + frames / 30))
+timeout "$guard" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$skewed" > "$server_log" 2>&1 &
+server_pid=$!
+trap 'kill "$server_pid" 2> /dev/null || true' EXIT
+address=$(server_log_address "$server_log") || { echo "the server did not start:" >&2; cat "$server_log" >&2; exit 1; }
+
+log=$run_dir/ui-screen-client.log
+fail() {
+    echo "FAIL: $1:" >&2
+    cat "$log" >&2
+    exit 1
+}
+status=0
+window_client "$log" "$guard" --ui-clicks quit --ui-hold "$frames" "$address" || status=$?
+[ "$status" -eq 0 ] || fail "the client ended with status $status"
+grep -q '^refused: ' "$log" || fail "the server did not refuse the join"
+grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
+wait "$server_pid" || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+reported='memory ui frozen:
+timing frame [
+timing ui [
+timing ui-script ['
+old_ifs=$IFS
+IFS='
+'
+for wanted in $reported; do
+    grep -qF -- "$wanted" "$log" || fail "the client did not report '$wanted'"
+done
+IFS=$old_ifs
+
+# The numbers are reported only under a complete stamp.
+"$here/scripts/stamp.sh" end "$stamp" $$ draws "$log" "$render_path"
+cat "$stamp"
+grep -F -- "$reported" "$log"

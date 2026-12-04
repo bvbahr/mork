@@ -24,3 +24,10 @@ psapi.h
 GL/gl.h
 d3d11.h
 dxgi.h
+# The UI script's thread, which the main thread never waits on (threads.c), and its hand-offs.
+stdatomic.h
+pthread.h
+semaphore.h
+sched.h
+# Under ASan, the UI's pools poison what they have not handed out.
+sanitizer/asan_interface.h

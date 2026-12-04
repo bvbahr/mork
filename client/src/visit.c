@@ -21,6 +21,21 @@ static void visit_log(Visit *visit, const char *format, ...)
     fflush(stdout);
 }
 
+/* Sets what each attempt at the visit starts from; the log runs on across them. */
+static void begin(Visit *visit)
+{
+    visit->shell = 0;
+    visit->in_shell = 0;
+    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    visit->connect_ns = 0;
+    visit->first_chunk = false;
+    visit->playable = false;
+    visit->stage = VISIT_CONNECT;
+    visit->ok = true;
+    visit->joined = false;
+    visit->refusal = MorkRefusal_None;
+}
+
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
                 const MorkSettings *settings)
 {
@@ -28,18 +43,28 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->core = core;
     visit->address = address;
     visit->ticks_wanted = ticks_wanted;
+    visit->settings = settings;
     visit->spec = settings->session;
     visit->refusal_texts = settings->refusal_texts;
     memcpy(visit->centre, settings->visit_centre, sizeof visit->centre);
     visit->radius = settings->visit_radius;
-    visit->deadline_ms = now_ms() + settings->visit_timeout_ms;
-    visit->stage = VISIT_CONNECT;
-    visit->ok = true;
+    begin(visit);
 }
 
 bool visit_done(const Visit *visit)
 {
     return visit->stage == VISIT_DONE;
+}
+
+bool visit_can_retry(const Visit *visit)
+{
+    return visit_done(visit) && !visit->ok && !visit->joined;
+}
+
+void visit_retry(Visit *visit)
+{
+    visit_log(visit, "retrying the join");
+    begin(visit);
 }
 
 void visit_release(Visit *visit)
@@ -108,6 +133,7 @@ static void declined(Visit *visit, const MorkView *view)
     if (view->announcement.build_id[0] != '\0') {
         log_server(visit, &view->announcement);
     }
+    visit->refusal = view->refusal;
     visit_log(visit, "refused: %s", visit->refusal_texts[view->refusal].chars);
     fail(visit, "the server refused the join");
 }
@@ -228,6 +254,17 @@ void visit_step(Visit *visit)
     }
     switch (visit->stage) {
     case VISIT_CONNECT:
+        /* A retry after a join that timed out finds the core still at that join, which a server
+           may never answer: it gives it up, and connects once the core has let it go. */
+        if (view->state == MorkConnState_Connecting || view->state == MorkConnState_Connected) {
+            if (mork_core_disconnect(visit->core) != MorkResult_Ok) {
+                fail(visit, "could not end the join that timed out");
+            }
+            return;
+        }
+        if (view->state == MorkConnState_Closing) {
+            return;
+        }
         visit->connect_ns = now_ns();
         if (mork_core_connect(visit->core, visit->address) != MorkResult_Ok) {
             fail(visit, "connect refused");
@@ -238,6 +275,7 @@ void visit_step(Visit *visit)
         break;
     case VISIT_JOIN:
         if (view->state == MorkConnState_Connected) {
+            visit->joined = true;
             log_server(visit, &view->announcement);
             visit_log(visit, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             /* The time limit is for the waits; the ticks asked for take the time they take. */

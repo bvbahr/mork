@@ -4,7 +4,7 @@ read_if:
   - you integrate sokol, sokol_imgui or Dear ImGui
   - you render a client headless
 refs:
-  - spike/ui/src/imgui_window.c
+  - client/src/ui_window.c
 ---
 
 # L-NAOHFXKG7EB6FDVD Wiring sokol and Dear ImGui for a headless client: build sokol_imgui without sokol_app, flush before the pass, and expect injected clicks three frames late

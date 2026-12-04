@@ -107,7 +107,38 @@ impl Answers {
     }
 }
 
+/// A join the server welcomed: what its session goes on with.
+struct Joined {
+    connection: quinn::Connection,
+    send: quinn::SendStream,
+    recv: quinn::RecvStream,
+    scratch: Vec<u8>,
+}
+
 async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
+    // A server may never answer a join; the client may give it up meanwhile, which drops the join
+    // and its connection. No command but that one is taken while joining.
+    let joined = select! {
+        biased;
+        joined = join(shared, link, address) => joined?,
+        () = disconnect_asked(shared) => {
+            shared.emit(Event::Closed).await;
+            return Ok(());
+        }
+    };
+    let Some(Joined { connection, mut send, recv, mut scratch }) = joined else { return Ok(()) };
+    let mut answers = Answers::start(shared, recv);
+    let outcome = serve(shared, &connection, &mut send, &mut answers, &mut scratch).await;
+    answers.end(shared);
+    outcome
+}
+
+async fn disconnect_asked(shared: &Shared) {
+    while !matches!(shared.next_command().await, Command::Disconnect) {}
+}
+
+/// Says hello and joins; `None` once the server or this client declined, which it has said.
+async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<Option<Joined>, Failure> {
     let endpoint = open_endpoint(link, address)?;
     let connection = endpoint
         .connect(address, SERVER_NAME)
@@ -127,13 +158,13 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
             if let Some(reason) = MorkAnnouncement::of_this_core(link.local).disagreement(&announcement) {
                 leave(&connection, &mut send, &Message::Declined { reason }, &mut scratch).await;
                 shared.emit(Event::Declined(reason)).await;
-                return Ok(());
+                return Ok(None);
             }
         }
         Some(Message::Declined { reason }) => {
             close(&connection, CloseCode::Done);
             shared.emit(Event::Declined(reason)).await;
-            return Ok(());
+            return Ok(None);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     }
@@ -147,16 +178,12 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
         Some(Message::Declined { reason }) => {
             close(&connection, CloseCode::Done);
             shared.emit(Event::Declined(reason)).await;
-            return Ok(());
+            return Ok(None);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     };
     shared.emit(connected).await;
-
-    let mut answers = Answers::start(shared, recv);
-    let outcome = serve(shared, &connection, &mut send, &mut answers, &mut scratch).await;
-    answers.end(shared);
-    outcome
+    Ok(Some(Joined { connection, send, recv, scratch }))
 }
 
 /// Turns the server's answers on the control stream into events until the stream ends.

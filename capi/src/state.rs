@@ -701,8 +701,9 @@ impl CoreApi {
     }
 
     /// Leaves the session in an orderly way; the view shows `Closed` once the server has the goodbye.
+    /// A join still under way is given up, as a server may never answer it.
     pub fn disconnect(&mut self) -> MorkResult {
-        if self.runtime.is_none() || self.view.state != MorkConnState::Connected {
+        if self.runtime.is_none() || !matches!(self.view.state, MorkConnState::Connecting | MorkConnState::Connected) {
             return MorkResult::BadState;
         }
         if !self.shared.send_command(Command::Disconnect) {
@@ -766,7 +767,10 @@ impl CoreApi {
                 self.view.player = MorkPlayer::default();
                 self.input_seq = 0;
                 self.view.announcement = self.shared.announced();
-                self.view.state = MorkConnState::Connected;
+                // A join welcomed after the client gave it up is being left.
+                if self.view.state != MorkConnState::Closing {
+                    self.view.state = MorkConnState::Connected;
+                }
             }
             Event::Declined(reason) => {
                 self.view.announcement = self.shared.announced();

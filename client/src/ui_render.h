@@ -1,0 +1,31 @@
+#ifndef MORK_CLIENT_UI_RENDER_H
+#define MORK_CLIENT_UI_RENDER_H
+
+#include "mork_core.h"
+#include "ui_draw_list.h"
+#include "ui_host.h"
+#include "ui_pool.h"
+
+/* Lowers the UI host's draw list into Dear ImGui's frame, on the main thread. Its cost is bounded
+   by the list's, whatever the script. */
+
+/* Makes Dear ImGui allocate from `pool` alone; before its context is made. */
+void ui_render_allocate_from(UiPool *pool);
+/* Sets what the client's UI wants of a fresh context: no settings file, no log. */
+void ui_render_configure(void);
+
+typedef struct UiRendered {
+    /* What a click this frame asked for. */
+    UiIntent intent;
+    /* Whether the screen holds a button the player can press: the UI then takes the input. */
+    bool interactive;
+    /* The middle of the last pressable button asking for each intent, where one was drawn: where a
+       scripted click lands. */
+    bool pressable[UI_INTENTS];
+    float at[UI_INTENTS][2];
+} UiRendered;
+
+/* Between Dear ImGui's NewFrame and Render; `look` is the content's for what the client draws. */
+UiRendered ui_render(const UiHostView *view, const MorkUiLook *look);
+
+#endif

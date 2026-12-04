@@ -1,2 +1,5 @@
 # name  url  commit
 sokol    https://github.com/floooh/sokol       53d67d8a17025a75110f77acc805bfbba05e8e80
+dcimgui  https://github.com/floooh/dcimgui     2c0e382fc10771bbd5dac15fc34f7fab84f87917
+tlsf     https://github.com/mattconte/tlsf     deff9ab509341f264addbd3c8ada533678591905
+luau     https://github.com/luau-lang/luau     3d91c9d5c280c95bfc4be63aac46012cf861d394

@@ -1,0 +1,103 @@
+#ifndef MORK_CLIENT_UI_DRAW_LIST_H
+#define MORK_CLIENT_UI_DRAW_LIST_H
+
+#include <stdint.h>
+
+/* One script frame's UI as plain C data: what the script's thread hands the main thread, which
+   draws it without touching the script (D-XWZZ4ZLC54CTEBWR). Its size is fixed, so building one is
+   bounded whatever the script's tree, and so is drawing it. */
+
+/* Nodes visited per tree, a subtree shared N times counting N times, and how deep they nest. */
+constexpr int UI_LIST_MAX_NODES = 1024;
+constexpr int UI_LIST_MAX_DEPTH = 24;
+/* Windows per frame, which is also every window Dear ImGui is ever shown: they are slots. */
+constexpr int UI_LIST_MAX_WINDOWS = 4;
+/* Text bytes per frame, and the most of it one title, label or line takes. */
+constexpr int UI_LIST_MAX_TEXT = 16 * 1024;
+constexpr int UI_LIST_MAX_TITLE = 64;
+constexpr int UI_LIST_MAX_LABEL = 64;
+constexpr int UI_LIST_MAX_LINE = 1024;
+/* The largest size or offset, in pixels, either way. */
+constexpr int UI_LIST_MAX_EXTENT = 4096;
+/* Room for the most a node adds: its own command, the one that ends it, the one that places it in
+   a row and a note on its children. The build checks every command against it all the same, and
+   cuts the list where it is full, its open windows and groups still ended. */
+constexpr int UI_LIST_MAX_CMDS = 4 * UI_LIST_MAX_NODES;
+
+typedef enum : uint8_t {
+    UI_DRAW_WINDOW, /* begins window `slot`; `end` indexes its end */
+    UI_DRAW_WINDOW_END,
+    UI_DRAW_TEXT,   /* its text, wrapped at `w` pixels when UI_DRAW_WRAP */
+    UI_DRAW_BUTTON, /* a button keyed `id`; a click asks for `intent` */
+    UI_DRAW_BAD,    /* a note on why a node could not be drawn */
+    UI_DRAW_SAME_LINE,
+    UI_DRAW_GROUP,  /* what follows, to its end, is one item */
+    UI_DRAW_GROUP_END,
+    UI_DRAW_SEPARATOR,
+    UI_DRAW_SPACE,  /* `h` pixels of nothing, or the look's when UI_DRAW_LOOKS_HEIGHT */
+} UiDrawOp;
+
+enum : uint8_t {
+    UI_DRAW_DISABLED = 1 << 0, /* button: greyed out, and asks for nothing */
+    UI_DRAW_WRAP = 1 << 1,
+    UI_DRAW_LOOKS_HEIGHT = 1 << 2,
+};
+
+/* What the client is asked to do: the verbs a node's onClick may name. */
+typedef enum : uint8_t {
+    UI_INTENT_NONE,
+    UI_INTENT_RETRY, /* join the server again */
+    UI_INTENT_QUIT,
+} UiIntent;
+
+constexpr int UI_INTENTS = UI_INTENT_QUIT + 1;
+/* The verb that names each intent; nullptr for UI_INTENT_NONE. Defined with the tree's build,
+   which reads them. */
+extern const char *const UI_INTENT_VERBS[UI_INTENTS];
+
+typedef struct UiDrawCmd {
+    UiDrawOp op;
+    uint8_t slot;
+    uint8_t flags;
+    UiIntent intent;
+    /* Its text: an offset into UiDrawList.text, and a length. A title or label never holds a NUL
+       or "##", which Dear ImGui would read as an id. */
+    uint32_t text;
+    uint32_t length;
+    uint32_t end;
+    float w, h;
+    uint64_t id;
+} UiDrawCmd;
+
+enum : uint8_t {
+    UI_WINDOW_PLACED = 1 << 0, /* at `anchor` of the screen, plus `offset`; else cascaded */
+    UI_WINDOW_SIZED = 1 << 1,  /* `size`, a side of 0 fitted to the contents; else all fitted */
+};
+
+typedef struct UiWindowPlacement {
+    uint8_t flags;
+    float anchor[2], offset[2], size[2];
+} UiWindowPlacement;
+
+typedef enum : uint8_t {
+    UI_CUT_NONE,
+    UI_CUT_NODES, /* the walk stopped at UI_LIST_MAX_NODES */
+    UI_CUT_TEXT,  /* and at UI_LIST_MAX_TEXT */
+    UI_CUT_CMDS,  /* and at UI_LIST_MAX_CMDS */
+} UiCut;
+
+typedef struct UiDrawList {
+    /* Counts the lists the script's thread published; 0 for none yet. */
+    uint64_t seq;
+    /* The revision of the view model it shows. */
+    uint64_t revision;
+    uint32_t cmd_count;
+    uint32_t text_used;
+    /* The list holds the tree's beginning only. */
+    UiCut cut;
+    UiWindowPlacement windows[UI_LIST_MAX_WINDOWS];
+    UiDrawCmd cmds[UI_LIST_MAX_CMDS];
+    char text[UI_LIST_MAX_TEXT];
+} UiDrawList;
+
+#endif

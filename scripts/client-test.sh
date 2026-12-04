@@ -72,12 +72,10 @@ visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
 # A server whose content packs differ from the client's refuses the join, and the player is told
 # why in the words of the client's content, not that the connection failed. The server counts the
-# decline by its reason, and nothing else. Its content is the shipped content with the skewed
-# folder's assets laid over it.
-skewed_content=$run_dir/skewed-content
-cp -R content "$skewed_content"
-cp scripts/test-content-skewed/assets.json "$skewed_content/"
-start_server refused 1 "$skewed_content"
+# decline by its reason, and nothing else.
+skewed=$run_dir/skewed-content
+skewed_content "$skewed"
+start_server refused 1 "$skewed"
 set +e
 # shellcheck disable=SC2086
 timeout 60 $runner "$client" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1

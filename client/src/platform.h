@@ -33,6 +33,10 @@ bool thread_cpu_ns(uint64_t *out);
 /* What thread_cpu_ns counts by, as a report names it: where the system counts a thread's CPU only
    at each scheduler tick, a short span reads as 0 or a tick, and the name says so. */
 extern const char *const THREAD_CPU_CLOCK;
+#ifdef _WIN32
+/* thread_cpu_ns of any thread, by its HANDLE. */
+bool windows_thread_cpu_ns(void *thread, uint64_t *out);
+#endif
 
 /* How long ago the process started, stored in `out`; false when the system will not say. It counts
    from before the program's libraries were loaded, which a clock read in main would miss. On Linux
