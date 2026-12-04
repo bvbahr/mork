@@ -24,8 +24,9 @@ void gpu_timer_shutdown(void);
 bool gpu_timer_begin(uint64_t *elapsed_ns);
 void gpu_timer_end(void);
 
-/* Frames whose result was not in by the time their query came round again, or that the GPU could
-   not time. */
+/* Frames whose result was not in by the time their query came round again, that the GPU could
+   not time, or, once the timer is shut down, whose result was never read. The first frame is not
+   among them: it is never timed (gpu.c says why). */
 uint64_t gpu_timer_dropped(void);
 
 #endif

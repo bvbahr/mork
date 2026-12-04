@@ -5,17 +5,32 @@
 
 #include "platform.h"
 
-constexpr uint64_t NANOS_PER_MILLI = 1000000u;
-
 /* The core's blocks the client holds frozen now. */
 static uint64_t footprints;
+/* CPU scopes whose clock could not be read. */
+static uint64_t untimed_scopes;
+
+static void print_mark(const char *name, uint64_t elapsed_ns)
+{
+    printf("mark %s: %" PRIu64 ".%03" PRIu64 " ms\n", name, elapsed_ns / NANOS_PER_MILLI,
+           elapsed_ns % NANOS_PER_MILLI / NANOS_PER_MICRO);
+    fflush(stdout);
+}
 
 void report_mark(const char *name, uint64_t since_ns)
 {
-    uint64_t elapsed = now_ns() - since_ns;
-    printf("mark %s: %" PRIu64 ".%03" PRIu64 " ms\n", name, elapsed / NANOS_PER_MILLI,
-           elapsed % NANOS_PER_MILLI / 1000u);
-    fflush(stdout);
+    print_mark(name, now_ns() - since_ns);
+}
+
+void report_launch_mark(const char *name)
+{
+    uint64_t age = 0;
+    if (process_age_ns(&age)) {
+        print_mark(name, age);
+    } else {
+        printf("mark %s: unknown, the system does not say when the process started\n", name);
+        fflush(stdout);
+    }
 }
 
 void report_block_frozen(const char *block, uint64_t bytes)
@@ -46,6 +61,23 @@ void report_timing(MorkCore *core, MorkTiming timing, uint64_t nanos)
     }
 }
 
+CpuScope cpu_scope_begin(void)
+{
+    CpuScope scope = {};
+    scope.started = thread_cpu_ns(&scope.start_ns);
+    return scope;
+}
+
+void cpu_scope_end(MorkCore *core, MorkTiming timing, CpuScope scope)
+{
+    uint64_t end = 0;
+    if (scope.started && thread_cpu_ns(&end) && end >= scope.start_ns) {
+        report_timing(core, timing, end - scope.start_ns);
+    } else {
+        untimed_scopes++;
+    }
+}
+
 static const char *timing_name(MorkTiming timing)
 {
     switch (timing) {
@@ -69,21 +101,43 @@ static const char *timing_name(MorkTiming timing)
     return nullptr;
 }
 
+/* The clock each timing is read on, as MorkTiming documents it. */
+static const char *timing_clock(MorkTiming timing)
+{
+    switch (timing) {
+    case MorkTiming_Pump:
+    case MorkTiming_WorkerJob:
+    case MorkTiming_WorkerLatency:
+    case MorkTiming_FrameInterval:
+        return "wall";
+    case MorkTiming_Frame:
+    case MorkTiming_Visit:
+    case MorkTiming_Draw:
+        return THREAD_CPU_CLOCK;
+    case MorkTiming_Gpu:
+        return "gpu timer";
+    }
+    return nullptr;
+}
+
 void report_timings(MorkCore *core)
 {
     /* Codes run from 0 with no gaps; the first without a name is past the last. */
     for (uint32_t code = 0; timing_name((MorkTiming)code) != nullptr; code++) {
+        MorkTiming timing = (MorkTiming)code;
         MorkSummary summary = {};
         MorkResult read = mork_core_timing_summary(core, code, &summary);
         if (read != MorkResult_Ok) {
-            fprintf(stderr, "the core refused timing %s (result %u)\n", timing_name((MorkTiming)code),
-                    (unsigned)read);
+            fprintf(stderr, "the core refused timing %s (result %u)\n", timing_name(timing), (unsigned)read);
         } else if (summary.count > 0) {
-            printf("timing %s: p50 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64 " max %" PRIu64 " mean %" PRIu64
-                   " us, %" PRIu64 " counted\n",
-                   timing_name((MorkTiming)code), summary.p50_low_us, summary.p50_high_us, summary.p99_low_us,
-                   summary.p99_high_us, summary.max_us, summary.mean_us, summary.count);
+            printf("timing %s [%s]: p50 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64 " max %" PRIu64
+                   " mean %" PRIu64 " us, %" PRIu64 " counted\n",
+                   timing_name(timing), timing_clock(timing), summary.p50_low_us, summary.p50_high_us,
+                   summary.p99_low_us, summary.p99_high_us, summary.max_us, summary.mean_us, summary.count);
         }
+    }
+    if (untimed_scopes > 0) {
+        printf("untimed cpu scopes: %" PRIu64 ", their thread's CPU clock could not be read\n", untimed_scopes);
     }
     fflush(stdout);
 }

@@ -48,9 +48,8 @@ static struct {
     MorkSettings settings;
     Host host;
     Visit visit;
-    /* When the process began, for the mark of its first frame. */
-    uint64_t launch_ns;
-    /* When the last frame began; 0 before the first. */
+    /* Frames begun, and when the last one began. */
+    uint64_t frames;
     uint64_t frame_start_ns;
     int frames_after_done;
     bool shot_failed;
@@ -60,7 +59,7 @@ static struct {
 static void init(void)
 {
     /* What the window and its graphics context took, apart from the rest of the first frame. */
-    report_mark("launch-to-init", app.launch_ns);
+    report_launch_mark("launch-to-init");
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
     gpu_report();
@@ -104,11 +103,15 @@ static void frame(void)
        for the screen inside whichever call first needs the GPU, and that wait is no system's. */
     MorkCore *core = app.host.core;
     uint64_t start = now_ns();
-    uint64_t cpu_start = thread_cpu_ns();
-    bool first = app.frame_start_ns == 0;
-    if (!first) {
+    CpuScope whole = cpu_scope_begin();
+    if (app.frames > 0) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
     }
+    if (app.frames == 1) {
+        /* The first frame is on the screen once the second begins: sokol presents after each. */
+        report_launch_mark("launch-to-first-frame");
+    }
+    app.frames++;
     app.frame_start_ns = start;
 
     MorkResult pumped = mork_core_pump(core);
@@ -119,9 +122,9 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
-    uint64_t visit_start = thread_cpu_ns();
+    CpuScope visit = cpu_scope_begin();
     visit_step(&app.visit);
-    report_timing(core, MorkTiming_Visit, thread_cpu_ns() - visit_start);
+    cpu_scope_end(core, MorkTiming_Visit, visit);
 
     uint64_t gpu_ns = 0;
     if (gpu_timer_begin(&gpu_ns)) {
@@ -131,10 +134,10 @@ static void frame(void)
         .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { 0.06f, 0.07f, 0.10f, 1.0f } } },
         .swapchain = sglue_swapchain(),
     });
-    uint64_t draw_start = thread_cpu_ns();
+    CpuScope draw = cpu_scope_begin();
     draw_text(view);
     sdtx_draw();
-    report_timing(core, MorkTiming_Draw, thread_cpu_ns() - draw_start);
+    cpu_scope_end(core, MorkTiming_Draw, draw);
     sg_end_pass();
     gpu_timer_end();
 
@@ -146,23 +149,21 @@ static void frame(void)
         sapp_request_quit();
     }
     sg_commit();
-    report_timing(core, MorkTiming_Frame, thread_cpu_ns() - cpu_start);
-    if (first) {
-        report_mark("launch-to-first-frame", app.launch_ns);
-    }
+    cpu_scope_end(core, MorkTiming_Frame, whole);
 }
 
 static void cleanup(void)
 {
     bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed || app.core_refused;
+    /* Shut down first, so that the frames whose results were never read count as untimed. */
+    gpu_timer_shutdown();
     if (app.host.core != nullptr) {
         report_timings(app.host.core);
-        printf("untimed gpu frames: %" PRIu64 "\n", gpu_timer_dropped());
+        printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
     }
     if (host_close(&app.host)) {
         visit_release(&app.visit);
     }
-    gpu_timer_shutdown();
     sdtx_shutdown();
     sg_shutdown();
     /* The exit status tells scripts whether the visit held, even though sokol owns main. */
@@ -173,7 +174,6 @@ static void cleanup(void)
 
 sapp_desc sokol_main(int argc, char *argv[])
 {
-    app.launch_ns = now_ns();
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }

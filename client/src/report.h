@@ -8,12 +8,15 @@
 /* The client's measurements, as lines a run's log is searched for (scripts/frame.sh):
      mark <name>: <ms> ms
      memory <block> frozen: block <bytes> bytes, footprints <bytes> bytes, resident <bytes> bytes
-     timing <name>: p50 <low>..<high> p99 <low>..<high> max <us> mean <us> us, <n> counted
+     timing <name> [<clock>]: p50 <low>..<high> p99 <low>..<high> max <us> mean <us> us, <n> counted
    A percentile is the bounds of the histogram bucket it fell in, so its precision is stated
-   rather than implied. */
+   rather than implied, and each timing names the clock it was read on: the wall, a thread's CPU
+   or the GPU's, which are not the same measure. */
 
-/* The wall time from `since_ns` to now, on the platform clock. */
+/* The wall time from `since_ns`, on the platform clock, to now. */
 void report_mark(const char *name, uint64_t since_ns);
+/* The wall time from the process's start to now. */
+void report_launch_mark(const char *name);
 
 /* A memory block of `bytes` the client gave the core is now fixed for its life: prints it, the
    sum of the blocks the core holds, and what the process holds resident. The client has one core,
@@ -24,6 +27,17 @@ void report_block_freed(uint64_t bytes);
 
 /* Counts `nanos` for one of the client's own timings; a refusal is said on stderr. */
 void report_timing(MorkCore *core, MorkTiming timing, uint64_t nanos);
+
+/* A span of the calling thread's CPU, for one of the client's timings. */
+typedef struct CpuScope {
+    uint64_t start_ns;
+    bool started;
+} CpuScope;
+
+CpuScope cpu_scope_begin(void);
+/* Counts the scope for `timing`. A scope whose clock could not be read is counted as untimed
+   instead, and said at report_timings. */
+void cpu_scope_end(MorkCore *core, MorkTiming timing, CpuScope scope);
 
 /* Prints every timing the core holds that has counted anything. */
 void report_timings(MorkCore *core);

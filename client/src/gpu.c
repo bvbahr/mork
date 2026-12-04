@@ -2,6 +2,8 @@
 
 #include <stdio.h>
 
+#include "platform.h"
+
 /* Frames a timer query has to come back before its query is used again. A frame's result is
    usually in one or two frames later; four leaves room for a driver that queues more. */
 constexpr int GPU_TIMER_RING = 4;
@@ -120,8 +122,6 @@ void gpu_report(void)
     fflush(stdout);
 }
 
-constexpr uint64_t NANOS_PER_SECOND = 1000000000u;
-
 /* A frame is timed by two timestamps, inside a disjoint query that gives their clock's frequency
    and says whether that clock held steady between them. sokol_gfx owns the device and its context;
    they are borrowed, not referenced. */
@@ -192,9 +192,7 @@ static bool query_result(int slot, uint64_t *elapsed_ns)
         || !query_data(ended[slot], &stop, sizeof stop) || clock.Disjoint || clock.Frequency == 0 || stop < start) {
         return false;
     }
-    uint64_t ticks = stop - start;
-    /* In two parts, so that the ticks times a billion cannot overflow. */
-    *elapsed_ns = ticks / clock.Frequency * NANOS_PER_SECOND + ticks % clock.Frequency * NANOS_PER_SECOND / clock.Frequency;
+    *elapsed_ns = ticks_to_ns(stop - start, clock.Frequency);
     return true;
 }
 
@@ -228,6 +226,10 @@ bool gpu_timer_init(void)
 void gpu_timer_shutdown(void)
 {
     if (timer.live) {
+        /* Frames whose results were never read went untimed, as any other dropped one. */
+        for (int slot = 0; slot < GPU_TIMER_RING; slot++) {
+            timer.dropped += timer.pending[slot] ? 1 : 0;
+        }
         queries_destroy();
     }
     timer.live = false;
