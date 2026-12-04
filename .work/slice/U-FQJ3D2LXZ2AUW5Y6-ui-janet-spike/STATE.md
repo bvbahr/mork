@@ -28,12 +28,14 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Independent adversarial review of the host (escape and DoS hunting). Then step 3: the inventory schema (grid, nested containers, tooltips, drag and drop) and the owner's judgement; turd1 numbers
+Step 3: the inventory schema (grid, nested containers, tooltips, drag and drop) for the owner's judgement; parallelise the adversarial run to fit 120 s; turd1 numbers
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 1 on branch spike/ui-janet (84bb2a5): a Janet tree drawn through dcimgui; a click emits (:intent :drop-item {:slot 3}); a throwing script and malformed nodes draw as errors, not fatal; normal and ASan+UBSan builds clean, shots exit 0 under xvfb
 - Step 2 (spike/ui-janet 78eef1c): safety recipe in the host; 9 adversarial scripts (runaway frame and load, alloc bomb, 800 MB request, deep recursion, 5000-deep tree, macro and try escapes, forbidden symbol) all end in an error or VM reset with the client drawing, clean under ASan+UBSan; hot reload by mtime works. 200 items on the i7-11700KF desktop: script 0.19/0.40 ms p50/p99, walk 0.05/0.10, GC 0.18/0.24, heap 929 KiB after GC (810 KiB is the bare VM)
+- Step 2b (spike/ui-janet 31f76c6): the VM runs on its own thread behind lock-free triple buffers and a click queue; 66 adversarial scripts (the reviewer's included) end with the client rendering under normal and ASan+UBSan, TSan clean; uninterruptible hangs (deep compare, sort, format on DAGs) are abandoned to a detached idle thread, the last good list stays up greyed, a fresh VM starts, and after 3 abandonments UI scripts switch off; external stalls never park the UI. 200 items: script+build p50/p99 0.47/0.89 ms, GC 0.40/0.81 ms, render draw 0.06/0.18 ms
+- Build: clean 8.1 s (janet.c 6.9 s and imgui.cpp 6.6 s dominate), incremental 0.26 s. Spike tests: adversarial 171 s normal / 227 s ASan, run serially, over the 120 s budget until parallelised
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -45,6 +47,7 @@ Independent adversarial review of the host (escape and DoS hunting). Then step 3
 - [ ] learning: this sokol drops simgui_render (simgui_flush before the pass, simgui_draw inside); sokol_app needs gnu17; injected ImGui clicks land three frames later
 - [ ] learning: Janet stopped by the watchdog or memory limit is parked until its file changes, not re-run, or it hitches every frame; long C built-ins (string/repeat, fillers, sort on large input) stay a residual hitch risk bounded only by memory
 - [ ] decision: UI Janet VM on its own thread, lowered into a bounded C draw list; only the draw list reaches ImGui
+- [ ] learning: Janet C built-ins (=, <, sort, string/format) on shared-subtree DAGs run unbounded and ignore interrupts; the host must abandon the VM thread, and real code should guard or replace those built-ins
 
 ## Log
 - 2026-12-04 initialized
