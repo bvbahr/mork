@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-SRAXZKE7Q7EQXJKP
 owner:
   - BR
@@ -43,6 +43,7 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - fix round (80801bd on spike/ui-janet): the review's findings fixed (tables nest at most 8 deep, built and drawn; at most 4 inputs with text freed when gone; a double click sends no extra click; :panes takes a measured :footer; pile text comes from the script; timed bars take elapsed and duration), 76 adversarial scripts incl. the step-5 nodes; bar text centred and fixed with an outline (owner's ask); headless on the GPU through EGL with Xvfb only on exit 3; checks wait for the client's 'panel: loaded' line through waitfor. This host, RTX 3080 Ti headless: suite 11 s normal, 12 s ASan, 20 s on the Xvfb fallback, TSan 8 runs clean; bench script frame 0.59/0.78 ms p50/p99. Window input path (src/imgui_window.c) has no automated check: needs a hand run of mise run inventory.
 - rob1 at 80801bd, headless on the Radeon HD 8890M through EGL (VERDE, radeonsi): bench 200-item tree, 5050 frames: script frame 0.955/1.191 ms p50/p99, ui call 0.599/0.769, tree build 0.140/0.171, GC 0.205/0.299; draw list 0.108/0.129 ms. Suite 13–14 s normal, 18 s ASan: core and 76 adversarial scripts pass; reload, abandon, pause and rss fail there because the checks call waitfor, a tool of this host only; ASan's def_macro expectation fails on rob1 only. Both sent back to the branch.
 - c4fac7c: checks wait on the client's log with a coreutils-only helper (log_wait in scripts/env.sh) and ask for the shot by SIGUSR1; adversarial cases with an expect line run until it shows, no fixed run lengths; legit_busy's own work cut to fit the 16 ms budget on the slowest host and build (it had exceeded it under ASan on rob1). rob1: 4 runs each, normal 9–15 s and ASan 15–18 s, all pass, nothing left running; this host 6 s and 8 s. TSan not rerun (tsan.sh unchanged).
+- owner's verdict 2026-12-04: the inventory screen is approved for what it is (spike, demo, example); window input checked by hand. Branch tip c4fac7c passes normal and ASan on rob1 (4 runs each) and here.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -75,3 +76,4 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - 2026-12-04 independent review of the step-2 host found client crashes (ImGui asserts on titles/ids, window-count overflow), hangs in uninterruptible C built-ins (deep compare on DAGs) and in the walker (shared subtrees), and over-eager parking; report in host-review.md
 - 2026-12-04 owner (BR): the UI Janet VM runs on its own thread; the render thread draws the last good draw list, so a hung script freezes the UI, not the client. Step 2b started
 - 2026-12-04 skelly's inventory UI studied (skelly-inventory.md): three panes, engine-built vicinity and options, timed move jobs, reworked mistakes; footprint grids already chosen for step 4
+- 2026-12-04 phase execute → finalize
