@@ -1,0 +1,49 @@
+#!/bin/sh
+# Builds the spike client: `build.sh [normal|asan]`. Third-party objects are built once per
+# variant with relaxed flags; the spike's own files always rebuild, warnings as errors.
+set -eu
+variant=${1:-normal}
+here=$(cd "$(dirname "$0")/.." && pwd)
+deps=/scratch/agent2/mork/deps
+out=/scratch/agent2/mork/build/ui-spike/$variant
+mkdir -p "$out/obj"
+
+case "$variant" in
+    normal) opt="-O2 -g" sanitize_own="" sanitize_vendor="" ;;
+    # UBSan stays off third-party code, as sokol-zig does for sokol: its findings there are not ours.
+    asan) opt="-O1 -g -fno-omit-frame-pointer"
+          sanitize_own="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          sanitize_vendor="-fsanitize=address" ;;
+    *) echo "unknown variant: $variant (normal|asan)" >&2; exit 2 ;;
+esac
+
+includes="-I$deps/sokol -I$deps/sokol/util -I$deps/dcimgui/src -I$deps/janet-amalg"
+defines="-DSOKOL_GLCORE -DSOKOL_DISABLE_WAYLAND"
+# sokol_app needs POSIX declarations such as clock_gettime, which strict C17 hides.
+vendor_c="-std=gnu17 -w $opt $sanitize_vendor $includes $defines"
+vendor_cxx="-std=c++17 -w $opt $sanitize_vendor -I$deps/dcimgui/src"
+own_c="-std=c17 -Wall -Wextra -Werror $opt $sanitize_own $includes $defines"
+
+pids=""
+# compile <compiler and flags> <source> <object>: in the background, skipped when up to date.
+vendor() {
+    flags=$1 src=$2 obj=$3
+    [ "$obj" -nt "$src" ] && return
+    $flags -c "$src" -o "$obj" &
+    pids="$pids $!"
+}
+vendor "cc $vendor_c" "$here/src/vendor/sokol_impl.c" "$out/obj/sokol_impl.o"
+vendor "cc $vendor_c" "$here/src/vendor/simgui_impl.c" "$out/obj/simgui_impl.o"
+vendor "cc $vendor_c" "$deps/janet-amalg/janet.c" "$out/obj/janet.o"
+for name in imgui imgui_draw imgui_tables imgui_widgets imgui_demo cimgui; do
+    vendor "c++ $vendor_cxx" "$deps/dcimgui/src/$name.cpp" "$out/obj/$name.o"
+done
+for name in main janet_host ui_tree options shot png; do
+    cc $own_c -c "$here/src/$name.c" -o "$out/obj/$name.o" &
+    pids="$pids $!"
+done
+for pid in $pids; do wait "$pid"; done
+
+c++ $opt $sanitize_own -o "$out/ui-spike" "$out"/obj/*.o \
+    -lGL -lX11 -lXi -lXcursor -ldl -lpthread -lm -lrt
+echo "built $out/ui-spike"

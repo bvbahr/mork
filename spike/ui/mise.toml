@@ -1,0 +1,18 @@
+[env]
+SHOT_DIR = "/home/agent2/.cache/claude-tmp/claude-1003/s/133604425409/scratchpad/ui-spike"
+
+[tasks.setup]
+description = "Fetch the pinned dependencies and build Janet's amalgamation"
+run = "scripts/setup.sh"
+
+[tasks.build]
+description = "Build the client; `mise run build asan` for the ASan+UBSan variant"
+run = "scripts/build.sh"
+
+[tasks.run]
+description = "Run the client in a window"
+run = "/scratch/agent2/mork/build/ui-spike/normal/ui-spike"
+
+[tasks.shot]
+description = "Render headless, click the Drop button and save a screenshot"
+run = "scripts/shot.sh normal $SHOT_DIR/shot.png --click drop"
