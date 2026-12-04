@@ -12,8 +12,8 @@
 // when the VM starts; a sample that does not compile, or an expansion that carries a function
 // outside the whitelist, aborts the client: the whitelist is wrong, not the script.
 
-// Builds the whitelist from the core environment, rooted for the VM's life; call once per VM,
-// before sandboxing.
+// Builds the whitelist from the core environment, rooted for the VM's life, and lets the rest of
+// the core library go; call once per VM, before sandboxing.
 JanetTable *janet_env_whitelist(void);
 
 // A fresh environment for one script, so its definitions stay its own.

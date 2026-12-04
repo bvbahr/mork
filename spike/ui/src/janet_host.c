@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <threads.h>
 
+#include "clocks.h"
 #include "janet.h"
 #include "janet_env.h"
 #include "script_pool.h"
@@ -271,8 +272,11 @@ static Janet view_model_value(const ViewModel *vm) {
     return host.view_model;
 }
 
-static bool call_ui(const ViewModel *vm, DrawList *list) {
+static bool call_ui(const ViewModel *vm, DrawList *list, JanetHostTimes *times) {
+    int64_t start = clock_thread_cpu_ns();
     Janet argv[1] = {view_model_value(vm)};
+    int64_t viewed = clock_thread_cpu_ns();
+    times->view_model_ns = viewed - start;
     if (!host.fiber) {
         host.fiber = janet_fiber(host.ui, 64, 1, argv);
         if (host.fiber) janet_gcroot(janet_wrap_fiber(host.fiber));
@@ -287,6 +291,8 @@ static bool call_ui(const ViewModel *vm, DrawList *list) {
 
     Janet out;
     JanetSignal signal = janet_continue(host.fiber, janet_wrap_nil(), &out);
+    int64_t called = clock_thread_cpu_ns();
+    times->call_ns = called - viewed;
     if (signal == JANET_SIGNAL_INTERRUPT) {
         host.interrupted_in = "`ui`";
         return false;
@@ -302,6 +308,7 @@ static bool call_ui(const ViewModel *vm, DrawList *list) {
     host.has_tree = true;
     host.error[0] = '\0';
     ui_tree_build(&host.builder, out, list);
+    times->build_ns = clock_thread_cpu_ns() - called;
     return true;
 }
 
@@ -310,14 +317,15 @@ static bool runnable(void) {
     return !host.parked && !host.reset_due && !host.interrupted_in && host.ui;
 }
 
-bool janet_host_frame(const ViewModel *vm, DrawList *list) {
+bool janet_host_frame(const ViewModel *vm, DrawList *list, JanetHostTimes *times) {
+    *times = (JanetHostTimes){0};
     if (!runnable()) return false;
     if (setjmp(host.unwind)) {
         stop_exhausted("`ui`");
         return false;
     }
     script_pool_set_unwind(&host.unwind);
-    bool ok = call_ui(vm, list);
+    bool ok = call_ui(vm, list, times);
     script_pool_set_unwind(NULL);
     return ok;
 }

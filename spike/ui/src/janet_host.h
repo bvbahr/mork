@@ -50,11 +50,17 @@ void janet_host_load(struct timespec mtime);
 // Takes version `mtime` as stopped for `why`, without loading it.
 void janet_host_park(struct timespec mtime, const char *why);
 
+// Where a frame's CPU time went, in nanoseconds: making the script's view of a changed model,
+// running `ui`, and building its tree into the draw list.
+typedef struct JanetHostTimes {
+    int64_t view_model_ns, call_ns, build_ns;
+} JanetHostTimes;
+
 // Calls `ui` with `vm`, unless the script failed to load, is parked or was interrupted this
 // frame, and builds its tree into `list`. The tree is kept until the next frame's replaces it, for
 // events on the list. False when there is no new list; janet_host_error() says why, unless the
-// caller's interrupt stopped it.
-bool janet_host_frame(const ViewModel *vm, DrawList *list);
+// caller's interrupt stopped it. `times` says where the frame's time went.
+bool janet_host_frame(const ViewModel *vm, DrawList *list, JanetHostTimes *times);
 
 // Collects garbage and holds what the script keeps to the soft limit: the frame's last use of
 // the VM.

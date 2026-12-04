@@ -152,12 +152,24 @@ static void audit_macro(const char *name, JanetTable *entry, const char *sample,
     janet_gcunroot(form);
 }
 
+// janet.c defines the core library's boot image for janet_core_env, but janet.h does not declare it.
+extern const unsigned char *janet_core_image;
+extern size_t janet_core_image_size;
+
+// The core environment, read afresh from the boot image. janet_core_env would root it for the
+// VM's life, and then every collection marks and sweeps the whole core library, which is most
+// of a script's heap, though a script reaches only the whitelisted part of it.
+static JanetTable *core_environment(void) {
+    return janet_unwrap_table(janet_unmarshal(janet_core_image, janet_core_image_size, 0, janet_core_lookup_table(NULL), NULL));
+}
+
 JanetTable *janet_env_whitelist(void) {
-    JanetTable *core = janet_core_env(NULL);
+    JanetTable *core = core_environment();
     JanetTable *whitelist = janet_table(FUNCTION_COUNT + MACRO_COUNT);
     // Every value a script may hold, keyed by itself, for the audit.
     JanetTable *allowed = janet_table(FUNCTION_COUNT);
-    // The audit runs macros, which may collect.
+    // The audit runs macros, which may collect; the core is let go once the whitelist is made.
+    janet_gcroot(janet_wrap_table(core));
     janet_gcroot(janet_wrap_table(whitelist));
     janet_gcroot(janet_wrap_table(allowed));
     for (int i = 0; i < FUNCTION_COUNT; i++) {
@@ -175,6 +187,7 @@ JanetTable *janet_env_whitelist(void) {
         audit_macro(macros[i].name, entries[i], macros[i].sample, whitelist, allowed);
     }
     janet_gcunroot(janet_wrap_table(allowed));
+    janet_gcunroot(janet_wrap_table(core));
     return whitelist;
 }
 

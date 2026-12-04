@@ -26,7 +26,7 @@ enum { HELD_BY_BOTH, THREAD_ENDED, ABANDONED };
 enum { EVENT_CAPACITY = 64, INTENT_CAPACITY = 64 };
 
 typedef struct WorkerStats {
-    FrameStats load, script, gc, frame, input;
+    FrameStats load, view_model, call, build, gc, frame, input;
     size_t heap_now, heap_peak;
 } WorkerStats;
 
@@ -170,8 +170,8 @@ static void run_frame(ScriptWorker *w) {
     DrawList *list = triple_buffer_back(&w->lists);
     begin_phase(w, WORKER_FRAME, NULL);
     handle_events(w);
-    int64_t start = clock_thread_cpu_ns();
-    bool built = janet_host_frame(vm, list);
+    JanetHostTimes times;
+    bool built = janet_host_frame(vm, list, &times);
     int64_t called = clock_thread_cpu_ns();
     janet_host_end_frame();
     int64_t collected = clock_thread_cpu_ns();
@@ -185,7 +185,9 @@ static void run_frame(ScriptWorker *w) {
     record_window(w, cpu_ms);
     frame_stats_record(&w->stats.frame, cpu_ms);
     if (built) {
-        frame_stats_record(&w->stats.script, clock_ns_to_ms(called - start));
+        frame_stats_record(&w->stats.view_model, clock_ns_to_ms(times.view_model_ns));
+        frame_stats_record(&w->stats.call, clock_ns_to_ms(times.call_ns));
+        frame_stats_record(&w->stats.build, clock_ns_to_ms(times.build_ns));
         frame_stats_record(&w->stats.gc, clock_ns_to_ms(collected - called));
         list->seq = ++w->list_seq;
         list->published_ns = clock_wall_ns();
@@ -210,7 +212,9 @@ static void print_stats(const char *name, const WorkerStats *stats) {
     printf("%s script thread, CPU time:\n", name);
     frame_stats_print_header(stdout);
     frame_stats_print(&stats->load, stdout);
-    frame_stats_print(&stats->script, stdout);
+    frame_stats_print(&stats->view_model, stdout);
+    frame_stats_print(&stats->call, stdout);
+    frame_stats_print(&stats->build, stdout);
     frame_stats_print(&stats->gc, stdout);
     frame_stats_print(&stats->frame, stdout);
     printf("%s script thread, wall time:\n", name);
@@ -281,7 +285,9 @@ ScriptWorker *script_worker_start(const ScriptWorkerConfig *config) {
     sem_init(&w->ended, 0, 0);
     pthread_mutex_init(&w->lock, NULL);
     frame_stats_init(&w->stats.load, "load", 0);
-    frame_stats_init(&w->stats.script, "ui call + build", 0);
+    frame_stats_init(&w->stats.view_model, "view model", 0);
+    frame_stats_init(&w->stats.call, "ui call", 0);
+    frame_stats_init(&w->stats.build, "tree build", 0);
     frame_stats_init(&w->stats.gc, "gc", 0);
     frame_stats_init(&w->stats.frame, "frame", config->frame_budget_ms);
     frame_stats_init(&w->stats.input, "event to intent", 0);
