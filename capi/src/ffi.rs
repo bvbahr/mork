@@ -36,6 +36,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::metrics::MorkSummary;
+use mork_core::movement::MoveInput;
 use mork_core::panic_hook;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
@@ -682,6 +683,34 @@ pub unsafe extern "C" fn mork_core_session_end(core: *mut MorkCore) -> MorkResul
 pub unsafe extern "C" fn mork_core_want_chunk(core: *mut MorkCore, x: i32, y: i32, z: i32) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, |api| api.want_chunk(ChunkPos::new(x, y, z))) }
+}
+
+/// Tells the server what the player wants for server tick `tick`: `forward` and `strafe` from -127
+/// to 127 along and across the facing `yaw`, in 65536ths of a turn, and a jump if `jump` is not 0.
+/// The server holds an input until its tick, applies a late one at its next, and refuses one more
+/// than the view's `input_lead_ticks` ahead. A player that sends nothing for that long stands
+/// still. The input's sequence number is stored in `seq`, and the view's player says what became
+/// of it.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `seq` null or valid for a write.
+#[must_use = "a refusal means the input was not sent"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_send_input(
+    core: *mut MorkCore,
+    tick: u64,
+    forward: i8,
+    strafe: i8,
+    yaw: u16,
+    jump: u8,
+    seq: *mut u32,
+) -> MorkResult {
+    if seq.is_null() {
+        return MorkResult::BadArgument;
+    }
+    let input = MoveInput { forward, strafe, yaw, jump: jump != 0 };
+    // SAFETY: the caller guarantees the handle, and `seq` is valid for a write.
+    unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input))) }
 }
 
 /// The chunk at chunk coordinates (x, y, z) as the client holds it, stored in `out` on

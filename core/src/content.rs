@@ -556,7 +556,16 @@ pub struct ClientWorldContent {
     pub spare_slots: u32,
     /// How many actors the client draws at once; their table is part of the session block.
     pub actors: u32,
+    /// How many other players' actors the table has room for beyond `actors`.
+    pub remote_actors: u32,
+    /// How fast the other players' actors close on where the server has them, as the whole number
+    /// of times a second would close the gap if it were alone: higher follows the server more
+    /// closely and shows its steps more, lower is smoother and lags more.
+    pub remote_blend_per_second: u32,
 }
+
+/// The fastest the other players' actors may be eased: past it a frame closes the whole gap.
+const MAX_REMOTE_BLEND_PER_SECOND: u32 = 1000;
 
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
@@ -582,6 +591,8 @@ impl Content for ClientContent {
         within("world.resident_chunks", self.world.resident_chunks, MAX_SLOTS)?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
         between("world.actors", self.world.actors, 0, MAX_ACTORS)?;
+        between("world.remote_actors", self.world.remote_actors, 0, MAX_ACTORS - self.world.actors)?;
+        between("world.remote_blend_per_second", self.world.remote_blend_per_second, 1, MAX_REMOTE_BLEND_PER_SECOND)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -886,7 +897,7 @@ mod tests {
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
-                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0}}}}"#
+                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0, "remote_blend_per_second": 12}}}}"#
         ))
     }
 

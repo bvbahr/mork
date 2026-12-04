@@ -1,0 +1,131 @@
+//! The other players as the client draws them: the server's last word on each, and the actor in
+//! the table that shows it. The server tells of an actor at tick rate; between its words the
+//! actor carries on at the velocity it was last told, and every frame it is eased toward where
+//! that puts it, so that a step of the server is never seen as a jump.
+//!
+//! The entries are made once, with the session, and never grow past the table's capacity.
+
+use mork_core::actors::rigs::Rigs;
+use mork_core::actors::table::{Locomotion, MorkActorHandle, Table};
+use mork_core::movement::{ActorState, heading_radians};
+use mork_core::protocol::ActorWire;
+
+/// How long a silent actor is carried on at its last velocity: past this the server is gone, or
+/// the actor, and walking on would only walk it through walls.
+const MAX_CARRY_SECONDS: f32 = 0.25;
+
+struct Remote {
+    id: u16,
+    kind: u8,
+    handle: MorkActorHandle,
+    told: ActorState,
+    /// Seconds since `told`.
+    age: f32,
+    /// Whether the frame being read has named it.
+    named: bool,
+}
+
+pub struct Remotes {
+    entries: Vec<Remote>,
+    /// How quickly the drawn actors close on where the server has them, in a second's fraction.
+    blend_per_second: f32,
+    /// Actors of the frame being read that are yet to arrive.
+    expecting: u8,
+}
+
+impl Remotes {
+    pub fn new(capacity: usize, blend_per_second: u32) -> Self {
+        // The rate is a small whole number of content, exact in an f32.
+        #[allow(clippy::cast_precision_loss)]
+        let blend_per_second = blend_per_second as f32;
+        Self { entries: Vec::with_capacity(capacity), blend_per_second, expecting: 0 }
+    }
+
+    /// A frame of `count` actors begins; they follow one by one.
+    pub fn begin_frame(&mut self, table: &mut Table<'_>, count: u8) {
+        self.expecting = count;
+        for remote in &mut self.entries {
+            remote.named = false;
+        }
+        if count == 0 {
+            self.end_frame(table);
+        }
+    }
+
+    /// One actor of the frame, the player's own being `own`: it is returned and not drawn.
+    pub fn on_actor(
+        &mut self,
+        rigs: &Rigs<'_>,
+        table: &mut Table<'_>,
+        wire: &ActorWire,
+        own: u16,
+    ) -> Option<ActorState> {
+        if self.expecting == 0 {
+            return None;
+        }
+        self.expecting -= 1;
+        let own = (wire.id == own).then_some(wire.state);
+        if own.is_none() {
+            self.tell(rigs, table, wire);
+        }
+        if self.expecting == 0 {
+            self.end_frame(table);
+        }
+        own
+    }
+
+    /// The entry of the actor `wire` tells of, made if it has none. `None` for one that is left
+    /// undrawn: of a kind the client does not have, or with no room in the table.
+    fn entry_for(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire) -> Option<usize> {
+        let at = self.entries.iter().position(|remote| remote.id == wire.id);
+        if let Some(at) = at {
+            if self.entries[at].kind == wire.kind {
+                return Some(at);
+            }
+            // The id was let go and given to another between two frames.
+            let _ = table.despawn(self.entries.swap_remove(at).handle);
+        }
+        let heading = heading_radians(wire.state.yaw);
+        let handle = table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
+        self.entries.push(Remote { id: wire.id, kind: wire.kind, handle, told: wire.state, age: 0.0, named: true });
+        Some(self.entries.len() - 1)
+    }
+
+    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire) {
+        let Some(at) = self.entry_for(rigs, table, wire) else { return };
+        let heading = heading_radians(wire.state.yaw);
+        let remote = &mut self.entries[at];
+        remote.told = wire.state;
+        remote.age = 0.0;
+        remote.named = true;
+        let [vx, _, vz] = wire.state.velocity;
+        let walking = Locomotion { speed: vx.hypot(vz), heading, chasing: false };
+        // The handle is the table's own and the numbers are finite: the wire decoded them.
+        let _ = table.set_locomotion(remote.handle, walking);
+    }
+
+    /// An actor the frame did not name has left the player's interest or the world.
+    fn end_frame(&mut self, table: &mut Table<'_>) {
+        self.entries.retain(|remote| {
+            if !remote.named {
+                let _ = table.despawn(remote.handle);
+            }
+            remote.named
+        });
+    }
+
+    /// Eases every actor toward where its last word and its velocity put it now, over `dt` seconds.
+    pub fn advance(&mut self, table: &mut Table<'_>, dt: f32) {
+        let ease = 1.0 - (-self.blend_per_second * dt).exp();
+        for remote in &mut self.entries {
+            remote.age = (remote.age + dt).min(MAX_CARRY_SECONDS);
+            let ahead = remote.told.velocity.map(|speed| speed * remote.age);
+            let Some(goal) = remote.told.position.moved(ahead) else { continue };
+            let Ok(here) = table.position_of(remote.handle) else { continue };
+            let gap = here.to(&goal);
+            // A gap too long to ease, or to take a step across, is a teleport: the actor goes there.
+            let next = here.moved(gap.map(|metres| metres * ease)).unwrap_or(goal);
+            let _ = table.place(remote.handle, next);
+        }
+    }
+}

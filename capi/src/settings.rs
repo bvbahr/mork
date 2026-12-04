@@ -62,6 +62,9 @@ pub struct MorkSettings {
     /// What the client asks of a session: the window of chunks it holds, the spare slots and the
     /// actors it draws.
     pub session: MorkSessionSpec,
+    /// The room for other players' actors the session's table needs besides its own actors, for a
+    /// client that draws them: the client adds it to `session.actors`.
+    pub remote_actors: u32,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -98,6 +101,7 @@ impl MorkSettings {
                 spare_slots: content.world.spare_slots,
                 actors: content.world.actors,
             },
+            remote_actors: content.world.remote_actors,
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,

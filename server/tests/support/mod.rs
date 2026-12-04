@@ -12,11 +12,13 @@ use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::{
-    self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkSessionState, MorkView,
+    self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
+    MorkView,
 };
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ActorsContent, Content, MovementContent, ServerContent};
 use mork_core::metrics::Distribution;
+use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
 use mork_core::session::MorkSessionSpec;
@@ -69,6 +71,8 @@ pub struct ScriptedClient {
     core: NonNull<MorkCore>,
     block: Lent,
     session_block: Option<Lent>,
+    content_block: Option<Lent>,
+    last_input_tick: u64,
 }
 
 /// What the shipped content announces: what a scripted client is, and what a scripted server says.
@@ -99,7 +103,7 @@ impl ScriptedClient {
         // SAFETY: the block is as large and aligned as the footprint says and outlives the core;
         // `Drop` shuts the core down before freeing it. The config holds no string.
         let core = unsafe { state::init(block.at.as_ptr(), block.layout.size(), &config) }.expect("the core starts");
-        Self { core, block, session_block: None }
+        Self { core, block, session_block: None, content_block: None, last_input_tick: 0 }
     }
 
     /// Lends the core a block for the world's chunks, sized for the spec and the server's announcement.
@@ -112,6 +116,63 @@ impl ScriptedClient {
         let begun = unsafe { self.core().begin_session(lent.at.as_ptr(), lent.layout.size(), spec) };
         assert_eq!(begun, MorkResult::Ok);
         self.session_block = Some(lent);
+    }
+
+    /// Loads the actor kinds from the unpacked assets of the build folder, so that the session can
+    /// draw the other players; before any session that holds actors is begun.
+    pub fn load_actors(&mut self) {
+        let assets = Path::new(&std::env::var("MORK_OUT").expect("MORK_OUT names the build folder: run through mise"))
+            .join("assets");
+        let footprint = CoreApi::content_footprint(&content_folder(), &assets).expect("the content is usable");
+        let lent = Lent::new(footprint.bytes, footprint.alignment);
+        // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
+        // the core is shut down.
+        let loaded =
+            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), &assets) };
+        loaded.expect("the kinds load");
+        self.content_block = Some(lent);
+    }
+
+    /// Tells the server what the player wants for the tick after the last one heard; its sequence number.
+    pub fn walk(&mut self, input: MoveInput) -> u32 {
+        let tick = self.view().last_server_tick + 1;
+        self.send_input(tick, input)
+    }
+
+    /// `walk`, unless an input for the next tick has been sent already.
+    pub fn walk_once_a_tick(&mut self, input: MoveInput) {
+        let tick = self.view().last_server_tick + 1;
+        if tick > self.last_input_tick {
+            self.last_input_tick = tick;
+            self.send_input(tick, input);
+        }
+    }
+
+    /// Tells the server what the player wants for `tick`; the input's sequence number.
+    pub fn send_input(&mut self, tick: u64, input: MoveInput) -> u32 {
+        loop {
+            match self.core().send_input(tick, input) {
+                Ok(seq) => return seq,
+                Err(MorkResult::QueueFull) => self.core().pump(),
+                Err(other) => panic!("the core refused an input: {other:?}"),
+            }
+        }
+    }
+
+    /// What the server last said of the player's own actor.
+    pub fn player(&mut self) -> MorkPlayer {
+        self.view().player
+    }
+
+    /// Where the other players are drawn, in metres from the player's own position, after a frame
+    /// of the actors: each call is a sixtieth of a second on, in which they ease toward the server's.
+    pub fn others(&mut self) -> Vec<[f32; 3]> {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
+        let view = self.core().actors().expect("the core runs").view().expect("a session holds actors");
+        // SAFETY: the view is valid until the next actors call, and this reads it at once.
+        let placements = unsafe { std::slice::from_raw_parts(view.placements, view.rows as usize) };
+        placements.iter().map(|placement| placement.offset).collect()
     }
 
     /// Ends the world session without waiting, and pumps until the core has given the block back.
@@ -227,7 +288,7 @@ fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announc
 }
 
 /// Polls `read` until `done` holds of it, for the server's side of a step.
-pub fn wait_for<T>(what: &str, read: impl Fn() -> T, done: impl Fn(&T) -> bool) -> T {
+pub fn wait_for<T>(what: &str, mut read: impl FnMut() -> T, done: impl Fn(&T) -> bool) -> T {
     let started = Instant::now();
     loop {
         let value = read();

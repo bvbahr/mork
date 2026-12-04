@@ -15,10 +15,13 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, Content};
+use mork_core::content::{ActorsContent, ClientContent, Content};
 use mork_core::identity::MorkContentIdentity;
+use mork_core::movement::ActorState;
+use mork_core::protocol::ActorWire;
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 
+use crate::remotes::Remotes;
 use crate::state::MorkResult;
 
 /// A bone's floats in the palette: a row-major 3x4 transform, three RGBA texels. Restated here, as
@@ -59,6 +62,8 @@ impl From<ActorError> for MorkResult {
 struct Held {
     identity: MorkContentIdentity,
     rigs: Rigs<'static>,
+    /// From the client's content: how fast other players' actors close on where the server has them.
+    blend_per_second: u32,
 }
 
 /// The actors of a core: the kinds once content is loaded, and the table while a session with
@@ -68,6 +73,8 @@ struct Held {
 pub struct Actors {
     content: Option<Held>,
     table: Option<Table<'static>>,
+    /// The other players the server tells of, drawn in the table.
+    remotes: Option<Remotes>,
     /// The generation the next session's table starts at, kept apart from the session block so
     /// that a handle from one session names nothing in the next.
     next_generation: u32,
@@ -97,7 +104,11 @@ impl Actors {
         let arena = unsafe { Arena::fill(block, len) }
             .ok_or_else(|| (MorkResult::BadBlock, "the block is null or misaligned".into()))?;
         let rigs = Rigs::load(&arena, &files).map_err(|error| (MorkResult::BadContent, error.to_string()))?;
-        self.content = Some(Held { identity, rigs });
+        let blend_per_second = ClientContent::load(content_dir)
+            .map_err(|error| (MorkResult::BadContent, error.to_string()))?
+            .world
+            .remote_blend_per_second;
+        self.content = Some(Held { identity, rigs, blend_per_second });
         Ok(())
     }
 
@@ -170,9 +181,11 @@ impl Actors {
         if spec.actors == 0 {
             return;
         }
-        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, announcement), self.rigs()) else {
+        let (Ok((offset, _)), Some(held)) = (self.session_layout(spec, announcement), self.content.as_ref()) else {
             unreachable!("`check_session` accepted the spec, which needs the rigs");
         };
+        let rigs = &held.rigs;
+        self.remotes = Some(Remotes::new(spec.actors as usize, held.blend_per_second));
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
@@ -184,6 +197,7 @@ impl Actors {
 
     /// Drops the table: its block is about to be the client's again.
     pub fn end_session(&mut self) {
+        self.remotes = None;
         if let Some(table) = self.table.take() {
             self.next_generation = table.next_generation();
         }
@@ -239,9 +253,30 @@ impl Actors {
     }
 
     pub fn pump(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
-        match self.live() {
-            Ok((rigs, table)) => table.pump(rigs, dt, camera).map_or_else(MorkResult::from, |()| MorkResult::Ok),
-            Err(refusal) => refusal,
+        let remotes = &mut self.remotes;
+        match (&self.content, &mut self.table) {
+            (Some(held), Some(table)) => {
+                if let Some(remotes) = remotes.as_mut().filter(|_| dt.is_finite() && dt >= 0.0) {
+                    remotes.advance(table, dt);
+                }
+                table.pump(&held.rigs, dt, camera).map_or_else(MorkResult::from, |()| MorkResult::Ok)
+            }
+            _ => MorkResult::BadState,
+        }
+    }
+
+    /// A frame of `count` actors from the server begins; with no table to show them in, it is let go.
+    pub fn on_frame(&mut self, count: u8) {
+        if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
+            remotes.begin_frame(table, count);
+        }
+    }
+
+    /// An actor of the frame, `own` being the player's: the player's own state is returned.
+    pub fn on_actor(&mut self, wire: &ActorWire, own: u16) -> Option<ActorState> {
+        match (&mut self.remotes, &mut self.table, &self.content) {
+            (Some(remotes), Some(table), Some(held)) => remotes.on_actor(&held.rigs, table, wire, own),
+            _ => (wire.id == own).then_some(wire.state),
         }
     }
 
