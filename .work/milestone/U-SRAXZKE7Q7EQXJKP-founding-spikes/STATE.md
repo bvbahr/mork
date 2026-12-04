@@ -51,3 +51,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-04 owner (BR) accepted the review's spike changes: Linux-vs-Windows worldgen hash, memory phases, the skylight edit above the interest volume, 300 composed actors, and dropping cascaded sun shadows
 - 2026-12-04 UI spike narrowed to Janet only, after the embedding probe (report: janet-embed.md beside this file; probe in /scratch/agent2/mork/janet-probe/)
 - 2026-12-04 stack spike closed with D-25NNWIRHCCKJBMSL and D-2ALCNHCOIESHETD5 and amendments to D-EXHBTKQYWWCHTYMC and D-WAITJHUJJGGWCIPM; its first criterion is met except the real-Windows run, which waits for CI (owner ruling)
+- 2026-12-04 owner (BR) ruled on review-1 finding 9: integer chunk coordinates plus a local offset, camera-relative rendering, horizontally unbounded and vertically bounded; the 300-actor spike draws humanoids only, in skelly's units and facing

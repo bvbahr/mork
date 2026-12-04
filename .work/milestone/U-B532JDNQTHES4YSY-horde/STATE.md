@@ -9,7 +9,7 @@ success_criteria:
   - Hundreds of actors in view stay within the frame budget on turd1, with instanced GPU skinning and composer LOD
   - Actors path through 3D voxel space, including stairs, ladders and climbing
   - Activity tiers and catch-up keep unwatched regions alive within a stated tolerance
-  - Per-entity snapshot priorities keep bandwidth per client within a measured budget, and the prediction scope is decided from measurements
+  - Per-entity snapshot priorities keep bandwidth per client within a measured budget, and whether prediction widens to held items and actors is decided from measurements
 ---
 
 # milestone/horde
@@ -42,3 +42,4 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Log
 - 2026-12-04 initialized
+- 2026-12-04 owner (BR) ruled on review-1 finding 7: own-movement and block prediction and the content handshake move into shared-world; horde keeps only widening prediction; moddable keeps third-party packs

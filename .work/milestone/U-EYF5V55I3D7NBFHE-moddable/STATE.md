@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - A mod stack loads with typed field patches that fail closed on conflict, and the server announces its pack list and content identity to clients
+  - A mod stack loads with typed field patches that fail closed on conflict, and third-party packs travel through the content handshake built in shared-world
   - CEL rules in typed envelopes run on the server from engine events
   - A Janet UI mod, installed by the player, changes a screen on the client and can act only through the player's intents
 ---
@@ -41,3 +41,4 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Log
 - 2026-12-04 initialized
+- 2026-12-04 owner (BR) ruled on review-1 finding 7: own-movement and block prediction and the content handshake move into shared-world; horde keeps only widening prediction; moddable keeps third-party packs
