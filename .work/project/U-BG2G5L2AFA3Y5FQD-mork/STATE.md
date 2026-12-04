@@ -58,3 +58,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 drive: foundation (U-WBPZQCAOQX7LXJMB) merged and closed; started world (U-XC5MJV4UHPCJPIYD) and deploy-rob1 (U-UWXOCE2NIZRQNM4X); luau-probe awaits the owner's UI language sheet
 - 2026-12-04 drive: CI moves to GitHub (owner); its first run failed (gcc 13 lacks -std=c23, empty cargo cache path); a coder is fixing it
 - 2026-12-04 drive: closed bench-stamp; CI green on GitHub
+- 2026-12-04 drive: closed block-lifecycle (D-VJ4AJBXXRDPTBKNA) and the world slice
