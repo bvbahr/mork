@@ -131,9 +131,11 @@ Done when: night shots with and without the glowstick pass the never-darker chec
 
 ### 11a. identity — the same player comes back [9] (after 6b)
 A stable server key, a client keypair that identifies the player, servers trusted on first use
-(D-PGXHPDFUMPM7NPDX), which is when the crypto provider is revisited (D-2ALCNHCOIESHETD5); the trust prompt is
-the UI host's screen. The character's position and kit survive a reconnect.
-Done when: scenario tests cover reconnect, a changed server key and a refused trust.
+(D-PGXHPDFUMPM7NPDX), which is when the crypto provider is revisited (D-2ALCNHCOIESHETD5); the core's prompt
+path and the pin store come here, and the base UI mod's screen gains its trust states (first use, changed key,
+refused). The character's position and kit survive a reconnect.
+Done when: scenario tests cover reconnect, a changed server key and a refused trust, the last driven through the
+screen, with shots.
 
 ### 11b. persist — the world survives a restart [8] (after 5b, 10 and 11a)
 The server saves and restores with save-format, worldgen and structural content identity (D-D6P6OYIFXHKOTV7Z,

@@ -26,7 +26,7 @@ curl	cmd:curl	downloads the pinned skelly-assets	apt curl
 tar	cmd:tar	unpacks the pinned skelly-assets packs the client loads	apt tar
 node	cmd:node>=26.12	runs skelly's reference composer, which the actor fixtures are generated from	mise
 shellcheck	cmd:shellcheck	checks the scripts	mise
-actionlint	cmd:actionlint	checks the CI workflow	mise
+jactionlint	cmd:jactionlint	checks the CI workflow	mise
 wine	cmd:wine	runs the Windows build on Linux	apt wine wine64
 xvfb-run	cmd:xvfb-run	renders headless screenshots	apt xvfb
 pkg-config	cmd:pkg-config	locates the Linux client's system libraries	apt pkgconf
