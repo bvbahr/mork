@@ -13,28 +13,35 @@ use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::LAMP;
+use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use mork_server::Server;
 use support::{ScriptedClient, start_server, wait_for};
 
 const TICK_HZ: u32 = 30;
-/// A voxel's edge in metres, and a chunk's in voxels.
-const VOXEL: f64 = 0.5;
-const CHUNK_VOXELS: i32 = 16;
-/// The player's body, as `content/movement.json` has it.
-const RADIUS: f64 = 0.3;
+/// The wall's extent around the player's voxel: across, and from below the feet to above the head.
+const WALL_X: std::ops::RangeInclusive<i32> = -3..=3;
+const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
+const WALL_VOXELS: u64 = 7 * 9;
+/// How many ticks past the last one heard a late input may take effect at, over loopback.
+const LATE_BOUNDARY_SLACK_TICKS: u64 = 3;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };
 const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, jump: false };
 const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4 };
 
 fn metres(at: &MorkPosition) -> [f64; 3] {
-    std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_VOXELS) * VOXEL + f64::from(at.offset[axis]))
+    std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_EDGE_METRES) + f64::from(at.offset[axis]))
+}
+
+/// A voxel's edge in metres.
+fn voxel() -> f64 {
+    f64::from(VOXEL_METRES)
 }
 
 /// The voxel a point of the world is in.
 fn voxel_of(at: &MorkPosition) -> [i32; 3] {
     // A voxel index is a few thousand at most here.
     #[allow(clippy::cast_possible_truncation)]
-    metres(at).map(|metres| (metres / VOXEL).floor() as i32)
+    metres(at).map(|metres| (metres / voxel()).floor() as i32)
 }
 
 fn join(server: &Server) -> ScriptedClient {
@@ -71,23 +78,24 @@ fn a_player_falls_to_the_ground_walks_and_is_stopped_by_a_wall() {
     assert!(metres(&start.position)[1] < spawn_height - 1.0, "the player did not fall from {spawn_height} m");
     assert_eq!(start.velocity[1], 0.0, "a player on the ground has no vertical speed");
 
-    // A wall across the way ahead, a metre thick of a voxel, from below the feet to above the head.
+    // A wall across the way ahead, a voxel thick, from below the feet to above the head.
+    let radius = f64::from(support::movement().radius);
     let [vx, vy, vz] = voxel_of(&start.position);
     let wall_z = vz + 8;
-    for x in vx - 3..=vx + 3 {
-        for y in vy - 2..=vy + 6 {
+    for x in WALL_X.map(|at| vx + at) {
+        for y in WALL_Y.map(|at| vy + at) {
             let _ = server.edit(VoxelPos::new(x, y, wall_z), LAMP).expect("the edit is allowed");
         }
     }
-    wait_for("the wall to be built", || server.stats().edits_applied, |&edits| edits >= 7 * 9 / 2);
+    wait_for("the wall to be built", || server.stats().edits_applied, |&edits| edits >= WALL_VOXELS);
 
     hold(&mut client, FORWARD, 75);
     let player = client.player();
     let (from, to) = (metres(&start.position), metres(&player.position));
-    let front = f64::from(wall_z) * VOXEL;
+    let front = f64::from(wall_z) * voxel();
     assert!(to[2] - from[2] > 2.0, "the player walked {} m toward the wall", to[2] - from[2]);
-    assert!(to[2] <= front - RADIUS + 1e-3, "the player is at z {} past the wall's face at {front}", to[2]);
-    assert!(to[2] >= front - RADIUS - 0.5, "the player stopped {} m short of the wall", front - RADIUS - to[2]);
+    assert!(to[2] <= front - radius + 1e-3, "the player is at z {} past the wall's face at {front}", to[2]);
+    assert!(to[2] >= front - radius - 0.5, "the player stopped {} m short of the wall", front - radius - to[2]);
     assert!(player.grounded, "a player at a wall stands on the ground");
 
     // It stands where it stopped once it stops asking to walk.
@@ -106,10 +114,17 @@ fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is
     assert!(lead > 0 && welcome < 16, "the welcome says which actor is the player's and how far ahead inputs may go");
     landed(&mut client);
 
+    let heard = client.view().last_server_tick;
     let late = client.send_input(1, FORWARD);
     let acknowledged = client.pump_until("the late input to be applied", |view| view.player.applied_seq == late);
     let player = client.player();
-    assert!(player.applied_tick > 1, "an input stamped for tick 1 was applied at {}", player.applied_tick);
+    // The boundary after the one the sim was at when it came, which a loopback datagram reaches
+    // within a tick or two of the last tick the client had heard.
+    assert!(
+        (heard + 1..=heard + LATE_BOUNDARY_SLACK_TICKS).contains(&player.applied_tick),
+        "an input stamped for tick 1 was applied at {}, after tick {heard} was heard",
+        player.applied_tick
+    );
     assert!(acknowledged < Duration::from_secs(5));
     assert!(server.stats().inputs_late >= 1, "the server did not count the late input");
 
@@ -174,5 +189,43 @@ fn two_clients_see_each_other_move_and_leave() {
     wait_for("the walker to be gone from the watcher's world", || other_offset(&mut watcher), Option::is_none);
     let stats = wait_for("the server to free the seat", || server.stats(), |stats| stats.seats_held == 1);
     assert_eq!(stats.sessions_ended_lost, 0);
+    server.stop();
+}
+
+/// How many players walk the same walk in the determinism scenario: enough seats that the order of
+/// the tick, which starts a seat later each tick, begins at each of them more than once.
+const WALKERS: usize = 3;
+const WALK_TICKS: u64 = 20;
+const REST_TICKS: u64 = 15;
+
+#[test]
+fn the_same_inputs_take_every_seat_to_the_same_place() {
+    let server = start_server(TICK_HZ, None);
+    let mut clients: Vec<ScriptedClient> = (0..WALKERS).map(|_| join(&server)).collect();
+    for client in &mut clients {
+        landed(client);
+    }
+    let start = metres(&clients[0].player().position)[2];
+    // Stamped by one schedule, so that no seat's input is earlier or later than another's.
+    let first = clients.iter_mut().map(|client| client.view().last_server_tick).max().expect("walkers") + 2;
+    for client in &mut clients {
+        for tick in 0..WALK_TICKS + REST_TICKS {
+            client.send_input(first + tick, if tick < WALK_TICKS { FORWARD } else { STILL });
+        }
+    }
+    let end = first + WALK_TICKS + REST_TICKS;
+    let rests: Vec<MorkPlayer> = clients
+        .iter_mut()
+        .map(|client| {
+            client.pump_until("the walk to be over", |view| view.player.tick >= end);
+            client.player()
+        })
+        .collect();
+    assert_eq!(server.stats().inputs_late, 0, "an input missed its tick, which the schedule leaves no room for");
+    let walked = metres(&rests[0].position)[2] - start;
+    assert!(walked > 2.0, "the players walked {walked} m");
+    for rest in &rests[1..] {
+        assert_eq!(rest.position, rests[0].position, "a seat ended elsewhere than the first");
+    }
     server.stop();
 }

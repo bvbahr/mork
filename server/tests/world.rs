@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
@@ -340,8 +341,8 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
 fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
     const EDITS_TOGETHER: i32 = 6;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        // A tick sends its tick and its digests; the edits made in it are the rest of the room.
-        content.capacity.outbox = 3;
+        // A tick sends its tick, its actors and its digests; the edits made in it are the rest of the room.
+        content.capacity.outbox = MIN_OUTBOX;
         content
     });
     let mut client = ScriptedClient::start(None);
@@ -350,7 +351,7 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
     let started = Instant::now();
     let mut next = 0;
     while server.stats().datagrams_dropped == 0 {
-        assert!(started.elapsed() < STEP_LIMIT, "no edit was ever dropped from an outbox of three");
+        assert!(started.elapsed() < STEP_LIMIT, "no edit was ever dropped from the smallest outbox");
         let voxels = (next..next + EDITS_TOGETHER)
             .map(|at| VoxelPos::new(pos.x * 16 + at % 16, pos.y * 16 + at / 16 % 16, pos.z * 16 + 7));
         edit_together(&server, voxels);
@@ -478,14 +479,16 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     assert_eq!(server.stats().sessions_ended_lost, 0);
 }
 
-/// Each player walks its own circle, so that they spread out as they would in play.
+/// Each player walks straight on, its own way round the compass, so that they leave one another
+/// behind and each walks into ground that no one has held.
 fn walk_for(span: Duration, players: &mut [ScriptedClient]) {
     let until = Instant::now() + span;
+    let way = u16::try_from(65536 / players.len()).expect("a turn is shared among a few");
     while Instant::now() < until {
         for (n, player) in players.iter_mut().enumerate() {
-            let heard = player.view().last_server_tick;
-            let yaw = u16::try_from((heard * 300 + n as u64 * 8000) % 65536).expect("wrapped to a turn");
-            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
+            let yaw = way * u16::try_from(n).expect("a few players");
+            // Jumping, so that the hills of the terrain do not stop a walker for the run.
+            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: true });
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -494,7 +497,10 @@ fn walk_for(span: Duration, players: &mut [ScriptedClient]) {
 #[test]
 fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     const PLAYERS: usize = 8;
-    const WALKING: Duration = Duration::from_secs(5);
+    const WALKING: Duration = Duration::from_secs(10);
+    /// Far enough, on average, to have crossed several chunks into ground that was not held; a
+    /// wall of the terrain stops some of them short.
+    const LEAST_MEAN_WALKED_METRES: f32 = 12.0;
     let server = start_server(TICK_HZ, None);
     let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
     for player in &mut players {
@@ -505,19 +511,30 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
     }
 
-    walk_for(Duration::from_secs(1), &mut players);
+    let start: Vec<_> = players.iter_mut().map(|player| player.player().position).collect();
     let before = server.stats().connections;
     walk_for(WALKING, &mut players);
     let after = server.stats().connections;
     let steady =
         before.iter().zip(&after).map(|(before, after)| after.sent_kbit_per_s_since(before)).max().unwrap_or(0);
+    let walked: Vec<f32> = players
+        .iter_mut()
+        .zip(&start)
+        .map(|(player, start)| {
+            let [x, _, z] = start.to(&player.player().position);
+            x.hypot(z)
+        })
+        .collect();
 
+    #[allow(clippy::cast_precision_loss)] // a handful of players
+    let mean_walked = walked.iter().sum::<f32>() / PLAYERS as f32;
     let stats = server.stop();
     println!(
-        "walk: {PLAYERS} players walking for {WALKING:?}; steady {steady} kbit/s to the busiest; tick work {}; \
-         inputs late {}, refused {}",
-        stats.busy, stats.inputs_late, stats.inputs_refused
+        "walk: {PLAYERS} players walking for {WALKING:?}, {:.0} m on average; steady {steady} kbit/s to the busiest; \
+         tick work {}; off-tick work {}; inputs late {}, refused {}; player ticks held for chunks {}",
+        mean_walked, stats.busy, stats.world_work, stats.inputs_late, stats.inputs_refused, stats.steps_held
     );
+    assert!(mean_walked >= LEAST_MEAN_WALKED_METRES, "they walked {walked:?} m");
     assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
     assert!(steady <= STEADY_KBIT_LIMIT, "walking costs {steady} kbit/s to a player");
     assert!(steady > 0, "nothing was sent to the players");
