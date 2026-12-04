@@ -2,6 +2,11 @@
 
 Work here runs through dev-proc (`.work/`). These rules add to it.
 
+## Unit records live on main
+
+`.work/` is edited on main only. An agent working on another branch reports its evidence and harvest to the lead,
+who records them on main; a branch that edits `.work/` grows a second copy of the record that drifts from the first.
+
 ## Performance is accounted for in every unit
 
 Every unit's Harvest has a `perf:` line stating the performance work done, the work not done, and the gaps left. Each
