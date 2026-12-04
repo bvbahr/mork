@@ -2,8 +2,7 @@
 # Fetches every pinned dependency into the deps dir, then builds Janet's amalgamation.
 # A dependency already checked out at its pinned commit is left alone.
 set -eu
-here=$(cd "$(dirname "$0")/.." && pwd)
-deps=/scratch/agent2/mork/deps
+. "$(dirname "$0")/env.sh"
 mkdir -p "$deps"
 
 fetch() {
@@ -32,7 +31,7 @@ conf="$here/janet/janetconf.h"
 stamp="$(git -C "$deps/janet" rev-parse HEAD) $(sha256sum "$conf" | cut -d' ' -f1)"
 if [ "$(cat "$amalg/stamp" 2>/dev/null)" != "$stamp" ]; then
     echo "janet: building the amalgamation"
-    rm -rf /scratch/agent2/mork/deps/janet-mork
+    rm -rf "$deps/janet-mork"
     mkdir -p "$deps/janet-mork" "$amalg"
     git -C "$deps/janet" archive HEAD | tar -x -C "$deps/janet-mork"
     cp "$conf" "$deps/janet-mork/src/conf/janetconf.h"

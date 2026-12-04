@@ -3,9 +3,9 @@
 # variant with relaxed flags; the spike's own files always rebuild, warnings as errors.
 set -eu
 variant=${1:-normal}
-here=$(cd "$(dirname "$0")/.." && pwd)
-deps=/scratch/agent2/mork/deps
-out=/scratch/agent2/mork/build/ui-spike/$variant
+. "$(dirname "$0")/env.sh"
+[ -s "$deps/janet-amalg/janet.c" ] || { echo "build: no dependencies in $deps; run \`mise run setup\`" >&2; exit 1; }
+out=$spike_out/$variant
 mkdir -p "$out/obj"
 
 case "$variant" in
