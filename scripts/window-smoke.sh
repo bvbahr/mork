@@ -10,17 +10,7 @@ cd "$here"
 # The software renderer draws the shipped view a few frames a second, and the core takes chunks in
 # a bounded batch a frame, so the client visits a small view: the shipped content with only the
 # visit's radius made small.
-small_view_radius=2
-small_view=$run_dir/small-view-content
-rm -rf -- "$small_view"
-cp -R content "$small_view"
-node -e '
-const fs = require("fs");
-const [path, radius] = process.argv.slice(1);
-const client = JSON.parse(fs.readFileSync(path, "utf8"));
-client.visit.chunks.radius = Number(radius);
-fs.writeFileSync(path, JSON.stringify(client, null, 2) + "\n");
-' "$small_view/client.json" "$small_view_radius"
+small_view=$(content_variant small-view)
 
 server_start "$run_dir/window-smoke-server.log" 60
 log=$run_dir/window-smoke-client.log

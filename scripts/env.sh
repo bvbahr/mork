@@ -84,6 +84,20 @@ server_log_address() {
     return 1
 }
 
+# content_variant <name>: prints the folder of the shipped content as scripts/content-variants/<name>.json
+# changes it. A checkout derives it afresh, so it follows the content; a bundle, which has no node
+# to derive it with, holds the one derived when it was assembled (bundle.sh).
+content_variant() {
+    content_variant_dir=$out/content-variants/$1
+    if [ -f "$here/scripts/content-variant.mjs" ]; then
+        mkdir -p "$out/content-variants"
+        node "$here/scripts/content-variant.mjs" "$here/content" "$here/scripts/content-variants/$1.json" \
+            "$content_variant_dir" || return 1
+    fi
+    [ -d "$content_variant_dir" ] || { echo "no content variant $1 in $out/content-variants" >&2; return 1; }
+    echo "$content_variant_dir"
+}
+
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the

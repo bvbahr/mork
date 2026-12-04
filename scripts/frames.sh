@@ -12,6 +12,8 @@
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it, and
 # its stamp says so. A software renderer on a real display is refused too.
 
+# Enough frames at any refresh rate for the 99th percentile to rest on more than a handful.
+frames_standing_ticks=600
 # A run is ended past this, plus a second a tick: the server ticks at least once a second, and the
 # client gives up on its own once its content's visit.timeout_ms has passed beyond its ticks.
 frames_guard_base_seconds=120
