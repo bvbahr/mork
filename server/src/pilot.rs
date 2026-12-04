@@ -128,6 +128,17 @@ impl Pilot {
         Applied { intent: self.intent, late }
     }
 
+    /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
+    /// them, which is all that applying them together would leave, so that a player held for as
+    /// long as its chunks take never fills its queue with inputs that were in time.
+    pub(crate) fn hold(&mut self, tick: u64) {
+        let due = self.waiting[..self.len].iter().take_while(|input| input.tick <= tick).count();
+        if due > 1 {
+            self.waiting.copy_within(due - 1..self.len, 0);
+            self.len -= due - 1;
+        }
+    }
+
     pub(crate) fn acknowledgement(&self) -> Acknowledgement {
         Acknowledgement {
             applied_seq: self.applied_seq,
@@ -214,6 +225,22 @@ mod tests {
         assert_eq!(pilot.receive(forward(20, 13), 12, LEAD), Received::Waiting, "a later one still has room");
         intent(&mut pilot, 12);
         assert_eq!(pilot.acknowledgement().applied_seq, 19);
+    }
+
+    #[test]
+    fn a_hold_never_refuses_a_client_that_stamps_within_the_lead() {
+        // The client stamps the full lead, one input a tick, and its player waits far longer than the queue is deep.
+        let mut pilot = Pilot::new((LEAD as usize + 1) * 2);
+        for seq in 1..=200 {
+            let tick = u64::from(seq);
+            assert_eq!(pilot.receive(forward(seq, tick + u64::from(LEAD)), tick, LEAD), Received::Waiting);
+            pilot.hold(tick);
+            assert!(pilot.len <= LEAD as usize + 1, "tick {tick}: {} waiting", pilot.len);
+        }
+        assert_eq!(pilot.acknowledgement().refused_seq, 0);
+        let applied = pilot.apply_due(201, LEAD);
+        assert_eq!(applied.intent.forward, 127);
+        assert_eq!(pilot.acknowledgement().applied_seq, 197, "the newest stamped for a tick that had come");
     }
 
     #[test]

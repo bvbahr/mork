@@ -385,6 +385,7 @@ impl Sim {
             actor.state =
                 step(&shared.options.movement, self.step_seconds, &actor.state, applied.intent, &self.residency);
         } else {
+            client.pilot.hold(tick);
             shared.stats.step_held();
         }
     }
@@ -584,10 +585,12 @@ mod tests {
     /// What the one player's actor was at the end of each tick of a walk, and the stats of it,
     /// with generation threads that take `build_time` to build each chunk and `pause` between
     /// the ticks: only the timing differs between walks, never the inputs.
-    fn walked(build_time: Duration, pause: Duration) -> (Vec<ActorState>, ServerStats) {
+    /// The input made at a tick is stamped `stamp(tick, lead)`, `lead` being the content's.
+    fn walked(build_time: Duration, pause: Duration, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats) {
         let options = shipped_options(|content| {
             content.world.chunk_loads_per_tick = 1;
-            content.world.load_ticks = 2;
+            // Slow enough to hold the player for longer than its queue of inputs is deep.
+            content.world.load_ticks = 8;
         });
         let Block { shared, mut sim, .. } = Block::allocate(&options);
         let stop = AtomicBool::new(false);
@@ -608,8 +611,7 @@ mod tests {
                 }
             });
             for tick in 1..=WALK_TICKS {
-                // Inputs stamped for the tick, ahead of it and behind it, as a client's are.
-                let stamp = (tick + tick % 3).saturating_sub(tick % 2);
+                let stamp = stamp(tick, u64::from(options.content.players.input_lead_ticks));
                 let input =
                     MoveInput { forward: 127, strafe: if tick % 40 < 20 { 0 } else { 60 }, ..MoveInput::default() };
                 assert!(shared.lanes[0].moves.push(Move {
@@ -631,14 +633,24 @@ mod tests {
     fn the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do() {
         let millis = Duration::from_millis;
         // Threads that finish long before their chunk is due, and threads that fall behind it.
-        let (early, early_stats) = walked(Duration::ZERO, millis(2));
-        let (late, late_stats) = walked(millis(3), Duration::ZERO);
+        // Inputs stamped ahead of their tick and behind it, as a client's are.
+        let around = |tick: u64, _| (tick + tick % 3).saturating_sub(tick % 2);
+        let (early, early_stats) = walked(Duration::ZERO, millis(2), around);
+        let (late, late_stats) = walked(millis(3), Duration::ZERO, around);
         assert!(early_stats.steps_held > 0, "the walk waits for its chunks, so it has a hold to be the same through");
         assert!(early_stats.steps_held < WALK_TICKS && early.last() != early.first(), "and then it walks");
         assert_eq!(early_stats.load_overruns, 0);
         assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
         assert_eq!(late_stats.steps_held, early_stats.steps_held);
         assert_eq!(late, early, "tick for tick");
+    }
+
+    #[test]
+    fn a_hold_refuses_no_input_of_a_client_that_stamps_the_full_lead() {
+        let (walk, counted) = walked(Duration::ZERO, Duration::ZERO, |tick, lead| tick + lead);
+        assert!(counted.steps_held > 2 * u64::from(shipped_options(|_| {}).content.players.input_lead_ticks));
+        assert_eq!(counted.inputs_refused, 0);
+        assert_ne!(walk.last(), walk.first(), "and the player walks once its chunks are held");
     }
 
     #[test]
