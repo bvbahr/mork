@@ -20,11 +20,52 @@ static const float DRAG_NUDGE = 12.0f;
 #define WAIT {STEP_WAIT, 0, 0.0f, 0}
 
 // The gestures, each a list ended by a zeroed step; a drag's held keys go in between.
-static const ShotStep clicks[][4] = {
+static const ShotStep clicks[][6] = {
     [GESTURE_CLICK] = {MOVE(0, 0.0f), PRESS(0), RELEASE(0)},
     [GESTURE_HOVER] = {MOVE(0, 0.0f)},
     [GESTURE_MENU] = {MOVE(0, 0.0f), PRESS(1), RELEASE(1)},
+    [GESTURE_DOUBLE_CLICK] = {MOVE(0, 0.0f), PRESS(0), RELEASE(0), PRESS(0), RELEASE(0)},
+    [GESTURE_TYPE] = {MOVE(0, 0.0f), PRESS(0), RELEASE(0)},
 };
+
+static const struct {
+    const char *name;
+    ImGuiKey key;
+} keys[] = {
+    {"tab", ImGuiKey_Tab}, {"up", ImGuiKey_UpArrow}, {"down", ImGuiKey_DownArrow}, {"left", ImGuiKey_LeftArrow},
+    {"right", ImGuiKey_RightArrow}, {"enter", ImGuiKey_Enter}, {"space", ImGuiKey_Space},
+};
+
+// Adds a press of each key the comma-separated list names; false for one it does not know.
+static bool add_keys(ShotInput *input, const char *list) {
+    int count = 0;
+    for (const char *name = list; *name; count++) {
+        size_t length = strcspn(name, ",");
+        size_t k = 0;
+        while (k < sizeof keys / sizeof keys[0] && (strlen(keys[k].name) != length || strncmp(keys[k].name, name, length) != 0)) k++;
+        if (k == sizeof keys / sizeof keys[0] || count == GESTURE_MAX_KEYS) {
+            fprintf(stderr, "--keys: \"%.*s\" is not a key, or one past the %d it plays\n", (int)length, name,
+                    GESTURE_MAX_KEYS);
+            return false;
+        }
+        input->steps[input->step_count++] = (ShotStep)KEY_DOWN(keys[k].key);
+        input->steps[input->step_count++] = (ShotStep)KEY_UP(keys[k].key);
+        name += length + (name[length] == ',');
+    }
+    return true;
+}
+
+// Adds the typing of `text`, a character a frame, after the click that focuses the input.
+static bool add_text(ShotInput *input, const char *text) {
+    size_t length = strlen(text);
+    if (length >= UI_EVENT_MAX_TEXT) {
+        fprintf(stderr, "--type: the text is longer than an input holds\n");
+        return false;
+    }
+    input->steps[input->step_count++] = (ShotStep)WAIT;
+    for (size_t i = 0; i < length; i++) input->steps[input->step_count++] = (ShotStep){STEP_CHAR, 0, 0.0f, (unsigned char)text[i]};
+    return true;
+}
 // The target sees the drag a frame after the source starts it, and takes the drop only once it
 // has seen it.
 static const ShotStep drag_start[] = {MOVE(0, 0.0f), PRESS(0), MOVE(0, DRAG_NUDGE), WAIT};
@@ -53,14 +94,20 @@ static DrawLocator locator_of(const char *target) {
     return locator;
 }
 
-void shot_input_init(ShotInput *input, const Gesture *gesture) {
+bool shot_input_init(ShotInput *input, const Gesture *gesture) {
     *input = (ShotInput){.gesture = *gesture};
-    if (gesture->from) input->locate[input->locate_count++] = locator_of(gesture->from);
-    if (gesture->to) input->locate[input->locate_count++] = locator_of(gesture->to);
-    if (gesture->kind != GESTURE_DRAG && gesture->kind != GESTURE_DROP) {
-        if (gesture->kind != GESTURE_NONE) ADD(input, clicks[gesture->kind]);
-        return;
+    switch (gesture->kind) {
+    case GESTURE_NONE: return true;
+    case GESTURE_KEYS: return add_keys(input, gesture->from);
+    case GESTURE_DRAG:
+    case GESTURE_DROP: break;
+    default:
+        input->locate[input->locate_count++] = locator_of(gesture->from);
+        ADD(input, clicks[gesture->kind]);
+        return gesture->kind != GESTURE_TYPE || add_text(input, gesture->to);
     }
+    input->locate[input->locate_count++] = locator_of(gesture->from);
+    input->locate[input->locate_count++] = locator_of(gesture->to);
     // Shift is held as the drag starts, which takes half a stack.
     if (gesture->half) input->steps[input->step_count++] = (ShotStep)KEY_DOWN(ImGuiMod_Shift);
     ADD(input, drag_start);
@@ -71,6 +118,7 @@ void shot_input_init(ShotInput *input, const Gesture *gesture) {
         ADD(input, drag_over);
     }
     if (gesture->kind == GESTURE_DROP) ADD(input, let_go);
+    return true;
 }
 
 // Whether the items have been found where they were on each of the last few frames.
@@ -102,6 +150,7 @@ void shot_input_frame(ShotInput *input, int frame_index) {
     case STEP_RELEASE: ImGuiIO_AddMouseButtonEvent(io, step->code, false); break;
     case STEP_KEY_DOWN: ImGuiIO_AddKeyEvent(io, (ImGuiKey)step->code, true); break;
     case STEP_KEY_UP: ImGuiIO_AddKeyEvent(io, (ImGuiKey)step->code, false); break;
+    case STEP_CHAR: ImGuiIO_AddInputCharacter(io, (unsigned)step->code); break;
     case STEP_WAIT:
     case STEP_END: break;
     }

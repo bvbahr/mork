@@ -19,7 +19,10 @@ enum {
     DRAW_LIST_MAX_TEXT = 64 * 1024,
     DRAW_LIST_MAX_TITLE = 64,
     DRAW_LIST_MAX_LABEL = 128,
-    DRAW_LIST_MAX_SLOT_LABEL = 16,
+    DRAW_LIST_MAX_SLOT_LABEL = 24,
+    DRAW_LIST_MAX_PANES = 8,
+    // A pile's rows.
+    DRAW_LIST_MAX_ROWS = 64,
     DRAW_LIST_MAX_COLUMNS = 16,
     // Items with a place or a stack: grid items, piles, and slots that say how their item stacks.
     DRAW_LIST_MAX_ITEMS = 1024,
@@ -50,7 +53,8 @@ typedef enum {
     DRAW_CHILD_END,
     DRAW_SEPARATOR,
     DRAW_SPACE,       // `w` by `h` of nothing
-    DRAW_BAR,         // a bar filled to `amount` in `color`, `w` by `h`, with its text over it
+    DRAW_BAR,         // a bar filled to `amount` in `color`, `w` by `h`, with its text over it; a timed
+                      // one started at `amount` on clock_seconds and fills over `value` ms
     DRAW_SLOT,        // an item slot `w` square keyed `id`: its label, a `color` icon, a `value` count
                       // badge and an `amount` meter; flags say what it does
     DRAW_TOOLTIP,     // shown while the item before it is hovered; `end` indexes its end
@@ -62,8 +66,18 @@ typedef enum {
                       // is its items, each in a DRAW_ITEM
     DRAW_ITEM_GRID_END,
     DRAW_ITEM,        // an item in the grid: a slot's look over its footprint, its place in `item`
-    DRAW_PILE,        // a pile pocket `w` by `h` keyed `id`: its label, a `color` icon, `value`
-                      // of the stack in `item` against its pile limit
+    DRAW_PILE,        // a pile `w` wide keyed `id`, of at most `value` rows; what follows to `end`
+                      // is its rows, each a DRAW_ENTRY
+    DRAW_PILE_END,
+    DRAW_ENTRY,       // a row of a pile: a slot's look as a line, its stack in `item`
+    DRAW_PANES,       // `value` side-by-side panes keyed `id`, as tall as the window leaves less
+                      // `h` pixels; each a DRAW_PANE to its end; `end` indexes its end
+    DRAW_PANE,        // a pane of width weight `amount` that scrolls on its own, keyed `id`
+    DRAW_PANE_END,
+    DRAW_PANES_END,
+    DRAW_ACTION,      // a row keyed `id` naming something to do: its first `value` bytes of text a
+                      // label, the rest a detail at its right; disabled, it is dimmed and inert
+    DRAW_INPUT,       // a line of text the player types, keyed `id`, `w` wide, its text a hint
 } DrawOp;
 
 enum {
@@ -75,13 +89,16 @@ enum {
     DRAW_FLAG_DROPPABLE = 1 << 5,  // slot: has an :on-drop
     DRAW_FLAG_MENU = 1 << 6,       // slot or button: a DRAW_MENU follows
     DRAW_FLAG_METER = 1 << 7,      // slot: `amount` is set
-    DRAW_FLAG_DISABLED = 1 << 8,   // button: greyed out, and reports no click
+    DRAW_FLAG_DISABLED = 1 << 8,   // button or action: greyed out, and reports no click
+    DRAW_FLAG_DIMMED = 1 << 9,     // slot, item or entry: drawn faint, as not what is looked for
+    DRAW_FLAG_TIMED = 1 << 10,     // bar: fills with time rather than to `amount`
 };
 
 enum {
     DRAW_WINDOW_PLACED = 1 << 0,   // anchored to the screen rather than cascaded
     DRAW_WINDOW_SIZED = 1 << 1,    // a fixed size rather than fitted to its contents
     DRAW_WINDOW_BARE = 1 << 2,     // no title bar, frame or input: a HUD
+    DRAW_WINDOW_FILL = 1 << 3,     // sized as `size` fractions of the screen
 };
 
 typedef enum {
@@ -112,7 +129,7 @@ typedef struct DrawItem {
     bool rotated;     // lying turned a quarter
     uint64_t kind;    // its stack's kind, or 0 for a unique item
     int32_t limit;    // the most a stack of it holds in a grid or slot
-    int32_t pile;     // and in a pile pocket
+    int32_t pile;     // and in a pile
 } DrawItem;
 
 // Where a window goes: its pivot at `anchor` (fractions of the screen) plus `offset` pixels.

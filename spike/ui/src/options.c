@@ -13,30 +13,38 @@ static bool usage(void) {
     fprintf(stderr, "usage: ui-spike [--script <panel.janet>] [--hud <hud.janet> [--open-inventory]] [--stats]\n"
                     "                [--content <items.json>]\n"
                     "                [--shot <out.png> [--frames <n> | --seconds <s>]\n"
-                    "                 [--click <id> | --hover <id> | --menu <id> | --drag <id>,<id> | --drop <id>,<id>]\n"
+                    "                 [--click <id> | --hover <id> | --menu <id> | --drag <id>,<id> | --drop <id>,<id>\n"
+                    "                  | --double-click <id> | --type <id>,<text> | --keys <key>,<key>...]\n"
                     "                 [--half] [--rotate]]\n"
+                    "a <key> is tab, up, down, left, right, enter or space\n"
                     "an <id> is a node's :id keyword, or <grid>:<x>:<y> for a cell of an item grid\n");
     return false;
 }
 
+// How a gesture's value reads: one item, two split at the first comma, or a list kept whole.
+typedef enum { VALUE_ONE, VALUE_PAIR, VALUE_LIST } ValueShape;
+
 static const struct {
     const char *flag;
     GestureKind kind;
-    bool pair;
+    ValueShape shape;
 } gestures[] = {
-    {"--click", GESTURE_CLICK, false},
-    {"--hover", GESTURE_HOVER, false},
-    {"--menu", GESTURE_MENU, false},
-    {"--drag", GESTURE_DRAG, true},
-    {"--drop", GESTURE_DROP, true},
+    {"--click", GESTURE_CLICK, VALUE_ONE},
+    {"--hover", GESTURE_HOVER, VALUE_ONE},
+    {"--menu", GESTURE_MENU, VALUE_ONE},
+    {"--drag", GESTURE_DRAG, VALUE_PAIR},
+    {"--drop", GESTURE_DROP, VALUE_PAIR},
+    {"--double-click", GESTURE_DOUBLE_CLICK, VALUE_ONE},
+    {"--type", GESTURE_TYPE, VALUE_PAIR},
+    {"--keys", GESTURE_KEYS, VALUE_LIST},
 };
 
 // Reads a gesture flag; false when `flag` is none, or its value is malformed.
 static bool parse_gesture(const char *flag, char *value, Gesture *gesture) {
     for (size_t g = 0; g < sizeof gestures / sizeof gestures[0]; g++) {
         if (strcmp(flag, gestures[g].flag) != 0) continue;
-        char *comma = strchr(value, ',');
-        if ((comma != NULL) != gestures[g].pair || gesture->kind != GESTURE_NONE) return false;
+        char *comma = gestures[g].shape == VALUE_LIST ? NULL : strchr(value, ',');
+        if ((comma != NULL) != (gestures[g].shape == VALUE_PAIR) || gesture->kind != GESTURE_NONE) return false;
         if (comma) *comma = '\0';
         *gesture = (Gesture){.kind = gestures[g].kind, .from = value, .to = comma ? comma + 1 : NULL};
         return true;

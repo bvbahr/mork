@@ -20,18 +20,37 @@ typedef struct GridPass {
     uint32_t cells[DRAW_LIST_MAX_GRID_SIDE * DRAW_LIST_MAX_GRID_SIDE];
 } GridPass;
 
+// The pile being drawn: its rows' stacks, as the core reads a heap, and where each row lies.
+typedef struct PilePass {
+    uint64_t id;
+    bool droppable;
+    float left, width;  // on screen
+    int capacity, count;
+    int drawn;                             // the rows drawn so far
+    uint64_t entries[DRAW_LIST_MAX_ROWS];  // each row's node
+    MorkStack rows[DRAW_LIST_MAX_ROWS];
+    float tops[DRAW_LIST_MAX_ROWS + 1];    // each drawn row's top, then the free row's
+} PilePass;
+
 typedef struct DrawPass {
     const DrawList *list;
     bool disabled;
     DrawInput *input;
     bool item_hovered;  // the last slot or button, for the tooltip that follows it
     GridPass grid;
+    PilePass pile;
+    // The panes being drawn, nested: how tall each set's panes are.
+    float pane_heights[DRAW_LIST_MAX_DEPTH];
+    int pane_depth;
     bool dragging_here; // a drag started from this list is under way
     bool ghost_drawn;   // a grid drew the dragged item where it would land
 } DrawPass;
 
 void draw_pass_event(DrawPass *pass, UiEventKind kind, uint64_t id, uint64_t target);
 void draw_pass_drop(DrawPass *pass, uint64_t source, uint64_t target, UiDrop drop);
+// Reports the clicks on the last item, which the command `id` drew: a click as it is let go, and
+// a second click soon after as a double click.
+void draw_pass_clicks(DrawPass *pass, uint64_t id, bool clicked);
 // Notes where the last item is, if it is one being looked for.
 void draw_pass_locate(DrawPass *pass, uint64_t id);
 // Notes where the cells of the grid `id` are, if one of them is being looked for.
@@ -43,6 +62,8 @@ DrawItem draw_pass_item(const DrawPass *pass, const DrawCmd *cmd);
 // badge and a meter, as the command says.
 void draw_pass_face(const DrawPass *pass, const DrawCmd *cmd, float min_x, float min_y, float max_x, float max_y,
                     bool hovered);
+// Fades the rectangle `min` to `max` when the command is dimmed.
+void draw_pass_dim(const DrawCmd *cmd, float min_x, float min_y, float max_x, float max_y);
 // Makes the last item a drag source for the command's item, as much of it as `most` allows (half
 // with Shift held); from the grid `grid` and its cell id `cell`, or 0 and 0.
 void draw_pass_offer_drag(DrawPass *pass, const DrawCmd *cmd, uint64_t grid, uint32_t cell, float cell_size,
@@ -76,6 +97,8 @@ void draw_slot(DrawPass *pass, const DrawCmd *cmd);
 void draw_item_grid_begin(DrawPass *pass, uint32_t index);
 void draw_item_grid_end(DrawPass *pass);
 void draw_grid_item(DrawPass *pass, uint32_t index);
-void draw_pile(DrawPass *pass, const DrawCmd *cmd);
+void draw_pile_begin(DrawPass *pass, uint32_t index);
+void draw_pile_end(DrawPass *pass);
+void draw_pile_entry(DrawPass *pass, const DrawCmd *cmd);
 
 #endif

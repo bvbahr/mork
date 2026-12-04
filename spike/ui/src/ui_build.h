@@ -18,6 +18,13 @@ typedef struct Walk {
     int nodes;
     // The :item-grid being built, which its :item children must fit; 0 by 0 outside one.
     int grid_width, grid_height;
+    // The tag the next node must have, as the child of a container of one tag: an :item-grid's
+    // :item, a :panes' :pane, a :pile's :entry; NULL for any.
+    const char *only_tag;
+    // Whether the node being built is such a child, which a :pane and an :entry must be.
+    bool placed;
+    // Within a :pile, whose rows' tooltips and menus cannot hold another, as it is drawn as one.
+    bool in_pile;
 } Walk;
 
 typedef struct Node {
@@ -34,7 +41,8 @@ typedef struct Node {
 typedef struct UiKeys {
     Janet title, id, on_click, color, size, anchor, offset, bare, columns, gap, border, value, label,
         count, selected, meter, drag, on_drop, tooltip, menu, width, height, cell, x, y, w, h, rotated, stack, kind,
-        limit, pile, footprint, disabled;
+        limit, pile, footprint, disabled, fill, below, weight, detail, hint, on_change, on_double_click, dimmed,
+        started, duration, capacity;
 } UiKeys;
 extern thread_local UiKeys ui_keys;
 
@@ -71,8 +79,12 @@ bool node_identity(const Node *node, uint64_t *id);
 void build_node(Walk *w, Janet value, int depth, uint64_t path);
 // Builds a node's children one after another, adding nothing between them.
 void build_contents(Walk *w, const Node *node);
+// An interactive node's target: its id, and its :on-click and :on-double-click.
+UiTarget node_target(const Node *node, uint64_t id);
 // Records an interactive node's values; false when another node this build has the id.
-bool add_target(UiTreeBuilder *builder, uint64_t id, Janet on_click, Janet drag, Janet on_drop);
+bool add_target(UiTreeBuilder *builder, const UiTarget *target);
+// Builds a container's children, each of which must be a `tag` node.
+void build_only(Walk *w, const Node *node, const char *tag);
 // Builds a :tooltip and a :menu after the item keyed `id`, once it is drawn.
 void build_item_extras(Walk *w, const Node *node, uint64_t id, uint32_t item_cmd);
 
@@ -84,6 +96,8 @@ void build_menu_item(Walk *w, const Node *node);
 void build_slot(Walk *w, const Node *node);
 void build_bar(Walk *w, const Node *node);
 void build_space(Walk *w, const Node *node);
+void build_action(Walk *w, const Node *node);
+void build_input(Walk *w, const Node *node);
 // Reads a slot's look into `cmd`: its colour, count, meter and selection; and its :size into
 // `cmd->w` when `sized`. False, with `why` set, when an attribute has the wrong shape.
 bool read_slot_look(const Node *node, bool sized, DrawCmd *cmd, const char **why);
@@ -100,5 +114,8 @@ bool walk_add_item(Walk *w, const Node *node, const DrawItem *item, uint32_t *re
 void build_item_grid(Walk *w, const Node *node);
 void build_item(Walk *w, const Node *node);
 void build_pile(Walk *w, const Node *node);
+void build_entry(Walk *w, const Node *node);
+// An :on-drop or :on-change: a function, or nil for none; false, the node noted bad, otherwise.
+bool callback_ok(Walk *w, const Node *node, Janet value, const char *why);
 
 #endif

@@ -29,6 +29,19 @@ void draw_pass_drop(DrawPass *pass, uint64_t source, uint64_t target, UiDrop dro
     add_event(pass, (UiEvent){.kind = UI_EVENT_DROP, .id = source, .target = target, .drop = drop});
 }
 
+void draw_pass_clicks(DrawPass *pass, uint64_t id, bool clicked) {
+    if (clicked) draw_pass_event(pass, UI_EVENT_CLICK, id, 0);
+    if (igIsItemHovered(0) && igIsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        draw_pass_event(pass, UI_EVENT_DOUBLE_CLICK, id, 0);
+    }
+}
+
+static void add_change(DrawPass *pass, uint64_t id, const char *text) {
+    UiEvent event = {.kind = UI_EVENT_CHANGE, .id = id};
+    snprintf(event.text, sizeof event.text, "%s", text);
+    add_event(pass, event);
+}
+
 void draw_pass_locate(DrawPass *pass, uint64_t id) {
     for (int i = 0; i < pass->input->locate_count; i++) {
         DrawLocator *locator = &pass->input->locate[i];
@@ -70,7 +83,12 @@ static void place_window(const DrawWindowPlacement *placement, unsigned slot, Im
         igSetNextWindowPos((ImVec2){pos, pos}, ImGuiCond_FirstUseEver);
     }
     if (placement->flags & DRAW_WINDOW_SIZED) {
-        igSetNextWindowSize((ImVec2){placement->size[0], placement->size[1]}, ImGuiCond_Always);
+        ImVec2 size = {placement->size[0], placement->size[1]};
+        if (placement->flags & DRAW_WINDOW_FILL) {
+            const ImVec2 screen = igGetMainViewport()->WorkSize;
+            size = (ImVec2){size.x * screen.x, size.y * screen.y};
+        }
+        igSetNextWindowSize(size, ImGuiCond_Always);
     } else {
         *flags |= ImGuiWindowFlags_AlwaysAutoResize;
     }
@@ -142,10 +160,65 @@ static void draw_menu_item(DrawPass *pass, const DrawCmd *cmd) {
 static void draw_bar(const DrawPass *pass, const DrawCmd *cmd) {
     char overlay[DRAW_LIST_MAX_LABEL + 1];
     snprintf(overlay, sizeof overlay, "%.*s", (int)cmd->length, cmd_text(pass, cmd));
+    float amount = cmd->amount;
+    if (cmd->flags & DRAW_FLAG_TIMED) {
+        // Filled by the render thread's clock, so it moves every frame between script frames.
+        amount = (float)((clock_seconds() - (double)cmd->amount) / ((double)cmd->value / 1000.0));
+        amount = amount < 0.0f ? 0.0f : amount > 1.0f ? 1.0f : amount;
+    }
     if (cmd->flags & DRAW_FLAG_COLOR) igPushStyleColor(ImGuiCol_PlotHistogram, cmd->color);
     ImVec2 size = {cmd->w < 0.0f ? -FLT_MIN : cmd->w, cmd->h};
-    igProgressBar(cmd->amount, size, cmd->length > 0 ? overlay : "");
+    igProgressBar(amount, size, cmd->length > 0 ? overlay : "");
     if (cmd->flags & DRAW_FLAG_COLOR) igPopStyleColor();
+}
+
+static void draw_action(DrawPass *pass, const DrawCmd *cmd) {
+    const char *text = cmd_text(pass, cmd);
+    char label[DRAW_LIST_MAX_LABEL + 8];
+    snprintf(label, sizeof label, "%.*s###a", (int)cmd->value, text);
+    bool disabled = cmd->flags & DRAW_FLAG_DISABLED;
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    if (disabled) igBeginDisabled(true);
+    bool clicked = igSelectableEx(label, false, 0, (ImVec2){0.0f, 0.0f}) && !disabled;
+    if (disabled) igEndDisabled();
+    pass->item_hovered = igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    igPopID();
+    // The detail at the row's right, dimmed as the label is.
+    const char *detail = text + cmd->value, *end = text + cmd->length;
+    if (detail < end) {
+        ImVec2 max = igGetItemRectMax(), min = igGetItemRectMin();
+        float across = igCalcTextSizeEx(detail, end, false, -1.0f).x;
+        uint32_t color = igGetColorU32(disabled ? ImGuiCol_TextDisabled : ImGuiCol_Text);
+        // Inside the selectable's frame, which reaches half the item spacing past the row.
+        float right = max.x - igGetStyle()->ItemSpacing.x;
+        ImDrawList_AddTextEx(igGetWindowDrawList(), (ImVec2){right - across, min.y}, color, detail, end);
+    }
+    draw_pass_locate(pass, cmd->id);
+    if (clicked && !pass->disabled) draw_pass_event(pass, UI_EVENT_CLICK, cmd->id, 0);
+}
+
+// The input's text, kept across frames; a new input takes a free one, else the last.
+static DrawText *input_text(DrawInput *input, uint64_t id) {
+    DrawText *free_text = NULL;
+    for (int i = 0; i < DRAW_INPUT_MAX_TEXTS; i++) {
+        if (input->texts[i].id == id) return &input->texts[i];
+        if (!free_text && input->texts[i].id == 0) free_text = &input->texts[i];
+    }
+    DrawText *text = free_text ? free_text : &input->texts[DRAW_INPUT_MAX_TEXTS - 1];
+    *text = (DrawText){.id = id};
+    return text;
+}
+
+static void draw_input(DrawPass *pass, const DrawCmd *cmd) {
+    char hint[DRAW_LIST_MAX_LABEL + 1];
+    snprintf(hint, sizeof hint, "%.*s", (int)cmd->length, cmd_text(pass, cmd));
+    DrawText *text = input_text(pass->input, cmd->id);
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    igSetNextItemWidth(cmd->w > 0.0f ? cmd->w : -FLT_MIN);
+    bool changed = igInputTextWithHint("##input", hint, text->text, sizeof text->text, 0);
+    igPopID();
+    draw_pass_locate(pass, cmd->id);
+    if (changed && !pass->disabled) add_change(pass, cmd->id, text->text);
 }
 
 // --- blocks -----------------------------------------------------------------------------------
@@ -168,6 +241,50 @@ static bool begin_child(const DrawCmd *cmd) {
     if (cmd->h <= 0.0f) flags |= ImGuiChildFlags_AutoResizeY;
     if (igBeginChild("##child", (ImVec2){cmd->w, cmd->h}, flags, 0)) return true;
     igEndChild();  // owed whatever BeginChild returned
+    igPopID();
+    return false;
+}
+
+// The panes as a table of one row, its columns' borders the splitters; each pane a scroll region
+// as tall as the space left, less what goes below.
+static bool begin_panes(DrawPass *pass, uint32_t index) {
+    // A pane under some pixels tall would not show a row.
+    const float MIN_HEIGHT = 48.0f;
+    const DrawCmd *cmd = &pass->list->cmds[index];
+    if (pass->pane_depth == DRAW_LIST_MAX_DEPTH || cmd->value == 0) return false;
+    float height = igGetContentRegionAvail().y - cmd->h;
+    pass->pane_heights[pass->pane_depth] = height > MIN_HEIGHT ? height : MIN_HEIGHT;
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
+    if (!igBeginTableEx("##panes", cmd->value, flags, (ImVec2){0.0f, 0.0f}, 0.0f)) {
+        igPopID();
+        return false;
+    }
+    for (uint32_t i = index + 1; i < cmd->end; i++) {
+        const DrawCmd *pane = &pass->list->cmds[i];
+        if (pane->op != DRAW_PANE) continue;
+        igTableSetupColumnEx("", ImGuiTableColumnFlags_WidthStretch, pane->amount, 0);
+        i = pane->end;
+    }
+    pass->pane_depth++;
+    return true;
+}
+
+static void end_panes(DrawPass *pass) {
+    pass->pane_depth--;
+    igEndTable();
+    igPopID();
+}
+
+static bool begin_pane(DrawPass *pass, const DrawCmd *cmd) {
+    igTableNextColumn();
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    float height = pass->pane_heights[pass->pane_depth - 1];
+    // It scrolls down only: scrolling across, it would let what fills its width widen it for
+    // good, and its splitter makes room for what is wide instead. The arrow keys cross from pane
+    // to pane as if the panes were one.
+    if (igBeginChild("##pane", (ImVec2){0.0f, height}, ImGuiChildFlags_NavFlattened, 0)) return true;
+    igEndChild();
     igPopID();
     return false;
 }
@@ -221,7 +338,15 @@ void draw_list_render(const DrawList *list, unsigned scope, bool disabled, DrawI
         case DRAW_ITEM_GRID: draw_item_grid_begin(&pass, i); break;
         case DRAW_ITEM_GRID_END: draw_item_grid_end(&pass); break;
         case DRAW_ITEM: draw_grid_item(&pass, i); break;
-        case DRAW_PILE: draw_pile(&pass, cmd); break;
+        case DRAW_PILE: draw_pile_begin(&pass, i); break;
+        case DRAW_PILE_END: draw_pile_end(&pass); break;
+        case DRAW_ENTRY: draw_pile_entry(&pass, cmd); break;
+        case DRAW_PANES: open = begin_panes(&pass, i); break;
+        case DRAW_PANES_END: end_panes(&pass); break;
+        case DRAW_PANE: open = begin_pane(&pass, cmd); break;
+        case DRAW_PANE_END: igEndChild(); igPopID(); break;
+        case DRAW_ACTION: draw_action(&pass, cmd); break;
+        case DRAW_INPUT: draw_input(&pass, cmd); break;
         }
         // Skips to the block's end; the loop then steps past it.
         if (!open) i = cmd->end;

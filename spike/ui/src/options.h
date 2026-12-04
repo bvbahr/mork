@@ -12,12 +12,17 @@ typedef enum {
     GESTURE_MENU,    // --menu a: right-click it
     GESTURE_DRAG,    // --drag a,b: press on a and hold over b
     GESTURE_DROP,    // --drop a,b: drag a onto b and let go
+    GESTURE_DOUBLE_CLICK,  // --double-click a
+    GESTURE_TYPE,    // --type a,text: click a and type the text
+    GESTURE_KEYS,    // --keys k,k...: press the keys in turn: tab, up, down, left, right, enter, space
 } GestureKind;
+
+enum { GESTURE_MAX_KEYS = 12 };
 
 typedef struct Gesture {
     GestureKind kind;
-    const char *from;
-    const char *to;          // the second item, for a drag or a drop
+    const char *from;        // the item; for --keys, the keys
+    const char *to;          // the second item, for a drag or a drop; the text, for --type
     bool half;               // --half: Shift is held as the drag starts
     bool rotate;             // --rotate: R is pressed during the drag
 } Gesture;

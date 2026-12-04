@@ -16,6 +16,7 @@ static const char *const functions[] = {
     "indexed?", "dictionary?", "empty?", "even?", "odd?", "zero?", "pos?", "neg?",
     "first", "last", "slice", "reverse", "map", "filter", "reduce", "range", "take", "drop",
     "find", "sort", "sorted", "array/push", "string/join", "string/format", "error",
+    "string/find", "string/ascii-lower",
 };
 
 // Macros, each with a sample program that uses it in every form a script may: the audit compiles

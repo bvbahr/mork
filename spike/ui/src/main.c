@@ -86,8 +86,10 @@ static void init(void) {
     app.started_ns = clock_wall_ns();
     sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = slog_func});
     simgui_setup(&(simgui_desc_t){.logger.func = slog_func});
+    // The panel is played with the keyboard too: Tab and the arrows move between items.
+    igGetIO()->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (!inventory_model_seed(&app.view_model, app.options.content_path)) exit(1);
-    shot_input_init(&app.shot_input, &app.options.gesture);
+    if (!shot_input_init(&app.shot_input, &app.options.gesture)) exit(1);
     start_ui(&app.panel, "panel", PANEL_SCOPE, app.options.script_path);
     if (app.options.hud_path) start_ui(&app.hud, "hud", HUD_SCOPE, app.options.hud_path);
     // Without a HUD the panel is all there is to see.
@@ -123,7 +125,8 @@ static void cleanup(void) {
 // --- the player -------------------------------------------------------------------------------
 
 static void handle_key(sapp_keycode key) {
-    if ((key == SAPP_KEYCODE_I || key == SAPP_KEYCODE_TAB) && app.hud.sup) {
+    // Not Tab, which moves the keyboard's focus.
+    if (key == SAPP_KEYCODE_I && app.hud.sup) {
         app.panel_open = !app.panel_open;
     } else if (key >= SAPP_KEYCODE_1 && key <= SAPP_KEYCODE_8) {
         inventory_model_hold(&app.view_model, key - SAPP_KEYCODE_1);
@@ -139,7 +142,9 @@ static void event(const sapp_event *ev) {
 static void apply_intents(Ui *ui) {
     Intent intent;
     while (ui->sup && ui_supervisor_intent(ui->sup, &intent)) {
-        if (!inventory_model_apply(&app.view_model, &intent)) fprintf(stderr, "%s: the model refused an intent\n", ui->name);
+        if (!inventory_model_apply(&app.view_model, &intent, clock_seconds())) {
+            fprintf(stderr, "%s: the model refused an intent\n", ui->name);
+        }
     }
 }
 
@@ -185,6 +190,7 @@ static UiView draw_ui(Ui *ui) {
 static void run_uis(void) {
     apply_intents(&app.panel);
     apply_intents(&app.hud);
+    inventory_model_tick(&app.view_model, clock_seconds());
     // A hidden panel's script gets no frames, and so costs nothing.
     if (app.hud.sup) ui_supervisor_frame(app.hud.sup, &app.view_model);
     if (app.panel_open) ui_supervisor_frame(app.panel.sup, &app.view_model);

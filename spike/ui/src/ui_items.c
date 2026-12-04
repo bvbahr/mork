@@ -1,10 +1,9 @@
-// Items that lie somewhere: in an :item-grid's cells, or as a :pile's one stack. Their places and
+// Items that lie somewhere: in an :item-grid's cells, or as a :pile's rows. Their places and
 // stacks go into the list beside their commands, for the render thread to judge drags with.
 #include "node_id.h"
 #include "ui_build.h"
 
 enum { CELL_DEFAULT = 40, STACK_MAX = 9999 };
-static const float PILE_SIZE[2] = {180.0f, 64.0f};
 
 AttrRead attr_stack(const Node *node, DrawItem *item) {
     Janet stack = node_attr(node, ui_keys.stack);
@@ -38,10 +37,24 @@ bool walk_add_item(Walk *w, const Node *node, const DrawItem *item, uint32_t *re
     return true;
 }
 
-static bool on_drop_ok(Walk *w, const Node *node, Janet on_drop) {
-    if (janet_checktype(on_drop, JANET_NIL) || janet_checktype(on_drop, JANET_FUNCTION)) return true;
-    walk_bad(w, ":on-drop is a function of what is dropped, and where", node->value);
+bool callback_ok(Walk *w, const Node *node, Janet value, const char *why) {
+    if (janet_checktype(value, JANET_NIL) || janet_checktype(value, JANET_FUNCTION)) return true;
+    walk_bad(w, why, node->value);
     return false;
+}
+
+static const char ON_DROP_WHY[] = ":on-drop is a function of what is dropped, and where";
+
+// A drop target's :on-drop, recorded under `id`; false, the node noted bad, when it cannot be.
+static bool add_drop_target(Walk *w, const Node *node, uint64_t id, UiTarget *target) {
+    *target = node_target(node, id);
+    target->call = node_attr(node, ui_keys.on_drop);
+    if (!callback_ok(w, node, target->call, ON_DROP_WHY)) return false;
+    if (!add_target(w->builder, target)) {
+        walk_bad(w, "another item has this :id", node->value);
+        return false;
+    }
+    return true;
 }
 
 void build_item_grid(Walk *w, const Node *node) {
@@ -61,22 +74,18 @@ void build_item_grid(Walk *w, const Node *node) {
         walk_bad(w, ":item-grid's :id must be a keyword or string", node->value);
         return;
     }
-    Janet on_drop = node_attr(node, ui_keys.on_drop);
-    if (!on_drop_ok(w, node, on_drop)) return;
-    if (!add_target(w->builder, id, janet_wrap_nil(), janet_wrap_nil(), on_drop)) {
-        walk_bad(w, "another item has this :id", node->value);
-        return;
-    }
+    UiTarget target;
+    if (!add_drop_target(w, node, id, &target)) return;
     uint32_t begin = walk_add_cmd(w, DRAW_ITEM_GRID, w->out->text_used);
     DrawCmd *cmd = &w->out->cmds[begin];
     cmd->id = id;
     cmd->w = (float)(int)width;
     cmd->h = (float)(int)height;
     cmd->value = (int32_t)cell;
-    if (!janet_checktype(on_drop, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    if (!janet_checktype(target.call, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
     w->grid_width = (int)width;
     w->grid_height = (int)height;
-    build_contents(w, node);
+    build_only(w, node, "item");
     w->grid_width = w->grid_height = 0;
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_ITEM_GRID_END, w->out->text_used);
 }
@@ -121,9 +130,10 @@ void build_item(Walk *w, const Node *node) {
         walk_bad(w, ":stack is {:kind :k :limit n :pile m}; :label a string", node->value);
         return;
     }
-    Janet drag = node_attr(node, ui_keys.drag);
+    UiTarget target = node_target(node, id);
+    target.drag = node_attr(node, ui_keys.drag);
     uint32_t ref;
-    if (!add_target(w->builder, id, node_attr(node, ui_keys.on_click), drag, janet_wrap_nil())) {
+    if (!add_target(w->builder, &target)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
@@ -138,7 +148,7 @@ void build_item(Walk *w, const Node *node) {
     cmd->amount = look.amount;
     cmd->flags = look.flags;
     cmd->item = ref;
-    if (!janet_checktype(drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
+    if (!janet_checktype(target.drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
     // Its tooltip and menu lie outside the grid.
     int grid_width = w->grid_width, grid_height = w->grid_height;
     w->grid_width = w->grid_height = 0;
@@ -149,14 +159,53 @@ void build_item(Walk *w, const Node *node) {
 
 void build_pile(Walk *w, const Node *node) {
     uint64_t id;
+    double width = 0.0, capacity;  // 0: the width left
+    if (!node_identity(node, &id)) {
+        walk_bad(w, ":pile's :id must be a keyword or string", node->value);
+        return;
+    }
+    if (w->in_pile) {
+        walk_bad(w, "a :pile cannot lie within another", node->value);
+        return;
+    }
+    if (attr_number(node, ui_keys.capacity, 1.0, DRAW_LIST_MAX_ROWS, &capacity) != ATTR_OK
+        || attr_number(node, ui_keys.width, 0.0, DRAW_LIST_MAX_EXTENT, &width) == ATTR_WRONG) {
+        walk_bad(w, ":pile needs a :capacity in rows; its :width is in pixels", node->value);
+        return;
+    }
+    int32_t rows = 0;
+    for (int32_t i = 0; i < node->child_count; i++) rows += !janet_checktype(node->children[i], JANET_NIL);
+    if (rows > (int32_t)capacity) {
+        walk_bad(w, "a :pile holds no more :entry rows than its :capacity", node->value);
+        return;
+    }
+    UiTarget target;
+    if (!add_drop_target(w, node, id, &target)) return;
+    uint32_t begin = walk_add_cmd(w, DRAW_PILE, w->out->text_used);
+    DrawCmd *cmd = &w->out->cmds[begin];
+    cmd->id = id;
+    cmd->w = (float)width;
+    cmd->value = (int32_t)capacity;
+    if (!janet_checktype(target.call, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    w->in_pile = true;
+    build_only(w, node, "entry");
+    w->in_pile = false;
+    w->out->cmds[begin].end = walk_add_cmd(w, DRAW_PILE_END, w->out->text_used);
+}
+
+void build_entry(Walk *w, const Node *node) {
+    uint64_t id;
     DrawItem item = {0};
     DrawCmd look = {0};
     const char *why;
-    float size[2] = {PILE_SIZE[0], PILE_SIZE[1]};
     const uint8_t *label = (const uint8_t *)"";
     int32_t label_length = 0;
+    if (!w->placed) {
+        walk_bad(w, ":entry lies only in a :pile", node->value);
+        return;
+    }
     if (!node_identity(node, &id)) {
-        walk_bad(w, ":pile's :id must be a keyword or string", node->value);
+        walk_bad(w, ":entry's :id must be a keyword or string", node->value);
         return;
     }
     if (!read_slot_look(node, false, &look, &why)) {
@@ -164,15 +213,13 @@ void build_pile(Walk *w, const Node *node) {
         return;
     }
     if (attr_stack(node, &item) == ATTR_WRONG || attr_footprint(node, &item) == ATTR_WRONG
-        || attr_label(node, ui_keys.label, &label, &label_length) == ATTR_WRONG
-        || attr_vec2(node, ui_keys.size, DRAW_LIST_MIN_CELL, DRAW_LIST_MAX_EXTENT, size) == ATTR_WRONG) {
-        walk_bad(w, ":stack is {:kind :k :limit n :pile m}; :footprint [w h] in cells; :label a string; :size [w h]",
-                 node->value);
+        || attr_label(node, ui_keys.label, &label, &label_length) == ATTR_WRONG) {
+        walk_bad(w, ":stack is {:kind :k :limit n :pile m}; :footprint [w h] in cells; :label a string", node->value);
         return;
     }
-    Janet drag = node_attr(node, ui_keys.drag), on_drop = node_attr(node, ui_keys.on_drop);
-    if (!on_drop_ok(w, node, on_drop)) return;
-    if (!add_target(w->builder, id, node_attr(node, ui_keys.on_click), drag, on_drop)) {
+    UiTarget target = node_target(node, id);
+    target.drag = node_attr(node, ui_keys.drag);
+    if (!add_target(w->builder, &target)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
@@ -180,16 +227,15 @@ void build_pile(Walk *w, const Node *node) {
     if (!walk_add_item(w, node, &item, &ref)) return;
     uint32_t start = w->out->text_used;
     if (!walk_append_label(w, label, label_length, DRAW_LIST_MAX_LABEL, "")) return;
-    uint32_t index = walk_add_cmd(w, DRAW_PILE, start);
+    uint32_t index = walk_add_cmd(w, DRAW_ENTRY, start);
     DrawCmd *cmd = &w->out->cmds[index];
     cmd->id = id;
-    cmd->w = size[0];
-    cmd->h = size[1];
     cmd->color = look.color;
     cmd->value = look.value;
+    cmd->amount = look.amount;
     cmd->flags = look.flags;
     cmd->item = ref;
-    if (!janet_checktype(drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
-    if (!janet_checktype(on_drop, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    if (!janet_checktype(target.drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
     build_item_extras(w, node, id, index);
 }
+

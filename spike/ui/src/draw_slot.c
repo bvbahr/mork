@@ -2,6 +2,7 @@
 // frame with a coloured icon, a short label, a count badge and a meter. The look is the render
 // thread's; what each part shows is the script's. The face, and dragging, are shared with items
 // that lie in grids and piles.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -24,7 +25,9 @@ static const uint32_t METER_GOOD = RGBA(110, 200, 110, 255);
 static const uint32_t METER_WORN = RGBA(230, 180, 60, 255);
 static const uint32_t METER_BAD = RGBA(220, 80, 70, 255);
 static const uint32_t GHOST = RGBA(200, 204, 214, 110);
+static const uint32_t DIMMED = RGBA(16, 17, 20, 190);
 static const float ROUNDING = 4.0f, ICON_INSET = 5.0f, METER_HEIGHT = 3.0f;
+static const float SMALLEST_LABEL = 0.75f;
 
 static ImVec2 at(ImVec2 origin, float x, float y) {
     return (ImVec2){origin.x + x, origin.y + y};
@@ -43,11 +46,39 @@ static void draw_count(ImDrawList *dl, ImVec2 max, int count) {
     ImDrawList_AddTextEx(dl, at(corner, 0.0f, -1.0f), LABEL, text, text + length);
 }
 
+// One line centred across the rectangle's width, at `y` below its top; one too wide is drawn
+// smaller, down to SMALLEST_LABEL of the font, before it is cut.
+static void draw_line(ImDrawList *dl, ImVec2 min, ImVec2 max, float y, const char *text, const char *end, uint32_t color) {
+    float size = igGetFontSize(), width = max.x - min.x - 2.0f;
+    float across = igCalcTextSizeEx(text, end, false, -1.0f).x;
+    if (across > width) {
+        float scale = width / across > SMALLEST_LABEL ? width / across : SMALLEST_LABEL;
+        across *= scale;
+        y += size * (1.0f - scale) * 0.5f;
+        size *= scale;
+    }
+    float x = across < width ? (max.x - min.x - across) * 0.5f : 1.0f;
+    ImDrawList_AddTextImFontPtrEx(dl, igGetFont(), size, at(min, x, y), color, text, end, 0.0f, NULL);
+}
+
+// The label centred in the rectangle; one too wide for it breaks at the space nearest its middle,
+// so a small item still reads in two words.
 static void draw_label(ImDrawList *dl, ImVec2 min, ImVec2 max, const char *label, size_t length, uint32_t color) {
-    ImVec2 extent = igCalcTextSizeEx(label, label + length, false, -1.0f);
-    float width = max.x - min.x, height = max.y - min.y;
-    float x = extent.x < width ? (width - extent.x) * 0.5f : 2.0f;
-    ImDrawList_AddTextEx(dl, at(min, x, (height - extent.y) * 0.5f), color, label, label + length);
+    const char *end = label + length;
+    float line = igGetTextLineHeight(), height = max.y - min.y;
+    const char *gap = NULL;
+    if (igCalcTextSizeEx(label, end, false, -1.0f).x > max.x - min.x && height >= 2.0f * line) {
+        for (const char *c = label; c < end; c++) {
+            if (*c != ' ') continue;
+            if (!gap || fabsf((float)(c - label) - (float)length * 0.5f) < fabsf((float)(gap - label) - (float)length * 0.5f)) gap = c;
+        }
+    }
+    if (!gap) {
+        draw_line(dl, min, max, (height - line) * 0.5f, label, end, color);
+        return;
+    }
+    draw_line(dl, min, max, height * 0.5f - line, label, gap, color);
+    draw_line(dl, min, max, height * 0.5f, gap + 1, end, color);
 }
 
 void draw_pass_face(const DrawPass *pass, const DrawCmd *cmd, float min_x, float min_y, float max_x, float max_y,
@@ -73,6 +104,12 @@ void draw_pass_face(const DrawPass *pass, const DrawCmd *cmd, float min_x, float
                                  meter_color(cmd->amount));
     }
     ImDrawList_PopClipRect(dl);
+    draw_pass_dim(cmd, min_x, min_y, max_x, max_y);
+}
+
+void draw_pass_dim(const DrawCmd *cmd, float min_x, float min_y, float max_x, float max_y) {
+    if (!(cmd->flags & DRAW_FLAG_DIMMED)) return;
+    ImDrawList_AddRectFilledEx(igGetWindowDrawList(), (ImVec2){min_x, min_y}, (ImVec2){max_x, max_y}, DIMMED, ROUNDING, 0);
 }
 
 // --- dragging ---------------------------------------------------------------------------------
@@ -164,7 +201,7 @@ static void accept_drop(DrawPass *pass, const DrawCmd *cmd) {
 void draw_slot(DrawPass *pass, const DrawCmd *cmd) {
     igPushIDPtr((const void *)(uintptr_t)cmd->id);
     ImVec2 origin = igGetCursorScreenPos();
-    bool clicked = igInvisibleButton("##slot", (ImVec2){cmd->w, cmd->w}, 0);
+    bool clicked = igInvisibleButton("##slot", (ImVec2){cmd->w, cmd->w}, ImGuiButtonFlags_EnableNav);
     bool hovered = igIsItemHovered(0);
     pass->item_hovered = hovered;
     draw_pass_face(pass, cmd, origin.x, origin.y, origin.x + cmd->w, origin.y + cmd->w, hovered && !pass->disabled);
@@ -175,7 +212,7 @@ void draw_slot(DrawPass *pass, const DrawCmd *cmd) {
         if (cmd->flags & DRAW_FLAG_DRAGGABLE) draw_pass_offer_drag(pass, cmd, 0, 0, cmd->w / (float)side, INT32_MAX);
         if (cmd->flags & DRAW_FLAG_DROPPABLE) accept_drop(pass, cmd);
         if (cmd->flags & DRAW_FLAG_MENU) igOpenPopupOnItemClick("##menu", ImGuiPopupFlags_MouseButtonRight);
-        if (clicked) draw_pass_event(pass, UI_EVENT_CLICK, cmd->id, 0);
+        draw_pass_clicks(pass, cmd->id, clicked);
     }
     igPopID();
 }

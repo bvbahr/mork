@@ -1,5 +1,5 @@
-// Items that lie somewhere: an item grid with its items, and a pile pocket. While an item is
-// dragged over either, the render thread asks the core where it would land and draws the answer
+// Items that lie somewhere: an item grid with its items, and a pile with its rows. While an item
+// is dragged over either, the render thread asks the core where it would land and draws the answer
 // at once: green where it fits, red where it does not, amber with the count where it joins a
 // stack. The script hears of it only when the item is let go.
 #include <math.h>
@@ -18,8 +18,9 @@ static const uint32_t MISPLACED = RGBA(230, 70, 60, 255);
 static const uint32_t CARRIED = RGBA(28, 30, 35, 170);
 static const uint32_t TEXT = RGBA(230, 230, 236, 255);
 static const uint32_t TEXT_DIM = RGBA(150, 152, 162, 255);
-static const uint32_t BAR_BACK = RGBA(20, 21, 25, 255);
-static const uint32_t BAR_FILL = RGBA(170, 140, 90, 255);
+static const uint32_t ROW_HOVERED = RGBA(60, 64, 74, 255);
+static const uint32_t ROW_SELECTED = RGBA(96, 80, 40, 255);
+static const float ROW_PAD = 4.0f;
 
 typedef struct Shade {
     uint32_t fill, line;
@@ -85,7 +86,7 @@ void draw_grid_item(DrawPass *pass, uint32_t index) {
     ImVec2 size = {(float)across(&item) * grid->cell, (float)down(&item) * grid->cell};
     igSetCursorScreenPos(min);
     igPushIDPtr((const void *)(uintptr_t)cmd->id);
-    bool clicked = igInvisibleButton("##item", size, 0);
+    bool clicked = igInvisibleButton("##item", size, ImGuiButtonFlags_EnableNav);
     bool hovered = igIsItemHovered(0);
     pass->item_hovered = hovered;
     ImDrawList *dl = igGetWindowDrawList();
@@ -98,7 +99,7 @@ void draw_grid_item(DrawPass *pass, uint32_t index) {
     if (!pass->disabled) {
         if (cmd->flags & DRAW_FLAG_DRAGGABLE) draw_pass_offer_drag(pass, cmd, grid->id, index + 1, grid->cell, INT32_MAX);
         if (cmd->flags & DRAW_FLAG_MENU) igOpenPopupOnItemClick("##menu", ImGuiPopupFlags_MouseButtonRight);
-        if (clicked) draw_pass_event(pass, UI_EVENT_CLICK, cmd->id, 0);
+        draw_pass_clicks(pass, cmd->id, clicked);
     }
     igPopID();
 }
@@ -196,78 +197,125 @@ void draw_item_grid_end(DrawPass *pass) {
 
 // --- the pile ---------------------------------------------------------------------------------
 
-// What letting the dragged item go on the pile would do: how many join it, or why none would.
-static int32_t judge_pile(DrawPass *pass, const DrawCmd *cmd, const DragPayload *payload, int32_t *joins) {
-    if (payload->source == cmd->id) return MorkInvCode_Blocked;
-    DrawItem item = draw_pass_item(pass, cmd);
-    MorkStack lying = {.kind = item.kind, .count = cmd->value, .limit = item.pile};
-    MorkStack moving = draw_pass_moving(payload, true);
-    int64_t start = clock_wall_ns();
-    int32_t verdict = mork_stack_preview_pile(&lying, &moving, joins);
-    pass->input->preview_ns += clock_wall_ns() - start;
-    pass->input->previews++;
-    return verdict;
-}
-
-static void draw_pile_face(const DrawPass *pass, const DrawCmd *cmd, ImVec2 min, bool hovered, const Shade *shade) {
-    ImDrawList *dl = igGetWindowDrawList();
-    ImVec2 max = at(min, cmd->w, cmd->h);
-    float icon = cmd->h - 12.0f;
-    DrawCmd look = *cmd;
-    look.value = 0;  // the count goes beside the icon, against the limit
-    draw_pass_face(pass, &look, min.x + 6.0f, min.y + 6.0f, min.x + 6.0f + icon, min.y + 6.0f + icon, false);
-    DrawItem item = draw_pass_item(pass, cmd);
-    const char *label = pass->list->text + cmd->text;
-    ImVec2 text_at = at(min, icon + 14.0f, 6.0f);
-    ImDrawList_AddTextEx(dl, text_at, TEXT, label, label + cmd->length);
-    char count[48];
-    int length = item.pile > 0 ? snprintf(count, sizeof count, "%d of %d", (int)cmd->value, (int)item.pile)
-                               : snprintf(count, sizeof count, "empty");
-    ImDrawList_AddTextEx(dl, at(text_at, 0.0f, igGetTextLineHeight() + 2.0f), TEXT_DIM, count, count + length);
-    ImVec2 bar = {text_at.x, max.y - 12.0f};
-    float width = max.x - 8.0f - bar.x;
-    float amount = item.pile > 0 ? (float)cmd->value / (float)item.pile : 0.0f;
-    ImDrawList_AddRectFilledEx(dl, bar, at(bar, width, 6.0f), BAR_BACK, 2.0f, 0);
-    ImDrawList_AddRectFilledEx(dl, bar, at(bar, width * (amount > 1.0f ? 1.0f : amount), 6.0f), BAR_FILL, 2.0f, 0);
-    uint32_t frame = shade ? shade->line : hovered ? RGBA(190, 196, 210, 255) : RGBA(72, 76, 86, 255);
-    if (shade) ImDrawList_AddRectFilledEx(dl, min, max, shade->fill, 4.0f, 0);
-    ImDrawList_AddRectEx(dl, min, max, frame, 4.0f, shade ? 2.0f : 1.0f, 0);
-}
-
-void draw_pile(DrawPass *pass, const DrawCmd *cmd) {
-    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+void draw_pile_begin(DrawPass *pass, uint32_t index) {
+    const DrawCmd *cmd = &pass->list->cmds[index];
+    PilePass *pile = &pass->pile;
     ImVec2 origin = igGetCursorScreenPos();
-    bool clicked = igInvisibleButton("##pile", (ImVec2){cmd->w, cmd->h}, 0);
+    *pile = (PilePass){.id = cmd->id, .droppable = cmd->flags & DRAW_FLAG_DROPPABLE, .left = origin.x,
+                       .width = cmd->w > 0.0f ? cmd->w : igGetContentRegionAvail().x, .capacity = cmd->value};
+    // The rows, as the core reads a heap: each a stack held to its kind's pile limit.
+    for (uint32_t i = index + 1; i < cmd->end; i++) {
+        const DrawCmd *child = &pass->list->cmds[i];
+        if (child->op == DRAW_TOOLTIP || child->op == DRAW_MENU) {
+            i = child->end;
+        } else if (child->op == DRAW_ENTRY && pile->count < DRAW_LIST_MAX_ROWS) {
+            DrawItem item = draw_pass_item(pass, child);
+            pile->entries[pile->count] = child->id;
+            pile->rows[pile->count++] = (MorkStack){.kind = item.kind, .count = child->value > 0 ? child->value : 1,
+                                                     .limit = item.pile};
+        }
+    }
+    igBeginGroup();
+}
+
+static float row_height(void) {
+    return igGetTextLineHeight() + 2.0f * ROW_PAD;
+}
+
+void draw_pile_entry(DrawPass *pass, const DrawCmd *cmd) {
+    PilePass *pile = &pass->pile;
+    ImVec2 min = igGetCursorScreenPos();
+    float height = row_height();
+    ImVec2 max = at(min, pile->width, height);
+    if (pile->drawn < pile->count) pile->tops[pile->drawn++] = min.y;
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    bool clicked = igInvisibleButton("##entry", (ImVec2){pile->width, height}, ImGuiButtonFlags_EnableNav);
     bool hovered = igIsItemHovered(0);
     pass->item_hovered = hovered;
-    draw_pass_locate(pass, cmd->id);
-    const Shade *shade = NULL;
-    char joining[16] = "";
-    if (!pass->disabled) {
-        DrawItem item = draw_pass_item(pass, cmd);
-        // A hand takes off a pile what one stack of it holds.
-        if (cmd->flags & DRAW_FLAG_DRAGGABLE && cmd->value > 0) {
-            draw_pass_offer_drag(pass, cmd, 0, 0, PILE_GHOST_CELL, item.limit);
-        }
-        bool delivered;
-        const DragPayload *payload = cmd->flags & DRAW_FLAG_DROPPABLE ? draw_pass_accept(&delivered) : NULL;
-        if (payload) {
-            int32_t joins = 0;
-            int32_t verdict = judge_pile(pass, cmd, payload, &joins);
-            shade = verdict < 0 ? &BLOCKED : &JOINS;
-            if (verdict >= 0) snprintf(joining, sizeof joining, "+%d", (int)joins);
-            if (delivered && verdict >= 0) {
-                draw_pass_drop(pass, payload->source, cmd->id, (UiDrop){.count = payload->count, .place = UI_DROP_ON_PILE});
-            }
-            draw_pass_accept_end();
-        }
-        if (cmd->flags & DRAW_FLAG_MENU) igOpenPopupOnItemClick("##menu", ImGuiPopupFlags_MouseButtonRight);
-        if (clicked) draw_pass_event(pass, UI_EVENT_CLICK, cmd->id, 0);
+    ImDrawList *dl = igGetWindowDrawList();
+    bool selected = cmd->flags & DRAW_FLAG_SELECTED;
+    if (selected || (hovered && !pass->disabled)) ImDrawList_AddRectFilledEx(dl, min, max, selected ? ROW_SELECTED : ROW_HOVERED, 3.0f, 0);
+    // A chip of its colour, as a grid draws its icon; the count goes at the row's right.
+    ImVec2 chip = at(min, ROW_PAD, ROW_PAD);
+    float side = height - 2.0f * ROW_PAD;
+    ImDrawList_AddRectFilledEx(dl, chip, at(chip, side, side), cmd->flags & DRAW_FLAG_FILLED ? cmd->color : CELL_LINE, 3.0f, 0);
+    const char *label = pass->list->text + cmd->text;
+    ImDrawList_AddTextEx(dl, at(min, height + 6.0f, ROW_PAD), TEXT, label, label + cmd->length);
+    if (cmd->value > 1) {
+        char count[16];
+        int length = snprintf(count, sizeof count, "%d", (int)cmd->value);
+        float across = igCalcTextSizeEx(count, count + length, false, -1.0f).x;
+        ImDrawList_AddTextEx(dl, (ImVec2){max.x - across - 6.0f, min.y + ROW_PAD}, TEXT_DIM, count, count + length);
     }
-    draw_pile_face(pass, cmd, origin, hovered && !pass->disabled, shade);
-    if (joining[0]) {
-        ImDrawList_AddTextEx(igGetWindowDrawList(), at(origin, cmd->w - 40.0f, 6.0f), RGBA(250, 200, 80, 255), joining,
-                             joining + strlen(joining));
+    if (pass->input->drag_source == cmd->id && draw_pass_dragged()) ImDrawList_AddRectFilledEx(dl, min, max, CARRIED, 3.0f, 0);
+    draw_pass_dim(cmd, min.x, min.y, max.x, max.y);
+    draw_pass_locate(pass, cmd->id);
+    if (!pass->disabled) {
+        // A hand takes off a pile what one stack of it holds.
+        if (cmd->flags & DRAW_FLAG_DRAGGABLE) draw_pass_offer_drag(pass, cmd, 0, 0, PILE_GHOST_CELL, draw_pass_item(pass, cmd).limit);
+        if (cmd->flags & DRAW_FLAG_MENU) igOpenPopupOnItemClick("##menu", ImGuiPopupFlags_MouseButtonRight);
+        draw_pass_clicks(pass, cmd->id, clicked);
     }
     igPopID();
+}
+
+// Whether the dragged item is one of the pile's own rows, which has nowhere in it to go.
+static bool from_pile(const PilePass *pile, uint64_t source) {
+    for (int i = 0; i < pile->count; i++) {
+        if (pile->entries[i] == source) return true;
+    }
+    return false;
+}
+
+// Shades where the dragged item would go: the row it joins, the free row, or the whole pile when
+// it does not go in.
+static void draw_pile_landing(const PilePass *pile, int32_t verdict, int32_t row, int32_t joins, ImVec2 min, ImVec2 max) {
+    ImDrawList *dl = igGetWindowDrawList();
+    const Shade *shade = verdict < 0 ? &BLOCKED : verdict == MorkDrop_Merge ? &JOINS : &FITS;
+    if (verdict >= 0) {
+        min.y = pile->tops[row];
+        max.y = min.y + row_height();
+    }
+    ImDrawList_AddRectFilledEx(dl, min, max, shade->fill, 3.0f, 0);
+    ImDrawList_AddRectEx(dl, min, max, shade->line, 3.0f, 2.0f, 0);
+    if (verdict != MorkDrop_Merge) return;
+    char text[16];
+    int length = snprintf(text, sizeof text, "+%d", (int)joins);
+    float across = igCalcTextSizeEx(text, text + length, false, -1.0f).x;
+    ImDrawList_AddTextEx(dl, (ImVec2){min.x + pile->width * 0.5f - across * 0.5f, min.y + ROW_PAD}, JOINS.line, text,
+                         text + length);
+}
+
+void draw_pile_end(DrawPass *pass) {
+    PilePass *pile = &pass->pile;
+    // The free row, where what does not join a row lies; it is also where an empty pile is.
+    ImVec2 free_at = igGetCursorScreenPos();
+    pile->tops[pile->drawn] = free_at.y;
+    char note[48];
+    int length = pile->count < pile->capacity
+                   ? snprintf(note, sizeof note, "%d of %d rows free", pile->capacity - pile->count, pile->capacity)
+                   : snprintf(note, sizeof note, "no room for another row");
+    igDummy((ImVec2){pile->width, row_height()});
+    ImDrawList *dl = igGetWindowDrawList();
+    ImDrawList_AddRectEx(dl, free_at, at(free_at, pile->width, row_height()), CELL_LINE, 3.0f, 1.0f, 0);
+    ImDrawList_AddTextEx(dl, at(free_at, 8.0f, ROW_PAD), TEXT_DIM, note, note + length);
+    igEndGroup();
+    // The whole pile, as one item: it takes the drops.
+    draw_pass_locate(pass, pile->id);
+    bool delivered;
+    const DragPayload *payload = pile->droppable && !pass->disabled ? draw_pass_accept(&delivered) : NULL;
+    if (!payload) return;
+    if (!from_pile(pile, payload->source)) {
+        MorkStack moving = draw_pass_moving(payload, true);
+        int32_t row = 0, joins = 0;
+        int64_t start = clock_wall_ns();
+        int32_t verdict = mork_heap_preview(pile->rows, pile->count, pile->capacity, &moving, &row, &joins);
+        pass->input->preview_ns += clock_wall_ns() - start;
+        pass->input->previews++;
+        draw_pile_landing(pile, verdict, row, joins, igGetItemRectMin(), igGetItemRectMax());
+        if (delivered && verdict >= 0) {
+            draw_pass_drop(pass, payload->source, pile->id, (UiDrop){.count = payload->count, .place = UI_DROP_ON_PILE});
+        }
+    }
+    draw_pass_accept_end();
 }

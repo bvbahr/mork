@@ -354,43 +354,64 @@ static Janet drop_value(const UiDrop *drop) {
     return janet_wrap_struct(janet_struct_end(fields));
 }
 
-// What :on-drop returns for the drop; false when it emits nothing. It is called with the dragged
-// item's :drag, and with where it lands when it takes a second argument.
-static bool call_on_drop(const UiTarget *target, const UiTarget *source, const UiDrop *drop, Janet *out) {
-    if (!janet_checktype(target->on_drop, JANET_FUNCTION) || janet_checktype(source->drag, JANET_NIL)) return false;
-    JanetFunction *on_drop = janet_unwrap_function(target->on_drop);
-    bool takes_where = on_drop->def->max_arity >= 2 || (on_drop->def->flags & JANET_FUNCDEF_FLAG_VARARG);
-    Janet argv[2] = {source->drag, takes_where ? drop_value(drop) : janet_wrap_nil()};
+// What a node's function `what` returns; false when it raised or was stopped.
+static bool call_handler(const char *what, JanetFunction *function, int32_t argc, const Janet *argv, Janet *out) {
     JanetFiber *fiber = NULL;
-    JanetSignal signal = janet_pcall(on_drop, takes_where ? 2 : 1, argv, out, &fiber);
+    JanetSignal signal = janet_pcall(function, argc, argv, out, &fiber);
     if (signal == JANET_SIGNAL_INTERRUPT) {
-        host.interrupted_in = ":on-drop";
+        host.interrupted_in = what;
         return false;
     }
     if (signal != JANET_SIGNAL_OK) {
-        report_raise(":on-drop", *out);
+        report_raise(what, *out);
         return false;
     }
     return true;
 }
 
-static bool emitted_value(const UiEvent *event, Janet *value) {
-    const UiTarget *node = ui_tree_target(&host.builder, event->id);
-    if (!node) return false;
-    if (event->kind == UI_EVENT_CLICK) {
-        *value = node->on_click;
-        return true;
-    }
-    const UiTarget *target = ui_tree_target(&host.builder, event->target);
-    if (!target) return false;
+// What :on-drop returns for the drop; false when it emits nothing. It is called with the dragged
+// item's :drag, and with where it lands when it takes a second argument.
+static bool call_on_drop(const UiTarget *target, const UiTarget *source, const UiDrop *drop, Janet *out) {
+    if (!janet_checktype(target->call, JANET_FUNCTION) || janet_checktype(source->drag, JANET_NIL)) return false;
+    JanetFunction *on_drop = janet_unwrap_function(target->call);
+    bool takes_where = on_drop->def->max_arity >= 2 || (on_drop->def->flags & JANET_FUNCDEF_FLAG_VARARG);
+    Janet argv[2] = {source->drag, takes_where ? drop_value(drop) : janet_wrap_nil()};
+    return call_handler(":on-drop", on_drop, takes_where ? 2 : 1, argv, out);
+}
+
+// What :on-change returns for the input's new text.
+static bool call_on_change(const UiTarget *input, const char *text, Janet *out) {
+    if (!janet_checktype(input->call, JANET_FUNCTION)) return false;
+    Janet argv[1] = {janet_cstringv(text)};
+    return call_handler(":on-change", janet_unwrap_function(input->call), 1, argv, out);
+}
+
+// Calls the node's function for the event, guarded against the script running out of memory.
+static bool called_value(const UiEvent *event, const UiTarget *node, Janet *value) {
+    const UiTarget *target = event->kind == UI_EVENT_DROP ? ui_tree_target(&host.builder, event->target) : NULL;
+    if (event->kind == UI_EVENT_DROP && !target) return false;
+    const char *what = event->kind == UI_EVENT_DROP ? ":on-drop" : ":on-change";
     if (setjmp(host.unwind)) {
-        stop_exhausted(":on-drop");
+        stop_exhausted(what);
         return false;
     }
     script_pool_set_unwind(&host.unwind);
-    bool called = call_on_drop(target, node, &event->drop, value);
+    bool called = event->kind == UI_EVENT_DROP ? call_on_drop(target, node, &event->drop, value)
+                                               : call_on_change(node, event->text, value);
     script_pool_set_unwind(NULL);
     return called;
+}
+
+static bool emitted_value(const UiEvent *event, Janet *value) {
+    const UiTarget *node = ui_tree_target(&host.builder, event->id);
+    if (!node) return false;
+    switch (event->kind) {
+    case UI_EVENT_CLICK: *value = node->on_click; return true;
+    case UI_EVENT_DOUBLE_CLICK: *value = node->on_double_click; return true;
+    case UI_EVENT_DROP:
+    case UI_EVENT_CHANGE: return called_value(event, node, value);
+    }
+    return false;
 }
 
 bool janet_host_input(const UiEvent *event, Emitted *out) {

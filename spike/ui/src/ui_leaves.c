@@ -49,7 +49,8 @@ static int64_t build_clickable(Walk *w, const Node *node, DrawOp op, const char 
     }
     const uint8_t *label = single_label(w, node, what);
     if (!label) return -1;
-    if (!add_target(w->builder, id, node_attr(node, ui_keys.on_click), janet_wrap_nil(), janet_wrap_nil())) {
+    UiTarget target = node_target(node, id);
+    if (!add_target(w->builder, &target)) {
         walk_bad(w, "another item has this :id", node->value);
         return -1;
     }
@@ -97,6 +98,7 @@ bool read_slot_look(const Node *node, bool sized, DrawCmd *cmd, const char **why
     if (colored == ATTR_OK) cmd->flags |= DRAW_FLAG_FILLED;
     if (metered == ATTR_OK) cmd->flags |= DRAW_FLAG_METER;
     if (attr_truthy(node, ui_keys.selected)) cmd->flags |= DRAW_FLAG_SELECTED;
+    if (attr_truthy(node, ui_keys.dimmed)) cmd->flags |= DRAW_FLAG_DIMMED;
     return true;
 }
 
@@ -126,13 +128,11 @@ void build_slot(Walk *w, const Node *node) {
         walk_bad(w, ":label is a string", node->value);
         return;
     }
-    Janet drag = node_attr(node, ui_keys.drag);
-    Janet on_drop = node_attr(node, ui_keys.on_drop);
-    if (!janet_checktype(on_drop, JANET_NIL) && !janet_checktype(on_drop, JANET_FUNCTION)) {
-        walk_bad(w, ":on-drop is a function of what is dropped", node->value);
-        return;
-    }
-    if (!add_target(w->builder, id, node_attr(node, ui_keys.on_click), drag, on_drop)) {
+    UiTarget target = node_target(node, id);
+    target.drag = node_attr(node, ui_keys.drag);
+    target.call = node_attr(node, ui_keys.on_drop);
+    if (!callback_ok(w, node, target.call, ":on-drop is a function of what is dropped")) return;
+    if (!add_target(w->builder, &target)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
@@ -148,20 +148,25 @@ void build_slot(Walk *w, const Node *node) {
     cmd->value = look.value;
     cmd->amount = look.amount;
     cmd->flags = look.flags;
-    if (!janet_checktype(drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
-    if (!janet_checktype(on_drop, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    if (!janet_checktype(target.drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
+    if (!janet_checktype(target.call, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
     cmd->item = ref;
     build_item_extras(w, node, id, index);
 }
 
 void build_bar(Walk *w, const Node *node) {
-    double value = 0.0;
+    // A timed bar's clock reads seconds since the client started; a day is far past any move.
+    const double DAY = 86400.0;
+    double value = 0.0, started = 0.0, duration = 0.0;
     float size[2] = {-1.0f, 0.0f};  // the width left, the default height
     uint32_t color = 0;
     AttrRead colored = attr_color(node, ui_keys.color, &color);
+    AttrRead timed = attr_number(node, ui_keys.started, 0.0, 1e9, &started);
     if (attr_number(node, ui_keys.value, 0.0, 1.0, &value) == ATTR_WRONG || colored == ATTR_WRONG
-        || attr_vec2(node, ui_keys.size, 0.0, DRAW_LIST_MAX_EXTENT, size) == ATTR_WRONG) {
-        walk_bad(w, ":value is from 0 to 1, :color [r g b], :size [w h]", node->value);
+        || attr_vec2(node, ui_keys.size, 0.0, DRAW_LIST_MAX_EXTENT, size) == ATTR_WRONG || timed == ATTR_WRONG
+        || attr_number(node, ui_keys.duration, 0.001, DAY, &duration) != (timed == ATTR_OK ? ATTR_OK : ATTR_ABSENT)) {
+        walk_bad(w, ":value is from 0 to 1, :color [r g b], :size [w h]; :started and :duration in seconds go together",
+                 node->value);
         return;
     }
     uint32_t start = w->out->text_used;
@@ -178,6 +183,70 @@ void build_bar(Walk *w, const Node *node) {
         cmd->flags |= DRAW_FLAG_COLOR;
         cmd->color = color;
     }
+    if (timed == ATTR_OK) {
+        cmd->flags |= DRAW_FLAG_TIMED;
+        cmd->amount = (float)started;
+        cmd->value = (int32_t)(duration * 1000.0);
+    }
+}
+
+void build_action(Walk *w, const Node *node) {
+    uint64_t id;
+    if (!node_identity(node, &id)) {
+        walk_bad(w, ":action's :id must be a keyword or string", node->value);
+        return;
+    }
+    const uint8_t *label = single_label(w, node, ":action holds exactly one string label");
+    const uint8_t *detail = (const uint8_t *)"";
+    int32_t detail_length = 0;
+    if (!label) return;
+    if (attr_label(node, ui_keys.detail, &detail, &detail_length) == ATTR_WRONG) {
+        walk_bad(w, ":detail is a string", node->value);
+        return;
+    }
+    UiTarget target = node_target(node, id);
+    if (!add_target(w->builder, &target)) {
+        walk_bad(w, "another item has this :id", node->value);
+        return;
+    }
+    uint32_t start = w->out->text_used;
+    if (!walk_append_label(w, label, janet_string_length(label), DRAW_LIST_MAX_LABEL, "(no label)")) return;
+    uint32_t label_length = w->out->text_used - start;
+    if (!walk_append_label(w, detail, detail_length, DRAW_LIST_MAX_LABEL, "")) return;
+    uint32_t index = walk_add_cmd(w, DRAW_ACTION, start);
+    DrawCmd *cmd = &w->out->cmds[index];
+    cmd->id = id;
+    cmd->value = (int32_t)label_length;
+    if (attr_truthy(node, ui_keys.disabled)) cmd->flags |= DRAW_FLAG_DISABLED;
+    build_item_extras(w, node, id, index);
+}
+
+void build_input(Walk *w, const Node *node) {
+    double width = 0.0;
+    uint64_t id;
+    const uint8_t *hint = (const uint8_t *)"";
+    int32_t hint_length = 0;
+    if (!node_identity(node, &id)) {
+        walk_bad(w, ":input's :id must be a keyword or string", node->value);
+        return;
+    }
+    if (attr_label(node, ui_keys.hint, &hint, &hint_length) == ATTR_WRONG
+        || attr_number(node, ui_keys.width, 0.0, DRAW_LIST_MAX_EXTENT, &width) == ATTR_WRONG) {
+        walk_bad(w, ":hint is a string, :width a number of pixels", node->value);
+        return;
+    }
+    UiTarget target = node_target(node, id);
+    target.call = node_attr(node, ui_keys.on_change);
+    if (!callback_ok(w, node, target.call, ":on-change is a function of the text")) return;
+    if (!add_target(w->builder, &target)) {
+        walk_bad(w, "another item has this :id", node->value);
+        return;
+    }
+    uint32_t start = w->out->text_used;
+    if (!walk_append_label(w, hint, hint_length, DRAW_LIST_MAX_LABEL, "")) return;
+    uint32_t index = walk_add_cmd(w, DRAW_INPUT, start);
+    w->out->cmds[index].id = id;
+    w->out->cmds[index].w = (float)width;
 }
 
 void build_space(Walk *w, const Node *node) {

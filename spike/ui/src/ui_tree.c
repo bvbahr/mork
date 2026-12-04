@@ -48,6 +48,17 @@ void ui_tree_bind_keys(void) {
     bind(&ui_keys.pile, "pile");
     bind(&ui_keys.footprint, "footprint");
     bind(&ui_keys.disabled, "disabled");
+    bind(&ui_keys.fill, "fill");
+    bind(&ui_keys.below, "below");
+    bind(&ui_keys.weight, "weight");
+    bind(&ui_keys.detail, "detail");
+    bind(&ui_keys.hint, "hint");
+    bind(&ui_keys.on_change, "on-change");
+    bind(&ui_keys.on_double_click, "on-double-click");
+    bind(&ui_keys.dimmed, "dimmed");
+    bind(&ui_keys.started, "started");
+    bind(&ui_keys.duration, "duration");
+    bind(&ui_keys.capacity, "capacity");
 }
 
 // --- per-frame identities ---------------------------------------------------------------------
@@ -70,15 +81,22 @@ static int take_window_slot(UiTreeBuilder *builder, uint64_t key) {
     return best;
 }
 
-bool add_target(UiTreeBuilder *builder, uint64_t id, Janet on_click, Janet drag, Janet on_drop) {
+UiTarget node_target(const Node *node, uint64_t id) {
+    return (UiTarget){.id = id, .on_click = node_attr(node, ui_keys.on_click),
+                      .on_double_click = node_attr(node, ui_keys.on_double_click), .drag = janet_wrap_nil(),
+                      .call = janet_wrap_nil()};
+}
+
+bool add_target(UiTreeBuilder *builder, const UiTarget *target) {
     const uint64_t mask = UI_TREE_TARGET_SLOTS - 1;
-    for (uint64_t probe = id & mask;; probe = (probe + 1) & mask) {
-        UiTarget *target = &builder->targets[probe];
-        if (target->build != builder->build) {
-            *target = (UiTarget){.id = id, .build = builder->build, .on_click = on_click, .drag = drag, .on_drop = on_drop};
+    for (uint64_t probe = target->id & mask;; probe = (probe + 1) & mask) {
+        UiTarget *slot = &builder->targets[probe];
+        if (slot->build != builder->build) {
+            *slot = *target;
+            slot->build = builder->build;
             return true;
         }
-        if (target->id == id) return false;
+        if (slot->id == target->id) return false;
     }
 }
 
@@ -102,7 +120,8 @@ const UiTarget *ui_tree_target(const UiTreeBuilder *builder, uint64_t id) {
 typedef enum { FLOW_DOWN, FLOW_ACROSS, FLOW_CELLS } Flow;
 
 static void build_child(Walk *w, Janet child, int depth, uint64_t path) {
-    if (janet_checktype(child, JANET_STRING)) {
+    // A string as a line of text, but not where only nodes of one tag go, which notes it bad.
+    if (janet_checktype(child, JANET_STRING) && !w->only_tag) {
         if (!walk_visit(w)) return;
         const uint8_t *text = janet_unwrap_string(child);
         uint32_t start = w->out->text_used;
@@ -112,7 +131,8 @@ static void build_child(Walk *w, Janet child, int depth, uint64_t path) {
     }
 }
 
-static void build_children(Walk *w, const Node *node, Flow flow, float gap) {
+// Builds the children; when `only_tag` is set, each must be a node of that tag.
+static void build_flow(Walk *w, const Node *node, Flow flow, float gap, const char *only_tag) {
     bool first = true;
     for (int32_t i = 0; i < node->child_count && !walk_stopped(w); i++) {
         Janet child = node->children[i];
@@ -127,12 +147,22 @@ static void build_children(Walk *w, const Node *node, Flow flow, float gap) {
             w->out->cmds[walk_add_cmd(w, DRAW_SAME_LINE, w->out->text_used)].w = gap;
         }
         first = false;
+        w->only_tag = only_tag;
         build_child(w, child, node->depth, node_id_child(node->path, (uint32_t)i));
+        w->only_tag = NULL;
     }
+}
+
+static void build_children(Walk *w, const Node *node, Flow flow, float gap) {
+    build_flow(w, node, flow, gap, NULL);
 }
 
 void build_contents(Walk *w, const Node *node) {
     build_children(w, node, FLOW_DOWN, 0.0f);
+}
+
+void build_only(Walk *w, const Node *node, const char *tag) {
+    build_flow(w, node, FLOW_DOWN, 0.0f, tag);
 }
 
 // A tree, a :tooltip or a :menu: one node, or a sequence of them.
@@ -185,9 +215,12 @@ static bool read_placement(const Node *node, DrawWindowPlacement *placement) {
     AttrRead anchor = attr_vec2(node, ui_keys.anchor, 0.0, 1.0, placement->anchor);
     AttrRead offset = attr_vec2(node, ui_keys.offset, -DRAW_LIST_MAX_EXTENT, DRAW_LIST_MAX_EXTENT, placement->offset);
     AttrRead size = attr_vec2(node, ui_keys.size, 1.0, DRAW_LIST_MAX_EXTENT, placement->size);
-    if (anchor == ATTR_WRONG || offset == ATTR_WRONG || size == ATTR_WRONG) return false;
+    // A fraction of the screen, at least a tenth of it.
+    AttrRead fill = size == ATTR_OK ? ATTR_ABSENT : attr_vec2(node, ui_keys.fill, 0.1, 1.0, placement->size);
+    if (anchor == ATTR_WRONG || offset == ATTR_WRONG || size == ATTR_WRONG || fill == ATTR_WRONG) return false;
     if (anchor == ATTR_OK || offset == ATTR_OK) placement->flags |= DRAW_WINDOW_PLACED;
-    if (size == ATTR_OK) placement->flags |= DRAW_WINDOW_SIZED;
+    if (size == ATTR_OK || fill == ATTR_OK) placement->flags |= DRAW_WINDOW_SIZED;
+    if (fill == ATTR_OK) placement->flags |= DRAW_WINDOW_FILL;
     if (attr_truthy(node, ui_keys.bare)) placement->flags |= DRAW_WINDOW_BARE;
     return true;
 }
@@ -200,7 +233,7 @@ static void build_window(Walk *w, const Node *node) {
     }
     DrawWindowPlacement placement;
     if (!read_placement(node, &placement)) {
-        walk_bad(w, ":anchor, :offset and :size are [x y] pairs of numbers", node->value);
+        walk_bad(w, ":anchor, :offset, :size and :fill are [x y] pairs of numbers", node->value);
         return;
     }
     const uint8_t *title_text = janet_unwrap_string(title);
@@ -286,6 +319,60 @@ static void build_scroll_child(Walk *w, const Node *node) {
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_CHILD_END, w->out->text_used);
 }
 
+static void build_panes(Walk *w, const Node *node) {
+    double below = 0.0;
+    uint64_t id;
+    if (attr_number(node, ui_keys.below, 0.0, DRAW_LIST_MAX_EXTENT, &below) == ATTR_WRONG) {
+        walk_bad(w, ":below is a number of pixels", node->value);
+        return;
+    }
+    if (!node_identity(node, &id)) {
+        walk_bad(w, ":panes' :id must be a keyword or string", node->value);
+        return;
+    }
+    int32_t children = 0;
+    for (int32_t i = 0; i < node->child_count; i++) children += !janet_checktype(node->children[i], JANET_NIL);
+    if (children > DRAW_LIST_MAX_PANES) {
+        walk_bad(w, "more :pane nodes than the UI allows", node->value);
+        return;
+    }
+    uint32_t begin = walk_add_cmd(w, DRAW_PANES, w->out->text_used);
+    w->out->cmds[begin].id = id;
+    w->out->cmds[begin].h = (float)below;
+    build_only(w, node, "pane");
+    // Counted as built: a child that is not a good :pane is noted in its place, in the pane before.
+    int32_t panes = 0;
+    for (uint32_t i = begin + 1; i < w->out->cmd_count; i++) {
+        if (w->out->cmds[i].op != DRAW_PANE) continue;
+        panes++;
+        i = w->out->cmds[i].end;
+    }
+    w->out->cmds[begin].value = panes;
+    w->out->cmds[begin].end = walk_add_cmd(w, DRAW_PANES_END, w->out->text_used);
+}
+
+static void build_pane(Walk *w, const Node *node) {
+    double weight = 1.0;
+    uint64_t id;
+    if (!w->placed) {
+        walk_bad(w, ":pane lies only in :panes", node->value);
+        return;
+    }
+    if (attr_number(node, ui_keys.weight, 0.1, 100.0, &weight) == ATTR_WRONG) {
+        walk_bad(w, ":weight is a number", node->value);
+        return;
+    }
+    if (!node_identity(node, &id)) {
+        walk_bad(w, ":pane's :id must be a keyword or string", node->value);
+        return;
+    }
+    uint32_t begin = walk_add_cmd(w, DRAW_PANE, w->out->text_used);
+    w->out->cmds[begin].id = id;
+    w->out->cmds[begin].amount = (float)weight;
+    build_children(w, node, FLOW_DOWN, 0.0f);
+    w->out->cmds[begin].end = walk_add_cmd(w, DRAW_PANE_END, w->out->text_used);
+}
+
 // --- nodes ------------------------------------------------------------------------------------
 
 static bool parse_node(Janet value, Node *node, const char **why) {
@@ -334,6 +421,11 @@ static const NodeKind kinds[] = {
     {"item-grid", build_item_grid},
     {"item", build_item},
     {"pile", build_pile},
+    {"entry", build_entry},
+    {"panes", build_panes},
+    {"pane", build_pane},
+    {"action", build_action},
+    {"input", build_input},
 };
 
 void build_node(Walk *w, Janet value, int depth, uint64_t path) {
@@ -348,10 +440,14 @@ void build_node(Walk *w, Janet value, int depth, uint64_t path) {
         walk_bad(w, why, value);
         return;
     }
-    if (w->grid_width > 0 && !janet_keyeq(node.tag, "item")) {
-        walk_bad(w, "an :item-grid holds only :item nodes", value);
+    const char *only_tag = w->only_tag;
+    w->only_tag = NULL;
+    if (only_tag && !janet_keyeq(node.tag, only_tag)) {
+        walk_bad(w, "its container holds only nodes of one tag: an :item-grid :items, :panes :panes, a :pile :entry rows",
+                 value);
         return;
     }
+    w->placed = only_tag != NULL;
     for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
         if (janet_keyeq(node.tag, kinds[k].tag)) {
             kinds[k].build(w, &node);

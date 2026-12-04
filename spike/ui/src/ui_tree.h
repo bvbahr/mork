@@ -12,29 +12,39 @@
 // where tag is a keyword, attrs an optional struct, and each child a node, a string (a line of
 // text) or nil (skipped, so scripts can use `when`). Tags, with their attributes:
 //     :window    :title (string) :id :anchor [x y] :offset [x y] :size [w h] :bare
+//                :fill [w h]   sized as fractions of the screen
 //     :row       :gap          children side by side
 //     :column                  children one under another, as one item
 //     :grid      :columns :id  children fill the cells, row by row
 //     :child     :id :size [w h] :border   a scroll region; a side left at 0 fits its contents
+//     :panes     :id :below (pixels left under them); its children are :panes, side by side
+//                with splitters between, as tall as the window allows
+//     :pane      :id :weight   its share of the width; it scrolls down on its own
 //     :separator, :space :size [w h]
 //     :text      :color        its strings as one line
-//     :bar       :value (0-1) :color :size [w h]; one string drawn over it
+//     :bar       :value (0-1) :color :size [w h]; one string drawn over it. With :started (on
+//                the clock moves are timed on) and :duration (seconds) it fills as time passes
 //     :button    :id :on-click :disabled :tooltip :menu; one string label
-//     :slot      :id :size :label :color :count :meter (0-1) :selected
-//                :on-click :drag :on-drop :tooltip :menu :stack :footprint [w h]
+//     :action    :id :on-click :detail (string) :disabled :tooltip; one string label: a row,
+//                as wide as what holds it, with its detail at the right
+//     :input     :id :hint (string) :width :on-change; a line the player types into
+//     :slot      :id :size :label :color :count :meter (0-1) :selected :dimmed
+//                :on-click :on-double-click :drag :on-drop :tooltip :menu :stack :footprint [w h]
 //     :menu-item :id :on-click; one string label; inside a :menu
 //     :item-grid :id :width :height (cells) :cell (pixels) :on-drop; its children are :items
 //     :item      :id :x :y :w :h :rotated, and a slot's look and events; only in an :item-grid
-//     :pile      :id :size [w h] :label :color :count :stack :footprint :drag :on-drop
+//     :pile      :id :width :capacity (rows) :on-drop; its children are :entry rows
+//     :entry     a slot's look and events, as a row; only in a :pile
 // A colour is [r g b] or [r g b a] in 0-255. A :tooltip or :menu is a node or a sequence of nodes.
 // An item's :id is a keyword or string; without one its path in the tree keys it. A :stack is
-// {:kind :k :limit n :pile m}: what joins what, and how much a stack and a pile hold; an item
+// {:kind :k :limit n :pile m}: what joins what, and how much a stack and a pile row hold; an item
 // without one is unique. The render thread judges a drag with these, never asking the script.
 //
-// The values a node carries for its events stay in the tree: :on-click is emitted as is when the
-// node is clicked; :on-drop is a function the script thread calls with the :drag value of what
-// was dropped onto it, and what it returns is emitted. A function of two arguments also gets
-// where: {:count n}, plus :x :y :rotated in an :item-grid.
+// The values a node carries for its events stay in the tree: :on-click and :on-double-click are
+// emitted as they are when the node is clicked; :on-drop is a function the script thread calls
+// with the :drag value of what was dropped onto it, and what it returns is emitted. A function of
+// two arguments also gets where: {:count n}, plus :x :y :rotated in an :item-grid. :on-change is
+// called with the input's text whenever the player changes it.
 //
 // A number out of its range is clamped into it, as a slider would. A malformed node, one with an
 // attribute of the wrong type or a number that is not finite, is drawn as a red line saying why,
@@ -53,7 +63,8 @@ enum { UI_TREE_TARGET_SLOTS = 2 * 4096 };
 typedef struct UiTarget {
     uint64_t id;
     uint64_t build;   // the build that wrote it; older entries are empty
-    Janet on_click, drag, on_drop;
+    Janet on_click, on_double_click, drag;
+    Janet call;       // the function its event calls: :on-drop or :on-change
 } UiTarget;
 
 typedef struct UiWindowSlot {
