@@ -16,6 +16,7 @@
 #endif
 
 #define MAX_CLOSE_PUMPS 5000000
+#define AWAIT_WRITING_NS UINT64_C(2000000000)
 
 static unsigned char *guard_before(const Harness *harness)
 {
@@ -83,11 +84,32 @@ const MorkView *harness_pump(Harness *harness)
     return mork_core_view(harness->core);
 }
 
-bool harness_any_slot_writing(const Harness *harness)
+static bool any_slot_writing(const Harness *harness)
 {
     for (uint32_t slot = 0; slot < harness->spec.chunk_slots + harness->spec.mesh_slots; slot++) {
         if (mork_core_slot(harness->core, slot).state == MorkSlotState_Writing) {
             return true;
+        }
+    }
+    return false;
+}
+
+bool harness_await_writing(const Harness *harness, uint32_t slot)
+{
+    uint64_t deadline = mork_core_now_ns() + AWAIT_WRITING_NS;
+    while (mork_core_now_ns() < deadline) {
+        if (slot == HARNESS_ANY_SLOT) {
+            if (any_slot_writing(harness)) {
+                return true;
+            }
+            continue;
+        }
+        MorkSlotState state = mork_core_slot(harness->core, slot).state;
+        if (state == MorkSlotState_Writing) {
+            return true;
+        }
+        if (state != MorkSlotState_Queued) {
+            return false;
         }
     }
     return false;

@@ -216,31 +216,6 @@ static void run(const Params *params)
     harness_stop(&harness);
 }
 
-#define ANY_SLOT UINT32_MAX
-
-/* Spins until `slot`, or with ANY_SLOT some slot, is being written. False when it was missed:
-   the slot finished between two looks, which a loaded host or a small `work` makes likely. */
-static bool spin_until_writing(const Harness *harness, uint32_t slot)
-{
-    uint64_t deadline = mork_core_now_ns() + UINT64_C(2000000000);
-    while (mork_core_now_ns() < deadline) {
-        if (slot == ANY_SLOT) {
-            if (harness_any_slot_writing(harness)) {
-                return true;
-            }
-            continue;
-        }
-        MorkSlotState state = mork_core_slot(harness->core, slot).state;
-        if (state == MorkSlotState_Writing) {
-            return true;
-        }
-        if (state != MorkSlotState_Queued) {
-            return false;
-        }
-    }
-    return false;
-}
-
 /* What one 512-byte block costs a worker at `work` rounds: the median over a dense chunk, which
    is the unit a cancellation latency is read in, since a worker looks for one between blocks. */
 static double block_micros(Harness *harness, unsigned work)
@@ -284,7 +259,7 @@ static void cancel(const Params *params)
                 exit(1);
             }
         }
-        bool caught = spin_until_writing(&harness, ANY_SLOT);
+        bool caught = harness_await_writing(&harness, HARNESS_ANY_SLOT);
         sleep_us(100 + 37 * (trial % 11)); /* let the writes get past their first blocks */
         uint64_t closing = harness_close(&harness);
         if (caught) {
@@ -296,7 +271,7 @@ static void cancel(const Params *params)
         if (mork_core_request(harness.core, 0, harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, trial)) != MorkResult_Ok) {
             exit(1);
         }
-        caught = spin_until_writing(&harness, 0);
+        caught = harness_await_writing(&harness, 0);
         sleep_us(150 + 41 * (trial % 7)); /* a few blocks in, not at the first check */
         uint64_t asked = mork_core_now_ns();
         if (caught && mork_core_cancel(harness.core, 0) == MorkResult_Ok) {

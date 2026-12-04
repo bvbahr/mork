@@ -217,10 +217,7 @@ static void check_disconnect_mid_write(Harness *harness)
         CHECK(harness_open(harness, spec));
         Expectations expect;
         request_all(harness, &expect, SLOTS, 100u * attempt);
-        uint64_t deadline = mork_core_now_ns() + DEADLINE_NS;
-        while (!harness_any_slot_writing(harness)) {
-            CHECK(mork_core_now_ns() < deadline);
-        }
+        CHECK(harness_await_writing(harness, HARNESS_ANY_SLOT));
         sleep_us(200 + 300 * attempt); /* let the write get past its first blocks */
         uint64_t elapsed = harness_close(harness);
         slowest = elapsed > slowest ? elapsed : slowest;

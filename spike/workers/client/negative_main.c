@@ -12,22 +12,41 @@
 #include "mork_core.h"
 #include "platform.h"
 
+#define HEAVY_WORK_ROUNDS 200000u
+#define ATTEMPTS 10
+
+/* Opens a one-slot session whose dense chunk takes many slow blocks, requests it, and returns
+   once the worker is writing; false when the window was missed. */
+static bool open_mid_write(Harness *harness, unsigned attempt)
+{
+    MorkSessionSpec spec = { .chunk_slots = 1, .mesh_slots = 0, .work_rounds = HEAVY_WORK_ROUNDS };
+    if (!harness_open(harness, spec)) {
+        fprintf(stderr, "negative: the session was refused\n");
+        exit(2);
+    }
+    if (mork_core_request(harness->core, 0, harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, attempt)) != MorkResult_Ok) {
+        fprintf(stderr, "negative: the request was refused\n");
+        exit(2);
+    }
+    return harness_await_writing(harness, 0);
+}
+
 static int race(Harness *harness)
 {
-    MorkSessionSpec spec = { .chunk_slots = 1, .mesh_slots = 0, .work_rounds = 100000 };
-    if (!harness_open(harness, spec)) {
-        return 1;
+    for (unsigned attempt = 0; attempt < ATTEMPTS; attempt++) {
+        if (!open_mid_write(harness, attempt)) {
+            harness_close(harness);
+            continue;
+        }
+        sleep_us(500);
+        const volatile uint8_t *payload = mork_core_debug_payload(harness->core, 0);
+        uint8_t seen = payload[0];
+        printf("read %u while the worker was writing\n", seen);
+        harness_close(harness);
+        return 0;
     }
-    /* A dense chunk is many blocks long, so the write outlasts the read below. */
-    mork_core_request(harness->core, 0, harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, 3));
-    while (mork_core_slot(harness->core, 0).state != MorkSlotState_Writing) {
-    }
-    sleep_us(500);
-    const volatile uint8_t *payload = mork_core_debug_payload(harness->core, 0);
-    uint8_t seen = payload[0];
-    printf("read %u while the worker was writing\n", seen);
-    harness_close(harness);
-    return 0;
+    fprintf(stderr, "negative: never caught a worker mid-write in %d attempts\n", ATTEMPTS);
+    return 3;
 }
 
 static int overrun(Harness *harness)

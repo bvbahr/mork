@@ -41,8 +41,12 @@ uint64_t harness_close(Harness *harness);
 /* Pumps once and returns the view. */
 const MorkView *harness_pump(Harness *harness);
 
-/* Whether any slot is being written right now. */
-bool harness_any_slot_writing(const Harness *harness);
+#define HARNESS_ANY_SLOT UINT32_MAX
+
+/* Spins until `slot`, or with HARNESS_ANY_SLOT some slot, is being written. False when the
+   window was missed: the slot finished between two looks, or nothing started within two
+   seconds. A loaded host or a small `work` makes that likely, so callers retry. */
+bool harness_await_writing(const Harness *harness, uint32_t slot);
 
 /* The first key from `first` whose output for `kind` takes at least `bytes`: long enough to
    be caught in the middle of a write. */
