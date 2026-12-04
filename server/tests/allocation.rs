@@ -33,9 +33,12 @@ const SPEC: MorkSessionSpec =
 const WARM_UP: Duration = Duration::from_secs(1);
 /// Each of the spans whose network heaps are compared. A leak of one allocation a tick raises the
 /// floor in every span; a buffer that grows once, as an amortised one may, raises it in one only,
-/// and is not a leak. So the heap counts as growing when its floor rises across all of them.
+/// and is not a leak. So the heap counts as growing when its floor rises across all of them. The
+/// control stream's queue of messages grows by a block of 32 whenever it is full, and a walk sends
+/// a want for each chunk and each column it reaches, so a block fills every few spans: enough
+/// spans are taken to see the blocks stop coming. The walk's spec holds as many.
 const SPAN: Duration = Duration::from_secs(1);
-const SPANS: usize = 3;
+const SPANS: usize = 6;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
 /// its neighbours.

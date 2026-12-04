@@ -67,16 +67,25 @@ impl Inbox {
         Some(Parcel { buffer, len: u32::try_from(bytes.len()).expect("a chunk fits a u32") })
     }
 
-    /// Worker: the bytes of `parcel`.
+    /// The bytes of `parcel`, for the API thread that took it from the event ring, or the worker
+    /// it handed it to.
     ///
     /// # Safety
-    /// The parcel was delivered to the API thread and handed to this worker, and is not freed
-    /// until the worker's job has finished.
+    /// The parcel was delivered to the API thread, and is not freed until the reader is done.
     pub unsafe fn read(&self, parcel: Parcel) -> &[u8] {
         // SAFETY: from the caller; nobody writes a buffer that is claimed.
         unsafe {
             std::slice::from_raw_parts(self.buffers[parcel.buffer as usize].get().cast::<u8>(), parcel.len as usize)
         }
+    }
+
+    /// API thread: reads the parcel's bytes with `read` and gives the buffer back, for a parcel
+    /// that is no worker's. The parcel is not used again.
+    pub fn consume<R>(&self, parcel: Parcel, read: impl FnOnce(&[u8]) -> R) -> R {
+        // SAFETY: the parcel was delivered to the API thread, which holds it until the free below.
+        let result = read(unsafe { self.read(parcel) });
+        self.free(parcel.buffer);
+        result
     }
 
     /// API thread: gives the buffer back to the network task.

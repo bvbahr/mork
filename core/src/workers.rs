@@ -24,13 +24,14 @@ use crate::content::MAX_SLOTS;
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram, MorkSummary};
-use crate::session::{JobKind, NO_SLOT, Outcome, PAGE_QUADS, Session, Task, WorkerSide};
+use crate::session::{ColumnMode, JobKind, NO_SLOT, Outcome, PAGE_QUADS, Session, Task, TopsChanged, WorkerSide};
 use crate::world::chunk::{Blocks, air};
 use crate::world::codec;
 use crate::world::coords::VOLUME;
 use crate::world::hash::chunk_hash;
 use crate::world::light::LightVolume;
 use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
+use crate::world::sky::SEEDED;
 use crate::world::worldgen::Generator;
 
 /// The most tasks a session has at once: one per chunk slot, mesh slot and column record, each of
@@ -317,9 +318,26 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
 
 fn find_tops(side: &WorkerSide, session: &Session, column: u32, scratch: &mut Scratch) -> Outcome {
     let job = session.column_job(column);
-    let tops = scratch.generator.column_tops(job.seed, job.x, job.z, session.table(), &mut scratch.blocks);
-    // SAFETY: the record is Writing and this worker's alone.
-    *unsafe { side.tops_mut(column) } = tops;
+    // SAFETY: the record is Writing and this worker's alone, and its job's heights were written
+    // when it was requested.
+    let (held, heights) = unsafe { (side.tops_mut(column), side.column_input(column)) };
+    let found = match job.mode {
+        ColumnMode::Edit => *held,
+        ColumnMode::Fresh | ColumnMode::Reseed => {
+            scratch.generator.column_tops(job.seed, job.x, job.z, session.table(), &mut scratch.blocks)
+        }
+    };
+    // A column with no tops held has none to compare: light may change at any height.
+    let fresh = job.mode == ColumnMode::Fresh;
+    let mut changed = if fresh { TopsChanged::EVERYTHING } else { TopsChanged::NONE };
+    for ((top, found), &height) in held.iter_mut().zip(found).zip(heights) {
+        let new = if height == SEEDED { found } else { height };
+        if !fresh && *top != new {
+            changed.moved(*top, new);
+        }
+        *top = new;
+    }
+    side.set_changed(column, changed);
     Outcome::Built
 }
 

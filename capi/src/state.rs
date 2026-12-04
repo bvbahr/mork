@@ -26,16 +26,17 @@ use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
 use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::ChunkPos;
 use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
+use mork_core::world::sky::ColumnState;
+use mork_core::world::{ChunkPos, ColumnPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 6;
+pub const MORK_API_VERSION: u32 = 7;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -614,6 +615,11 @@ impl CoreApi {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
     }
 
+    /// The state of the column's heights as held, if the server has answered for it.
+    pub fn column_state(&self, column: ColumnPos) -> Option<ColumnState> {
+        self.replica.as_ref().filter(|replica| !replica.is_ending())?.column_state(column)
+    }
+
     /// The chunk as held, valid until the next pump.
     pub fn chunk(&self, pos: ChunkPos) -> Result<ChunkView, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
@@ -727,7 +733,7 @@ impl CoreApi {
             world => match &mut self.replica {
                 Some(replica) => replica.on_event(world),
                 None => {
-                    if let Event::ChunkState { parcel: Some(parcel), .. } = world {
+                    if let Some(parcel) = world.parcel() {
                         self.shared.inbox.free(parcel.buffer);
                     }
                 }

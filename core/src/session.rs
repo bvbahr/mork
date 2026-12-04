@@ -3,7 +3,8 @@
 //! - the `Session` header;
 //! - one `SlotHeader` per chunk slot, then one chunk payload per slot, `VoxelWidth::chunk_bytes()`
 //!   long;
-//! - one `ColumnHeader` per column record, then each one's `ColumnTops`;
+//! - one `ColumnHeader` per column record, then each one's `ColumnTops`, then each one's
+//!   `Heights`, which its job reads;
 //! - one `MeshHeader` per mesh slot, as many as chunk slots;
 //! - the mesh pages: a `[i32; 4]` header each (the chunk's position and how many of the page's
 //!   quads are its), a link each to the next page of the same mesh, the free page stack, and the
@@ -40,6 +41,7 @@ use crate::content::MAX_SLOTS;
 use crate::world::block::{BlockId, MorkBlockTable};
 use crate::world::light::{ColumnTops, NEIGHBOUR_COLUMNS, NEIGHBOURS};
 use crate::world::mesh::Quad;
+use crate::world::sky::Heights;
 use crate::world::{ChunkPos, VoxelWidth};
 
 /// Block alignment the client must provide; the cache-line size covers every field.
@@ -177,12 +179,62 @@ pub struct MeshJob {
     pub columns: [u32; NEIGHBOUR_COLUMNS],
 }
 
-/// What a worker is asked to find in a column record: the seed's column tops of a chunk column.
+/// What a column's tops are found from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ColumnMode {
+    /// The seed's tops, under the heights the edits made: the column has no tops yet, so all of
+    /// them are new.
+    Fresh = 0,
+    /// The seed's tops again, under the heights: they are held already, and the change is found.
+    Reseed = 1,
+    /// The tops the record holds, under the heights: for heights that changed to a value, never
+    /// back to the seed's.
+    Edit = 2,
+}
+
+impl ColumnMode {
+    fn from_raw(raw: u32) -> Self {
+        match raw {
+            0 => Self::Fresh,
+            1 => Self::Reseed,
+            _ => Self::Edit,
+        }
+    }
+}
+
+/// What a worker is asked to find in a column record: the column tops of a chunk column, which
+/// are the seed's with the heights the edits made laid over them (`world::sky`). The heights are
+/// the job's own input region, given with the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColumnJob {
     pub seed: u64,
     pub x: i32,
     pub z: i32,
+    pub mode: ColumnMode,
+}
+
+/// The tops a column job changed, as the range of heights they moved among: those between the
+/// lowest and the highest, a voxel whose sky light may have changed. Empty when none moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TopsChanged {
+    pub lowest: i32,
+    pub highest: i32,
+}
+
+impl TopsChanged {
+    pub const NONE: Self = Self { lowest: i32::MAX, highest: i32::MIN };
+    pub const EVERYTHING: Self = Self { lowest: i32::MIN, highest: i32::MAX };
+
+    pub fn is_none(self) -> bool {
+        self.lowest > self.highest
+    }
+
+    /// Takes in a top that moved from `old` to `new`.
+    pub fn moved(&mut self, old: i32, new: i32) {
+        self.lowest = self.lowest.min(old.min(new));
+        self.highest = self.highest.max(old.max(new));
+    }
 }
 
 /// The mesh a mesh slot holds: its first page, chained by `ApiSide::next_page`, and its quads.
@@ -285,6 +337,9 @@ struct ColumnHeader {
     ticket: Ticket,
     seed: AtomicU64,
     column: [AtomicI32; 2],
+    mode: AtomicU32,
+    /// The worker's output: the range of tops that moved, as `TopsChanged`.
+    changed: [AtomicI32; 2],
 }
 
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
@@ -322,6 +377,8 @@ struct Layout {
     payload_stride: usize,
     columns_offset: usize,
     tops_offset: usize,
+    /// Each column record's heights: the input of its job, written when it is requested.
+    heights_offset: usize,
     meshes_offset: usize,
     page_headers_offset: usize,
     page_links_offset: usize,
@@ -346,6 +403,7 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         payload_stride,
         columns_offset: region(columns * size_of::<ColumnHeader>()),
         tops_offset: region(columns * size_of::<ColumnTops>()),
+        heights_offset: region(columns * size_of::<Heights>()),
         meshes_offset: region(slots * size_of::<MeshHeader>()),
         page_headers_offset: region(pages * size_of::<PageHeader>()),
         page_links_offset: region(pages * size_of::<u32>()),
@@ -478,6 +536,10 @@ impl Session {
         self.record(self.layout.tops_offset, self.columns, column)
     }
 
+    fn heights(&self, column: u32) -> *mut Heights {
+        self.record(self.layout.heights_offset, self.columns, column)
+    }
+
     fn page_header(&self, page: u32) -> *mut PageHeader {
         self.record(self.layout.page_headers_offset, self.pages, page)
     }
@@ -522,7 +584,13 @@ impl Session {
     pub fn column_job(&self, column: u32) -> ColumnJob {
         let header = self.column_header(column);
         let [x, z] = header.column.each_ref().map(|axis| axis.load(Relaxed));
-        ColumnJob { seed: header.seed.load(Relaxed), x, z }
+        ColumnJob { seed: header.seed.load(Relaxed), x, z, mode: ColumnMode::from_raw(header.mode.load(Relaxed)) }
+    }
+
+    /// The tops a delivered Ready column job moved.
+    pub fn column_changed(&self, column: u32) -> TopsChanged {
+        let [lowest, highest] = self.column_header(column).changed.each_ref().map(|top| top.load(Relaxed));
+        TopsChanged { lowest, highest }
     }
 
     /// When the API thread requested the task, by the core's clock.
@@ -620,13 +688,18 @@ impl ApiSide {
         })
     }
 
-    pub fn request_column(&self, column: u32, job: &ColumnJob, now_ns: u64) -> bool {
+    /// Asks for the column's tops under `heights`, which the job reads from a copy of its own.
+    pub fn request_column(&self, column: u32, job: &ColumnJob, heights: &Heights, now_ns: u64) -> bool {
         let header = self.column_header(column);
         self.request(Task::Column(column), now_ns, || {
             header.seed.store(job.seed, Relaxed);
             for (cell, axis) in header.column.iter().zip([job.x, job.z]) {
                 cell.store(axis, Relaxed);
             }
+            header.mode.store(job.mode as u32, Relaxed);
+            // SAFETY: the record is the API thread's until the request is queued, so no worker
+            // reads its heights, and the region holds one `Heights` for each record.
+            unsafe { self.heights(column).write(*heights) };
         })
     }
 
@@ -762,6 +835,24 @@ impl WorkerSide<'_> {
         unsafe { &mut *self.session.tops(column) }
     }
 
+    /// The heights a column job was requested with, and the range of tops it moved, which it says
+    /// before it finishes.
+    ///
+    /// # Safety
+    /// The record is Writing and owned by the calling worker.
+    pub unsafe fn column_input(&self, column: u32) -> &Heights {
+        // SAFETY: from the caller; the request wrote the heights, and nothing writes them again
+        // before the job is delivered.
+        unsafe { &*self.session.heights(column) }
+    }
+
+    /// Says which tops the column job moved.
+    pub fn set_changed(&self, column: u32, changed: TopsChanged) {
+        let header = self.session.column_header(column);
+        header.changed[0].store(changed.lowest, Relaxed);
+        header.changed[1].store(changed.highest, Relaxed);
+    }
+
     /// Another column record's tops, for a job that reads them.
     ///
     /// # Safety
@@ -819,6 +910,7 @@ impl WorkerSide<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::coords::AREA;
     use std::alloc::{Layout as AllocLayout, alloc_zeroed, dealloc};
 
     /// An announcement of a palette of `kinds` blocks; the session cares for nothing else of it.
@@ -895,9 +987,13 @@ mod tests {
         };
         assert!(api.request_mesh(4, &mesh, 12));
         assert_eq!(api.mesh_job(4), mesh);
-        let column = ColumnJob { seed: 5, x: -6, z: 7 };
-        assert!(api.request_column(3, &column, 13));
+        let column = ColumnJob { seed: 5, x: -6, z: 7, mode: ColumnMode::Edit };
+        assert!(api.request_column(3, &column, &[7; AREA], 13));
         assert_eq!(api.column_job(3), column);
+        // SAFETY: the test plays the worker that owns the record it requested.
+        let worker = unsafe { api.worker_side() };
+        // SAFETY: as above.
+        assert_eq!(unsafe { worker.column_input(3) }, &[7; AREA]);
         // SAFETY: allocated by `session` with this layout.
         unsafe { dealloc(block, memory) };
     }
