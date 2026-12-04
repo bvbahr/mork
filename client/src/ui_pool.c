@@ -78,6 +78,8 @@ void *ui_pool_realloc(UiPool *pool, void *old, size_t bytes)
     if (moved == nullptr) {
         return nullptr;
     }
+    /* A tail an earlier shrink poisoned is copied too, unread. */
+    UNPOISON(old, kept);
     memcpy(moved, old, kept);
     ui_pool_free(pool, old);
     return moved;
