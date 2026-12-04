@@ -254,14 +254,15 @@ void visit_step(Visit *visit)
     }
     switch (visit->stage) {
     case VISIT_CONNECT:
-        /* A retry after a join that timed out finds the core still at that join: it ends it, and
-           connects once the core has let it go. */
-        if (view->state == MorkConnState_Connected && mork_core_disconnect(visit->core) != MorkResult_Ok) {
-            fail(visit, "could not end the join that timed out");
+        /* A retry after a join that timed out finds the core still at that join, which a server
+           may never answer: it gives it up, and connects once the core has let it go. */
+        if (view->state == MorkConnState_Connecting || view->state == MorkConnState_Connected) {
+            if (mork_core_disconnect(visit->core) != MorkResult_Ok) {
+                fail(visit, "could not end the join that timed out");
+            }
             return;
         }
-        if (view->state == MorkConnState_Connecting || view->state == MorkConnState_Connected
-            || view->state == MorkConnState_Closing) {
+        if (view->state == MorkConnState_Closing) {
             return;
         }
         visit->connect_ns = now_ns();

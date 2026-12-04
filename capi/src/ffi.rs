@@ -289,7 +289,8 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
     unsafe { enter(core, |api| api.connect(address)) }
 }
 
-/// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done.
+/// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done. A
+/// join still `MorkConnState_Connecting` is given up, as a server may never answer it.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

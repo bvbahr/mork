@@ -424,6 +424,26 @@ fn connect_leaves_the_session_to_the_client() {
 }
 
 #[test]
+fn a_join_no_server_answers_can_be_given_up() {
+    let _turn = one_core_at_a_time();
+    // A socket that takes datagrams and answers none: a QUIC handshake to it never ends.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("a local socket");
+    let address = CString::new(silent.local_addr().expect("bound").to_string()).expect("no NUL in an address");
+    let core_block = Block::new();
+    let (result, core) = core_block.init();
+    assert_eq!(result, MorkResult::Ok);
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the join to be under way", |view| view.state == MorkConnState::Connecting);
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
+    pump_until(core, "the join to be given up", |view| view.state == MorkConnState::Closed);
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, address.as_ptr()) }, MorkResult::Ok, "a closed core connects again");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
 fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
     assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
