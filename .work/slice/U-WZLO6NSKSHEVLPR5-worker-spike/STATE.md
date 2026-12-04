@@ -40,6 +40,7 @@ TODO
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch worktree-agent-a5ae89cebfb1facbd (d32d4f1, 6346894, ba35815), spike/workers. Tests: plain, UBSan, ASan, TSan at 1/3/8 workers pass, incl. disconnect mid-write; negative controls make TSan and ASan report; allocations process=70 session=0 frozen=0 with a positive control. rob1 (scripts/bench.sh, /tmp/claude-1001/rob1-runs/U-WZLO6NSKSHEVLPR5/): block 50.7 MB for 4096 chunk + 256 mesh slots, about 80 B overhead per slot; pattern overhead 505k slots/s at 1 worker down to 319k at 8 (queue lock); with worldgen-like work near-linear, 9.0k to 60.8k slots/s at 1 to 8 workers; slot cancel p50 57-81 us, session close p50 120-262 us; request-to-ready follows pump cadence. Opus review running.
+- Opus review: pattern sound (lifetime, aliasing, rings, no ABA); merge after six fixes: TSan negative control can hang, bench overhead baseline and false sharing, view hands out data before delivery, thread roles by type, refuse calls after shutdown, missing test controls. Fixes sent back to the coder.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -41,6 +41,7 @@ Opens shared-world, after founding-spikes settles the toolchains. Port skelly's 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch worktree-agent-a924e5d90f4c5a1fa (7aeb2de..0c9de62): workspace core/server/tools-assets, C client, mise tasks, pre-commit hook, CI workflow, PILLARS.md, skelly-assets pin. Lead run on the tip: check + test pass, suite 10 s of 120 s warm (46 s on a clean clone per the coder). Three scenario tests (clean join, 25 ms / 20 % loss, quit while connected) read tick and bandwidth counters; crash log checked by a SIGABRT scenario; Windows client passes under wine. CI verified locally only. Full-branch Opus review running.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
