@@ -50,6 +50,7 @@ Opus review of the FFI round runs; then one coder round: its fixes plus C23 (-st
 - b7503c2: session idle timeout is server content (idle_timeout_ms, 1..600000, shipped 10000); the abrupt-end scenario loads scripts/test-content/server.json (2000) through --content. Suite back to 11 s of 120, check 4 s. Opus review of the round (cd21214..b7503c2) running.
 - Owner's FFI sheet (2026-12-04): abort on panic (debug builds must capture as much clear diagnostics as possible; release trade-off open, recorded as B-OYVBBPOAE3MX4GN2), header generated, error detail later, footprint/slots/views, Power of 10 as a decision mapping rules to checks, lockstep rules restated, C23 for the client. C23 goes in after the running review, with its fixes.
 - Opus review of cd21214..b7503c2: merge after one fix. The WrongThread check reads the owner from the block before knowing the caller owns it (use-after-free on a racing shutdown, a race in init, aliasing). Nodiscard checks proven to bite by breaking them; abrupt-end scenario 15/15 plain and 5/5 ASan, not timing-dependent; 10 s idle timeout judged safe. Lows: lint control can pass for the wrong reason, header.sh checks only MorkResult prototypes, the killed client unbounded, host_close frees after a refused shutdown, 1 ms timeout accepted, copied server.json (B-CSKQYWQYZW6VO6XB, with a drift test now). Sent back with the owner's C23 switch.
+- Last round a548de9, e2d7c65, 01dcaa9, f9ed84e: ownership a thread-local flag checked before any read, nodiscard on every returning mork_ declaration with a control that requires the unused-result diagnostic, the killed client bounded and trapped, a refused shutdown leaks rather than frees, idle timeout at least 2000 ms, a drift test for the copied server.json, the client's C in C23 ([[nodiscard]] behind __has_c_attribute; cbindgen's typed enum on clang only), gcc 14 and pkill named. Merged to main as 90e781f; on main: setup, check and test pass, suite 11 s of 120. Windowed shot on main: visit complete, 20 ticks, 0 dropped. Criteria: 1 workspace and Windows cross-build hold; 2 tasks, pre-commit budget and the scripted clean-clone run (owner's stand-in for CI) hold; 3 QUIC connect, clean exit and the scenario through the link conditioner hold; 4 tick and bandwidth counters and the crash log, used by the scenarios, hold; 5 pillars for C and Rust (owner approved with the FFI changes, now integrated) and the verified skelly-assets pin hold.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -58,21 +59,22 @@ Opus review of the FFI round runs; then one coder round: its fixes plus C23 (-st
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the core's C API conventions, adjudicating the owner's FFI document: one live core per process at the C API, capi as the only staticlib with prefixed exports, nodiscard results, out written only on Ok, thread ownership off the block, null/stale/shut-down handles refused alike, abort on panic, header generated, footprint/slots/views, last-error later, Power of 10 mapped to checks (gcc -fanalyzer included), lockstep rules restated, C23 for the client
-- [ ] decision: the suite budget times the tests, not the builds before them; CI is a scripted clean-clone run until the repo moves to GitHub's runners (B-6K6IQMTBLIKOY6JC)
-- [ ] learning: the host mise config overrides an exported MORK_BUILD, and scripts run outside mise exec fall back to another build key
-- [ ] learning: nodiscard toolchain facts: gcc ignores (void) on warn_unused_result but not on [[nodiscard]]; gcc 14 reports __STDC_VERSION__ 202000 under -std=c23, so test features, and cbindgen's typed enum applies on clang only; cbindgen marks only fns carrying #[must_use = "…"], since clippy's double_must_use denies the bare form
-- [ ] learning: a shell check fails silently at the head of a pipeline, and an aborting panic hook can only be proven from outside the process
-- [ ] backlog (perf): the tick loop holds the ticker lock while it sends to every client, serialising joins and stats reads as players grow
-- [ ] backlog: crash reports miss a stack overflow off the main thread (alternate signal stack on main only) → note on B-OYVBBPOAE3MX4GN2
-- [ ] backlog: release builds carry test switches and warnings: MORK_PLAIN_UDP in the client core, the Windows linker's auto-image-base warning
-- [ ] backlog: later asset-cache consumers use the verified bytes ensure returns, never reopen the path
-- [ ] backlog: test limits restate content: play.sh's Xvfb size and client-test.sh's 60 s kill should derive from content or the suite's limits
-- [ ] backlog: measurement precision before budgets are judged: peak send rate includes the handshake, histograms read up to 1/8 high, CI timeouts at 15 min
-- [ ] backlog: C API follow-ups: per-core last-error when a post-init call first has detail, code values and an ABI digest pinned at first release, ckd_* arithmetic across the client, entity {idx, gen} handles with StaleHandle for the actor slice
-- [ ] backlog: static-analysis follow-ups: clang-tidy for the client, a sim-crate lint against wall clock and unseeded RNG
-- [ ] backlog: PILLARS' "where two files must agree, a test says so" and "attributed" moddability have no mechanism yet → moddable milestone
-- [ ] process: the coder used sed -i twice and reverted; the rule exists, nothing to change
+- [x] decision: the core's C API conventions, adjudicating the owner's FFI document → D-4SQBHPR4NLSROU5T
+- [x] decision: the suite budget times the tests; a scripted clean-clone run stands in for CI → D-SBD2YLMUDS6ZXK2L
+- [x] learning: the host's mise config decides the build folder → L-VZFRS2LFXK5QTIMU
+- [x] learning: nodiscard and C23 toolchain facts → L-RDP6KWSAT7XHW3CX
+- [x] learning: checks that fail silently or are proven only from outside → L-MVCDRJGC2CP2SOMY
+- [x] backlog (perf): the tick sends under the ticker lock → B-YXHSNPXZ2VLA4RNC
+- [x] backlog: a stack overflow off the main thread leaves no crash report → note on B-OYVBBPOAE3MX4GN2
+- [x] backlog: release builds carry test switches and a linker warning → B-Z5FCBVQGAJHCDH3T
+- [x] backlog: asset cache consumers use the verified bytes → B-MJXYMMPZ5WW6ZBPA
+- [x] backlog: test limits restate content → B-2PRVVZVPUYUSL6TN
+- [x] backlog (perf): measurement precision → B-QOFKQFYNQF2MXYAF
+- [x] backlog: C API follow-ups → B-CIGVZOGUCJ4RVU6V
+- [x] backlog: static analysis left out → B-6XWLL7VQ4ZOYB7SF
+- [x] backlog: two PILLARS promises without a mechanism → B-73CXCEED3A3KJ7MM
+- [x] process: the coder used sed -i twice and reverted; the rule exists, nothing to change (dropped)
+- [x] perf: done: tick lateness and busy-time percentiles from fixed lock-free histograms, per-connection bytes with a time base, scenario assertions of busy p99, lateness p50 and kbit/s; the C API's checks cost a pointer compare and a thread-local read per call, off any hot path; the suite back to 11 s after the idle timeout became content. Not done: rob1 measurements, many-session load. Gaps: the tick sends under the ticker lock (B-YXHSNPXZ2VLA4RNC), measurement precision (B-QOFKQFYNQF2MXYAF); relaxed-atomic histogram snapshots accepted, since counts drift only by in-flight ticks.
 
 ## Log
 - 2026-12-04 initialized
