@@ -6,13 +6,13 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - The windowed client draws the terrain the server streams, lit by the skylight summary and never darker than the sim (D-DN5S2O3ILYK6OQWP), from paged shared GPU storage in one camera-relative draw (D-ZS43UVPNS5JBWJAV)
-  - Meshing and lighting run on core workers writing into fixed slots of the session block (D-AHGQ7ATNXARUGNTS); the main thread spends no system over 3 ms p99 while chunks arrive, and edits remesh promptly
-  - Chunk and mesh slots are recycled by interest distance with a fixed high-water, so a view walking in a straight line holds its footprint; nothing allocates after the session block freezes
-  - The view reaches 128 m horizontally and 48 m vertically, the far part drawn coarser, with no gaps or cracks the owner would notice in play
-  - The world is drawn to a 1280x720 target scaled to the screen (B-AZKRGORUVKFAE62N), UI at native resolution
-  - 'Terrain joins the frame scenario: stamped rob1 runs fly the suite''s views and report terrain''s GPU p99 against its 7 ms share and every main-thread system against 3 ms; gaps are backlog marked perf'
-  - The owner judges the look in shots and in play; spike/chunk-light, and spike/workers once nothing points at it, are deleted (D-D2ZAXHAV2YK3ZHCX)
+  - The windowed client draws the terrain the visit wants, from paged shared GPU storage in one camera-relative draw (D-ZS43UVPNS5JBWJAV) under its own gpu-terrain span
+  - Each chunk is lit and meshed by one core worker job reading its resident neighbours, into fixed session-block slots with paged mesh output (D-AHGQ7ATNXARUGNTS, B-O4KTBHGBSXQ62DL2); the design is recorded as a decision with its rob1 cost per chunk
+  - Skylight starts from the seed's column tops, block light from per-block content values keyed by today's block names; the core carries the sim light model and a never-darker check runs in the suite (D-DN5S2O3ILYK6OQWP)
+  - No main-thread system passes 3 ms p99 while chunks arrive; an edit from an in-process server test remeshes within a stated number of frames
+  - The world draws to a 1280x720 target scaled to the screen, UI at native resolution (B-AZKRGORUVKFAE62N); sky, fog, camera paths and view radius come from content
+  - 'Terrain joins the frame scenario: stamped rob1 runs fly the content views at the largest radius today''s slots hold and report terrain''s GPU p99 against 7 ms; a gap is backlog marked perf'
+  - Near, far and cave shots on rob1 for the owner; spike/chunk-light is deleted, its records pointing at the core or by commit (D-D2ZAXHAV2YK3ZHCX)
 ---
 
 # slice/terrain
@@ -55,3 +55,4 @@ perf. Move remeshing to workers writing into client-owned memory (relates to B-P
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 rescoped to 6a terrain-draw after the coder's reading: interest (6a2), the sky summary (6a3), the full view (7) and the flashlight (10) split off

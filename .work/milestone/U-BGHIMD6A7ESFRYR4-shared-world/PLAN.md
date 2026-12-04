@@ -68,10 +68,23 @@ is decided at its start.
 Done when: scenario tests cover refetch and refusal.
 
 ### 6a. terrain — streamed terrain drawn on rob1 [1] (after 4)
-Clients draw the streamed terrain with the skylight summary (D-DN5S2O3ILYK6OQWP, D-ZS43UVPNS5JBWJAV), meshed on
-workers (B-H3LI5JQDJXQXSKY3), with slots recycled by interest so a walking view never grows. The view reaches
-128 m horizontally and 48 m vertically (D-CBCY4M2MH23FPM7A), so far terrain is coarsened here.
-Done when: terrain holds its share of the frame budget on rob1 in the views the scenario suite flies.
+Clients draw the streamed terrain (D-ZS43UVPNS5JBWJAV), lit and meshed per chunk on workers from its resident
+neighbours (B-H3LI5JQDJXQXSKY3), skylight from the seed's column tops, block light from content keyed by today's
+block names until 5b takes them over. The world draws to a 720p target. Split from one slice when its reading
+showed the light data, interest and full view each depend on work not yet done.
+Done when: the wanted volume is drawn, no main-thread system passes 3 ms while chunks arrive, and rob1 reports
+terrain's GPU time in the views the scenario suite flies.
+
+### 6a2. interest — the view follows the camera (after 6a and reshape)
+Interest follows the camera with an un-want message and server unsubscription (B-A5F2GN3MT54BPDXG); the replica
+recycles chunk and mesh slots by distance under a fixed high-water, its tables in the session block
+(B-NM7PKKTUHM2WPBKO).
+Done when: a view walking a straight line holds its footprint, with no allocation after freeze.
+
+### 6a3. sky — the skylight summary has an authority (after reshape)
+The server keeps versioned column heights and replicates summaries and deltas (D-DN5S2O3ILYK6OQWP); the replica
+relights what they change.
+Done when: a scenario test shows a roof built above the interest volume darkening the client.
 
 ### 6b. walk — actors, input and server movement [1] (after 3 and 4)
 Players are posed actors under the same rules as every actor (D-PEN2IMC2LDAPWBO2). Movement is a tick-stepped
@@ -85,8 +98,10 @@ Done when: the owner and a second player walk and dig together on the LAN. This 
 
 ## Wave C — deepen what is playable
 
-### 7. fit — the far view fits rob1 (after 6a)
-Occlusion culling (B-32BZUWP7VQ3M5PNZ), far meshes and the GPU memory high-water, against the 128 m view.
+### 7. fit — the far view fits rob1 (after 6a and 6a2)
+The view reaches 128 m horizontally and 48 m vertically (D-CBCY4M2MH23FPM7A): coarse far meshes without cracks,
+occlusion culling (B-32BZUWP7VQ3M5PNZ), and slots and mesh pages derived from the view (B-WJXZDGOVFF6R4WDU). At
+full detail the view is about three times the spike's measured 6.4 ms, so this slice is where terrain meets 7 ms.
 Done when: the far view holds the terrain budget on rob1 in the views the scenario suite flies.
 
 ### ui. ui-host — the script UI host and its first screen (after 5a)
@@ -108,7 +123,8 @@ in sync.
 ### 10. night — darkness, then the glowstick [7]
 Darkness first, parallel with 7 to 9: server time drives day and night (D-ACRGUUGY43XFEXGW); night is black
 without light and moonlit blue under open sky; the sim light model and the picture agree. Then the glowstick,
-after 5 and 6: the spawn kit from content holds it, the first held item and the first moving light.
+after 5 and 6: the spawn kit from content holds it, the first held item and the first moving light. The
+shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) lands here, with the other held light.
 Done when: night shots with and without the glowstick pass the never-darker check; the glowstick is content.
 
 ## Wave D — persistence and the hunt
