@@ -477,3 +477,169 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     assert_eq!(modest.view().world.wants_refused, 0);
     assert_eq!(server.stats().sessions_ended_lost, 0);
 }
+
+/// The skylight: a roof above what a client follows, which no chunk of it is ever sent for, darkens
+/// the client's terrain, and taking it away lights the terrain again, by the server's summaries
+/// and deltas of the column heights alone.
+mod roof {
+    use mork_core::world::ColumnPos;
+    use mork_core::world::block::{AIR, STONE};
+    use mork_core::world::sky::UNTOUCHED;
+
+    use super::*;
+
+    /// The chunks the client follows: three columns a side at the surface, a chunk above and below.
+    const RADIUS: i32 = 1;
+    const SPEC: MorkSessionSpec =
+        MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
+    /// The roof's height: in the chunk above the followed ones.
+    const ROOF_Y: i32 = 36;
+    /// How far the roof reaches past the followed columns, so that the light that floods in from its
+    /// edge is mostly spent before it reaches them.
+    const ROOF_REACH: i32 = 8;
+    /// The roof's edge, in voxels.
+    const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
+    /// What an edit may cost the sim, which includes the generation of a chunk's first edit: a tick
+    /// of the tick budget then holds sixty-four of them.
+    const EDIT_COST_LIMIT: Duration = if cfg!(debug_assertions) {
+        Duration::from_millis(2)
+    } else {
+        TICK_P99_LIMIT.checked_div(64).expect("a divisor")
+    };
+    /// Threads that edit at once, so that the roof's voxels share ticks. Few: the sim takes the
+    /// desk's requests with a try-lock, and a crowd of waiting threads woken at every reply keeps
+    /// it from taking more than a few a tick.
+    const EDITORS: usize = 4;
+    const FRAME: Duration = Duration::from_millis(5);
+    /// Frames the light must hold still for the client to count as having drawn it.
+    const STILL_FRAMES: u32 = 40;
+
+    fn followed() -> impl Iterator<Item = ChunkPos> {
+        let span = -RADIUS..=RADIUS;
+        span.clone().flat_map(move |x| {
+            let span = span.clone();
+            span.clone().flat_map(move |y| span.clone().map(move |z| ChunkPos::new(x, y, z)))
+        })
+    }
+
+    /// The columns the followed chunks are lit from: theirs and the ring around them.
+    fn lit_from() -> impl Iterator<Item = ColumnPos> {
+        let span = -RADIUS - 1..=RADIUS + 1;
+        span.clone().flat_map(move |x| span.clone().map(move |z| ColumnPos::new(x, z)))
+    }
+
+    /// Sets the roof's layer to `block`, from several threads at once.
+    fn lay_roof(server: &Server, block: u16) {
+        let (first, last) = (-16 * RADIUS - ROOF_REACH, 16 * RADIUS + 15 + ROOF_REACH);
+        let voxels: Vec<VoxelPos> =
+            (first..=last).flat_map(|x| (first..=last).map(move |z| VoxelPos::new(x, ROOF_Y, z))).collect();
+        std::thread::scope(|scope| {
+            for share in voxels.chunks(voxels.len().div_ceil(EDITORS)) {
+                scope.spawn(move || {
+                    for &at in share {
+                        server.edit(at, block).expect("the edit is allowed");
+                    }
+                });
+            }
+        });
+    }
+
+    /// Pumps until the client holds the server's heights for every column it lights from, has drawn
+    /// every chunk, and the light it draws has held still; returns that light, and how long it took
+    /// from `since` to the last change.
+    fn settled_light(client: &mut ScriptedClient, server: &Server, what: &str, since: Instant) -> (u64, Duration) {
+        // Read once: each read waits for the sim's next tick, and the edits are all made by now.
+        let truth: Vec<_> = lit_from().map(|column| (column, server.column_state(column))).collect();
+        let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
+        loop {
+            client.view();
+            let agreed = truth.iter().all(|&(column, state)| client.column_state(column) == Some(state))
+                && followed().all(|pos| client.mesh_version(pos).is_some());
+            let light = client.sky_light();
+            if !agreed || light != last {
+                (still, changed) = (0, Instant::now());
+            }
+            last = light;
+            still += 1;
+            if still >= STILL_FRAMES {
+                return (light.0, changed.duration_since(since));
+            }
+            assert!(since.elapsed() < STEP_LIMIT, "the client did not settle after {what}");
+            std::thread::sleep(FRAME);
+        }
+    }
+
+    fn scenario(link: Option<LinkConditions>) {
+        let server = start_server(TICK_HZ, link);
+        let mut client = ScriptedClient::start(link);
+        client.connect(server.local_addr());
+        client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        client.begin_world(&SPEC);
+        for pos in followed() {
+            client.want(pos);
+        }
+        let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now());
+        assert!(open > 0, "the surface is lit by the sky");
+
+        let sent = |server: &Server| server.stats().connections[0].sent_bytes;
+        let (before, started) = (sent(&server), Instant::now());
+        lay_roof(&server, STONE);
+        let edited = started.elapsed();
+        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started);
+        let roof_bytes = sent(&server) - before;
+        assert!(roofed < open, "the roof darkens the surface");
+        assert!(
+            client.column_state(ColumnPos::new(0, 0)).is_some_and(|state| state != UNTOUCHED),
+            "the client holds the changed heights"
+        );
+        assert!(client.mesh_version(ChunkPos::new(0, 2, 0)).is_none(), "no chunk of the roof is held");
+
+        // The roof stands: its columns' digests are all the server says of it now.
+        let steady_before = server.stats().connections[0];
+        let until = Instant::now() + STEADY_SPAN;
+        while Instant::now() < until {
+            client.view();
+            std::thread::sleep(FRAME);
+        }
+        let steady = server.stats().connections[0].sent_kbit_per_s_since(&steady_before);
+
+        let started = Instant::now();
+        lay_roof(&server, AIR);
+        let (reopened, _) = settled_light(&mut client, &server, "the sky open again", started);
+        assert_eq!(reopened, open, "taking the roof away lights the surface as it was");
+
+        let world = client.view().world;
+        println!(
+            "roof: {} voxels in {edited:?}, the client settled {took:?} after the first; the wire carried \
+             {roof_bytes} bytes; steady {steady} kbit/s with the roof standing; the client applied {} deltas, \
+             fetched {} columns again, held {}",
+            ROOF_EDGE * ROOF_EDGE,
+            world.column_edits_applied,
+            world.column_refetches,
+            world.columns_held,
+        );
+        let stats = server.stop();
+        // The desk lets the editors fill a tick with as many edits as they can make, so the tick's
+        // own time is not the figure: what one edit costs the sim is, over every tick of the run.
+        let busy = stats.busy.mean().as_nanos() * u128::from(stats.busy.count());
+        let per_edit = Duration::from_nanos(u64::try_from(busy / u128::from(stats.edits_applied)).expect("nanos"));
+        let kbit = roof_bytes * 8 / u64::try_from(took.as_millis()).expect("millis").max(1);
+        println!(
+            "roof: {} edits, the sim spent {per_edit:?} on each; the roof streamed at {kbit} kbit/s; tick work {}",
+            stats.edits_applied, stats.busy
+        );
+        assert!(per_edit <= EDIT_COST_LIMIT, "an edit costs the sim {per_edit:?}");
+        assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
+        assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
+    }
+
+    #[test]
+    fn a_roof_above_the_interest_volume_darkens_the_client_below_it_and_removing_it_lights_it_again() {
+        scenario(None);
+    }
+
+    #[test]
+    fn the_roof_is_known_on_a_lossy_link_by_its_digests() {
+        scenario(LinkConditions::new(Duration::from_millis(10), 0.2, 7));
+    }
+}
