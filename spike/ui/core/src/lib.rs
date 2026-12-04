@@ -4,4 +4,5 @@
 pub mod content;
 pub mod ffi;
 pub mod grid;
+pub mod handling;
 pub mod stack;

@@ -10,7 +10,8 @@ use core::slice;
 
 use crate::content::{self, MorkKind};
 use crate::grid::{self, Error, Grid, Rect, Result, View};
-use crate::stack::{self, Drop, MorkStack};
+use crate::handling::MorkHandling;
+use crate::stack::{self, Drop, HeapDrop, MorkStack};
 
 /// What `mork_stack_preview_drop` and `mork_stack_preview_pile` answer when they succeed.
 #[repr(i32)]
@@ -501,6 +502,85 @@ pub unsafe extern "C" fn mork_stack_preview_pile(
     })())
 }
 
+/// Where a heap of the `count` stacks at `rows`, holding at most `capacity` rows, takes `moving`
+/// (each carrying its kind's pile limit): `MorkDrop_Merge` with the row and how many join it, or
+/// `MorkDrop_Place` with the new row's index, `count`, and the whole stack; else a negative code.
+///
+/// # Safety
+/// `rows` points at `count` readable stacks, or is null when `count` is 0; `moving` is readable;
+/// each output is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_heap_preview(
+    rows: *const MorkStack,
+    count: i32,
+    capacity: i32,
+    moving: *const MorkStack,
+    out_row: *mut i32,
+    out_joins: *mut i32,
+) -> i32 {
+    clear!(out_row, out_joins);
+    code((|| {
+        let (row, joins) = unsafe { (out(out_row)?, out(out_joins)?) };
+        let moving = unsafe { moving.as_ref() }.ok_or(Error::InvalidCount)?;
+        let rows: &[MorkStack] = match count {
+            0 => &[],
+            n if n > 0 && !rows.is_null() => unsafe { slice::from_raw_parts(rows, n as usize) },
+            _ => return Err(Error::InvalidCount),
+        };
+        match stack::preview_heap(rows, capacity.max(0) as usize, moving)? {
+            HeapDrop::Join { row: at, count } => {
+                (*row, *joins) = (at as i32, count);
+                Ok(MorkDrop::Merge as i32)
+            }
+            HeapDrop::NewRow => {
+                (*row, *joins) = (rows.len() as i32, moving.count);
+                Ok(MorkDrop::Place as i32)
+            }
+        }
+    })())
+}
+
+/// The index of the place `name` (`len` bytes) in `handling`, or `MorkInvCode_NotFound`.
+///
+/// # Safety
+/// `handling` is readable; `name` points at `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_handling_place(handling: *const MorkHandling, name: *const u8, len: usize) -> i32 {
+    code((|| {
+        let handling = unsafe { handling.as_ref() }.ok_or(Error::NotFound)?;
+        if name.is_null() {
+            return Err(Error::NotFound);
+        }
+        let name = unsafe { slice::from_raw_parts(name, len) };
+        handling.place(name).map(|index| index as i32).ok_or(Error::NotFound)
+    })())
+}
+
+/// How long moving an item of `cells` footprint cells from place `from` to place `to` takes, in
+/// seconds, in `out_seconds`. 0, or a negative code.
+///
+/// # Safety
+/// `handling` is readable; `out_seconds` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_handling_seconds(
+    handling: *const MorkHandling,
+    from: i32,
+    to: i32,
+    cells: i32,
+    out_seconds: *mut f32,
+) -> i32 {
+    if let Some(seconds) = unsafe { out_seconds.as_mut() } {
+        *seconds = 0.0;
+    }
+    code((|| {
+        let seconds = unsafe { out(out_seconds) }?;
+        let handling = unsafe { handling.as_ref() }.ok_or(Error::NotFound)?;
+        let (from, to) = (usize::try_from(from).map_err(|_| Error::NotFound)?, usize::try_from(to).map_err(|_| Error::NotFound)?);
+        *seconds = handling.seconds(from, to, cells)?;
+        Ok(0)
+    })())
+}
+
 /// What is left of a stack of `count` once `take` leave it as a stack of their own, in `out_left`.
 ///
 /// # Safety
@@ -515,19 +595,20 @@ pub unsafe extern "C" fn mork_stack_split(count: i32, take: i32, out_left: *mut 
     })())
 }
 
-/// Reads and checks the item kinds in `json` into `kinds`: their count, or -1 with why in `error`
-/// (NUL-terminated, cut to `error_capacity`) when the content is refused or has more than
-/// `capacity` kinds.
+/// Reads and checks the content in `json`: the item kinds into `kinds` and the handling times
+/// into `handling`. The count of kinds, or -1 with why in `error` (NUL-terminated, cut to
+/// `error_capacity`) when the content is refused or has more than `capacity` kinds.
 ///
 /// # Safety
-/// `json` points at `len` readable bytes, `kinds` at `capacity` writable kinds, and `error` at
-/// `error_capacity` writable bytes or is null.
+/// `json` points at `len` readable bytes, `kinds` at `capacity` writable kinds, `handling` at a
+/// writable `MorkHandling`, and `error` at `error_capacity` writable bytes or is null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_content_parse(
     json: *const u8,
     len: usize,
     kinds: *mut MorkKind,
     capacity: i32,
+    handling: *mut MorkHandling,
     error: *mut c_char,
     error_capacity: usize,
 ) -> i32 {
@@ -541,15 +622,18 @@ pub unsafe extern "C" fn mork_content_parse(
         }
         -1
     };
-    if json.is_null() || kinds.is_null() || capacity < 0 {
+    if json.is_null() || kinds.is_null() || capacity < 0 || handling.is_null() {
         return refuse("no content or no room for it");
     }
     match content::parse(unsafe { slice::from_raw_parts(json, len) }) {
         Err(why) => refuse(&why),
-        Ok(parsed) if parsed.len() > capacity as usize => refuse("more kinds than the host has room for"),
+        Ok(parsed) if parsed.kinds.len() > capacity as usize => refuse("more kinds than the host has room for"),
         Ok(parsed) => {
-            unsafe { slice::from_raw_parts_mut(kinds, parsed.len()) }.copy_from_slice(&parsed);
-            parsed.len() as i32
+            unsafe {
+                slice::from_raw_parts_mut(kinds, parsed.kinds.len()).copy_from_slice(&parsed.kinds);
+                *handling = parsed.handling;
+            }
+            parsed.kinds.len() as i32
         }
     }
 }

@@ -93,6 +93,29 @@ pub fn preview_pile(pile: &MorkStack, moving: &MorkStack) -> Result<i32> {
     }
 }
 
+/// Where a heap takes a moving stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeapDrop {
+    /// This many join the stack in this row; the rest stay where they came from.
+    Join { row: usize, count: i32 },
+    /// The whole stack lies as a row of its own.
+    NewRow,
+}
+
+/// Where a heap, a loose pile of up to `capacity` rows that each hold one stack up to its kind's
+/// pile limit, takes `moving`: into the first row of its kind with room, else a row of its own.
+/// Things heap up rather than fill cells, so only the row count bounds a heap.
+pub fn preview_heap(rows: &[MorkStack], capacity: usize, moving: &MorkStack) -> Result<HeapDrop> {
+    moving.check()?;
+    if let Some(row) = rows.iter().position(|row| row.stacks_with(moving) && row.room() > 0) {
+        return Ok(HeapDrop::Join { row, count: rows[row].room().min(moving.count) });
+    }
+    if rows.len() >= capacity {
+        return Err(Error::Full);
+    }
+    Ok(HeapDrop::NewRow)
+}
+
 /// What is left of a stack of `count` after `take` leave it as a stack of their own: both parts
 /// hold at least one.
 pub fn split(count: i32, take: i32) -> Result<i32> {
@@ -151,6 +174,16 @@ mod tests {
         assert_eq!(preview_pile(&stack(SHELL, 200, 200), &stack(SHELL, 1, 200)), Err(Error::Full));
         assert_eq!(preview_pile(&stack(SHELL, 5, 200), &stack(CAN, 1, 30)), Err(Error::Unstackable));
         assert_eq!(preview_pile(&stack(0, 0, 0), &stack(CAN, 1, 0)), Err(Error::Unstackable));
+    }
+
+    #[test]
+    fn a_heap_tops_up_a_row_of_its_kind_else_starts_one() {
+        let rows = [stack(SHELL, 230, 240), stack(CAN, 1, 0)];
+        assert_eq!(preview_heap(&rows, 4, &stack(SHELL, 24, 240)), Ok(HeapDrop::Join { row: 0, count: 10 }));
+        assert_eq!(preview_heap(&rows, 4, &stack(CAN, 1, 0)), Ok(HeapDrop::NewRow));
+        assert_eq!(preview_heap(&[stack(SHELL, 240, 240)], 2, &stack(SHELL, 5, 240)), Ok(HeapDrop::NewRow));
+        assert_eq!(preview_heap(&rows, 2, &stack(CAN, 1, 0)), Err(Error::Full));
+        assert_eq!(preview_heap(&rows, 4, &stack(SHELL, 0, 240)), Err(Error::InvalidCount));
     }
 
     #[test]

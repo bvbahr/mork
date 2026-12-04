@@ -1,12 +1,18 @@
-//! Item kinds as content: what each kind is called, its footprint, and how many of it stack where.
-//! They are read from JSON so a mod retunes sizes and limits without a code change, and checked
-//! here, where the server would check them too, so the rules never meet a kind they cannot hold.
+//! Item kinds and handling times as content: what each kind is called, its footprint, how many of
+//! it stack where, and how long moving things takes. They are read from JSON so a mod retunes
+//! sizes, limits and times without a code change, and checked here, where the server would check
+//! them too, so the rules never meet a kind or a time they cannot hold.
 
 use core::ffi::c_char;
 use serde_json::{Map, Value};
 
+use crate::handling::{MAX_PLACES, MorkHandling, MorkReach};
+
 /// The largest footprint or interior side, in cells.
 pub const MAX_SIDE: i64 = 16;
+
+/// The longest any handling time may be, in seconds.
+const MAX_SECONDS: f64 = 60.0;
 
 /// One kind, as the host keeps it. Strings are NUL-terminated and cut to fit.
 #[repr(C)]
@@ -15,6 +21,8 @@ pub struct MorkKind {
     /// What intents and scripts call it.
     pub key: [c_char; 16],
     pub name: [c_char; 24],
+    /// A label for where the name does not fit, such as a one-cell tile; empty for none.
+    pub short_name: [c_char; 8],
     pub category: [c_char; 12],
     /// The worn slot it goes in, or empty.
     pub worn: [c_char; 8],
@@ -37,6 +45,7 @@ impl Default for MorkKind {
         MorkKind {
             key: [0; 16],
             name: [0; 24],
+            short_name: [0; 8],
             category: [0; 12],
             worn: [0; 8],
             w: 0,
@@ -100,6 +109,9 @@ fn kind(value: &Value, at: &str) -> Result<MorkKind, Refusal> {
     let mut kind = MorkKind::default();
     copy_text(&mut kind.key, required_text(fields, "key", at)?, &format!("{at}.key"))?;
     copy_text(&mut kind.name, required_text(fields, "name", at)?, &format!("{at}.name"))?;
+    if let Some(short) = text(fields, "short", at)? {
+        copy_text(&mut kind.short_name, short, &format!("{at}.short"))?;
+    }
     copy_text(&mut kind.category, required_text(fields, "category", at)?, &format!("{at}.category"))?;
     if let Some(worn) = text(fields, "worn", at)? {
         copy_text(&mut kind.worn, worn, &format!("{at}.worn"))?;
@@ -124,9 +136,42 @@ fn kind(value: &Value, at: &str) -> Result<MorkKind, Refusal> {
     Ok(kind)
 }
 
-/// Reads `{"kinds": [...]}`: every kind, checked, in order, keys unique.
-pub fn parse(json: &[u8]) -> Result<Vec<MorkKind>, Refusal> {
+fn seconds(value: Option<&Value>, at: &str) -> Result<f32, Refusal> {
+    match value.map(Value::as_f64) {
+        Some(Some(s)) if (0.0..=MAX_SECONDS).contains(&s) => Ok(s as f32),
+        _ => Err(format!("{at}: is required, in seconds from 0 to {MAX_SECONDS}")),
+    }
+}
+
+/// Reads `{"per_cell": s, "reach": {"<place>": s, ...}}`: what a cell of footprint adds to a
+/// move, and what reaching into each place adds.
+fn handling(value: Option<&Value>) -> Result<MorkHandling, Refusal> {
+    let fields = value.and_then(Value::as_object).ok_or("handling: is an object")?;
+    let mut handling = MorkHandling { per_cell: seconds(fields.get("per_cell"), "handling.per_cell")?, ..Default::default() };
+    let reach = fields.get("reach").and_then(Value::as_object).ok_or("handling.reach: is an object")?;
+    if reach.len() > MAX_PLACES {
+        return Err(format!("handling.reach: names at most {MAX_PLACES} places"));
+    }
+    for (index, (place, time)) in reach.iter().enumerate() {
+        let at = format!("handling.reach.{place}");
+        let mut entry = MorkReach { seconds: seconds(Some(time), &at)?, ..Default::default() };
+        copy_text(&mut entry.place, place, &at)?;
+        handling.places[index] = entry;
+    }
+    handling.place_count = reach.len() as i32;
+    Ok(handling)
+}
+
+/// Everything the content says: the kinds and the handling times.
+pub struct Content {
+    pub kinds: Vec<MorkKind>,
+    pub handling: MorkHandling,
+}
+
+/// Reads `{"handling": {...}, "kinds": [...]}`: every kind, checked, in order, keys unique.
+pub fn parse(json: &[u8]) -> Result<Content, Refusal> {
     let root: Value = serde_json::from_slice(json).map_err(|e| format!("not JSON: {e}"))?;
+    let handling = handling(root.get("handling"))?;
     let list = root.get("kinds").and_then(Value::as_array).ok_or("kinds: is a list")?;
     let mut kinds = Vec::with_capacity(list.len());
     for (index, value) in list.iter().enumerate() {
@@ -136,36 +181,56 @@ pub fn parse(json: &[u8]) -> Result<Vec<MorkKind>, Refusal> {
         }
         kinds.push(kind);
     }
-    Ok(kinds)
+    Ok(Content { kinds, handling })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const HANDLING: &str = r#""handling": {"per_cell": 0.1, "reach": {"pockets": 0.5, "floor": 1.2}}"#;
+
+    fn with_kinds(kinds: &str) -> String {
+        format!(r#"{{{HANDLING}, "kinds": [{kinds}]}}"#)
+    }
+
     fn refusal(json: &str) -> String {
-        parse(json.as_bytes()).unwrap_err()
+        parse(json.as_bytes()).err().unwrap()
     }
 
     #[test]
     fn a_kind_reads_with_its_pile_limit_defaulting_to_its_stack() {
-        let kinds = parse(br#"{"kinds": [{"key": "shell", "name": "Shells", "category": "ammo",
-            "size": [1, 1], "stack": 24, "weight": 0.03}]}"#)
+        let content = parse(
+            with_kinds(r#"{"key": "shell", "name": "Shells", "short": "Shell", "category": "ammo",
+                "size": [1, 1], "stack": 24, "weight": 0.03}"#)
+            .as_bytes(),
+        )
         .unwrap();
-        assert_eq!((kinds[0].w, kinds[0].h, kinds[0].stack, kinds[0].pile), (1, 1, 24, 24));
+        let kind = &content.kinds[0];
+        assert_eq!((kind.w, kind.h, kind.stack, kind.pile), (1, 1, 24, 24));
+        assert_eq!(kind.short_name[..6].iter().map(|&c| c as u8).collect::<Vec<_>>(), b"Shell\0");
+    }
+
+    #[test]
+    fn handling_reads_each_places_reach() {
+        let handling = parse(with_kinds("").as_bytes()).unwrap().handling;
+        assert_eq!((handling.per_cell, handling.place_count), (0.1, 2));
+        let floor = handling.place(b"floor").unwrap();
+        assert_eq!(handling.places[floor].seconds, 1.2);
+        assert_eq!(handling.place(b"crate"), None);
     }
 
     #[test]
     fn content_checks_refuse_what_the_rules_cannot_hold() {
         let base = r#""name": "N", "category": "c", "weight": 1"#;
-        assert!(refusal(&format!(r#"{{"kinds": [{{"key": "a", {base}, "size": [0, 1]}}]}}"#)).contains("size"));
-        assert!(refusal(&format!(r#"{{"kinds": [{{"key": "a", {base}, "size": [1, 1], "stack": 10, "pile": 5}}]}}"#))
+        assert!(refusal(&with_kinds(&format!(r#"{{"key": "a", {base}, "size": [0, 1]}}"#))).contains("size"));
+        assert!(refusal(&with_kinds(&format!(r#"{{"key": "a", {base}, "size": [1, 1], "stack": 10, "pile": 5}}"#)))
             .contains("no fewer"));
-        assert!(refusal(&format!(r#"{{"kinds": [{{"key": "a", {base}, "size": [1, 1], "pile": 5}}]}}"#))
+        assert!(refusal(&with_kinds(&format!(r#"{{"key": "a", {base}, "size": [1, 1], "pile": 5}}"#)))
             .contains("only a kind that stacks"));
-        assert!(refusal(&format!(
-            r#"{{"kinds": [{{"key": "a", {base}, "size": [1, 1]}}, {{"key": "a", {base}, "size": [1, 1]}}]}}"#
-        ))
-        .contains("another kind"));
+        assert!(refusal(&with_kinds(&format!(r#"{{"key": "a", {base}, "size": [1, 1]}}, {{"key": "a", {base}, "size": [1, 1]}}"#)))
+            .contains("another kind"));
+        assert!(refusal(r#"{"kinds": []}"#).contains("handling"));
+        assert!(refusal(r#"{"handling": {"per_cell": -1, "reach": {}}, "kinds": []}"#).contains("per_cell"));
     }
 }

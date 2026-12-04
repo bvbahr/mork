@@ -18,3 +18,4 @@ include = ["Error", "MorkDrop"]
 "Error" = "MorkInvCode"
 "COORDINATE_UNIT" = "MORK_COORDINATE_UNIT"
 "MAX_SIDE" = "MORK_MAX_SIDE"
+"MAX_PLACES" = "MORK_MAX_PLACES"
