@@ -21,6 +21,10 @@ frames_untimed_percent_limit=5
 # How much slower than the refresh, or than the work in them, the frames may come at their median,
 # in tenths.
 frames_interval_tenths_limit=15
+# An unsynced run whose work takes at most this much of a refresh, in tenths, must bring its frames
+# in at most this much of one: a wait on the refresh would hold them to a whole one.
+frames_unsynced_work_tenths=8
+frames_unsynced_interval_tenths=9
 # The renderers that draw on the CPU, as Mesa names them in the `gpu ` line.
 frames_software_renderers='llvmpipe|softpipe|swrast'
 
@@ -112,19 +116,32 @@ frames_run() {
     if [ -n "${MORK_DISPLAY:-}" ]; then
         ! grep -m1 '^gpu ' "$frames_client_log" | grep -Eq "$frames_software_renderers" \
             || frames_fail "X display $MORK_DISPLAY draws with a software renderer"
-        frames_interval_us=$(frames_p50 frame-interval | awk '{ print $1 }')
+        frames_refresh_hz=$(display_refresh_hz)
+        [ -n "$frames_refresh_hz" ] || frames_fail "xrandr does not say the refresh rate of X display $MORK_DISPLAY"
         if [ "$frames_sync" = synced ]; then
-            frames_refresh_hz=$(display_refresh_hz)
-            [ -n "$frames_refresh_hz" ] || frames_fail "xrandr does not say the refresh rate of X display $MORK_DISPLAY"
+            frames_interval_us=$(frames_p50 frame-interval | awk '{ print $1 }')
             awk -v us="$frames_interval_us" -v hz="$frames_refresh_hz" -v tenths="$frames_interval_tenths_limit" \
                 'BEGIN { exit !(us * hz <= 1e6 * tenths / 10) }' \
                 || frames_fail "frames came every $frames_interval_us us at their median, slower than $frames_interval_tenths_limit tenths of a $frames_refresh_hz Hz refresh"
         else
-            # The slower of the GPU's frame and the main thread's, at their medians' upper bounds.
+            # Upper bounds throughout, so that neither side of a comparison is given its bucket's slack.
+            frames_interval_us=$(frames_p50 frame-interval | awk '{ print $2 }')
+            # The slower of the GPU's frame and the main thread's.
             frames_work_us=$({ frames_p50 gpu; frames_p50 frame; } | awk '$2 > most { most = $2 } END { print most }')
             awk -v us="$frames_interval_us" -v work="$frames_work_us" -v tenths="$frames_interval_tenths_limit" \
                 'BEGIN { exit !(us * 10 <= work * tenths) }' \
                 || frames_fail "frames came every $frames_interval_us us at their median, slower than $frames_interval_tenths_limit tenths of the $frames_work_us us of work in them"
+            # Work that leaves a refresh room for the wait shows whether the wait was off: the frames
+            # must then beat the refresh. Heavier work hides it, and the run says so.
+            if awk -v work="$frames_work_us" -v hz="$frames_refresh_hz" -v tenths="$frames_unsynced_work_tenths" \
+                'BEGIN { exit !(work * hz * 10 <= 1e6 * tenths) }'; then
+                awk -v us="$frames_interval_us" -v hz="$frames_refresh_hz" -v tenths="$frames_unsynced_interval_tenths" \
+                    'BEGIN { exit !(us * hz * 10 <= 1e6 * tenths) }' \
+                    || frames_fail "frames came every $frames_interval_us us at their median, not faster than a $frames_refresh_hz Hz refresh: the wait on it was not turned off"
+                echo "unsynced: frames beat the $frames_refresh_hz Hz refresh"
+            else
+                echo "unsynced: the $frames_work_us us of work fills most of a $frames_refresh_hz Hz refresh, so the frames cannot show the wait was off"
+            fi
         fi
     fi
 
