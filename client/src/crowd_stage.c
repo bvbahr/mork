@@ -33,6 +33,7 @@ static const struct {
 } MEASURES[CROWD_MEASURES] = {
     [CROWD_SCRIPT] = { "cpu.actors.script", "ms" },
     [CROWD_PUMP] = { "cpu.actors.pump", "ms" },
+    [CROWD_SUBMIT] = { "cpu.submit", "ms" },
     [CROWD_FRAME] = { "cpu.frame", "ms" },
     [CROWD_GPU_ACTORS] = { "gpu.actors", "ms" },
     [CROWD_GPU_GROUND] = { "gpu.ground", "ms" },
@@ -227,6 +228,7 @@ static bool draw(CrowdStage *stage, uint64_t began_ns, double took[CROWD_MEASURE
         return false;
     }
 
+    uint64_t submit_began = now_ns();
     GpuTimes gpu = gpu_timer_frame(&stage->timer, stage->frame);
     took[CROWD_GPU_ACTORS] = gpu.milliseconds[GPU_UPLOAD] + gpu.milliseconds[GPU_ACTORS];
     took[CROWD_GPU_GROUND] = gpu.milliseconds[GPU_GROUND];
@@ -248,6 +250,7 @@ static bool draw(CrowdStage *stage, uint64_t began_ns, double took[CROWD_MEASURE
     draw_text(stage, view.rows);
     sdtx_draw();
     sg_end_pass();
+    took[CROWD_SUBMIT] = since_ms(submit_began);
     took[CROWD_FRAME] = since_ms(began_ns);
     return true;
 }

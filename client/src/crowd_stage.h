@@ -23,9 +23,13 @@ typedef enum {
     CROWD_DONE
 } CrowdStep;
 
+/* What a frame is timed by. The submit is the frame's graphics calls, with whatever the driver
+   waits for in them; the frame runs from before the core's pump to the end of the pass, before
+   the swap. */
 typedef enum {
     CROWD_SCRIPT,
     CROWD_PUMP,
+    CROWD_SUBMIT,
     CROWD_FRAME,
     CROWD_GPU_ACTORS,
     CROWD_GPU_GROUND,
