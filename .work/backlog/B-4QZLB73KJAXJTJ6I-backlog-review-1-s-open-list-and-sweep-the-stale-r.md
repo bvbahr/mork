@@ -9,3 +9,4 @@ review-1's "backlog now" list (persistence engine, mod asset distribution, local
 
 ## Notes
 Work through the lists in the review: record or drop each, replace stale decisions rather than amend, fix the read_if lines, merge or drop the backlog items.
+- D-7RVPLTDD2HBAZ6VM still says UI mods and the base UI are Janet, while D-XWZZ4ZLC54CTEBWR (the UI spike) and the founding decisions chose Luau; supersede D-7RVPLTDD2HBAZ6VM with its sim-surface and no-pushed-code parts and Luau for UI.
