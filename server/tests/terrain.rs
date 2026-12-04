@@ -1,15 +1,17 @@
 //! An edit reaches the drawn terrain: the server edits a chunk a client holds and draws, and the
 //! client's workers light and mesh it again within a bound of frames, counted from the frame the
-//! edit arrives on, so the link's latency is not in it.
+//! edit arrives on, so the link's latency is not in it. And a chunk is drawn when its neighbours are
+//! refused after it arrives, as it would be had they arrived.
 
 mod support;
 
 use std::time::Duration;
 
+use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
-use support::{ScriptedClient, start_server};
+use support::{ScriptedClient, start_server, start_server_with};
 
 const TICK_HZ: u32 = 30;
 /// The chunk at the surface where the shipped content's visit starts, and every chunk around it.
@@ -70,4 +72,32 @@ fn an_edit_is_drawn_within_a_few_frames_of_its_arrival() {
         client.mesh_version(CENTRE).is_some_and(|version| version >= edit.version)
     });
     println!("the edit was drawn {frames} frames after it arrived; mesh jobs {}", client.mesh_timing());
+}
+
+/// The latency the client's wants for the neighbours take to the server, which holds their refusals
+/// back until the centre has arrived and waits for them.
+const WANT_LATENCY: Duration = Duration::from_millis(100);
+
+#[test]
+fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
+    // A view of no metres follows one chunk, so every want past the first is refused.
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        (content.world.view_horizontal_m, content.world.view_vertical_m) = (0, 0);
+        content
+    });
+    let link = LinkConditions::new(WANT_LATENCY, 0.0, 1).expect("a valid link");
+    let mut client = ScriptedClient::start(Some(link));
+    client.connect(server.local_addr());
+    client.pump_until("the welcome", |view| view.state == mork_capi::state::MorkConnState::Connected);
+    client.begin_world(&SPEC);
+    client.want(CENTRE);
+    client.view();
+    // The centre's answer is on its way back before the neighbours are asked for, so it is held and
+    // waits for them before their refusals arrive.
+    std::thread::sleep(2 * WANT_LATENCY);
+    for pos in window().filter(|pos| *pos != CENTRE) {
+        client.want(pos);
+    }
+    frames_until(&mut client, SETTLE_FRAMES, |client| client.mesh_version(CENTRE).is_some());
+    assert_eq!(client.view().world.wants_refused, 26, "every neighbour was refused");
 }
