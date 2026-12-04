@@ -8,12 +8,19 @@ mkdir -p "$run_dir"
 cd "$here"
 
 # The software renderer draws the shipped view a few frames a second, and the core takes chunks in
-# a bounded batch a frame, so the client visits a small view: the shipped content with the
-# small-view folder's client laid over it.
+# a bounded batch a frame, so the client visits a small view: the shipped content with only the
+# visit's radius made small.
+small_view_radius=2
 small_view=$run_dir/small-view-content
 rm -rf -- "$small_view"
 cp -R content "$small_view"
-cp scripts/test-content-small-view/client.json "$small_view/"
+node -e '
+const fs = require("fs");
+const [path, radius] = process.argv.slice(1);
+const client = JSON.parse(fs.readFileSync(path, "utf8"));
+client.visit.chunks.radius = Number(radius);
+fs.writeFileSync(path, JSON.stringify(client, null, 2) + "\n");
+' "$small_view/client.json" "$small_view_radius"
 
 server_start "$run_dir/window-smoke-server.log" 60
 log=$run_dir/window-smoke-client.log

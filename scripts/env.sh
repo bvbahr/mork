@@ -48,9 +48,7 @@ world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 # to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
 # a hung run cannot hold the machine. The server is stopped when the script exits.
 server_start() {
-    # The background server truncates its log only once it runs; a log left by an earlier run would
-    # name that run's address until then.
-    rm -f -- "$1"
+    server_log_fresh "$1"
     if [ -n "${2:-}" ]; then
         timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
     else
@@ -58,15 +56,32 @@ server_start() {
     fi
     server_pid=$!
     trap 'kill "$server_pid" 2> /dev/null || true' EXIT
-    address=""
-    for _ in $(seq 100); do
-        address=$(awk '/^listening /{print $2}' "$1")
-        [ -n "$address" ] && return 0
-        sleep 0.1
-    done
+    address=$(server_log_address "$1") && return 0
     echo "the server did not start" >&2
     cat "$1" >&2
     exit 1
+}
+
+# server_log_fresh <log>: empties the log a server is about to be started on. The background server
+# truncates it only once it runs, so until then a log left by an earlier run would name that run's
+# address, and a log removed instead would not be there to read.
+server_log_fresh() {
+    : > "$1"
+}
+
+# server_log_address <log>: prints the address the server logging to <log> listens on, once it says
+# so, within ten seconds; fails if it does not.
+server_log_address() {
+    for _ in $(seq 100); do
+        # A server under wine ends its lines with carriage returns.
+        server_log_listening=$(tr -d '\r' < "$1" | awk '/^listening /{print $2}')
+        if [ -n "$server_log_listening" ]; then
+            echo "$server_log_listening"
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
 }
 
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging

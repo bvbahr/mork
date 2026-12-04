@@ -30,17 +30,11 @@ trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
 # server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
-    # The background server truncates its log only once it runs; a log left by an earlier run would
-    # name that run's address until then.
-    rm -f -- "$server_log"
+    server_log_fresh "$server_log"
     # shellcheck disable=SC2086 # the runner is a command or empty
     timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions "${2:-1}" --content "${3:-content}" > "$server_log" 2>&1 &
     server_pid=$!
-    for _ in $(seq 100); do
-        server_addr=$(tr -d '\r' < "$server_log" | awk '/^listening /{print $2}')
-        [ -z "$server_addr" ] || return 0
-        sleep 0.1
-    done
+    server_addr=$(server_log_address "$server_log") && return 0
     echo "server $1 did not start; log:" >&2
     cat "$server_log" >&2
     return 1
