@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
+use mork_core::metrics::MorkSummary;
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
@@ -24,7 +25,9 @@ use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::ChunkPos;
 use tokio::runtime::{Builder, Runtime};
 
-pub const MORK_API_VERSION: u32 = 2;
+use crate::timings::{MorkTiming, Timings};
+
+pub const MORK_API_VERSION: u32 = 3;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -184,6 +187,7 @@ pub struct CoreApi {
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
+    timings: Timings,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -261,6 +265,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
+            timings: Timings::default(),
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
@@ -448,8 +453,29 @@ impl CoreApi {
         MorkResult::Ok
     }
 
+    /// Counts a duration the client measured, for the timing whose code it names. Only the
+    /// client's own timings take one: the core measures the rest itself.
+    pub fn record_timing(&self, code: u32, duration: Duration) -> MorkResult {
+        match MorkTiming::from_code(code).filter(|timing| timing.is_the_clients()) {
+            Some(timing) if self.timings.record(timing, duration) => MorkResult::Ok,
+            _ => MorkResult::BadArgument,
+        }
+    }
+
+    /// What the timing whose code is given has counted so far.
+    pub fn timing_summary(&self, code: u32) -> Result<MorkSummary, MorkResult> {
+        let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
+        Ok(self.timings.summary(timing, self.pool))
+    }
+
     /// Advances the core: merges what the runtime has produced. Bounded, never blocks.
     pub fn pump(&mut self) {
+        let started = Instant::now();
+        self.pump_untimed();
+        self.timings.record(MorkTiming::Pump, started.elapsed());
+    }
+
+    fn pump_untimed(&mut self) {
         self.view.pumps += 1;
         for _ in 0..EVENTS_PER_PUMP {
             let Some(event) = self.shared.poll_event() else {

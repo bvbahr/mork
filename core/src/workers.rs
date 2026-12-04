@@ -22,7 +22,7 @@ use crate::clock;
 use crate::content::MAX_SLOTS;
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
-use crate::metrics::{Distribution, Histogram};
+use crate::metrics::{Distribution, Histogram, MorkSummary};
 use crate::session::{Job, JobKind, Outcome, Session, WorkerSide};
 use crate::world::chunk::{Blocks, air};
 use crate::world::codec;
@@ -148,6 +148,11 @@ impl Pool {
     /// How long jobs ran, and how long each took from its request to its completion.
     pub fn timings(&self) -> (Distribution, Distribution) {
         (self.service.snapshot(), self.latency.snapshot())
+    }
+
+    /// The same, summed up in place, without allocating.
+    pub fn summaries(&self) -> (MorkSummary, MorkSummary) {
+        (self.service.summary(), self.latency.summary())
     }
 
     fn next_job(&self) -> Option<u32> {

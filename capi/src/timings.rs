@@ -1,0 +1,123 @@
+//! The client's timings: what each named system on the main thread, the GPU and the workers take,
+//! counted where the budgets can read them as percentiles (D-CBCY4M2MH23FPM7A). The core times its
+//! own systems; the client times its own and hands the core the durations, so one histogram
+//! mechanism serves both languages and lives in the process block.
+
+use std::time::Duration;
+
+use mork_core::metrics::{Histogram, MorkSummary};
+use mork_core::workers::Pool;
+
+/// What a timing measures. The core measures the first ones itself; the client records the rest.
+/// Codes are appended, never renumbered: the client compiles them in.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MorkTiming {
+    /// One pump: the runtime's events merged and the replica advanced.
+    Pump = 0,
+    /// A worker's job, from its start to its end.
+    WorkerJob = 1,
+    /// A worker's job, from its request to its completion.
+    WorkerLatency = 2,
+    /// A frame's work on the main thread, from the frame's start to its commit.
+    Frame = 3,
+    /// From one frame's start to the next one's.
+    FrameInterval = 4,
+    /// The visit's step: what the client does with the view.
+    Visit = 5,
+    /// Recording the frame's draws.
+    Draw = 6,
+    /// The GPU's time on a frame, from timer queries.
+    Gpu = 7,
+}
+
+impl MorkTiming {
+    /// Every timing, in code order.
+    pub const ALL: [Self; 8] = [
+        Self::Pump,
+        Self::WorkerJob,
+        Self::WorkerLatency,
+        Self::Frame,
+        Self::FrameInterval,
+        Self::Visit,
+        Self::Draw,
+        Self::Gpu,
+    ];
+
+    /// The timing a code from C names; `None` for a code that names none.
+    pub fn from_code(code: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|timing| *timing as u32 == code)
+    }
+
+    /// Whether the client records it, rather than the core.
+    pub fn is_the_clients(self) -> bool {
+        !matches!(self, Self::Pump | Self::WorkerJob | Self::WorkerLatency)
+    }
+}
+
+/// The histograms of the timings the API thread records; the workers' live in their pool.
+#[derive(Default)]
+pub struct Timings {
+    pump: Histogram,
+    frame: Histogram,
+    frame_interval: Histogram,
+    visit: Histogram,
+    draw: Histogram,
+    gpu: Histogram,
+}
+
+impl Timings {
+    /// Counts a duration of one of the timings the API thread records; false for a worker's.
+    pub fn record(&self, timing: MorkTiming, duration: Duration) -> bool {
+        let histogram = match timing {
+            MorkTiming::Pump => &self.pump,
+            MorkTiming::Frame => &self.frame,
+            MorkTiming::FrameInterval => &self.frame_interval,
+            MorkTiming::Visit => &self.visit,
+            MorkTiming::Draw => &self.draw,
+            MorkTiming::Gpu => &self.gpu,
+            MorkTiming::WorkerJob | MorkTiming::WorkerLatency => return false,
+        };
+        histogram.record(duration);
+        true
+    }
+
+    /// What a timing has counted so far, read in place.
+    pub fn summary(&self, timing: MorkTiming, pool: &Pool) -> MorkSummary {
+        match timing {
+            MorkTiming::Pump => self.pump.summary(),
+            MorkTiming::Frame => self.frame.summary(),
+            MorkTiming::FrameInterval => self.frame_interval.summary(),
+            MorkTiming::Visit => self.visit.summary(),
+            MorkTiming::Draw => self.draw.summary(),
+            MorkTiming::Gpu => self.gpu.summary(),
+            MorkTiming::WorkerJob => pool.summaries().0,
+            MorkTiming::WorkerLatency => pool.summaries().1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_code_names_its_timing_and_no_other() {
+        for (code, timing) in MorkTiming::ALL.into_iter().enumerate() {
+            assert_eq!(timing as usize, code, "the list is in code order, with no gap");
+            assert_eq!(MorkTiming::from_code(timing as u32), Some(timing));
+        }
+        let past_the_end = u32::try_from(MorkTiming::ALL.len()).expect("a few timings");
+        assert_eq!(MorkTiming::from_code(past_the_end), None);
+    }
+
+    #[test]
+    fn the_api_thread_records_what_the_client_measures_and_the_pump() {
+        let (timings, pool) = (Timings::default(), Pool::new());
+        for timing in MorkTiming::ALL {
+            let recorded = timings.record(timing, Duration::from_micros(5));
+            assert_eq!(recorded, timing.is_the_clients() || timing == MorkTiming::Pump, "{timing:?}");
+            assert_eq!(timings.summary(timing, &pool).count, u64::from(recorded), "{timing:?}");
+        }
+    }
+}
