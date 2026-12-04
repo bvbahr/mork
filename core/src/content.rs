@@ -269,8 +269,8 @@ pub struct ServerWorldContent {
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
     pub generation_threads: u32,
-    /// How many chunks' digests a client hears each tick, round-robin: how fast a lost edit is
-    /// noticed against what the steady-state bandwidth costs.
+    /// How many chunks' digests, and how many columns' heights' digests, a client hears each tick,
+    /// round-robin: how fast a lost edit is noticed against what the steady-state bandwidth costs.
     pub digests_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
@@ -283,6 +283,13 @@ impl ServerWorldContent {
         let reach = |metres: u32| u64::from(metres.div_ceil(CHUNK_EDGE_METRES));
         let (across, tall) = (2 * reach(self.view_horizontal_m) + 1, 2 * reach(self.view_vertical_m) + 1);
         u32::try_from(across * across * tall).unwrap_or(u32::MAX)
+    }
+
+    /// The columns a client follows when it sees the whole view: those of its chunks, and the ring
+    /// around them that the outermost chunks are lit from.
+    pub fn max_column_subscriptions(&self) -> u32 {
+        let across = 2 * (u64::from(self.view_horizontal_m.div_ceil(CHUNK_EDGE_METRES)) + 1) + 1;
+        u32::try_from(across * across).unwrap_or(u32::MAX)
     }
 }
 
@@ -1140,6 +1147,7 @@ mod tests {
         let shipped = ServerContent::load(&shipped()).expect("the shipped server content loads");
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks.
         assert_eq!(shipped.world.max_subscriptions(), 33 * 33 * 13);
+        assert_eq!(shipped.world.max_column_subscriptions(), 35 * 35, "the view's columns and the ring around them");
         let near = ServerWorldContent { view_horizontal_m: 1, view_vertical_m: 0, ..shipped.world };
         assert_eq!(near.max_subscriptions(), 9, "a view reaches whole chunks, and 1 m reaches into the next");
     }

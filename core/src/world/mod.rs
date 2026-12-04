@@ -22,9 +22,10 @@ pub mod coords;
 pub mod hash;
 pub mod light;
 pub mod mesh;
+pub mod sky;
 pub mod store;
 pub mod table;
 pub mod worldgen;
 
 pub use chunk::{Blocks, VoxelWidth};
-pub use coords::{ChunkPos, VoxelPos};
+pub use coords::{ChunkPos, ColumnPos, VoxelPos};
