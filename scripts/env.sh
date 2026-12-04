@@ -67,11 +67,12 @@ server_start() {
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
-# two apart, and returns the client's status.
+# two apart, and returns the client's status. Its own names start window_, as the scripts that
+# source this file have theirs.
 window_client() {
-    log=$1 seconds=$2
+    window_log=$1 window_seconds=$2
     shift 2
-    client=$(variant_dir linux)/client-window
+    window_binary=$(variant_dir linux)/client-window
     if [ -n "${MORK_DISPLAY:-}" ]; then
         # A screen that has gone to sleep holds presentation to about once a second, so its frames
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.
@@ -82,9 +83,16 @@ window_client() {
             return 1
         fi
         render_path="window on X display $MORK_DISPLAY"
-        DISPLAY=$MORK_DISPLAY timeout "$seconds" "$client" "$@" > "$log" 2>&1
+        DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1
     else
         render_path="window under Xvfb"
-        timeout "$seconds" xvfb-run -a -s "-screen 0 3840x2160x24" "$client" "$@" > "$log" 2>&1
+        timeout "$window_seconds" xvfb-run -a -s "-screen 0 3840x2160x24" "$window_binary" "$@" > "$window_log" 2>&1
     fi
+}
+
+# display_refresh_hz: the refresh rate of the mode in use on the first output of the X display
+# MORK_DISPLAY names, as xrandr marks it with a star; nothing when there is none to read.
+display_refresh_hz() {
+    DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
+        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $i; exit } }'
 }
