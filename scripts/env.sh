@@ -41,3 +41,58 @@ client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
 # The optimised world scenarios are a third artefact, with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
+
+# server_start <log> [seconds]: starts the Linux server for one session on a free local port, logging
+# to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
+# a hung run cannot hold the machine. The server is stopped when the script exits.
+server_start() {
+    if [ -n "${2:-}" ]; then
+        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
+    else
+        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
+    fi
+    server_pid=$!
+    trap 'kill "$server_pid" 2> /dev/null || true' EXIT
+    address=""
+    for _ in $(seq 100); do
+        address=$(awk '/^listening /{print $2}' "$1")
+        [ -n "$address" ] && return 0
+        sleep 0.1
+    done
+    echo "the server did not start" >&2
+    cat "$1" >&2
+    exit 1
+}
+
+# window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
+# to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
+# software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
+# two apart, and returns the client's status. Its own names start window_, as the scripts that
+# source this file have theirs.
+window_client() {
+    window_log=$1 window_seconds=$2
+    shift 2
+    window_binary=$(variant_dir linux)/client-window
+    if [ -n "${MORK_DISPLAY:-}" ]; then
+        # A screen that has gone to sleep holds presentation to about once a second, so its frames
+        # would measure the sleep: it is woken, and a run on one that stays asleep fails.
+        DISPLAY=$MORK_DISPLAY xset dpms force on || { echo "could not wake X display $MORK_DISPLAY" >&2; return 1; }
+        DISPLAY=$MORK_DISPLAY xset s reset
+        if DISPLAY=$MORK_DISPLAY xset q | grep -Eq 'Monitor is (Off|Standby|Suspend)'; then
+            echo "X display $MORK_DISPLAY stays asleep" >&2
+            return 1
+        fi
+        render_path="window on X display $MORK_DISPLAY"
+        DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1
+    else
+        render_path="window under Xvfb"
+        timeout "$window_seconds" xvfb-run -a -s "-screen 0 3840x2160x24" "$window_binary" "$@" > "$window_log" 2>&1
+    fi
+}
+
+# display_refresh_hz: the refresh rate of the mode in use on the first output of the X display
+# MORK_DISPLAY names, as xrandr marks it with a star; nothing when there is none to read.
+display_refresh_hz() {
+    DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
+        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $i; exit } }'
+}

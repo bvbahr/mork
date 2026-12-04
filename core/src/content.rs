@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::protocol::MAX_DIGESTS;
+use crate::world::ChunkPos;
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // 40
@@ -165,8 +166,35 @@ pub struct WindowContent {
 pub struct VisitContent {
     /// Server ticks a visit listens to before it leaves.
     pub ticks: u32,
-    /// How long a visit may take in all before it is given up as hung.
+    /// How long a visit may wait, beyond the time its ticks take to come, before it is given up as
+    /// hung: a visit asked for more ticks is not more likely to hang.
     pub timeout_ms: u32,
+    pub chunks: VisitChunksContent,
+}
+
+/// The chunks a visit holds: a cube of them around a centre, in chunk coordinates.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct VisitChunksContent {
+    pub centre: [i32; 3],
+    /// Chunks on each side of the centre; 0 is the centre alone.
+    pub radius: u32,
+}
+
+impl VisitChunksContent {
+    /// How many chunks the cube holds; `None` past what a count can say.
+    pub fn count(&self) -> Option<u64> {
+        (2 * u64::from(self.radius) + 1).checked_pow(3)
+    }
+
+    /// Whether every chunk of the cube lies inside the world: whether its two far corners do.
+    fn in_world(&self) -> bool {
+        let corner = |sign: i64| {
+            let [x, y, z] = self.centre.map(|at| i32::try_from(i64::from(at) + sign * i64::from(self.radius)).ok());
+            matches!((x, y, z), (Some(x), Some(y), Some(z)) if ChunkPos::new(x, y, z).in_world())
+        };
+        corner(-1) && corner(1)
+    }
 }
 
 /// What the client holds of the world: its session block is sized from these and the server's
@@ -205,7 +233,21 @@ impl Content for ClientContent {
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
-        within("visit.timeout_ms", self.visit.timeout_ms, u32::MAX)
+        within("visit.timeout_ms", self.visit.timeout_ms, u32::MAX)?;
+        let chunks = self.visit.chunks;
+        if chunks.count().is_none_or(|count| count > u64::from(self.world.resident_chunks)) {
+            return Err(format!(
+                "visit.chunks of radius {} holds more than world.resident_chunks {}",
+                chunks.radius, self.world.resident_chunks
+            ));
+        }
+        if !chunks.in_world() {
+            return Err(format!(
+                "visit.chunks of radius {} around {:?} reaches out of the world",
+                chunks.radius, chunks.centre
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -286,14 +328,31 @@ mod tests {
         assert!(!threads(0) && !threads(MAX_GENERATION_THREADS + 1));
     }
 
+    fn client_with(width: u32, chunks: &str, resident: u32, spare: u32) -> Result<ClientContent, String> {
+        ClientContent::parse(&format!(
+            r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
+                "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
+                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}}}}}"#
+        ))
+    }
+
+    #[test]
+    fn a_visit_holds_chunks_inside_the_world_and_its_resident_ones() {
+        let visit = |centre: &str, radius: u32, resident: u32| {
+            client_with(1280, &format!(r#"{{"centre": {centre}, "radius": {radius}}}"#), resident, 8).is_ok()
+        };
+        assert!(visit("[0, 1, 0]", 0, 1));
+        assert!(visit("[0, 1, 0]", 1, 27));
+        assert!(!visit("[0, 1, 0]", 1, 26), "27 chunks do not fit 26");
+        assert!(!visit("[0, 1, 0]", u32::MAX, MAX_SLOTS - 8));
+        assert!(!visit("[0, 1000000, 0]", 0, 1), "above the world");
+        assert!(!visit(&format!("[{}, 1, 0]", i32::MAX), 1, 27), "past the world's edge");
+    }
+
     #[test]
     fn a_window_must_have_a_size_and_the_slots_must_fit() {
         let client = |width: u32, resident: u32, spare: u32| {
-            ClientContent::parse(&format!(
-                r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
-                    "visit": {{"ticks": 20, "timeout_ms": 30000}},
-                    "world": {{"resident_chunks": {resident}, "spare_slots": {spare}}}}}"#
-            ))
+            client_with(width, r#"{"centre": [0, 1, 0], "radius": 0}"#, resident, spare)
         };
         assert!(client(1280, 64, 8).is_ok());
         assert!(client(0, 64, 8).is_err());

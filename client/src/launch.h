@@ -37,13 +37,15 @@ uint64_t visit_ticks(const Options *options, const MorkSettings *settings);
 
 typedef struct Host {
     void *block;
+    uint64_t block_bytes;
     MorkCore *core;
 } Host;
 
 /* Installs the crash log when the options name one, and starts the core. False, after saying why
    on stderr, on refusal. */
 bool host_open(Host *host, const Options *options, const MorkSettings *settings);
-/* Stops the core and frees its block. Safe on a host that did not open. */
-void host_close(Host *host);
+/* Stops the core and frees its block. Safe on a host that did not open. False when the core did
+   not stop: it may still run on every block it was given, so none of them may be freed. */
+bool host_close(Host *host);
 
 #endif

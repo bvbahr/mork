@@ -7,6 +7,7 @@
 
 #include "crash_log.h"
 #include "platform.h"
+#include "report.h"
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
@@ -163,10 +164,12 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         host_close(host);
         return false;
     }
+    host->block_bytes = footprint.bytes;
+    report_block_frozen("process", host->block_bytes);
     return true;
 }
 
-void host_close(Host *host)
+bool host_close(Host *host)
 {
     if (host->core != nullptr) {
         MorkResult stopped = mork_core_shutdown(host->core);
@@ -175,9 +178,11 @@ void host_close(Host *host)
             fprintf(stderr, "the core did not shut down (result %u); its block is left allocated\n",
                     (unsigned)stopped);
             memset(host, 0, sizeof *host);
-            return;
+            return false;
         }
+        report_block_freed(host->block_bytes);
     }
     block_free(host->block);
     memset(host, 0, sizeof *host);
+    return true;
 }

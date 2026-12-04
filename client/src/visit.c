@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "platform.h"
+#include "report.h"
 
 static void visit_log(Visit *visit, const char *format, ...)
 {
@@ -19,14 +20,17 @@ static void visit_log(Visit *visit, const char *format, ...)
     fflush(stdout);
 }
 
-void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted, uint64_t timeout_ms)
+void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
+                const MorkSettings *settings)
 {
     memset(visit, 0, sizeof *visit);
     visit->core = core;
     visit->address = address;
     visit->ticks_wanted = ticks_wanted;
-    visit->timeout_ms = timeout_ms;
-    visit->deadline_ms = now_ms() + timeout_ms;
+    visit->spec = settings->session;
+    memcpy(visit->centre, settings->visit_centre, sizeof visit->centre);
+    visit->radius = settings->visit_radius;
+    visit->deadline_ms = now_ms() + settings->visit_timeout_ms;
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
 }
@@ -34,6 +38,22 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
 bool visit_done(const Visit *visit)
 {
     return visit->stage == VISIT_DONE;
+}
+
+void visit_release(Visit *visit)
+{
+    if (visit->session_block != nullptr) {
+        block_free(visit->session_block);
+        report_block_freed(visit->session_bytes);
+        visit->session_block = nullptr;
+    }
+}
+
+/* The content check has bounded the cube by the session's resident chunks, so its count fits. */
+static uint32_t chunks_wanted(const Visit *visit)
+{
+    uint32_t edge = 2 * visit->radius + 1;
+    return edge * edge * edge;
 }
 
 const char *visit_log_line(const Visit *visit, int i)
@@ -62,6 +82,84 @@ static void finish(Visit *visit, const MorkView *view)
     visit->stage = VISIT_DONE;
 }
 
+/* Gives the core a block for the session, and asks for the visit's chunks. False, after failing
+   the visit, on any refusal; a block given stays the visit's to free. */
+static bool open_session(Visit *visit)
+{
+    MorkAnnouncement announcement = {};
+    MorkFootprint footprint = {};
+    if (mork_core_stub_announcement(&announcement) != MorkResult_Ok
+        || mork_core_session_footprint(&visit->spec, &announcement, &footprint) != MorkResult_Ok) {
+        fail(visit, "the core refused the session's spec");
+        return false;
+    }
+    visit->session_block = block_alloc(footprint.bytes, footprint.alignment);
+    if (visit->session_block == nullptr) {
+        fail(visit, "no memory for the session's block");
+        return false;
+    }
+    if (mork_core_session_begin(visit->core, visit->session_block, footprint.bytes, &visit->spec, &announcement)
+        != MorkResult_Ok) {
+        block_free(visit->session_block);
+        visit->session_block = nullptr;
+        fail(visit, "the core refused the session");
+        return false;
+    }
+    visit->session_bytes = footprint.bytes;
+    report_block_frozen("session", visit->session_bytes);
+    int32_t reach = (int32_t)visit->radius;
+    for (int32_t x = -reach; x <= reach; x++) {
+        for (int32_t y = -reach; y <= reach; y++) {
+            for (int32_t z = -reach; z <= reach; z++) {
+                if (mork_core_want_chunk(visit->core, visit->centre[0] + x, visit->centre[1] + y,
+                                         visit->centre[2] + z)
+                    != MorkResult_Ok) {
+                    fail(visit, "the core refused a chunk");
+                    return false;
+                }
+            }
+        }
+    }
+    visit_log(visit, "holding a session of %" PRIu64 " bytes, wanting %" PRIu32 " chunks", visit->session_bytes,
+              chunks_wanted(visit));
+    return true;
+}
+
+static void listen_step(Visit *visit, const MorkView *view)
+{
+    if (view->state == MorkConnState_Failed) {
+        fail(visit, "the connection failed");
+        return;
+    }
+    if (view->state == MorkConnState_Closed) {
+        fail(visit, "the server ended the session early");
+        return;
+    }
+    if (view->world.wants_refused > 0) {
+        fail(visit, "the server refused a chunk");
+        return;
+    }
+    if (!visit->first_chunk && view->world.chunks_resident > 0) {
+        visit->first_chunk = true;
+        report_mark("connect-to-first-chunk", visit->connect_ns);
+    }
+    /* Playable until slice 6 says more: every chunk the visit wants is in. */
+    if (!visit->playable && view->world.chunks_resident >= chunks_wanted(visit)) {
+        visit->playable = true;
+        report_mark("connect-to-playable", visit->connect_ns);
+    }
+    if (view->ticks_received < visit->ticks_wanted || !visit->playable) {
+        return;
+    }
+    visit_log(visit, "heard %" PRIu64 " ticks, up to server tick %" PRIu64 ", holding %" PRIu32 " chunks",
+              view->ticks_received, view->last_server_tick, view->world.chunks_resident);
+    if (mork_core_session_end(visit->core) != MorkResult_Ok || mork_core_disconnect(visit->core) != MorkResult_Ok) {
+        fail(visit, "could not leave");
+        return;
+    }
+    visit->stage = VISIT_LEAVE;
+}
+
 void visit_step(Visit *visit)
 {
     const MorkView *view = mork_core_view(visit->core);
@@ -77,6 +175,7 @@ void visit_step(Visit *visit)
     }
     switch (visit->stage) {
     case VISIT_CONNECT:
+        visit->connect_ns = now_ns();
         if (mork_core_connect(visit->core, visit->address) != MorkResult_Ok) {
             fail(visit, "connect refused");
             return;
@@ -87,28 +186,23 @@ void visit_step(Visit *visit)
     case VISIT_JOIN:
         if (view->state == MorkConnState_Connected) {
             visit_log(visit, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
-            visit->stage = VISIT_LISTEN;
+            /* The time limit is for the waits; the ticks asked for take the time they take. */
+            if (view->server_tick_hz > 0) {
+                visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
+            }
+            if (open_session(visit)) {
+                visit->stage = VISIT_LISTEN;
+            }
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "could not join");
         }
         break;
     case VISIT_LISTEN:
-        if (view->state == MorkConnState_Failed) {
-            fail(visit, "the connection failed");
-        } else if (view->state == MorkConnState_Closed) {
-            fail(visit, "the server ended the session early");
-        } else if (view->ticks_received >= visit->ticks_wanted) {
-            visit_log(visit, "heard %" PRIu64 " ticks, up to server tick %" PRIu64, view->ticks_received,
-                      view->last_server_tick);
-            if (mork_core_disconnect(visit->core) != MorkResult_Ok) {
-                fail(visit, "could not leave");
-                return;
-            }
-            visit->stage = VISIT_LEAVE;
-        }
+        listen_step(visit, view);
         break;
     case VISIT_LEAVE:
-        if (view->state == MorkConnState_Closed) {
+        if (view->state == MorkConnState_Closed && view->session == MorkSessionState_Absent) {
+            visit_release(visit);
             finish(visit, view);
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "the connection failed while leaving");

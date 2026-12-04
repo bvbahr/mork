@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
+use mork_core::metrics::MorkSummary;
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
@@ -24,7 +25,9 @@ use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::ChunkPos;
 use tokio::runtime::{Builder, Runtime};
 
-pub const MORK_API_VERSION: u32 = 2;
+use crate::timings::{MorkTiming, Timings};
+
+pub const MORK_API_VERSION: u32 = 3;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -169,6 +172,7 @@ pub struct MorkView {
 pub struct MorkCore {
     shared: Shared,
     pool: Pool,
+    timings: Timings,
     api: CoreApi,
 }
 
@@ -184,6 +188,7 @@ pub struct CoreApi {
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
+    timings: &'static Timings,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -242,12 +247,15 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     let handle = runtime.handle().clone();
     let at = core.as_ptr();
     // SAFETY: the block is large enough and aligned, checked above. `shared` is written first,
-    // in its place, because `api` refers to it; the block outlives the runtime, which `shutdown`
+    // in its place, because `api` refers to it, as it does to the pool and the timings, which are
+    // made in their places too; the block outlives the runtime, which `shutdown`
     // ends before the client frees it.
     unsafe {
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
         addr_of_mut!((*at).pool).write(Pool::new());
+        Timings::init_in_place(addr_of_mut!((*at).timings));
+        let timings: &'static Timings = &*addr_of!((*at).timings);
         let shared: &'static Shared = &*addr_of!((*at).shared);
         let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
         let pool: &'static Pool = &*pool_at.as_ptr();
@@ -261,6 +269,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
+            timings,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
@@ -448,8 +457,30 @@ impl CoreApi {
         MorkResult::Ok
     }
 
+    /// Counts a duration the client measured, for the timing whose code it names. Only the
+    /// client's own timings take one: the core measures the rest itself.
+    pub fn record_timing(&self, code: u32, duration: Duration) -> MorkResult {
+        if MorkTiming::from_code(code).is_some_and(|timing| self.timings.record_clients(timing, duration)) {
+            MorkResult::Ok
+        } else {
+            MorkResult::BadArgument
+        }
+    }
+
+    /// What the timing whose code is given has counted so far.
+    pub fn timing_summary(&self, code: u32) -> Result<MorkSummary, MorkResult> {
+        let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
+        Ok(self.timings.summary(timing, self.pool))
+    }
+
     /// Advances the core: merges what the runtime has produced. Bounded, never blocks.
     pub fn pump(&mut self) {
+        let started = Instant::now();
+        self.pump_untimed();
+        self.timings.record_pump(started.elapsed());
+    }
+
+    fn pump_untimed(&mut self) {
         self.view.pumps += 1;
         for _ in 0..EVENTS_PER_PUMP {
             let Some(event) = self.shared.poll_event() else {

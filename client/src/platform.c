@@ -1,17 +1,43 @@
-/* nanosleep is POSIX, which strict C17 hides. */
+/* nanosleep, clock_gettime and sysconf are POSIX, which strict C17 hides. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "platform.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
 #include <malloc.h>
 #include <windows.h>
+/* After windows.h, which it builds on. */
+#include <psapi.h>
 #else
 #include <time.h>
+#include <unistd.h>
 #endif
+
+#ifdef _WIN32
+/* FILETIME counts in units of 100 ns. */
+constexpr uint64_t FILETIME_HZ = 10000000u;
+
+static uint64_t filetime_units(FILETIME time)
+{
+    return (uint64_t)time.dwHighDateTime << 32 | time.dwLowDateTime;
+}
+#else
+/* The fields of /proc/self/stat after the command's closing parenthesis that come before the
+   process's start time: proc(5) numbers it 22, and the first after the parenthesis 3. */
+constexpr int STAT_FIELDS_BEFORE_START = 22 - 3;
+/* Enough for /proc/self/stat whole: a command name of at most 16 bytes, and 52 numbers. */
+constexpr size_t STAT_CAPACITY = 1024;
+#endif
+
+uint64_t ticks_to_ns(uint64_t ticks, uint64_t hertz)
+{
+    return ticks / hertz * NANOS_PER_SECOND + ticks % hertz * NANOS_PER_SECOND / hertz;
+}
 
 void *block_alloc(size_t bytes, size_t alignment)
 {
@@ -47,13 +73,133 @@ void sleep_ms(unsigned milliseconds)
 #endif
 }
 
-uint64_t now_ms(void)
+uint64_t now_ns(void)
 {
 #ifdef _WIN32
-    return GetTickCount64();
+    LARGE_INTEGER count;
+    LARGE_INTEGER frequency;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&frequency);
+    return ticks_to_ns((uint64_t)count.QuadPart, (uint64_t)frequency.QuadPart);
 #else
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+    return (uint64_t)now.tv_sec * NANOS_PER_SECOND + (uint64_t)now.tv_nsec;
+#endif
+}
+
+uint64_t now_ms(void)
+{
+    return now_ns() / NANOS_PER_MILLI;
+}
+
+#ifdef _WIN32
+/* GetThreadTimes is counted at each scheduler tick. QueryThreadCycleTime is finer but counts
+   cycles at a rate Windows does not tell, which would make its nanoseconds a guess. */
+const char *const THREAD_CPU_CLOCK = "thread cpu, per scheduler tick";
+#else
+const char *const THREAD_CPU_CLOCK = "thread cpu";
+#endif
+
+bool thread_cpu_ns(uint64_t *out)
+{
+#ifdef _WIN32
+    FILETIME created;
+    FILETIME exited;
+    FILETIME kernel;
+    FILETIME user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        return false;
+    }
+    *out = ticks_to_ns(filetime_units(kernel) + filetime_units(user), FILETIME_HZ);
+    return true;
+#else
+    struct timespec used;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used) != 0) {
+        return false;
+    }
+    *out = (uint64_t)used.tv_sec * NANOS_PER_SECOND + (uint64_t)used.tv_nsec;
+    return true;
+#endif
+}
+
+bool process_age_ns(uint64_t *out)
+{
+#ifdef _WIN32
+    FILETIME created;
+    FILETIME exited;
+    FILETIME kernel;
+    FILETIME user;
+    FILETIME now;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        return false;
+    }
+    GetSystemTimePreciseAsFileTime(&now);
+    if (filetime_units(now) < filetime_units(created)) {
+        return false;
+    }
+    *out = ticks_to_ns(filetime_units(now) - filetime_units(created), FILETIME_HZ);
+    return true;
+#else
+    /* The start is in clock ticks since boot, on the clock CLOCK_BOOTTIME reads. */
+    FILE *stat = fopen("/proc/self/stat", "r");
+    if (stat == nullptr) {
+        return false;
+    }
+    char text[STAT_CAPACITY];
+    size_t length = fread(text, 1, sizeof text - 1, stat);
+    fclose(stat);
+    text[length] = '\0';
+    /* The command may hold spaces and parentheses; the last parenthesis closes it. */
+    const char *field = strrchr(text, ')');
+    if (field == nullptr) {
+        return false;
+    }
+    field++;
+    for (int skipped = 0; skipped < STAT_FIELDS_BEFORE_START; skipped++) {
+        field += strspn(field, " ");
+        field += strcspn(field, " ");
+    }
+    char *end = nullptr;
+    uint64_t start_ticks = strtoull(field, &end, 10);
+    long hertz = sysconf(_SC_CLK_TCK);
+    struct timespec now;
+    if (end == field || hertz <= 0 || clock_gettime(CLOCK_BOOTTIME, &now) != 0) {
+        return false;
+    }
+    uint64_t start = ticks_to_ns(start_ticks, (uint64_t)hertz);
+    uint64_t since_boot = (uint64_t)now.tv_sec * NANOS_PER_SECOND + (uint64_t)now.tv_nsec;
+    if (since_boot < start) {
+        return false;
+    }
+    *out = since_boot - start;
+    return true;
+#endif
+}
+
+bool resident_bytes(uint64_t *out)
+{
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters;
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters)) {
+        return false;
+    }
+    *out = (uint64_t)counters.WorkingSetSize;
+    return true;
+#else
+    /* The second field of statm is the resident set, in pages. */
+    FILE *statm = fopen("/proc/self/statm", "r");
+    if (statm == nullptr) {
+        return false;
+    }
+    uint64_t pages = 0;
+    bool read = fscanf(statm, "%*s %" SCNu64, &pages) == 1;
+    fclose(statm);
+    long page_bytes = sysconf(_SC_PAGESIZE);
+    if (!read || page_bytes <= 0) {
+        return false;
+    }
+    *out = pages * (uint64_t)page_bytes;
+    return true;
 #endif
 }

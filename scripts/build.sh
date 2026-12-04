@@ -11,8 +11,8 @@ set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 
-headless_sources="platform crash_log launch visit headless_main"
-window_sources="platform crash_log launch visit window_main shot png gpu"
+headless_sources="platform crash_log launch visit report headless_main"
+window_sources="platform crash_log launch visit report window_main shot png gpu"
 build_window=yes
 sokol=$deps_dir/sokol
 
@@ -48,7 +48,8 @@ case "$variant" in
         cc="zig cc -target $windows_target"
         cflags="-O2 -g"
         # What Rust's std and the sockets need from Windows, from `rustc --print native-static-libs`.
-        ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind"
+        # psapi for the client's resident memory.
+        ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind -lpsapi"
         # Console subsystem with main(): the client prints to a terminal too.
         window_cflags="-DSOKOL_D3D11 -DSOKOL_WIN32_FORCE_MAIN"
         window_ldflags="-lgdi32 -lole32 -luser32 -lshell32 -ld3d11 -ldxgi -ldxguid"
