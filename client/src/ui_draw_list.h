@@ -19,9 +19,10 @@ constexpr int UI_LIST_MAX_LABEL = 64;
 constexpr int UI_LIST_MAX_LINE = 1024;
 /* The largest size or offset, in pixels, either way. */
 constexpr int UI_LIST_MAX_EXTENT = 4096;
-/* Every node adds at most three commands: its own, the one that ends it, and the one that places
-   it in a row; one more is the note on the node the budget refuses. */
-constexpr int UI_LIST_MAX_CMDS = 3 * UI_LIST_MAX_NODES + 1;
+/* Room for the most a node adds: its own command, the one that ends it, the one that places it in
+   a row and a note on its children. The build checks every command against it all the same, and
+   cuts the list where it is full, its open windows and groups still ended. */
+constexpr int UI_LIST_MAX_CMDS = 4 * UI_LIST_MAX_NODES;
 
 typedef enum : uint8_t {
     UI_DRAW_WINDOW, /* begins window `slot`; `end` indexes its end */
@@ -81,6 +82,7 @@ typedef enum : uint8_t {
     UI_CUT_NONE,
     UI_CUT_NODES, /* the walk stopped at UI_LIST_MAX_NODES */
     UI_CUT_TEXT,  /* and at UI_LIST_MAX_TEXT */
+    UI_CUT_CMDS,  /* and at UI_LIST_MAX_CMDS */
 } UiCut;
 
 typedef struct UiDrawList {

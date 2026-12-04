@@ -24,6 +24,8 @@ typedef struct Walk {
     lua_State *L;
     UiDrawList *out;
     int nodes;
+    /* Windows and groups begun and not yet ended: the room their ends are kept. */
+    uint32_t open;
 } Walk;
 
 /* A node of the tree: the table at stack index `value`. */
@@ -150,18 +152,54 @@ static bool append(Walk *w, const char *chars, size_t length)
     return true;
 }
 
-/* Adds a command whose text is everything appended since `text_start`. The list always has room:
-   no node adds more commands than UI_LIST_MAX_CMDS allows it. */
-static uint32_t add_cmd(Walk *w, UiDrawOp op, uint32_t text_start)
+static UiDrawCmd *put_cmd(Walk *w, UiDrawOp op, uint32_t text_start)
 {
-    uint32_t index = w->out->cmd_count++;
-    w->out->cmds[index] = (UiDrawCmd){ .op = op, .text = text_start, .length = w->out->text_used - text_start };
-    return index;
+    UiDrawCmd *cmd = &w->out->cmds[w->out->cmd_count++];
+    *cmd = (UiDrawCmd){ .op = op, .text = text_start, .length = w->out->text_used - text_start };
+    return cmd;
 }
 
-static uint32_t add_bare_cmd(Walk *w, UiDrawOp op)
+/* Whether the list has room for `count` more commands besides the ends it keeps; cuts it when not. */
+static bool room_for(Walk *w, uint32_t count)
+{
+    if (stopped(w)) {
+        return false;
+    }
+    if (w->out->cmd_count + w->open + count > UI_LIST_MAX_CMDS) {
+        w->out->cut = UI_CUT_CMDS;
+        return false;
+    }
+    return true;
+}
+
+/* Adds a command whose text is everything appended since `text_start`; nullptr, the list cut, when
+   it is full. */
+static UiDrawCmd *add_cmd(Walk *w, UiDrawOp op, uint32_t text_start)
+{
+    return room_for(w, 1) ? put_cmd(w, op, text_start) : nullptr;
+}
+
+static UiDrawCmd *add_bare_cmd(Walk *w, UiDrawOp op)
 {
     return add_cmd(w, op, w->out->text_used);
+}
+
+/* Begins a window or group, keeping room for its end; nullptr, the list cut, when there is none. */
+static UiDrawCmd *open_cmd(Walk *w, UiDrawOp op, uint32_t text_start)
+{
+    if (!room_for(w, 2)) {
+        return nullptr;
+    }
+    w->open++;
+    return put_cmd(w, op, text_start);
+}
+
+/* Ends what `begin` began, in the room kept for it, whether or not the list was cut since. */
+static void close_cmd(Walk *w, UiDrawCmd *begin, UiDrawOp op)
+{
+    w->open--;
+    begin->end = w->out->cmd_count;
+    put_cmd(w, op, w->out->text_used);
 }
 
 static bool is_continuation(uint8_t byte)
@@ -235,7 +273,7 @@ static void bad(Walk *w, int value, const char *why)
     }
     lua_settop(L, top);
     uint32_t start = w->out->text_used;
-    if (append(w, note, strlen(note))) {
+    if (room_for(w, 1) && append(w, note, strlen(note))) {
         add_cmd(w, UI_DRAW_BAD, start);
     }
 }
@@ -428,19 +466,25 @@ static void build_window(Walk *w, const Node *node)
     if (!append_label(w, title, UI_LIST_MAX_TITLE, "(untitled)")) {
         return;
     }
+    UiDrawCmd *begin = open_cmd(w, UI_DRAW_WINDOW, start);
+    if (begin == nullptr) {
+        return;
+    }
     w->out->windows[slot] = placement;
-    uint32_t begin = add_cmd(w, UI_DRAW_WINDOW, start);
-    w->out->cmds[begin].slot = (uint8_t)slot;
+    begin->slot = (uint8_t)slot;
     build_children(w, node, false);
-    w->out->cmds[begin].end = add_bare_cmd(w, UI_DRAW_WINDOW_END);
+    close_cmd(w, begin, UI_DRAW_WINDOW_END);
 }
 
 static void build_row(Walk *w, const Node *node)
 {
     /* A group, so that a row is one item to whatever holds it. */
-    uint32_t begin = add_bare_cmd(w, UI_DRAW_GROUP);
+    UiDrawCmd *begin = open_cmd(w, UI_DRAW_GROUP, w->out->text_used);
+    if (begin == nullptr) {
+        return;
+    }
     build_children(w, node, true);
-    w->out->cmds[begin].end = add_bare_cmd(w, UI_DRAW_GROUP_END);
+    close_cmd(w, begin, UI_DRAW_GROUP_END);
 }
 
 static void build_text(Walk *w, const Node *node)
@@ -460,8 +504,8 @@ static void build_text(Walk *w, const Node *node)
     if (!append_line(w, text)) {
         return;
     }
-    UiDrawCmd *cmd = &w->out->cmds[add_cmd(w, UI_DRAW_TEXT, start)];
-    if (wrapped == ATTR_OK) {
+    UiDrawCmd *cmd = add_cmd(w, UI_DRAW_TEXT, start);
+    if (cmd != nullptr && wrapped == ATTR_OK) {
         cmd->flags |= UI_DRAW_WRAP;
         cmd->w = (float)wrap;
     }
@@ -494,7 +538,10 @@ static void build_button(Walk *w, const Node *node)
     if (!append_label(w, label, UI_LIST_MAX_LABEL, "(unlabelled)")) {
         return;
     }
-    UiDrawCmd *cmd = &w->out->cmds[add_cmd(w, UI_DRAW_BUTTON, start)];
+    UiDrawCmd *cmd = add_cmd(w, UI_DRAW_BUTTON, start);
+    if (cmd == nullptr) {
+        return;
+    }
     cmd->id = id;
     cmd->intent = intent;
     if (attr_truthy(w, node, "disabled")) {
@@ -515,7 +562,10 @@ static void build_space(Walk *w, const Node *node)
         bad(w, node->value, "height is a number of pixels");
         return;
     }
-    w->out->cmds[add_bare_cmd(w, UI_DRAW_SPACE)].h = (float)height;
+    UiDrawCmd *cmd = add_bare_cmd(w, UI_DRAW_SPACE);
+    if (cmd != nullptr) {
+        cmd->h = (float)height;
+    }
 }
 
 typedef struct NodeKind {
