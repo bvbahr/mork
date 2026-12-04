@@ -4,7 +4,7 @@ date: 2026-12-04
 read_if:
   - you add a limit to what a client may ask the server for
 refs:
-  - server/src/world.rs
+  - server/src/sim.rs
 ---
 
 # D-6QHJOSKYWLWC7E27 A server refuses a want it will not serve with a reason the client sees, and keeps the client

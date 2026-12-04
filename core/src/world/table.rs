@@ -1,0 +1,123 @@
+//! A table from chunk positions to small values, of a capacity fixed when it is made: the server's
+//! per-client subscriptions and its edited chunks are looked up by position in tables that must
+//! never grow (D-PSG42SGCEEZ762OS). Open addressing at no more than half full, so a lookup is a
+//! probe or two, and no removal but `clear`, so no tombstones. The hash is fixed, so a table
+//! behaves the same in every run (D-276Z5EFVMZJ73CIW).
+
+use super::coords::ChunkPos;
+
+/// The table is full: its capacity is a refusal, never growth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableFull;
+
+type Entry<V> = Option<(ChunkPos, V)>;
+
+pub struct PosTable<V: Copy> {
+    entries: Box<[Entry<V>]>,
+    capacity: usize,
+    len: usize,
+}
+
+/// The slot count that keeps a table of `capacity` entries at most half full.
+const fn slots_for(capacity: usize) -> usize {
+    (capacity * 2).next_power_of_two()
+}
+
+fn hash(pos: ChunkPos) -> usize {
+    let mut h = 0x9e37_79b9_7f4a_7c15_u64;
+    for axis in [pos.x, pos.y, pos.z] {
+        h = (h ^ u64::from(axis as u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 29;
+    }
+    h as usize
+}
+
+impl<V: Copy> PosTable<V> {
+    /// A table that holds `capacity` entries, allocated now.
+    pub fn new(capacity: usize) -> Self {
+        Self { entries: vec![None; slots_for(capacity)].into_boxed_slice(), capacity, len: 0 }
+    }
+
+    /// The bytes a table of `capacity` entries allocates.
+    pub const fn bytes(capacity: usize) -> usize {
+        slots_for(capacity) * size_of::<Entry<V>>()
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The slot holding `pos`, or the empty one it would take. Probing ends: the table is never
+    /// more than half full.
+    fn find(&self, pos: ChunkPos) -> usize {
+        let mask = self.entries.len() - 1;
+        let mut at = hash(pos) & mask;
+        while self.entries[at].is_some_and(|(held, _)| held != pos) {
+            at = (at + 1) & mask;
+        }
+        at
+    }
+
+    pub fn get(&self, pos: ChunkPos) -> Option<V> {
+        self.entries[self.find(pos)].map(|(_, value)| value)
+    }
+
+    /// Sets the value at `pos`; fails only for a position the table does not hold, when it is full.
+    pub fn insert(&mut self, pos: ChunkPos, value: V) -> Result<(), TableFull> {
+        let at = self.find(pos);
+        if self.entries[at].is_none() {
+            if self.len == self.capacity {
+                return Err(TableFull);
+            }
+            self.len += 1;
+        }
+        self.entries[at] = Some((pos, value));
+        Ok(())
+    }
+
+    /// Forgets every entry, keeping the room.
+    pub fn clear(&mut self) {
+        self.entries.fill(None);
+        self.len = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pos(i: i32) -> ChunkPos {
+        ChunkPos::new(i, -i, i / 3)
+    }
+
+    #[test]
+    fn holds_its_capacity_and_refuses_one_more_but_still_updates() {
+        let mut table = PosTable::new(100);
+        for i in 0..100 {
+            assert_eq!(table.insert(pos(i), i), Ok(()));
+        }
+        assert_eq!(table.insert(pos(100), 100), Err(TableFull));
+        assert_eq!(table.insert(pos(7), 700), Ok(()), "a held position is updated, not added");
+        assert_eq!((table.get(pos(7)), table.get(pos(99)), table.get(pos(100))), (Some(700), Some(99), None));
+        assert_eq!(table.len(), 100);
+    }
+
+    #[test]
+    fn clearing_forgets_everything_and_makes_room_again() {
+        let mut table = PosTable::new(4);
+        (0..4).for_each(|i| table.insert(pos(i), i).expect("room"));
+        table.clear();
+        assert!(table.is_empty());
+        assert_eq!(table.get(pos(1)), None);
+        assert_eq!(table.insert(pos(9), 9), Ok(()));
+    }
+
+    #[test]
+    fn its_allocation_is_what_bytes_says() {
+        assert_eq!(PosTable::<u32>::new(1000).entries.len() * size_of::<Entry<u32>>(), PosTable::<u32>::bytes(1000));
+    }
+}

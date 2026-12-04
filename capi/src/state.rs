@@ -139,6 +139,7 @@ pub enum MorkRefusal {
     WorldgenVersion = 2,
     StructuralContent = 3,
     FullContent = 4,
+    ServerFull = 5,
 }
 
 impl MorkRefusal {
@@ -148,6 +149,7 @@ impl MorkRefusal {
             JoinRefusal::WorldgenVersion => Self::WorldgenVersion,
             JoinRefusal::StructuralContent => Self::StructuralContent,
             JoinRefusal::FullContent => Self::FullContent,
+            JoinRefusal::ServerFull => Self::ServerFull,
         }
     }
 }

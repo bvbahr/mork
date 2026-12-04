@@ -16,7 +16,7 @@ pub mod pages;
 pub mod panic_hook;
 pub mod protocol;
 pub mod replica;
-mod ring;
+pub mod ring;
 pub mod session;
 pub mod shared;
 pub mod workers;

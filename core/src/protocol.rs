@@ -5,7 +5,8 @@
 //!   answers each `Want`. A join runs
 //!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
 //!   client judges what the server is before it asks for a place, so a server allocates nothing
-//!   for a client that will not stay and can count why each one left;
+//!   for a client that will not stay and can count why each one left; a server with no place left
+//!   answers the `Join` with `Declined` where it would have sent `Welcome`;
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Edit` per edit of a
 //!   chunk the client wants, and `Digests` of the chunks it wants.
 //!
@@ -28,7 +29,7 @@ use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::ChunkPos;
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -40,6 +41,10 @@ pub const MAX_DIGESTS: usize = 40;
 const CHUNK_POS_BYTES: usize = 12;
 const STATE_BYTES: usize = 12;
 const DIGEST_BYTES: usize = CHUNK_POS_BYTES + STATE_BYTES;
+
+/// The most bytes a datagram the server sends takes: a full `Digests`, which the tick and an edit
+/// are both smaller than, so a fixed buffer of this size holds any of them.
+pub const MAX_DATAGRAM_BYTES: usize = 2 + MAX_DIGESTS * DIGEST_BYTES;
 
 /// Why a connection was closed, as the closer says it: the code travels in the QUIC close frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,12 +94,14 @@ pub enum JoinRefusal {
     StructuralContent = 3,
     /// Their values differ.
     FullContent = 4,
+    /// The server has no place left for another player.
+    ServerFull = 5,
 }
 
 impl JoinRefusal {
     /// Every reason, a function and not a constant because the C header would export the constant.
-    pub const fn all() -> [Self; 4] {
-        [Self::ProtocolVersion, Self::WorldgenVersion, Self::StructuralContent, Self::FullContent]
+    pub const fn all() -> [Self; 5] {
+        [Self::ProtocolVersion, Self::WorldgenVersion, Self::StructuralContent, Self::FullContent, Self::ServerFull]
     }
 
     /// Where this reason sits among `all()`, for a table with one entry for each.
@@ -614,7 +621,7 @@ mod tests {
     #[test]
     fn a_decline_of_an_unknown_reason_is_refused() {
         let mut bytes = Message::Declined { reason: JoinRefusal::ProtocolVersion }.encode();
-        for unknown in [0, 5] {
+        for unknown in [0, 6] {
             *bytes.last_mut().expect("not empty") = unknown;
             assert_eq!(Message::decode(&bytes), None);
         }

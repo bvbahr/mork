@@ -37,15 +37,16 @@ pub struct ServerStats {
     pub lateness: Distribution,
     /// How long each tick's work took.
     pub busy: Distribution,
-    /// How long the world's work off the tick took: generating an answer, and the scans of a
-    /// subscription and of an edit.
+    /// How long the generation threads took to build an answer.
     pub world_work: Distribution,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
-    /// Joins refused, by the server at the hello or by the client on the announcement, counted by
-    /// reason (`JoinRefusal::index`). No place in the world was taken by any of them.
+    /// Joins refused, by the server at the hello or for want of a seat or by the client on the
+    /// announcement, counted by reason (`JoinRefusal::index`). No seat was taken by any of them.
     pub sessions_declined: [u64; REASONS],
+    /// Seats held now, until the sim has freed each one a client has left.
+    pub seats_held: u64,
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
     /// Chunk states answered on control streams, and the bytes of them.
@@ -53,10 +54,15 @@ pub struct ServerStats {
     pub chunk_bytes_served: u64,
     /// Edits that changed a voxel.
     pub edits_applied: u64,
+    /// Control messages held back because the client's input ring was full: the client was
+    /// asking faster than the sim takes, and its stream waited.
+    pub input_pushbacks: u64,
+    /// Datagrams dropped because the client's outbox was full, which the digests make good.
+    pub datagrams_dropped: u64,
     /// Everything the server's socket has carried, over `uptime`.
     pub link: MorkLinkStats,
     pub uptime: Duration,
-    /// The connections open now, one reading each.
+    /// The connections that hold a seat now, one reading each.
     pub connections: Vec<Traffic>,
     pub ended: EndedTraffic,
 }
@@ -80,6 +86,10 @@ pub(crate) struct Counters {
     missed_ticks: AtomicU64,
     lateness: Histogram,
     busy: Histogram,
+    work: Histogram,
+    input_pushbacks: AtomicU64,
+    datagrams_dropped: AtomicU64,
+    seats_held: AtomicU64,
     sessions_started: AtomicU64,
     sessions_ended_clean: AtomicU64,
     sessions_declined: [AtomicU64; REASONS],
@@ -102,6 +112,10 @@ impl Default for Counters {
             missed_ticks: AtomicU64::default(),
             lateness: Histogram::default(),
             busy: Histogram::default(),
+            work: Histogram::default(),
+            input_pushbacks: AtomicU64::default(),
+            datagrams_dropped: AtomicU64::default(),
+            seats_held: AtomicU64::default(),
             sessions_started: AtomicU64::default(),
             sessions_ended_clean: AtomicU64::default(),
             sessions_declined: std::array::from_fn(|_| AtomicU64::default()),
@@ -124,6 +138,26 @@ impl Counters {
         self.missed_ticks.fetch_add(missed, Relaxed);
         self.lateness.record(lateness);
         self.busy.record(busy);
+    }
+
+    pub(crate) fn record_work(&self, duration: Duration) {
+        self.work.record(duration);
+    }
+
+    pub(crate) fn input_pushed_back(&self) {
+        self.input_pushbacks.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn outbox_dropped(&self) {
+        self.datagrams_dropped.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn seat_taken(&self) {
+        self.seats_held.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn seat_freed(&self) {
+        self.seats_held.fetch_sub(1, Relaxed);
     }
 
     pub(crate) fn chunk_served(&self, bytes: u64) {
@@ -165,7 +199,10 @@ impl Counters {
             missed_ticks: self.missed_ticks.load(Relaxed),
             lateness: self.lateness.snapshot(),
             busy: self.busy.snapshot(),
-            world_work: Distribution::default(),
+            world_work: self.work.snapshot(),
+            input_pushbacks: self.input_pushbacks.load(Relaxed),
+            datagrams_dropped: self.datagrams_dropped.load(Relaxed),
+            seats_held: self.seats_held.load(Relaxed),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
             sessions_declined: std::array::from_fn(|at| self.sessions_declined[at].load(Relaxed)),
@@ -192,7 +229,8 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick: ticks {} missed {}", self.ticks, self.missed_ticks)?;
         writeln!(f, "tick lateness: {}", self.lateness)?;
         writeln!(f, "tick busy: {}", self.busy)?;
-        writeln!(f, "world work: {}", self.world_work)?;
+        writeln!(f, "generation work: {}", self.world_work)?;
+        writeln!(f, "pressure: input pushbacks {} datagrams dropped {}", self.input_pushbacks, self.datagrams_dropped)?;
         writeln!(
             f,
             "sessions: started {} clean {} declined {} lost {}",
@@ -204,11 +242,12 @@ impl std::fmt::Display for ServerStats {
         let by = |reason: JoinRefusal| self.sessions_declined[reason.index()];
         writeln!(
             f,
-            "declined by reason: protocol {} worldgen {} structural {} full {}",
+            "declined by reason: protocol {} worldgen {} structural {} content {} server full {}",
             by(JoinRefusal::ProtocolVersion),
             by(JoinRefusal::WorldgenVersion),
             by(JoinRefusal::StructuralContent),
-            by(JoinRefusal::FullContent)
+            by(JoinRefusal::FullContent),
+            by(JoinRefusal::ServerFull)
         )?;
         writeln!(
             f,

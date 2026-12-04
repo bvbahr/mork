@@ -23,6 +23,7 @@ pub mod hash;
 pub mod light;
 pub mod mesh;
 pub mod store;
+pub mod table;
 pub mod worldgen;
 
 pub use chunk::{Blocks, VoxelWidth};

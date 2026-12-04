@@ -64,3 +64,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 drive: merged and closed instruments; every budget measured on rob1, first frame over on the GPU wake
 - 2026-12-04 drive: merged and closed slice 5a handshake (U-ZRGUEZO4N3XSB6MC); composer merging main on top
 - 2026-12-04 drive: merged and closed slice 3 composer (U-BTZV4HHGPC3DGUPC); started slice reshape (U-QC2VFX4APAOJK6SL)
+- 2026-12-04 drive: merged and closed slice reshape (U-QC2VFX4APAOJK6SL); 6a split, terrain-draw running
