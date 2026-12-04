@@ -1,13 +1,29 @@
-//! The C API. Opaque handle, plain data, no callbacks, main thread only.
-//! Refusals are a `MorkResult` or a null; a panic aborts (see `mork_core::panic_hook`).
-//! Every function taking a `MorkCore*` needs one from `mork_core_init` that is not shut down;
-//! a null handle is refused.
+//! The C API: an opaque handle, plain data, no callbacks, one thread.
+//!
+//! C cannot see Rust's types, so this module is where each guard Rust's compiler would give is
+//! made by hand. Every exported function follows this checklist:
+//!
+//! - It starts with `panic_hook::install()`, so a panic anywhere leaves a crash log and aborts
+//!   (D-WAITJHUJJGGWCIPM). Handle-taking functions get that from `enter`.
+//! - It returns a `MorkResult` marked `#[must_use = ".."]`, which cbindgen turns into
+//!   `MORK_NODISCARD`, so the C compiler makes the caller look at a refusal. The one exception is
+//!   `mork_core_view`, which returns a borrowed pointer, null when refused, and carries the
+//!   attribute too.
+//! - A function taking a `MorkCore*` goes through `enter` (or `live_core`): a null, stale or
+//!   shut-down handle is refused without being dereferenced, and so is a call from a thread
+//!   other than init's.
+//! - Everything from C is validated before Rust believes it: pointers for null, strings for UTF-8,
+//!   integers for range. Enums and `bool` never come in from C, as a value Rust's types forbid is
+//!   undefined behaviour.
+//! - An out-param is written only by `deliver`, on success, so a refused call leaves it as it was.
+//! - Nothing allocated by Rust is handed over except the view, which is borrowed from the client's
+//!   block and whose lifetime is in its own doc comment.
 
 // Raw pointers from C are the whole job of this module.
 #![allow(unsafe_code)]
 
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr::{NonNull, null_mut};
+use core::ptr::{NonNull, null, null_mut};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::str::FromStr;
@@ -23,12 +39,58 @@ use crate::state::{self, CoreApi, MorkConfig, MorkCore, MorkFootprint, MorkResul
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
 static LIVE: AtomicPtr<MorkCore> = AtomicPtr::new(null_mut());
 
+/// Writes `value` to `out`, when the call succeeded: a refused call leaves `out` as it was.
+/// `out` must not be null, which the caller has checked before doing any work.
+///
+/// # Safety
+/// `out` must be valid for a write.
+unsafe fn deliver<T>(out: *mut T, value: Result<T, MorkResult>) -> MorkResult {
+    match value {
+        Ok(value) => {
+            // SAFETY: the caller guarantees `out` is valid for a write.
+            unsafe { out.write(value) };
+            MorkResult::Ok
+        }
+        Err(refusal) => refusal,
+    }
+}
+
+/// The live core a handle from C names, when the calling thread may use it.
+///
+/// # Safety
+/// `core` must be null, or a pointer that was once a handle from `mork_core_init`; it is only
+/// dereferenced once it is the live core.
+unsafe fn live_core(core: *const MorkCore) -> Result<NonNull<MorkCore>, MorkResult> {
+    panic_hook::install();
+    let core = NonNull::new(core.cast_mut()).ok_or(MorkResult::BadArgument)?;
+    // A handle that is not the live core is stale, shut down or made up, and its block may be gone.
+    if LIVE.load(Acquire) != core.as_ptr() {
+        return Err(MorkResult::BadArgument);
+    }
+    // SAFETY: it is the live core, whose block the client keeps until shutdown.
+    if !unsafe { CoreApi::is_called_by_owner(core) } {
+        return Err(MorkResult::WrongThread);
+    }
+    Ok(core)
+}
+
+/// Runs `call` on the API of the live core `core` names; the refusal if it names none.
+///
+/// # Safety
+/// As `live_core`.
+unsafe fn enter(core: *mut MorkCore, call: impl FnOnce(&mut CoreApi) -> MorkResult) -> MorkResult {
+    // SAFETY: the caller guarantees the handle; `live_core` checked it, and this thread owns the core.
+    unsafe { live_core(core) }.map_or_else(|refusal| refusal, |core| call(unsafe { CoreApi::of(core) }))
+}
+
 /// Reads the client's content from `content_dir` into `out`. On `MorkResult_BadContent`, `why`
-/// (when not null) holds the reason as a NUL-terminated string, cut short to `why_len` bytes.
+/// (when not null) holds the reason as a NUL-terminated string, cut short to `why_len` bytes at a
+/// character boundary. `out` is written only on `MorkResult_Ok`.
 ///
 /// # Safety
 /// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write, and
 /// `why` null or valid for writes of `why_len` bytes.
+#[must_use = "a refusal means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_load_settings(
     content_dir: *const c_char,
@@ -36,6 +98,7 @@ pub unsafe extern "C" fn mork_core_load_settings(
     why: *mut c_char,
     why_len: usize,
 ) -> MorkResult {
+    panic_hook::install();
     if content_dir.is_null() || out.is_null() {
         return MorkResult::BadArgument;
     }
@@ -43,45 +106,51 @@ pub unsafe extern "C" fn mork_core_load_settings(
     let Ok(folder) = unsafe { CStr::from_ptr(content_dir) }.to_str() else {
         return MorkResult::BadArgument;
     };
-    match MorkSettings::load(Path::new(folder)) {
-        Ok(settings) => {
-            // SAFETY: non-null, and the caller promises it is valid for a write.
-            unsafe { out.write(settings) };
-            MorkResult::Ok
-        }
-        Err(error) => {
-            if !why.is_null() && why_len > 0 {
-                let text = error.to_string();
-                let kept = text.len().min(why_len - 1);
-                // SAFETY: the caller promises `why_len` writable bytes, and `kept + 1 <= why_len`.
-                unsafe {
-                    why.cast::<u8>().copy_from_nonoverlapping(text.as_ptr(), kept);
-                    why.add(kept).write(0);
-                }
+    let loaded = MorkSettings::load(Path::new(folder)).map_err(|error| {
+        if !why.is_null() && why_len > 0 {
+            let text = error.to_string();
+            let kept = text.floor_char_boundary(why_len - 1);
+            // SAFETY: the caller promises `why_len` writable bytes, and `kept + 1 <= why_len`.
+            unsafe {
+                why.cast::<u8>().copy_from_nonoverlapping(text.as_ptr(), kept);
+                why.add(kept).write(0);
             }
-            MorkResult::BadContent
         }
-    }
+        MorkResult::BadContent
+    });
+    // SAFETY: non-null, and the caller promises it is valid for a write.
+    unsafe { deliver(out, loaded) }
 }
 
-/// What the process block must be like for `config`; zeroed when the config is refused.
+/// What the process block must be like for `config`, stored in `out` on `MorkResult_Ok`. A client
+/// built for another API version gets `MorkResult_VersionMismatch`.
 ///
 /// # Safety
-/// `config` must be null or point to a valid `MorkConfig`.
+/// `config` must be null or point to a valid `MorkConfig`; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig) -> MorkFootprint {
+pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mut MorkFootprint) -> MorkResult {
+    panic_hook::install();
     // SAFETY: the caller guarantees validity.
-    let config = unsafe { config.as_ref() };
-    config.and_then(state::footprint).unwrap_or(MorkFootprint { bytes: 0, alignment: 0 })
+    let Some(config) = (unsafe { config.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises it is valid for a write.
+    unsafe { deliver(out, state::footprint(config)) }
 }
 
 /// Initialises the core inside the client's block, starts its runtime and stores its handle in
-/// `out`; `out` is null whenever the result is not `MorkResult_Ok`. One core lives per process:
-/// a second init before the first is shut down is `MorkResult_AlreadyLive`.
+/// `out`, which is written only on `MorkResult_Ok`. One core lives per process: a second init
+/// before the first is shut down is `MorkResult_AlreadyLive`. The calling thread becomes the only
+/// one that may call the API.
 ///
 /// # Safety
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
 /// be null or valid, with a null or NUL-terminated `crash_log_path`; `out` null or valid for a write.
+#[must_use = "a refusal means there is no core and `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_init(
     block: *mut c_void,
@@ -89,42 +158,39 @@ pub unsafe extern "C" fn mork_core_init(
     config: *const MorkConfig,
     out: *mut *mut MorkCore,
 ) -> MorkResult {
-    // SAFETY: the caller guarantees `out` is null or valid for a write.
-    let Some(out) = (unsafe { out.as_mut() }) else {
-        return MorkResult::BadArgument;
-    };
-    *out = null_mut();
+    panic_hook::install();
     // SAFETY: the caller guarantees validity.
     let Some(config) = (unsafe { config.as_ref() }) else {
         return MorkResult::BadArgument;
     };
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
     let Some(block) = NonNull::new(block.cast::<MorkCore>()) else {
         return MorkResult::BadBlock;
     };
     if LIVE.compare_exchange(null_mut(), block.as_ptr(), AcqRel, Acquire).is_err() {
         return MorkResult::AlreadyLive;
     }
-    // A panic through the C API leaves the core untrustworthy, so it aborts (D-WAITJHUJJGGWCIPM); a Rust
-    // caller of `state::init`, a test above all, keeps its own panics.
     // SAFETY: the caller guarantees the config's string.
-    panic_hook::install(unsafe { state::crash_log(config) });
-    // SAFETY: the caller guarantees the block.
-    match unsafe { state::init(block.as_ptr().cast(), len, config) } {
-        Ok(core) => {
-            *out = core.as_ptr();
-            MorkResult::Ok
-        }
-        Err(refusal) => {
-            LIVE.store(null_mut(), Release);
-            refusal
-        }
+    if let Some(path) = unsafe { state::crash_log(config) } {
+        panic_hook::set_crash_log(path);
     }
+    // SAFETY: the caller guarantees the block.
+    let started = unsafe { state::init(block.as_ptr().cast(), len, config) };
+    if started.is_err() {
+        LIVE.store(null_mut(), Release);
+    }
+    // SAFETY: non-null, and the caller promises it is valid for a write.
+    unsafe { deliver(out, started.map(NonNull::as_ptr)) }
 }
 
 /// Starts connecting to `address`, "ip:port". Progress shows in the view after pumps.
 ///
 /// # Safety
-/// `core` must be null or a live handle; `address` must be null or a NUL-terminated string.
+/// `core` must be null or a handle from `mork_core_init`; `address` must be null or a
+/// NUL-terminated string.
+#[must_use = "a refusal means no connection is being made"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const c_char) -> MorkResult {
     if address.is_null() {
@@ -136,61 +202,62 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
         return MorkResult::BadArgument;
     };
     // SAFETY: the caller guarantees the handle.
-    unsafe { api(core) }.map_or(MorkResult::BadArgument, |api| api.connect(address))
+    unsafe { enter(core, |api| api.connect(address)) }
 }
 
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done.
 ///
 /// # Safety
-/// `core` must be null or a live handle.
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the session was not left"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_disconnect(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
-    unsafe { api(core) }.map_or(MorkResult::BadArgument, CoreApi::disconnect)
+    unsafe { enter(core, CoreApi::disconnect) }
 }
 
 /// Merges what the runtime has produced. Bounded synchronous work.
 ///
 /// # Safety
-/// `core` must be null or a live handle.
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the core is gone or called from the wrong thread"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) {
+pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
-    if let Some(api) = unsafe { api(core) } {
-        api.pump();
+    unsafe {
+        enter(core, |api| {
+            api.pump();
+            MorkResult::Ok
+        })
     }
 }
 
-/// Borrowed view, valid until the next pump or shutdown; null for a null handle.
+/// Borrowed view, valid until the next pump or shutdown; null for a null, stale or shut-down
+/// handle, or a call from the wrong thread. The one function that lends the client memory.
 ///
 /// # Safety
-/// `core` must be null or a live handle.
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "null means the core is gone or called from the wrong thread"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkView {
-    // SAFETY: the caller guarantees the handle, and the API is main-thread only; the view is only read.
-    NonNull::new(core.cast_mut()).map_or(core::ptr::null(), |core| unsafe { CoreApi::view_of(core) })
+    // SAFETY: the caller guarantees the handle; `live_core` checked it, and this thread owns the core.
+    unsafe { live_core(core) }.map_or(null(), |core| core::ptr::from_ref(unsafe { CoreApi::view_of(core) }))
 }
 
 /// Stops the runtime and lets another core be initialised. The block is the client's to free
-/// afterwards.
+/// afterwards; the handle is refused from then on.
 ///
 /// # Safety
-/// `core` must be null or a live handle.
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the core was not shut down"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_shutdown(core: *mut MorkCore) {
+pub unsafe extern "C" fn mork_core_shutdown(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
-    if let Some(api) = unsafe { api(core) } {
-        api.shutdown();
-        // Only the live core's shutdown frees the slot; a stale handle must not free another's.
-        let _ = LIVE.compare_exchange(core, null_mut(), AcqRel, Acquire);
+    unsafe {
+        enter(core, |api| {
+            api.shutdown();
+            LIVE.store(null_mut(), Release);
+            MorkResult::Ok
+        })
     }
-}
-
-/// The API side of a handle from C; `None` for null.
-///
-/// # Safety
-/// `core` must be null or a live handle.
-unsafe fn api<'a>(core: *mut MorkCore) -> Option<&'a mut CoreApi> {
-    // SAFETY: the caller guarantees the handle, and the API is main-thread only.
-    NonNull::new(core).map(|core| unsafe { CoreApi::of(core) })
 }

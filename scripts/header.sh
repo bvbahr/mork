@@ -23,3 +23,21 @@ if [ -n "$unprefixed" ]; then
     echo "$unprefixed" >&2
     exit 1
 fi
+
+# A refusal nobody reads becomes a crash somewhere else, so the compiler must make the caller look.
+unchecked=$(awk '/MorkResult mork_/ && !/^MORK_NODISCARD/ && previous != "MORK_NODISCARD" { print } { previous = $0 }' "$header")
+if [ -n "$unchecked" ]; then
+    rm -f "$header"
+    echo "header: functions returning a MorkResult need #[must_use = \"..\"] to carry MORK_NODISCARD:" >&2
+    echo "$unchecked" >&2
+    exit 1
+fi
+
+# The core never calls back: it is asked and it answers.
+callbacks=$(grep -vE '^[[:space:]]*(/\*|\*)' "$header" | grep -E '\([[:space:]]*\*[[:space:]]*[A-Za-z_]*[[:space:]]*\)[[:space:]]*\(' || true)
+if [ -n "$callbacks" ]; then
+    rm -f "$header"
+    echo "header: a function-pointer type would be a callback into C:" >&2
+    echo "$callbacks" >&2
+    exit 1
+fi

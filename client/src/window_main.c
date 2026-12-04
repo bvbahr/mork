@@ -47,6 +47,7 @@ static struct {
     Visit visit;
     int frames_after_done;
     bool shot_failed;
+    bool core_refused;
 } app;
 
 static void init(void)
@@ -86,14 +87,21 @@ static void frame(void)
     if (app.host.core == NULL) {
         return;
     }
-    mork_core_pump(app.host.core);
+    MorkResult pumped = mork_core_pump(app.host.core);
+    const MorkView *view = mork_core_view(app.host.core);
+    if (pumped != MorkResult_Ok || view == NULL) {
+        fprintf(stderr, "the core refused a frame (result %u)\n", (unsigned)pumped);
+        app.core_refused = true;
+        sapp_request_quit();
+        return;
+    }
     visit_step(&app.visit);
 
     sg_begin_pass(&(sg_pass){
         .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { 0.06f, 0.07f, 0.10f, 1.0f } } },
         .swapchain = sglue_swapchain(),
     });
-    draw_text(mork_core_view(app.host.core));
+    draw_text(view);
     sdtx_draw();
     sg_end_pass();
 
@@ -109,7 +117,7 @@ static void frame(void)
 
 static void cleanup(void)
 {
-    bool failed = app.host.core == NULL || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed;
+    bool failed = app.host.core == NULL || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed || app.core_refused;
     host_close(&app.host);
     sdtx_shutdown();
     sg_shutdown();

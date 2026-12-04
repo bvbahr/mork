@@ -12,7 +12,8 @@ const TEST_NAME: &str = "a_panic_leaves_a_report_in_the_crash_log";
 #[test]
 fn a_panic_leaves_a_report_in_the_crash_log() {
     if let Some(log) = std::env::var_os(CHILD_LOG) {
-        panic_hook::install(Some(PathBuf::from(log)));
+        panic_hook::install();
+        panic_hook::set_crash_log(PathBuf::from(log));
         panic!("deliberate panic for the crash log");
     }
 

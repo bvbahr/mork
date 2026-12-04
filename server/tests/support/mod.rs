@@ -37,7 +37,8 @@ impl ScriptedClient {
     pub fn start(link: Option<LinkConditions>) -> Self {
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass.
-        panic_hook::install(Some(crash_log_path()));
+        panic_hook::install();
+        panic_hook::set_crash_log(crash_log_path());
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
             net_threads: 1,

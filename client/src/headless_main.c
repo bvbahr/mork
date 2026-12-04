@@ -17,7 +17,7 @@ int main(int argc, char **argv)
     if (!options_parse(&options, argc, argv, NULL)) {
         return 2;
     }
-    MorkSettings settings;
+    MorkSettings settings = {0};
     if (!settings_load(&options, &settings)) {
         return 1;
     }
@@ -33,12 +33,18 @@ int main(int argc, char **argv)
     Visit visit;
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings),
                settings.visit_timeout_ms);
+    bool pumped = true;
     while (!visit_done(&visit)) {
-        mork_core_pump(host.core);
+        MorkResult result = mork_core_pump(host.core);
+        if (result != MorkResult_Ok) {
+            fprintf(stderr, "the core refused a pump (result %u)\n", (unsigned)result);
+            pumped = false;
+            break;
+        }
         visit_step(&visit);
         sleep_ms(PUMP_INTERVAL_MS);
     }
-    bool ok = visit.ok;
+    bool ok = pumped && visit.ok;
     host_close(&host);
     return ok ? 0 : 1;
 }

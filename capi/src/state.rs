@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use mork_core::content::MAX_THREADS;
@@ -54,8 +55,11 @@ pub struct MorkFootprint {
     pub alignment: usize,
 }
 
+/// What a call to the C API came to. Codes are appended, never renumbered: the client compiles
+/// them in.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[must_use]
 pub enum MorkResult {
     Ok = 0,
     /// A pointer or value the call cannot use.
@@ -72,6 +76,10 @@ pub enum MorkResult {
     StartFailed = 6,
     /// A content folder could not be read or holds a value that cannot run.
     BadContent = 7,
+    /// The client was built against another version of the API than this core speaks.
+    VersionMismatch = 8,
+    /// The call came from a thread other than the one that initialised the core.
+    WrongThread = 9,
 }
 
 #[repr(u32)]
@@ -120,17 +128,21 @@ pub struct CoreApi {
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
+    /// The thread that ran init: the only one the API may be called from.
+    owner: ThreadId,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
 
-pub fn footprint(config: &MorkConfig) -> Option<MorkFootprint> {
-    conditions(config)?;
-    let usable = config.api_version == MORK_API_VERSION && (1..=MAX_THREADS).contains(&config.net_threads);
-    usable.then(|| MorkFootprint {
-        bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT),
-        alignment: BLOCK_ALIGNMENT,
-    })
+pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
+    if config.api_version != MORK_API_VERSION {
+        return Err(MorkResult::VersionMismatch);
+    }
+    conditions(config).ok_or(MorkResult::BadArgument)?;
+    if !(1..=MAX_THREADS).contains(&config.net_threads) {
+        return Err(MorkResult::BadArgument);
+    }
+    Ok(MorkFootprint { bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
 }
 
 /// The link conditions the config asks for, clean ones included; `None` when they are out of range.
@@ -159,7 +171,7 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
 /// returned core is shut down.
 pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, MorkResult> {
-    let needed = footprint(config).ok_or(MorkResult::BadArgument)?.bytes;
+    let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
     let core = NonNull::new(block).ok_or(MorkResult::BadBlock)?.cast::<MorkCore>();
     if len < needed || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
@@ -181,7 +193,13 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
         let shared: &'static Shared = &*addr_of!((*at).shared);
-        let api = CoreApi { shared, runtime: Some(runtime), link: Some(link.clone()), view: MorkView::idle(0) };
+        let api = CoreApi {
+            shared,
+            runtime: Some(runtime),
+            link: Some(link.clone()),
+            view: MorkView::idle(0),
+            owner: thread::current().id(),
+        };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
     }
@@ -208,6 +226,15 @@ impl CoreApi {
         unsafe { &*addr_of!((*core.as_ptr()).api.view) }
     }
 
+    /// Whether the calling thread is the one that initialised `core`.
+    ///
+    /// # Safety
+    /// `core` must be a live core from `init`, and no `&mut` to its API side may be in use.
+    pub unsafe fn is_called_by_owner(core: NonNull<MorkCore>) -> bool {
+        // SAFETY: the caller guarantees the core is live and unborrowed; nothing is written.
+        thread::current().id() == unsafe { *addr_of!((*core.as_ptr()).api.owner) }
+    }
+
     pub fn view(&self) -> &MorkView {
         &self.view
     }
@@ -222,7 +249,7 @@ impl CoreApi {
         }
         if self.view.state == MorkConnState::Connected {
             // A refusal leaves the state as it was, and the wait below is then skipped.
-            self.disconnect();
+            let _ = self.disconnect();
         }
         let deadline = Instant::now() + GOODBYE_PATIENCE;
         while self.view.state == MorkConnState::Closing && Instant::now() < deadline {

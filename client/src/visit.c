@@ -65,6 +65,12 @@ static void finish(Visit *visit, const MorkView *view)
 void visit_step(Visit *visit)
 {
     const MorkView *view = mork_core_view(visit->core);
+    if (view == NULL) {
+        if (visit->stage != VISIT_DONE) {
+            fail(visit, "the core refused the view");
+        }
+        return;
+    }
     if (visit->stage != VISIT_DONE && now_ms() > visit->deadline_ms) {
         fail(visit, "timed out");
         return;

@@ -7,24 +7,32 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 static INSTALL: Once = Once::new();
+static CRASH_LOG: OnceLock<PathBuf> = OnceLock::new();
 
-/// Installs the hook once per process; later calls change nothing, so every entry point can call it.
-pub fn install(crash_log: Option<PathBuf>) {
+/// Installs the hook once per process; later calls change nothing, so every entry point can call
+/// it, before it has anything to say about where reports go.
+pub fn install() {
     INSTALL.call_once(|| {
         std::panic::set_hook(Box::new(move |info| {
             let report = report(info);
             let mut err = std::io::stderr().lock();
             let _ = err.write_all(report.as_bytes());
             let _ = err.flush();
-            if let Some(path) = &crash_log {
+            if let Some(path) = CRASH_LOG.get() {
                 append(path, &report);
             }
             std::process::abort();
         }));
     });
+}
+
+/// Names the file a panic's report is appended to besides stderr. The first path wins, so a core
+/// started again in the same process keeps the log it had.
+pub fn set_crash_log(path: PathBuf) {
+    let _ = CRASH_LOG.set(path);
 }
 
 fn report(info: &PanicHookInfo<'_>) -> String {

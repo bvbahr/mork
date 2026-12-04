@@ -40,3 +40,11 @@ for source in $sources; do
     gcc -std=c17 -Wall -Wextra -Wpedantic -Werror -fanalyzer -DSOKOL_GLCORE \
         -I"$include_dir" -Isrc -isystem "$sokol" -isystem "$sokol/util" -c "$source" -o /dev/null
 done
+
+# Negative control: a client that ignores a refusal must not compile, or the attribute checked
+# above in the header protects nothing.
+if printf '#include "mork_core.h"\nvoid f(struct MorkCore *core) { mork_core_connect(core, "127.0.0.1:1"); }\n' \
+    | gcc -std=c17 -Wall -Wextra -Werror -I"$include_dir" -x c -c - -o /dev/null 2> /dev/null; then
+    echo "lint-c: ignoring a mork_core_connect result compiled; MORK_NODISCARD does not bite" >&2
+    exit 1
+fi

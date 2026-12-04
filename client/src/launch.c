@@ -145,9 +145,10 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .link_seed = options->seed,
         .crash_log_path = options->crash_log,
     };
-    MorkFootprint footprint = mork_core_footprint(&config);
-    if (footprint.bytes == 0) {
-        fprintf(stderr, "the core refused the config\n");
+    MorkFootprint footprint = {0};
+    MorkResult sized = mork_core_footprint(&config, &footprint);
+    if (sized != MorkResult_Ok) {
+        fprintf(stderr, "the core refused the config (result %u)\n", (unsigned)sized);
         return false;
     }
     host->block = block_alloc(footprint.bytes, footprint.alignment);
@@ -167,7 +168,10 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
 void host_close(Host *host)
 {
     if (host->core != NULL) {
-        mork_core_shutdown(host->core);
+        MorkResult stopped = mork_core_shutdown(host->core);
+        if (stopped != MorkResult_Ok) {
+            fprintf(stderr, "the core did not shut down (result %u)\n", (unsigned)stopped);
+        }
     }
     block_free(host->block);
     memset(host, 0, sizeof *host);

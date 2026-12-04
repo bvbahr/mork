@@ -53,7 +53,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
 }
 
 fn main() -> ExitCode {
-    mork_core::panic_hook::install(None);
+    mork_core::panic_hook::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = match options(&args) {
         Ok(options) => options,
