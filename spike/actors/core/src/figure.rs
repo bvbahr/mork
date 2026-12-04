@@ -43,6 +43,15 @@ pub struct Extent {
     pub max: Vec3,
 }
 
+/// How far and how fast the head turns to look; a body that states no limit does not look around.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Look {
+    /// Radians either side of straight ahead.
+    pub yaw_limit: f64,
+    /// Radians per second.
+    pub turn_rate: f64,
+}
+
 pub struct Body {
     pub names: Vec<String>,
     /// Parents first.
@@ -50,6 +59,7 @@ pub struct Body {
     /// In file order: the ground fit's sum depends on it.
     pub extents: Vec<Extent>,
     pub head: usize,
+    pub look: Look,
 }
 
 impl Body {
@@ -106,6 +116,8 @@ pub struct PoseClip {
     pub span: f64,
     pub cycles: Option<f64>,
     pub idle_blend_speed: Option<f64>,
+    /// Metres walked over one span of a walk clip.
+    pub stride_metres: Option<f64>,
 }
 
 pub struct Oscillator {
@@ -200,7 +212,13 @@ fn resolve_body(raw: &raw::Body) -> Result<Body, LoadError> {
         };
         bones.push(Bone { parent, head: bone.head, joint });
     }
-    let mut body = Body { names, bones, extents: Vec::new(), head: 0 };
+    let look = match &raw.look_at {
+        Some(raw::LookAt { head: Some(limit), turn_rate: Some(rate), .. }) => {
+            Look { yaw_limit: limit.yaw.to_radians(), turn_rate: rate.to_radians() }
+        }
+        _ => Look::default(),
+    };
+    let mut body = Body { names, bones, extents: Vec::new(), head: 0, look };
     let head_id = raw.look_at.as_ref().and_then(|look| look.head_bone.as_deref()).unwrap_or("head");
     body.head = body.index_of(head_id, "the look-at head")?;
     for (id, extent) in &raw.extents.0 {
@@ -294,6 +312,7 @@ fn resolve_pose_clip(body: &Body, clip: &raw::PoseClip, name: &str) -> Result<Po
         span,
         cycles: clip.cycles,
         idle_blend_speed: clip.idle_blend_speed,
+        stride_metres: clip.stride_metres,
     })
 }
 

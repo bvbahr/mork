@@ -76,6 +76,15 @@ pub struct Extent {
 pub struct LookAt {
     #[serde(rename = "headBone")]
     pub head_bone: Option<String>,
+    pub head: Option<LookLimit>,
+    #[serde(rename = "turnRateDegPerRealSecond")]
+    pub turn_rate: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LookLimit {
+    #[serde(rename = "yawDeg")]
+    pub yaw: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -152,6 +161,8 @@ pub struct PoseClip {
     pub cycles: Option<f64>,
     #[serde(rename = "idleBlendSpeed")]
     pub idle_blend_speed: Option<f64>,
+    #[serde(rename = "strideMetres")]
+    pub stride_metres: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]

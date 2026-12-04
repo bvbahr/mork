@@ -6,6 +6,8 @@ publish.workspace = true
 
 [lib]
 name = "actors_core"
+# The static library is the C client's one Rust library (D-25NNWIRHCCKJBMSL); the rlib serves the bench and tests.
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 serde.workspace = true

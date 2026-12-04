@@ -41,6 +41,9 @@ export const assetsVersion = () => {
   return { tag: git('describe', '--tags', '--exact-match'), commit: git('rev-parse', 'HEAD') };
 };
 
+/** The mob's static mesh, each vertex's bone in TEXCOORD_1.x. */
+export const meshPath = (name) => path.join(ASSETS, 'built', PACK, 'assets/models/actors', `${name}.glb`);
+
 export const readMob = (name) => {
   const dir = path.join(ASSETS, 'built', PACK, 'actors');
   return {

@@ -3,6 +3,7 @@
 //   manifest.json        the pinned skelly-assets tag and commit, and the case counts
 //   mobs/<name>.body.json, mobs/<name>.clips.json
 //                        the inputs the composer reads, in skelly-assets' built format, minus the voxel lists
+//   mobs/<name>.glb      the real mobs' meshes, as skelly-assets ships them, for the client
 //   low.json             layer 1: clip sampling, oscillators, overlays, ground fit, blends, head yaw
 //   orchestrated.json    layer 2: whole humanoid poses from game inputs
 //
@@ -141,6 +142,9 @@ for (const name of mobs.all) {
   write(`mobs/${name}.body.json`, trimBody(mobs.byName[name].body));
   write(`mobs/${name}.clips.json`, mobs.byName[name].clips);
 }
+for (const name of mobs.real) {
+  fs.copyFileSync(ref.meshPath(name), path.join(out, `mobs/${name}.glb`));
+}
 
 const low = lowLevelCases(mobs).map((spec) => ({ ...spec, expected: expectLow(mobs, spec) }));
 write('low.json', low);
@@ -161,6 +165,7 @@ write('manifest.json', {
   skellyAssets: ref.assetsVersion(),
   node: process.version,
   mobs: mobs.all,
+  meshes: mobs.real,
   synthetic: [SYNTHETIC],
   counts: { low: low.length, orchestrated: orchestrated.length },
   posedActorAgreement: worst,
