@@ -10,7 +10,9 @@
 //!
 //! What the sim holds is a function of its inputs, not of how fast the threads are: a chunk sent
 //! at tick T is held from tick T plus the content's load ticks, whether the thread was done long
-//! before or is waited for at that boundary, which is counted as an overrun.
+//! before or is waited for at that boundary, which is counted as an overrun. That holds for the
+//! ticks that run: a wait that overruns the tick's period makes the clock skip periods, which
+//! `missed_ticks` counts, and no actor steps in a skipped one.
 
 use std::sync::{Mutex, MutexGuard};
 use std::thread;

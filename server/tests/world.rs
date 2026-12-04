@@ -355,7 +355,7 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
         assert!(started.elapsed() < STEP_LIMIT, "no edit was ever dropped from the smallest outbox");
         let voxels = (next..next + EDITS_TOGETHER)
             // Each a voxel not yet a lamp: an edit that changes nothing sends nothing, and the
-            // chunk has room for a voxel's worth of them.
+            // chunk has room for a chunk's volume of them.
             .map(|at| pos.voxel(at % VOLUME));
         edit_together(&server, voxels);
         next += EDITS_TOGETHER;

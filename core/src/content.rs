@@ -159,7 +159,8 @@ pub const MAX_LOADS_IN_FLIGHT: u32 = 256;
 /// `MAX_INPUT_LEAD_TICKS`, the window the inputs it was sent in were stamped within.
 pub const MAX_STALE_AFTER_TICKS: u32 = MAX_INPUT_LEAD_TICKS;
 
-/// The most ticks a chunk may take to become visible to the sim once it is sent to be generated.
+/// The most ticks a chunk may take to become visible to the sim once it is sent to be generated:
+/// about a second, past which a player would walk a long way on ground that is not there yet.
 pub const MAX_LOAD_TICKS: u32 = 32;
 
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
@@ -537,7 +538,8 @@ pub struct ServerPlayersContent {
     pub spawn_x: i32,
     pub spawn_z: i32,
     /// How many voxels along x each seat's column is from the one before, so that players who
-    /// join together do not stand in one another.
+    /// join together do not stand in one another; 0 puts every seat in one column, which a
+    /// scenario wanting them to end in one place asks for.
     pub spawn_spacing_voxels: i32,
     /// How far above that column's terrain surface, in metres, so that the player lands.
     pub spawn_height_m: u32,
