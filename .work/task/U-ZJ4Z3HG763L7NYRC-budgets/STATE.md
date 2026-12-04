@@ -35,10 +35,11 @@ The owner may adjust the reference target, and optimisations may move the number
 
 
 ## Next
-awaiting the owner's frame rate and render resolution for rob1, asked on /opt/coding/share/mork/drive-calls/2026-12-04-budgets.ask.json; then write the budgets decision
+awaiting the owner's acceptance of the drafted budgets (D-CBCY4M2MH23FPM7A), asked on /opt/coding/share/mork/drive-calls/2026-12-04-budgets-accept.ask.json; then mark it accepted and close
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Owner (BR) answered the budgets sheet: 60 fps on rob1, world rendered at 1280x720 and scaled to the screen. Budgets drafted from that as D-CBCY4M2MH23FPM7A (proposed), with the spikes' rob1 numbers placed against them in its Consequences.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -1,0 +1,28 @@
+---
+status: proposed
+date: 2026-12-04
+read_if:
+  - you measure a frame, a tick, memory, bandwidth or load time against a target
+  - you decide whether a perf gap must close before a unit ends
+refs:
+---
+
+# D-CBCY4M2MH23FPM7A Performance budgets on rob1: 60 fps with the world rendered at 720p
+
+## Context
+Every unit accounts for its performance (D-N7G7P7MV55V2NHX2) on rob1, the reference machine (D-RT4GMB2MWNBOLGCO): an i7-6820HQ with a 2013 Radeon HD 8890M and a 1080p 60 Hz screen. The founding spikes measured there at 1280x720: terrain's camera pass 6.4 ms plus 1.1 ms of flashlight shadow, 300 posed humanoids 5.6 ms of GPU, remesh spikes of 3.1–3.4 ms p99 on the main thread, posing 300 actors 2.4 ms in the client.
+
+## Decision
+The owner set the frame: rob1 holds 60 fps in play, with the world rendered at 1280x720 and scaled to the screen; the UI draws at native resolution. The rest follows from that frame and the 30 Hz sim:
+- Client frame, 16.7 ms: GPU at most 14 ms p99 (terrain and its shadows 7, actors 4, UI and post 1, the rest headroom); main-thread CPU at most 8 ms p99, with no single system over 3 ms in any frame, so meshing and streaming stay off the main thread.
+- Server tick, 33.3 ms at 30 Hz: at most 8 ms p99 under the milestone's own load, a quarter, so the in-process single-player server and later hordes fit beside the client (B-5PIZLSVGDH6XIX45).
+- Memory: client at most 2 GiB resident and 1 GiB of GPU memory; the server's per-session block sized by content and frozen, its total stated at freeze.
+- Bandwidth per player: at most 256 kbit/s down in steady play and 64 kbit/s up; chunk streaming may burst to 8 Mbit/s while a player crosses new ground.
+- Startup and join: client to its first frame within 3 s; join to a playable view within 5 s on a LAN.
+Each is measured on rob1 by the foundation's instruments: GPU time stamps and the client's frame counters, the server's tick and bandwidth counters, resident memory at freeze, wall time from launch and from connect.
+
+## Why
+60 fps on the 60 Hz screen is what "smooth on the reference machine" means for a first-person game. 720p keeps the measured fill cost and treats a 2013 GPU as the floor, not the showcase. The splits leave headroom because a budget fully spent on rob1 hitches on its worst frame. The server gets a quarter of its tick because hordes and the in-process server grow into the rest.
+
+## Consequences
+Terrain (7.5 ms against 7) must come under budget inside shared-world (B-32BZUWP7VQ3M5PNZ), and remeshing must leave the main thread (B-H3LI5JQDJXQXSKY3). The crowd (5.6 ms for 300 against 4) is horde's to close (B-H4A3HQP4RZLBSDJG); shared-world draws three actors. Posing in the client (B-3FGUTOQCAHMLI2S6) and the UI script's p99 (B-VCXUJSR73UYBZJ4Y) fit the CPU budget today but are watched. The memory, bandwidth and join numbers are estimates until slices 4–6 measure them; a slice that finds one wrong proposes a change here rather than living over it.
