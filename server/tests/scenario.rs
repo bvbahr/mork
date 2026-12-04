@@ -1,7 +1,6 @@
 //! Headless scenarios: a scripted client against a real server over real QUIC on loopback, with the
 //! link conditioner in the core's transport making the link bad where a scenario asks for it. The
-//! assertions read the server's tick and bandwidth counters and the client's view, and every
-//! scenario ends by checking that the crash log stayed empty.
+//! assertions read the server's tick and bandwidth counters and the client's view.
 
 mod support;
 
@@ -10,7 +9,7 @@ use std::time::Duration;
 use mork_capi::state::{MorkConnState, MorkView};
 use mork_core::net::LinkConditions;
 use mork_core::protocol::FRAME_LEN;
-use support::{ScriptedClient, assert_crash_log_empty, start_server, wait_for};
+use support::{ScriptedClient, start_server, wait_for};
 
 const TICK_HZ: u32 = 50;
 /// Ticks a bad-link scenario lets pass: enough that a fifth lost leaves a gap with near certainty.
@@ -77,7 +76,6 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     assert_eq!(last.busy.count(), last.ticks);
     assert!(last.busy.percentile(0.99) < tick_period(), "p99 of a tick's work is {}", last.busy);
     assert!(last.lateness.percentile(0.5) < tick_period(), "median tick lateness is {}", last.lateness);
-    assert_crash_log_empty();
 }
 
 #[test]
@@ -104,7 +102,6 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
     assert!(stats.link.datagrams_dropped > 0, "the server's link conditioner dropped nothing");
     assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();
-    assert_crash_log_empty();
 }
 
 #[test]
@@ -120,7 +117,6 @@ fn a_client_that_quits_while_connected_still_says_goodbye() {
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
     server.stop();
-    assert_crash_log_empty();
 }
 
 #[test]
@@ -139,5 +135,4 @@ fn a_client_that_quits_while_leaving_does_not_cut_its_goodbye_short() {
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
     server.stop();
-    assert_crash_log_empty();
 }

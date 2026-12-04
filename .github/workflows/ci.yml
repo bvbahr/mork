@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+# This runs on a self-hosted Gitea. The mise action would send the workflow's token to api.github.com
+# to look up tool releases, and on Gitea that token is Gitea's: so the action is given none.
+# The runner needs the ubuntu-24.04 label and its cache server enabled, for rust-cache.
 env:
   # One folder inside the workspace for everything a build makes, so the cargo cache can name it.
   MORK_BUILD: ${{ github.workspace }}/build
@@ -16,13 +19,15 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # Loose until a first run on GitHub shows how long the tool installs take; tighten it then.
+    # Loose until a first run shows how long the tool installs take; tighten it then.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc binutils curl xvfb pkg-config libgl-dev libx11-dev libxi-dev libxcursor-dev
       - uses: jdx/mise-action@v2
+        with:
+          github_token: ""
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> build/out/cargo"
@@ -39,6 +44,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
+        with:
+          github_token: ""
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> build/out/cargo"

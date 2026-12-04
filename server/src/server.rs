@@ -135,9 +135,11 @@ async fn serve_session(pending: Pending, context: Arc<Context>) {
         return;
     };
     context.stats.session_started();
-    let clean = match join(&mut session, &context).await {
-        Ok(()) => session.until_end().await == SessionEnd::Clean,
-        Err(_) => false,
+    let clean = if join(&mut session, &context).await.is_ok() {
+        session.until_end().await == SessionEnd::Clean
+    } else {
+        session.abandon();
+        false
     };
     let ended = context.stats.session_ended(clean, session.traffic());
     if context.options.stop_after_sessions.is_some_and(|limit| ended >= limit) {

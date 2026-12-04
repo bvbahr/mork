@@ -150,6 +150,13 @@ impl Session {
         self.meter.traffic()
     }
 
+    /// Closes a connection whose session never got going. The tick loop's ticker holds the
+    /// connection too, so only closing it, not dropping the session, stops the ticks, which the
+    /// loop then notices and forgets.
+    pub fn abandon(&self) {
+        close(&self.connection, CloseCode::Violation);
+    }
+
     /// Waits for the client to leave, then closes the connection.
     pub async fn until_end(&mut self) -> SessionEnd {
         let (end, code) = match read_frame(&mut self.recv).await {

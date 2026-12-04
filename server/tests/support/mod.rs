@@ -20,15 +20,11 @@ use mork_server::{Server, ServerOptions};
 pub const STEP_LIMIT: Duration = Duration::from_secs(20);
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
-/// Where this process's scenarios keep their crash log.
+/// Where this process's scenarios keep their crash log. The hook aborts the process after writing
+/// it, so no test can read it back: a test that survives is the proof it stayed empty, and the C
+/// client's crash scenario (`scripts/client-test.sh`) is the one that proves the log is written.
 fn crash_log_path() -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("scenario-crash-{}.log", std::process::id()))
-}
-
-/// Fails unless the crash log holds nothing: no scenario that is meant to go well may have crashed.
-pub fn assert_crash_log_empty() {
-    let log = std::fs::read_to_string(crash_log_path()).unwrap_or_default();
-    assert!(log.is_empty(), "the crash log is not empty:\n{log}");
 }
 
 pub struct ScriptedClient {
@@ -39,8 +35,8 @@ pub struct ScriptedClient {
 
 impl ScriptedClient {
     pub fn start(link: Option<LinkConditions>) -> Self {
-        // The client's crash log, as the C client has it: a panic anywhere in the process leaves a
-        // report here and aborts, instead of unwinding into a test that would hang or pass.
+        // As the C client has it, a panic anywhere in the process leaves a report and aborts,
+        // instead of unwinding into a test that would hang or pass.
         panic_hook::install(Some(crash_log_path()));
         let config = MorkConfig {
             api_version: MORK_API_VERSION,

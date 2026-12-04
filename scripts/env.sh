@@ -1,11 +1,12 @@
 # shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
 # Sourced by the build scripts: where things live. Everything generated goes under MORK_OUT, the
 # checkout's own folder inside MORK_BUILD; mise.toml sets it, and the fallback keys it the same way
-# for scripts run directly.
+# (the first 12 hex digits of the SHA-256 of the checkout's path, as mise's `hash(len=12)`) for
+# scripts run directly.
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 build_root=${MORK_BUILD:-$here/build}
-out=${MORK_OUT:-$build_root/$(printf %s "$here" | cksum | cut -d' ' -f1)}
+out=${MORK_OUT:-$build_root/$(printf %s "$here" | sha256sum | cut -c1-12)}
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 deps_dir=$out/deps
