@@ -20,6 +20,7 @@ echo "# load: $(cut -d' ' -f1-3 /proc/loadavg)"
 echo "## memory"
 "$bench" memory workers=4 chunks=4096 meshes=256
 "$bench" memory workers=4 chunks=1024 meshes=64
+"$bench" memory workers=4 chunks=1024 meshes=64 thp=1
 
 echo "## throughput, no compute: the pattern's own overhead"
 for workers in 1 2 4 8; do

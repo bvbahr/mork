@@ -18,7 +18,7 @@
 #define MAX_SAMPLES (1u << 22)
 
 typedef struct Params {
-    unsigned workers, chunks, meshes, work, secs, inflight, pump_us, touch, slots, trials;
+    unsigned workers, chunks, meshes, work, secs, inflight, pump_us, touch, slots, trials, thp;
 } Params;
 
 typedef struct Samples {
@@ -72,7 +72,7 @@ static Params parse(int argc, char **argv)
     } fields[] = { { "workers", &params.workers }, { "chunks", &params.chunks }, { "meshes", &params.meshes },
         { "work", &params.work }, { "secs", &params.secs }, { "inflight", &params.inflight },
         { "pump_us", &params.pump_us }, { "touch", &params.touch }, { "slots", &params.slots },
-        { "trials", &params.trials } };
+        { "trials", &params.trials }, { "thp", &params.thp } };
     for (int i = 2; i < argc; i++) {
         bool known = false;
         for (size_t f = 0; f < sizeof fields / sizeof fields[0]; f++) {
@@ -241,6 +241,31 @@ static bool spin_until_writing(const Harness *harness, uint32_t slot)
     return false;
 }
 
+/* What one 512-byte block costs a worker at `work` rounds: the median over a dense chunk, which
+   is the unit a cancellation latency is read in, since a worker looks for one between blocks. */
+static double block_micros(Harness *harness, unsigned work)
+{
+    enum { REPEATS = 25, BLOCKS = CHUNK_CAPACITY / 512 };
+    must_open(harness, 1, 0, work);
+    uint64_t key = harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, 1);
+    Samples service;
+    samples_init(&service);
+    for (unsigned repeat = 0; repeat < REPEATS; repeat++) {
+        if (mork_core_request(harness->core, 0, key) != MorkResult_Ok) {
+            exit(1);
+        }
+        while (harness_pump(harness)->event_count == 0) {
+        }
+        samples_add(&service, mork_core_slot(harness->core, 0).service_ns);
+        mork_core_release(harness->core, 0);
+    }
+    qsort(service.values, service.count, sizeof *service.values, compare_u64);
+    double block = (double)percentile(&service, 0.5) / BLOCKS / 1e3;
+    free(service.values);
+    harness_close(harness);
+    return block;
+}
+
 /* How long a cancel takes to take effect: a whole session while workers are mid-write, and one
    slot. Each block costs `work` rounds of synthetic compute, which bounds the latency from
    below; pick `work` so that blocks are long enough to catch a worker in the middle of one. */
@@ -248,6 +273,7 @@ static void cancel(const Params *params)
 {
     Harness harness;
     must_start(&harness, params->workers);
+    double block = block_micros(&harness, params->work);
     Samples session_close, slot_cancel;
     samples_init(&session_close);
     samples_init(&slot_cancel);
@@ -285,8 +311,8 @@ static void cancel(const Params *params)
         harness_close(&harness);
     }
     const MorkView *view = mork_core_view(harness.core);
-    printf("cancel workers=%u slots=%u work=%u trials=%u cancelled=%" PRIu64 " mid_write=%" PRIu64 "\n",
-        params->workers, params->slots, params->work, params->trials, view->stats.jobs_cancelled,
+    printf("cancel workers=%u slots=%u work=%u block_us=%.1f trials=%u cancelled=%" PRIu64 " mid_write=%" PRIu64 "\n",
+        params->workers, params->slots, params->work, block, params->trials, view->stats.jobs_cancelled,
         view->stats.cancelled_mid_write);
     print_micros("session_close", &session_close);
     print_micros("slot_cancel", &slot_cancel);
@@ -320,7 +346,8 @@ static void memory(const Params *params)
     }
     size_t resident_full = resident_bytes();
     size_t payload_capacity = (size_t)params->chunks * CHUNK_CAPACITY + (size_t)params->meshes * MESH_CAPACITY;
-    printf("memory workers=%u chunks=%u meshes=%u\n", params->workers, params->chunks, params->meshes);
+    printf("memory workers=%u chunks=%u meshes=%u thp=%u\n", params->workers, params->chunks, params->meshes,
+        params->thp);
     printf("block_bytes=%zu payload_capacity_bytes=%zu overhead_bytes=%zu overhead_per_slot=%.1f\n", footprint.bytes,
         payload_capacity, footprint.bytes - payload_capacity, (double)(footprint.bytes - payload_capacity) / slots);
     printf("process_block_bytes=%zu rss_open_kib=%zu rss_full_kib=%zu used_payload_bytes=%" PRIu64
@@ -338,6 +365,7 @@ int main(int argc, char **argv)
         return 2;
     }
     Params params = parse(argc, argv);
+    block_allow_huge_pages((int)params.thp);
     if (strcmp(argv[1], "run") == 0) {
         run(&params);
     } else if (strcmp(argv[1], "cancel") == 0) {

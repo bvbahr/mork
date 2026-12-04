@@ -11,6 +11,11 @@
 void *block_alloc(size_t bytes, size_t alignment);
 void block_free(void *block, size_t bytes);
 
+/* Whether later blocks may be backed by huge pages. With them, touching one byte makes a
+   whole 2 MiB resident, so a large session block stops growing with what is written; off by
+   default (a block is then resident only as far as the core has written it). */
+void block_allow_huge_pages(int allowed);
+
 void sleep_us(unsigned microseconds);
 
 /* Resident set size of this process in bytes, or 0 when unknown. */

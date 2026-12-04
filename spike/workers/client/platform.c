@@ -20,6 +20,13 @@
 #endif
 #endif
 
+static int huge_pages_allowed;
+
+void block_allow_huge_pages(int allowed)
+{
+    huge_pages_allowed = allowed;
+}
+
 void *block_alloc(size_t bytes, size_t alignment)
 {
 #ifdef BLOCK_FROM_MALLOC
@@ -35,7 +42,15 @@ void *block_alloc(size_t bytes, size_t alignment)
         return NULL;
     }
     void *block = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    return block == MAP_FAILED ? NULL : block;
+    if (block == MAP_FAILED) {
+        return NULL;
+    }
+#ifdef MADV_NOHUGEPAGE
+    if (!huge_pages_allowed) {
+        madvise(block, bytes, MADV_NOHUGEPAGE);
+    }
+#endif
+    return block;
 #endif
 }
 
