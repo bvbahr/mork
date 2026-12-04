@@ -36,6 +36,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
+      # Making the actor fixtures fetches and prepares skelly and skelly-assets, about two minutes and
+      # a gigabyte; the set depends only on the generator and the commits it pins, which the key names.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.MORK_BUILD }}/*/fixtures*
+          key: actor-fixtures-${{ hashFiles('tools/fixtures/**') }}
       - name: Check
         run: mise run check
       - name: Test

@@ -8,6 +8,8 @@ set -eu
 . "$(dirname "$0")/budget.sh"
 cd "$here"
 
+prepare "actor fixtures" scripts/fixtures.sh
+prepare "unpack assets" cargo run --quiet --release -p mork-assets -- unpack "$assets_dir"
 prepare "build rust tests" cargo test --workspace --quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan

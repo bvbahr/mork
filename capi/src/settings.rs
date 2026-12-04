@@ -14,7 +14,8 @@ pub struct MorkSettings {
     pub net_threads: u32,
     /// Goes into `MorkConfig::worker_threads`.
     pub worker_threads: u32,
-    /// What the client asks of a session: the window of chunks it holds and the spare slots.
+    /// What the client asks of a session: the window of chunks it holds, the spare slots and the
+    /// actors it draws.
     pub session: MorkSessionSpec,
     pub window_width: u32,
     pub window_height: u32,
@@ -37,6 +38,7 @@ impl From<ClientContent> for MorkSettings {
             session: MorkSessionSpec {
                 resident_chunks: content.world.resident_chunks,
                 spare_slots: content.world.spare_slots,
+                actors: content.world.actors,
             },
             window_width: content.window.width,
             window_height: content.window.height,

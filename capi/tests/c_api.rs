@@ -15,10 +15,16 @@ use mork_capi::state::{
     MorkView,
 };
 use mork_capi::{
-    mork_core_chunk, mork_core_connect, mork_core_disconnect, mork_core_footprint, mork_core_init, mork_core_pump,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
-    mork_core_stub_announcement, mork_core_view, mork_core_want_chunk,
+    mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
+    mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
+    mork_core_actors_pump, mork_core_actors_view, mork_core_chunk, mork_core_connect, mork_core_content_footprint,
+    mork_core_content_load, mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_init,
+    mork_core_pump, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
+    mork_core_stub_announcement, mork_core_view, mork_core_want_chunk, mork_position_moved,
 };
+use mork_core::actors::position::MorkPosition;
+use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
+use mork_core::content::MAX_ACTORS;
 use mork_core::net::server::Listener;
 use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
 use tokio::runtime::{Builder, Runtime};
@@ -184,7 +190,7 @@ impl StubServer {
 }
 
 /// A spec whose block `session_footprint` sizes.
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 4, spare_slots: 2 };
+const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0 };
 
 fn stub_announcement() -> MorkAnnouncement {
     let mut announcement = MorkAnnouncement { block_kinds: 0 };
@@ -194,14 +200,15 @@ fn stub_announcement() -> MorkAnnouncement {
 }
 
 fn session_footprint(
+    core: *mut MorkCore,
     spec: Option<&MorkSessionSpec>,
     announcement: Option<&MorkAnnouncement>,
 ) -> Result<MorkFootprint, MorkResult> {
     let mut out = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let spec = spec.map_or(null(), std::ptr::from_ref);
     let announcement = announcement.map_or(null(), std::ptr::from_ref);
-    // SAFETY: the pointers are null or valid for reads, and `out` for a write.
-    match unsafe { mork_core_session_footprint(spec, announcement, &raw mut out) } {
+    // SAFETY: the handle is live or refused; the pointers are null or valid for reads, and `out` for a write.
+    match unsafe { mork_core_session_footprint(core, spec, announcement, &raw mut out) } {
         MorkResult::Ok => Ok(out),
         refusal => {
             assert_eq!((out.bytes, out.alignment), (SENTINEL, SENTINEL), "a refusal writes nothing");
@@ -216,22 +223,35 @@ fn the_stub_announcement_and_the_session_footprint_write_on_success_only() {
     // SAFETY: null is allowed.
     assert_eq!(unsafe { mork_core_stub_announcement(null_mut()) }, MorkResult::BadArgument);
 
+    let _turn = one_core_at_a_time();
+    let core_block = Block::new();
+    let (result, core) = core_block.init();
+    assert_eq!(result, MorkResult::Ok);
     let announcement = stub_announcement();
-    let footprint = session_footprint(Some(&SPEC), Some(&announcement)).expect("the spec is accepted");
+    let footprint = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("the spec is accepted");
     assert!(footprint.bytes > 0 && footprint.alignment.is_power_of_two());
-    assert_eq!(session_footprint(None, Some(&announcement)).err(), Some(MorkResult::BadArgument));
-    assert_eq!(session_footprint(Some(&SPEC), None).err(), Some(MorkResult::BadArgument));
+    assert_eq!(session_footprint(core, None, Some(&announcement)).err(), Some(MorkResult::BadArgument));
+    assert_eq!(session_footprint(core, Some(&SPEC), None).err(), Some(MorkResult::BadArgument));
+    assert_eq!(session_footprint(null_mut(), Some(&SPEC), Some(&announcement)).err(), Some(MorkResult::BadArgument));
     let spec: *const MorkSessionSpec = &SPEC;
     // SAFETY: the inputs are valid, and null is allowed for the out-param.
-    let no_out = unsafe { mork_core_session_footprint(spec, &raw const announcement, null_mut()) };
+    let no_out = unsafe { mork_core_session_footprint(core, spec, &raw const announcement, null_mut()) };
     assert_eq!(no_out, MorkResult::BadArgument);
     for refused in [
         MorkSessionSpec { resident_chunks: 0, ..SPEC },
         MorkSessionSpec { spare_slots: 0, ..SPEC },
         MorkSessionSpec { resident_chunks: u32::MAX, ..SPEC },
+        MorkSessionSpec { actors: MAX_ACTORS + 1, ..SPEC },
     ] {
-        assert_eq!(session_footprint(Some(&refused), Some(&announcement)).err(), Some(MorkResult::BadArgument));
+        assert_eq!(session_footprint(core, Some(&refused), Some(&announcement)).err(), Some(MorkResult::BadArgument));
     }
+    let with_actors = MorkSessionSpec { actors: 8, ..SPEC };
+    assert_eq!(
+        session_footprint(core, Some(&with_actors), Some(&announcement)).err(),
+        Some(MorkResult::BadState),
+        "an actor table is sized for content not yet loaded"
+    );
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 /// A call of the session API from where it must be refused, as `(what, result)`.
@@ -253,16 +273,16 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
 fn the_session_calls_refuse_a_null_handle_another_thread_and_the_wrong_state() {
     let _turn = one_core_at_a_time();
     let announcement = stub_announcement();
-    let session = Block::of(&session_footprint(Some(&SPEC), Some(&announcement)).expect("accepted"));
+    let core_block = Block::new();
+    let (result, core) = core_block.init();
+    assert_eq!(result, MorkResult::Ok);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let (block, len) = (session.0, session.1.size());
 
     for (call, result) in session_calls(null_mut(), block, len) {
         assert_eq!(result, MorkResult::BadArgument, "{call} with a null handle");
     }
 
-    let core_block = Block::new();
-    let (result, core) = core_block.init();
-    assert_eq!(result, MorkResult::Ok);
     // No connection yet: nothing to hold a world of. Ending nothing is not a refusal.
     for (call, result) in session_calls(core, block, len) {
         let expected = if call == "end" { MorkResult::Ok } else { MorkResult::BadState };
@@ -286,10 +306,10 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     let _turn = one_core_at_a_time();
     let server = StubServer::start();
     let announcement = stub_announcement();
-    let session = Block::of(&session_footprint(Some(&SPEC), Some(&announcement)).expect("accepted"));
     let core_block = Block::new();
     let (result, core) = core_block.init();
     assert_eq!(result, MorkResult::Ok);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     // SAFETY: a live handle, and a NUL-terminated address.
     assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
     let view = || {
@@ -354,10 +374,10 @@ fn connect_leaves_the_session_to_the_client() {
     let _turn = one_core_at_a_time();
     let server = StubServer::start();
     let announcement = stub_announcement();
-    let session = Block::of(&session_footprint(Some(&SPEC), Some(&announcement)).expect("accepted"));
     let core_block = Block::new();
     let (result, core) = core_block.init();
     assert_eq!(result, MorkResult::Ok);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let connect = || {
         // SAFETY: a live handle, and a NUL-terminated address.
         unsafe { mork_core_connect(core, server.address.as_ptr()) }
@@ -401,4 +421,174 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
+}
+
+/// The unpacked assets in the build folder; `mise run test` unpacks them first.
+fn assets_dir() -> CString {
+    let out = std::env::var("MORK_OUT").expect("MORK_OUT names the build folder: run through mise");
+    let dir = std::path::Path::new(&out).join("assets");
+    assert!(
+        dir.join(".unpacked").exists(),
+        "{} is not unpacked: run `mork-assets unpack` (mise run test does)",
+        dir.display()
+    );
+    CString::new(dir.to_str().expect("a UTF-8 path")).expect("no NUL in a path")
+}
+
+fn content_dir() -> CString {
+    CString::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../content")).expect("no NUL in a path")
+}
+
+/// Pumps until `done` holds of the view.
+fn pump_until(core: *mut MorkCore, what: &str, done: impl Fn(&MorkView) -> bool) {
+    let started = Instant::now();
+    loop {
+        assert_eq!(pump(core), MorkResult::Ok);
+        // SAFETY: the live core's view, read at once.
+        if done(unsafe { &*mork_core_view(core) }) {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "gave up waiting for {what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn the_content_footprint_explains_a_refusal() {
+    let (content, assets) = (content_dir(), assets_dir());
+    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    let mut why = [0 as std::ffi::c_char; 256];
+    // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
+    let result = unsafe {
+        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
+    };
+    assert_eq!(result, MorkResult::Ok);
+    assert!(measured.bytes > 0 && measured.bytes.is_multiple_of(measured.alignment));
+    let before = (measured.bytes, measured.alignment);
+    // SAFETY: as above, with a folder that holds no actors.json.
+    let missing = unsafe {
+        mork_core_content_footprint(assets.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
+    };
+    assert_eq!(missing, MorkResult::BadContent);
+    assert_eq!((measured.bytes, measured.alignment), before, "a refusal writes nothing");
+    // SAFETY: the explanation is NUL-terminated within the buffer.
+    let reason = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned();
+    assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one story: load, open, act, end, release
+fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
+    let _turn = one_core_at_a_time();
+    let (content, assets) = (content_dir(), assets_dir());
+    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
+    let result =
+        unsafe { mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), 0) };
+    assert_eq!(result, MorkResult::Ok);
+
+    let server = StubServer::start();
+    let announcement = stub_announcement();
+    let core_block = Block::new();
+    let (result, core) = core_block.init();
+    assert_eq!(result, MorkResult::Ok);
+    let content_block = Block::of(&measured);
+    let load = |len: usize| {
+        // SAFETY: the handle is live; the block is valid for its whole size, and so for `len`.
+        unsafe {
+            mork_core_content_load(core, content_block.0.cast(), len, content.as_ptr(), assets.as_ptr(), null_mut(), 0)
+        }
+    };
+    assert_eq!(load(measured.bytes - 64), MorkResult::BadContent, "a block short of the footprint");
+    assert_eq!(load(measured.bytes), MorkResult::Ok, "the footprint is exactly enough");
+    assert_eq!(load(measured.bytes), MorkResult::BadState, "one load until a release");
+
+    let mut kinds = 0;
+    // SAFETY: the handle is live and `kinds` valid for a write.
+    assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::Ok);
+    assert_eq!(kinds, 3);
+    let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_actor_mesh(core, 0, &raw mut mesh) }, MorkResult::Ok);
+    assert!(mesh.vertex_count > 0 && mesh.index_count.is_multiple_of(3) && mesh.bones > 0);
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_actor_mesh(core, kinds, &raw mut mesh) }, MorkResult::BadArgument);
+
+    let spec = MorkSessionSpec { actors: 2, ..SPEC };
+    let session = Block::of(&session_footprint(core, Some(&spec), Some(&announcement)).expect("accepted"));
+    let without = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted");
+    assert!(session.1.size() > without.bytes, "the table takes room after the world");
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
+
+    let at = MorkPosition { chunk: [0, 2, 0], offset: [4.0, 0.0, 4.0] };
+    let spawn = |kind: u32| {
+        let mut handle = MorkActorHandle::default();
+        // SAFETY: the handle is live; the pointers are references.
+        let result = unsafe { mork_core_actor_spawn(core, kind, 7, &raw const at, 0.0, &raw mut handle) };
+        (result, handle)
+    };
+    assert_eq!(spawn(0).0, MorkResult::BadState, "no table before the session");
+    let begin = |len: usize| {
+        // SAFETY: the handle is live; the block is valid for its whole size; the pointers are references.
+        unsafe { mork_core_session_begin(core, session.0.cast(), len, &raw const spec, &raw const announcement) }
+    };
+    assert_eq!(begin(without.bytes), MorkResult::BadBlock, "a block with no room for the table");
+    assert_eq!(begin(session.1.size()), MorkResult::Ok);
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::BadState, "the table was sized for it");
+
+    let (result, first) = spawn(1);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(spawn(kinds).0, MorkResult::BadArgument, "an unknown kind");
+    assert_eq!(spawn(2).0, MorkResult::Ok);
+    assert_eq!(spawn(0).0, MorkResult::NoRoom);
+    // SAFETY: the handle is live; the camera is a reference or null.
+    unsafe {
+        assert_eq!(mork_core_actor_set_locomotion(core, first, 1.0, 0.5, 1), MorkResult::Ok);
+        assert_eq!(mork_core_actor_start_attack(core, first, 0.3), MorkResult::Ok);
+        assert_eq!(mork_core_actor_start_flinch(core, first), MorkResult::Ok);
+        assert_eq!(mork_core_actor_set_head_yaw(core, first, 0.4), MorkResult::Ok);
+        assert_eq!(mork_core_actor_set_head_yaw(core, first, f32::NAN), MorkResult::BadArgument);
+        assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, &raw const at), MorkResult::Ok);
+        assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, null()), MorkResult::BadArgument);
+    }
+    let mut view = std::mem::MaybeUninit::<MorkActorsView>::uninit();
+    // SAFETY: the handle is live and `view` valid for a write.
+    assert_eq!(unsafe { mork_core_actors_view(core, view.as_mut_ptr()) }, MorkResult::Ok);
+    // SAFETY: written on Ok.
+    let view = unsafe { view.assume_init() };
+    assert_eq!((view.rows, view.kind_count, view.pumps), (2, 3, 1));
+    // SAFETY: the view's arrays hold `rows` entries until the next actor call.
+    let placement = unsafe { *view.placements };
+    assert!(placement.offset.iter().all(|metres| metres.abs() < 1.0), "placed at the camera: {placement:?}");
+    // SAFETY: the handle is live; the camera is a reference.
+    unsafe {
+        assert_eq!(mork_core_actor_despawn(core, first), MorkResult::Ok);
+        assert_eq!(mork_core_actor_despawn(core, first), MorkResult::StaleHandle);
+        assert_eq!(mork_core_session_end(core), MorkResult::Ok);
+        let after = mork_core_actors_pump(core, 0.0, &raw const at);
+        assert_eq!(after, MorkResult::BadState, "the table went with the session");
+    }
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok);
+    assert_eq!(load(measured.bytes), MorkResult::Ok, "a released block can be loaded again");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn a_position_moves_across_chunks_through_the_c_api() {
+    let at = MorkPosition { chunk: [0, 0, 0], offset: [7.5, 0.0, 0.25] };
+    let mut out = MorkPosition { chunk: [9; 3], offset: [1.0; 3] };
+    // SAFETY: the pointers are references.
+    assert_eq!(unsafe { mork_position_moved(&raw const at, 1.0, -0.5, 0.0, &raw mut out) }, MorkResult::Ok);
+    assert_eq!(out.chunk, [1, -1, 0]);
+    assert_eq!(out.offset, [0.5, 7.5, 0.25]);
+    let before = out;
+    // SAFETY: as above.
+    let refused = unsafe { mork_position_moved(&raw const at, f32::INFINITY, 0.0, 0.0, &raw mut out) };
+    assert_eq!(refused, MorkResult::BadArgument);
+    assert_eq!(out, before, "a refusal writes nothing");
 }

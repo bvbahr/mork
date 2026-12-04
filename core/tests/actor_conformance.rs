@@ -176,7 +176,7 @@ fn low_level_cases_match() {
                 check_pose(&mut worst, kind, case, figure, pose.as_ref());
             }
             "phase" => {
-                worst.check(kind, case, &[phase_for(f(case, "seed"), f(case, "salt"))], &case["expected"]["value"])
+                worst.check(kind, case, &[phase_for(f(case, "seed"), f(case, "salt"))], &case["expected"]["value"]);
             }
             "flinchSide" => {
                 let id = u32::try_from(case["id"].as_u64().expect("an id")).expect("a u32 id");

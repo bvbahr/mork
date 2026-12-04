@@ -14,7 +14,7 @@ use mork_core::actors::compose::Scratch;
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{KindFiles, Rigs};
-use mork_core::actors::table::{ActorError, MorkActorHandle, MorkLocomotion, Table};
+use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, Table};
 
 /// Counts the allocations of the thread that switched counting on, so the other tests running
 /// meanwhile do not show up in what one test measures.
@@ -113,7 +113,7 @@ fn crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32) -> Vec<MorkActorHan
             let at = FAR.moved([n as f32 * 1.5, 0.0, -(n as f32)]);
             let handle = table.spawn(rigs, n % 3, 1000 + n, at, n as f32 * 0.4).expect("room");
             let speed = [0.0, 0.2, 1.1, 2.0][n as usize % 4];
-            let locomotion = MorkLocomotion { speed, heading: n as f32, chasing: n % 5 == 0 };
+            let locomotion = Locomotion { speed, heading: n as f32, chasing: n % 5 == 0 };
             table.set_locomotion(handle, locomotion).expect("a live actor");
             if n % 3 == 0 {
                 table.start_attack(handle, 0.4).expect("a live actor");

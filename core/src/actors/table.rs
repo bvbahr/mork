@@ -21,10 +21,10 @@ pub struct MorkActorHandle {
     pub generation: u32,
 }
 
-/// How an actor moves: it walks at `speed` along `heading`.
-#[repr(C)]
+/// How an actor moves: it walks at `speed` along `heading`. Rust-only: the C API takes its fields
+/// as arguments, as a `bool` never comes in from C.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct MorkLocomotion {
+pub struct Locomotion {
     /// Metres per second; 0 stands.
     pub speed: f32,
     /// Radians about +y from +z toward +x; the actor faces this way.
@@ -290,7 +290,7 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
-    pub fn set_locomotion(&mut self, handle: MorkActorHandle, locomotion: MorkLocomotion) -> Result<(), ActorError> {
+    pub fn set_locomotion(&mut self, handle: MorkActorHandle, locomotion: Locomotion) -> Result<(), ActorError> {
         if !(locomotion.speed.is_finite() && locomotion.speed >= 0.0 && locomotion.heading.is_finite()) {
             return Err(ActorError::BadArgument);
         }

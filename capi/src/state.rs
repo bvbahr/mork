@@ -8,7 +8,7 @@
 use std::ffi::{CStr, c_char};
 use std::mem::{align_of, size_of};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,13 +18,15 @@ use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
-use mork_core::session::{self, ApiSide, BLOCK_ALIGNMENT, InitError, MorkAnnouncement, MorkSessionSpec, Session};
+use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkAnnouncement, MorkSessionSpec, Session};
+
+use crate::actors::{self, Actors};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::ChunkPos;
 use tokio::runtime::{Builder, Runtime};
 
-pub const MORK_API_VERSION: u32 = 2;
+pub const MORK_API_VERSION: u32 = 3;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -87,6 +89,8 @@ pub enum MorkResult {
     NotHeld = 10,
     /// The window or the block has no room for what was asked.
     NoRoom = 11,
+    /// The handle's actor is gone, or the handle never named one.
+    StaleHandle = 12,
 }
 
 #[repr(u32)]
@@ -184,6 +188,7 @@ pub struct CoreApi {
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
+    actors: Actors,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -261,6 +266,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
+            actors: Actors::default(),
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
@@ -311,6 +317,8 @@ impl CoreApi {
         }
         // The one call that waits for the workers: after it the core refuses every call.
         self.end_session_and_wait();
+        // The content block is the client's again once shutdown returns.
+        self.actors = Actors::default();
         self.pool.stop();
         for worker in std::mem::take(&mut self.workers) {
             // A worker that panicked has already aborted the process.
@@ -325,13 +333,53 @@ impl CoreApi {
         self.link = None;
     }
 
-    /// What the block of a session of this size must be like.
+    /// What the block of a session of this size must be like. A spec with actors needs the content
+    /// loaded, as their table is sized for its kinds.
     pub fn session_footprint(
+        &self,
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
     ) -> Result<MorkFootprint, MorkResult> {
-        let bytes = session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?;
+        let bytes = self.actors.session_footprint(spec, announcement)?;
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
+    }
+
+    /// What the content block must be like for the content in `content_dir` and the unpacked
+    /// assets in `assets_dir`, as they are now.
+    pub fn content_footprint(content_dir: &Path, assets_dir: &Path) -> Result<MorkFootprint, String> {
+        Ok(MorkFootprint { bytes: actors::content_footprint(content_dir, assets_dir)?, alignment: BLOCK_ALIGNMENT })
+    }
+
+    /// Loads the content into `block`; the reason comes with a refusal.
+    ///
+    /// # Safety
+    /// `block` must be valid for `len` bytes and stay untouched by the client until
+    /// `release_content` has succeeded or `shutdown` has returned.
+    pub unsafe fn load_content(
+        &mut self,
+        block: *mut u8,
+        len: usize,
+        content_dir: &Path,
+        assets_dir: &Path,
+    ) -> Result<(), (MorkResult, String)> {
+        if self.runtime.is_none() {
+            return Err((MorkResult::BadState, "the core is shut down".into()));
+        }
+        // SAFETY: from the caller.
+        unsafe { self.actors.load_content(block, len, content_dir, assets_dir) }
+    }
+
+    /// Gives the content block back; refused while a session with actors is open.
+    pub fn release_content(&mut self) -> MorkResult {
+        self.actors.release_content()
+    }
+
+    /// The actors, while the core runs.
+    pub fn actors(&mut self) -> Result<&mut Actors, MorkResult> {
+        if self.runtime.is_none() {
+            return Err(MorkResult::BadState);
+        }
+        Ok(&mut self.actors)
     }
 
     /// Starts holding the world in `block`, for a connected client. The announcement stands in for
@@ -350,6 +398,10 @@ impl CoreApi {
         if self.runtime.is_none() || self.view.state != MorkConnState::Connected || self.replica.is_some() {
             return MorkResult::BadState;
         }
+        let fits = self.actors.check_session(len, spec, announcement);
+        if fits != MorkResult::Ok {
+            return fits;
+        }
         // SAFETY: from the caller.
         let session = match unsafe { Session::init(block, len, spec, announcement) } {
             Ok(session) => session,
@@ -362,6 +414,8 @@ impl CoreApi {
         self.pool.attach(unsafe { session.as_ref() });
         self.replica =
             Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec.resident_chunks as usize));
+        // SAFETY: from the caller; `check_session` accepted the block.
+        unsafe { self.actors.begin_session(block, len, spec, announcement) };
         self.view.session = MorkSessionState::Open;
         MorkResult::Ok
     }
@@ -370,6 +424,8 @@ impl CoreApi {
     /// hold within a job. The view's `session` shows `Ending` until they are done with the block,
     /// and `Absent` once the client may take it back (D-AHGQ7ATNXARUGNTS).
     pub fn end_session(&mut self) {
+        // Only this thread touches the actors' table, so it is let go at once.
+        self.actors.end_session();
         if let Some(replica) = &mut self.replica {
             replica.begin_end();
             self.view.session = MorkSessionState::Ending;

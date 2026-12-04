@@ -23,7 +23,7 @@ const CLIENTS: usize = 3;
 /// A window of chunks: wide enough to stream a burst, small enough to keep the suite short.
 const SIDE: i32 = 4;
 const HEIGHT: i32 = 3;
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 64, spare_slots: 16 };
+const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0 };
 const TICK_HZ: u32 = 30;
 /// The tick budget is for the optimised server; an unoptimised build is held to its period, which
 /// is what keeping its rate means. `cargo test --release` holds it to the budget.

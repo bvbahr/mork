@@ -3,5 +3,5 @@
   "worker_threads": 2,
   "window": { "width": 1280, "height": 720 },
   "visit": { "ticks": 20, "timeout_ms": 30000 },
-  "world": { "resident_chunks": 512, "spare_slots": 32 }
+  "world": { "resident_chunks": 512, "spare_slots": 32, "actors": 1024 }
 }

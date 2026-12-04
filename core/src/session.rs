@@ -29,13 +29,15 @@ use crate::world::{ChunkPos, VoxelWidth};
 /// Block alignment the client must provide; the cache-line size covers every field.
 pub const BLOCK_ALIGNMENT: usize = 64;
 
-/// What the client asks of a session: how many chunks it holds resident, and the spare slots in
-/// which a chunk's next version is built while its current one is in use.
+/// What the client asks of a session: how many chunks it holds resident, the spare slots in which
+/// a chunk's next version is built while its current one is in use, and how many actors it draws.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkSessionSpec {
     pub resident_chunks: u32,
     pub spare_slots: u32,
+    /// The actor table follows the world in the same block, which the C API lays out; 0 for none.
+    pub actors: u32,
 }
 
 impl MorkSessionSpec {
@@ -467,19 +469,28 @@ mod tests {
 
     #[test]
     fn the_footprint_follows_the_width_and_the_slot_count() {
-        let spec = MorkSessionSpec { resident_chunks: 4, spare_slots: 1 };
+        let spec = MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0 };
         let narrow = footprint(&spec, &MorkAnnouncement { block_kinds: 256 }).expect("accepted");
         let wide = footprint(&spec, &MorkAnnouncement { block_kinds: 257 }).expect("accepted");
         assert_eq!(wide - narrow, 5 * 4096, "five slots, each one byte a voxel wider");
-        assert_eq!(footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 0 }, &MorkAnnouncement::stub()), None);
-        assert_eq!(footprint(&MorkSessionSpec { resident_chunks: 4, spare_slots: 0 }, &MorkAnnouncement::stub()), None);
-        assert_eq!(footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 1 }, &MorkAnnouncement::stub()), None);
+        assert_eq!(
+            footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 0, actors: 0 }, &MorkAnnouncement::stub()),
+            None
+        );
+        assert_eq!(
+            footprint(&MorkSessionSpec { resident_chunks: 4, spare_slots: 0, actors: 0 }, &MorkAnnouncement::stub()),
+            None
+        );
+        assert_eq!(
+            footprint(&MorkSessionSpec { resident_chunks: 0, spare_slots: 1, actors: 0 }, &MorkAnnouncement::stub()),
+            None
+        );
         assert_eq!(footprint(&spec, &MorkAnnouncement { block_kinds: 0 }), None);
     }
 
     #[test]
     fn a_job_survives_its_trip_through_the_header() {
-        let spec = MorkSessionSpec { resident_chunks: 2, spare_slots: 1 };
+        let spec = MorkSessionSpec { resident_chunks: 2, spare_slots: 1, actors: 0 };
         let announcement = MorkAnnouncement::stub();
         let size = footprint(&spec, &announcement).expect("accepted");
         let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");

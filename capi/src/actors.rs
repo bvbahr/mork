@@ -1,0 +1,217 @@
+//! The actors as the C API holds them: their kinds in a content block the client lends once, and
+//! their table in the session block, after the world's slots. Both blocks are the client's memory,
+//! measured before it allocates them, and nothing here allocates once they are filled.
+//!
+//! The content block stands in for slice 5's, which will hold all of the client's loaded content;
+//! for now it holds the actor kinds alone.
+
+// The kinds and the table are placed in, and read back from, memory the client owns.
+#![allow(unsafe_code)]
+
+use std::path::Path;
+
+use mork_core::actors::arena::Arena;
+use mork_core::actors::position::MorkPosition;
+use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
+use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
+use mork_core::content::{ActorsContent, Content};
+use mork_core::session::{self, BLOCK_ALIGNMENT, MorkAnnouncement, MorkSessionSpec};
+
+use crate::state::MorkResult;
+
+/// The kinds' files, as the content names them under the unpacked assets.
+fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
+    let actors = ActorsContent::load(content_dir).map_err(|error| error.to_string())?;
+    Ok(actors.kinds.iter().map(|kind| KindFiles::in_pack(assets_dir, &actors.pack, kind)).collect())
+}
+
+/// The bytes the content block must have for the content and assets as they are now.
+pub fn content_footprint(content_dir: &Path, assets_dir: &Path) -> Result<usize, String> {
+    Rigs::footprint(&kind_files(content_dir, assets_dir)?).map_err(|error| error.to_string())
+}
+
+impl From<ActorError> for MorkResult {
+    fn from(error: ActorError) -> Self {
+        match error {
+            ActorError::UnknownKind | ActorError::BadArgument => Self::BadArgument,
+            ActorError::Full => Self::NoRoom,
+            ActorError::StaleHandle => Self::StaleHandle,
+        }
+    }
+}
+
+/// The actors of a core: the kinds once content is loaded, and the table while a session with
+/// actors is open. Both borrow the client's blocks, which the client keeps until it is told it may
+/// have them back.
+#[derive(Default)]
+pub struct Actors {
+    rigs: Option<Rigs<'static>>,
+    table: Option<Table<'static>>,
+}
+
+impl Actors {
+    /// Loads the kinds into `block`; a second load before a release is refused.
+    ///
+    /// # Safety
+    /// `block` must be valid for writes of `len` bytes and stay untouched by the client until
+    /// `release_content` has succeeded or the core is shut down.
+    pub unsafe fn load_content(
+        &mut self,
+        block: *mut u8,
+        len: usize,
+        content_dir: &Path,
+        assets_dir: &Path,
+    ) -> Result<(), (MorkResult, String)> {
+        if self.rigs.is_some() {
+            return Err((MorkResult::BadState, "content is already loaded".into()));
+        }
+        let files = kind_files(content_dir, assets_dir).map_err(|why| (MorkResult::BadContent, why))?;
+        // SAFETY: from the caller; the block outlives the rigs, which are dropped before it is given back.
+        let arena = unsafe { Arena::fill(block, len) }
+            .ok_or_else(|| (MorkResult::BadBlock, "the block is null or misaligned".into()))?;
+        let rigs = Rigs::load(&arena, &files).map_err(|error| (MorkResult::BadContent, error.to_string()))?;
+        self.rigs = Some(rigs);
+        Ok(())
+    }
+
+    /// Lets the content block go; refused while a session's table was built for it.
+    pub fn release_content(&mut self) -> MorkResult {
+        if self.table.is_some() {
+            return MorkResult::BadState;
+        }
+        self.rigs = None;
+        MorkResult::Ok
+    }
+
+    /// Where the table starts in a session block, and the whole block's size.
+    fn session_layout(
+        &self,
+        spec: &MorkSessionSpec,
+        announcement: MorkAnnouncement,
+    ) -> Result<(usize, usize), MorkResult> {
+        let world =
+            session::footprint(spec, &announcement).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
+        if spec.actors == 0 {
+            return Ok((world, world));
+        }
+        if spec.actors > mork_core::content::MAX_ACTORS {
+            return Err(MorkResult::BadArgument);
+        }
+        let rigs = self.rigs.as_ref().ok_or(MorkResult::BadState)?;
+        let table = Table::footprint(spec.actors, rigs).map_err(|_| MorkResult::BadArgument)?;
+        Ok((world, world + table))
+    }
+
+    /// The bytes of a session block for `spec`: the world's, then the actors' table.
+    pub fn session_footprint(
+        &self,
+        spec: &MorkSessionSpec,
+        announcement: &MorkAnnouncement,
+    ) -> Result<usize, MorkResult> {
+        self.session_layout(spec, *announcement).map(|(_, total)| total)
+    }
+
+    /// Checks a session block can take the table, before the world is started in it.
+    pub fn check_session(&self, len: usize, spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> MorkResult {
+        match self.session_layout(spec, *announcement) {
+            Ok((_, total)) if len < total => MorkResult::BadBlock,
+            Ok(_) => MorkResult::Ok,
+            Err(refusal) => refusal,
+        }
+    }
+
+    /// Places the table in the session block, after the world; `check_session` has accepted it.
+    ///
+    /// # Safety
+    /// As `CoreApi::begin_session`'s block.
+    pub unsafe fn begin_session(
+        &mut self,
+        block: *mut u8,
+        len: usize,
+        spec: &MorkSessionSpec,
+        announcement: &MorkAnnouncement,
+    ) {
+        if spec.actors == 0 {
+            return;
+        }
+        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, *announcement), self.rigs.as_ref()) else {
+            unreachable!("`check_session` accepted the spec, which needs the rigs");
+        };
+        // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
+        // world's part ends before it.
+        let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
+        self.table = Some(Table::new(&arena, spec.actors, rigs).expect("the block was checked to fit the table"));
+    }
+
+    /// Drops the table: its block is about to be the client's again.
+    pub fn end_session(&mut self) {
+        self.table = None;
+    }
+
+    fn live(&mut self) -> Result<(&Rigs<'static>, &mut Table<'static>), MorkResult> {
+        match (&self.rigs, &mut self.table) {
+            (Some(rigs), Some(table)) => Ok((rigs, table)),
+            _ => Err(MorkResult::BadState),
+        }
+    }
+
+    /// The kinds loaded, and kind `kind`'s mesh, valid while the content is held.
+    pub fn mesh(&self, kind: u32) -> Result<MorkActorMesh, MorkResult> {
+        let rigs = self.rigs.as_ref().ok_or(MorkResult::BadState)?;
+        rigs.kinds.get(kind as usize).map(Kind::mesh_view).ok_or(MorkResult::BadArgument)
+    }
+
+    pub fn kind_count(&self) -> Result<u32, MorkResult> {
+        let rigs = self.rigs.as_ref().ok_or(MorkResult::BadState)?;
+        Ok(u32::try_from(rigs.kinds.len()).expect("the content bounds the kinds"))
+    }
+
+    pub fn spawn(
+        &mut self,
+        kind: u32,
+        seed: u32,
+        at: MorkPosition,
+        heading: f32,
+    ) -> Result<MorkActorHandle, MorkResult> {
+        let (rigs, table) = self.live()?;
+        Ok(table.spawn(rigs, kind, seed, at, heading)?)
+    }
+
+    pub fn despawn(&mut self, handle: MorkActorHandle) -> MorkResult {
+        self.with_table(|table| table.despawn(handle))
+    }
+
+    pub fn set_locomotion(&mut self, handle: MorkActorHandle, locomotion: Locomotion) -> MorkResult {
+        self.with_table(|table| table.set_locomotion(handle, locomotion))
+    }
+
+    pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> MorkResult {
+        self.with_table(|table| table.start_attack(handle, windup_seconds))
+    }
+
+    pub fn start_flinch(&mut self, handle: MorkActorHandle) -> MorkResult {
+        self.with_table(|table| table.start_flinch(handle))
+    }
+
+    pub fn set_head_yaw(&mut self, handle: MorkActorHandle, radians: f32) -> MorkResult {
+        self.with_table(|table| table.set_head_yaw(handle, radians))
+    }
+
+    pub fn pump(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
+        match self.live() {
+            Ok((rigs, table)) => table.pump(rigs, dt, camera).map_or_else(MorkResult::from, |()| MorkResult::Ok),
+            Err(refusal) => refusal,
+        }
+    }
+
+    pub fn view(&self) -> Result<MorkActorsView, MorkResult> {
+        self.table.as_ref().map(Table::view).ok_or(MorkResult::BadState)
+    }
+
+    fn with_table(&mut self, call: impl FnOnce(&mut Table<'static>) -> Result<(), ActorError>) -> MorkResult {
+        match self.live() {
+            Ok((_, table)) => call(table).map_or_else(MorkResult::from, |()| MorkResult::Ok),
+            Err(refusal) => refusal,
+        }
+    }
+}

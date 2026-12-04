@@ -11,6 +11,8 @@ include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 deps_dir=$out/deps
 run_dir=$out/run
+# The pinned skelly-assets packs, unpacked for the client to load (`mork-assets unpack`).
+assets_dir=$out/assets
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
 # that new, while cargo builds against the host's Rust std. The build checks the floor held.

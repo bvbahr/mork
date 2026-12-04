@@ -3,6 +3,7 @@
 //! it, which Rust tests drive through the same calls the client makes. A single-player build can
 //! link the server into this crate; the header lists only what this crate exports.
 
+pub mod actors;
 mod ffi;
 pub mod settings;
 pub mod state;
