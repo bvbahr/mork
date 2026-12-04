@@ -34,11 +34,14 @@ done
 
 "$here/scripts/header.sh"
 "$here/scripts/deps.sh"
-sokol=$deps_dir/sokol
+sokol=$deps_dir/sokol luau=$deps_dir/luau
 for source in $sources; do
-    # The analyzer runs after parsing, so this compiles, to nowhere; sokol's headers are system headers.
+    # The analyzer runs after parsing, so this compiles, to nowhere; third-party headers are system
+    # headers.
     gcc -std=c23 -Wall -Wextra -Wpedantic -Werror -fanalyzer -DSOKOL_GLCORE \
-        -I"$include_dir" -Isrc -isystem "$sokol" -isystem "$sokol/util" -c "$source" -o /dev/null
+        -I"$include_dir" -Isrc -isystem "$sokol" -isystem "$sokol/util" -isystem "$luau/VM/include" \
+        -isystem "$luau/Compiler/include" -isystem "$deps_dir/dcimgui/src" -isystem "$deps_dir/tlsf" \
+        -c "$source" -o /dev/null
 done
 
 # Negative control: a client that ignores a refusal must not compile, and for that reason, or the

@@ -1,0 +1,685 @@
+/* The UI host's tests, headless, in every build:
+     ui-test <content dir> <Luau's Compiler/src/Builtins.cpp> <case.luau>...
+   - the parts on their own: the pool, the triple buffer, the tree's lowering;
+   - the script's environment: no global but `require`, and every built-in the compiler has a fast
+     call for refused;
+   - the shipped UI mod at every stage, drawn through Dear ImGui, its buttons clicked;
+   - each case script, run by the host on its thread under the shipped limits until it does what
+     its `-- expect:` line says (run_case);
+   - under ASan, that nothing allocates outside the UI's block once it has started. */
+
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cimgui.h"
+#include "mork_core.h"
+#include "platform.h"
+#include "triple_buffer.h"
+#include "ui_host.h"
+#include "ui_pool.h"
+#include "ui_render.h"
+#include "ui_script.h"
+#include "ui_view_model.h"
+
+#if defined(__SANITIZE_ADDRESS__)
+/* The sanitizer runtime's hook on every allocation, which gcc's libasan exports without shipping
+   compiler-rt's header for it (sanitizer/allocator_interface.h). */
+int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(const volatile void *, size_t),
+                                              void (*free_hook)(const volatile void *));
+#endif
+
+/* How long a case may take to do what it expects: far past any budget it runs under. */
+constexpr uint64_t CASE_CAP_MS = 10000;
+/* The lists a case that should draw must build. */
+constexpr uint64_t CASE_LISTS = 20;
+/* The main thread's frame while a case runs. */
+constexpr unsigned FRAME_MS = 2;
+constexpr uint32_t STOP_WAIT_MS = 1000;
+constexpr size_t LINE_BYTES = 512;
+constexpr size_t SOURCE_BYTES = 64 * 1024;
+constexpr float SCREEN_WIDTH = 1280.0f;
+constexpr float SCREEN_HEIGHT = 720.0f;
+
+static int checks;
+static int failures;
+
+static bool check(bool ok, const char *format, ...)
+{
+    checks++;
+    if (!ok) {
+        failures++;
+        va_list args;
+        va_start(args, format);
+        printf("FAIL: ");
+        vprintf(format, args);
+        printf("\n");
+        va_end(args);
+    }
+    return ok;
+}
+
+/* The shipped UI mod: its limits, and its script compiled. */
+static MorkUiSettings shipped;
+static char *shipped_bytecode;
+static size_t shipped_bytecode_bytes;
+
+static bool load_shipped(const char *content_dir)
+{
+    static uint8_t script[MORK_UI_SCRIPT_BYTES];
+    char why[LINE_BYTES] = "";
+    if (!check(mork_core_load_ui(content_dir, &shipped, script, sizeof script, why, sizeof why) == MorkResult_Ok,
+               "the shipped UI mod loads from %s: %s", content_dir, why)) {
+        return false;
+    }
+    shipped_bytecode = ui_host_compile((const char *)script, shipped.script_bytes, &shipped_bytecode_bytes);
+    return shipped_bytecode != nullptr;
+}
+
+/* --- the parts on their own ------------------------------------------------------------------ */
+
+static void test_pool(void)
+{
+    static unsigned char region[64 * 1024];
+    UiPool pool;
+    check(!ui_pool_init(&pool, region, 64), "a pool too small for its bookkeeping is refused");
+    check(ui_pool_init(&pool, region, sizeof region), "a pool starts");
+    unsigned char *a = ui_pool_alloc(&pool, 100);
+    if (!check(a != nullptr && ui_pool_live(&pool) >= 100, "an allocation is counted live")) {
+        return;
+    }
+    memset(a, 7, 100);
+    unsigned char *b = ui_pool_realloc(&pool, a, 1000);
+    check(b != nullptr && b[0] == 7 && b[99] == 7, "a reallocation keeps what it held");
+    check(ui_pool_alloc(&pool, sizeof region) == nullptr, "an allocation past the region is refused");
+    ui_pool_free(&pool, b);
+    check(ui_pool_live(&pool) == 0, "freeing everything leaves nothing live");
+}
+
+static void test_triple_buffer(void)
+{
+    int slots[3] = {};
+    TripleBuffer buffer;
+    triple_buffer_init(&buffer, &slots[0], &slots[1], &slots[2]);
+    bool fresh;
+    triple_buffer_take(&buffer, &fresh);
+    check(!fresh, "nothing is fresh before a publish");
+    *(int *)triple_buffer_back(&buffer) = 1;
+    triple_buffer_publish(&buffer);
+    *(int *)triple_buffer_back(&buffer) = 2;
+    triple_buffer_publish(&buffer);
+    const int *taken = triple_buffer_take(&buffer, &fresh);
+    check(fresh && *taken == 2, "a take gets the newest publish");
+    taken = triple_buffer_take(&buffer, &fresh);
+    check(!fresh && *taken == 2, "a take with nothing new keeps the last");
+}
+
+/* --- a script run on this thread ------------------------------------------------------------- */
+
+/* A script run here has no supervisor, so only scripts that end are run this way. */
+static UiScript rig;
+static UiDrawList rig_list;
+static unsigned char *rig_heap;
+
+static bool rig_start(const char *bytecode, size_t bytes)
+{
+    UiScriptConfig config = {
+        .name = "case.luau",
+        .bytecode = bytecode,
+        .bytecode_bytes = bytes,
+        .keeps_bytes = shipped.script_keeps_bytes,
+    };
+    if (!ui_script_init(&rig, rig_heap, shipped.script_heap_bytes, &config)) {
+        return false;
+    }
+    ui_script_load(&rig);
+    return ui_script_runnable(&rig);
+}
+
+static bool rig_frame(const UiViewModel *view)
+{
+    bool built = ui_script_frame(&rig, view, &rig_list);
+    ui_script_end_frame(&rig);
+    return built;
+}
+
+/* Loads `source` and runs one frame of it on `view`; false when no list was built. */
+static bool rig_run(const char *source, const UiViewModel *view)
+{
+    size_t bytes = 0;
+    char *bytecode = ui_host_compile(source, strlen(source), &bytes);
+    bool built = rig_start(bytecode, bytes) && rig_frame(view);
+    ui_host_free_bytecode(bytecode);
+    return built;
+}
+
+static const UiViewModel CONNECTING = { .revision = 1, .stage = UI_STAGE_CONNECTING, .address = "127.0.0.1:4000" };
+
+static uint32_t count_ops(const UiDrawList *list, UiDrawOp op)
+{
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < list->cmd_count; i++) {
+        count += list->cmds[i].op == op;
+    }
+    return count;
+}
+
+static bool contains(const char *text, size_t length, const char *part)
+{
+    size_t part_length = strlen(part);
+    for (size_t at = 0; at + part_length <= length; at++) {
+        if (memcmp(text + at, part, part_length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Whether a command of `op` holds text with `part` in it. */
+static bool holds(const UiDrawList *list, UiDrawOp op, const char *part)
+{
+    for (uint32_t i = 0; i < list->cmd_count; i++) {
+        const UiDrawCmd *cmd = &list->cmds[i];
+        if (cmd->op == op && contains(list->text + cmd->text, cmd->length, part)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_tree(void)
+{
+    check(rig_run("return {ui = function(vm) return {tag = 'window', title = 'Go##x', children = {"
+                  "{tag = 'button', id = 'a', label = 'Press##hidden', onClick = {verb = 'retry'}},"
+                  "{tag = 'button', id = 'b', label = 'Leave', onClick = {verb = 'quit'}, disabled = true}}} end}",
+                  &CONNECTING),
+          "a window of buttons builds: %s", ui_script_error(&rig));
+    check(holds(&rig_list, UI_DRAW_WINDOW, "Go#x") && holds(&rig_list, UI_DRAW_BUTTON, "Press#hidden")
+              && !holds(&rig_list, UI_DRAW_WINDOW, "##") && !holds(&rig_list, UI_DRAW_BUTTON, "##"),
+          "titles and labels keep no \"##\", Dear ImGui's id marker");
+    const UiDrawCmd *cmds = rig_list.cmds;
+    check(rig_list.cmd_count == 4 && cmds[1].intent == UI_INTENT_RETRY && cmds[2].intent == UI_INTENT_QUIT
+              && (cmds[2].flags & UI_DRAW_DISABLED),
+          "a button's onClick is its intent, and disabled is kept");
+
+    rig_run("return {ui = function(vm) return {tag = 'window', title = '\\0visible to Luau only'} end}", &CONNECTING);
+    check(holds(&rig_list, UI_DRAW_WINDOW, "(untitled)"), "a title cut to nothing at a NUL is a placeholder");
+
+    rig_run("return {ui = function(vm) return {tag = 'window', title = 'w', children = {"
+            "{tag = 'button', id = 'same', label = 'one'}, {tag = 'button', id = 'same', label = 'two'},"
+            "{tag = 'button', id = 'c', label = 'x', onClick = {verb = 'format the disk'}},"
+            "{tag = 'mystery'}, 42}} end}",
+            &CONNECTING);
+    check(holds(&rig_list, UI_DRAW_BAD, "another button has this id"), "a second button with an id is a bad node");
+    check(holds(&rig_list, UI_DRAW_BAD, "onClick is"), "an onClick of no known verb is a bad node");
+    check(holds(&rig_list, UI_DRAW_BAD, "unknown tag"), "an unknown tag is a bad node");
+    check(holds(&rig_list, UI_DRAW_BAD, "not a table"), "a child that is not a table is a bad node");
+
+    rig_run("local row: any = {tag = 'row'}\n"
+            "row.children = {row, {tag = 'text', text = 'after'}}\n"
+            "return {ui = function(vm) return {tag = 'window', title = 'cycle', children = {row}} end}",
+            &CONNECTING);
+    check(holds(&rig_list, UI_DRAW_BAD, "nested too deep"), "a tree that holds itself stops at the depth limit");
+
+    rig_run("local dag: any = {tag = 'text', text = 'leaf'}\n"
+            "for _ = 1, 40 do dag = {tag = 'row', children = {dag, dag}} end\n"
+            "return {ui = function(vm) return {tag = 'window', title = 'dag', children = {dag}} end}",
+            &CONNECTING);
+    check(rig_list.cut == UI_CUT_NODES && count_ops(&rig_list, UI_DRAW_WINDOW_END) == 1,
+          "a DAG of 2^40 leaves is cut at the node budget, its window still closed");
+
+    rig_run("local s = 'x' for _ = 1, 15 do s = s .. s end\n"
+            "return {ui = function(vm) local t = {} for i = 1, 10 do t[i] = {tag = 'text', text = s} end\n"
+            "return {tag = 'window', title = 'long', children = t} end}",
+            &CONNECTING);
+    check(holds(&rig_list, UI_DRAW_TEXT, "...") && rig_list.text_used <= UI_LIST_MAX_TEXT,
+          "long text is cut to fit the list");
+
+    rig_run("return {ui = function(vm) local w = {} for i = 1, 50 do\n"
+            "w[i] = {tag = 'window', title = 'w' .. i} end return w end}",
+            &CONNECTING);
+    check(count_ops(&rig_list, UI_DRAW_WINDOW) == UI_LIST_MAX_WINDOWS && holds(&rig_list, UI_DRAW_BAD, "more windows"),
+          "windows past the UI's few are bad nodes");
+}
+
+/* --- the environment ------------------------------------------------------------------------- */
+
+/* Globals a script of Luau's standard environment would find. */
+static const char *const LIBRARY_GLOBALS[] = {
+    "_G",     "_VERSION",   "assert",   "bit32",    "buffer",  "collectgarbage", "coroutine", "debug",
+    "error",  "gcinfo",     "getfenv",  "getmetatable", "io",  "ipairs",         "load",      "loadstring",
+    "math",   "newproxy",   "next",     "os",       "pairs",   "pcall",          "print",     "rawequal",
+    "rawget", "rawlen",     "rawset",   "select",   "setfenv", "setmetatable",   "string",    "table",
+    "tonumber", "tostring", "type",     "typeof",   "unpack",  "utf8",           "vector",    "xpcall",
+};
+
+static void test_globals(void)
+{
+    for (size_t i = 0; i < sizeof LIBRARY_GLOBALS / sizeof LIBRARY_GLOBALS[0]; i++) {
+        char source[LINE_BYTES];
+        snprintf(source, sizeof source,
+                 "local found = %s ~= nil\n"
+                 "return {ui = function(vm) return if found then {tag = 'window', title = 'leak'} else false end}",
+                 LIBRARY_GLOBALS[i]);
+        check(rig_run(source, &CONNECTING) && rig_list.cmd_count == 0, "the global %s is in the script's environment",
+              LIBRARY_GLOBALS[i]);
+    }
+    check(rig_run("local t = require('@mork/types') local n = 0 for _ in t do n += 1 end\n"
+                  "return {ui = function(vm) return if n == 0 then false else {tag = 'separator'} end}",
+                  &CONNECTING)
+              && rig_list.cmd_count == 0,
+          "require gives back an empty table: %s", ui_script_error(&rig));
+    check(!rig_run("return {ui = function(vm) return {tag = 'window', title = ('x'):rep(3)} end}", &CONNECTING)
+              && strstr(ui_script_error(&rig), "attempt to index string") != nullptr,
+          "a string has no methods: %s", ui_script_error(&rig));
+    check(!rig_run("return {ui = function(vm) vm.stage = 'playing' return false end}", &CONNECTING),
+          "the view model is read-only");
+    check(!rig_run("_G = 1 return {ui = function(vm) return false end}", &CONNECTING),
+          "the globals are read-only");
+}
+
+/* The text between `marker` and the next quote on `line`, into `out`; false when there is none. */
+static bool quoted_after(const char *line, const char *marker, char *out, size_t out_bytes)
+{
+    const char *at = strstr(line, marker);
+    if (at == nullptr) {
+        return false;
+    }
+    at += strlen(marker);
+    size_t length = strcspn(at, "\"");
+    if (at[length] != '"' || length + 1 > out_bytes) {
+        return false;
+    }
+    memcpy(out, at, length);
+    out[length] = '\0';
+    return true;
+}
+
+/* Every built-in Luau's compiler turns into a fast call, as its source names them, must fail to
+   call: the VM runs a fast call only in an environment marked safe, which the script's is not. */
+static void test_builtins(const char *builtins_path)
+{
+    FILE *file = fopen(builtins_path, "r");
+    if (!check(file != nullptr, "Luau's built-ins at %s can be read", builtins_path)) {
+        return;
+    }
+    char line[LINE_BYTES];
+    char object[64] = "";
+    int refused = 0;
+    while (fgets(line, sizeof line, file) != nullptr) {
+        char name[160];
+        char part[64];
+        if (quoted_after(line, "builtin.object == \"", part, sizeof part)) {
+            snprintf(object, sizeof object, "%s", part);
+        }
+        if (quoted_after(line, "builtin.method == \"", part, sizeof part)) {
+            snprintf(name, sizeof name, "%s.%s", object, part);
+        } else if (!quoted_after(line, "builtin.isGlobal(\"", name, sizeof name)) {
+            continue;
+        }
+        char source[LINE_BYTES];
+        snprintf(source, sizeof source,
+                 "return {ui = function(vm) local reached = %s(1, 2, 3)\n"
+                 "return {tag = 'window', title = 'reached'} end}",
+                 name);
+        if (check(!rig_run(source, &CONNECTING), "the built-in %s runs in the script", name)) {
+            refused++;
+        }
+    }
+    fclose(file);
+    check(refused > 50, "Luau's source names its built-ins (%d found)", refused);
+    printf("builtins: %d refused\n", refused);
+}
+
+/* --- Dear ImGui, drawing to nothing ---------------------------------------------------------- */
+
+static UiPool draw_pool;
+
+static bool imgui_open(void)
+{
+    void *heap = block_alloc(shipped.draw_heap_bytes, 64);
+    if (!check(heap != nullptr && ui_pool_init(&draw_pool, heap, shipped.draw_heap_bytes), "a draw heap")) {
+        return false;
+    }
+    ui_render_allocate_from(&draw_pool);
+    igCreateContext(nullptr);
+    ui_render_configure();
+    ImGuiIO *io = igGetIO();
+    io->DisplaySize = (ImVec2){ SCREEN_WIDTH, SCREEN_HEIGHT };
+    io->DeltaTime = 1.0f / 60.0f;
+    /* As if a renderer took the font's textures as they are made, so none is needed. */
+    io->BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    return true;
+}
+
+static UiRendered imgui_frame(const UiHostView *view)
+{
+    igNewFrame();
+    UiRendered rendered = ui_render(view);
+    igRender();
+    return rendered;
+}
+
+/* Presses the button of `intent` the way the player's mouse would; what the frames asked for. */
+static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
+{
+    UiRendered rendered = imgui_frame(view);
+    if (!rendered.pressable[intent]) {
+        return UI_INTENT_NONE;
+    }
+    ImGuiIO *io = igGetIO();
+    ImGuiIO_AddMousePosEvent(io, rendered.at[intent][0], rendered.at[intent][1]);
+    ImGuiIO_AddMouseButtonEvent(io, 0, true);
+    ImGuiIO_AddMouseButtonEvent(io, 0, false);
+    UiIntent asked = UI_INTENT_NONE;
+    /* Dear ImGui takes one change of a button a frame. */
+    for (int frame = 0; frame < 4; frame++) {
+        UiIntent this_frame = imgui_frame(view).intent;
+        asked = this_frame != UI_INTENT_NONE ? this_frame : asked;
+    }
+    ImGuiIO_AddMousePosEvent(io, -1.0f, -1.0f);
+    return asked;
+}
+
+/* --- the shipped mod ------------------------------------------------------------------------- */
+
+static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revision)
+{
+    UiViewModel view = { .revision = revision, .stage = stage, .refusal = refusal, .address = "203.0.113.7:4000" };
+    if (stage == UI_STAGE_REFUSED) {
+        snprintf(view.reason, sizeof view.reason, "the reason for %s", UI_REFUSAL_NAMES[refusal]);
+    }
+    return view;
+}
+
+/* A screen that ended the join: its text, and both buttons, which click to their intents. */
+static void check_ended(const UiViewModel *view, const char *text)
+{
+    const char *stage = UI_STAGE_NAMES[view->stage];
+    check(rig_frame(view), "the shipped mod draws %s: %s", stage, ui_script_error(&rig));
+    check(holds(&rig_list, UI_DRAW_TEXT, text), "%s says \"%s\"", stage, text);
+    check(count_ops(&rig_list, UI_DRAW_BUTTON) == 2, "%s has two buttons", stage);
+    UiHostView drawn = { .list = &rig_list, .error = "" };
+    check(imgui_frame(&drawn).interactive, "%s takes the player's input", stage);
+    check(imgui_click(&drawn, UI_INTENT_RETRY) == UI_INTENT_RETRY, "%s's retry, clicked, asks to retry", stage);
+    check(imgui_click(&drawn, UI_INTENT_QUIT) == UI_INTENT_QUIT, "%s's quit, clicked, asks to quit", stage);
+    drawn.disabled = true;
+    check(imgui_click(&drawn, UI_INTENT_RETRY) == UI_INTENT_NONE, "%s greyed out asks for nothing", stage);
+}
+
+static void test_shipped_mod(void)
+{
+    if (!check(rig_start(shipped_bytecode, shipped_bytecode_bytes), "the shipped mod loads: %s",
+               ui_script_error(&rig))) {
+        return;
+    }
+    uint64_t revision = 1;
+    UiViewModel view = stage_view(UI_STAGE_CONNECTING, MorkRefusal_None, revision++);
+    check(rig_frame(&view), "the shipped mod draws connecting: %s", ui_script_error(&rig));
+    check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
+          "connecting names the server and has no button");
+    UiHostView drawn = { .list = &rig_list, .error = "" };
+    check(!imgui_frame(&drawn).interactive, "connecting leaves the player's input to the game");
+
+    for (int refusal = MorkRefusal_None + 1; refusal < MORK_REFUSAL_TEXTS; refusal++) {
+        view = stage_view(UI_STAGE_REFUSED, (MorkRefusal)refusal, revision++);
+        check_ended(&view, view.reason);
+    }
+    view = stage_view(UI_STAGE_FAILED, MorkRefusal_None, revision++);
+    check_ended(&view, "ended");
+
+    view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
+    check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");
+    check(!imgui_frame(&drawn).interactive, "playing leaves the player's input to the game");
+}
+
+/* --- cases on the host's thread -------------------------------------------------------------- */
+
+/* Spins inside one C call, where no interrupt reaches: the host must abandon its thread, which
+   spins on at the lowest priority until the tests end. */
+static int hang(lua_State *L)
+{
+    (void)L;
+    for (volatile uint64_t spins = 0;; spins++) {
+    }
+    return 0;
+}
+
+static const luaL_Reg CASE_GLOBALS[] = {
+    { "hang", hang },
+    { nullptr, nullptr },
+};
+
+typedef enum {
+    WANT_LIST,      /* `-- expect: list`: it draws, with no error */
+    WANT_BAD,       /* `-- expect: bad <text>`: it draws, with a bad node saying <text> */
+    WANT_CUT,       /* `-- expect: cut`: it draws a list cut short */
+    WANT_ERROR,     /* `-- expect: error <text>`: the host says <text> */
+    WANT_ABANDONED, /* `-- expect: abandoned`: the host leaves its thread */
+} Want;
+
+typedef struct Case {
+    const char *name;
+    Want want;
+    char text[LINE_BYTES];
+    char source[SOURCE_BYTES];
+} Case;
+
+static bool read_case(const char *path, Case *out)
+{
+    FILE *file = fopen(path, "rb");
+    if (!check(file != nullptr, "the case %s can be read", path)) {
+        return false;
+    }
+    size_t bytes = fread(out->source, 1, sizeof out->source - 1, file);
+    fclose(file);
+    out->source[bytes] = '\0';
+    const char *expect = strstr(out->source, "-- expect: ");
+    if (!check(expect != nullptr, "the case %s says what it expects", path)) {
+        return false;
+    }
+    char line[LINE_BYTES];
+    expect += strlen("-- expect: ");
+    snprintf(line, sizeof line, "%.*s", (int)strcspn(expect, "\r\n"), expect);
+    static const struct {
+        const char *word;
+        Want want;
+    } WANTS[] = { { "list", WANT_LIST }, { "bad ", WANT_BAD }, { "cut", WANT_CUT },
+                  { "error ", WANT_ERROR }, { "abandoned", WANT_ABANDONED } };
+    for (size_t i = 0; i < sizeof WANTS / sizeof WANTS[0]; i++) {
+        size_t length = strlen(WANTS[i].word);
+        if (strncmp(line, WANTS[i].word, length) == 0) {
+            out->want = WANTS[i].want;
+            snprintf(out->text, sizeof out->text, "%s", line + length);
+            return true;
+        }
+    }
+    return check(false, "the case %s expects '%s', which is no expectation", path, line);
+}
+
+/* Whether a case that draws has drawn what it should, once it has drawn enough. */
+static bool drew_as_wanted(const Case *c, const UiHostView *view)
+{
+    switch (c->want) {
+    case WANT_LIST:
+        return view->error[0] == '\0';
+    case WANT_BAD:
+        return holds(view->list, UI_DRAW_BAD, c->text);
+    case WANT_CUT:
+        return view->list->cut != UI_CUT_NONE;
+    case WANT_ERROR:
+    case WANT_ABANDONED:
+        break;
+    }
+    return false;
+}
+
+static UiHostConfig case_config(const char *name, const char *bytecode, size_t bytes)
+{
+    return (UiHostConfig){
+        .script_name = name,
+        .bytecode = bytecode,
+        .bytecode_bytes = bytes,
+        .script_heap_bytes = shipped.script_heap_bytes,
+        .script_keeps_bytes = shipped.script_keeps_bytes,
+        .frame_budget_ns = shipped.frame_budget_ns,
+        .window_frames = shipped.window_frames,
+        .load_budget_ns = shipped.load_budget_ns,
+        .grace_ns = shipped.grace_ns,
+        .extra_globals = CASE_GLOBALS,
+    };
+}
+
+/* Runs a case on the host, a frame every FRAME_MS with a new view each, drawing every list it
+   gets, until it does what it expects or CASE_CAP_MS passes. */
+static void run_case(const char *path)
+{
+    static Case c;
+    c = (Case){ .name = path };
+    if (!read_case(path, &c)) {
+        return;
+    }
+    uint64_t start = now_ms();
+    size_t bytes = 0;
+    char *bytecode = ui_host_compile(c.source, strlen(c.source), &bytes);
+    UiHostConfig config = case_config(path, bytecode, bytes);
+    size_t footprint = ui_host_footprint(&config);
+    void *block = block_alloc(footprint, UI_HOST_ALIGNMENT);
+    char why[LINE_BYTES] = "";
+    UiHost *host = block != nullptr ? ui_host_start(block, footprint, &config, why, sizeof why) : nullptr;
+    ui_host_free_bytecode(bytecode);
+    if (!check(host != nullptr, "the case %s starts: %s", path, why)) {
+        block_free(block);
+        return;
+    }
+    bool done = false;
+    uint64_t lists = 0;
+    uint64_t last_seq = 0;
+    UiHostView view = {};
+    for (uint64_t revision = 1; !done && now_ms() - start < CASE_CAP_MS; revision++) {
+        UiViewModel model = stage_view(revision % 2 ? UI_STAGE_CONNECTING : UI_STAGE_FAILED, MorkRefusal_None, revision);
+        ui_host_post(host, &model);
+        view = ui_host_view(host);
+        imgui_frame(&view);
+        if (view.list->seq != last_seq) {
+            last_seq = view.list->seq;
+            lists++;
+        }
+        if (c.want == WANT_ERROR) {
+            done = strstr(view.error, c.text) != nullptr;
+        } else if (c.want == WANT_ABANDONED) {
+            done = strstr(view.error, "abandoned") != nullptr;
+        } else if (lists >= CASE_LISTS) {
+            done = true;
+            check(drew_as_wanted(&c, &view), "the case %s drew %llu lists, not as it expects (error: %s)", path,
+                  (unsigned long long)lists, view.error);
+        }
+        sleep_ms(FRAME_MS);
+    }
+    /* The view lies in the block, which is freed with the host. */
+    char said[LINE_BYTES];
+    snprintf(said, sizeof said, "%s", view.error[0] != '\0' ? view.error : "no error");
+    check(done, "the case %s did not do what it expects in %llu ms; it said: %s", path,
+          (unsigned long long)CASE_CAP_MS, said);
+    bool ended = ui_host_stop(host, STOP_WAIT_MS);
+    if (ended) {
+        block_free(block);
+    }
+    check(ended || c.want == WANT_ABANDONED, "the case %s's thread ended", path);
+    printf("case %s: %s in %llu ms: %s\n", path, done ? "ok" : "FAILED", (unsigned long long)(now_ms() - start),
+           said);
+}
+
+/* --- allocation after start ------------------------------------------------------------------ */
+
+#if defined(__SANITIZE_ADDRESS__)
+/* Frames of the shipped mod before allocations are counted, every stage drawn once, and while they
+   are. */
+constexpr int WARM_FRAMES = 40;
+constexpr int COUNTED_FRAMES = 400;
+static atomic_bool counting;
+static atomic_uint_fast64_t allocations;
+
+static void on_malloc(const volatile void *allocation, size_t bytes)
+{
+    (void)allocation;
+    (void)bytes;
+    if (atomic_load_explicit(&counting, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&allocations, 1, memory_order_relaxed);
+    }
+}
+
+static void on_free(const volatile void *allocation)
+{
+    (void)allocation;
+}
+#endif
+
+/* Runs the shipped mod on its thread through every stage, drawing each frame, and counts what the
+   process allocates meanwhile, on any thread: once started, the UI has its block alone. */
+static void test_no_allocation_after_start(void)
+{
+#if defined(__SANITIZE_ADDRESS__)
+    __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free);
+    UiHostConfig config = case_config(shipped.script_name, shipped_bytecode, shipped_bytecode_bytes);
+    config.extra_globals = nullptr;
+    size_t footprint = ui_host_footprint(&config);
+    void *block = block_alloc(footprint, UI_HOST_ALIGNMENT);
+    char why[LINE_BYTES] = "";
+    UiHost *host = ui_host_start(block, footprint, &config, why, sizeof why);
+    if (!check(host != nullptr, "the shipped mod starts on the host: %s", why)) {
+        return;
+    }
+    for (int frame = 0; frame < WARM_FRAMES + COUNTED_FRAMES; frame++) {
+        if (frame == WARM_FRAMES) {
+            atomic_store(&counting, true);
+        }
+        UiStage stage = (UiStage)(frame / 10 % UI_STAGES);
+        UiViewModel model = stage_view(stage, MorkRefusal_ServerFull, (uint64_t)(frame / 10 + 1));
+        ui_host_post(host, &model);
+        UiHostView view = ui_host_view(host);
+        imgui_frame(&view);
+        sleep_ms(FRAME_MS);
+    }
+    atomic_store(&counting, false);
+    uint64_t counted = atomic_load(&allocations);
+    check(counted == 0, "%llu allocations outside the UI's block after start", (unsigned long long)counted);
+    check(ui_host_stop(host, STOP_WAIT_MS), "the shipped mod's thread ends");
+    block_free(block);
+    printf("allocations after start: %llu over %d frames\n", (unsigned long long)counted, COUNTED_FRAMES);
+#else
+    printf("allocations after start: counted only under ASan\n");
+#endif
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 3) {
+        fprintf(stderr, "usage: %s <content dir> <Luau's Compiler/src/Builtins.cpp> <case.luau>...\n", argv[0]);
+        return 2;
+    }
+    uint64_t start = now_ms();
+    test_pool();
+    test_triple_buffer();
+    if (!load_shipped(argv[1])) {
+        return 1;
+    }
+    rig_heap = block_alloc(shipped.script_heap_bytes, 64);
+    if (rig_heap == nullptr || !imgui_open()) {
+        fprintf(stderr, "ui-test: no memory for the tests' heaps\n");
+        return 1;
+    }
+    test_tree();
+    test_globals();
+    test_builtins(argv[2]);
+    test_shipped_mod();
+    for (int i = 3; i < argc; i++) {
+        run_case(argv[i]);
+    }
+    test_no_allocation_after_start();
+    printf("ui-test: %d checks, %d failed, %d cases, %llu ms\n", checks, failures, argc - 3,
+           (unsigned long long)(now_ms() - start));
+    return failures == 0 ? 0 : 1;
+}
