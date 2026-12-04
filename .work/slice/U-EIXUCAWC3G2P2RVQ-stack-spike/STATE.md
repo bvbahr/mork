@@ -45,3 +45,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 owner (BR): the C build goes the zig cc route, one pinned toolchain for Linux and Windows; step 1 started on branch spike/stack
