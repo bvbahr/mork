@@ -9,6 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 // Where the sources are checked out is the host's business: no repo file names a host path.
 const required = (name, what) => {
@@ -39,17 +40,31 @@ if (head !== PINNED.commit) {
 }
 if (git('status', '--porcelain', '--untracked-files=no')) throw new Error(`${ASSETS} has local changes`);
 
-// The mob build and the composer's modules import the Jsonnet twins of the mob models, and the tools' packages;
-// skelly-assets ignores both, so a fresh checkout has neither until its model build has run once.
-const missingTwin = fs
-  .readdirSync(path.join(ASSETS, 'models/mobs'), { recursive: true })
-  .filter((file) => file.endsWith('.jsonnet'))
-  .map((file) => path.join(ASSETS, 'models/mobs', file.replace(/\.jsonnet$/, '.json')))
-  .find((twin) => !fs.existsSync(twin));
-if (missingTwin || !fs.existsSync(path.join(tools, 'node_modules'))) {
-  const what = missingTwin ? `no ${path.relative(ASSETS, missingTwin)}` : 'no tools/node_modules';
-  throw new Error(`${ASSETS} has ${what}: run ${path.join(tools, 'build_models.sh')} once`);
-}
+// The mob build and the composer's modules import the Jsonnet twins of the mob models, and the tools' packages, the
+// pinned Jsonnet compiler among them. skelly-assets ignores both, so a fresh checkout has neither until its model build
+// has run once, and twins left by another release's build would pass for this one's.
+const rebuild = `run ${path.join(tools, 'build_models.sh')}`;
+if (!fs.existsSync(path.join(tools, 'node_modules'))) throw new Error(`${ASSETS} has no tools/node_modules: ${rebuild}`);
+const { compileJsonnetFiles } = await import(path.join(tools, 'jsonnet/index.mjs'));
+
+/** The mob models' twins that are not what their Jsonnet compiles to now, as paths in the checkout. */
+const staleTwins = () => {
+  const models = path.join(ASSETS, 'models/mobs');
+  const sources = fs
+    .readdirSync(models, { recursive: true })
+    .filter((file) => file.endsWith('.jsonnet'))
+    .map((file) => path.join(models, file));
+  const compiled = compileJsonnetFiles(sources);
+  return sources
+    .map((source) => source.replace(/\.jsonnet$/, '.json'))
+    .filter((twin, at) => {
+      if (!fs.existsSync(twin)) return true;
+      return !isDeepStrictEqual(JSON.parse(fs.readFileSync(twin, 'utf8')), JSON.parse(compiled[at]));
+    })
+    .map((twin) => path.relative(ASSETS, twin));
+};
+const stale = staleTwins();
+if (stale.length > 0) throw new Error(`${ASSETS} has stale or missing twins (${stale.join(', ')}): ${rebuild}`);
 
 const compose = await import(path.join(tools, 'actorCompose.mjs'));
 const gait = await import(path.join(tools, 'packages/mobgen/src/mob/gait.ts'));
@@ -68,10 +83,13 @@ export const { slerp } = clipFrames;
 
 const TAU = 2 * Math.PI;
 
-/** Builds the mobs `names` with the checkout's own mob build into `dir`, which then holds the pack as built/ would. */
+/**
+ * Builds the mobs `names` with the checkout's own mob build into `dir`, which then holds the pack as built/ would. The
+ * build reports on its stdout, a failed export too, so that goes to stderr, out of the generator's own report.
+ */
 export const buildMobs = (names, dir) => {
   execFileSync(process.execPath, [path.join(tools, 'mobs.mjs'), '--out', dir, '--no-cache', ...names], {
-    stdio: ['ignore', 'ignore', 'inherit'],
+    stdio: ['ignore', process.stderr, 'inherit'],
   });
 };
 

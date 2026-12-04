@@ -1,7 +1,8 @@
 // Writes the conformance fixtures: `node gen.mjs <out dir> <mob build dir>`, the mobs first built into the latter
 // from the pinned skelly-assets checkout.
 //
-//   manifest.json        the pinned skelly-assets tag and commit, and the case counts
+//   manifest.json        the pinned skelly-assets tag and commit, the generator's digest, each mob's role clip paths,
+//                        and the case counts
 //   mobs/<name>.body.json, mobs/<name>.clips.json
 //                        the inputs the composer reads, in skelly-assets' built format, minus the voxel lists
 //   mobs/<name>.glb      the real mobs' meshes, as skelly-assets ships them, for the client
@@ -11,6 +12,7 @@
 // Everything expected comes from skelly-assets' JavaScript (reference.mjs). The orchestrated cases are
 // also composed by skelly's own `posedActor`, and the generator fails if the two disagree.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { lowLevelCases, orchestratedCases } from './cases.mjs';
@@ -143,9 +145,21 @@ const maxDifference = (a, b) => Math.max(...a.flat().map((x, i) => Math.abs(x - 
 
 // ---- write ----
 
+// The set is made beside `out` and replaces it whole only once made, so a failed run leaves the last good set, or none.
+const making = `${out}.partial`;
+fs.rmSync(making, { recursive: true, force: true });
+
 const write = (file, value) => {
-  fs.mkdirSync(path.dirname(path.join(out, file)), { recursive: true });
-  fs.writeFileSync(path.join(out, file), JSON.stringify(value));
+  fs.mkdirSync(path.dirname(path.join(making, file)), { recursive: true });
+  fs.writeFileSync(path.join(making, file), JSON.stringify(value));
+};
+
+/** What made the set: a digest of the generator's modules, which scripts/fixtures.sh takes the same way. */
+const generator = () => {
+  const hash = crypto.createHash('sha256');
+  const modules = fs.readdirSync(import.meta.dirname).filter((file) => file.endsWith('.mjs')).sort();
+  for (const file of modules) hash.update(fs.readFileSync(path.join(import.meta.dirname, file)));
+  return hash.digest('hex');
 };
 
 const mobs = load();
@@ -154,7 +168,7 @@ for (const name of mobs.all) {
   write(`mobs/${name}.clips.json`, mobs.byName[name].clips);
 }
 for (const name of mobs.real) {
-  fs.copyFileSync(ref.meshPath(built, name), path.join(out, `mobs/${name}.glb`));
+  fs.copyFileSync(ref.meshPath(built, name), path.join(making, `mobs/${name}.glb`));
 }
 
 const low = lowLevelCases(mobs).map((spec) => ({ ...spec, expected: expectLow(mobs, spec) }));
@@ -174,11 +188,20 @@ write('orchestrated.json', orchestrated);
 
 write('manifest.json', {
   skellyAssets: ref.PINNED,
+  generator: generator(),
   node: process.version,
   mobs: mobs.all,
   meshes: mobs.real,
   synthetic: [SYNTHETIC],
+  roles: Object.fromEntries(
+    mobs.all.map((name) => [
+      name,
+      Object.fromEntries(Object.entries(mobs.byName[name].roles).map(([role, { path: clipPath }]) => [role, clipPath])),
+    ]),
+  ),
   counts: { low: low.length, orchestrated: orchestrated.length },
   posedActorAgreement: worst,
 });
+fs.rmSync(out, { recursive: true, force: true });
+fs.renameSync(making, out);
 console.log(`fixtures: ${low.length} low-level, ${orchestrated.length} orchestrated; skelly posedActor agrees within ${worst}`);
