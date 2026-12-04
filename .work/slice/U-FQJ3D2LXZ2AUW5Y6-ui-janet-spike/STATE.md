@@ -38,6 +38,7 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - Build: clean 8.1 s (janet.c 6.9 s and imgui.cpp 6.6 s dominate), incremental 0.26 s. Spike tests: adversarial 171 s normal / 227 s ASan, run serially, over the 120 s budget until parallelised
 - Step 3 (spike/ui-janet 1d6e864): inventory screen in Janet data trees (worn, 8x5 pockets, hotbar, nested backpack window, tooltips, context menus, drag and drop emitting move intents applied by a fake model) and an always-on HUD. Inventory open: script frame p50/p99 0.88/1.42 ms, render draw 0.065/0.24 ms, heap 962 KiB; HUD only: 0.32/0.65 ms; a closed inventory costs nothing. Spike suite: normal 16-20 s, ASan 24 s, TSan about 30 s, all inside the 120 s budget
 - Step 4 (spike/ui-janet 5fa476f): footprint grids with rotation, rog1's grid rules ported to a Rust core staticlib and passing rog1's cases, stacks (merge, split, per-kind limits from content) and pile pockets, a three-column screen (person | selected item details and actions with disabled reasons | vicinity with a plank pile and a crate). Fit ghost (green, red, amber merge) previewed on the render thread through the core: 2 us p50 per hover. Script frame p50/p99 1.32/2.30 ms, render draw 0.085/0.28 ms. Suite 46 s; TSan 0 reports
+- step 5 (591a119 on spike/ui-janet): skelly-style three-pane inventory with weighted panes and splitters, timed moves with progress bar and Stop, find box dimming non-matches, floor pile as counted rows with join previews, keyboard play (Tab into panes, arrows, space), shortened names; shots reviewed by the agent. Script frame on this host (panel thread CPU, p50/p99): 0.74/1.14 ms on the new inventory, GC 0.16/0.45 ms, heap 326 KiB, after dc00a5c let the VM drop the core library image (GC had been about half of each frame: 1.08/2.07 ms before). Suite 33 s normal, 35 s ASan+UBSan, all passing.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,6 +54,10 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - [ ] learning: :on-drop is the one place a tree carries a function, called by the host inside the budgeted frame; everything else stays plain data
 - [ ] backlog: a few audited string and math helpers (split, floor, mapcat) for UI scripts, and window placement relative to other windows
 - [ ] perf: done: script frame p50/p99 1.32/2.30 ms at step 4; fit preview 2 µs. Not done: profile of the script frame; turd1 numbers. Gaps: script frame over the 1 ms p50 target since step 4 (step 5 aims to bring it back).
+- [ ] backlog: adversarial scripts for the step-5 nodes (:panes, :pile, :entry, actions, timed bars, bad nodes inside a pane)
+- [ ] perf: gap: script frame p99 1.14 ms on this host, over the 1 ms target; next is cutting what ui allocates per frame
+- [ ] backlog: reload and other checks race the client's start with fixed sleeps; rob1 (4.3 s Xvfb start) fails reload 1 run in 3. Checks wait for a ready line instead.
+- [ ] backlog: the UI client renders through Xvfb (llvmpipe) when headless; adopt the EGL device path the other spikes use
 
 ## Log
 - 2026-12-04 initialized
