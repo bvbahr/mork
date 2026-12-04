@@ -357,8 +357,13 @@ dependencies = [
  "bytes",
  "mork-capi",
  "mork-core",
+ "mork-test-support",
  "tokio",
 ]
+
+[[package]]
+name = "mork-test-support"
+version = "0.0.0"
 
 [[package]]
 name = "nom"
