@@ -157,7 +157,10 @@ impl Actor {
     fn advance(&mut self, kind: &Kind<'_>, dt: f64) {
         let travelled = self.speed * dt;
         let step = [(self.heading.sin() * travelled) as f32, 0.0, (self.heading.cos() * travelled) as f32];
-        self.position = self.position.moved(step);
+        // A step the position cannot take, at the world's edge, leaves the actor where it stands.
+        if let Some(moved) = self.position.moved(step) {
+            self.position = moved;
+        }
         self.gait_phase = (self.gait_phase + travelled / kind.stride_metres * TAU) % kind.gait_period;
         self.idle_time += dt;
         if let Some(attack) = &mut self.attack {
@@ -198,13 +201,27 @@ pub struct Table<'a> {
 impl Table<'_> {
     /// The bytes `new` places for `capacity` slots and `rigs`.
     pub fn footprint(capacity: u32, rigs: &Rigs<'_>) -> Result<usize, Full> {
-        Arena::measure(|arena| Table::new(arena, capacity, rigs).map(drop))
+        Arena::measure(|arena| Table::new(arena, capacity, rigs, 1).map(drop))
+    }
+
+    /// The generation the next table starts its slots at, past every one this table handed out,
+    /// so that a handle kept from this table names nothing in the next. Read once, at its end.
+    pub fn next_generation(&self) -> u32 {
+        let last = self.slots.iter().map(|slot| slot.generation).max().unwrap_or(0);
+        next_generation(last)
     }
 }
 
+/// The generation after `generation`; past the last it starts over at 1, as 0 names no actor.
+fn next_generation(generation: u32) -> u32 {
+    generation.checked_add(1).unwrap_or(1)
+}
+
 impl<'a> Table<'a> {
-    /// A table of `capacity` slots for `rigs`, placed in `arena`.
-    pub fn new(arena: &Arena<'a>, capacity: u32, rigs: &Rigs<'_>) -> Result<Self, Full> {
+    /// A table of `capacity` slots for `rigs`, placed in `arena`, its slots starting at
+    /// `first_generation`: the last table's `next_generation`, or 1 for the first.
+    pub fn new(arena: &Arena<'a>, capacity: u32, rigs: &Rigs<'_>, first_generation: u32) -> Result<Self, Full> {
+        let first_generation = first_generation.max(1);
         let rows = capacity as usize;
         let row_floats = rigs.max_bones * FLOATS_PER_BONE;
         let free = arena.slice(rows, 0u32)?;
@@ -212,7 +229,7 @@ impl<'a> Table<'a> {
             *slot = u32::try_from(n).expect("a slot count fits u32");
         }
         Ok(Self {
-            slots: arena.slice(rows, Slot { generation: 1, actor: None })?,
+            slots: arena.slice(rows, Slot { generation: first_generation, actor: None })?,
             free,
             free_count: rows,
             pumps: 0,
@@ -284,7 +301,7 @@ impl<'a> Table<'a> {
         self.actor_mut(handle)?;
         let slot = &mut self.slots[handle.slot as usize];
         slot.actor = None;
-        slot.generation = slot.generation.checked_add(1).unwrap_or(1);
+        slot.generation = next_generation(slot.generation);
         self.free[self.free_count] = handle.slot;
         self.free_count += 1;
         Ok(())

@@ -9,7 +9,9 @@ use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{KindFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, Table};
-use mork_test_support::{CountingAllocator, thread_allocations};
+use mork_core::content::{ActorsContent, Content};
+use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
+use std::path::Path;
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
@@ -23,10 +25,12 @@ fn allocations_in(run: impl FnOnce()) -> u64 {
 
 /// The f32 palette against the f64 bone transforms it is converted from.
 const F32_TOLERANCE: f64 = 1e-6;
-const MOBS: [&str; 3] = ["shambler", "bogling", "gorehorn"];
 
+/// The shipped kinds, which the fixtures hold the meshes of.
 fn files() -> Vec<KindFiles> {
-    MOBS.iter().map(|name| KindFiles::flat(&fixtures::mobs(), name)).collect()
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
+    actors.kinds.iter().map(|name| KindFiles::flat(&fixtures::mobs(), name)).collect()
 }
 
 const FAR: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
@@ -52,9 +56,14 @@ impl Loaded {
 
     /// The rigs and an empty table, borrowing the blocks.
     fn open(&mut self, capacity: u32) -> (Rigs<'_>, Table<'_>) {
+        self.open_after(capacity, 1)
+    }
+
+    /// The rigs and an empty table whose slots start at `first_generation`, borrowing the blocks.
+    fn open_after(&mut self, capacity: u32, first_generation: u32) -> (Rigs<'_>, Table<'_>) {
         let rigs = Rigs::load(&self.rigs_block.arena(), &files()).expect("the mobs load");
         let arena = self.table_block.arena();
-        let table = Table::new(&arena, capacity, &rigs).expect("the table fits what was measured");
+        let table = Table::new(&arena, capacity, &rigs, first_generation).expect("the table fits what was measured");
         (rigs, table)
     }
 }
@@ -64,7 +73,7 @@ impl Loaded {
 fn crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32) -> Vec<MorkActorHandle> {
     (0..count)
         .map(|n| {
-            let at = FAR.moved([n as f32 * 1.5, 0.0, -(n as f32)]);
+            let at = FAR.moved([n as f32 * 1.5, 0.0, -(n as f32)]).expect("a short move");
             let handle = table.spawn(rigs, n % 3, 1000 + n, at, n as f32 * 0.4).expect("room");
             let speed = [0.0, 0.2, 1.1, 2.0][n as usize % 4];
             let locomotion = Locomotion { speed, heading: n as f32, chasing: n % 5 == 0 };
@@ -120,7 +129,7 @@ fn rows_are_grouped_by_kind_and_placed_from_the_camera() {
     let mut loaded = Loaded::new(64);
     let (rigs, mut table) = loaded.open(64);
     let handles = crowd(&mut table, &rigs, 30);
-    let camera = FAR.moved([-3.0, 1.7, -40.0]);
+    let camera = FAR.moved([-3.0, 1.7, -40.0]).expect("a short move");
     table.pump(&rigs, 0.0, camera).expect("pumped");
     assert_eq!(table.rows(), 30);
     assert_eq!(table.kind_ranges().iter().map(|r| r.rows).sum::<u32>(), 30);
@@ -153,6 +162,23 @@ fn handles_are_generational_and_the_table_is_fixed() {
     assert_eq!(table.start_attack(b, -1.0), Err(ActorError::BadArgument));
     assert_eq!(table.set_head_yaw(b, f32::NAN), Err(ActorError::BadArgument));
     assert_eq!(table.spawn(&rigs, 7, 4, FAR, 0.0), Err(ActorError::UnknownKind));
+}
+
+#[test]
+fn a_handle_from_one_table_names_nothing_in_the_next() {
+    let mut loaded = Loaded::new(2);
+    let (rigs, mut first) = loaded.open(2);
+    let kept = first.spawn(&rigs, 0, 1, FAR, 0.0).expect("room");
+    let despawned = first.spawn(&rigs, 1, 2, FAR, 0.0).expect("room");
+    first.despawn(despawned).expect("a live actor");
+    let next_generation = first.next_generation();
+    let (rigs, mut second) = loaded.open_after(2, next_generation);
+    let fresh = second.spawn(&rigs, 0, 1, FAR, 0.0).expect("room");
+    assert_eq!(fresh.slot, kept.slot);
+    assert_eq!(second.start_flinch(kept), Err(ActorError::StaleHandle));
+    let fresh_too = second.spawn(&rigs, 0, 1, FAR, 0.0).expect("room");
+    assert_eq!(second.start_flinch(despawned), Err(ActorError::StaleHandle));
+    assert_ne!(fresh_too, despawned);
 }
 
 #[test]
@@ -192,6 +218,18 @@ fn an_attack_runs_its_clip_and_ends() {
     // The clip starts at hit_at - windup and runs to its end.
     let expected = ((attack.duration - (hit_at - 0.3)) * 60.0).round() as i32;
     assert!((attacking - expected).abs() <= 1, "attacked {attacking} frames, expected {expected}");
+}
+
+/// A content load parses on the heap and keeps only what it placed in the block (D-VJ4AJBXXRDPTBKNA).
+#[test]
+fn loading_the_kinds_leaves_the_heap_as_it_found_it() {
+    let files = files();
+    let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+    let before = thread_live_bytes();
+    let arena = block.arena();
+    Rigs::load(&arena, &files).expect("the mobs load");
+    drop(arena);
+    assert_eq!(thread_live_bytes() - before, 0, "bytes a content load left on the heap");
 }
 
 #[test]

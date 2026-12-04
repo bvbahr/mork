@@ -588,7 +588,8 @@ pub unsafe extern "C" fn mork_core_actors_view(core: *mut MorkCore, out: *mut Mo
 }
 
 /// `at` moved by `dx`, `dy`, `dz` metres, with its offset kept inside its chunk, stored in `out`.
-/// The one place a client does chunk arithmetic, so it never does its own.
+/// The one place a client does chunk arithmetic, so it never does its own. Refused for a move
+/// longer than a kilometre on an axis, or past the world's last chunk.
 ///
 /// # Safety
 /// `at` must be null or valid; `out` null or valid for a write.
@@ -606,12 +607,12 @@ pub unsafe extern "C" fn mork_position_moved(
     let Some(at) = (unsafe { at.as_ref() }) else {
         return MorkResult::BadArgument;
     };
-    if out.is_null() || !at.is_valid() || ![dx, dy, dz].iter().all(|d| d.is_finite()) {
+    if out.is_null() || !at.is_valid() {
         return MorkResult::BadArgument;
     }
-    let moved = at.moved([dx, dy, dz]);
+    let moved = at.moved([dx, dy, dz]).filter(MorkPosition::is_valid);
     // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, if moved.is_valid() { Ok(moved) } else { Err(MorkResult::BadArgument) }) }
+    unsafe { deliver(out, moved.ok_or(MorkResult::BadArgument)) }
 }
 
 /// The metres from `from` to `to` on each axis, stored in `out[0..3]`: exact enough in f32 for

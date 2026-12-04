@@ -29,6 +29,11 @@ fn fail<T>(message: impl Into<String>) -> Result<T, LoadError> {
     Err(LoadError(message.into()))
 }
 
+/// `value`, when it is finite and above 0: a value a pose divides by or wraps at.
+pub fn positive(what: impl std::fmt::Display, value: f64) -> Result<f64, LoadError> {
+    if value.is_finite() && value > 0.0 { Ok(value) } else { fail(format!("{what} is {value}, not above 0")) }
+}
+
 /// A bone's joint, for a bone that states both its frame and its limits.
 #[derive(Clone, Copy)]
 pub struct Joint {
@@ -346,7 +351,7 @@ fn resolve_stance<'a>(arena: &Arena<'a>, body: &Body<'_>, stance: &raw::Stance) 
             Ok(Swing { bone: body.index_of(&target.bone, "an oscillator")?, axis, scale: target.scale })
         })?;
         Ok::<_, LoadError>(Oscillator {
-            period: oscillator.period,
+            period: positive("an oscillator's period", oscillator.period)?,
             amplitude: oscillator.amplitude,
             salt: oscillator.salt,
             bones,
@@ -461,10 +466,24 @@ fn resolve_overlay<'a>(
         })
     })?;
     Ok(OverlayClip {
-        duration: clip.duration,
+        duration: positive(format_args!("clip {name}'s duration"), clip.duration)?,
         hit_at: clip.hit_at,
         side_scales_z: clip.side_scales_z,
         walk_blend,
         frames,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_divided_by_must_be_finite_and_above_zero() {
+        assert_eq!(positive("a period", 0.5).ok(), Some(0.5));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let refusal = positive("a period", bad).expect_err("refused");
+            assert!(refusal.0.starts_with("a period is"), "{}", refusal.0);
+        }
+    }
 }

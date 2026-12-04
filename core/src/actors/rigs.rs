@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::arena::Arena;
 use super::glb::Mesh;
-use super::rig::{Humanoid, LoadError};
+use super::rig::{Humanoid, LoadError, positive};
 
 /// The most bones a rig may have: a palette row holds this many transforms for every kind.
 pub const MAX_BONES: usize = 64;
@@ -90,6 +90,8 @@ impl<'a> Kind<'a> {
         if figure.attack.hit_at.is_none() {
             return Err(LoadError(format!("{name}: the attack states no hitAtSimSeconds")));
         }
+        let stride_metres = positive(format_args!("{name}: the walk's strideMetres"), stride_metres)?;
+        let cycles = positive(format_args!("{name}: the walk's cycles"), cycles)?;
         Ok(Self { name: arena.str(name)?, figure, mesh, stride_metres, gait_period: TAU * cycles })
     }
 }

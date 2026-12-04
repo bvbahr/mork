@@ -24,7 +24,10 @@ use crate::state::MorkResult;
 pub const MORK_FLOATS_PER_BONE: u32 = 12;
 /// The longest wind-up an attack may be given, in seconds.
 pub const MORK_MAX_WINDUP_SECONDS: f32 = 10.0;
+/// The most actor kinds content may name, which a renderer sizes its per-kind state by.
+pub const MORK_MAX_ACTOR_KINDS: u32 = 64;
 const _: () = assert!(MORK_FLOATS_PER_BONE == mork_core::actors::table::MORK_FLOATS_PER_BONE);
+const _: () = assert!(MORK_MAX_ACTOR_KINDS as usize == mork_core::content::MAX_ACTOR_KINDS);
 #[allow(clippy::float_cmp)] // the same literal, restated
 const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
 
@@ -56,6 +59,9 @@ impl From<ActorError> for MorkResult {
 pub struct Actors {
     rigs: Option<Rigs<'static>>,
     table: Option<Table<'static>>,
+    /// The generation the next session's table starts at, kept apart from the session block so
+    /// that a handle from one session names nothing in the next.
+    next_generation: u32,
 }
 
 impl Actors {
@@ -149,12 +155,17 @@ impl Actors {
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
-        self.table = Some(Table::new(&arena, spec.actors, rigs).expect("the block was checked to fit the table"));
+        self.table = Some(
+            Table::new(&arena, spec.actors, rigs, self.next_generation)
+                .expect("the block was checked to fit the table"),
+        );
     }
 
     /// Drops the table: its block is about to be the client's again.
     pub fn end_session(&mut self) {
-        self.table = None;
+        if let Some(table) = self.table.take() {
+            self.next_generation = table.next_generation();
+        }
     }
 
     fn live(&mut self) -> Result<(&Rigs<'static>, &mut Table<'static>), MorkResult> {

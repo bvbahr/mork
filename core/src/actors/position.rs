@@ -19,11 +19,20 @@ pub struct MorkPosition {
     pub offset: [f32; 3],
 }
 
+/// The longest move on any axis: far past a frame's step or the camera's distance from what it
+/// looks at, and short enough that the chunk count it carries is exact.
+pub const MAX_MOVE_METRES: f32 = 1024.0;
+
 impl MorkPosition {
-    /// Moved by `delta` metres, carried into the chunk coordinate so the offset stays inside its chunk.
+    /// Moved by `delta` metres, carried into the chunk coordinate so the offset stays inside its
+    /// chunk; `None` for a delta that is not finite or is longer than `MAX_MOVE_METRES` on an axis,
+    /// or a move past the world's last chunk.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)] // an actor moves a few chunks at most per call
-    pub fn moved(&self, delta: [f32; 3]) -> Self {
+    #[allow(clippy::cast_possible_truncation)] // at most MAX_MOVE_METRES of chunks, checked above
+    pub fn moved(&self, delta: [f32; 3]) -> Option<Self> {
+        if !delta.iter().all(|d| d.is_finite() && d.abs() <= MAX_MOVE_METRES) {
+            return None;
+        }
         let mut out = *self;
         for ((chunk, offset), delta) in out.chunk.iter_mut().zip(&mut out.offset).zip(delta) {
             let metres = f64::from(*offset) + f64::from(delta);
@@ -34,9 +43,9 @@ impl MorkPosition {
                 chunks += 1.0;
                 *offset = 0.0;
             }
-            *chunk = chunk.wrapping_add(chunks as i32);
+            *chunk = chunk.checked_add(chunks as i32)?;
         }
-        out
+        Some(out)
     }
 
     /// Metres from `self` to `to`, small enough for f32 when the two are near, as camera and actor are.
@@ -61,11 +70,22 @@ mod tests {
     #[test]
     fn moving_carries_into_chunks_and_back() {
         let far = MorkPosition { chunk: [100_000, 0, -50_000], offset: [7.5, 1.0, 0.25] };
-        let moved = far.moved([1.0, -2.0, -0.5]);
+        let moved = far.moved([1.0, -2.0, -0.5]).expect("a short move");
         assert_eq!(moved.chunk, [100_001, -1, -50_001]);
         assert_eq!(moved.offset, [0.5, 7.0, 7.75]);
         assert_eq!(far.to(&moved), [1.0, -2.0, -0.5]);
         assert!(moved.is_valid());
         assert!(!MorkPosition { chunk: [0; 3], offset: [f32::NAN, 0.0, 0.0] }.is_valid());
+    }
+
+    #[test]
+    fn a_move_too_long_or_past_the_world_is_refused() {
+        let origin = MorkPosition::default();
+        assert!(origin.moved([MAX_MOVE_METRES, -MAX_MOVE_METRES, 0.0]).is_some());
+        assert_eq!(origin.moved([MAX_MOVE_METRES * 2.0, 0.0, 0.0]), None);
+        assert_eq!(origin.moved([0.0, f32::MAX, 0.0]), None);
+        assert_eq!(origin.moved([0.0, 0.0, f32::INFINITY]), None);
+        let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.0, 0.0, 0.0] };
+        assert_eq!(edge.moved([2.0, 0.0, 0.0]), None);
     }
 }

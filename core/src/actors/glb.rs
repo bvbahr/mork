@@ -169,9 +169,20 @@ fn elements<T>(
     };
     let element = component * width;
     let stride = view.stride.unwrap_or(element);
-    let start = view.offset + accessor.byte_offset;
-    let end = start + stride * accessor.count.saturating_sub(1) + element;
-    if accessor.count > 0 && (end > view.offset + view.length || end > bin.len()) {
+    if stride < element {
+        return fail(format!("accessor {index}'s elements overlap: a stride of {stride} for {element} bytes"));
+    }
+    // The file's offsets and count are untrusted: a sum past usize runs past the buffer too.
+    let start = view.offset.checked_add(accessor.byte_offset);
+    let view_end = view.offset.checked_add(view.length);
+    let end = accessor
+        .count
+        .checked_sub(1)
+        .map_or(start, |last| stride.checked_mul(last).and_then(|span| start?.checked_add(span)?.checked_add(element)));
+    let (Some(start), Some(view_end), Some(end)) = (start, view_end, end) else {
+        return fail(format!("accessor {index} runs past its buffer view"));
+    };
+    if end > view_end || end > bin.len() {
         return fail(format!("accessor {index} runs past its buffer view"));
     }
     let mut out = Vec::with_capacity(accessor.count * width);
@@ -243,5 +254,31 @@ impl<'a> Mesh<'a> {
             indices: arena.collect(indices.into_iter(), Ok::<_, LoadError>)?,
             bones: arena.collect(bones.bones.iter(), |name| arena.str(name))?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file with one VEC3 float accessor of `count` at `offset` in a 12-byte view.
+    fn one_accessor(count: usize, offset: usize) -> Gltf {
+        let json = format!(
+            r#"{{"meshes": [], "nodes": [],
+                "accessors": [{{"bufferView": 0, "byteOffset": {offset}, "componentType": {FLOAT},
+                                "count": {count}, "type": "VEC3"}}],
+                "bufferViews": [{{"byteLength": 12}}]}}"#
+        );
+        serde_json::from_str(&json).expect("a well-formed file")
+    }
+
+    #[test]
+    fn an_accessor_past_its_view_is_refused_however_large_its_numbers() {
+        let bin = [0u8; 12];
+        let read = |gltf: &Gltf| elements(gltf, &bin, 0, "VEC3", FLOAT, f32_of).map(|v| v.len());
+        assert_eq!(read(&one_accessor(1, 0)).ok(), Some(3));
+        assert!(read(&one_accessor(2, 0)).is_err());
+        assert!(read(&one_accessor(usize::MAX, 0)).is_err());
+        assert!(read(&one_accessor(1, usize::MAX)).is_err());
     }
 }
