@@ -126,22 +126,6 @@ bool crowd_stage_init(CrowdStage *stage, MorkCore *core, const Options *options,
     if (!load_content(stage) || !make_session_block(stage)) {
         return false;
     }
-    /* The widest row any kind needs is the bones of the largest body. */
-    uint32_t kinds = 0;
-    uint32_t bones = 0;
-    if (refused(mork_core_actor_kinds(core, &kinds), "the kinds")) {
-        return false;
-    }
-    for (uint32_t kind = 0; kind < kinds; kind++) {
-        MorkActorMesh mesh = {};
-        if (refused(mork_core_actor_mesh(core, kind, &mesh), "a mesh")) {
-            return false;
-        }
-        bones = mesh.bones > bones ? mesh.bones : bones;
-    }
-    if (!actors_render_init(&stage->renderer, core, options->crowd, bones * MORK_FLOATS_PER_BONE)) {
-        return false;
-    }
     gpu_timer_init(&stage->timer);
     if (refused(mork_core_connect(core, options->address), "the connection")) {
         return false;
@@ -159,6 +143,13 @@ static void begin(CrowdStage *stage)
                                            &announcement),
                    "the session")) {
         fail(stage, "no session");
+        return;
+    }
+    /* The table sets the palette's row, so the renderer is made to its measure. */
+    MorkActorsView view = {};
+    if (refused(mork_core_actors_view(stage->core, &view), "the actors' view")
+        || !actors_render_init(&stage->renderer, stage->core, stage->spec.actors, view.row_floats)) {
+        fail(stage, "the actors cannot be drawn");
         return;
     }
     if (!crowd_spawn(&stage->crowd, stage->core, stage->options->crowd, CROWD_CORNER)) {
