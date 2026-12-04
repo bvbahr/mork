@@ -1,0 +1,23 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you measure frames or GPU time, or set a GPU budget
+  - you run anything that draws on rob1
+refs:
+  - scripts/deploy.sh
+---
+
+# D-MGVB3Y5TZOICNH6Y rob1's Radeon is the reference GPU
+
+## Context
+D-RT4GMB2MWNBOLGCO made rob1 the reference machine for its Radeon. rob1 also has an Intel HD 530, which drives its display, and a run takes the Radeon only when told to (L-DVZIEHVJRWR6FUZY).
+
+## Decision
+The Radeon is the reference GPU, by the owner (2026-12-04); every reference run on rob1 selects it, and a number from the iGPU is no reference number.
+
+## Why
+The 13-year-old iGPU is too slow to be a target players have; the Radeon is the weak-but-real GPU the budgets are for.
+
+## Consequences
+The host's deploy settings select the Radeon. The spikes' rob1 numbers took the first hardware GPU their EGL device list offered and are re-measured on the Radeon before budgets rest on them.

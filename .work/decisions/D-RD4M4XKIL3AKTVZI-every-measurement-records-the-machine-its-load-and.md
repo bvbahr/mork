@@ -1,0 +1,24 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you write or change a bench, a frame measurement or a scenario that reports timings
+  - you compare or quote a measured number
+refs:
+  - scripts/bundle.sh
+  - scripts/bench.sh
+---
+
+# D-RD4M4XKIL3AKTVZI Every measurement records the machine, its load and the code it measured
+
+## Context
+Numbers were quoted without saying which GPU drew them, how busy the machine was or which code ran: rob1's display runs on its iGPU, agents build on shared hosts, and worktrees once ran each other's binaries.
+
+## Decision
+By the owner (2026-12-04): every benchmark and measurement records which hardware was active (CPU, and the GPU that drew, by renderer), the machine's load around the run, the git commit, and whether the checkout was clean (with a hash of the changes when not). A result without that record is not a measurement.
+
+## Why
+A number that cannot say what produced it cannot be compared with another, and the wrong GPU, a busy host or a dirty tree each move it more than the change under test.
+
+## Consequences
+TODO: what this makes easier, harder, or forbidden from now on.
