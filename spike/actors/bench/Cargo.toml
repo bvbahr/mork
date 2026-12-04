@@ -1,0 +1,12 @@
+[package]
+name = "actors-bench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "actors-bench"
+path = "src/main.rs"
+
+[dependencies]
+actors-core = { path = "../core" }
