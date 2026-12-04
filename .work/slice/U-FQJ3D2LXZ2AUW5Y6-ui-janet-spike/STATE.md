@@ -42,6 +42,7 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - rob1 at 591a119 (Xvfb, since the client has no headless GPU path yet; script-thread CPU times do not depend on it): bench 200-item tree frame 0.97/1.21 ms p50/p99 (1.24/1.51 at e2e4406), of which ui call 0.60/0.73, tree build 0.13/0.17, GC 0.23/0.34 (0.52/0.70 before dc00a5c), heap 308 KiB flat; HUD thread 0.13/0.16 ms. Suite 25–27 s: 12 core tests and 73 adversarial scripts pass; reload and abandon failed in both runs (at e2e4406 reload failed 1 in 3, abandon 0 in 3) — fixed sleeps racing a 4.3 s Xvfb start.
 - fix round (80801bd on spike/ui-janet): the review's findings fixed (tables nest at most 8 deep, built and drawn; at most 4 inputs with text freed when gone; a double click sends no extra click; :panes takes a measured :footer; pile text comes from the script; timed bars take elapsed and duration), 76 adversarial scripts incl. the step-5 nodes; bar text centred and fixed with an outline (owner's ask); headless on the GPU through EGL with Xvfb only on exit 3; checks wait for the client's 'panel: loaded' line through waitfor. This host, RTX 3080 Ti headless: suite 11 s normal, 12 s ASan, 20 s on the Xvfb fallback, TSan 8 runs clean; bench script frame 0.59/0.78 ms p50/p99. Window input path (src/imgui_window.c) has no automated check: needs a hand run of mise run inventory.
 - rob1 at 80801bd, headless on the Radeon HD 8890M through EGL (VERDE, radeonsi): bench 200-item tree, 5050 frames: script frame 0.955/1.191 ms p50/p99, ui call 0.599/0.769, tree build 0.140/0.171, GC 0.205/0.299; draw list 0.108/0.129 ms. Suite 13–14 s normal, 18 s ASan: core and 76 adversarial scripts pass; reload, abandon, pause and rss fail there because the checks call waitfor, a tool of this host only; ASan's def_macro expectation fails on rob1 only. Both sent back to the branch.
+- c4fac7c: checks wait on the client's log with a coreutils-only helper (log_wait in scripts/env.sh) and ask for the shot by SIGUSR1; adversarial cases with an expect line run until it shows, no fixed run lengths; legit_busy's own work cut to fit the 16 ms budget on the slowest host and build (it had exceeded it under ASan on rob1). rob1: 4 runs each, normal 9–15 s and ASan 15–18 s, all pass, nothing left running; this host 6 s and 8 s. TSan not rerun (tsan.sh unchanged).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -65,6 +66,8 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - [ ] learning: sokol_imgui must be built without sokol_app to run headless; the client feeds ImGui the window's input itself
 - [ ] decision: libEGL stays loaded at exit, unlike chunk-light's seam: unloading it shows the NVIDIA driver's memory as leaked under ASan and fails TSan
 - [ ] backlog: perf: cut what the inventory's ui allocates per frame (script frame p99 over 1 ms)
+- [ ] learning: a check that waits on a client's log must empty the log before the client starts, or it matches the last run's text and signals a client with no handler yet
+- [ ] learning: test fixtures that must fit a time budget are sized for the slowest host and build (rob1 under ASan), or the check fails there for the fixture's own cost
 
 ## Log
 - 2026-12-04 initialized
