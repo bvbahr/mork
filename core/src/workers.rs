@@ -1,7 +1,8 @@
 //! The core's workers (D-AHGQ7ATNXARUGNTS): a fixed set of threads started at init, fed through one
-//! mutex-and-condvar queue by the API thread. Each builds the chunk a slot's job names into the
-//! slot's payload and reports it through a completion queue the pump drains: a worker never
-//! publishes anything to the client itself.
+//! mutex-and-condvar queue by the API thread. Each does the task it takes in the session record
+//! the task names, building a chunk, finding a chunk column's tops, or lighting and meshing a
+//! chunk, and reports it through a completion queue the pump drains: a worker never publishes
+//! anything to the client itself.
 //!
 //! The queue is one lock on purpose: at realistic job costs it scaled near-linearly on rob1 (see
 //! the decision), and it cannot lose a wake-up. Everything here lives in the process block, so a
@@ -23,14 +24,20 @@ use crate::content::MAX_SLOTS;
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram, MorkSummary};
-use crate::session::{Job, JobKind, Outcome, Session, WorkerSide};
+use crate::session::{JobKind, NO_SLOT, Outcome, PAGE_QUADS, Session, Task, WorkerSide};
 use crate::world::chunk::{Blocks, air};
 use crate::world::codec;
 use crate::world::coords::VOLUME;
 use crate::world::hash::chunk_hash;
+use crate::world::light::LightVolume;
+use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
 use crate::world::worldgen::Generator;
 
-type SlotQueue = Mutex<Fifo<u32, { MAX_SLOTS as usize }>>;
+/// The most tasks a session has at once: one per chunk slot, mesh slot and column record, each of
+/// which is at most `MAX_SLOTS`.
+const MAX_TASKS: usize = 3 * MAX_SLOTS as usize;
+
+type TaskQueue = Mutex<Fifo<u32, MAX_TASKS>>;
 
 /// What the workers have done, cumulative since init. Counters, read for reporting, not synchronisation.
 #[repr(C)]
@@ -44,6 +51,12 @@ pub struct MorkWorkerStats {
     /// Jobs whose input was not a chunk of the announced blocks.
     pub failed: u64,
     pub cancelled: u64,
+    /// Chunks lit and meshed.
+    pub meshed: u64,
+    /// Meshes that found too few free pages, and were not stored.
+    pub out_of_pages: u64,
+    /// Chunk columns whose tops were found.
+    pub columns: u64,
 }
 
 #[derive(Default)]
@@ -54,12 +67,15 @@ struct Counters {
     mismatched: AtomicU64,
     failed: AtomicU64,
     cancelled: AtomicU64,
+    meshed: AtomicU64,
+    out_of_pages: AtomicU64,
+    columns: AtomicU64,
 }
 
 pub struct Pool {
-    jobs: SlotQueue,
+    jobs: TaskQueue,
     wake: Condvar,
-    done: SlotQueue,
+    done: TaskQueue,
     /// Jobs requested and not yet finished: while nonzero the session block may not be returned.
     in_flight: AtomicU32,
     stop: AtomicBool,
@@ -69,6 +85,8 @@ pub struct Pool {
     /// How long jobs ran, and how long they took from request to done.
     service: Histogram,
     latency: Histogram,
+    /// How long mesh jobs ran: what a chunk costs to light and mesh.
+    meshing: Histogram,
 }
 
 impl Default for Pool {
@@ -89,6 +107,7 @@ impl Pool {
             counters: Counters::default(),
             service: Histogram::default(),
             latency: Histogram::default(),
+            meshing: Histogram::default(),
         }
     }
 
@@ -106,10 +125,10 @@ impl Pool {
         self.in_flight.load(Acquire) == 0
     }
 
-    /// API thread: queues a job for the attached session; false when the queue is full.
-    pub fn submit(&self, slot: u32) -> bool {
+    /// API thread: queues a task of the attached session; false when the queue is full.
+    pub fn submit(&self, task: Task) -> bool {
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
-        if !jobs.push(slot) {
+        if !jobs.push(task.encode()) {
             return false;
         }
         // Counted under the lock, before any worker can take the job.
@@ -119,10 +138,10 @@ impl Pool {
         true
     }
 
-    /// API thread: the next finished slot, if any. Never waits for a worker, only for the moment
-    /// a worker holds the lock to queue a slot.
-    pub fn next_done(&self) -> Option<u32> {
-        self.done.lock().expect("a panic aborts, so the lock is never poisoned").pop()
+    /// API thread: the next finished task, if any. Never waits for a worker, only for the moment
+    /// a worker holds the lock to queue one.
+    pub fn next_done(&self) -> Option<Task> {
+        self.done.lock().expect("a panic aborts, so the lock is never poisoned").pop().map(Task::decode)
     }
 
     /// API thread: ends the workers once the queue has drained.
@@ -142,6 +161,9 @@ impl Pool {
             mismatched: counters.mismatched.load(Relaxed),
             failed: counters.failed.load(Relaxed),
             cancelled: counters.cancelled.load(Relaxed),
+            meshed: counters.meshed.load(Relaxed),
+            out_of_pages: counters.out_of_pages.load(Relaxed),
+            columns: counters.columns.load(Relaxed),
         }
     }
 
@@ -155,11 +177,16 @@ impl Pool {
         (self.service.summary(), self.latency.summary())
     }
 
-    fn next_job(&self) -> Option<u32> {
+    /// How long mesh jobs ran, summed up in place.
+    pub fn meshing(&self) -> MorkSummary {
+        self.meshing.summary()
+    }
+
+    fn next_job(&self) -> Option<Task> {
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
         loop {
-            if let Some(slot) = jobs.pop() {
-                return Some(slot);
+            if let Some(task) = jobs.pop() {
+                return Some(Task::decode(task));
             }
             if self.stop.load(Relaxed) {
                 return None;
@@ -173,40 +200,71 @@ impl Pool {
 struct Scratch {
     generator: Generator,
     blocks: Box<Blocks>,
+    volume: LightVolume,
+    mesher: Mesher,
+    quads: Vec<Quad>,
+    pages: Vec<u32>,
+}
+
+/// What a task came to, for the counters.
+#[derive(Clone, Copy)]
+enum Work {
+    Chunk(JobKind),
+    Mesh,
+    Column,
 }
 
 /// A worker thread's whole life.
 fn work(pool: &Pool, inbox: &Inbox) {
-    let mut scratch = Scratch { generator: Generator::new(), blocks: air() };
-    while let Some(slot) = pool.next_job() {
+    let mut scratch = Scratch {
+        generator: Generator::new(),
+        blocks: air(),
+        volume: LightVolume::new(),
+        mesher: Mesher::new(),
+        quads: Vec::with_capacity(MAX_QUADS),
+        pages: Vec::with_capacity(MAX_QUADS.div_ceil(PAGE_QUADS)),
+    };
+    while let Some(task) = pool.next_job() {
         // SAFETY: a job exists only while `in_flight` counts it, and the client gets the session
         // block back only after that count reaches zero, so the pointer is live.
         let session = unsafe { &*pool.session.load(Acquire) };
-        // SAFETY: this worker holds the slot's job, and the side lives only for it.
+        // SAFETY: this worker holds the task's job, and the side lives only for it.
         let side = unsafe { session.worker_side() };
         let started = clock::now_ns();
-        let job = session.job(slot);
-        let outcome = run(&side, session, slot, &job, inbox, &mut scratch);
+        side.mark_writing(task);
+        let (work, outcome) = if side.is_cancelled() {
+            (None, Outcome::Cancelled)
+        } else {
+            match task {
+                Task::Chunk(slot) => {
+                    let kind = session.job(slot).kind;
+                    (Some(Work::Chunk(kind)), build_chunk(&side, session, slot, inbox, &mut scratch))
+                }
+                Task::Mesh(mesh) => (Some(Work::Mesh), mesh_chunk(&side, session, mesh, &mut scratch)),
+                Task::Column(column) => (Some(Work::Column), find_tops(&side, session, column, &mut scratch)),
+            }
+        };
         let finished = clock::now_ns();
-        pool.service.record(Duration::from_nanos(finished - started));
-        pool.latency.record(Duration::from_nanos(finished.saturating_sub(session.requested_ns(slot))));
+        let took = Duration::from_nanos(finished - started);
+        pool.service.record(took);
+        if matches!(work, Some(Work::Mesh)) {
+            pool.meshing.record(took);
+        }
+        pool.latency.record(Duration::from_nanos(finished.saturating_sub(session.requested_ns(task))));
         // Counted first, so a client that sees the completion also sees it in the stats.
-        count(&pool.counters, &job, outcome);
-        side.finish(slot, outcome);
+        count(&pool.counters, work, outcome);
+        side.finish(task, outcome);
         assert!(
-            pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(slot),
-            "a slot has one undelivered completion, so the queue has room"
+            pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
+            "a task has one undelivered completion, so the queue has room"
         );
         // The last word about the session: after this the client may take the block back.
         pool.in_flight.fetch_sub(1, Release);
     }
 }
 
-fn run(side: &WorkerSide, session: &Session, slot: u32, job: &Job, inbox: &Inbox, scratch: &mut Scratch) -> Outcome {
-    side.mark_writing(slot);
-    if side.is_cancelled() {
-        return Outcome::Cancelled;
-    }
+fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, scratch: &mut Scratch) -> Outcome {
+    let job = session.job(slot);
     let width = session.width();
     match job.kind {
         JobKind::Generate => scratch.generator.generate_chunk(job.seed, job.pos, &mut scratch.blocks),
@@ -238,16 +296,44 @@ fn run(side: &WorkerSide, session: &Session, slot: u32, job: &Job, inbox: &Inbox
     if hash == job.expected_hash { Outcome::Ready { hash } } else { Outcome::Mismatch { hash } }
 }
 
-fn count(counters: &Counters, job: &Job, outcome: Outcome) {
-    let counter = match outcome {
-        Outcome::Ready { .. } => match job.kind {
-            JobKind::Generate => &counters.generated,
-            JobKind::Install => &counters.installed,
-            JobKind::Edit => &counters.edited,
-        },
-        Outcome::Mismatch { .. } => &counters.mismatched,
-        Outcome::Failed => &counters.failed,
-        Outcome::Cancelled => &counters.cancelled,
+fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scratch) -> Outcome {
+    let job = session.mesh_job(mesh);
+    let table = session.table();
+    // SAFETY: the API thread keeps the job's column records and chunk slots as they are until
+    // its completion.
+    let tops = job.columns.map(|column| unsafe { side.tops(column) });
+    scratch.volume.begin(job.pos, tops);
+    for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
+        // SAFETY: as above.
+        scratch.volume.lay(n, session.width().blocks(unsafe { side.payload(source) }), table);
+    }
+    scratch.quads.clear();
+    if Mesher::has_faces(&scratch.volume) {
+        scratch.volume.flood(table);
+        scratch.mesher.mesh(&scratch.volume, &mut scratch.quads);
+    }
+    if side.store_mesh(mesh, job.pos, &scratch.quads, &mut scratch.pages) { Outcome::Built } else { Outcome::Failed }
+}
+
+fn find_tops(side: &WorkerSide, session: &Session, column: u32, scratch: &mut Scratch) -> Outcome {
+    let job = session.column_job(column);
+    let tops = scratch.generator.column_tops(job.seed, job.x, job.z, session.table(), &mut scratch.blocks);
+    // SAFETY: the record is Writing and this worker's alone.
+    *unsafe { side.tops_mut(column) } = tops;
+    Outcome::Built
+}
+
+fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
+    let counter = match (outcome, work) {
+        (Outcome::Cancelled, _) | (_, None) => &counters.cancelled,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Generate))) => &counters.generated,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Install))) => &counters.installed,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Edit))) => &counters.edited,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Mesh)) => &counters.meshed,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Column)) => &counters.columns,
+        (Outcome::Mismatch { .. }, _) => &counters.mismatched,
+        (Outcome::Failed, Some(Work::Mesh)) => &counters.out_of_pages,
+        (Outcome::Failed, _) => &counters.failed,
     };
     counter.fetch_add(1, Relaxed);
 }

@@ -95,6 +95,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->shot_path = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--view-shots") == 0) {
+            if ((options->view_shots_dir = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--ticks") == 0) {
             if (!number_flag(argc, argv, &i, &options->ticks)) {
                 return false;
@@ -122,7 +126,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
-                        "[--loss-permille N] [--seed N] [--shot PATH] [--crash-test] [--actors N] ADDRESS\n",
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--view-shots DIR] [--crash-test] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -162,6 +166,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .link_seed = options->seed,
         .local = settings->local,
         .crash_log_path = options->crash_log,
+        .blocks = settings->blocks,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);

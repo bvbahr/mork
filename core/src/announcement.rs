@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::content::{ActorsContent, AssetsContent, Content, ContentError};
+use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError};
 use crate::identity::{
     BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity, STRUCTURAL_SCHEMA,
 };
@@ -66,13 +66,16 @@ impl MorkAnnouncement {
     pub fn of_this_build(folder: &Path) -> Result<Self, ContentError> {
         let assets = AssetsContent::load(folder)?;
         let actors = ActorsContent::load(folder)?;
+        let blocks = BlocksContent::load(folder)?;
         let mut structural = IdentityHasher::new();
         structural.u32(STRUCTURAL_SCHEMA);
         structural.texts(NAMES.into_iter());
+        blocks.feed_structural(&mut structural);
         assets.feed_structural(&mut structural);
         actors.feed_structural(&mut structural);
         // The full digest continues from the structural one, so it covers everything it does.
         let mut full = structural;
+        blocks.feed_tunable(&mut full);
         assets.feed_tunable(&mut full);
         actors.feed_tunable(&mut full);
         let mut packs = [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS];
@@ -208,8 +211,9 @@ mod tests {
         let scratch = Scratch(std::env::temp_dir().join(format!("mork-announcement-{}", std::process::id())));
         let folder = &scratch.0;
         std::fs::create_dir_all(folder).expect("a scratch folder");
-        std::fs::copy(shipped_folder.join(ActorsContent::FILE), folder.join(ActorsContent::FILE))
-            .expect("the shipped actors");
+        for file in [ActorsContent::FILE, BlocksContent::FILE] {
+            std::fs::copy(shipped_folder.join(file), folder.join(file)).expect("the shipped file");
+        }
         let announce = |file: &str, text: &str| {
             std::fs::write(folder.join(file), text).expect("the scratch file");
             MorkAnnouncement::of_this_build(folder).expect("the content announces")
@@ -230,6 +234,17 @@ mod tests {
         let renumbered =
             announce(ActorsContent::FILE, &serde_json::json!({"pack": actors.pack, "kinds": reordered}).to_string());
         assert_ne!(renumbered.content.structural, shipped.content.structural);
+
+        announce(
+            ActorsContent::FILE,
+            &std::fs::read_to_string(shipped_folder.join(ActorsContent::FILE)).expect("read"),
+        );
+        let mut blocks: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(shipped_folder.join(BlocksContent::FILE)).expect("read"))
+                .expect("the shipped blocks are JSON");
+        blocks["lamp"]["emission"] = 13.into();
+        let relit = announce(BlocksContent::FILE, &blocks.to_string());
+        assert_ne!(relit.content.structural, shipped.content.structural, "light is structural");
     }
 
     #[test]

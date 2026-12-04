@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -43,8 +43,20 @@ perf. Move remeshing to workers writing into client-owned memory (relates to B-P
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch tip 4a05496, merged with check and test passing on main (suite 47 s of 120 s; test 3 of 3 on the branch). Quiet rob1, VERDE, synced frame at the shipped 6 chunks (fog 32-48 m), clean complete stamp: gpu-terrain p99 4.29-4.35 ms against 7, gpu total 6.46-6.53 ms, main-thread frame p99 1.36 ms, terrain-upload 0.55 ms, draw 0.41 ms, pump 0.19 ms, refresh gate passed; load 0.24/0.48. frame-far, unsynced, 9 chunks: gpu-terrain 9.47 ms, the gap to slice 7. crowd 300 actors: gpu-terrain 4.35, actors pump p99 3.52 ms over 3. Before frustum culling 9 chunks read 28.9 ms. Client pump allocation test: 0 allocations meshing 27 chunks, an edit and remeshes (17 on the old code). Smoke flies the views after the session ends and fails if a shot's terrain was culled for another camera; shown to catch the regression. Remesh after edit 3 frames against REMESH_FRAMES 4. Shots: scratchpad U-HWPHXRB3UE2XVDIJ/ and verify/. Two Opus reviews and a verification review; all findings fixed or recorded.
 
 ## Harvest
+- [x] decision: one worker job lights and meshes a chunk into fixed pages the GPU mirrors → D-F63WDL4UOI764WSK
+- [x] decision: mork-core optimised in every profile → D-UMDLUXUBCEDIXSMV
+- [x] decision: content variants name only what they change → D-VAPE6NASTUK2KL6Y
+- [x] decision: the shipped view is 6 chunks until slice 7 — the owner's call, on the terrain-split sheet (shipped-view)
+- [x] learning: terrain cost on rob1 is vertex invocations; culling pays it → L-GD2FKL5WRNUN7H5R
+- [x] learning: completions per pump tie intake to frame rate → L-EOVEURXNV3KQTXUJ
+- [x] learning: a chunk averages 2.7 pages at r=9 — folded into the cull-by-chunk backlog
+- [x] backlog: the 9-chunk view, cull by chunk, staging size, mesh retry, worker scratch, GPU never-darker check, crowd camera, profile-coupled test bound, cave fog, view centred on the eye, free-fly camera → recorded; actors pump at 300 noted on B-3NBAIFL3WAMWLEHR
+- [x] backlog: frame reports name their render path — done by the stamp; B-HCCBSYAHGOLNOGEA dropped
+- [x] process: the coder's diagnosis (empty slots) read the cost wrongly; the reviewer's scratch mesh of the real seed found it. A cost diagnosis gets a measurement of the claimed cause before it shapes the plan
+- [x] perf: done — frustum culling (29 → 9.5 ms at 9 chunks), the 6-chunk view at 4.35 ms of 7 holding 60 Hz on rob1, a client pump that allocates nothing while meshing, under test; every main-thread system under 3 ms in the frame run. Not done — the full view, real-quad or indexed draws, occlusion. Gaps — the 9-chunk/128 m view, cull per chunk, staging size, worker scratch, actors pump at 300 (B-3NBAIFL3WAMWLEHR), all recorded as backlog.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -56,3 +68,4 @@ perf. Move remeshing to workers writing into client-owned memory (relates to B-P
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 rescoped to 6a terrain-draw after the coder's reading: interest (6a2), the sky summary (6a3), the full view (7) and the flashlight (10) split off
+- 2026-12-04 phase execute → finalize

@@ -8,6 +8,4 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
-# Enough frames at any refresh rate for the 99th percentile to rest on more than a handful.
-ticks=${1:-600}
-frames_run frame "$ticks" synced
+frames_run frame "${1:-$frames_standing_ticks}" synced

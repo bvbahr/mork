@@ -1,7 +1,6 @@
 #include "actors_scene.h"
 
 #include <inttypes.h>
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -9,11 +8,6 @@
 #include "platform.h"
 #include "report.h"
 
-/* The camera circles the crowd slowly, seeing all of it from a little above. */
-constexpr float ORBIT_RADIANS_PER_SECOND = 0.1f;
-constexpr float ORBIT_START = 0.6f;
-constexpr float CAMERA_FOV_Y = 1.0f;
-constexpr float LOOK_AT_HEIGHT = 1.0f;
 constexpr size_t REASON_CAPACITY = 256;
 
 static bool refused(MorkResult result, const char *what)
@@ -39,10 +33,12 @@ bool actors_scene_possible(const Options *options)
     return true;
 }
 
-bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count)
+bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
+                       const MorkViewSettings *view)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
+    scene->lit_as = view;
     char why[REASON_CAPACITY] = "";
     MorkFootprint footprint = {};
     if (mork_core_content_footprint(options->content_dir, options->assets_dir, &footprint, why, sizeof why)
@@ -71,7 +67,7 @@ static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
     if (refused(mork_core_actors_view(scene->core, &view), "the actors' view")
-        || !actors_render_init(&scene->renderer, scene->core, scene->crowd.count, view.row_floats)
+        || !actors_render_init(&scene->renderer, scene->core, scene->crowd.count, view.row_floats, scene->lit_as)
         || !crowd_spawn(&scene->crowd, scene->core, corner)) {
         return false;
     }
@@ -80,27 +76,7 @@ static bool start(ActorsScene *scene, MorkPosition corner)
     return true;
 }
 
-/* Circles the crowd's centre, looking at it from a little above. */
-static bool place_camera(ActorsScene *scene)
-{
-    const Crowd *crowd = &scene->crowd;
-    float angle = ORBIT_START + ORBIT_RADIANS_PER_SECOND * (float)crowd->time;
-    float radius = crowd->side * 0.8f + 10.0f;
-    float height = crowd->side * 0.35f + 4.0f;
-    float away[3] = { sinf(angle) * radius, height, cosf(angle) * radius };
-    if (refused(mork_position_moved(&crowd->centre, away[0], away[1], away[2], &scene->camera.eye), "the camera")) {
-        return false;
-    }
-    float toward[3] = { -away[0], LOOK_AT_HEIGHT - away[1], -away[2] };
-    float length = sqrtf(toward[0] * toward[0] + toward[1] * toward[1] + toward[2] * toward[2]);
-    for (int axis = 0; axis < 3; axis++) {
-        scene->camera.forward[axis] = toward[axis] / length;
-    }
-    scene->camera.fov_y = CAMERA_FOV_Y;
-    return true;
-}
-
-bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt)
+bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye)
 {
     if (!scene->started && !start(scene, corner)) {
         return false;
@@ -108,28 +84,28 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt)
     CpuScope script = cpu_scope_begin();
     bool scripted = crowd_script(&scene->crowd, dt);
     cpu_scope_end(scene->core, MorkTiming_ActorsScript, script);
-    if (!scripted || !place_camera(scene)
-        || refused(mork_core_actors_pump(scene->core, dt, &scene->camera.eye), "the actors' pump")) {
+    if (!scripted || refused(mork_core_actors_pump(scene->core, dt, eye), "the actors' pump")) {
         return false;
     }
     scene->composed = !refused(mork_core_actors_view(scene->core, &scene->view), "the actors' view");
     return scene->composed;
 }
 
-void actors_scene_draw(ActorsScene *scene, float aspect)
+void actors_scene_upload(ActorsScene *scene)
+{
+    if (scene->composed) {
+        actors_render_upload(&scene->renderer, &scene->view);
+        scene->composed = false;
+    }
+}
+
+void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect)
 {
     if (!scene->started) {
         return;
     }
-    if (scene->composed) {
-        gpu_span_begin(GPU_SPAN_UPLOAD);
-        actors_render_upload(&scene->renderer, &scene->view);
-        gpu_span_end(GPU_SPAN_UPLOAD);
-        scene->composed = false;
-    }
-    actors_render_ground(&scene->renderer, &scene->camera, scene->crowd.centre, aspect);
     gpu_span_begin(GPU_SPAN_ACTORS);
-    actors_render_draw(&scene->renderer, &scene->camera, aspect);
+    actors_render_draw(&scene->renderer, camera, aspect);
     gpu_span_end(GPU_SPAN_ACTORS);
 }
 

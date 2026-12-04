@@ -6,9 +6,8 @@ read_if:
   - you add perception or stealth that depends on light
   - you edit terrain above a client's interest volume
 refs:
-  - spike/chunk-light/core/src/sim.rs#perceived_light
-  - spike/chunk-light/core/src/stream.rs#encode_column_delta
-  - spike/chunk-light/client/check.c#check_report
+  - core/src/world/light.rs#perceived
+  - core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it
 ---
 
 # D-DN5S2O3ILYK6OQWP Light: skylight from an authority-owned column height summary, a sim light model in the core, and rendering never darker than the sim
@@ -30,5 +29,5 @@ Cubic chunks bound what a client holds vertically, yet sky light depends on ever
 
 ## Consequences
 - Every light change touches the core model, the shader and the check together.
-- The check runs on every GPU we measure on; a driver that renders darker fails it.
+- The check runs on every GPU we measure on; a driver that renders darker fails it. Until a GPU check returns, a core test holds each face's corner levels to the sim's in front of it (the spike's GPU check and column-delta encoding are at commit 06f11ca).
 - Unloading, occlusion culling and the light cost of far terrain are backlog.

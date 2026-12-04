@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "platform.h"
@@ -111,8 +112,42 @@ static void declined(Visit *visit, const MorkView *view)
     fail(visit, "the server refused the join");
 }
 
-/* Gives the core a block for the session, and asks for the visit's chunks. False, after failing
-   the visit, on any refusal; a block given stays the visit's to free. */
+static int32_t max3(int32_t a, int32_t b, int32_t c)
+{
+    int32_t ab = a > b ? a : b;
+    return ab > c ? ab : c;
+}
+
+/* Asks for the chunks not yet asked for, a shell of the cube at a time from its centre out, so the
+   nearest arrive first, until the core's queue is full; the next step asks for more. False, after
+   failing the visit, on any other refusal. */
+static bool want_more(Visit *visit)
+{
+    for (; visit->shell <= (int32_t)visit->radius; visit->shell++, visit->in_shell = 0) {
+        int32_t shell = visit->shell;
+        int32_t edge = 2 * shell + 1;
+        for (; visit->in_shell < edge * edge * edge; visit->in_shell++) {
+            int32_t i = visit->in_shell;
+            int32_t x = i % edge - shell, y = i / edge % edge - shell, z = i / (edge * edge) - shell;
+            if (max3(abs(x), abs(y), abs(z)) != shell) {
+                continue;
+            }
+            MorkResult wanted =
+                mork_core_want_chunk(visit->core, visit->centre[0] + x, visit->centre[1] + y, visit->centre[2] + z);
+            if (wanted == MorkResult_QueueFull) {
+                return true;
+            }
+            if (wanted != MorkResult_Ok) {
+                fail(visit, "the core refused a chunk");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* Gives the core a block for the session, and starts asking for the visit's chunks. False, after
+   failing the visit, on any refusal; a block given stays the visit's to free. */
 static bool open_session(Visit *visit, const MorkView *view)
 {
     /* The world is the one the server announced, which the client has already judged its own. */
@@ -135,22 +170,9 @@ static bool open_session(Visit *visit, const MorkView *view)
     }
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
-    int32_t reach = (int32_t)visit->radius;
-    for (int32_t x = -reach; x <= reach; x++) {
-        for (int32_t y = -reach; y <= reach; y++) {
-            for (int32_t z = -reach; z <= reach; z++) {
-                if (mork_core_want_chunk(visit->core, visit->centre[0] + x, visit->centre[1] + y,
-                                         visit->centre[2] + z)
-                    != MorkResult_Ok) {
-                    fail(visit, "the core refused a chunk");
-                    return false;
-                }
-            }
-        }
-    }
     visit_log(visit, "holding a session of %" PRIu64 " bytes, wanting %" PRIu32 " chunks", visit->session_bytes,
               chunks_wanted(visit));
-    return true;
+    return want_more(visit);
 }
 
 static void listen_step(Visit *visit, const MorkView *view)
@@ -165,6 +187,9 @@ static void listen_step(Visit *visit, const MorkView *view)
     }
     if (view->world.wants_refused > 0) {
         fail(visit, "the server refused a chunk");
+        return;
+    }
+    if (!want_more(visit)) {
         return;
     }
     if (!visit->first_chunk && view->world.chunks_resident > 0) {
