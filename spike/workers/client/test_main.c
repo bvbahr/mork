@@ -205,16 +205,6 @@ static void check_slot_cancel(Harness *harness)
     harness_close(harness);
 }
 
-static bool any_slot_writing(const Harness *harness)
-{
-    for (uint32_t slot = 0; slot < harness->spec.chunk_slots + harness->spec.mesh_slots; slot++) {
-        if (mork_core_slot(harness->core, slot).state == MorkSlotState_Writing) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* Disconnecting while workers are in the middle of writing: they stop within a block, the core
    reports Closed only when none is left, and the block can then be freed (the harness checks
    its guards, the sanitizers the rest). Repeated, so the cancel lands at different points. */
@@ -228,7 +218,7 @@ static void check_disconnect_mid_write(Harness *harness)
         Expectations expect;
         request_all(harness, &expect, SLOTS, 100u * attempt);
         uint64_t deadline = mork_core_now_ns() + DEADLINE_NS;
-        while (!any_slot_writing(harness)) {
+        while (!harness_any_slot_writing(harness)) {
             CHECK(mork_core_now_ns() < deadline);
         }
         sleep_us(200 + 300 * attempt); /* let the write get past its first blocks */

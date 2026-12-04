@@ -129,8 +129,9 @@ static void run(const Params *params)
     unsigned limit = params->inflight == 0 || params->inflight > slots ? slots : params->inflight;
 
     uint64_t *requested_at = calloc(slots, sizeof *requested_at);
+    /* A first-in first-out ring of free slots, so that every slot, of both kinds, gets used. */
     uint32_t *free_slots = malloc(slots * sizeof *free_slots);
-    unsigned free_count = slots;
+    unsigned free_head = 0, free_count = slots;
     for (unsigned i = 0; i < slots; i++) {
         free_slots[i] = i;
     }
@@ -148,7 +149,9 @@ static void run(const Params *params)
     uint64_t now = start;
     while (now < end) {
         while (inflight < limit && free_count > 0) {
-            uint32_t slot = free_slots[--free_count];
+            uint32_t slot = free_slots[free_head];
+            free_head = (free_head + 1) % slots;
+            free_count--;
             requested_at[slot] = mork_core_now_ns();
             if (mork_core_request(harness.core, slot, key++) != MorkResult_Ok) {
                 fprintf(stderr, "bench: request refused\n");
@@ -179,7 +182,7 @@ static void run(const Params *params)
                 fprintf(stderr, "bench: release refused\n");
                 exit(1);
             }
-            free_slots[free_count++] = slot;
+            free_slots[(free_head + free_count++) % slots] = slot;
             inflight--;
         }
         if (params->pump_us > 0) {
@@ -213,19 +216,34 @@ static void run(const Params *params)
     harness_stop(&harness);
 }
 
-static bool wait_for_state(const Harness *harness, uint32_t slot, MorkSlotState state)
+#define ANY_SLOT UINT32_MAX
+
+/* Spins until `slot`, or with ANY_SLOT some slot, is being written. False when it was missed:
+   the slot finished between two looks, which a loaded host or a small `work` makes likely. */
+static bool spin_until_writing(const Harness *harness, uint32_t slot)
 {
-    uint64_t deadline = mork_core_now_ns() + UINT64_C(30000000000);
-    while (mork_core_slot(harness->core, slot).state != state) {
-        if (mork_core_now_ns() > deadline) {
+    uint64_t deadline = mork_core_now_ns() + UINT64_C(2000000000);
+    while (mork_core_now_ns() < deadline) {
+        if (slot == ANY_SLOT) {
+            if (harness_any_slot_writing(harness)) {
+                return true;
+            }
+            continue;
+        }
+        MorkSlotState state = mork_core_slot(harness->core, slot).state;
+        if (state == MorkSlotState_Writing) {
+            return true;
+        }
+        if (state != MorkSlotState_Queued) {
             return false;
         }
     }
-    return true;
+    return false;
 }
 
-/* How long a cancel takes to take effect: a whole session while every worker is mid-write, and
-   one slot. The synthetic work stretches each block, so the time is per `work` rounds. */
+/* How long a cancel takes to take effect: a whole session while workers are mid-write, and one
+   slot. Each block costs `work` rounds of synthetic compute, which bounds the latency from
+   below; pick `work` so that blocks are long enough to catch a worker in the middle of one. */
 static void cancel(const Params *params)
 {
     Harness harness;
@@ -233,7 +251,6 @@ static void cancel(const Params *params)
     Samples session_close, slot_cancel;
     samples_init(&session_close);
     samples_init(&slot_cancel);
-    uint64_t mid_write_before = 0;
     for (unsigned trial = 0; trial < params->trials; trial++) {
         must_open(&harness, params->slots, 0, params->work);
         for (uint32_t slot = 0; slot < params->slots; slot++) {
@@ -241,31 +258,36 @@ static void cancel(const Params *params)
                 exit(1);
             }
         }
-        /* Writing, and past the first block (key sizes make most chunks several blocks long). */
-        for (uint32_t worker = 0; worker < params->workers && worker < params->slots; worker++) {
-            wait_for_state(&harness, worker, MorkSlotState_Writing);
+        bool caught = spin_until_writing(&harness, ANY_SLOT);
+        sleep_us(100 + 37 * (trial % 11)); /* let the writes get past their first blocks */
+        uint64_t closing = harness_close(&harness);
+        if (caught) {
+            samples_add(&session_close, closing);
         }
-        sleep_us(100 + 37 * (trial % 11));
-        samples_add(&session_close, harness_close(&harness));
 
-        /* One slot: request, wait until a worker is writing it, cancel, wait for the completion. */
+        /* One slot: a long output, cancelled once a worker is writing it. */
         must_open(&harness, 1, 0, params->work);
-        uint64_t key = 1;
-        while (mork_core_request(harness.core, 0, key) != MorkResult_Ok) {
+        if (mork_core_request(harness.core, 0, harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, trial)) != MorkResult_Ok) {
+            exit(1);
         }
-        wait_for_state(&harness, 0, MorkSlotState_Writing);
+        caught = spin_until_writing(&harness, 0);
+        sleep_us(150 + 41 * (trial % 7)); /* a few blocks in, not at the first check */
         uint64_t asked = mork_core_now_ns();
-        if (mork_core_cancel(harness.core, 0) == MorkResult_Ok) {
-            while (harness_pump(&harness)->event_count == 0) {
+        if (caught && mork_core_cancel(harness.core, 0) == MorkResult_Ok) {
+            const MorkView *view = harness_pump(&harness);
+            while (view->event_count == 0) {
+                view = harness_pump(&harness);
             }
-            samples_add(&slot_cancel, mork_core_now_ns() - asked);
+            if (view->events[0].state == MorkSlotState_Cancelled) {
+                samples_add(&slot_cancel, mork_core_now_ns() - asked);
+            }
         }
         harness_close(&harness);
     }
     const MorkView *view = mork_core_view(harness.core);
-    printf("cancel workers=%u slots=%u work=%u trials=%u mid_write=%" PRIu64 " of %" PRIu64 " cancelled\n",
-        params->workers, params->slots, params->work, params->trials,
-        view->stats.cancelled_mid_write - mid_write_before, view->stats.jobs_cancelled);
+    printf("cancel workers=%u slots=%u work=%u trials=%u cancelled=%" PRIu64 " mid_write=%" PRIu64 "\n",
+        params->workers, params->slots, params->work, params->trials, view->stats.jobs_cancelled,
+        view->stats.cancelled_mid_write);
     print_micros("session_close", &session_close);
     print_micros("slot_cancel", &slot_cancel);
     harness_stop(&harness);

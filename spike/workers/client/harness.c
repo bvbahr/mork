@@ -83,6 +83,27 @@ const MorkView *harness_pump(Harness *harness)
     return mork_core_view(harness->core);
 }
 
+bool harness_any_slot_writing(const Harness *harness)
+{
+    for (uint32_t slot = 0; slot < harness->spec.chunk_slots + harness->spec.mesh_slots; slot++) {
+        if (mork_core_slot(harness->core, slot).state == MorkSlotState_Writing) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint64_t harness_long_key(MorkKind kind, uint32_t bytes, uint64_t first)
+{
+    for (uint64_t key = first;; key++) {
+        MorkExpected expected;
+        mork_core_expected(kind, key, &expected);
+        if (expected.bytes >= bytes) {
+            return key;
+        }
+    }
+}
+
 /* Unpoisons the guards, since the block is about to be freed, and checks them. */
 static bool guards_intact(const Harness *harness)
 {

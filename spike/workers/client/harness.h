@@ -41,4 +41,11 @@ uint64_t harness_close(Harness *harness);
 /* Pumps once and returns the view. */
 const MorkView *harness_pump(Harness *harness);
 
+/* Whether any slot is being written right now. */
+bool harness_any_slot_writing(const Harness *harness);
+
+/* The first key from `first` whose output for `kind` takes at least `bytes`: long enough to
+   be caught in the middle of a write. */
+uint64_t harness_long_key(MorkKind kind, uint32_t bytes, uint64_t first);
+
 #endif

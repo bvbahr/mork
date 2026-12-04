@@ -18,16 +18,8 @@ static int race(Harness *harness)
     if (!harness_open(harness, spec)) {
         return 1;
     }
-    /* Key 3 is a dense chunk: many blocks, so the write outlasts the read below. */
-    uint64_t key = 3;
-    for (; key < 1000; key++) {
-        MorkExpected expected;
-        mork_core_expected(MorkKind_Chunk, key, &expected);
-        if (expected.bytes == CHUNK_CAPACITY) {
-            break;
-        }
-    }
-    mork_core_request(harness->core, 0, key);
+    /* A dense chunk is many blocks long, so the write outlasts the read below. */
+    mork_core_request(harness->core, 0, harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, 3));
     while (mork_core_slot(harness->core, 0).state != MorkSlotState_Writing) {
     }
     sleep_us(500);
