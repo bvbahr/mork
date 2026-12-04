@@ -1,9 +1,16 @@
 name: ci
 
 on:
+  # Only main is pushed here; anything else arrives as a pull request.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A newer push makes an older run of the same branch or pull request worthless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -21,26 +28,26 @@ jobs:
     # Loose until a first run shows how long the tool installs take; tighten it then.
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-14 binutils curl xvfb pkg-config libgl-dev libx11-dev libxi-dev libxcursor-dev
       # The scripts call plain gcc and need the floor in mise-tasks/prerequisites.tsv; 24.04's default
       # gcc 13 does not take -std=c23.
       - name: Make gcc 14 the default
         run: sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           github_token: ${{ github.token }}
       - name: Locate the cargo target
         run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       # Making the actor fixtures fetches and prepares skelly and skelly-assets, about two minutes and
       # a gigabyte; the set depends only on what scripts/fixtures.sh keys a kept set on, which the key names.
       - name: Locate node
         run: echo "NODE_VERSION=$(mise exec -- node --version)" >> "$GITHUB_ENV"
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MORK_BUILD }}/*/fixtures
           key: actor-fixtures-${{ env.NODE_VERSION }}-${{ hashFiles('tools/fixtures/**', 'scripts/fixtures.sh', 'content/actors.json') }}
@@ -55,13 +62,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           github_token: ${{ github.token }}
       - name: Locate the cargo target
         run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       - name: Cross-build for Windows
