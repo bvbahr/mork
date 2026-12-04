@@ -15,3 +15,18 @@ fn the_pin_equals_what_content_names() {
     let content = AssetContent::load(&repository_file("content/assets.json")).expect("the content loads");
     pin.agrees_with(&content).expect("pin and content agree");
 }
+
+/// The actor fixtures hold the composer to the mobs of the release the client draws.
+#[test]
+fn the_fixture_reference_is_the_pinned_release() {
+    let pin = Pin::load(&repository_file("assets/skelly-release.json")).expect("the pin loads");
+    let reference =
+        std::fs::read_to_string(repository_file("tools/fixtures/reference.pin")).expect("the reference pin");
+    let assets = reference
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| fields.first() == Some(&"skelly-assets"))
+        .expect("the reference pin names skelly-assets");
+    assert_eq!(assets[1..], [pin.tag.as_str(), pin.commit.as_str()], "the reference and the release pin differ");
+}

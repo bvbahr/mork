@@ -6,9 +6,9 @@ read_if:
   - you change how actors are drawn
   - you move to a new skelly-assets release
 refs:
-  - spike/actors/core/src/compose.rs
-  - spike/actors/client/render.c#render_draw_crowd
-  - spike/actors/fixtures/gen.mjs
+  - core/src/actors/compose.rs
+  - client/src/actors_render.c#actors_render_draw
+  - tools/fixtures/gen.mjs
 ---
 
 # D-BRIC4XEFD4VCJ7SO Actors are composed in the core by a port of skelly-assets' composer held to its fixtures, and drawn as instanced rigid bones from a palette texture

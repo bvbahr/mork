@@ -4,7 +4,7 @@ read_if:
   - you generate fixtures or test data from another repo
   - you pin a reference release
 refs:
-  - spike/actors/fixtures/reference.mjs
+  - tools/fixtures/reference.mjs
 ---
 
 # L-FGWD3Z5VANC4GUEC Fixtures come from a build the pipeline makes from the pinned reference, never from a reference checkout's ignored build output

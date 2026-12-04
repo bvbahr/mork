@@ -33,13 +33,23 @@ pub enum MorkTiming {
     Visit = 5,
     /// The main thread's CPU recording the frame's draws.
     Draw = 6,
-    /// The GPU's time on a frame, from timer queries.
+    /// The GPU's time on a frame, from timer queries: all of its work, uploads included, which the
+    /// frame's GPU budget is on.
     Gpu = 7,
+    /// One actors' pump, which composes every actor's pose, by the wall clock; the core measures it,
+    /// and it never waits on the GPU.
+    ActorsPump = 8,
+    /// The main thread's CPU telling the actors what to do: the client's systems that drive them.
+    ActorsScript = 9,
+    /// The GPU's time on a frame's actors, from timer queries.
+    GpuActors = 10,
+    /// The GPU's time on a frame's uploads, from timer queries.
+    GpuUpload = 11,
 }
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -48,6 +58,10 @@ impl MorkTiming {
         Self::Visit,
         Self::Draw,
         Self::Gpu,
+        Self::ActorsPump,
+        Self::ActorsScript,
+        Self::GpuActors,
+        Self::GpuUpload,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -56,9 +70,9 @@ impl MorkTiming {
     }
 }
 
-/// The histograms of the timings the API thread records; the workers' live in their pool. Six
-/// histograms are about a hundred kilobytes, so they are made in their place in the block
-/// (`init_in_place`), never on a stack.
+/// The histograms of the timings the API thread records; the workers' live in their pool. They are
+/// some kilobytes each, so they are made in their place in the block (`init_in_place`), never on a
+/// stack.
 #[cfg_attr(test, derive(Default))]
 pub struct Timings {
     pump: Histogram,
@@ -67,6 +81,10 @@ pub struct Timings {
     visit: Histogram,
     draw: Histogram,
     gpu: Histogram,
+    actors_pump: Histogram,
+    actors_script: Histogram,
+    gpu_actors: Histogram,
+    gpu_upload: Histogram,
 }
 
 impl Timings {
@@ -85,6 +103,11 @@ impl Timings {
         self.pump.record(duration);
     }
 
+    /// Counts the core's own actors' pump.
+    pub fn record_actors_pump(&self, duration: Duration) {
+        self.actors_pump.record(duration);
+    }
+
     /// Counts a duration the client measured; false for a timing the core measures itself. This is
     /// the one place that says which timings are the client's.
     pub fn record_clients(&self, timing: MorkTiming, duration: Duration) -> bool {
@@ -94,7 +117,12 @@ impl Timings {
             MorkTiming::Visit => &self.visit,
             MorkTiming::Draw => &self.draw,
             MorkTiming::Gpu => &self.gpu,
-            MorkTiming::Pump | MorkTiming::WorkerJob | MorkTiming::WorkerLatency => return false,
+            MorkTiming::ActorsScript => &self.actors_script,
+            MorkTiming::GpuActors => &self.gpu_actors,
+            MorkTiming::GpuUpload => &self.gpu_upload,
+            MorkTiming::Pump | MorkTiming::WorkerJob | MorkTiming::WorkerLatency | MorkTiming::ActorsPump => {
+                return false;
+            }
         };
         histogram.record(duration);
         true
@@ -109,6 +137,10 @@ impl Timings {
             MorkTiming::Visit => self.visit.summary(),
             MorkTiming::Draw => self.draw.summary(),
             MorkTiming::Gpu => self.gpu.summary(),
+            MorkTiming::ActorsPump => self.actors_pump.summary(),
+            MorkTiming::ActorsScript => self.actors_script.summary(),
+            MorkTiming::GpuActors => self.gpu_actors.summary(),
+            MorkTiming::GpuUpload => self.gpu_upload.summary(),
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,
         }
@@ -132,7 +164,7 @@ mod tests {
     #[test]
     fn the_client_records_its_own_timings_and_not_the_cores() {
         let (timings, pool) = (Timings::default(), Pool::new());
-        let cores = [MorkTiming::Pump, MorkTiming::WorkerJob, MorkTiming::WorkerLatency];
+        let cores = [MorkTiming::Pump, MorkTiming::WorkerJob, MorkTiming::WorkerLatency, MorkTiming::ActorsPump];
         for timing in MorkTiming::ALL {
             let recorded = timings.record_clients(timing, Duration::from_micros(5));
             assert_eq!(recorded, !cores.contains(&timing), "{timing:?}");
@@ -140,6 +172,8 @@ mod tests {
         }
         timings.record_pump(Duration::from_micros(5));
         assert_eq!(timings.summary(MorkTiming::Pump, &pool).count, 1);
+        timings.record_actors_pump(Duration::from_micros(5));
+        assert_eq!(timings.summary(MorkTiming::ActorsPump, &pool).count, 1);
     }
 
     #[test]

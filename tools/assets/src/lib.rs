@@ -10,8 +10,10 @@ mod cache;
 mod content;
 mod digest;
 mod pin;
+mod unpack;
 
 pub use cache::{Cache, CacheError, download, verify_tag};
 pub use content::{AssetContent, ContentError};
 pub use digest::sha256_hex;
 pub use pin::{Pin, PinError, PinnedFile};
+pub use unpack::unpack;

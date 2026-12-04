@@ -8,7 +8,8 @@
    asked for, the line says unknown instead of guessing. */
 void gpu_report(void);
 
-/* The GPU's time on each frame, from the graphics API's timer queries. A frame's result comes in
+/* The GPU's time on each frame, and on named spans inside it, from the graphics API's timestamp
+   queries. A frame's result comes in
    frames later, so the queries rotate through a ring deep enough that reading the oldest seldom
    finds it missing; a result not in when its query comes round again is dropped and counted,
    never waited for, so the timer never stalls the frame. One timer per process: there is one
@@ -19,10 +20,32 @@ void gpu_report(void);
 bool gpu_timer_init(void);
 void gpu_timer_shutdown(void);
 
-/* Bracket a frame's GPU work. Begin stores in `elapsed_ns`, and returns true, the GPU time of the
-   frame that last used this query, when its result has come in. */
-bool gpu_timer_begin(uint64_t *elapsed_ns);
+/* The parts of a frame the timer tells apart. The frame is its pass, from just after the pass's
+   clear to just before its end: a driver waits for the screen in the first call that draws to it,
+   and a stamp taken before that wait would count the GPU's idling through it. The frame's uploads
+   are made inside the pass, after the clear, so the frame holds all of its GPU work: one made
+   before the clear can have that wait land inside it. */
+typedef enum {
+    GPU_SPAN_FRAME,
+    GPU_SPAN_UPLOAD,
+    GPU_SPAN_ACTORS,
+    GPU_SPANS
+} GpuSpan;
+
+/* A timed frame's spans: a span not begun and ended in that frame is not timed, and a frame whose
+   GPU_SPAN_FRAME is not timed has no times. */
+typedef struct GpuTimes {
+    uint64_t ns[GPU_SPANS];
+    bool timed[GPU_SPANS];
+} GpuTimes;
+
+/* Bracket a frame's GPU work, its spans all inside. Begin stores in `times`, and returns true, the
+   GPU times of the frame that last used this slot of the ring, when its results have come in. */
+bool gpu_timer_begin(GpuTimes *times);
 void gpu_timer_end(void);
+/* Bracket a span inside the frame, once a frame at most; outside a timed frame they do nothing. */
+void gpu_span_begin(GpuSpan span);
+void gpu_span_end(GpuSpan span);
 
 /* Frames whose result was not in by the time their query came round again, that the GPU could
    not time, or, once the timer is shut down, whose result was never read. The first frame is not

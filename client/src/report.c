@@ -97,6 +97,14 @@ static const char *timing_name(MorkTiming timing)
         return "draw";
     case MorkTiming_Gpu:
         return "gpu";
+    case MorkTiming_ActorsPump:
+        return "actors-pump";
+    case MorkTiming_ActorsScript:
+        return "actors-script";
+    case MorkTiming_GpuActors:
+        return "gpu-actors";
+    case MorkTiming_GpuUpload:
+        return "gpu-upload";
     }
     return nullptr;
 }
@@ -109,12 +117,16 @@ static const char *timing_clock(MorkTiming timing)
     case MorkTiming_WorkerJob:
     case MorkTiming_WorkerLatency:
     case MorkTiming_FrameInterval:
+    case MorkTiming_ActorsPump:
         return "wall";
     case MorkTiming_Frame:
     case MorkTiming_Visit:
     case MorkTiming_Draw:
+    case MorkTiming_ActorsScript:
         return THREAD_CPU_CLOCK;
     case MorkTiming_Gpu:
+    case MorkTiming_GpuActors:
+    case MorkTiming_GpuUpload:
         return "gpu timer";
     }
     return nullptr;

@@ -118,7 +118,7 @@ static bool open_session(Visit *visit, const MorkView *view)
     /* The world is the one the server announced, which the client has already judged its own. */
     const MorkAnnouncement *announcement = &view->announcement;
     MorkFootprint footprint = {};
-    if (mork_core_session_footprint(&visit->spec, announcement, &footprint) != MorkResult_Ok) {
+    if (mork_core_session_footprint(visit->core, &visit->spec, announcement, &footprint) != MorkResult_Ok) {
         fail(visit, "the core refused the session's spec");
         return false;
     }

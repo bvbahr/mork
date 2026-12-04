@@ -19,7 +19,7 @@ use support::{ScriptedClient, start_server};
 static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 16, spare_slots: 4 };
+const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 16, spare_slots: 4, actors: 0 };
 /// Long enough for the transport's buffers to reach the size steady play keeps them at.
 const WARM_UP: Duration = Duration::from_secs(1);
 /// Each of the spans whose heaps are compared. A leak of one allocation a tick raises the floor in

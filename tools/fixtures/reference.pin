@@ -1,0 +1,8 @@
+# The reference the actor fixtures are generated from (scripts/fixtures.sh), pinned so that a
+# regeneration anywhere builds the same mobs and checks against the same composer. skelly-assets
+# must name the release assets/skelly-release.json pins, or the fixtures would hold the client to
+# other mobs than it draws; tools/assets tests that the two agree. skelly cross-checks the
+# reference with its own posedActor.
+# name, the tag or branch the commit was taken from, commit
+skelly-assets v0.16.0 a06b3d53e6cc1f9006f25e9cb8c5b42f5ead67a4
+skelly main 1298154cdb809cc1a0e7eecb8921a8192ab06f48

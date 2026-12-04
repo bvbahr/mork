@@ -24,6 +24,9 @@ thread_local! {
     /// Allocations made by this thread. A `const` cell with no destructor, so reading it never
     /// allocates, which an allocator must not do.
     static THREAD_ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    /// The bytes this thread allocated less those it freed, so the other tests running meanwhile
+    /// do not show in what one thread's stretch of code left allocated.
+    static THREAD_LIVE_BYTES: Cell<i64> = const { Cell::new(0) };
 }
 
 /// Counts every allocation and free, in the process and per thread, and leaves the work to `System`.
@@ -39,11 +42,13 @@ fn count_allocation(bytes: usize) {
     LIVE_BYTES.fetch_add(signed(bytes), Relaxed);
     // A thread being torn down has no counter left; its allocations still count in the process's.
     let _ = THREAD_ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+    let _ = THREAD_LIVE_BYTES.try_with(|live| live.set(live.get() + signed(bytes)));
 }
 
 fn count_free(bytes: usize) {
     FREES.fetch_add(1, Relaxed);
     LIVE_BYTES.fetch_sub(signed(bytes), Relaxed);
+    let _ = THREAD_LIVE_BYTES.try_with(|live| live.set(live.get() - signed(bytes)));
 }
 
 // SAFETY: every call is passed on to `System` unchanged; the counting touches only atomics and a
@@ -112,6 +117,12 @@ pub fn live_bytes() -> i64 {
 /// Allocations the calling thread has made since it started.
 pub fn thread_allocations() -> u64 {
     THREAD_ALLOCATIONS.with(Cell::get)
+}
+
+/// The bytes the calling thread has allocated and freed again itself, net: a stretch of code on
+/// one thread that leaves nothing allocated leaves this where it was.
+pub fn thread_live_bytes() -> i64 {
+    THREAD_LIVE_BYTES.with(Cell::get)
 }
 
 #[cfg(test)]

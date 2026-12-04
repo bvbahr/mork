@@ -8,6 +8,8 @@ set -eu
 . "$(dirname "$0")/budget.sh"
 cd "$here"
 
+prepare "actor fixtures" scripts/fixtures.sh
+prepare "unpack assets" cargo run --quiet --release -p mork-assets -- unpack "$assets_dir"
 prepare "build rust tests" cargo test --workspace --quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan
@@ -20,6 +22,7 @@ scripts/stamp.sh begin "$run_dir/rust-tests.stamp" debug $$
 step "rust tests" cargo test --workspace --quiet
 scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
 step "client linux" scripts/client-test.sh linux
+step "window without assets" scripts/window-smoke.sh
 step "client asan" scripts/client-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
 

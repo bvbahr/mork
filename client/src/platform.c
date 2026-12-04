@@ -14,6 +14,7 @@
 /* After windows.h, which it builds on. */
 #include <psapi.h>
 #else
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -60,6 +61,17 @@ void block_free(void *block)
     _aligned_free(block);
 #else
     free(block);
+#endif
+}
+
+bool is_directory(const char *path)
+{
+#ifdef _WIN32
+    DWORD attributes = GetFileAttributesA(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+    struct stat status;
+    return stat(path, &status) == 0 && S_ISDIR(status.st_mode);
 #endif
 }
 

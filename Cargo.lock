@@ -342,6 +342,7 @@ name = "mork-core"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "mork-test-support",
  "quinn",
  "rcgen",
  "rustls",
