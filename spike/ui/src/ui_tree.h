@@ -70,7 +70,9 @@
 enum { UI_TREE_TARGET_SLOTS = 2 * 4096 };
 
 // An interactive node of the last tree, with what its events act on as the build found it: a
-// script that changes the node afterwards does not change what its events do.
+// reference to each, not a copy. A script that replaces the node's attributes afterwards does not
+// change what its events do, but one that mutates an intent table or a handler's captured state
+// still changes what a click emits.
 typedef struct UiTarget {
     uint64_t id;
     uint64_t build;   // the build that wrote it; older entries are empty
