@@ -105,8 +105,10 @@ impl Drop for ScriptedClient {
 
 /// A server on a free local port with the given tick rate and link conditions.
 pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
-    let content =
-        ServerContent::parse(&format!(r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2}}"#)).expect("valid content");
+    let content = ServerContent::parse(&format!(
+        r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": 10000}}"#
+    ))
+    .expect("valid content");
     let options = ServerOptions { listen: ([127, 0, 0, 1], 0).into(), content, link, stop_after_sessions: None };
     Server::start(options).expect("the server starts")
 }

@@ -14,6 +14,10 @@ pub const MAX_TICK_HZ: u32 = 1000;
 /// More threads than a machine has cores only costs; this is the most a runtime is ever given.
 pub const MAX_THREADS: u32 = 64;
 
+/// A session silent for longer than this is as good as lost, so a longer limit only keeps a dead
+/// player's slot: ten minutes is already generous.
+pub const MAX_IDLE_TIMEOUT_MS: u32 = 600_000;
+
 /// The largest window edge, in pixels, that a graphics API takes.
 pub const MAX_WINDOW_EDGE: u32 = 16384;
 
@@ -68,6 +72,9 @@ pub struct ServerContent {
     pub port: u16,
     /// Threads of the server's async runtime: networking and the tick loop share them.
     pub threads: u32,
+    /// How long a session may be silent before the server counts it lost. Live clients are never
+    /// silent, as they acknowledge every tick, so this is how fast a vanished one is noticed.
+    pub idle_timeout_ms: u32,
 }
 
 impl Content for ServerContent {
@@ -75,7 +82,8 @@ impl Content for ServerContent {
 
     fn validate(&self) -> Result<(), String> {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
-        within("threads", self.threads, MAX_THREADS)
+        within("threads", self.threads, MAX_THREADS)?;
+        within("idle_timeout_ms", self.idle_timeout_ms, MAX_IDLE_TIMEOUT_MS)
     }
 }
 
@@ -135,16 +143,28 @@ mod tests {
     }
 
     #[test]
+    fn the_scenario_scripts_content_is_valid() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/test-content");
+        assert!(ServerContent::load(&folder).is_ok());
+    }
+
+    #[test]
     fn unknown_fields_and_out_of_range_values_are_errors() {
         let server = |tick_hz: u32, extra: &str| {
-            ServerContent::parse(&format!(r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2 {extra}}}"#))
+            ServerContent::parse(&format!(
+                r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": 1000 {extra}}}"#
+            ))
         };
         assert!(server(20, "").is_ok());
         assert!(server(20, r#", "tickhz": 5"#).is_err());
         assert!(server(0, "").is_err());
         assert!(server(100_000, "").is_err());
         assert!(ServerContent::parse("{}").is_err());
-        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 0}"#).is_err());
+        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 0, "idle_timeout_ms": 1000}"#).is_err());
+        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 0}"#).is_err());
+        assert!(
+            ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 600001}"#).is_err()
+        );
     }
 
     #[test]

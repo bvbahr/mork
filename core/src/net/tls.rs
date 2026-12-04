@@ -8,6 +8,7 @@
 //! stable server key rather than the throwaway one generated here.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -78,7 +79,8 @@ pub fn client_config() -> quinn::ClientConfig {
     quinn::ClientConfig::new(Arc::new(quic))
 }
 
-pub fn server_config() -> quinn::ServerConfig {
+/// The server's endpoint config; a connection silent for `idle_timeout` is closed.
+pub fn server_config(idle_timeout: Duration) -> quinn::ServerConfig {
     let certified = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])
         .expect("a self-signed certificate can be generated");
     let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
@@ -90,5 +92,9 @@ pub fn server_config() -> quinn::ServerConfig {
         .expect("the generated key matches its certificate");
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let quic = QuicServerConfig::try_from(tls).expect("TLS 1.3 config is QUIC-capable");
-    quinn::ServerConfig::with_crypto(Arc::new(quic))
+    let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));
+    let mut transport = quinn::TransportConfig::default();
+    transport.max_idle_timeout(Some(quinn::IdleTimeout::try_from(idle_timeout).expect("a bounded timeout fits")));
+    config.transport_config(Arc::new(transport));
+    config
 }

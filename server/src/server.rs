@@ -62,7 +62,11 @@ impl Server {
             Builder::new_multi_thread().worker_threads(options.content.threads as usize).enable_all().build()?;
         let listener = {
             let _entered = runtime.enter();
-            Listener::bind(options.listen, options.link)?
+            Listener::bind(
+                options.listen,
+                options.link,
+                Duration::from_millis(u64::from(options.content.idle_timeout_ms)),
+            )?
         };
         let address = listener.local_addr();
         let (stop, _) = watch::channel(false);

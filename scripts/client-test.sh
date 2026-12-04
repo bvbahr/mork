@@ -22,11 +22,12 @@ server=$(server_binary "$variant")
 server_pid=""
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 
-# start_server <name> [sessions]: serves that many sessions (one by default), then exits. Sets server_pid, server_log and server_addr.
+# start_server <name> [sessions [content folder]]: serves that many sessions (one by default), then
+# exits, on the shipped content unless a folder says otherwise. Sets server_pid, server_log and server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
     # shellcheck disable=SC2086 # the runner is a command or empty
-    timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions "${2:-1}" > "$server_log" 2>&1 &
+    timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions "${2:-1}" --content "${3:-content}" > "$server_log" 2>&1 &
     server_pid=$!
     for _ in $(seq 100); do
         server_addr=$(tr -d '\r' < "$server_log" | awk '/^listening /{print $2}')
@@ -69,9 +70,10 @@ visit clean --ticks 10
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
 # Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two
-# sessions lost, not fail, and still serve.
+# sessions lost, not fail, and still serve. Its content notices a silent session in seconds, not
+# the shipped content's, so that the suite does not wait for it.
 crash_log=$run_dir/crash.log
-start_server abrupt 3
+start_server abrupt 3 scripts/test-content
 
 # The crash must end the process abnormally and leave a record.
 set +e

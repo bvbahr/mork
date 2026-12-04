@@ -22,9 +22,9 @@ pub struct Listener {
 
 impl Listener {
     /// Must be called inside the runtime.
-    pub fn bind(address: SocketAddr, conditions: Option<LinkConditions>) -> io::Result<Self> {
+    pub fn bind(address: SocketAddr, conditions: Option<LinkConditions>, idle_timeout: Duration) -> io::Result<Self> {
         let counters = Arc::new(LinkCounters::default());
-        let endpoint = socket::open(address, Some(server_config()), conditions, counters.clone())?;
+        let endpoint = socket::open(address, Some(server_config(idle_timeout)), conditions, counters.clone())?;
         Ok(Self { endpoint, counters })
     }
 
