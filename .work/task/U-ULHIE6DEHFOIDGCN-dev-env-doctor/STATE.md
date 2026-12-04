@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -52,3 +52,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-04 root mise.toml pins Rust (with the windows-gnu target) and zig; doctor and setup tasks read mise-tasks/prerequisites.tsv
 - 2026-12-04 review fixes: strict rows, no pipes in checks, documented format; cbindgen pinned through mise
 - 2026-12-04 Opus review applied (version probe, last-line, strict rows); merged to main; doctor passes 16/16 on main
+- 2026-12-04 phase execute → finalize
