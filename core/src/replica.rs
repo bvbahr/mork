@@ -32,7 +32,7 @@ use crate::shared::{Command, Event, Shared};
 use crate::workers::Pool;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
-    MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, neighbour, neighbour_column_offset, neighbour_offset,
+    MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
 };
 use crate::world::mesh::Quad;
 use crate::world::sky::{ColumnEdit, ColumnState, Heights, SEEDED, decode_heights, heights_hash};
@@ -530,8 +530,10 @@ impl Replica {
         let column = &mut self.columns[index];
         if std::mem::replace(&mut column.fetch, Fetch::Refused) != Fetch::Refused {
             self.stats.columns_refused += 1;
-            // Its tops are the seed's, and nothing more will come to change that.
-            column.heights_changed(ColumnMode::Fresh);
+            // What the server will not say is taken as open sky: the seed's tops could be darker than
+            // the sim's where edits lowered them, and a client never draws darker than the sim.
+            self.heights[index] = [NO_TOP; AREA];
+            column.heights_changed(ColumnMode::Reseed);
             self.retop(index);
         }
     }
@@ -559,7 +561,7 @@ impl Replica {
             column.heights_changed(ColumnMode::Reseed);
             self.retop(index);
         }
-        // A broken answer is not asked for again at once: the next digest says the column differs.
+        // A broken answer leaves the column as far behind as it was, so it is asked for again at once.
         self.reconcile_column(index);
     }
 

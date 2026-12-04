@@ -195,11 +195,10 @@ pub enum ColumnMode {
 
 impl ColumnMode {
     fn from_raw(raw: u32) -> Self {
-        match raw {
-            0 => Self::Fresh,
-            1 => Self::Reseed,
-            _ => Self::Edit,
-        }
+        [Self::Fresh, Self::Reseed, Self::Edit]
+            .into_iter()
+            .find(|mode| *mode as u32 == raw)
+            .expect("a slot header holds a mode a job was given")
     }
 }
 
