@@ -194,10 +194,16 @@ pub(crate) struct Sim {
     step_seconds: f32,
 }
 
+/// How many inputs a player's queue holds: those stamped for every tick from now to the end of
+/// the lead window, and as many again that came late and wait for the next boundary.
+fn input_room(content: &ServerContent) -> usize {
+    (content.players.input_lead_ticks as usize + 1) * 2
+}
+
 impl Sim {
     pub(crate) fn new(content: &ServerContent) -> Self {
         let most = content.world.max_subscriptions() as usize;
-        let input_room = content.players.input_lead_ticks as usize;
+        let input_room = input_room(content);
         Self {
             store: ChunkStore::new(content.world.terrain_seed, content.world.max_edited_chunks as usize),
             generator: Generator::new(),
@@ -219,7 +225,7 @@ impl Sim {
     /// The heap a sim made for `content` holds, besides the struct itself, which lives in the
     /// block's owner.
     pub(crate) fn heap_bytes(content: &ServerContent) -> usize {
-        let input_room = content.players.input_lead_ticks as usize;
+        let input_room = input_room(content);
         content.capacity.players as usize * Client::bytes(content.world.max_subscriptions() as usize, input_room)
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
@@ -358,11 +364,12 @@ impl Sim {
     fn step_player(&mut self, seat: usize, shared: &Shared, tick: u64) {
         let client = &mut self.clients[seat];
         let Some(id) = client.actor else { return };
-        let applied = client.pilot.apply_due(tick, shared.options.content.players.input_lead_ticks);
-        shared.stats.inputs_late(applied.late);
         let Some(actor) = self.actors.get_mut(id) else { return };
         let [x, y, z] = actor.state.position.chunk;
+        // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if self.residency.holds_around(ChunkPos::new(x, y, z)) {
+            let applied = client.pilot.apply_due(tick, shared.options.content.players.input_lead_ticks);
+            shared.stats.inputs_late(applied.late);
             actor.state =
                 step(&shared.options.movement, self.step_seconds, &actor.state, applied.intent, &self.residency);
         }
