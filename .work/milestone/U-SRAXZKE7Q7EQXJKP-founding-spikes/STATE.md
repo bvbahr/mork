@@ -54,3 +54,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-04 owner (BR) ruled on review-1 finding 9: integer chunk coordinates plus a local offset, camera-relative rendering, horizontally unbounded and vertically bounded; the 300-actor spike draws humanoids only, in skelly's units and facing
 - 2026-12-04 owner (BR) kept the live composer port (over baked GLBs first); actor-spike slice started
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 chunk-light and actor spikes delivered: 16³ chunks, light model and terrain drawing recorded (D-DN5S2O3ILYK6OQWP, D-ZS43UVPNS5JBWJAV), composer and crowd draw recorded (D-BRIC4XEFD4VCJ7SO); code kept under spike/; rob1 is the reference machine; perf gaps in backlog, budgets after the owner settles the reference.

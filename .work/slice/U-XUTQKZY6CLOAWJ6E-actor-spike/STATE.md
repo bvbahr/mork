@@ -44,16 +44,16 @@ Confirm the crowd's draw cost headless on the reference hardware: turd1's 8.75 m
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: matching JS floats bit-for-bit in Rust needs file-ordered maps (serde sorts keys), serde_json float_roundtrip, and the same operation order (deg*PI/180, lerp as a*(1-t)+b*t)
-- [ ] decision: the actor core allocates its tables at create and load rather than in a client-owned block; reconcile with D-PSG42SGCEEZ762OS (static allocation) when the core API is designed for real
-- [ ] perf: done: compose 300 humanoids ~0.65–0.75 ms p50 (CPU); 3080 Ti draw 0.15 ms, palette upload 0.12 ms. Not done: Iris Xe frames; compose across worker threads; LOD or reduced-rate posing for distant actors. Gaps: compose dominates the frame on real GPUs; frame p99 swings 2.3–3.6 ms between runs; core allocates at create/load (static-allocation reconcile).
-- [ ] backlog: skelly's posedActor reads fixed walk/attack/flinch keys and throws on v0.16.0's grouped bogling clips; skelly needs the group rule when it moves to v0.16.0 (upstream ask).
-- [ ] learning: fixtures come from a build the pipeline makes from the pinned tag, never from a reference checkout's ignored build folder.
-- [ ] perf: gap: GPU draw of 300 humanoids is 8.75 ms p50 on Iris Xe (0.15 ms on 3080 Ti); cause not yet known (vertex count, per-vertex fetch, fill).
-- [ ] backlog: if turd1's headless draw is still over budget: distance LOD (2–4x fewer triangles), per-actor frustum culling, packed 12–16 byte vertices, yaw baked into bone matrices, two texels per bone.
-- [ ] perf: gap: on rob1 the crowd draw alone is 5.6 ms GPU and chunk-light's camera+shadow 7.5 ms, about 13 ms together, so distance LOD for actors (and terrain cost) must land before a 60 Hz budget holds on the reference.
-- [ ] perf: gap: compose 300 costs 0.73 ms in the bench but 2.4 ms in the client's pump on rob1 (3x); find out why (cache, the GPU driver's thread, timing scope).
-- [ ] backlog: the fixtures also need a prepared skelly checkout (submodule and npm ci) at a known commit; pin skelly's commit beside skelly-assets' and check it is prepared, as for skelly-assets.
+- [x] learning: matching JS floats bit-for-bit in Rust needs file-ordered maps, float_roundtrip and the reference's operation order → L-IQJ62FOFGMFMDSI4
+- [x] decision: the actor core allocates its tables at create and load; reconcile with D-PSG42SGCEEZ762OS → backlog B-E4CTA5RAP3AJ5DP3 (a reconciliation to do, not a decision yet); the composer and the crowd draw → D-BRIC4XEFD4VCJ7SO
+- [x] perf: done: compose 300 measured here, on turd1 and on rob1 (bench 0.73 ms p50 on rob1, 2.4 us per actor); crowd draw on the RTX 3080 Ti (0.15 ms), turd1's Iris Xe (8.75 ms windowed, not rerun headless) and rob1's Radeon (5.6 ms, triangle-bound), with pipeline statistics. Not done: LOD, culling, packed vertices, worker or reduced-rate composing. Gaps: crowd draw on rob1 → B-H4A3HQP4RZLBSDJG; compose 3x dearer in the client than the bench → B-3FGUTOQCAHMLI2S6; static-allocation reconcile → B-E4CTA5RAP3AJ5DP3; turd1's headless draw not rerun, accepted now that rob1 is the reference.
+- [x] backlog: skelly's posedActor reads fixed walk/attack/flinch keys and throws on v0.16.0's grouped bogling clips → B-VT5VQWEWPKRW2DZA
+- [x] learning: fixtures come from a build the pipeline makes from the pinned tag → L-FGWD3Z5VANC4GUEC
+- [x] perf: gap: GPU draw on Iris Xe 8.75 ms → superseded: the windowed number was compositor-inflated; the cause on real hardware is triangles (rob1), → B-H4A3HQP4RZLBSDJG
+- [x] backlog: distance LOD, per-actor frustum culling, packed vertices, baked yaw, two texels per bone → B-H4A3HQP4RZLBSDJG
+- [x] perf: gap: terrain plus crowd about 13 ms GPU on rob1 → B-H4A3HQP4RZLBSDJG, B-32BZUWP7VQ3M5PNZ, budgets B-7527E3UPP5BZY33U
+- [x] perf: gap: compose 0.73 ms in the bench vs 2.4 ms in the client's pump on rob1 → B-3FGUTOQCAHMLI2S6
+- [x] backlog: pin and check the skelly checkout the fixtures cross-check against → B-3TZH7QINFNQMNZCG
 
 ## Log
 - 2026-12-04 initialized

@@ -47,11 +47,11 @@ Owner runs mise run setup and mise run frames on turd1 (X11/GL dev headers neede
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: chunk edge 16, once turd1 confirms; skylight as an authority-owned column height summary; vertical range -1024..1024 voxels
-- [ ] backlog: chunk unloading in core and GPU pools, and occlusion culling (a cave view still draws 455 chunks)
-- [ ] perf: done: remesh p99 at 16³ vs 32³ on turd1; GPU pass times on llvmpipe and RTX 3080 Ti (camera 0.34 ms p50, shadow 0.07 ms). Not done: Iris Xe frames; unloading; occlusion culling. Gaps: frame wall p50 ~3 ms above the sum of timed stages, unexplained; streaming work per frame varies by timing budget.
-- [ ] backlog: frames reports should name their render path (headless EGL, window, Xvfb) in the header, as the actor spike's do.
-- [ ] learning: a display-less Linux host renders on its GPU through an EGL device display (EGL_EXT_platform_device) with a surfaceless core context; glvnd's libGL dispatches to it, so a sokol GL client swaps only its environment and swapchain, and Xvfb's llvmpipe is a fallback, not the way. Measurements run headless even with a display, since a compositor paces and inflates a window's GPU times.
+- [x] decision: chunk edge 16 and the vertical range → D-BRJGP6EVDI7UABQI; skylight, sim light and never-darker → D-DN5S2O3ILYK6OQWP; paged single-draw terrain → D-ZS43UVPNS5JBWJAV
+- [x] backlog: chunk unloading in core and GPU pools, and occlusion culling (a cave view still draws 455 chunks) → B-32BZUWP7VQ3M5PNZ
+- [x] perf: done: relight, remesh and streaming at 16³ vs 32³ here and on turd1; frames headless on the RTX 3080 Ti, turd1's Iris Xe and rob1's Radeon (camera pass p50 0.09 / 1.29 / 6.4 ms). Not done: unloading, occlusion culling, coarser far meshes, worker remeshing. Gaps: rob1's camera pass 6.4 ms for 1.2M quads → B-32BZUWP7VQ3M5PNZ; remesh p99 ~3.3 ms on the main thread → B-H3LI5JQDJXQXSKY3; the earlier ~3 ms unexplained wall was host load (0.55 ms p50 on a quiet host), accepted; streaming work per frame varies with timing budgets, accepted for a spike.
+- [x] backlog: frames reports should name their render path (headless EGL, window, Xvfb) in the header, as the actor spike's do → B-HCCBSYAHGOLNOGEA
+- [x] learning (→ L-HIBYQSNT77ESV437): a display-less Linux host renders on its GPU through an EGL device display (EGL_EXT_platform_device) with a surfaceless core context; glvnd's libGL dispatches to it, so a sokol GL client swaps only its environment and swapchain, and Xvfb's llvmpipe is a fallback, not the way. Measurements run headless even with a display, since a compositor paces and inflates a window's GPU times.
 
 ## Log
 - 2026-12-04 initialized
