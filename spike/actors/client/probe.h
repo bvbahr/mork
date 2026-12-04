@@ -18,10 +18,9 @@ typedef struct ProbeResult {
     const char *version;  // GL_VERSION
 } ProbeResult;
 
-// Draws into the frame's destination, `target`, a pass without its action, of `width` by `height`,
-// over a whole pass of its own and reads it back; call at the start of a frame, before that
-// frame's own passes.
-ProbeResult probe_vertex_fetch(sg_pass target, int width, int height);
+// Draws into the surface over a whole pass of its own and reads it back; call at the start of a
+// frame, before that frame's own passes.
+ProbeResult probe_vertex_fetch(void);
 
 bool probe_ok(const ProbeResult *result);
 

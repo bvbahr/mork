@@ -1,10 +1,14 @@
 // The 300-actor client: the core composes a scripted crowd, the GPU skins it from a palette
-// texture. `actors-client <mobs dir> [--frames TSV | --shots DIR] [--headless] [--count N] [--warmup N] [--measure N]`
+// texture. `actors-client <mobs dir> [--frames TSV | --shots DIR] [--headless | --fallback] [--count N]
+// [--warmup N] [--measure N]`
 //   (no mode)   a window circling over the crowd until closed
 //   --frames    time each stage over a fixed scripted run and write the TSV report
 //   --shots     render the shot plan and write each as a PNG
 //   --headless  with --frames or --shots, no window: draw offscreen at the window's size on a
-//               hardware GPU through EGL; exit code 3 when the host has none
+//               hardware GPU through EGL; exit code 3 when the host has no hardware GPU, 1 when
+//               it has one that gives no context
+//   --fallback  with --frames or --shots, says that the window is Xvfb's, the software fallback
+//               for a host with no hardware GPU
 // Every mode first checks that the GPU can fetch RGBA32F texels in the vertex shader, and stops
 // with exit code 2 when it cannot.
 #include <errno.h>
@@ -16,21 +20,18 @@
 
 #include "crowd.h"
 #include "director.h"
-#include "gl_direct.h"
 #include "gpu_timer.h"
-#include "headless.h"
 #include "probe.h"
 #include "render.h"
 #include "shot.h"
-#include "sokol_app.h"
 #include "sokol_gfx.h"
-#include "sokol_glue.h"
 #include "sokol_log.h"
 #include "sokol_time.h"
 #include "stats.h"
+#include "surface.h"
 
 enum { WIDTH = 1280, HEIGHT = 720 };
-enum { EXIT_NO_HEADLESS_GPU = 3 };
+enum { EXIT_NO_HARDWARE_GPU = 3 };
 // The scenario advances by a fixed step each frame, so every run is the same whatever its speed.
 static const float step = 1.0f / 60.0f;
 // Far from the world's origin, so the camera-relative path is exercised, not assumed.
@@ -42,23 +43,16 @@ typedef struct Options {
     Mode mode;
     const char *mobs_dir;
     const char *target; // TSV path or shots directory
-    bool headless;
+    bool headless; // drawn offscreen on a hardware GPU through EGL
+    bool fallback; // in a window under Xvfb, since the host has no hardware GPU
     int count, warmup, measure;
 } Options;
-
-// Where a headless run draws its frames, in place of the window's swapchain.
-typedef struct Offscreen {
-    sg_image color, depth;
-    sg_view color_view, depth_view;
-} Offscreen;
 
 enum { GPU_UPLOAD, GPU_DRAW };
 enum { M_SCRIPT, M_COMPOSE, M_UPLOAD_CPU, M_DRAW_CPU, M_UPLOAD_GPU, M_DRAW_GPU, M_FRAME, MEASURES };
 
 static struct {
     Options options;
-    Offscreen offscreen;
-    bool quitting; // headless: the run loop stops after this frame
     Crowd crowd;
     Renderer renderer;
     GpuTimer gpu;
@@ -72,62 +66,9 @@ static struct {
     int exit_code;
 } app;
 
-// The seam between the frame and what hosts it: a sokol_app window, or the headless run loop.
-
-static void quit(void) {
-    if (app.options.headless) {
-        app.quitting = true;
-    } else {
-        sapp_quit();
-    }
-}
-
-static int target_width(void) {
-    return app.options.headless ? WIDTH : sapp_width();
-}
-
-static int target_height(void) {
-    return app.options.headless ? HEIGHT : sapp_height();
-}
-
-static sg_environment environment(void) {
-    if (!app.options.headless) return sglue_environment();
-    return (sg_environment){.defaults = {
-        .color_format = SG_PIXELFORMAT_RGBA8, .depth_format = SG_PIXELFORMAT_DEPTH_STENCIL, .sample_count = 1,
-    }};
-}
-
-// A pass that draws to the frame's destination; the caller adds the action.
-static sg_pass target_pass(void) {
-    if (!app.options.headless) return (sg_pass){.swapchain = sglue_swapchain()};
-    return (sg_pass){.attachments = {
-        .colors[0] = app.offscreen.color_view, .depth_stencil = app.offscreen.depth_view,
-    }};
-}
-
-// Formats as the environment's defaults, so the pipelines made for them draw here too.
-static void offscreen_init(Offscreen *offscreen) {
-    offscreen->color = sg_make_image(&(sg_image_desc){
-        .usage.color_attachment = true,
-        .width = WIDTH,
-        .height = HEIGHT,
-        .pixel_format = SG_PIXELFORMAT_RGBA8,
-        .label = "offscreen color",
-    });
-    offscreen->depth = sg_make_image(&(sg_image_desc){
-        .usage.depth_stencil_attachment = true,
-        .width = WIDTH,
-        .height = HEIGHT,
-        .pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL,
-        .label = "offscreen depth",
-    });
-    offscreen->color_view = sg_make_view(&(sg_view_desc){.color_attachment.image = offscreen->color});
-    offscreen->depth_view = sg_make_view(&(sg_view_desc){.depth_stencil_attachment.image = offscreen->depth});
-}
-
 static void fail(int code) {
     app.exit_code = code;
-    quit();
+    surface_quit();
 }
 
 static bool measuring(long frame) {
@@ -136,10 +77,9 @@ static bool measuring(long frame) {
 }
 
 static void init(void) {
-    sg_setup(&(sg_desc){.environment = environment(), .logger.func = slog_func});
+    sg_setup(&(sg_desc){.environment = surface_environment(), .logger.func = slog_func});
     sg_enable_stats();
     stm_setup();
-    if (app.options.headless) offscreen_init(&app.offscreen);
     if (!crowd_create(&app.crowd, app.options.mobs_dir, app.options.count, crowd_origin) ||
         !render_init(&app.renderer, app.crowd.core, CROWD_MOB_COUNT, app.options.count, CROWD_MAX_BONES)) {
         fail(1);
@@ -162,6 +102,13 @@ static void init(void) {
     }
 }
 
+// Where the frames were drawn, which decides what their GPU times measure.
+static const char *render_path(void) {
+    if (app.options.headless) return "offscreen on a hardware GPU through headless EGL";
+    if (app.options.fallback) return "window under Xvfb, the software fallback for a host with no hardware GPU";
+    return "window";
+}
+
 static bool write_report(void) {
     FILE *file = fopen(app.options.target, "w");
     if (!file) {
@@ -172,8 +119,7 @@ static bool write_report(void) {
     gethostname(host, sizeof host - 1);
     fprintf(file, "# %s\n", app.probe_line);
     fprintf(file, "# %d actors, %u draws per frame (ground and one per mob kind), %dx%d %s, %d warm-up frames\n",
-            app.options.count, app.draws, target_width(), target_height(),
-            app.options.headless ? "offscreen (headless EGL)" : "window", app.options.warmup);
+            app.options.count, app.draws, surface_width(), surface_height(), render_path(), app.options.warmup);
     stats_write_header(file);
     for (int m = 0; m < MEASURES; m++) {
         stats_write_row(file, host, &app.samples[m]);
@@ -185,7 +131,7 @@ static bool write_report(void) {
 }
 
 static bool probe(void) {
-    app.probe = probe_vertex_fetch(target_pass(), target_width(), target_height());
+    app.probe = probe_vertex_fetch();
     probe_describe(&app.probe, app.probe_line, sizeof app.probe_line);
     printf("%s\n", app.probe_line);
     fflush(stdout);
@@ -240,14 +186,15 @@ static void frame(void) {
     render_upload(&app.renderer, &view);
     gpu_timer_end(&app.gpu);
     uint64_t t3 = stm_now();
-    sg_pass pass = target_pass();
-    pass.action = (sg_pass_action){
-        .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {0.55f, 0.62f, 0.70f, 1.0f}},
-        .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f},
-    };
-    sg_begin_pass(&pass);
+    sg_begin_pass(&(sg_pass){
+        .action = {
+            .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {0.55f, 0.62f, 0.70f, 1.0f}},
+            .depth = {.load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f},
+        },
+        .swapchain = surface_swapchain(),
+    });
     gpu_timer_begin(&app.gpu, GPU_DRAW);
-    render_draw(&app.renderer, &view, &camera, app.crowd.origin, (float)target_width() / (float)target_height());
+    render_draw(&app.renderer, &view, &camera, app.crowd.origin, (float)surface_width() / (float)surface_height());
     gpu_timer_end(&app.gpu);
     sg_end_pass();
     uint64_t t4 = stm_now();
@@ -262,7 +209,7 @@ static void frame(void) {
     if (shot) {
         char path[4096];
         snprintf(path, sizeof path, "%s/%s.png", app.options.target, shot->name);
-        if (!shot_save(path, target_width(), target_height())) {
+        if (!shot_save(path, surface_width(), surface_height())) {
             fprintf(stderr, "shots: cannot write %s\n", path);
             fail(1);
         }
@@ -274,16 +221,12 @@ static void frame(void) {
     if (draws > app.draws) app.draws = draws;
     app.frame++;
 
-    if (app.options.mode == MODE_SHOTS && app.shot == director_shot_count) quit();
+    if (app.options.mode == MODE_SHOTS && app.shot == director_shot_count) surface_quit();
     // The last measured frame's GPU times arrive a ring later.
     if (app.options.mode == MODE_FRAMES && app.frame == app.options.warmup + app.options.measure + GPU_TIMER_RING) {
         if (!write_report()) app.exit_code = 1;
-        quit();
+        surface_quit();
     }
-}
-
-static void event(const sapp_event *e) {
-    if (e->type == SAPP_EVENTTYPE_KEY_DOWN && e->key_code == SAPP_KEYCODE_ESCAPE) sapp_quit();
 }
 
 static void cleanup(void) {
@@ -306,6 +249,10 @@ static bool parse(int argc, char **argv, Options *options) {
             options->headless = true;
             continue;
         }
+        if (!strcmp(flag, "--fallback")) {
+            options->fallback = true;
+            continue;
+        }
         if (i + 1 >= argc) return false;
         const char *value = argv[++i];
         if (!strcmp(flag, "--frames")) {
@@ -324,44 +271,42 @@ static bool parse(int argc, char **argv, Options *options) {
             return false;
         }
     }
+    bool batch = options->mode != MODE_WINDOW;
     return options->count > 0 && options->warmup >= 0 && options->measure > 0 &&
-           !(options->headless && options->mode == MODE_WINDOW);
-}
-
-static int run_headless(void) {
-    if (!headless_open()) return EXIT_NO_HEADLESS_GPU;
-    init();
-    while (!app.quitting) {
-        frame();
-        // Hands the frame to the GPU, as a window's present would.
-        glFlush();
-    }
-    cleanup();
-    headless_close();
-    return app.exit_code;
+           (batch || !(options->headless || options->fallback)) && !(options->headless && options->fallback);
 }
 
 int main(int argc, char **argv) {
     if (!parse(argc, argv, &app.options)) {
-        fprintf(stderr, "usage: actors-client <mobs dir> [--frames TSV | --shots DIR] [--headless] [--count N] [--warmup N] [--measure N]\n");
+        fprintf(stderr, "usage: actors-client <mobs dir> [--frames TSV | --shots DIR] [--headless | --fallback] "
+                        "[--count N] [--warmup N] [--measure N]\n");
         return 2;
     }
     if (app.options.mode == MODE_SHOTS && mkdir(app.options.target, 0777) != 0 && errno != EEXIST) {
         fprintf(stderr, "shots: cannot make %s: %s\n", app.options.target, strerror(errno));
         return 1;
     }
-    if (app.options.headless) return run_headless();
-    sapp_run(&(sapp_desc){
-        .init_cb = init,
-        .frame_cb = frame,
-        .cleanup_cb = cleanup,
-        .event_cb = event,
+    const SurfaceDesc surface = {
         .width = WIDTH,
         .height = HEIGHT,
+        .title = "mork actors spike",
         // Frame timings measure the work, not the display's refresh.
-        .swap_interval = app.options.mode == MODE_WINDOW ? 1 : 0,
-        .window_title = "mork actors spike",
-        .logger.func = slog_func,
-    });
-    return app.exit_code;
+        .vsync = app.options.mode == MODE_WINDOW,
+        .init = init,
+        .frame = frame,
+        .cleanup = cleanup,
+    };
+    if (!app.options.headless) {
+        surface_run_window(&surface);
+        return app.exit_code;
+    }
+    switch (surface_run_headless(&surface)) {
+    case SURFACE_RAN:
+        return app.exit_code;
+    case SURFACE_NO_GPU:
+        return EXIT_NO_HARDWARE_GPU;
+    case SURFACE_GPU_FAILED:
+        return 1;
+    }
+    return 1;
 }
