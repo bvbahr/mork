@@ -1,8 +1,12 @@
+[tools]
+# Luau builds with cmake, which not every host has.
+cmake = "3.31.6"
+
 [env]
 SHOT_DIR = "{{ env.MORK_BUILD }}/ui-spike/shots"
 
 [tasks.setup]
-description = "Fetch the pinned dependencies and build Janet's amalgamation"
+description = "Fetch the pinned dependencies (Luau's are built with the client) and build Janet's amalgamation"
 run = "scripts/setup.sh"
 
 [tasks.build]
