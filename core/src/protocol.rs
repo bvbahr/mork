@@ -1,18 +1,22 @@
 //! The wire protocol (D-X64KZJS6PXJEYSZI). A session is one QUIC connection:
 //!
 //! - the control stream (reliable, ordered): the client's `Hello`, `Join` or its own `Declined`,
-//!   `Want`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
+//!   `Want`s, `Input`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
 //!   answers each `Want`. A join runs
 //!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
 //!   client judges what the server is before it asks for a place, so a server allocates nothing
 //!   for a client that will not stay and can count why each one left; a server with no place left
 //!   answers the `Join` with `Declined` where it would have sent `Welcome`;
-//! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Edit` per edit of a
-//!   chunk the client wants, and `Digests` of the chunks it wants.
+//! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Actors` snapshot per
+//!   tick of the actors near the client, an `Edit` per edit of a chunk the client wants, and
+//!   `Digests` of the chunks it wants.
 //!
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
-//! it from a digest and asks for the chunk again. A message is a tag byte and a body whose length
-//! the tag fixes, except `ChunkState`, whose payload length is in its body and bounded.
+//! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
+//! which says all of it again. Inputs ride the control stream: they are few and small, and one that
+//! arrived out of order or not at all would be a different walk. A message is a tag byte and a body
+//! whose length the tag fixes, except `ChunkState` and `Actors`, whose trailing length is in their
+//! bodies and bounded.
 //!
 //! The protocol version travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
 //! another version is answered with `Declined`, a reason it can show, where a refused ALPN could
@@ -22,14 +26,16 @@
 
 use bytes::BufMut;
 
+use crate::actors::position::MorkPosition;
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES, MorkAnnouncement};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
+use crate::movement::{ActorState, MoveInput};
 use crate::world::block::BlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::ChunkPos;
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -42,9 +48,25 @@ const CHUNK_POS_BYTES: usize = 12;
 const STATE_BYTES: usize = 12;
 const DIGEST_BYTES: usize = CHUNK_POS_BYTES + STATE_BYTES;
 
-/// The most bytes a datagram the server sends takes: a full `Digests`, which the tick and an edit
-/// are both smaller than, so a fixed buffer of this size holds any of them.
+/// The most bytes a datagram the server sends takes: a full `Digests`, which the tick, an edit and
+/// a full `Actors` are all smaller than, so a fixed buffer of this size holds any of them.
 pub const MAX_DATAGRAM_BYTES: usize = 2 + MAX_DIGESTS * DIGEST_BYTES;
+
+/// The bytes of an `Actors` before its actors: the tag, the tick, what the client's inputs came to
+/// (the last applied and the tick it took, the last refused) and the count.
+const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + 1;
+
+/// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
+/// fixed point, and its facing.
+const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2;
+
+/// The most actors one `Actors` carries: what fits a datagram.
+pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
+
+/// An offset in a chunk is sent in steps of this many metres, a velocity in steps of its own:
+/// finer than a client can show, so a snapshot places an actor within a tenth of a millimetre.
+const OFFSET_STEPS_PER_METRE: f32 = 8192.0;
+const VELOCITY_STEPS_PER_METRE: f32 = 256.0;
 
 /// Why a connection was closed, as the closer says it: the code travels in the QUIC close frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -120,10 +142,38 @@ pub struct ChunkDigest {
     pub state: ChunkState,
 }
 
+/// One actor as the server tells it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ActorWire {
+    /// Which actor, among those the server holds; the client's own is in its `Welcome`.
+    pub id: u16,
+    /// Which actor has held the id: a count of its spawns that wraps within `INCARNATIONS`, so that
+    /// a client that missed an actor's leaving still sees the next one to take the id as another.
+    pub incarnation: u8,
+    /// Its kind, a number among the actors content's.
+    pub kind: u8,
+    pub state: ActorState,
+}
+
+/// What an `Actors` says before the actors: when, and what became of the client's inputs. An
+/// input that was never applied nor refused is not in it, which tells the client it is yet to be.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ActorsHeader {
+    /// The tick the actors are as of.
+    pub tick: u64,
+    /// The sequence number of the last input of the client's the sim applied, 0 before any.
+    pub applied_seq: u32,
+    /// The tick that input took effect at, which is later than the one it was stamped for when it
+    /// arrived late.
+    pub applied_tick: u64,
+    /// The sequence number of the last input the sim refused, 0 before any.
+    pub refused_seq: u32,
+}
+
 // An `Announce` is built once per join and the other messages are small and short-lived, so boxing
 // the announcement would allocate to save a stack copy nobody makes often.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Message {
     /// The client's first message: the protocol version it speaks, which the server judges before
     /// it says anything else a client of another version could not read.
@@ -149,6 +199,18 @@ pub enum Message {
         tick_hz: u32,
         tick: u64,
         terrain_seed: u64,
+        /// The actor the player is.
+        actor: u16,
+        /// How many ticks past the server's an input may be stamped.
+        input_lead_ticks: u32,
+    },
+    /// What the player wants for one tick: `seq` counts the client's inputs from 1, and `tick` is
+    /// the server tick it is made for. The sim applies it at that tick's start, or at the next
+    /// if that has passed, or refuses it when it is too far ahead.
+    Input {
+        seq: u32,
+        tick: u64,
+        input: MoveInput,
     },
     /// A refusal of the join, by the server to a `Hello` it cannot serve or by the client to an
     /// `Announce` it cannot play on; whoever sends it ends the connection after it.
@@ -172,6 +234,12 @@ pub enum Message {
     },
     Edit(EditEvent),
     Digests(Vec<ChunkDigest>),
+    /// The actors near the client, all of them as of `tick`: one the client knows and this does not
+    /// list is gone from where it can be seen.
+    Actors {
+        header: ActorsHeader,
+        actors: Vec<ActorWire>,
+    },
 }
 
 /// A `ChunkState` read in place, so that a reader holding the bytes need not copy the payload.
@@ -197,6 +265,8 @@ pub enum Tag {
     Declined = 10,
     Announce = 11,
     Join = 12,
+    Input = 13,
+    Actors = 14,
 }
 
 impl Tag {
@@ -214,6 +284,8 @@ impl Tag {
             Self::Declined,
             Self::Announce,
             Self::Join,
+            Self::Input,
+            Self::Actors,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -226,7 +298,9 @@ impl Tag {
             Self::Hello => 4,
             Self::Declined | Self::Digests => 1,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
-            Self::Welcome => 4 + 8 + 8,
+            Self::Welcome => 4 + 8 + 8 + 2 + 4,
+            Self::Input => 4 + 8 + 1 + 1 + 2 + 1,
+            Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
             Self::Tick => 8,
@@ -245,6 +319,10 @@ impl Tag {
             Self::Digests => {
                 let count = usize::from(*body.first()?);
                 (count <= MAX_DIGESTS).then_some(count * DIGEST_BYTES)
+            }
+            Self::Actors => {
+                let count = usize::from(*body.get(Self::Actors.fixed_body_len() - 1)?);
+                (count <= MAX_ACTORS).then_some(count * ACTOR_BYTES)
             }
             _ => Some(0),
         }
@@ -271,6 +349,51 @@ impl<'a> Reader<'a> {
 
     fn u16(&mut self) -> Option<u16> {
         self.array().map(u16::from_le_bytes)
+    }
+
+    fn i16(&mut self) -> Option<i16> {
+        self.array().map(i16::from_le_bytes)
+    }
+
+    fn i8(&mut self) -> Option<i8> {
+        self.array().map(i8::from_le_bytes)
+    }
+
+    fn flag(&mut self) -> Option<bool> {
+        match self.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    fn actors_header(&mut self) -> Option<(ActorsHeader, usize)> {
+        let header = ActorsHeader {
+            tick: self.u64()?,
+            applied_seq: self.u32()?,
+            applied_tick: self.u64()?,
+            refused_seq: self.u32()?,
+        };
+        let count = usize::from(self.u8()?);
+        (count <= MAX_ACTORS).then_some((header, count))
+    }
+
+    fn actor(&mut self) -> Option<ActorWire> {
+        let (id, kind, flags) = (self.u16()?, self.u8()?, self.u8()?);
+        let chunk = [self.i32()?, self.i32()?, self.i32()?];
+        let mut offset = [0.0; 3];
+        for value in &mut offset {
+            *value = f32::from(self.u16()?) / OFFSET_STEPS_PER_METRE;
+        }
+        let mut velocity = [0.0; 3];
+        for value in &mut velocity {
+            *value = f32::from(self.i16()?) / VELOCITY_STEPS_PER_METRE;
+        }
+        let yaw = self.u16()?;
+        let position = MorkPosition { chunk, offset };
+        let grounded = flags & GROUNDED_FLAG != 0;
+        let incarnation = flags >> INCARNATION_SHIFT;
+        Some(ActorWire { id, incarnation, kind, state: ActorState { position, velocity, grounded, yaw } })
     }
 
     fn u32(&mut self) -> Option<u32> {
@@ -333,6 +456,66 @@ fn put_state(out: &mut impl BufMut, state: ChunkState) {
     out.put_u64_le(state.hash);
 }
 
+/// An actor's flags byte: whether it stands on something, and above that bit its incarnation.
+const GROUNDED_FLAG: u8 = 1;
+const INCARNATION_SHIFT: u32 = 1;
+/// How many incarnations of an id the wire tells apart.
+pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
+
+/// A value in steps, rounded to the nearest and held to what the field can say.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to the field first
+fn to_steps_u16(metres: f32) -> u16 {
+    (metres * OFFSET_STEPS_PER_METRE).round().clamp(0.0, f32::from(u16::MAX)) as u16
+}
+
+#[allow(clippy::cast_possible_truncation)] // clamped to the field first
+fn to_steps_i16(metres_per_second: f32) -> i16 {
+    (metres_per_second * VELOCITY_STEPS_PER_METRE).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+}
+
+fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
+    out.put_u16_le(actor.id);
+    out.put_u8(actor.kind);
+    let grounded = if actor.state.grounded { GROUNDED_FLAG } else { 0 };
+    out.put_u8(grounded | (actor.incarnation % INCARNATIONS) << INCARNATION_SHIFT);
+    put_pos(
+        out,
+        ChunkPos::new(actor.state.position.chunk[0], actor.state.position.chunk[1], actor.state.position.chunk[2]),
+    );
+    for offset in actor.state.position.offset {
+        out.put_u16_le(to_steps_u16(offset));
+    }
+    for velocity in actor.state.velocity {
+        out.put_i16_le(to_steps_i16(velocity));
+    }
+    out.put_u16_le(actor.state.yaw);
+}
+
+/// Writes an `Actors` message of `actors`, which must not be more than `MAX_ACTORS`.
+pub fn encode_actors(out: &mut impl BufMut, header: &ActorsHeader, actors: &[ActorWire]) {
+    out.put_u8(Tag::Actors as u8);
+    out.put_u64_le(header.tick);
+    out.put_u32_le(header.applied_seq);
+    out.put_u64_le(header.applied_tick);
+    out.put_u32_le(header.refused_seq);
+    out.put_u8(u8::try_from(actors.len()).expect("a datagram carries at most MAX_ACTORS"));
+    for actor in actors {
+        put_actor(out, actor);
+    }
+}
+
+/// An `Actors` message read in place: its header and its actors; `None` unless `bytes` is exactly one.
+pub fn actors_in(bytes: &[u8]) -> Option<(ActorsHeader, impl ExactSizeIterator<Item = ActorWire> + '_)> {
+    let mut reader = Reader(bytes);
+    (Tag::from_byte(reader.u8()?)? == Tag::Actors).then_some(())?;
+    let (header, count) = reader.actors_header()?;
+    (reader.0.len() == count * ACTOR_BYTES).then_some(())?;
+    // Checked whole before any is read, so that what is returned never ends in the middle.
+    let mut check = Reader(reader.0);
+    (0..count).try_for_each(|_| check.actor().map(drop))?;
+    Some((header, (0..count).map(move |_| reader.actor().expect("the actors were checked"))))
+}
+
 /// Writes a `Digests` message of `digests`, which must not be more than `MAX_DIGESTS`.
 pub fn encode_digests(out: &mut impl BufMut, digests: &[ChunkDigest]) {
     out.put_u8(Tag::Digests as u8);
@@ -380,17 +563,29 @@ impl Message {
             Self::Edit(_) => Tag::Edit,
             Self::Digests(_) => Tag::Digests,
             Self::Refused { .. } => Tag::Refused,
+            Self::Input { .. } => Tag::Input,
+            Self::Actors { .. } => Tag::Actors,
         }
     }
 
     /// Appends the message to `out`, which a sender keeps and reuses.
     pub fn encode_into(&self, out: &mut impl BufMut) {
-        if let Self::Digests(digests) = self {
-            return encode_digests(out, digests);
+        match self {
+            Self::Digests(digests) => return encode_digests(out, digests),
+            Self::Actors { header, actors } => return encode_actors(out, header, actors),
+            _ => {}
         }
         out.put_u8(self.tag() as u8);
         match self {
-            Self::Bye | Self::Join | Self::Digests(_) => {}
+            Self::Bye | Self::Join | Self::Digests(_) | Self::Actors { .. } => {}
+            Self::Input { seq, tick, input } => {
+                out.put_u32_le(*seq);
+                out.put_u64_le(*tick);
+                out.put_i8(input.forward);
+                out.put_i8(input.strafe);
+                out.put_u16_le(input.yaw);
+                out.put_u8(u8::from(input.jump));
+            }
             Self::Announce { announcement } => put_announcement(out, announcement),
             Self::Hello { protocol_version } => out.put_u32_le(*protocol_version),
             Self::Declined { reason } => out.put_u8(*reason as u8),
@@ -398,10 +593,12 @@ impl Message {
                 put_pos(out, *pos);
                 out.put_u8(u8::from(*full));
             }
-            Self::Welcome { tick_hz, tick, terrain_seed } => {
+            Self::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks } => {
                 out.put_u32_le(*tick_hz);
                 out.put_u64_le(*tick);
                 out.put_u64_le(*terrain_seed);
+                out.put_u16_le(*actor);
+                out.put_u32_le(*input_lead_ticks);
             }
             Self::ChunkState { pos, state, payload } => {
                 put_pos(out, *pos);
@@ -449,7 +646,27 @@ impl Message {
                 };
                 Self::Want { pos, full }
             }
-            Tag::Welcome => Self::Welcome { tick_hz: reader.u32()?, tick: reader.u64()?, terrain_seed: reader.u64()? },
+            Tag::Welcome => Self::Welcome {
+                tick_hz: reader.u32()?,
+                tick: reader.u64()?,
+                terrain_seed: reader.u64()?,
+                actor: reader.u16()?,
+                input_lead_ticks: reader.u32()?,
+            },
+            Tag::Input => Self::Input {
+                seq: reader.u32()?,
+                tick: reader.u64()?,
+                input: MoveInput {
+                    forward: reader.i8()?,
+                    strafe: reader.i8()?,
+                    yaw: reader.u16()?,
+                    jump: reader.flag()?,
+                },
+            },
+            Tag::Actors => {
+                let (header, actors) = actors_in(bytes)?;
+                return Some(Self::Actors { header, actors: actors.collect() });
+            }
             Tag::Announce => Self::Announce { announcement: reader.announcement()? },
             Tag::Join => Self::Join,
             Tag::Declined => Self::Declined { reason: JoinRefusal::from_byte(reader.u8()?)? },
@@ -513,6 +730,21 @@ mod tests {
         Message::Announce { announcement: *announcement }
     }
 
+    fn actors_header() -> ActorsHeader {
+        ActorsHeader { tick: u64::MAX, applied_seq: 7, applied_tick: 99, refused_seq: u32::MAX }
+    }
+
+    /// An actor whose every number is one the wire holds exactly.
+    fn actor(id: u16) -> ActorWire {
+        let position = MorkPosition { chunk: [-3, 7, i32::MAX], offset: [0.0, 3.5, 65535.0 / 8192.0] };
+        ActorWire {
+            id,
+            incarnation: INCARNATIONS - 1,
+            kind: 2,
+            state: ActorState { position, velocity: [-1.5, 0.0, 49.996_094], grounded: true, yaw: 40000 },
+        }
+    }
+
     fn samples() -> Vec<Message> {
         let state = ChunkState { version: 4, hash: u64::MAX };
         vec![
@@ -527,7 +759,14 @@ mod tests {
                 ..announcement()
             }),
             Message::Join,
-            Message::Welcome { tick_hz: 30, tick: u64::MAX, terrain_seed: 7 },
+            Message::Welcome { tick_hz: 30, tick: u64::MAX, terrain_seed: 7, actor: 3, input_lead_ticks: 15 },
+            Message::Input {
+                seq: u32::MAX,
+                tick: u64::MAX,
+                input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, jump: true },
+            },
+            Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
+            Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
             Message::Declined { reason: JoinRefusal::FullContent },
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
@@ -601,6 +840,50 @@ mod tests {
         assert_eq!((answer.pos, answer.state, answer.payload), (pos(), state, [5, 6].as_slice()));
         assert!(chunk_answer_in(&bytes[..bytes.len() - 1]).is_none());
         assert!(chunk_answer_in(&Message::Bye.encode()).is_none());
+    }
+
+    #[test]
+    fn actors_read_in_place_as_they_decode_and_a_full_one_fits_a_datagram() {
+        let actors: Vec<_> = (0..3).map(actor).collect();
+        let bytes = Message::Actors { header: actors_header(), actors: actors.clone() }.encode();
+        let (header, read) = actors_in(&bytes).expect("an actors message");
+        assert_eq!((header, read.collect::<Vec<_>>()), (actors_header(), actors));
+        assert!(actors_in(&bytes[..bytes.len() - 1]).is_none());
+        assert!(actors_in(&Message::Tick { tick: 1 }.encode()).is_none());
+        let full = Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS] }.encode();
+        assert!(full.len() <= MAX_DATAGRAM_BYTES);
+        const { assert!(MAX_ACTORS >= 31, "eight players and the mobs around them fit one datagram") };
+    }
+
+    #[test]
+    fn an_actor_is_placed_within_a_tenth_of_a_millimetre_and_never_past_its_chunk() {
+        let wire = |offset: f32, velocity: f32| {
+            let mut one = actor(0);
+            one.state.position.offset = [offset, 0.0, 8.0 - 1e-6];
+            one.state.velocity = [velocity, 1000.0, -1000.0];
+            let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode();
+            actors_in(&bytes).expect("one").1.next().expect("an actor").state
+        };
+        let state = wire(1.234_567, 3.3);
+        assert!((state.position.offset[0] - 1.234_567).abs() < 1.0 / 8192.0);
+        assert!((state.velocity[0] - 3.3).abs() < 1.0 / 256.0);
+        assert!(state.position.is_valid(), "the top of a chunk rounds down into it");
+        assert_eq!(state.velocity[1..], [127.996_09, -128.0], "a speed no actor has is held to the field");
+    }
+
+    #[test]
+    fn an_input_with_a_flag_that_is_not_one_is_refused() {
+        let mut input = Message::Input { seq: 1, tick: 1, input: MoveInput::default() }.encode();
+        *input.last_mut().expect("not empty") = 2;
+        assert_eq!(Message::decode(&input), None);
+    }
+
+    #[test]
+    fn more_actors_than_a_datagram_carries_are_refused() {
+        let mut bytes = Message::Actors { header: ActorsHeader::default(), actors: Vec::new() }.encode();
+        bytes[ACTORS_HEADER_BYTES - 1] = u8::try_from(MAX_ACTORS + 1).expect("small");
+        assert_eq!(Message::decode(&bytes), None);
+        assert_eq!(Tag::Actors.trailing_len(&bytes[1..]), None);
     }
 
     #[test]

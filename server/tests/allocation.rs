@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -82,6 +83,14 @@ fn walk_to(client: &mut ScriptedClient, x: i32) {
     client.pump_until("the column", |view| view.world.chunks_resident as usize == held + column(x).len());
 }
 
+/// Plays a tick as a client does: one input for each tick heard, walking ahead and turning, so that
+/// the player crosses into chunks the sim has yet to hold.
+fn keep_walking(client: &mut ScriptedClient) {
+    let heard = client.view().last_server_tick;
+    let yaw = u16::try_from(heard * 400 % 65536).expect("wrapped to a turn");
+    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
+}
+
 fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
     let until = Instant::now() + span;
     while Instant::now() < until {
@@ -123,6 +132,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     let before = owned_threads_allocations();
     let network_before = group_allocations(Group::Network);
     let mut network_floors = Vec::new();
+    let started_at: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
     for span in 0..SPANS {
         // Both clients keep walking: each span asks for the next column, which the generation
         // threads build and the sim sends, while the ticks go on.
@@ -137,7 +147,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         let until = Instant::now() + SPAN;
         while Instant::now() < until {
             for client in &mut clients {
-                client.view();
+                keep_walking(client);
             }
             floor = floor.min(group_live_bytes(Group::Network));
             std::thread::sleep(PUMP_INTERVAL);
@@ -154,6 +164,10 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
          threads {generation}; the network runtime's live bytes held at {network_floors:?}"
     );
     assert!(ticks > 0, "the server did not tick");
+    for (client, from) in clients.iter_mut().zip(&started_at) {
+        let [dx, _, dz] = from.to(&client.player().position);
+        assert!(dx.hypot(dz) > 1.0, "a player that was told to walk for {SPANS} spans moved {} m", dx.hypot(dz));
+    }
     // The negative control: the network runtime does allocate, so the groups are being told apart.
     assert!(group_allocations(Group::Network) > network_before, "the network group was never counted");
     assert_eq!((sim, generation), (0, 0), "a thread that owns the world allocated");

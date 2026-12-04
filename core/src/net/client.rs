@@ -21,7 +21,7 @@ use super::tls::{SERVER_NAME, client_config};
 use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::identity::MorkContentIdentity;
-use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, Tag, chunk_answer_in, digests_in};
+use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, Tag, actors_in, chunk_answer_in, digests_in};
 use crate::shared::{Command, Event, Shared};
 
 /// How long a goodbye may take to be acknowledged before the client leaves anyway.
@@ -170,8 +170,10 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
     }
     write_message(&mut send, &Message::Join, &mut scratch).await?;
     read_frame(&mut recv, &mut scratch).await?;
-    let (tick_hz, tick, terrain_seed) = match Message::decode(&scratch) {
-        Some(Message::Welcome { tick_hz, tick, terrain_seed }) => (tick_hz, tick, terrain_seed),
+    let connected = match Message::decode(&scratch) {
+        Some(Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks }) => {
+            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks }
+        }
         // A server with no place left says so where it would have welcomed.
         Some(Message::Declined { reason }) => {
             close(&connection, CloseCode::Done);
@@ -180,7 +182,7 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     };
-    shared.emit(Event::Connected { tick_hz, tick, terrain_seed }).await;
+    shared.emit(connected).await;
     Ok(Some(Joined { connection, send, recv, scratch }))
 }
 
@@ -221,11 +223,23 @@ async fn read_answers(
 }
 
 /// Handles a datagram from the server.
-async fn on_datagram(shared: &Shared, bytes: &[u8]) -> Result<(), Failure> {
+async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> Result<(), Failure> {
     match bytes.first().copied().and_then(Tag::from_byte) {
         Some(Tag::Digests) => {
             for digest in digests_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
                 shared.emit(Event::Digest { pos: digest.pos, state: digest.state }).await;
+            }
+        }
+        Some(Tag::Actors) => {
+            let (header, actors) = actors_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
+            // A snapshot that overtook this one on the way already said what is newer.
+            if header.tick > *newest_actors {
+                *newest_actors = header.tick;
+                let count = u8::try_from(actors.len()).expect("a datagram holds at most MAX_ACTORS");
+                shared.emit(Event::ActorsFrame { header, count }).await;
+                for actor in actors {
+                    shared.emit(Event::Actor(actor)).await;
+                }
             }
         }
         _ => match Message::decode(bytes) {
@@ -244,10 +258,11 @@ async fn serve(
     answers: &mut Answers,
     scratch: &mut Vec<u8>,
 ) -> Result<(), Failure> {
+    let mut newest_actors = 0;
     loop {
         select! {
             datagram = connection.read_datagram() => match datagram {
-                Ok(bytes) => on_datagram(shared, &bytes).await?,
+                Ok(bytes) => on_datagram(shared, &bytes, &mut newest_actors).await?,
                 Err(ConnectionError::ApplicationClosed(closed)) => {
                     return match CloseCode::from_code(closed.error_code.into_inner()) {
                         Some(CloseCode::Done) => {
@@ -277,6 +292,9 @@ async fn serve(
                 }
                 Command::Want { pos, full } => {
                     write_message(send, &Message::Want { pos, full }, scratch).await?;
+                }
+                Command::Input { seq, tick, input } => {
+                    write_message(send, &Message::Input { seq, tick, input }, scratch).await?;
                 }
                 Command::Connect(_) => {}
             }

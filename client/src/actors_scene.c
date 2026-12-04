@@ -34,10 +34,11 @@ bool actors_scene_possible(const Options *options)
 }
 
 bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
-                       const MorkViewSettings *view)
+                       uint32_t remotes, const MorkViewSettings *view)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
+    scene->capacity = count + remotes;
     scene->lit_as = view;
     char why[REASON_CAPACITY] = "";
     MorkFootprint footprint = {};
@@ -67,7 +68,7 @@ static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
     if (refused(mork_core_actors_view(scene->core, &view), "the actors' view")
-        || !actors_render_init(&scene->renderer, scene->core, scene->crowd.count, view.row_floats, scene->lit_as)
+        || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as)
         || !crowd_spawn(&scene->crowd, scene->core, corner)) {
         return false;
     }

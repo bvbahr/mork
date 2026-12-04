@@ -175,6 +175,8 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .link_seed = options->seed,
         .local = settings->local,
         .crash_log_path = options->crash_log,
+        .remote_blend_per_second = settings->remote_blend_per_second,
+        .remote_carry_ms = settings->remote_carry_ms,
         .blocks = settings->blocks,
     };
     MorkFootprint footprint = {};

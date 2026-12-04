@@ -7,7 +7,8 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    BlocksContent, ClientContent, Content, ContentError, RefusalContent, UiContent, UiLookContent, ViewContent,
+    BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent, UiContent,
+    UiLookContent, ViewContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
@@ -80,6 +81,16 @@ pub struct MorkSettings {
     /// What the client asks of a session: the window of chunks it holds, the spare slots and the
     /// actors it draws.
     pub session: MorkSessionSpec,
+    /// The room for other players' actors the session's table needs besides its own actors, for a
+    /// client that draws them: the client adds it to `session.actors`.
+    pub remote_actors: u32,
+    /// How the other players' actors follow the server: goes into `MorkConfig`.
+    pub remote_blend_per_second: u32,
+    pub remote_carry_ms: u32,
+    /// How fast a held turn key turns the player, in turns a second.
+    pub turn_rate: f32,
+    /// How high above its feet the player's eyes are, in metres.
+    pub eye_height_m: f32,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -201,15 +212,17 @@ impl MorkSettings {
         let client = ClientContent::load(folder)?;
         let refusals = RefusalContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
+        let eye_height_m = MovementContent::load(folder)?.eye_height;
         let blocks = BlocksContent::load(folder)?.table();
         let view = ViewContent::load(folder)?;
-        Ok(Self::from_content(client, &refusals, local, blocks, &view))
+        Ok(Self::from_content(client, &refusals, local, eye_height_m, blocks, &view))
     }
 
     fn from_content(
         content: ClientContent,
         refusals: &RefusalContent,
         local: MorkContentIdentity,
+        eye_height_m: f32,
         blocks: MorkBlockTable,
         view: &ViewContent,
     ) -> Self {
@@ -227,6 +240,13 @@ impl MorkSettings {
                 columns: content.world.columns,
                 mesh_pages: content.world.mesh_pages,
             },
+            remote_actors: content.world.remote_actors,
+            remote_blend_per_second: content.world.remote_blend_per_second,
+            remote_carry_ms: content.world.remote_carry_ms,
+            // A time of at least 100 ms, which an f32 holds exactly.
+            #[allow(clippy::cast_precision_loss)]
+            turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
+            eye_height_m,
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,

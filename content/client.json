@@ -3,5 +3,15 @@
   "worker_threads": 2,
   "window": { "width": 1280, "height": 720 },
   "visit": { "ticks": 20, "timeout_ms": 30000, "chunks": { "centre": [0, 1, 0], "radius": 6 } },
-  "world": { "resident_chunks": 2240, "spare_slots": 64, "actors": 3, "columns": 225, "mesh_pages": 12288 }
+  "world": {
+    "resident_chunks": 2240,
+    "spare_slots": 64,
+    "actors": 3,
+    "remote_actors": 16,
+    "remote_blend_per_second": 12,
+    "remote_carry_ms": 250,
+    "columns": 225,
+    "mesh_pages": 12288
+  },
+  "controls": { "full_turn_ms": 2850 }
 }

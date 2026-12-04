@@ -1,5 +1,6 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
-   actors, seen from the camera content scripts. One core pump per frame. With --shot PATH it saves
+   actors, seen from the camera content scripts until the player takes the keys and walks, then
+   from the player's eyes. One core pump per frame. With --shot PATH it saves
    a screenshot once the visit is done, then quits. */
 
 #include <inttypes.h>
@@ -21,6 +22,7 @@
 #include "terrain.h"
 #include "ui_window.h"
 #include "visit.h"
+#include "walk.h"
 #include "world_target.h"
 /* After sokol_gfx.h, which it builds on. */
 #include "sokol_debugtext.h"
@@ -63,8 +65,11 @@ static struct {
     WorldTarget target;
     TerrainRenderer terrain;
     CameraPath path;
+    /* Whether a walking key was ever pressed: the player's eyes are the camera from then on. */
+    bool walking;
     Camera camera;
     ActorsScene actors;
+    Walk walk;
     bool world_failed;
     bool actors_failed;
     UiWindow ui;
@@ -116,16 +121,21 @@ static void init(void)
     }
     /* The kinds are loaded before the visit sizes a session that holds actors; a client that cannot
        show them has none in its session. They stand in the world, so one without it has none. */
-    if (app.settings.session.actors > 0 && (!app.world || !actors_scene_possible(&app.options))) {
-        app.settings.session.actors = 0;
+    uint32_t crowd = app.settings.session.actors;
+    uint32_t remotes = app.settings.remote_actors;
+    if (crowd + remotes > 0 && (!app.world || !actors_scene_possible(&app.options))) {
+        crowd = 0;
+        remotes = 0;
     }
-    if (app.settings.session.actors > 0
-        && !actors_scene_load(&app.actors, app.host.core, &app.options, app.settings.session.actors,
-                              &app.settings.view)) {
+    if (crowd + remotes > 0
+        && !actors_scene_load(&app.actors, app.host.core, &app.options, crowd, remotes, &app.settings.view)) {
         app.actors_failed = true;
         sapp_quit();
         return;
     }
+    app.walk.turn_rate = app.settings.turn_rate;
+    /* The session's table holds the crowd and the other players. */
+    app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings);
 }
@@ -154,10 +164,16 @@ static void draw_text(const MorkView *view)
     }
 }
 
-/* The camera where its path is: it holds the first view until every chunk is in, then flies. Sets
-   `*ended` to the view whose hold ends with this frame, or to -1. */
-static bool place_camera(int32_t *ended)
+/* The camera in the player's eyes once the player has taken the keys, which keep it there; until
+   then where its path is: it holds the first view until every chunk is in, then flies. Sets
+   `*ended` to the view whose hold ends with this frame, or to -1. The lens is the path's, set
+   before the keys were first taken. */
+static bool place_camera(const MorkView *view, int32_t *ended)
 {
+    *ended = -1;
+    if (app.walking && view->player.tick > 0) {
+        return camera_on_player(&app.camera, &view->player, app.settings.eye_height_m);
+    }
     uint64_t now = now_ms();
     if (app.visit.playable && !app.path.started) {
         camera_path_start(&app.path, now);
@@ -174,6 +190,30 @@ static bool update_actors(void)
     MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],
                                        app.settings.visit_centre[2] } };
     return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &app.camera.eye);
+}
+
+static const struct {
+    sapp_keycode code;
+    WalkKey key;
+} KEYS[] = {
+    { SAPP_KEYCODE_W, WALK_FORWARD },      { SAPP_KEYCODE_S, WALK_BACK },
+    { SAPP_KEYCODE_A, WALK_LEFT },         { SAPP_KEYCODE_D, WALK_RIGHT },
+    { SAPP_KEYCODE_LEFT, WALK_TURN_LEFT }, { SAPP_KEYCODE_RIGHT, WALK_TURN_RIGHT },
+    { SAPP_KEYCODE_SPACE, WALK_JUMP },
+};
+
+static void walk_event(const sapp_event *event)
+{
+    bool down = event->type == SAPP_EVENTTYPE_KEY_DOWN;
+    if (!down && event->type != SAPP_EVENTTYPE_KEY_UP) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
+        if (KEYS[i].code == event->key_code) {
+            walk_key(&app.walk, KEYS[i].key, down);
+            app.walking = app.walking || down;
+        }
+    }
 }
 
 /* The world target's width over its height. */
@@ -276,10 +316,16 @@ static void act(UiIntent intent)
 
 static void event(const sapp_event *event)
 {
+    /* The UI takes input only while a screen with buttons is up; otherwise every event is the
+       walk's. A key let go while the UI has the input still reaches the walk, so a key held
+       when a screen came up does not stay held. */
     if (ui_window_event(&app.ui, event)) {
+        if (event->type == SAPP_EVENTTYPE_KEY_UP) {
+            walk_event(event);
+        }
         return;
     }
-    /* What the UI leaves is the rest of the client's; nothing else takes input yet. */
+    walk_event(event);
 }
 
 static void frame(void)
@@ -313,6 +359,11 @@ static void frame(void)
     CpuScope visit = cpu_scope_begin();
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
+    if (!walk_step(&app.walk, core, view, (float)sapp_frame_duration())) {
+        app.core_refused = true;
+        sapp_request_quit();
+        return;
+    }
     act(ui_window_update(&app.ui, core, &app.visit));
 
     GpuTimes gpu = {};
@@ -320,7 +371,7 @@ static void frame(void)
         report_gpu(core, &gpu);
     }
     int32_t view_ended = -1;
-    if (app.world && !place_camera(&view_ended)) {
+    if (app.world && !place_camera(view, &view_ended)) {
         fprintf(stderr, "the core refused the camera's position\n");
         app.core_refused = true;
         sapp_request_quit();
@@ -416,8 +467,8 @@ sapp_desc sokol_main(int argc, char *argv[])
     return (sapp_desc){
         .init_cb = init,
         .frame_cb = frame,
-        .cleanup_cb = cleanup,
         .event_cb = event,
+        .cleanup_cb = cleanup,
         .width = (int)app.settings.window_width,
         .height = (int)app.settings.window_height,
         .window_title = "mork",

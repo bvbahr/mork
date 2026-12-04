@@ -1,0 +1,464 @@
+//! How an actor walks: one tick of its motion as a pure function of its state, what it wants this
+//! tick and the voxels around it. Every actor steps with this one function (D-PEN2IMC2LDAPWBO2), and
+//! it lives in the core so that a client can predict its own player with the code that decides it
+//! (slice 8). It is deterministic within a build (D-276Z5EFVMZJ73CIW): plain f32 arithmetic in a
+//! fixed order, with nothing read from the clock or from outside its arguments.
+//!
+//! An actor is a box, `radius` either side and `height` tall, standing on its position. It moves one
+//! axis at a time (x, then z, then y), stopping at the first solid voxel face on that axis, which
+//! makes walls slide and keeps a fall from tunnelling through a thin floor at any speed.
+
+use crate::actors::position::MorkPosition;
+use crate::content::MovementContent;
+use crate::world::coords::{EDGE, VOXEL_METRES};
+
+/// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
+/// the face it rests on.
+const SKIN: f32 = 1e-3;
+
+/// What the voxels around an actor are, as far as movement is concerned.
+pub trait Solids {
+    /// Whether the voxel at world voxel coordinates stops an actor. What is not held (a chunk that
+    /// is not resident, the sky past the world's top, the bedrock past its bottom) stops it too,
+    /// so that nobody walks into what the sim cannot see.
+    fn solid(&self, voxel: [i32; 3]) -> bool;
+}
+
+/// Where an actor is and how it is moving, all that the next step needs of the past.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ActorState {
+    pub position: MorkPosition,
+    /// Metres a second.
+    pub velocity: [f32; 3],
+    /// Whether the actor stood on something at the end of the last step.
+    pub grounded: bool,
+    /// Which way the actor faces, in 65536ths of a turn.
+    pub yaw: u16,
+}
+
+/// What an actor wants for one tick; the same for a player's keys and a mob's brain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoveInput {
+    /// Along the facing: 127 is full speed ahead, -127 full speed back.
+    pub forward: i8,
+    /// Across it, with the same scale: positive is to the actor's left, negative to its right.
+    pub strafe: i8,
+    /// The facing the actor holds this tick.
+    pub yaw: u16,
+    pub jump: bool,
+}
+
+/// An axis index into a position or a velocity.
+const X: usize = 0;
+const Y: usize = 1;
+const Z: usize = 2;
+
+/// The facings a `yaw` tells apart: a whole turn, which wraps to 0.
+pub const YAW_STEPS: u32 = 1 << u16::BITS;
+
+/// The facing as radians, the unit the actors' poses take: 0 faces +z and a quarter turn faces +x.
+#[allow(clippy::cast_precision_loss)] // a power of two
+pub fn heading_radians(yaw: u16) -> f32 {
+    f32::from(yaw) * (std::f32::consts::TAU / YAW_STEPS as f32)
+}
+
+/// An actor's box in a frame whose origin is its chunk's low corner: `position` is where it stands,
+/// in metres, and may lie outside the chunk while a step is worked out.
+struct Body<'a, S> {
+    solids: &'a S,
+    /// World voxel coordinates of the frame's origin.
+    origin: [i32; 3],
+    radius: f32,
+    height: f32,
+}
+
+impl<S: Solids> Body<'_, S> {
+    /// The box's extent along `axis`: below the position and above it.
+    fn reach(&self, axis: usize) -> (f32, f32) {
+        if axis == Y { (0.0, self.height) } else { (self.radius, self.radius) }
+    }
+
+    /// The voxel layers a span of metres touches, with a hair's breadth ignored at both ends so a
+    /// box resting against a face does not touch the layer behind it.
+    fn layers(low: f32, high: f32) -> std::ops::RangeInclusive<i32> {
+        floor_layer(low + SKIN)..=floor_layer(high - SKIN)
+    }
+
+    /// Whether the layer `layer` along `axis` holds a solid voxel inside the box at `position`.
+    fn blocked_at(&self, position: [f32; 3], axis: usize, layer: i32) -> bool {
+        let [a, b] = other_axes(axis);
+        let span = |axis: usize| {
+            let (below, above) = self.reach(axis);
+            Self::layers(position[axis] - below, position[axis] + above)
+        };
+        span(a).any(|first| {
+            span(b).any(|second| {
+                let mut voxel = [0; 3];
+                voxel[axis] = layer;
+                voxel[a] = first;
+                voxel[b] = second;
+                self.solids.solid(std::array::from_fn(|i| self.origin[i].wrapping_add(voxel[i])))
+            })
+        })
+    }
+
+    /// Whether the box at `position` overlaps any solid voxel.
+    fn overlaps(&self, position: [f32; 3]) -> bool {
+        let (below, above) = self.reach(Y);
+        Self::layers(position[Y] - below, position[Y] + above).any(|layer| self.blocked_at(position, Y, layer))
+    }
+
+    /// Moves along `axis` by `delta` metres from `position`, stopping at the first solid face;
+    /// whether it was stopped.
+    fn slide(&self, position: &mut [f32; 3], axis: usize, delta: f32) -> bool {
+        if delta == 0.0 {
+            return false;
+        }
+        let (below, above) = self.reach(axis);
+        let at = position[axis];
+        if delta > 0.0 {
+            let lead = at + above;
+            let first = floor_layer(lead - SKIN) + 1;
+            let last = floor_layer(lead + delta - SKIN);
+            for layer in first..=last {
+                if self.blocked_at(*position, axis, layer) {
+                    position[axis] = layer_start(layer) - above - SKIN;
+                    return true;
+                }
+            }
+        } else {
+            let lead = at - below;
+            let first = floor_layer(lead + SKIN) - 1;
+            let last = floor_layer(lead + delta + SKIN);
+            for layer in (last..=first).rev() {
+                if self.blocked_at(*position, axis, layer) {
+                    position[axis] = layer_start(layer + 1) + below + SKIN;
+                    return true;
+                }
+            }
+        }
+        position[axis] = at + delta;
+        false
+    }
+
+    /// Moves along a horizontal `axis`, climbing a ledge no higher than `step` if one is in the way.
+    fn walk(&self, position: &mut [f32; 3], axis: usize, delta: f32, step: Option<f32>) -> bool {
+        let before = *position;
+        if !self.slide(position, axis, delta) {
+            return false;
+        }
+        let Some(step) = step else { return true };
+        let top = before[Y] + step;
+        // A lift is a voxel layer's start, so the ledges are counted in layers and no sum of steps drifts.
+        for layer in floor_layer(before[Y]) + 1..=floor_layer(top - SKIN) {
+            let mut lifted = before;
+            lifted[Y] = layer_start(layer) + SKIN;
+            if !self.overlaps(lifted) && !self.slide(&mut lifted, axis, delta) {
+                *position = lifted;
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The two axes other than `axis`.
+const fn other_axes(axis: usize) -> [usize; 2] {
+    match axis {
+        X => [Y, Z],
+        Y => [X, Z],
+        _ => [X, Y],
+    }
+}
+
+#[allow(clippy::cast_possible_truncation)] // a position within a few chunks of its frame's origin
+fn floor_layer(metres: f32) -> i32 {
+    (metres / VOXEL_METRES).floor() as i32
+}
+
+#[allow(clippy::cast_precision_loss)] // a layer within a few chunks of the frame's origin
+fn layer_start(layer: i32) -> f32 {
+    layer as f32 * VOXEL_METRES
+}
+
+/// Moves `value` toward `target` by at most `by`.
+fn approach(value: f32, target: f32, by: f32) -> f32 {
+    if value < target { (value + by).min(target) } else { (value - by).max(target) }
+}
+
+/// The horizontal velocity an input asks for, in metres a second.
+fn wanted_velocity(movement: &MovementContent, input: MoveInput) -> [f32; 2] {
+    let (forward, strafe) = (f32::from(input.forward) / 127.0, f32::from(input.strafe) / 127.0);
+    let strength = forward.hypot(strafe).max(1.0);
+    let (sin, cos) = heading_radians(input.yaw).sin_cos();
+    let speed = movement.walk_speed / strength;
+    [(sin * forward + cos * strafe) * speed, (cos * forward - sin * strafe) * speed]
+}
+
+/// One tick of `state` under `input`: `dt` seconds in the voxels `solids` describes. An actor that
+/// cannot be placed (a position outside the world's numbers) stays where it is.
+#[must_use]
+pub fn step<S: Solids>(
+    movement: &MovementContent,
+    dt: f32,
+    state: &ActorState,
+    input: MoveInput,
+    solids: &S,
+) -> ActorState {
+    let chunk = state.position.chunk;
+    let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
+    let body =
+        Body { solids, origin: chunk.map(|c| c.wrapping_mul(edge)), radius: movement.radius, height: movement.height };
+    let mut velocity = state.velocity;
+
+    let wanted = wanted_velocity(movement, input);
+    let acceleration = if state.grounded { movement.ground_acceleration } else { movement.air_acceleration };
+    velocity[X] = approach(velocity[X], wanted[0], acceleration * dt);
+    velocity[Z] = approach(velocity[Z], wanted[1], acceleration * dt);
+    if state.grounded && input.jump {
+        velocity[Y] = movement.jump_speed;
+    }
+    velocity[Y] = (velocity[Y] - movement.gravity * dt).max(-movement.terminal_speed);
+
+    let mut position = state.position.offset;
+    let step_height = state.grounded.then_some(movement.step_height);
+    for axis in [X, Z] {
+        if body.walk(&mut position, axis, velocity[axis] * dt, step_height) {
+            velocity[axis] = 0.0;
+        }
+    }
+    let stopped = body.slide(&mut position, Y, velocity[Y] * dt);
+    let grounded = stopped && velocity[Y] <= 0.0;
+    if stopped {
+        velocity[Y] = 0.0;
+    }
+
+    match (MorkPosition { chunk, offset: position }).moved([0.0; 3]) {
+        Some(position) => ActorState { position, velocity, grounded, yaw: input.yaw },
+        // A step that leaves the numbers stops the actor where it stands, rather than carrying on at a speed it cannot use.
+        None => ActorState { velocity: [0.0; 3], yaw: input.yaw, ..*state },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::Content;
+    use std::path::Path;
+
+    const DT: f32 = 1.0 / 30.0;
+
+    /// Voxels given as boxes of solid, in world voxel coordinates, inside chunk (0, 0, 0)'s frame
+    /// and beyond: a floor, and whatever a test builds on it.
+    struct Scene {
+        solid: Vec<([i32; 3], [i32; 3])>,
+    }
+
+    impl Solids for Scene {
+        fn solid(&self, voxel: [i32; 3]) -> bool {
+            self.solid.iter().any(|(low, high)| (0..3).all(|axis| (low[axis]..=high[axis]).contains(&voxel[axis])))
+        }
+    }
+
+    /// A floor whose top face is at world y = 4 m (voxel layers below 8), wide enough for any test.
+    fn floor() -> Scene {
+        Scene { solid: vec![([-64, -64, -64], [64, 7, 64])] }
+    }
+
+    fn movement() -> MovementContent {
+        MovementContent::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")).expect("shipped movement")
+    }
+
+    const FLOOR_Y: f32 = 4.0;
+
+    fn standing_at(x: f32, z: f32) -> ActorState {
+        let position =
+            MorkPosition { chunk: [0, 0, 0], offset: [x, 0.0, z] }.moved([0.0, FLOOR_Y + SKIN, 0.0]).expect("a place");
+        ActorState { position, grounded: true, ..ActorState::default() }
+    }
+
+    fn run(scene: &impl Solids, mut state: ActorState, input: MoveInput, ticks: u32) -> ActorState {
+        let movement = movement();
+        for _ in 0..ticks {
+            state = step(&movement, DT, &state, input, scene);
+        }
+        state
+    }
+
+    fn metres(state: &ActorState) -> [f32; 3] {
+        MorkPosition::default().to(&state.position)
+    }
+
+    const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };
+
+    #[test]
+    fn an_actor_on_the_floor_stays_on_it() {
+        let state = run(&floor(), standing_at(4.0, 4.0), MoveInput::default(), 30);
+        assert!(state.grounded);
+        assert!((metres(&state)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn an_actor_walks_at_the_walk_speed() {
+        let movement = movement();
+        let state = run(&floor(), standing_at(4.0, 1.0), FORWARD, 30);
+        let walked = metres(&state)[Z] - 1.0;
+        let ramp = movement.walk_speed * movement.walk_speed / (2.0 * movement.ground_acceleration);
+        assert!((walked - (movement.walk_speed - ramp)).abs() < 0.2, "walked {walked} m in a second");
+    }
+
+    #[test]
+    fn walking_diagonally_is_no_faster() {
+        let diagonal = MoveInput { forward: 127, strafe: 127, ..FORWARD };
+        let state = run(&floor(), standing_at(4.0, 4.0), diagonal, 60);
+        let [vx, _, vz] = state.velocity;
+        assert!((vx.hypot(vz) - movement().walk_speed).abs() < 1e-3);
+    }
+
+    #[test]
+    fn yaw_turns_the_way_forward_points() {
+        let east = MoveInput { yaw: 16384, ..FORWARD };
+        let state = run(&floor(), standing_at(1.0, 4.0), east, 30);
+        assert!(metres(&state)[X] > 3.0 && (metres(&state)[Z] - 4.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_wall_stops_an_actor_and_it_slides_along_it() {
+        // A wall across z = 6 m, two metres tall.
+        let mut scene = floor();
+        scene.solid.push(([-64, 8, 12], [64, 12, 12]));
+        let state = run(&scene, standing_at(4.0, 4.0), FORWARD, 60);
+        assert!(metres(&state)[Z] < 6.0 - movement().radius + 0.01, "stopped by the wall");
+        assert!(metres(&state)[Z] > 6.0 - movement().radius - 0.05, "right up to it");
+        assert_eq!(state.velocity[Z], 0.0);
+
+        let aslant = MoveInput { forward: 127, strafe: -127, ..FORWARD };
+        let slid = run(&scene, standing_at(4.0, 4.0), aslant, 60);
+        assert!(metres(&slid)[Z] < 6.0, "still outside the wall");
+        assert!((metres(&slid)[X] - 4.0).abs() > 2.0, "carried along it");
+    }
+
+    #[test]
+    fn a_ledge_of_a_voxel_is_stepped_onto_and_one_of_two_is_a_wall() {
+        let mut scene = floor();
+        scene.solid.push(([-64, 8, 12], [64, 8, 64]));
+        let climbed = run(&scene, standing_at(4.0, 4.0), FORWARD, 60);
+        assert!(metres(&climbed)[Z] > 6.5, "up and over the half-metre ledge");
+        assert!((metres(&climbed)[Y] - (FLOOR_Y + 0.5 + SKIN)).abs() < 1e-3, "standing on it");
+        assert!(climbed.grounded);
+
+        scene.solid.push(([-64, 9, 12], [64, 9, 64]));
+        let blocked = run(&scene, standing_at(4.0, 4.0), FORWARD, 60);
+        assert!(metres(&blocked)[Z] < 6.0, "a metre is too high to step");
+    }
+
+    #[test]
+    fn a_ledge_with_a_low_ceiling_over_it_is_not_stepped_onto() {
+        let mut scene = floor();
+        scene.solid.push(([-64, 8, 12], [64, 8, 64]));
+        scene.solid.push(([-64, 10, 12], [64, 10, 64]));
+        let state = run(&scene, standing_at(4.0, 4.0), FORWARD, 60);
+        assert!(metres(&state)[Z] < 6.0, "the actor does not fit under the ceiling");
+    }
+
+    #[test]
+    fn an_actor_off_an_edge_falls_and_lands_on_what_is_below() {
+        let mut scene = floor();
+        scene.solid.clear();
+        scene.solid.push(([-64, -64, -64], [64, 7, 4]));
+        scene.solid.push(([-64, -64, 5], [64, -20, 64]));
+        let mut state = standing_at(4.0, 1.0);
+        let movement = movement();
+        let mut fell = false;
+        for _ in 0..120 {
+            state = step(&movement, DT, &state, FORWARD, &scene);
+            fell |= !state.grounded;
+        }
+        assert!(fell, "off the edge there was a fall");
+        assert!(state.grounded);
+        assert!((metres(&state)[Y] + 9.5 - SKIN).abs() < 1e-3, "landed on the floor at -9.5 m");
+    }
+
+    #[test]
+    fn a_fall_at_terminal_speed_does_not_pass_through_a_one_voxel_floor() {
+        let scene = Scene { solid: vec![([-64, -2, -64], [64, -2, 64])] };
+        let high = ActorState {
+            position: MorkPosition { chunk: [0, 0, 0], offset: [4.0, 0.0, 4.0] }
+                .moved([0.0, 40.0, 0.0])
+                .expect("a place"),
+            ..ActorState::default()
+        };
+        let state = run(&scene, high, MoveInput::default(), 200);
+        assert!(state.grounded);
+        assert!((metres(&state)[Y] + 0.5 - SKIN).abs() < 1e-3, "on the floor, the top of voxel layer -2");
+    }
+
+    #[test]
+    fn a_step_that_cannot_be_placed_leaves_the_actor_where_it_was_stopped_and_facing_as_wanted() {
+        // The far edge of the numbers, which a step east would leave.
+        let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.99, 0.0, 0.0] };
+        let state = ActorState { position: edge, velocity: [1.0, 0.0, 0.0], ..ActorState::default() };
+        let east = MoveInput { forward: 127, strafe: 0, yaw: 16384, jump: false };
+        let stepped = step(&movement(), DT, &state, east, &Scene { solid: vec![] });
+        assert_eq!((stepped.position, stepped.velocity), (state.position, [0.0; 3]));
+        assert_eq!(stepped.yaw, east.yaw);
+    }
+
+    #[test]
+    fn a_jump_rises_by_what_the_jump_speed_and_gravity_make_of_it() {
+        let movement = movement();
+        let mut state = standing_at(4.0, 4.0);
+        let jump = MoveInput { jump: true, ..MoveInput::default() };
+        state = step(&movement, DT, &state, jump, &floor());
+        assert!(!state.grounded);
+        let mut top = metres(&state)[Y];
+        for _ in 0..60 {
+            state = step(&movement, DT, &state, MoveInput::default(), &floor());
+            top = top.max(metres(&state)[Y]);
+        }
+        let apex = movement.jump_speed * movement.jump_speed / (2.0 * movement.gravity);
+        assert!((top - FLOOR_Y - apex).abs() < 0.2, "rose {} m, expected {apex}", top - FLOOR_Y);
+        assert!(state.grounded, "and came down");
+    }
+
+    #[test]
+    fn a_ceiling_stops_a_jump() {
+        let mut scene = floor();
+        scene.solid.push(([-64, 12, -64], [64, 12, 64]));
+        let jump = MoveInput { jump: true, ..MoveInput::default() };
+        let mut state = step(&movement(), DT, &standing_at(4.0, 4.0), jump, &scene);
+        for _ in 0..30 {
+            state = step(&movement(), DT, &state, MoveInput::default(), &scene);
+            assert!(metres(&state)[Y] + movement().height <= 6.0 + 1e-3, "the head stays under the ceiling");
+        }
+    }
+
+    #[test]
+    fn walking_across_a_chunk_edge_carries_the_position_over() {
+        let state = run(&floor(), standing_at(4.0, 6.0), FORWARD, 30);
+        assert_eq!(state.position.chunk[Z], 1);
+        assert!(state.position.is_valid());
+    }
+
+    #[test]
+    fn what_is_not_held_stops_an_actor() {
+        /// The floor as far as the chunk next door, and a wall of the unheld beyond it.
+        struct Held(Scene);
+        impl Solids for Held {
+            fn solid(&self, voxel: [i32; 3]) -> bool {
+                voxel[Z] >= 16 || self.0.solid(voxel)
+            }
+        }
+        let state = run(&Held(floor()), standing_at(4.0, 2.0), FORWARD, 90);
+        assert!(metres(&state)[Z] < 16.0 * VOXEL_METRES, "no further than what is held");
+    }
+
+    #[test]
+    fn the_same_steps_give_the_same_state() {
+        let script = |state: ActorState| {
+            let wander = MoveInput { forward: 100, strafe: -60, yaw: 12345, jump: true };
+            run(&floor(), run(&floor(), state, wander, 50), FORWARD, 50)
+        };
+        assert_eq!(script(standing_at(3.0, 3.0)), script(standing_at(3.0, 3.0)));
+    }
+}

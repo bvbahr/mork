@@ -15,6 +15,12 @@ pub const GLASS: BlockId = 6;
 /// Placed by worldgen inside buildings; the ids between `GLASS` and it are the spawn kit's.
 pub const LAMP: BlockId = 8;
 
+/// Whether a block stops an actor walking. Every block but air does, until content says which
+/// blocks are what (slice 5b).
+pub const fn is_solid(block: BlockId) -> bool {
+    block != AIR
+}
+
 /// The number of block ids worldgen and edits may use.
 pub const KINDS: u32 = 9;
 

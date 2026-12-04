@@ -16,9 +16,10 @@ use std::time::{Duration, Instant};
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
+use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
@@ -33,9 +34,10 @@ use mork_core::world::mesh::Quad;
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
+use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 6;
+pub const MORK_API_VERSION: u32 = 7;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -63,6 +65,10 @@ pub struct MorkConfig {
     pub local: MorkContentIdentity,
     /// Where a panic's report is appended besides stderr; null for nowhere. Read once, by init.
     pub crash_log_path: *const c_char,
+    /// How quickly the other players' actors close on where the server has them, and how long a
+    /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
+    pub remote_blend_per_second: u32,
+    pub remote_carry_ms: u32,
     /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
     /// covers it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
@@ -75,8 +81,11 @@ pub const MORK_PAGE_QUADS: usize = 64;
 pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
+/// The facings a player's `yaw` tells apart: a whole turn.
+pub const MORK_YAW_STEPS: u32 = 65536;
 
 const _: () = {
+    assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
@@ -234,6 +243,28 @@ impl From<ChunkView> for MorkChunk {
     }
 }
 
+/// What the server last said of the player's own actor, and of what became of the inputs sent.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MorkPlayer {
+    /// The server tick the state is as of; 0 before the server has said anything.
+    pub tick: u64,
+    pub position: MorkPosition,
+    /// Metres a second.
+    pub velocity: [f32; 3],
+    pub grounded: bool,
+    /// Which way the player faces, in 65536ths of a turn.
+    pub yaw: u16,
+    /// `yaw` in radians, the unit a view and the actors' poses take.
+    pub heading_radians: f32,
+    /// The last input of the client's the server applied, by its sequence number from `send_input`,
+    /// and the tick it took effect at: later than the one it was stamped for if it came late.
+    pub applied_seq: u32,
+    pub applied_tick: u64,
+    /// The last input the server refused, as stamped too far ahead.
+    pub refused_seq: u32,
+}
+
 /// Read-only view of the core, borrowed: valid until the next pump.
 #[repr(C)]
 pub struct MorkView {
@@ -248,6 +279,11 @@ pub struct MorkView {
     pub last_server_tick: u64,
     /// The terrain seed from the server's welcome; 0 before.
     pub terrain_seed: u64,
+    /// The actor the player is among those the server tells of, and how many ticks past the
+    /// server's an input may be stamped; from its welcome, 0 before.
+    pub player_actor: u32,
+    pub input_lead_ticks: u32,
+    pub player: MorkPlayer,
     /// What the server announced in its welcome, or before it declined the join; zeroed before.
     /// The session block is sized from it.
     pub announcement: MorkAnnouncement,
@@ -290,6 +326,8 @@ pub struct CoreApi {
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
     actors: Actors,
+    /// The sequence number of the last input sent, which the server applies in order.
+    input_seq: u32,
     timings: &'static Timings,
     blocks: MorkBlockTable,
 }
@@ -301,6 +339,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
+    check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
     if config.blocks.fault().is_some() {
         return Err(MorkResult::BadArgument);
     }
@@ -375,7 +414,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
-            actors: Actors::default(),
+            actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
+            input_seq: 0,
             timings,
             blocks: config.blocks,
         };
@@ -429,7 +469,7 @@ impl CoreApi {
         // The one call that waits for the workers: after it the core refuses every call.
         self.end_session_and_wait();
         // The content block is the client's again once shutdown returns.
-        self.actors = Actors::default();
+        self.actors = Actors::new(self.actors.easing());
         self.pool.stop();
         for worker in std::mem::take(&mut self.workers) {
             // A worker that panicked has already aborted the process.
@@ -581,6 +621,20 @@ impl CoreApi {
         }
     }
 
+    /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
+    /// by which the view's player says what became of it.
+    pub fn send_input(&mut self, tick: u64, input: MoveInput) -> Result<u32, MorkResult> {
+        if self.view.state != MorkConnState::Connected {
+            return Err(MorkResult::BadState);
+        }
+        let seq = self.input_seq.wrapping_add(1).max(1);
+        if !self.shared.send_command(Command::Input { seq, tick, input }) {
+            return Err(MorkResult::QueueFull);
+        }
+        self.input_seq = seq;
+        Ok(seq)
+    }
+
     /// The mesh pages to copy and the live ones, until the next pump.
     pub fn terrain(&mut self) -> Result<MorkTerrain, MorkResult> {
         let replica = self.replica.as_mut().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
@@ -704,10 +758,14 @@ impl CoreApi {
 
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Connected { tick_hz, tick, terrain_seed } => {
+            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks } => {
                 self.view.server_tick_hz = tick_hz;
                 self.view.join_tick = tick;
                 self.view.terrain_seed = terrain_seed;
+                self.view.player_actor = u32::from(actor);
+                self.view.input_lead_ticks = input_lead_ticks;
+                self.view.player = MorkPlayer::default();
+                self.input_seq = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
                 if self.view.state != MorkConnState::Closing {
@@ -718,6 +776,22 @@ impl CoreApi {
                 self.view.announcement = self.shared.announced();
                 self.view.refusal = reason.into();
                 self.view.state = MorkConnState::Declined;
+            }
+            Event::ActorsFrame { header, count } => {
+                self.view.player.tick = header.tick;
+                self.view.player.applied_seq = header.applied_seq;
+                self.view.player.applied_tick = header.applied_tick;
+                self.view.player.refused_seq = header.refused_seq;
+                self.actors.on_frame(count);
+            }
+            Event::Actor(wire) => {
+                let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
+                if let Some(own) = self.actors.on_actor(&wire, own) {
+                    let player = &mut self.view.player;
+                    (player.position, player.velocity, player.grounded, player.yaw) =
+                        (own.position, own.velocity, own.grounded, own.yaw);
+                    player.heading_radians = heading_radians(own.yaw);
+                }
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
             Event::Failed(failure) => {
@@ -746,6 +820,9 @@ impl MorkView {
             ticks_received: 0,
             last_server_tick: 0,
             terrain_seed: 0,
+            player_actor: 0,
+            input_lead_ticks: 0,
+            player: MorkPlayer::default(),
             announcement: MorkAnnouncement::default(),
             refusal: MorkRefusal::None,
             session: MorkSessionState::Absent,
