@@ -1,0 +1,24 @@
+[tools]
+zig = "0.17.1"
+rust = "1.99.1"
+
+[env]
+# Rust binaries link through zig cc, as in the stack spike (D-25NNWIRHCCKJBMSL).
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "{{config_root}}/scripts/zig-cc-linux.sh"
+
+[tasks.setup]
+description = "Check the pinned toolchain"
+run = "scripts/setup.sh"
+
+[tasks.build]
+description = "Build the core and the bench for both chunk edges (16 and 32)"
+run = "scripts/build.sh"
+
+[tasks.test]
+description = "Run the core's tests for both chunk edges"
+run = "scripts/test.sh"
+
+[tasks.bench]
+description = "Measure worldgen, light, meshing, memory and streaming for both chunk edges; writes a TSV report"
+depends = ["build"]
+run = "scripts/bench.sh"
