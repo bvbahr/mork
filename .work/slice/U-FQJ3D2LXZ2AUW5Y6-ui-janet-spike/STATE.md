@@ -28,11 +28,12 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Step 2: the probe's safety recipe in janet_host.c, a depth limit in the tree walker, per-frame script and GC timing, hot reload by mtime. Step 3: grow the schema to the inventory (grid, containers, tooltips, drag and drop). Watch: :text builds a Janet buffer per node per frame, which feeds GC
+Independent adversarial review of the host (escape and DoS hunting). Then step 3: the inventory schema (grid, nested containers, tooltips, drag and drop) and the owner's judgement; turd1 numbers
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 1 on branch spike/ui-janet (84bb2a5): a Janet tree drawn through dcimgui; a click emits (:intent :drop-item {:slot 3}); a throwing script and malformed nodes draw as errors, not fatal; normal and ASan+UBSan builds clean, shots exit 0 under xvfb
+- Step 2 (spike/ui-janet 78eef1c): safety recipe in the host; 9 adversarial scripts (runaway frame and load, alloc bomb, 800 MB request, deep recursion, 5000-deep tree, macro and try escapes, forbidden symbol) all end in an error or VM reset with the client drawing, clean under ASan+UBSan; hot reload by mtime works. 200 items on the i7-11700KF desktop: script 0.19/0.40 ms p50/p99, walk 0.05/0.10, GC 0.18/0.24, heap 929 KiB after GC (810 KiB is the bare VM)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -42,6 +43,7 @@ Step 2: the probe's safety recipe in janet_host.c, a depth limit in the tree wal
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] learning: this sokol drops simgui_render (simgui_flush before the pass, simgui_draw inside); sokol_app needs gnu17; injected ImGui clicks land three frames later
+- [ ] learning: Janet stopped by the watchdog or memory limit is parked until its file changes, not re-run, or it hitches every frame; long C built-ins (string/repeat, fillers, sort on large input) stay a residual hitch risk bounded only by memory
 
 ## Log
 - 2026-12-04 initialized
