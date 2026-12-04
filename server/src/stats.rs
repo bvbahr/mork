@@ -19,7 +19,7 @@ pub struct EndedTraffic {
     pub received_bytes: u64,
     /// Their ages added up: the time base of the byte totals.
     pub age: Duration,
-    /// The highest rate any one of them sent at over its life after the handshake.
+    /// The highest rate any one of them sent at over its life after the QUIC handshake.
     pub peak_sent_kbit_per_s: u64,
 }
 

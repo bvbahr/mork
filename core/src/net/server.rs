@@ -70,19 +70,21 @@ pub enum SessionEnd {
     Lost,
 }
 
-/// What one connection has carried on the wire since its handshake, with the time base that turns
-/// it into a rate. The handshake is left out: it is paid once per join, and counted in a rate it
-/// would overstate what playing costs, which is what the bandwidth budget is about.
+/// What one connection has carried on the wire since its QUIC handshake, with the time base that
+/// turns it into a rate. The QUIC handshake is left out: it is paid once per join, and its
+/// certificates, counted in a rate, would overstate what playing costs, which is what the
+/// bandwidth budget is about. The Hello and the Welcome that follow it are counted: they are
+/// a few hundred bytes, against the kilobytes a second of play.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Traffic {
     pub sent_bytes: u64,
     pub received_bytes: u64,
-    /// How long the connection has existed since its handshake.
+    /// How long the connection has existed since its QUIC handshake.
     pub age: Duration,
 }
 
 impl Traffic {
-    /// Kilobits a second the connection has sent since its handshake; zero before it has an age.
+    /// Kilobits a second the connection has sent since its QUIC handshake; zero before it has an age.
     #[must_use]
     pub fn sent_kbit_per_s(&self) -> u64 {
         Self::kbit_per_s(self.sent_bytes, self.age)
@@ -101,18 +103,18 @@ impl Traffic {
     }
 }
 
-/// A connection's wire traffic since its handshake, read from quinn's own counters for it.
+/// A connection's wire traffic since its QUIC handshake, read from quinn's own counters for it.
 #[derive(Clone)]
 struct Meter {
     connection: Connection,
     started: Instant,
-    /// What the counters held when the handshake was done.
+    /// What the counters held when the QUIC handshake was done.
     handshake_sent: u64,
     handshake_received: u64,
 }
 
 impl Meter {
-    /// Starts metering a connection whose handshake is done.
+    /// Starts metering a connection whose QUIC handshake is done, before Hello and Welcome.
     fn new(connection: Connection) -> Self {
         let stats = connection.stats();
         Self {
