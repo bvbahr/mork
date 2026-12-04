@@ -12,7 +12,8 @@
    the origin, so precision never falls off with distance from the world's. GL only for now: the
    shaders are GLSL. */
 
-constexpr int ACTORS_RENDER_MAX_KINDS = 16;
+/* The colour the actors' fog fades to, which the sky behind them is to be cleared to. */
+extern const sg_color ACTORS_SKY;
 
 typedef struct Camera {
     MorkPosition eye;
@@ -25,9 +26,9 @@ typedef struct Camera {
 typedef struct ActorsRenderer {
     sg_pipeline actor_pipeline;
     sg_pipeline ground_pipeline;
-    sg_buffer vertices[ACTORS_RENDER_MAX_KINDS];
-    sg_buffer indices[ACTORS_RENDER_MAX_KINDS];
-    uint32_t index_counts[ACTORS_RENDER_MAX_KINDS];
+    sg_buffer vertices[MORK_MAX_ACTOR_KINDS];
+    sg_buffer indices[MORK_MAX_ACTOR_KINDS];
+    uint32_t index_counts[MORK_MAX_ACTOR_KINDS];
     uint32_t kind_count;
     sg_image palette;
     sg_view palette_view;
@@ -35,7 +36,7 @@ typedef struct ActorsRenderer {
     sg_buffer placements;
     sg_buffer ground;
     /* Each kind's rows as last uploaded: what is drawn, until the next upload. */
-    MorkKindRange drawn[ACTORS_RENDER_MAX_KINDS];
+    MorkKindRange drawn[MORK_MAX_ACTOR_KINDS];
 } ActorsRenderer;
 
 /* Whether the graphics backend in use is one the renderer has shaders for. */

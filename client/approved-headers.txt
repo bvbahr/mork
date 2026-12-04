@@ -15,6 +15,7 @@ time.h
 signal.h
 fcntl.h
 unistd.h
+sys/stat.h
 execinfo.h
 windows.h
 process.h

@@ -20,21 +20,25 @@ void gpu_report(void);
 bool gpu_timer_init(void);
 void gpu_timer_shutdown(void);
 
-/* The parts of a frame the timer tells apart: the whole frame, and spans inside it. */
+/* The parts of a frame the timer tells apart. The frame is its pass, from just after the pass's
+   clear to just before its end: a driver waits for the screen in the first call that draws to it,
+   and a stamp taken before that wait would count the GPU's idling through it. Uploads made before
+   the pass are not in it. */
 typedef enum {
     GPU_SPAN_FRAME,
     GPU_SPAN_ACTORS,
     GPU_SPANS
 } GpuSpan;
 
-/* A timed frame's spans: a span not begun and ended in that frame is not timed. */
+/* A timed frame's spans: a span not begun and ended in that frame is not timed, and a frame whose
+   GPU_SPAN_FRAME is not timed has no times. */
 typedef struct GpuTimes {
     uint64_t ns[GPU_SPANS];
     bool timed[GPU_SPANS];
 } GpuTimes;
 
-/* Bracket a frame's GPU work. Begin stores in `times`, and returns true, the GPU times of the frame
-   that last used this slot of the ring, when its results have come in. */
+/* Bracket a frame's GPU work, its spans all inside. Begin stores in `times`, and returns true, the
+   GPU times of the frame that last used this slot of the ring, when its results have come in. */
 bool gpu_timer_begin(GpuTimes *times);
 void gpu_timer_end(void);
 /* Bracket a span inside the frame, once a frame at most; outside a timed frame they do nothing. */

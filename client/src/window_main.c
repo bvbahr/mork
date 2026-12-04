@@ -26,8 +26,6 @@ constexpr float TEXT_SCALE = 0.67f;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
 static const sg_color NIGHT = { 0.06f, 0.07f, 0.10f, 1.0f };
-/* The actors' fog fades to this, so the sky behind them is the same. */
-static const sg_color SKY = { 0.55f, 0.62f, 0.70f, 1.0f };
 
 static const char *state_name(MorkConnState state)
 {
@@ -75,8 +73,13 @@ static void init(void)
         sapp_quit();
         return;
     }
-    /* The kinds are loaded before the visit sizes a session that holds actors. */
-    if (app.settings.session.actors > 0 && !actors_scene_load(&app.actors, app.host.core, &app.options)) {
+    /* The kinds are loaded before the visit sizes a session that holds actors; a client that cannot
+       show them has none in its session. */
+    if (app.settings.session.actors > 0 && !actors_scene_possible(&app.options)) {
+        app.settings.session.actors = 0;
+    }
+    if (app.settings.session.actors > 0
+        && !actors_scene_load(&app.actors, app.host.core, &app.options, app.settings.session.actors)) {
         app.actors_failed = true;
         sapp_quit();
         return;
@@ -116,7 +119,7 @@ static bool update_actors(void)
     }
     MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],
                                        app.settings.visit_centre[2] } };
-    return actors_scene_update(&app.actors, app.settings.session.actors, corner, (float)sapp_frame_duration());
+    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration());
 }
 
 static void report_gpu(MorkCore *core, const GpuTimes *gpu)
@@ -172,16 +175,18 @@ static void frame(void)
         app.actors_failed = true;
         sapp_request_quit();
     }
-    bool sky = app.actors.started && app.actors.drawn;
     sg_begin_pass(&(sg_pass){
-        .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = sky ? SKY : NIGHT } },
+        .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR,
+                                   .clear_value = app.actors.started ? ACTORS_SKY : NIGHT } },
         .swapchain = sglue_swapchain(),
     });
+    gpu_span_begin(GPU_SPAN_FRAME);
     CpuScope draw = cpu_scope_begin();
     actors_scene_draw(&app.actors, sapp_widthf() / sapp_heightf());
     draw_text(view);
     sdtx_draw();
     cpu_scope_end(core, MorkTiming_Draw, draw);
+    gpu_span_end(GPU_SPAN_FRAME);
     sg_end_pass();
     gpu_timer_end();
 

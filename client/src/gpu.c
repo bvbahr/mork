@@ -335,14 +335,12 @@ bool gpu_timer_begin(GpuTimes *times)
     query_open(timer.slot);
     timer.pending[timer.slot] = true;
     timer.timing = true;
-    stamp(GPU_SPAN_FRAME, false);
     return got;
 }
 
 void gpu_timer_end(void)
 {
     if (timer.timing) {
-        stamp(GPU_SPAN_FRAME, true);
         query_close(timer.slot);
         timer.timing = false;
     }

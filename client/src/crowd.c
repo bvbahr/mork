@@ -66,21 +66,28 @@ static bool check(MorkResult result, const char *what)
     return true;
 }
 
-bool crowd_spawn(Crowd *crowd, MorkCore *core, uint32_t count, MorkPosition corner)
+bool crowd_alloc(Crowd *crowd, uint32_t count)
 {
     memset(crowd, 0, sizeof *crowd);
+    crowd->actors = calloc(count, sizeof *crowd->actors);
+    crowd->glances = calloc(count, sizeof *crowd->glances);
+    if (crowd->actors == nullptr || crowd->glances == nullptr) {
+        fprintf(stderr, "crowd: no memory for %u actors\n", (unsigned)count);
+        crowd_free(crowd);
+        return false;
+    }
+    crowd->count = count;
+    return true;
+}
+
+bool crowd_spawn(Crowd *crowd, MorkCore *core, MorkPosition corner)
+{
     crowd->core = core;
     uint32_t kinds = 0;
     if (!check(mork_core_actor_kinds(core, &kinds), "the kinds") || kinds == 0) {
         return false;
     }
-    crowd->actors = calloc(count, sizeof *crowd->actors);
-    crowd->glances = calloc(count, sizeof *crowd->glances);
-    if (crowd->actors == nullptr || crowd->glances == nullptr) {
-        fprintf(stderr, "crowd: no memory for %u actors\n", (unsigned)count);
-        return false;
-    }
-    crowd->count = count;
+    uint32_t count = crowd->count;
     uint32_t columns = (uint32_t)ceilf(sqrtf((float)count));
     crowd->side = (float)columns * scenario.spacing;
     if (!check(mork_position_moved(&corner, crowd->side / 2, 0, crowd->side / 2, &crowd->centre), "the centre")) {

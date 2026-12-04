@@ -25,7 +25,21 @@ static bool refused(MorkResult result, const char *what)
     return true;
 }
 
-bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options)
+bool actors_scene_possible(const Options *options)
+{
+    if (!actors_render_supported()) {
+        printf("actors: left out, as this graphics backend has no actor shaders yet\n");
+        return false;
+    }
+    if (!is_directory(options->assets_dir)) {
+        printf("actors: left out, as there are no unpacked assets at %s (mork-assets unpack makes them)\n",
+               options->assets_dir);
+        return false;
+    }
+    return true;
+}
+
+bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
@@ -49,23 +63,16 @@ bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *option
     }
     scene->content_bytes = footprint.bytes;
     report_block_frozen("content", scene->content_bytes);
-    return true;
+    return crowd_alloc(&scene->crowd, count);
 }
 
 /* The renderer is made to the table's palette row, which only a session's view gives. */
-static bool start(ActorsScene *scene, uint32_t count, MorkPosition corner)
+static bool start(ActorsScene *scene, MorkPosition corner)
 {
-    scene->drawn = actors_render_supported();
-    if (!scene->drawn) {
-        printf("actors: composed but not drawn, as this graphics backend has no actor shaders yet\n");
-    } else {
-        MorkActorsView view = {};
-        if (refused(mork_core_actors_view(scene->core, &view), "the actors' view")
-            || !actors_render_init(&scene->renderer, scene->core, count, view.row_floats)) {
-            return false;
-        }
-    }
-    if (!crowd_spawn(&scene->crowd, scene->core, count, corner)) {
+    MorkActorsView view = {};
+    if (refused(mork_core_actors_view(scene->core, &view), "the actors' view")
+        || !actors_render_init(&scene->renderer, scene->core, scene->crowd.count, view.row_floats)
+        || !crowd_spawn(&scene->crowd, scene->core, corner)) {
         return false;
     }
     printf("actors: %" PRIu32 " spawned over %.0f m\n", scene->crowd.count, (double)scene->crowd.side);
@@ -93,9 +100,9 @@ static bool place_camera(ActorsScene *scene)
     return true;
 }
 
-bool actors_scene_update(ActorsScene *scene, uint32_t count, MorkPosition corner, float dt)
+bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt)
 {
-    if (!scene->started && !start(scene, count, corner)) {
+    if (!scene->started && !start(scene, corner)) {
         return false;
     }
     CpuScope script = cpu_scope_begin();
@@ -109,15 +116,13 @@ bool actors_scene_update(ActorsScene *scene, uint32_t count, MorkPosition corner
     if (refused(mork_core_actors_view(scene->core, &view), "the actors' view")) {
         return false;
     }
-    if (scene->drawn) {
-        actors_render_upload(&scene->renderer, &view);
-    }
+    actors_render_upload(&scene->renderer, &view);
     return true;
 }
 
 void actors_scene_draw(const ActorsScene *scene, float aspect)
 {
-    if (!scene->started || !scene->drawn) {
+    if (!scene->started) {
         return;
     }
     actors_render_ground(&scene->renderer, &scene->camera, scene->crowd.centre, aspect);

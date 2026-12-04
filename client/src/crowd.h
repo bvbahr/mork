@@ -40,10 +40,14 @@ typedef struct Crowd {
     float side;
 } Crowd;
 
-/* Spawns `count` actors of the core's kinds on a grid whose low corner is `corner`, into a session
-   that has room for them. False, after saying why on stderr, on any refusal. */
-bool crowd_spawn(Crowd *crowd, MorkCore *core, uint32_t count, MorkPosition corner);
+/* Makes room for a crowd of `count`, at load, so that nothing allocates once play starts. False,
+   after saying why on stderr, when there is no memory for it. */
+bool crowd_alloc(Crowd *crowd, uint32_t count);
 void crowd_free(Crowd *crowd);
+
+/* Spawns the crowd, of the core's kinds, on a grid whose low corner is `corner`, into a session
+   that has room for it. False, after saying why on stderr, on any refusal. */
+bool crowd_spawn(Crowd *crowd, MorkCore *core, MorkPosition corner);
 
 /* Tells every actor what to do over the next `dt` seconds, from where the last pump placed them. */
 bool crowd_script(Crowd *crowd, float dt);

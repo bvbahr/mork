@@ -17,27 +17,32 @@ typedef struct ActorsScene {
     MorkCore *core;
     void *content_block;
     uint64_t content_bytes;
-    /* Whether the crowd was spawned, and whether this backend draws it. */
+    /* Whether the crowd was spawned. */
     bool started;
-    bool drawn;
     Crowd crowd;
     ActorsRenderer renderer;
     Camera camera;
 } ActorsScene;
 
-/* Loads the kinds into a content block, before any session that holds actors is sized. False, after
-   saying why on stderr, when the content or the core refuses. */
-bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options);
+/* Whether this client can show actors at all, after saying on stdout why not: a backend with no
+   actor shaders, or no unpacked assets to load the kinds from, leaves them out of the session
+   rather than failing a client that has no use for them. Call once the graphics context exists. */
+bool actors_scene_possible(const Options *options);
 
-/* One frame's actors, before the frame's pass, while a session holds `count` of them: the first
-   call spawns them with their grid's low corner at `corner`. Then they are told what to do over
-   `dt` seconds, composed, and uploaded. False, after saying why on stderr, on any refusal. */
-bool actors_scene_update(ActorsScene *scene, uint32_t count, MorkPosition corner, float dt);
+/* Loads the kinds into a content block, before any session that holds actors is sized, and makes
+   room for a crowd of `count`. False, after saying why on stderr, when the content or the core
+   refuses. */
+bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count);
+
+/* One frame's actors, before the frame's pass, while a session holds them: the first call spawns
+   them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds,
+   composed, and uploaded. False, after saying why on stderr, on any refusal. */
+bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt);
 
 /* Inside the frame's pass: the ground and the actors last composed, once there are any. */
 void actors_scene_draw(const ActorsScene *scene, float aspect);
 
-/* After the core is shut down: the content block goes back to the heap. */
+/* After the core is shut down: the content block and the crowd go back to the heap. */
 void actors_scene_release(ActorsScene *scene);
 
 #endif

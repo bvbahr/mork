@@ -13,18 +13,28 @@ constexpr float FAR_PLANE = 600.0f;
 /* Half the ground square's side, in metres; it moves with the camera. */
 constexpr float GROUND_REACH = 300.0f;
 
+const sg_color ACTORS_SKY = { 0.55f, 0.62f, 0.70f, 1.0f };
+
 /* Shared by both fragment shaders: a sun, a sky and a fog toward the horizon. Vertex colours are
    linear; the swapchain is not. */
 #define LIGHTING                                                                                                       \
     "const vec3 sun = normalize(vec3(0.45, 0.8, 0.35));\n"                                                             \
-    "const vec3 sky = vec3(0.55, 0.62, 0.70);\n"                                                                       \
+    "uniform vec4 sky;\n"                                                                                              \
     "vec3 lit(vec3 albedo, vec3 n, float distance) {\n"                                                                \
     "  float direct = max(dot(n, sun), 0.0);\n"                                                                        \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
     "  vec3 c = albedo * (0.9 * direct + mix(0.18, 0.38, hemi));\n"                                                    \
     "  float fog = 1.0 - exp(-distance * 0.004);\n"                                                                    \
-    "  return mix(pow(c, vec3(1.0 / 2.2)), sky, fog);\n"                                                               \
+    "  return mix(pow(c, vec3(1.0 / 2.2)), sky.rgb, fog);\n"                                                           \
     "}\n"
+
+/* The fragment stage's uniform block, LIGHTING's, the same in both shaders. */
+constexpr int LIGHTING_BLOCK = 1;
+static const sg_shader_uniform_block LIGHTING_UNIFORMS = {
+    .stage = SG_SHADERSTAGE_FRAGMENT,
+    .size = sizeof(sg_color),
+    .glsl_uniforms[0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
+};
 
 static const char *const ACTOR_VS = "#version 410\n"
                                     "uniform mat4 view_proj;\n"
@@ -119,6 +129,7 @@ static sg_pipeline make_actor_pipeline(void)
                 [1] = { .type = SG_UNIFORMTYPE_INT, .glsl_name = "first_row" },
             },
         },
+        .uniform_blocks[LIGHTING_BLOCK] = LIGHTING_UNIFORMS,
         .views[0].texture = {
             .stage = SG_SHADERSTAGE_VERTEX,
             .image_type = SG_IMAGETYPE_2D,
@@ -167,6 +178,7 @@ static sg_pipeline make_ground_pipeline(void)
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "ground" },
             },
         },
+        .uniform_blocks[LIGHTING_BLOCK] = LIGHTING_UNIFORMS,
         .label = "ground shader",
     });
     return sg_make_pipeline(&(sg_pipeline_desc){
@@ -185,17 +197,9 @@ bool actors_render_supported(void)
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats)
 {
     memset(renderer, 0, sizeof *renderer);
-    if (!actors_render_supported()) {
-        fprintf(stderr, "actors: drawn on GL only so far; this backend is not GL\n");
-        return false;
-    }
     uint32_t kinds = 0;
-    if (mork_core_actor_kinds(core, &kinds) != MorkResult_Ok) {
-        fprintf(stderr, "actors: the core holds no actor kinds\n");
-        return false;
-    }
-    if (kinds > ACTORS_RENDER_MAX_KINDS) {
-        fprintf(stderr, "actors: %u kinds, the renderer draws at most %d\n", (unsigned)kinds, ACTORS_RENDER_MAX_KINDS);
+    if (mork_core_actor_kinds(core, &kinds) != MorkResult_Ok || kinds > MORK_MAX_ACTOR_KINDS) {
+        fprintf(stderr, "actors: the core holds no actor kinds the renderer can draw\n");
         return false;
     }
     renderer->kind_count = kinds;
@@ -321,6 +325,7 @@ void actors_render_ground(const ActorsRenderer *renderer, const Camera *camera, 
     sg_apply_pipeline(renderer->ground_pipeline);
     sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = renderer->ground });
     sg_apply_uniforms(0, &SG_RANGE(uniforms));
+    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(ACTORS_SKY));
     sg_draw(0, 6, 1);
 }
 
@@ -329,6 +334,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
     ActorUniforms uniforms = {};
     view_projection(camera, aspect, uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
+    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(ACTORS_SKY));
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         const MorkKindRange *range = &renderer->drawn[kind];
         if (range->rows == 0) {

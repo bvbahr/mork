@@ -22,6 +22,7 @@ scripts/stamp.sh begin "$run_dir/rust-tests.stamp" debug $$
 step "rust tests" cargo test --workspace --quiet
 scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
 step "client linux" scripts/client-test.sh linux
+step "window without assets" scripts/window-smoke.sh
 step "client asan" scripts/client-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
 
