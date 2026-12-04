@@ -1,20 +1,15 @@
-// st_mtim, for reloading on a change finer than a second; strnlen.
-#define _POSIX_C_SOURCE 200809L
-
-#include "janet_host.h"
+#include "script_host.h"
 
 #include <setjmp.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
 #include <threads.h>
 
 #include "clocks.h"
 #include "janet.h"
 #include "janet_env.h"
 #include "script_pool.h"
+#include "script_support.h"
 #include "ui_tree.h"
 #include "value_text.h"
 #include "view_model_janet.h"
@@ -24,7 +19,7 @@ enum { PINNED_BYTES = 64 * 1024 };
 
 // One host per thread, as Janet keeps one VM per thread.
 static thread_local struct {
-    JanetHostConfig config;
+    ScriptHostConfig config;
     char *source;                  // the script's text, C-allocated so a VM reset cannot lose it
     struct timespec version;       // the file's mtime when last loaded or parked
     JanetVM *pristine;
@@ -48,16 +43,7 @@ static thread_local struct {
 } host;
 
 // Records a failure; prints it once rather than every frame.
-static void fail(const char *format, ...) {
-    char message[sizeof host.error];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(message, sizeof message, format, args);
-    va_end(args);
-    if (strcmp(host.error, message) == 0) return;
-    memcpy(host.error, message, sizeof message);
-    fprintf(stderr, "ui script: %s\n", message);
-}
+#define fail(...) script_report(host.error, sizeof host.error, __VA_ARGS__)
 
 static size_t kib_rounded_up(size_t bytes) {
     return (bytes + 1023) >> 10;
@@ -69,7 +55,7 @@ static size_t kib_rounded_up(size_t bytes) {
 static void vm_start(void) {
     janet_init();
     host.whitelist = janet_env_whitelist();
-    ui_tree_bind_keys();
+    uv_bind_keys();
     janet_sandbox(JANET_SANDBOX_ALL);
 }
 
@@ -102,7 +88,7 @@ static void stop_exhausted(const char *what) {
     stop(false);
 }
 
-void janet_host_settle(void) {
+void script_host_settle(void) {
     if (!host.reset_due) return;
     vm_discard(host.reset_consistent);
     vm_start();
@@ -128,42 +114,19 @@ static void collect_and_check(const char *what) {
 
 // --- loading ----------------------------------------------------------------------------------
 
-bool janet_host_script_changed(struct timespec *mtime) {
-    struct stat info;
-    if (stat(host.config.script_path, &info) != 0) {
+bool script_host_script_changed(struct timespec *mtime) {
+    if (!script_file_mtime(host.config.script_path, mtime)) {
         if (!host.ui) fail("cannot read %s", host.config.script_path);
         return false;
     }
-    *mtime = info.st_mtim;
-    return mtime->tv_sec != host.version.tv_sec || mtime->tv_nsec != host.version.tv_nsec;
+    return !script_same_version(*mtime, host.version);
 }
 
 static bool read_source(void) {
     free(host.source);
-    host.source = NULL;
-    FILE *file = fopen(host.config.script_path, "rb");
-    if (!file) {
-        fail("cannot read %s", host.config.script_path);
-        return false;
-    }
-    long size = -1;
-    if (fseek(file, 0, SEEK_END) == 0 && (size = ftell(file)) >= 0 && fseek(file, 0, SEEK_SET) == 0) {
-        if ((size_t)size > host.config.max_source_bytes) {
-            fail("%s is over the %zu KiB a script may be", host.config.script_path, host.config.max_source_bytes >> 10);
-            fclose(file);
-            return false;
-        }
-        host.source = malloc((size_t)size + 1);
-        if (host.source && fread(host.source, 1, (size_t)size, file) == (size_t)size) {
-            host.source[size] = '\0';
-        } else {
-            free(host.source);
-            host.source = NULL;
-        }
-    }
-    fclose(file);
-    if (!host.source) fail("cannot read %s", host.config.script_path);
-    return host.source != NULL;
+    size_t length;
+    return script_read_source(host.config.script_path, host.config.max_source_bytes, &host.source, &length, host.error,
+                              sizeof host.error);
 }
 
 // Compiles and runs one top-level form; false when loading must end. An interrupt is the
@@ -217,15 +180,15 @@ static bool load_script(void) {
     return true;
 }
 
-void janet_host_fresh_vm(void) {
+void script_host_fresh_vm(void) {
     if (!host.reset_due) {
         host.reset_due = true;
         host.reset_consistent = true;
     }
-    janet_host_settle();
+    script_host_settle();
 }
 
-void janet_host_load(struct timespec mtime) {
+void script_host_load(struct timespec mtime) {
     host.version = mtime;
     host.error[0] = '\0';
     host.parked = false;
@@ -242,13 +205,13 @@ void janet_host_load(struct timespec mtime) {
     script_pool_set_unwind(NULL);
 }
 
-void janet_host_park(struct timespec mtime, const char *why) {
+void script_host_park(struct timespec mtime, const char *why) {
     host.version = mtime;
     host.parked = true;
     fail("%s", why);
 }
 
-void janet_host_overran(const char *what, double cpu_ms) {
+void script_host_overran(const char *what, double cpu_ms) {
     // A limit that stopped the script before the interrupt landed is the better explanation.
     if (!host.reset_due) {
         // The call the interrupt landed in names it better than the caller's phase does.
@@ -272,7 +235,7 @@ static Janet view_model_value(const ViewModel *vm) {
     return host.view_model;
 }
 
-static bool call_ui(const ViewModel *vm, DrawList *list, JanetHostTimes *times) {
+static bool call_ui(const ViewModel *vm, DrawList *list, ScriptHostTimes *times) {
     int64_t start = clock_thread_cpu_ns();
     Janet argv[1] = {view_model_value(vm)};
     int64_t viewed = clock_thread_cpu_ns();
@@ -313,13 +276,13 @@ static bool call_ui(const ViewModel *vm, DrawList *list, JanetHostTimes *times) 
     return true;
 }
 
-bool janet_host_runnable(void) {
+bool script_host_runnable(void) {
     return !host.parked && !host.reset_due && !host.interrupted_in && host.ui;
 }
 
-bool janet_host_frame(const ViewModel *vm, DrawList *list, JanetHostTimes *times) {
-    *times = (JanetHostTimes){0};
-    if (!janet_host_runnable()) return false;
+bool script_host_frame(const ViewModel *vm, DrawList *list, ScriptHostTimes *times) {
+    *times = (ScriptHostTimes){0};
+    if (!script_host_runnable()) return false;
     if (setjmp(host.unwind)) {
         stop_exhausted("`ui`");
         return false;
@@ -330,7 +293,7 @@ bool janet_host_frame(const ViewModel *vm, DrawList *list, JanetHostTimes *times
     return ok;
 }
 
-void janet_host_end_frame(void) {
+void script_host_end_frame(void) {
     if (host.reset_due) return;
     if (setjmp(host.unwind)) {
         stop_exhausted("collecting");
@@ -372,18 +335,21 @@ static bool call_handler(const char *what, JanetFunction *function, int32_t argc
 // What :on-drop returns for the drop; false when it emits nothing. It is called with the dragged
 // item's :drag, and with where it lands when it takes a second argument.
 static bool call_on_drop(const UiTarget *target, const UiTarget *source, const UiDrop *drop, Janet *out) {
-    if (!janet_checktype(target->callback, JANET_FUNCTION) || janet_checktype(source->drag, JANET_NIL)) return false;
-    JanetFunction *on_drop = janet_unwrap_function(target->callback);
+    Janet callback = uv_kept(target->on_drop);
+    Janet drag = uv_kept(source->drag);
+    if (!janet_checktype(callback, JANET_FUNCTION) || janet_checktype(drag, JANET_NIL)) return false;
+    JanetFunction *on_drop = janet_unwrap_function(callback);
     bool takes_where = on_drop->def->max_arity >= 2 || (on_drop->def->flags & JANET_FUNCDEF_FLAG_VARARG);
-    Janet argv[2] = {source->drag, takes_where ? drop_value(drop) : janet_wrap_nil()};
+    Janet argv[2] = {drag, takes_where ? drop_value(drop) : janet_wrap_nil()};
     return call_handler(":on-drop", on_drop, takes_where ? 2 : 1, argv, out);
 }
 
 // What :on-change returns for the input's new text.
 static bool call_on_change(const UiTarget *input, const char *text, Janet *out) {
-    if (!janet_checktype(input->callback, JANET_FUNCTION)) return false;
+    Janet callback = uv_kept(input->on_change);
+    if (!janet_checktype(callback, JANET_FUNCTION)) return false;
     Janet argv[1] = {janet_cstringv(text)};
-    return call_handler(":on-change", janet_unwrap_function(input->callback), 1, argv, out);
+    return call_handler(":on-change", janet_unwrap_function(callback), 1, argv, out);
 }
 
 // Calls the node's function for the event, guarded against the script running out of memory.
@@ -406,17 +372,17 @@ static bool emitted_value(const UiEvent *event, Janet *value) {
     const UiTarget *node = ui_tree_target(&host.builder, event->id);
     if (!node) return false;
     switch (event->kind) {
-    case UI_EVENT_CLICK: *value = node->on_click; return true;
-    case UI_EVENT_DOUBLE_CLICK: *value = node->on_double_click; return true;
+    case UI_EVENT_CLICK: *value = uv_kept(node->on_click); return true;
+    case UI_EVENT_DOUBLE_CLICK: *value = uv_kept(node->on_double_click); return true;
     case UI_EVENT_DROP:
     case UI_EVENT_CHANGE: return called_value(event, node, value);
     }
     return false;
 }
 
-bool janet_host_input(const UiEvent *event, Emitted *out) {
+bool script_host_input(const UiEvent *event, Emitted *out) {
     Janet value;
-    if (!janet_host_runnable() || !emitted_value(event, &value) || janet_checktype(value, JANET_NIL)) return false;
+    if (!script_host_runnable() || !emitted_value(event, &value) || janet_checktype(value, JANET_NIL)) return false;
     // Read before anything else can run and collect the unrooted value.
     value_text(value, out->text, sizeof out->text);
     out->understood = intent_read(value, &out->intent);
@@ -425,7 +391,7 @@ bool janet_host_input(const UiEvent *event, Emitted *out) {
 
 // --- setup ------------------------------------------------------------------------------------
 
-void janet_host_init(const JanetHostConfig *config) {
+void script_host_init(const ScriptHostConfig *config) {
     host.config = *config;
     script_pool_init(config->block, config->block_size, PINNED_BYTES);
     script_pool_pinning(true);
@@ -435,16 +401,28 @@ void janet_host_init(const JanetHostConfig *config) {
     vm_start();
 }
 
-void janet_host_shutdown(void) {
+ScriptInterrupt *script_host_interrupt_handle(void) {
+    return (ScriptInterrupt *)janet_local_vm();
+}
+
+void script_host_interrupt(ScriptInterrupt *handle) {
+    janet_interpreter_interrupt((JanetVM *)handle);
+}
+
+// Janet counts interrupts and its interpreter takes each one at its next safe point, so none is
+// wiped between two calls.
+void script_host_phase_begins(void) {}
+
+void script_host_shutdown(void) {
     if (!host.reset_due || host.reset_consistent) janet_deinit();
     free(host.source);
     host.source = NULL;
 }
 
-const char *janet_host_error(void) {
+const char *script_host_error(void) {
     return host.error;
 }
 
-size_t janet_host_heap_live(void) {
-    return script_pool_live();
+size_t script_host_heap_live(void) {
+    return script_pool_live() + script_pool_pinned_used();
 }

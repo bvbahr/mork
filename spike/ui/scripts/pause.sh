@@ -7,7 +7,7 @@ set -eu
 out=$1 variant=${2:-normal}
 render_shots "$variant" "$0" "$@"
 mkdir -p "$out"
-script="$here/scripts/adversarial/legit_busy.janet" log="$out/pause.log"
+script="$here/scripts/adversarial/legit_busy.$script_ext" log="$out/pause.log"
 # shot.sh becomes the client, so this is its pid. It is asked for its shot once the stalls are
 # over; the seconds only bound a run that never loads.
 start_logged "$log" "$here/scripts/shot.sh" "$variant" "$out/pause.png" --script "$script" --seconds 60

@@ -14,8 +14,7 @@
 
 #include "clocks.h"
 #include "frame_stats.h"
-#include "janet.h"
-#include "janet_host.h"
+#include "script_host.h"
 #include "spsc_ring.h"
 #include "triple_buffer.h"
 
@@ -56,7 +55,7 @@ struct ScriptWorker {
     // supervisor only tries it, so neither waits on the other's work.
     pthread_mutex_t lock;
     clockid_t cpu_clock;
-    JanetVM *vm;
+    ScriptInterrupt *interrupt;
     WorkerPhase phase;
     uint64_t phase_seq;
     int64_t phase_start_cpu_ns;
@@ -89,6 +88,7 @@ static void begin_phase(ScriptWorker *w, WorkerPhase phase, const struct timespe
     w->phase = phase;
     w->phase_seq++;
     w->interrupted = false;
+    script_host_phase_begins();
     if (version) w->version = *version;
     w->phase_start_cpu_ns = clock_thread_cpu_ns();
     pthread_mutex_unlock(&w->lock);
@@ -119,15 +119,15 @@ static void record_window(ScriptWorker *w, double cpu_ms) {
 // --- the script frame -------------------------------------------------------------------------
 
 static void load(ScriptWorker *w, struct timespec version) {
-    janet_host_fresh_vm();
+    script_host_fresh_vm();
     begin_phase(w, WORKER_LOADING, &version);
-    janet_host_load(version);
+    script_host_load(version);
     double cpu_ms;
-    if (end_phase(w, &cpu_ms)) janet_host_overran("loading", cpu_ms);
-    janet_host_settle();
+    if (end_phase(w, &cpu_ms)) script_host_overran("loading", cpu_ms);
+    script_host_settle();
     frame_stats_record(&w->stats.load, cpu_ms);
     // What waits on the client, such as a check that changes the script, waits for this.
-    if (janet_host_runnable()) fprintf(stderr, "%s: loaded %s\n", w->config.name, w->config.script_path);
+    if (script_host_runnable()) fprintf(stderr, "%s: loaded %s\n", w->config.name, w->config.script_path);
 }
 
 // Emits what the script makes of the events queued so far. A drop runs script code, so call it
@@ -137,7 +137,7 @@ static void handle_events(ScriptWorker *w) {
     Emitted emitted;
     while (spsc_ring_pop(&w->events, &event)) {
         // An abandoned thread must not speak for the client any more.
-        if (!janet_host_input(&event, &emitted) || abandoned(w)) continue;
+        if (!script_host_input(&event, &emitted) || abandoned(w)) continue;
         printf("%s\n", emitted.text);
         fflush(stdout);
         if (emitted.understood && !spsc_ring_push(&w->intents, &emitted.intent)) {
@@ -151,11 +151,11 @@ static void handle_last_events(ScriptWorker *w) {
     begin_phase(w, WORKER_FRAME, NULL);
     handle_events(w);
     double cpu_ms;
-    if (end_phase(w, &cpu_ms)) janet_host_overran(":on-drop", cpu_ms);
+    if (end_phase(w, &cpu_ms)) script_host_overran(":on-drop", cpu_ms);
 }
 
 static void publish_status_if_changed(ScriptWorker *w) {
-    const char *error = janet_host_error();
+    const char *error = script_host_error();
     if (strncmp(error, w->published_error, sizeof w->published_error - 1) == 0) return;
     copy_text(w->published_error, sizeof w->published_error, error);
     ScriptStatus *status = triple_buffer_back(&w->statuses);
@@ -165,24 +165,24 @@ static void publish_status_if_changed(ScriptWorker *w) {
 
 static void run_frame(ScriptWorker *w) {
     struct timespec version;
-    if (janet_host_script_changed(&version)) load(w, version);
+    if (script_host_script_changed(&version)) load(w, version);
 
     bool fresh;
     const ViewModel *vm = triple_buffer_take(&w->view_models, &fresh);
     DrawList *list = triple_buffer_back(&w->lists);
     begin_phase(w, WORKER_FRAME, NULL);
     handle_events(w);
-    JanetHostTimes times;
-    bool built = janet_host_frame(vm, list, &times);
+    ScriptHostTimes times;
+    bool built = script_host_frame(vm, list, &times);
     int64_t called = clock_thread_cpu_ns();
-    janet_host_end_frame();
+    script_host_end_frame();
     int64_t collected = clock_thread_cpu_ns();
     double cpu_ms;
     if (end_phase(w, &cpu_ms)) {
-        janet_host_overran("`ui`", cpu_ms);
+        script_host_overran("`ui`", cpu_ms);
         built = false;
     }
-    janet_host_settle();
+    script_host_settle();
 
     record_window(w, cpu_ms);
     frame_stats_record(&w->stats.frame, cpu_ms);
@@ -195,7 +195,7 @@ static void run_frame(ScriptWorker *w) {
         list->published_ns = clock_wall_ns();
         triple_buffer_publish(&w->lists);
     }
-    w->stats.heap_now = janet_host_heap_live();
+    w->stats.heap_now = script_host_heap_live();
     if (w->stats.heap_now > w->stats.heap_peak) w->stats.heap_peak = w->stats.heap_now;
     publish_status_if_changed(w);
 }
@@ -234,7 +234,7 @@ static void wait_for_wake(ScriptWorker *w) {
 
 static void *run(void *arg) {
     ScriptWorker *w = arg;
-    janet_host_init(&(JanetHostConfig){
+    script_host_init(&(ScriptHostConfig){
         .script_path = w->config.script_path,
         .block = w->block,
         .block_size = w->config.block_size,
@@ -243,9 +243,9 @@ static void *run(void *arg) {
     });
     pthread_mutex_lock(&w->lock);
     pthread_getcpuclockid(pthread_self(), &w->cpu_clock);
-    w->vm = janet_local_vm();
+    w->interrupt = script_host_interrupt_handle();
     pthread_mutex_unlock(&w->lock);
-    if (w->config.parked) janet_host_park(w->config.parked_version, w->config.parked_why);
+    if (w->config.parked) script_host_park(w->config.parked_version, w->config.parked_why);
     publish_status_if_changed(w);
 
     while (!atomic_load(&w->quit) && !abandoned(w)) {
@@ -257,7 +257,7 @@ static void *run(void *arg) {
         handle_last_events(w);
         if (w->config.stats) print_stats(w->config.name, &w->stats);
     }
-    janet_host_shutdown();
+    script_host_shutdown();
     if (atomic_exchange(&w->holders, THREAD_ENDED) == ABANDONED) {
         destroy(w);
     } else {
@@ -342,7 +342,7 @@ bool script_worker_sample(ScriptWorker *w, WorkerSample *sample) {
 void script_worker_interrupt(ScriptWorker *w, uint64_t phase_seq) {
     if (pthread_mutex_trylock(&w->lock) != 0) return;
     if (w->phase != WORKER_IDLE && w->phase_seq == phase_seq && !w->interrupted) {
-        janet_interpreter_interrupt(w->vm);
+        script_host_interrupt(w->interrupt);
         w->interrupted = true;
     }
     pthread_mutex_unlock(&w->lock);

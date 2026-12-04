@@ -6,11 +6,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <threads.h>
 
 #include "draw_list.h"
-#include "janet.h"
 #include "ui_tree.h"
+#include "ui_value.h"
 
 typedef struct Walk {
     UiTreeBuilder *builder;
@@ -31,25 +30,6 @@ typedef struct Walk {
     int inputs;
 } Walk;
 
-typedef struct Node {
-    Janet value;
-    Janet tag;
-    Janet attrs;  // nil when the node has none
-    const Janet *children;
-    int32_t child_count;
-    int depth;
-    uint64_t path;
-} Node;
-
-// Attribute keys, interned once per VM so lookups never allocate.
-typedef struct UiKeys {
-    Janet title, id, on_click, color, size, anchor, offset, bare, columns, gap, border, value, label,
-        count, selected, meter, drag, on_drop, tooltip, menu, width, height, cell, x, y, w, h, rotated, stack, kind,
-        limit, pile, footprint, disabled, fill, footer, weight, detail, hint, on_change, on_double_click, dimmed,
-        elapsed, duration, capacity, note;
-} UiKeys;
-extern thread_local UiKeys ui_keys;
-
 // --- the walk (ui_walk.c) ---------------------------------------------------------------------
 
 bool walk_stopped(const Walk *w);
@@ -60,33 +40,30 @@ bool walk_append(Walk *w, const void *bytes, size_t length);
 uint32_t walk_add_cmd(Walk *w, DrawOp op, uint32_t text_start);
 // Appends a title or label as ImGui may safely read it: cut at a NUL and to `max` bytes, with no
 // "##" (ImGui's id marker) and no trailing '#', and `placeholder` when nothing is left.
-bool walk_append_label(Walk *w, const uint8_t *src, int32_t length, size_t max, const char *placeholder);
+bool walk_append_label(Walk *w, UiBytes label, size_t max, const char *placeholder);
 // Appends a script string as one line's worth of text, cut in all to the line limit.
-bool walk_append_line(Walk *w, uint32_t line_start, const uint8_t *text, int32_t length);
+bool walk_append_line(Walk *w, uint32_t line_start, UiBytes text);
 // Notes, in place of a node, why it was not drawn.
-void walk_bad(Walk *w, const char *why, Janet value);
+void walk_bad(Walk *w, const char *why, UiValue value);
 
 // Attribute readers. Each leaves `out` alone and returns ATTR_ABSENT when the node lacks it, and
 // ATTR_WRONG when it has the wrong shape; numbers are clamped into range.
-typedef enum { ATTR_ABSENT, ATTR_OK, ATTR_WRONG } AttrRead;
-Janet node_attr(const Node *node, Janet key);
-AttrRead attr_number(const Node *node, Janet key, double min, double max, double *out);
-AttrRead attr_vec2(const Node *node, Janet key, double min, double max, float out[2]);
-AttrRead attr_color(const Node *node, Janet key, uint32_t *out);
-AttrRead attr_label(const Node *node, Janet key, const uint8_t **text, int32_t *length);
-bool attr_truthy(const Node *node, Janet key);
+UiValue node_attr(const Node *node, UiKey key);
+AttrRead attr_number(const Node *node, UiKey key, double min, double max, double *out);
+AttrRead attr_vec2(const Node *node, UiKey key, double min, double max, float out[2]);
+AttrRead attr_color(const Node *node, UiKey key, uint32_t *out);
+AttrRead attr_label(const Node *node, UiKey key, UiBytes *out);
+bool attr_truthy(const Node *node, UiKey key);
 // An :id as a node id, else the node's path; false when :id is neither keyword nor string.
 bool node_identity(const Node *node, uint64_t *id);
 
 // --- identities and containers (ui_tree.c) ----------------------------------------------------
 
-void build_node(Walk *w, Janet value, int depth, uint64_t path);
+void build_node(Walk *w, UiValue value, int depth, uint64_t path);
 // Builds a node's children one after another, adding nothing between them.
 void build_contents(Walk *w, const Node *node);
-// An interactive node's target: its id, and its :on-click and :on-double-click.
-UiTarget node_target(const Node *node, uint64_t id);
-// Records an interactive node's values; false when another node this build has the id.
-bool add_target(UiTreeBuilder *builder, const UiTarget *target);
+// Records an interactive node, to answer its events; false when another node this build has the id.
+bool add_target(UiTreeBuilder *builder, const Node *node, uint64_t id);
 // Builds a container's children, each of which must be a `tag` node; `why` notes one that is not.
 void build_only(Walk *w, const Node *node, const char *tag, const char *why);
 // The children that are not nil.
@@ -126,6 +103,6 @@ void build_item(Walk *w, const Node *node);
 void build_pile(Walk *w, const Node *node);
 void build_entry(Walk *w, const Node *node);
 // An :on-drop or :on-change: a function, or nil for none; false, the node noted bad, otherwise.
-bool callback_ok(Walk *w, const Node *node, Janet value, const char *why);
+bool callback_ok(Walk *w, const Node *node, UiValue value, const char *why);
 
 #endif

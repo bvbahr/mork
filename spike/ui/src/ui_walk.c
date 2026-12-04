@@ -67,7 +67,9 @@ static size_t trim_partial_utf8(const char *text, size_t length) {
     return lead + utf8_sequence_length((uint8_t)text[lead]) > length ? lead : length;
 }
 
-bool walk_append_label(Walk *w, const uint8_t *src, int32_t length, size_t max, const char *placeholder) {
+bool walk_append_label(Walk *w, UiBytes label, size_t max, const char *placeholder) {
+    const uint8_t *src = label.bytes;
+    int32_t length = label.length;
     char clean[DRAW_LIST_MAX_LABEL];
     size_t n = 0;
     int32_t i = 0;
@@ -80,24 +82,21 @@ bool walk_append_label(Walk *w, const uint8_t *src, int32_t length, size_t max, 
     return n > 0 ? walk_append(w, clean, n) : walk_append(w, placeholder, strlen(placeholder));
 }
 
-bool walk_append_line(Walk *w, uint32_t line_start, const uint8_t *text, int32_t length) {
+bool walk_append_line(Walk *w, uint32_t line_start, UiBytes text) {
     size_t used = w->out->text_used - line_start;
-    if (used + (size_t)length <= MAX_LINE) return walk_append(w, text, (size_t)length);
+    if (used + (size_t)text.length <= MAX_LINE) return walk_append(w, text.bytes, (size_t)text.length);
     if (used + (sizeof ELLIPSIS - 1) >= MAX_LINE) return true;  // already cut
-    size_t fits = trim_partial_utf8((const char *)text, MAX_LINE - used - (sizeof ELLIPSIS - 1));
-    return walk_append(w, text, fits) && walk_append(w, ELLIPSIS, sizeof ELLIPSIS - 1);
+    size_t fits = trim_partial_utf8((const char *)text.bytes, MAX_LINE - used - (sizeof ELLIPSIS - 1));
+    return walk_append(w, text.bytes, fits) && walk_append(w, ELLIPSIS, sizeof ELLIPSIS - 1);
 }
 
-void walk_bad(Walk *w, const char *why, Janet value) {
+void walk_bad(Walk *w, const char *why, UiValue value) {
     char note[192];
-    const Janet *items;
-    int32_t count;
-    if (janet_indexed_view(value, &items, &count) && count > 0 && janet_checktype(items[0], JANET_KEYWORD)) {
-        const uint8_t *tag = janet_unwrap_keyword(items[0]);
-        int32_t tag_length = janet_string_length(tag);
-        snprintf(note, sizeof note, "bad node :%.*s: %s", tag_length < 32 ? (int)tag_length : 32, (const char *)tag, why);
+    UiBytes tag;
+    if (uv_tag_of(value, &tag)) {
+        snprintf(note, sizeof note, "bad node :%.*s: %s", tag.length < 32 ? (int)tag.length : 32, (const char *)tag.bytes, why);
     } else {
-        snprintf(note, sizeof note, "bad node (%s): %s", janet_type_names[janet_type(value)], why);
+        snprintf(note, sizeof note, "bad node (%s): %s", uv_type_name(value), why);
     }
     uint32_t start = w->out->text_used;
     if (walk_append(w, note, strlen(note))) walk_add_cmd(w, DRAW_BAD, start);
@@ -105,84 +104,87 @@ void walk_bad(Walk *w, const char *why, Janet value) {
 
 // --- attributes -------------------------------------------------------------------------------
 
-Janet node_attr(const Node *node, Janet key) {
-    if (janet_checktype(node->attrs, JANET_NIL)) return janet_wrap_nil();
-    return janet_get(node->attrs, key);
+UiValue node_attr(const Node *node, UiKey key) {
+    return uv_field(node->attrs, key);
 }
 
-static bool number_in(Janet value, double min, double max, double *out) {
-    if (!janet_checktype(value, JANET_NUMBER)) return false;
-    double x = janet_unwrap_number(value);
-    if (!isfinite(x)) return false;
+static bool number_in(UiValue value, double min, double max, double *out) {
+    double x;
+    if (!uv_number(value, &x) || !isfinite(x)) return false;
     *out = x < min ? min : x > max ? max : x;
     return true;
 }
 
-AttrRead attr_number(const Node *node, Janet key, double min, double max, double *out) {
-    Janet value = node_attr(node, key);
-    if (janet_checktype(value, JANET_NIL)) return ATTR_ABSENT;
-    return number_in(value, min, max, out) ? ATTR_OK : ATTR_WRONG;
+AttrRead attr_number(const Node *node, UiKey key, double min, double max, double *out) {
+    UiScope scope = uv_scope();
+    UiValue value = node_attr(node, key);
+    AttrRead read = uv_is_nil(value) ? ATTR_ABSENT : number_in(value, min, max, out) ? ATTR_OK : ATTR_WRONG;
+    uv_unscope(scope);
+    return read;
 }
 
-AttrRead attr_vec2(const Node *node, Janet key, double min, double max, float out[2]) {
-    Janet value = node_attr(node, key);
-    if (janet_checktype(value, JANET_NIL)) return ATTR_ABSENT;
-    const Janet *items;
-    int32_t count;
-    double x, y;
-    if (!janet_indexed_view(value, &items, &count) || count != 2 || !number_in(items[0], min, max, &x)
-        || !number_in(items[1], min, max, &y)) {
-        return ATTR_WRONG;
+AttrRead attr_vec2(const Node *node, UiKey key, double min, double max, float out[2]) {
+    UiScope scope = uv_scope();
+    UiValue value = node_attr(node, key);
+    AttrRead read = ATTR_ABSENT;
+    if (!uv_is_nil(value)) {
+        UiList items;
+        int32_t count;
+        double x, y;
+        read = uv_list(value, &items, &count) && count == 2 && number_in(uv_list_at(items, 0), min, max, &x)
+                       && number_in(uv_list_at(items, 1), min, max, &y)
+                   ? ATTR_OK
+                   : ATTR_WRONG;
+        if (read == ATTR_OK) {
+            out[0] = (float)x;
+            out[1] = (float)y;
+        }
     }
-    out[0] = (float)x;
-    out[1] = (float)y;
-    return ATTR_OK;
+    uv_unscope(scope);
+    return read;
 }
 
-AttrRead attr_color(const Node *node, Janet key, uint32_t *out) {
-    Janet value = node_attr(node, key);
-    if (janet_checktype(value, JANET_NIL)) return ATTR_ABSENT;
-    const Janet *items;
-    int32_t count;
-    if (!janet_indexed_view(value, &items, &count) || count < 3 || count > 4) return ATTR_WRONG;
-    uint32_t rgba = 0;
-    for (int32_t i = 0; i < 4; i++) {
-        double channel = 255.0;
-        if (i < count && !number_in(items[i], 0.0, 255.0, &channel)) return ATTR_WRONG;
-        rgba |= (uint32_t)lround(channel) << (8 * i);
+AttrRead attr_color(const Node *node, UiKey key, uint32_t *out) {
+    UiScope scope = uv_scope();
+    UiValue value = node_attr(node, key);
+    AttrRead read = ATTR_ABSENT;
+    if (!uv_is_nil(value)) {
+        UiList items;
+        int32_t count;
+        read = uv_list(value, &items, &count) && count >= 3 && count <= 4 ? ATTR_OK : ATTR_WRONG;
+        uint32_t rgba = 0;
+        for (int32_t i = 0; read == ATTR_OK && i < 4; i++) {
+            double channel = 255.0;
+            if (i < count && !number_in(uv_list_at(items, i), 0.0, 255.0, &channel)) read = ATTR_WRONG;
+            rgba |= (uint32_t)lround(channel) << (8 * i);
+        }
+        if (read == ATTR_OK) *out = rgba;
     }
-    *out = rgba;
-    return ATTR_OK;
+    uv_unscope(scope);
+    return read;
 }
 
-AttrRead attr_label(const Node *node, Janet key, const uint8_t **text, int32_t *length) {
-    Janet value = node_attr(node, key);
-    if (janet_checktype(value, JANET_NIL)) return ATTR_ABSENT;
-    if (!janet_checktype(value, JANET_STRING)) return ATTR_WRONG;
-    *text = janet_unwrap_string(value);
-    *length = janet_string_length(*text);
-    return ATTR_OK;
+AttrRead attr_label(const Node *node, UiKey key, UiBytes *out) {
+    UiValue value = node_attr(node, key);
+    if (uv_is_nil(value)) return ATTR_ABSENT;
+    return uv_string(value, out) ? ATTR_OK : ATTR_WRONG;
 }
 
-bool attr_truthy(const Node *node, Janet key) {
-    return janet_truthy(node_attr(node, key));
+bool attr_truthy(const Node *node, UiKey key) {
+    UiScope scope = uv_scope();
+    bool truthy = uv_truthy(node_attr(node, key));
+    uv_unscope(scope);
+    return truthy;
 }
 
 bool node_identity(const Node *node, uint64_t *id) {
-    Janet value = node_attr(node, ui_keys.id);
-    if (janet_checktype(value, JANET_NIL)) {
+    UiValue value = node_attr(node, ui_keys.id);
+    if (uv_is_nil(value)) {
         *id = node->path;
         return true;
     }
-    if (janet_checktype(value, JANET_KEYWORD)) {
-        const uint8_t *bytes = janet_unwrap_keyword(value);
-        *id = node_id_explicit(NODE_ID_KEYWORD, bytes, (size_t)janet_string_length(bytes));
-        return true;
-    }
-    if (janet_checktype(value, JANET_STRING)) {
-        const uint8_t *bytes = janet_unwrap_string(value);
-        *id = node_id_explicit(NODE_ID_STRING, bytes, (size_t)janet_string_length(bytes));
-        return true;
-    }
-    return false;
+    UiName name;
+    if (!uv_name(value, &name)) return false;
+    *id = node_id_explicit(name.kind, name.text.bytes, (size_t)name.text.length);
+    return true;
 }

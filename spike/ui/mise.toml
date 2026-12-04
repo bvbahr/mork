@@ -1,8 +1,12 @@
+[tools]
+# Luau builds with cmake, which not every host has.
+cmake = "3.31.6"
+
 [env]
 SHOT_DIR = "{{ env.MORK_BUILD }}/ui-spike/shots"
 
 [tasks.setup]
-description = "Fetch the pinned dependencies and build Janet's amalgamation"
+description = "Fetch the pinned dependencies (Luau's are built with the client) and build Janet's amalgamation"
 run = "scripts/setup.sh"
 
 [tasks.build]
@@ -17,7 +21,7 @@ run = "$MORK_BUILD/ui-spike/normal/ui-spike"
 [tasks.inventory]
 description = "Run the client with the HUD; I opens the inventory, 1-8 hold a hotbar item"
 depends = ["build"]
-run = "$MORK_BUILD/ui-spike/normal/ui-spike --script ui/inventory.janet --hud ui/hud.janet"
+run = "scripts/inventory.sh"
 
 [tasks.inventory-shots]
 description = "Shoot the inventory open, selected with its destinations, with a tooltip and a menu, mid-drag fitting, blocked, merging and turned, after a split, off and onto the floor, mid-move and moved, filtered by the find box, played by keyboard, and the HUD alone"
@@ -44,17 +48,28 @@ run = "scripts/build.sh asan && scripts/adversarial.sh $SHOT_DIR/adversarial asa
 [tasks.bench]
 description = "Time the 200-item tree over 1200 frames and 5 seconds at the least"
 depends = ["build"]
-run = "scripts/shot.sh normal $SHOT_DIR/bench.png --script scripts/bench.janet --frames 1200 --seconds 5"
+run = "scripts/bench.sh $SHOT_DIR/bench.png"
 
 [tasks.abandon]
 description = "Check that hung scripts past their interrupt are abandoned at most three times"
 depends = ["build"]
 run = "scripts/abandon.sh $SHOT_DIR"
 
+[tasks.builtins]
+description = "Check that each Luau built-in the environment leaves out is refused, though the compiler has a fast call for it"
+depends = ["build"]
+env = { MORK_UI_HOST = "luau" }
+run = "scripts/builtins.sh $SHOT_DIR"
+
 [tasks.pause]
 description = "Check that pausing the client from outside leaves a busy UI running"
 depends = ["build"]
 run = "scripts/pause.sh $SHOT_DIR"
+
+[tasks.analyze]
+description = "Type-check the Luau UI and bench scripts against their view model and tree types"
+env = { MORK_UI_HOST = "luau" }
+run = "scripts/analyze.sh"
 
 [tasks.reload]
 description = "Check hot reload through a runaway and a broken script"

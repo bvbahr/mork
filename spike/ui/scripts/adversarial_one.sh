@@ -12,10 +12,10 @@ render_shots "$variant" "$0" "$@"
 frames=200
 cap_seconds=120
 name=$(echo "${script#"$here"/scripts/adversarial/}" | tr / _)
-name=${name%.janet}
+name=${name%."$script_ext"}
 log="$out/adv-$name.log"
-flags=$(sed -n 's/^# client flags: //p' "$script")
-expect=$(sed -n 's/^# expect: //p' "$script")
+flags=$(sed -n "s/^$comment client flags: //p" "$script")
+expect=$(sed -n "s/^$comment expect: //p" "$script")
 # A case that waits on its log is asked for its shot; its seconds only bound a case whose text
 # never comes.
 seconds=0

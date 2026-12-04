@@ -9,60 +9,6 @@ thread_local UiKeys ui_keys;
 // children's.
 enum { TOOLTIP_BRANCH = 0xF0000001u, MENU_BRANCH = 0xF0000002u, FOOTER_BRANCH = 0xF0000003u };
 
-static void bind(Janet *key, const char *name) {
-    *key = janet_ckeywordv(name);
-    janet_gcroot(*key);
-}
-
-void ui_tree_bind_keys(void) {
-    bind(&ui_keys.title, "title");
-    bind(&ui_keys.id, "id");
-    bind(&ui_keys.on_click, "on-click");
-    bind(&ui_keys.color, "color");
-    bind(&ui_keys.size, "size");
-    bind(&ui_keys.anchor, "anchor");
-    bind(&ui_keys.offset, "offset");
-    bind(&ui_keys.bare, "bare");
-    bind(&ui_keys.columns, "columns");
-    bind(&ui_keys.gap, "gap");
-    bind(&ui_keys.border, "border");
-    bind(&ui_keys.value, "value");
-    bind(&ui_keys.label, "label");
-    bind(&ui_keys.count, "count");
-    bind(&ui_keys.selected, "selected");
-    bind(&ui_keys.meter, "meter");
-    bind(&ui_keys.drag, "drag");
-    bind(&ui_keys.on_drop, "on-drop");
-    bind(&ui_keys.tooltip, "tooltip");
-    bind(&ui_keys.menu, "menu");
-    bind(&ui_keys.width, "width");
-    bind(&ui_keys.height, "height");
-    bind(&ui_keys.cell, "cell");
-    bind(&ui_keys.x, "x");
-    bind(&ui_keys.y, "y");
-    bind(&ui_keys.w, "w");
-    bind(&ui_keys.h, "h");
-    bind(&ui_keys.rotated, "rotated");
-    bind(&ui_keys.stack, "stack");
-    bind(&ui_keys.kind, "kind");
-    bind(&ui_keys.limit, "limit");
-    bind(&ui_keys.pile, "pile");
-    bind(&ui_keys.footprint, "footprint");
-    bind(&ui_keys.disabled, "disabled");
-    bind(&ui_keys.fill, "fill");
-    bind(&ui_keys.footer, "footer");
-    bind(&ui_keys.weight, "weight");
-    bind(&ui_keys.detail, "detail");
-    bind(&ui_keys.hint, "hint");
-    bind(&ui_keys.on_change, "on-change");
-    bind(&ui_keys.on_double_click, "on-double-click");
-    bind(&ui_keys.dimmed, "dimmed");
-    bind(&ui_keys.elapsed, "elapsed");
-    bind(&ui_keys.duration, "duration");
-    bind(&ui_keys.capacity, "capacity");
-    bind(&ui_keys.note, "note");
-}
-
 // --- per-frame identities ---------------------------------------------------------------------
 
 // A slot for the window keyed `key`: the one it had, else the least recently used. -1 when
@@ -83,27 +29,33 @@ static int take_window_slot(UiTreeBuilder *builder, uint64_t key) {
     return best;
 }
 
-UiTarget node_target(const Node *node, uint64_t id) {
-    return (UiTarget){.id = id, .on_click = node_attr(node, ui_keys.on_click),
-                      .on_double_click = node_attr(node, ui_keys.on_double_click), .drag = janet_wrap_nil(),
-                      .callback = janet_wrap_nil()};
+static UiKept keep_attr(const Node *node, UiKey key) {
+    UiScope scope = uv_scope();
+    UiKept kept = uv_keep(node_attr(node, key));
+    uv_unscope(scope);
+    return kept;
 }
 
-bool add_target(UiTreeBuilder *builder, const UiTarget *target) {
+bool add_target(UiTreeBuilder *builder, const Node *node, uint64_t id) {
     const uint64_t mask = UI_TREE_TARGET_SLOTS - 1;
-    for (uint64_t probe = target->id & mask;; probe = (probe + 1) & mask) {
+    for (uint64_t probe = id & mask;; probe = (probe + 1) & mask) {
         UiTarget *slot = &builder->targets[probe];
         if (slot->build != builder->build) {
-            *slot = *target;
-            slot->build = builder->build;
+            *slot = (UiTarget){.id = id,
+                               .build = builder->build,
+                               .on_click = keep_attr(node, ui_keys.on_click),
+                               .on_double_click = keep_attr(node, ui_keys.on_double_click),
+                               .drag = keep_attr(node, ui_keys.drag),
+                               .on_drop = keep_attr(node, ui_keys.on_drop),
+                               .on_change = keep_attr(node, ui_keys.on_change)};
             return true;
         }
-        if (slot->id == target->id) return false;
+        if (slot->id == id) return false;
     }
 }
 
 void ui_tree_forget_targets(UiTreeBuilder *builder) {
-    // Targets count only for the current build.
+    // Targets count only for the current build; what they held went with the VM.
     builder->build++;
 }
 
@@ -121,13 +73,13 @@ const UiTarget *ui_tree_target(const UiTreeBuilder *builder, uint64_t id) {
 // Where a container's children go: as they come, side by side, or into a grid's cells.
 typedef enum { FLOW_DOWN, FLOW_ACROSS, FLOW_CELLS } Flow;
 
-static void build_child(Walk *w, Janet child, int depth, uint64_t path) {
+static void build_child(Walk *w, UiValue child, int depth, uint64_t path) {
     // A string as a line of text, but not where only nodes of one tag go, which notes it bad.
-    if (janet_checktype(child, JANET_STRING) && !w->only_tag) {
+    UiBytes text;
+    if (!w->only_tag && uv_string(child, &text)) {
         if (!walk_visit(w)) return;
-        const uint8_t *text = janet_unwrap_string(child);
         uint32_t start = w->out->text_used;
-        if (walk_append_line(w, start, text, janet_string_length(text))) walk_add_cmd(w, DRAW_TEXT, start);
+        if (walk_append_line(w, start, text)) walk_add_cmd(w, DRAW_TEXT, start);
     } else {
         build_node(w, child, depth + 1, path);
     }
@@ -138,12 +90,13 @@ static void build_child(Walk *w, Janet child, int depth, uint64_t path) {
 static void build_flow(Walk *w, const Node *node, Flow flow, float gap, const char *only_tag, const char *only_why) {
     bool first = true;
     for (int32_t i = 0; i < node->child_count && !walk_stopped(w); i++) {
-        Janet child = node->children[i];
         // Skipped, so scripts can use `when`; still a visit, so a list of nils costs.
-        if (janet_checktype(child, JANET_NIL)) {
+        if (uv_child_is_nil(node, i)) {
             walk_visit(w);
             continue;
         }
+        UiScope scope = uv_scope();
+        UiValue child = uv_list_at(node->children, i);
         if (flow == FLOW_CELLS) {
             walk_add_cmd(w, DRAW_GRID_CELL, w->out->text_used);
         } else if (flow == FLOW_ACROSS && !first) {
@@ -154,6 +107,7 @@ static void build_flow(Walk *w, const Node *node, Flow flow, float gap, const ch
         w->only_why = only_why;
         build_child(w, child, node->depth, node_id_child(node->path, (uint32_t)i));
         w->only_tag = NULL;
+        uv_unscope(scope);
     }
 }
 
@@ -171,7 +125,7 @@ void build_only(Walk *w, const Node *node, const char *tag, const char *why) {
 
 int32_t count_children(const Node *node) {
     int32_t count = 0;
-    for (int32_t i = 0; i < node->child_count; i++) count += !janet_checktype(node->children[i], JANET_NIL);
+    for (int32_t i = 0; i < node->child_count; i++) count += !uv_child_is_nil(node, i);
     return count;
 }
 
@@ -189,29 +143,33 @@ void walk_leave_table(Walk *w) {
 }
 
 // A tree, a :tooltip or a :menu: one node, or a sequence of them.
-static void build_nodes(Walk *w, Janet value, int depth, uint64_t path) {
-    const Janet *items;
+static void build_nodes(Walk *w, UiValue value, int depth, uint64_t path) {
+    UiBytes tag;
+    UiList items;
     int32_t count;
-    if (janet_indexed_view(value, &items, &count) && count > 0 && janet_checktype(items[0], JANET_KEYWORD)) {
+    if (uv_tag_of(value, &tag)) {
         build_child(w, value, depth, path);
         return;
     }
-    if (!janet_indexed_view(value, &items, &count)) {
+    if (!uv_list(value, &items, &count)) {
         walk_bad(w, "expected a node or a sequence of nodes", value);
         return;
     }
     for (int32_t i = 0; i < count && !walk_stopped(w); i++) {
-        if (janet_checktype(items[i], JANET_NIL)) {
+        UiScope scope = uv_scope();
+        UiValue item = uv_list_at(items, i);
+        if (uv_is_skipped(item)) {
             walk_visit(w);
-            continue;
+        } else {
+            build_child(w, item, depth, node_id_child(path, (uint32_t)i));
         }
-        build_child(w, items[i], depth, node_id_child(path, (uint32_t)i));
+        uv_unscope(scope);
     }
 }
 
 // Opens a block that the render thread may skip whole; the walk visits it either way. Both ends
 // carry `id`.
-static void build_block(Walk *w, DrawOp begin, DrawOp end, uint64_t id, Janet value, int depth, uint64_t path) {
+static void build_block(Walk *w, DrawOp begin, DrawOp end, uint64_t id, UiValue value, int depth, uint64_t path) {
     if (!walk_visit(w)) return;
     uint32_t open = walk_add_cmd(w, begin, w->out->text_used);
     w->out->cmds[open].id = id;
@@ -222,13 +180,13 @@ static void build_block(Walk *w, DrawOp begin, DrawOp end, uint64_t id, Janet va
 }
 
 void build_item_extras(Walk *w, const Node *node, uint64_t id, uint32_t item_cmd) {
-    Janet menu = node_attr(node, ui_keys.menu);
-    if (!janet_checktype(menu, JANET_NIL)) {
+    UiValue menu = node_attr(node, ui_keys.menu);
+    if (!uv_is_skipped(menu)) {
         w->out->cmds[item_cmd].flags |= DRAW_FLAG_MENU;
         build_block(w, DRAW_MENU, DRAW_MENU_END, id, menu, node->depth, node_id_child(node->path, MENU_BRANCH));
     }
-    Janet tooltip = node_attr(node, ui_keys.tooltip);
-    if (!janet_checktype(tooltip, JANET_NIL)) {
+    UiValue tooltip = node_attr(node, ui_keys.tooltip);
+    if (!uv_is_skipped(tooltip)) {
         build_block(w, DRAW_TOOLTIP, DRAW_TOOLTIP_END, id, tooltip, node->depth,
                     node_id_child(node->path, TOOLTIP_BRANCH));
     }
@@ -252,8 +210,8 @@ static bool read_placement(const Node *node, DrawWindowPlacement *placement) {
 }
 
 static void build_window(Walk *w, const Node *node) {
-    Janet title = node_attr(node, ui_keys.title);
-    if (!janet_checktype(title, JANET_STRING)) {
+    UiBytes title;
+    if (!uv_string(node_attr(node, ui_keys.title), &title)) {
         walk_bad(w, ":window needs a string :title", node->value);
         return;
     }
@@ -262,10 +220,9 @@ static void build_window(Walk *w, const Node *node) {
         walk_bad(w, ":anchor, :offset, :size and :fill are [x y] pairs of numbers", node->value);
         return;
     }
-    const uint8_t *title_text = janet_unwrap_string(title);
     uint64_t key;
-    if (janet_checktype(node_attr(node, ui_keys.id), JANET_NIL)) {
-        key = node_id_explicit(NODE_ID_TITLE, title_text, (size_t)janet_string_length(title_text));
+    if (uv_is_nil(node_attr(node, ui_keys.id))) {
+        key = node_id_explicit(NODE_ID_TITLE, title.bytes, (size_t)title.length);
     } else if (!node_identity(node, &key)) {
         walk_bad(w, ":window's :id must be a keyword or string", node->value);
         return;
@@ -280,7 +237,7 @@ static void build_window(Walk *w, const Node *node) {
         return;
     }
     uint32_t start = w->out->text_used;
-    if (!walk_append_label(w, title_text, janet_string_length(title_text), DRAW_LIST_MAX_TITLE, "(untitled)")) return;
+    if (!walk_append_label(w, title, DRAW_LIST_MAX_TITLE, "(untitled)")) return;
     w->out->windows[slot] = placement;
     uint32_t begin = walk_add_cmd(w, DRAW_WINDOW, start);
     w->out->cmds[begin].slot = (uint8_t)slot;
@@ -364,8 +321,8 @@ static void build_panes(Walk *w, const Node *node) {
     build_only(w, node, "pane", "only :pane nodes lie in :panes");
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_PANES_END, w->out->text_used);
     walk_leave_table(w);
-    Janet footer = node_attr(node, ui_keys.footer);
-    if (!janet_checktype(footer, JANET_NIL)) {
+    UiValue footer = node_attr(node, ui_keys.footer);
+    if (!uv_is_skipped(footer)) {
         build_block(w, DRAW_FOOTER, DRAW_FOOTER_END, id, footer, node->depth, node_id_child(node->path, FOOTER_BRANCH));
     }
 }
@@ -393,26 +350,6 @@ static void build_pane(Walk *w, const Node *node) {
 }
 
 // --- nodes ------------------------------------------------------------------------------------
-
-static bool parse_node(Janet value, Node *node, const char **why) {
-    const Janet *items;
-    int32_t count;
-    if (!janet_indexed_view(value, &items, &count) || count == 0) {
-        *why = "not a non-empty tuple";
-        return false;
-    }
-    if (!janet_checktype(items[0], JANET_KEYWORD)) {
-        *why = "tag is not a keyword";
-        return false;
-    }
-    node->value = value;
-    node->tag = items[0];
-    bool has_attrs = count > 1 && janet_checktypes(items[1], JANET_TFLAG_DICTIONARY);
-    node->attrs = has_attrs ? items[1] : janet_wrap_nil();
-    node->children = items + (has_attrs ? 2 : 1);
-    node->child_count = count - (has_attrs ? 2 : 1);
-    return true;
-}
 
 typedef struct NodeKind {
     const char *tag;
@@ -447,7 +384,11 @@ static const NodeKind kinds[] = {
     {"input", build_input},
 };
 
-void build_node(Walk *w, Janet value, int depth, uint64_t path) {
+static bool tag_is(UiBytes tag, const char *name) {
+    return (size_t)tag.length == strlen(name) && memcmp(tag.bytes, name, (size_t)tag.length) == 0;
+}
+
+static void build_node_scoped(Walk *w, UiValue value, int depth, uint64_t path) {
     if (!walk_visit(w)) return;
     if (depth > DRAW_LIST_MAX_DEPTH) {
         walk_bad(w, "nested too deep", value);
@@ -455,19 +396,19 @@ void build_node(Walk *w, Janet value, int depth, uint64_t path) {
     }
     Node node = {.depth = depth, .path = path};
     const char *why;
-    if (!parse_node(value, &node, &why)) {
+    if (!uv_node(value, &node, &why)) {
         walk_bad(w, why, value);
         return;
     }
     const char *only_tag = w->only_tag;
     w->only_tag = NULL;
-    if (only_tag && !janet_keyeq(node.tag, only_tag)) {
+    if (only_tag && !tag_is(node.tag, only_tag)) {
         walk_bad(w, w->only_why, value);
         return;
     }
     w->placed = only_tag != NULL;
     for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
-        if (janet_keyeq(node.tag, kinds[k].tag)) {
+        if (tag_is(node.tag, kinds[k].tag)) {
             kinds[k].build(w, &node);
             return;
         }
@@ -475,7 +416,13 @@ void build_node(Walk *w, Janet value, int depth, uint64_t path) {
     walk_bad(w, "unknown tag", value);
 }
 
-void ui_tree_build(UiTreeBuilder *builder, Janet tree, DrawList *out) {
+void build_node(Walk *w, UiValue value, int depth, uint64_t path) {
+    UiScope scope = uv_scope();
+    build_node_scoped(w, value, depth, path);
+    uv_unscope(scope);
+}
+
+void ui_tree_build(UiTreeBuilder *builder, UiValue tree, DrawList *out) {
     builder->build++;
     out->cmd_count = 0;
     out->text_used = 0;

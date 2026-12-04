@@ -24,17 +24,17 @@ fi
 echo "adversarial: $(grep -c ': client ok:' "$out/adversarial/adversarial.txt") scripts ok"
 
 # Bounded by time too: headless frames are so short that 600 of them leave the script a handful.
-"$here/scripts/shot.sh" "$variant" "$out/bench.png" --script "$here/scripts/bench.janet" --frames 600 --seconds 3 \
+"$here/scripts/shot.sh" "$variant" "$out/bench.png" --script "$here/scripts/bench.$script_ext" --frames 600 --seconds 3 \
     > "$out/bench.log" 2>&1 &
 bench=$!
 pids=""
-for check in reload abandon pause; do
+for check in reload abandon pause builtins; do
     "$here/scripts/$check.sh" "$out" "$variant" > "$out/$check.txt" 2>&1 &
     pids="$pids $!"
 done
 if wait "$bench" && ! grep -q '^ui script:' "$out/bench.log"; then echo "bench: ok"; else echo "bench: FAILED"; status=1; fi
 grep '^render:' "$out/bench.log" || true
 for pid in $pids; do wait "$pid" || status=1; done
-cat "$out/reload.txt" "$out/abandon.txt" "$out/pause.txt"
+cat "$out/reload.txt" "$out/abandon.txt" "$out/pause.txt" "$out/builtins.txt"
 echo "suite: $(echo "$(date +%s.%N) - $started" | bc | cut -d. -f1) s wall"
 exit $status

@@ -7,7 +7,7 @@ read_if:
   - you give UI scripts new node kinds or intents
 refs:
   - spike/ui/src/ui_supervisor.c#ui_supervisor_frame
-  - spike/ui/src/janet_host.c#janet_host_frame
+  - spike/ui/src/janet_host.c#script_host_frame
   - spike/ui/src/draw_list.h
 ---
 

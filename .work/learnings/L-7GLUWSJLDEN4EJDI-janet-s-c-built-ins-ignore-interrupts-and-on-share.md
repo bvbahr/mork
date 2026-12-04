@@ -4,7 +4,7 @@ read_if:
   - you host Janet scripts
   - a script hang survives the watchdog
 refs:
-  - spike/ui/src/janet_host.c#janet_host_park
+  - spike/ui/src/janet_host.c#script_host_park
 ---
 
 # L-7GLUWSJLDEN4EJDI Janet's C built-ins ignore interrupts, and on shared-subtree data they run unbounded; stopped scripts must be parked, not retried
