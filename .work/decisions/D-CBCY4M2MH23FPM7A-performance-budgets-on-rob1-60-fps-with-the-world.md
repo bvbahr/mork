@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-04
 read_if:
   - you measure a frame, a tick, memory, bandwidth or load time against a target
