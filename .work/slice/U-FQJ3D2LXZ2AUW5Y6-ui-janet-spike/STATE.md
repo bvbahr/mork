@@ -57,3 +57,4 @@ Step 4 (owner approved): skelly-style inventory: sized items on grids with rotat
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 independent review of the step-2 host found client crashes (ImGui asserts on titles/ids, window-count overflow), hangs in uninterruptible C built-ins (deep compare on DAGs) and in the walker (shared subtrees), and over-eager parking; report in host-review.md
 - 2026-12-04 owner (BR): the UI Janet VM runs on its own thread; the render thread draws the last good draw list, so a hung script freezes the UI, not the client. Step 2b started
+- 2026-12-04 skelly's inventory UI studied (skelly-inventory.md): three panes, engine-built vicinity and options, timed move jobs, reworked mistakes; footprint grids already chosen for step 4
