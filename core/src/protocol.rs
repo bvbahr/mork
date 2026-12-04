@@ -54,12 +54,25 @@ pub enum Message {
     Bye,
     /// Asks for the state of a chunk, and for its edits and digests from then on. Without `full`,
     /// an unedited chunk is answered with its hash alone, as the client generates it itself.
-    Want { pos: ChunkPos, full: bool },
-    Welcome { tick_hz: u32, tick: u64, terrain_seed: u64 },
+    Want {
+        pos: ChunkPos,
+        full: bool,
+    },
+    Welcome {
+        tick_hz: u32,
+        tick: u64,
+        terrain_seed: u64,
+    },
     /// The answer to a `Want`: the state, and the whole chunk (`world::codec`) unless it is unedited
     /// and was not asked for in full.
-    ChunkState { pos: ChunkPos, state: ChunkState, payload: Vec<u8> },
-    Tick { tick: u64 },
+    ChunkState {
+        pos: ChunkPos,
+        state: ChunkState,
+        payload: Vec<u8>,
+    },
+    Tick {
+        tick: u64,
+    },
     Edit(EditEvent),
     Digests(Vec<ChunkDigest>),
 }
@@ -79,18 +92,9 @@ pub enum Tag {
 
 impl Tag {
     pub fn from_byte(byte: u8) -> Option<Self> {
-        [
-            Self::Hello,
-            Self::Bye,
-            Self::Want,
-            Self::Welcome,
-            Self::ChunkState,
-            Self::Tick,
-            Self::Edit,
-            Self::Digests,
-        ]
-        .into_iter()
-        .find(|tag| *tag as u8 == byte)
+        [Self::Hello, Self::Bye, Self::Want, Self::Welcome, Self::ChunkState, Self::Tick, Self::Edit, Self::Digests]
+            .into_iter()
+            .find(|tag| *tag as u8 == byte)
     }
 
     /// The bytes of the body that follow the tag, before any payload.
@@ -335,8 +339,8 @@ mod tests {
 
     #[test]
     fn a_payload_longer_than_a_chunk_can_be_is_refused() {
-        let mut bytes = Message::ChunkState { pos: pos(), state: ChunkState { version: 1, hash: 1 }, payload: vec![0] }
-            .encode();
+        let mut bytes =
+            Message::ChunkState { pos: pos(), state: ChunkState { version: 1, hash: 1 }, payload: vec![0] }.encode();
         let at = 1 + Tag::ChunkState.fixed_body_len() - 4;
         bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(Tag::ChunkState.trailing_len(&bytes[1..]), None);

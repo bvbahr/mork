@@ -21,7 +21,10 @@ pub enum Command {
     Connect(SocketAddr),
     Disconnect,
     /// Ask the server for a chunk, and its edits from then on.
-    Want { pos: ChunkPos, full: bool },
+    Want {
+        pos: ChunkPos,
+        full: bool,
+    },
 }
 
 /// Runtime to API thread.
@@ -36,10 +39,17 @@ pub enum Event {
     Closed,
     Failed(MorkFailure),
     /// The server's answer to a `Want`: the chunk's state, and the whole chunk when it sent one.
-    ChunkState { pos: ChunkPos, state: ChunkState, parcel: Option<Parcel> },
+    ChunkState {
+        pos: ChunkPos,
+        state: ChunkState,
+        parcel: Option<Parcel>,
+    },
     Edit(EditEvent),
     /// What the server says a chunk is now, to be compared with what the client holds.
-    Digest { pos: ChunkPos, state: ChunkState },
+    Digest {
+        pos: ChunkPos,
+        state: ChunkState,
+    },
 }
 
 /// Room for a window's worth of wants and answers between two pumps.

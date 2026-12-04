@@ -135,8 +135,12 @@ impl SlotState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The chunk came out with the expected hash.
-    Ready { hash: u64 },
-    Mismatch { hash: u64 },
+    Ready {
+        hash: u64,
+    },
+    Mismatch {
+        hash: u64,
+    },
     Failed,
     Cancelled,
 }
@@ -225,7 +229,14 @@ impl Session {
         // every slot header (all atomics), so zeroing the headers sets them up.
         unsafe {
             block.write_bytes(0, layout.payloads_offset);
-            session.write(Session { cancel_all: AtomicU32::new(0), base: block, slots, width, kinds: announcement.block_kinds, layout });
+            session.write(Session {
+                cancel_all: AtomicU32::new(0),
+                base: block,
+                slots,
+                width,
+                kinds: announcement.block_kinds,
+                layout,
+            });
         }
         Some(session)
     }
@@ -243,6 +254,7 @@ impl Session {
         self.kinds
     }
 
+    #[allow(clippy::cast_ptr_alignment)] // the block is 64-byte aligned and the offset keeps headers aligned
     fn header(&self, slot: u32) -> &SlotHeader {
         assert!(slot < self.slots, "slot {slot} is outside the session");
         // SAFETY: init reserved a header per slot, aligned, inside the block.
@@ -474,7 +486,6 @@ mod tests {
         assert!(!api.request(0, &job, 11), "a requested slot cannot be requested again");
         assert_eq!((api.job(0), api.state(0), api.requested_ns(0)), (job, SlotState::Queued, 11));
         assert!(!api.release(0), "only a delivered slot can be released");
-        drop(api);
         // SAFETY: allocated above with this layout.
         unsafe { dealloc(block, memory) };
     }

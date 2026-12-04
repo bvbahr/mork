@@ -10,6 +10,10 @@ use serde::de::DeserializeOwned;
 
 use crate::protocol::MAX_DIGESTS;
 
+/// A tick's digests fit one datagram.
+#[allow(clippy::cast_possible_truncation)] // 40
+const MAX_DIGESTS_PER_TICK: u32 = MAX_DIGESTS as u32;
+
 /// The fastest tick the tick loop's timer can keep: its resolution is a millisecond.
 pub const MAX_TICK_HZ: u32 = 1000;
 
@@ -133,7 +137,7 @@ impl Content for ServerContent {
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         within("world.max_subscriptions", world.max_subscriptions, MAX_SUBSCRIPTIONS)?;
-        within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS as u32)?;
+        within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)
     }
 }
@@ -253,7 +257,7 @@ mod tests {
 
     #[test]
     fn the_worlds_limits_are_checked() {
-        let digests = MAX_DIGESTS as u32;
+        let digests = MAX_DIGESTS_PER_TICK;
         let checked = |world: String| server(20, 5000, &world).is_ok();
         assert!(checked(world(1, 1, 1, 1)));
         assert!(checked(world(MAX_EDITED_CHUNKS, MAX_SUBSCRIPTIONS, digests, MAX_STREAM_KBIT_PER_S)));

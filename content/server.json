@@ -1,5 +1,5 @@
 {
-  "tick_hz": 20,
+  "tick_hz": 30,
   "port": 7777,
   "threads": 2,
   "idle_timeout_ms": 10000,

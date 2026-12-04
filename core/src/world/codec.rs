@@ -54,14 +54,14 @@ pub fn decode(bytes: &[u8], kinds: u32, out: &mut Blocks) -> Result<(), CodecErr
     let known = |block: BlockId| if u32::from(block) < kinds { Ok(block) } else { Err(CodecError::UnknownBlock) };
     match format {
         RAW if body.len() == VOLUME * 2 => {
-            for (block, pair) in out.iter_mut().zip(body.chunks_exact(2)) {
-                *block = known(BlockId::from_le_bytes([pair[0], pair[1]]))?;
+            for (block, pair) in out.iter_mut().zip(body.as_chunks::<2>().0) {
+                *block = known(BlockId::from_le_bytes(*pair))?;
             }
             Ok(())
         }
         RUNS if body.len() % RUN_BYTES == 0 => {
             let mut at = 0usize;
-            for run in body.chunks_exact(RUN_BYTES) {
+            for run in body.as_chunks::<RUN_BYTES>().0 {
                 let block = known(BlockId::from_le_bytes([run[0], run[1]]))?;
                 let count = usize::from(u16::from_le_bytes([run[2], run[3]]));
                 let end = at.checked_add(count).filter(|&end| end <= VOLUME).ok_or(CodecError::Malformed)?;

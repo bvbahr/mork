@@ -50,8 +50,8 @@ impl VoxelWidth {
                 }
             }
             Self::Two => {
-                for (pair, &id) in out.chunks_exact_mut(2).zip(blocks) {
-                    pair.copy_from_slice(&id.to_le_bytes());
+                for (pair, &id) in out.as_chunks_mut::<2>().0.iter_mut().zip(blocks) {
+                    *pair = id.to_le_bytes();
                 }
             }
         }

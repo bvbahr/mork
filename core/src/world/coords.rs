@@ -37,11 +37,7 @@ impl ChunkPos {
     /// The world position of the voxel at local `index`.
     pub const fn voxel(self, index: usize) -> VoxelPos {
         let (x, y, z) = local_xyz(index);
-        VoxelPos {
-            x: (self.x << SHIFT) + x as i32,
-            y: (self.y << SHIFT) + y as i32,
-            z: (self.z << SHIFT) + z as i32,
-        }
+        VoxelPos { x: (self.x << SHIFT) + x as i32, y: (self.y << SHIFT) + y as i32, z: (self.z << SHIFT) + z as i32 }
     }
 
     /// Whether the chunk lies inside the world's vertical range.

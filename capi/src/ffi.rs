@@ -357,14 +357,18 @@ pub unsafe extern "C" fn mork_core_want_chunk(core: *mut MorkCore, x: i32, y: i3
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
 #[must_use = "a refusal means `out` was not written"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_chunk(core: *mut MorkCore, x: i32, y: i32, z: i32, out: *mut MorkChunk) -> MorkResult {
+pub unsafe extern "C" fn mork_core_chunk(
+    core: *mut MorkCore,
+    x: i32,
+    y: i32,
+    z: i32,
+    out: *mut MorkChunk,
+) -> MorkResult {
     if out.is_null() {
         return MorkResult::BadArgument;
     }
     // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
-    unsafe {
-        enter(core, |api| deliver(out, api.chunk(ChunkPos::new(x, y, z)).map(MorkChunk::from)))
-    }
+    unsafe { enter(core, |api| deliver(out, api.chunk(ChunkPos::new(x, y, z)).map(MorkChunk::from))) }
 }
 
 /// Stops the runtime and lets another core be initialised. The block is the client's to free

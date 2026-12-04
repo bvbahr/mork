@@ -57,7 +57,7 @@ fn lattice(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u32 {
 fn smooth(t: u32, shift: u32) -> u32 {
     let s = 1u64 << shift;
     let t = u64::from(t);
-    (t * t * (3 * s - 2 * t) >> (2 * shift)) as u32
+    ((t * t * (3 * s - 2 * t)) >> (2 * shift)) as u32
 }
 
 fn lerp(a: u32, b: u32, t: u32, shift: u32) -> u32 {
@@ -223,7 +223,7 @@ pub fn plot_building(seed: u64, px: i32, pz: i32) -> Option<Building> {
     let plot = 1 << PLOT_SHIFT;
     let width = 12 + ((h >> 8) % 28) as i32;
     let depth = 12 + ((h >> 16) % 28) as i32;
-    let storeys = if (h >> 24) % 4 == 0 { 10 + ((h >> 28) % 21) as i32 } else { 1 + ((h >> 28) % 4) as i32 };
+    let storeys = if (h >> 24).is_multiple_of(4) { 10 + ((h >> 28) % 21) as i32 } else { 1 + ((h >> 28) % 4) as i32 };
     let min_x = (px << PLOT_SHIFT) + PLOT_MARGIN + ((h >> 36) % (plot - 2 * PLOT_MARGIN - width) as u64) as i32;
     let min_z = (pz << PLOT_SHIFT) + PLOT_MARGIN + ((h >> 46) % (plot - 2 * PLOT_MARGIN - depth) as u64) as i32;
     let base = surface_height(seed, min_x + width / 2, min_z + depth / 2);
@@ -426,12 +426,9 @@ mod tests {
         for cz in 0..n {
             for cy in 0..n {
                 for cx in 0..n {
-                    let pos = VoxelPos::new(
-                        base.x + cx * EDGE as i32,
-                        base.y + cy * EDGE as i32,
-                        base.z + cz * EDGE as i32,
-                    )
-                    .chunk();
+                    let pos =
+                        VoxelPos::new(base.x + cx * EDGE as i32, base.y + cy * EDGE as i32, base.z + cz * EDGE as i32)
+                            .chunk();
                     generator.generate_chunk(seed, pos, &mut out);
                     for (i, &block) in out.iter().enumerate() {
                         let v = pos.voxel(i);

@@ -12,6 +12,8 @@ use super::coords::{ChunkPos, VOLUME, VoxelPos};
 use super::hash::chunk_hash;
 use super::worldgen::Generator;
 
+const _: () = assert!(VOLUME <= 1 << 16, "an edit names its voxel in sixteen bits");
+
 /// What a chunk is at a moment: how many times it has been edited, and the hash of its blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChunkState {
@@ -66,11 +68,7 @@ pub struct ChunkStore {
 impl ChunkStore {
     /// A store with room for `capacity` edited chunks, all allocated now.
     pub fn new(terrain_seed: u64, capacity: usize) -> Self {
-        Self {
-            terrain_seed,
-            edited: HashMap::with_capacity(capacity),
-            pool: (0..capacity).map(|_| air()).collect(),
-        }
+        Self { terrain_seed, edited: HashMap::with_capacity(capacity), pool: (0..capacity).map(|_| air()).collect() }
     }
 
     pub fn terrain_seed(&self) -> u64 {
@@ -126,7 +124,6 @@ impl ChunkStore {
         chunk.version += 1;
         chunk.hash = chunk_hash(chunk.blocks.iter().copied());
         let index = u16::try_from(index).expect("a chunk has fewer than 65536 voxels");
-        const _: () = assert!(VOLUME <= 1 << 16);
         Ok(Some(EditEvent { pos, version: chunk.version, index, block, hash: chunk.hash }))
     }
 }
@@ -188,7 +185,10 @@ mod tests {
     fn edits_outside_the_world_or_the_palette_or_the_pool_are_refused() {
         let mut store = ChunkStore::new(SEED, 1);
         assert_eq!(store.edit(VoxelPos::new(0, super::super::coords::MAX_Y, 0), STONE), Err(EditError::OutOfWorld));
-        assert_eq!(store.edit(VoxelPos::new(0, 0, 0), BlockId::try_from(KINDS).expect("small")), Err(EditError::UnknownBlock));
+        assert_eq!(
+            store.edit(VoxelPos::new(0, 0, 0), BlockId::try_from(KINDS).expect("small")),
+            Err(EditError::UnknownBlock)
+        );
         let at = |x| VoxelPos::new(x * 16, 0, 0);
         let changing = |at: VoxelPos| {
             let there = generated_chunk(SEED, at.chunk())[at.index()];

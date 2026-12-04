@@ -41,11 +41,9 @@ impl Default for Inbox {
 
 impl Inbox {
     pub fn new() -> Self {
-        let inbox = Self {
-            buffers: std::array::from_fn(|_| UnsafeCell::new([0; MAX_ENCODED_BYTES])),
-            free: Ring::new(),
-        };
-        for buffer in 0..INBOX_BUFFERS as u32 {
+        let inbox =
+            Self { buffers: std::array::from_fn(|_| UnsafeCell::new([0; MAX_ENCODED_BYTES])), free: Ring::new() };
+        for buffer in 0..u32::try_from(INBOX_BUFFERS).expect("a handful of buffers") {
             assert!(inbox.free.push(buffer), "the ring holds one index per buffer");
         }
         inbox
@@ -59,7 +57,13 @@ impl Inbox {
         }
         let buffer = self.free.pop()?;
         // SAFETY: the index came off the free ring, so this thread owns the buffer.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.buffers[buffer as usize].get().cast::<u8>(), bytes.len()) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                self.buffers[buffer as usize].get().cast::<u8>(),
+                bytes.len(),
+            );
+        }
         Some(Parcel { buffer, len: u32::try_from(bytes.len()).expect("a chunk fits a u32") })
     }
 
@@ -70,7 +74,9 @@ impl Inbox {
     /// until the worker's job has finished.
     pub unsafe fn read(&self, parcel: Parcel) -> &[u8] {
         // SAFETY: from the caller; nobody writes a buffer that is claimed.
-        unsafe { std::slice::from_raw_parts(self.buffers[parcel.buffer as usize].get().cast::<u8>(), parcel.len as usize) }
+        unsafe {
+            std::slice::from_raw_parts(self.buffers[parcel.buffer as usize].get().cast::<u8>(), parcel.len as usize)
+        }
     }
 
     /// API thread: gives the buffer back to the network task.
@@ -86,7 +92,9 @@ mod tests {
     #[test]
     fn a_buffer_is_not_reused_until_it_is_freed() {
         let inbox = Inbox::new();
-        let parcels: Vec<Parcel> = (0..INBOX_BUFFERS).map(|i| inbox.put(&[i as u8; 3]).expect("a free buffer")).collect();
+        let parcels: Vec<Parcel> = (0..INBOX_BUFFERS)
+            .map(|i| inbox.put(&[u8::try_from(i).expect("few"); 3]).expect("a free buffer"))
+            .collect();
         assert!(inbox.put(&[0]).is_none());
         // SAFETY: nothing frees or reuses the buffers during the test.
         assert_eq!(unsafe { inbox.read(parcels[5]) }, [5, 5, 5]);

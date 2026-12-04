@@ -3,8 +3,8 @@
 //! two threads share lives in a client-owned block, networking runs on the core's own runtime, and
 //! the C side only pumps (D-WAITJHUJJGGWCIPM).
 
-pub mod content;
 pub mod clock;
+pub mod content;
 mod fifo;
 mod inbox;
 pub mod metrics;

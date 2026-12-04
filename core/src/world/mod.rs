@@ -1,6 +1,17 @@
 //! The world: what the server generates from the terrain seed and edits, and what a client holds
 //! of it. Chunk and block types here are shared by both; the server's store is `store`.
 
+// Voxel and noise arithmetic is integer-only and moves between signed coordinates, unsigned hashes
+// and indices by design; every such cast is bounded by the chunk and world sizes, and the tests pin
+// the results. Spelling each one out would bury the arithmetic.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names,
+    clippy::manual_midpoint
+)]
+
 pub mod block;
 pub mod chunk;
 pub mod codec;

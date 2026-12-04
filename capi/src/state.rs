@@ -290,17 +290,24 @@ impl CoreApi {
         }
         self.end_session();
         self.pool.stop();
-        for worker in self.workers.drain(..) {
+        for worker in std::mem::take(&mut self.workers) {
             // A worker that panicked has already aborted the process.
             let _ = worker.join();
         }
+        // SAFETY: the pool lives in the client's block, which is freed without running drops, so
+        // its heap parts are released here. The workers are joined and the session is over, so
+        // nothing uses the pool again; `runtime` being taken below guards a second shutdown.
+        unsafe { std::ptr::drop_in_place(std::ptr::from_ref(self.pool).cast_mut()) };
         // Dropping the runtime waits for its threads, so no task outlives the block.
         drop(self.runtime.take());
         self.link = None;
     }
 
     /// What the block of a session of this size must be like.
-    pub fn session_footprint(spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> Result<MorkFootprint, MorkResult> {
+    pub fn session_footprint(
+        spec: &MorkSessionSpec,
+        announcement: &MorkAnnouncement,
+    ) -> Result<MorkFootprint, MorkResult> {
         let bytes = session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?;
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }

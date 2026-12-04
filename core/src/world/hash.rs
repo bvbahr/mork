@@ -8,9 +8,10 @@ const PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// FNV-1a over the blocks as little-endian `u16`s, whatever width a store keeps them in.
 pub fn chunk_hash(blocks: impl IntoIterator<Item = BlockId>) -> u64 {
-    blocks.into_iter().flat_map(BlockId::to_le_bytes).fold(OFFSET_BASIS, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
-    })
+    blocks
+        .into_iter()
+        .flat_map(BlockId::to_le_bytes)
+        .fold(OFFSET_BASIS, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(PRIME))
 }
 
 #[cfg(test)]

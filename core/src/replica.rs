@@ -9,8 +9,8 @@
 
 use std::collections::HashMap;
 
-use crate::inbox::Parcel;
 use crate::clock;
+use crate::inbox::Parcel;
 use crate::session::{ApiSide, Job, JobKind, SlotState};
 use crate::shared::{Command, Event, Shared};
 use crate::workers::Pool;
@@ -178,10 +178,8 @@ impl Replica {
         if entry.server.is_none_or(|known| state.version >= known.version) {
             entry.server = Some(state);
         }
-        if let Some(parcel) = parcel {
-            if let Some((older, _)) = entry.parcel.replace((parcel, state)) {
-                self.shared.inbox.free(older.buffer);
-            }
+        if let Some((older, _)) = parcel.and_then(|parcel| entry.parcel.replace((parcel, state))) {
+            self.shared.inbox.free(older.buffer);
         }
         self.reconcile(index);
     }
@@ -191,8 +189,9 @@ impl Replica {
         let entry = &self.entries[index];
         let follows = entry.resident.is_some_and(|held| held.state.version + 1 == edit.version);
         let target = ChunkState { version: edit.version, hash: edit.hash };
-        if follows && entry.inflight.is_none() && entry.parcel.is_none() && entry.server.is_none_or(|s| s.version < edit.version)
-        {
+        // A digest may have told of this version before its edit arrived; the edit still applies.
+        let unseen = entry.server.is_none_or(|known| known.version <= edit.version);
+        if follows && unseen && entry.inflight.is_none() && entry.parcel.is_none() {
             let source = entry.resident.map(|held| held.slot).expect("`follows` needs a held chunk");
             let job = Job {
                 kind: JobKind::Edit,
@@ -304,7 +303,8 @@ impl Replica {
             return false;
         }
         self.owner[slot as usize] = u32::try_from(index).expect("the window is small");
-        self.entries[index].inflight = Some(Inflight { target: ChunkState { version: job.version, hash: job.expected_hash } });
+        self.entries[index].inflight =
+            Some(Inflight { target: ChunkState { version: job.version, hash: job.expected_hash } });
         true
     }
 
