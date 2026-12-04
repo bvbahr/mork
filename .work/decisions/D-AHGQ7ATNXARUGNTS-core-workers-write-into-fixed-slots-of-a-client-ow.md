@@ -5,8 +5,8 @@ read_if:
   - you write output from core worker threads into client memory
   - you stream or mesh chunks, or cancel work on disconnect
 refs:
-  - spike/workers/core/src/session.rs
-  - spike/workers/core/src/pool.rs
+  - core/src/session.rs
+  - core/src/workers.rs#Pool
 ---
 
 # D-AHGQ7ATNXARUGNTS Core workers write into fixed slots of a client-owned session block, published once by the pump

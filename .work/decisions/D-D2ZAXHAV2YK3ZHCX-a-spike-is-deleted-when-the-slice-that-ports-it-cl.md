@@ -19,4 +19,4 @@ Each spike is deleted in the commit that closes the slice porting it (owner, 202
 Code that breaks the pillars by design, left beside the real code, is copied as if it were the real code. History keeps every spike reachable for whoever needs it.
 
 ## Consequences
-spike/stack goes now; spike/workers and spike/chunk-light go once their remaining records point at the core instead; spike/actors goes with the composer slice; spike/ui goes with the UI host slice.
+spike/stack goes now; spike/workers goes once its records point at the core or a commit; spike/chunk-light goes with the terrain slice; spike/actors goes with the composer slice; spike/ui goes with the UI host slice.
