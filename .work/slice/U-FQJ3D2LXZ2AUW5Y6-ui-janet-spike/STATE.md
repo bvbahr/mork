@@ -44,8 +44,10 @@ Independent adversarial review of the host (escape and DoS hunting). Then step 3
 -->
 - [ ] learning: this sokol drops simgui_render (simgui_flush before the pass, simgui_draw inside); sokol_app needs gnu17; injected ImGui clicks land three frames later
 - [ ] learning: Janet stopped by the watchdog or memory limit is parked until its file changes, not re-run, or it hitches every frame; long C built-ins (string/repeat, fillers, sort on large input) stay a residual hitch risk bounded only by memory
+- [ ] decision: UI Janet VM on its own thread, lowered into a bounded C draw list; only the draw list reaches ImGui
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 independent review of the step-2 host found client crashes (ImGui asserts on titles/ids, window-count overflow), hangs in uninterruptible C built-ins (deep compare on DAGs) and in the walker (shared subtrees), and over-eager parking; report in host-review.md
+- 2026-12-04 owner (BR): the UI Janet VM runs on its own thread; the render thread draws the last good draw list, so a hung script freezes the UI, not the client. Step 2b started
