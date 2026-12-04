@@ -32,6 +32,7 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch e64f084..6b3ccbd (coder report): 3 scripted clients, 48-chunk window, 24 edits in two bursts; every client matches the server's hash on all 48 chunks after each burst, clean and at 10 ms / 20 % loss (12 to 15 refetches repair 29 differing digests); 72 of 72 edits applied clean with 0 refetches. Tick work p99 143 to 290 us release, 2.6 to 6.4 ms debug; steady 57 to 59 kbit/s per connection, bursts up to 1.1 Mbit/s. Sim at 30 Hz. C API version 2. check 5 s, test 19 s of 120. Cold rebuild in its own build folder. Opus review pending; rob1 measurement not yet made.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
