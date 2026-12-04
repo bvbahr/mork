@@ -85,14 +85,17 @@ impl Report {
 }
 
 /// Prints the reports at `paths` side by side, a column per report and edge (named by the
-/// report's host when there are several): p50 / p99 / max per measure.
+/// report's host, and renderer if it has one, when there are several): p50 / p99 / max per measure.
 pub fn compare(paths: &[String]) -> std::io::Result<()> {
     let mut measures: Vec<(String, String)> = Vec::new();
     let mut columns: Vec<String> = Vec::new();
     let mut cells = std::collections::HashMap::new();
     for path in paths {
         let text = std::fs::read_to_string(path)?;
-        let host = text.lines().find_map(|l| l.strip_prefix("# host ")).unwrap_or(path).to_string();
+        let host = text.lines().find_map(|l| l.strip_prefix("# host ")).unwrap_or(path);
+        // A client's report also names its renderer, so one host's GPU and software runs stay apart.
+        let renderer = text.lines().find_map(|l| l.strip_prefix("# renderer ")).and_then(|r| r.split_whitespace().next());
+        let host = renderer.map_or_else(|| host.to_string(), |r| format!("{host} {r}"));
         for line in text.lines().filter(|l| !l.starts_with('#') && !l.starts_with("edge\t")) {
             let f: Vec<&str> = line.split('\t').collect();
             if f.len() < 8 {
