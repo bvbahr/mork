@@ -30,9 +30,11 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- `mise run doctor` on this machine lists 16 prerequisites with why and fix; 15 ok, clang MISSING (the mise shim exists but no clang is installed); exits 1.
-- `mise run setup` runs `mise install`, prints `sudo apt install clang`, runs doctor, exits with its status; a second run gives the same output.
-- Version checks verified by hand: `cbindgen==0.28.0` gives WRONG VERSION, `zig>=9.0` gives WRONG VERSION, `cbindgen==0.27.0` ok.
+- `mise run doctor` on this machine lists 16 prerequisites with why and fix; all ok (gcc is the ASan compiler), exit 0.
+- `mise run setup` runs `mise install`, prints the sudo apt line only when system packages are missing, runs doctor, exits with its status; a second run gives the same output.
+- cbindgen 0.29.4 is pinned in mise.toml from the GitHub release asset (not in mise's registry); under `mise run` it resolves ahead of /usr/bin/cbindgen, and the row checks `==0.29.4`.
+- Checks verified by hand: `cbindgen==0.28.0` and `zig>=9.0` give WRONG VERSION; a missing command gives MISSING (clang earlier, before the row became gcc); a row with a missing field or edge space exits 2 naming its line; a last row without a newline is read.
+- Version probe takes the first dotted number of `--version`, else `version` output (gcc, zig, wine tried).
 - shellcheck 0.11.0 reports nothing on the three scripts.
 - Adding a prerequisite is one line of `mise-tasks/prerequisites.tsv`.
 
@@ -48,3 +50,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 root mise.toml pins Rust (with the windows-gnu target) and zig; doctor and setup tasks read mise-tasks/prerequisites.tsv
+- 2026-12-04 review fixes: strict rows, no pipes in checks, documented format; cbindgen pinned through mise

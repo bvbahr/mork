@@ -6,10 +6,21 @@
 prerequisites_file="$(dirname "${BASH_SOURCE[0]}")/prerequisites.tsv"
 
 # Calls "$@" with the four columns of every prerequisite: name, check, why, get.
+# A row that is not four non-empty tab-separated fields without edge whitespace stops the
+# task with exit 2, since a shifted column would silently check the wrong thing.
 for_each_prerequisite() {
-    local name check why get
-    while IFS=$'\t' read -r name check why get; do
-        [[ -z $name || $name == '#'* ]] && continue
+    local tab=$'\t' field
+    field="[^[:space:]]([^$tab]*[^[:space:]])?"
+    local row_pattern="^$field$tab$field$tab$field$tab$field\$"
+    local line name check why get number=0
+    while IFS= read -r line || [[ -n $line ]]; do
+        number=$((number + 1))
+        [[ -z $line || $line == '#'* ]] && continue
+        if [[ ! $line =~ $row_pattern ]]; then
+            echo "prerequisites.tsv line $number: want name, check, why and get, each non-empty, tab-separated, without leading or trailing spaces" >&2
+            exit 2
+        fi
+        IFS=$tab read -r name check why get <<< "$line"
         "$@" "$name" "$check" "$why" "$get"
     done < "$prerequisites_file"
 }
@@ -17,14 +28,14 @@ for_each_prerequisite() {
 # Prints the first version number a command reports, from `--version` or else `version`
 # (zig has only the latter). Prints nothing when the command fails or reports none.
 command_version() {
-    local flag version
+    local flag output
     for flag in --version version; do
-        version=$("$1" "$flag" 2>&1 | grep -Eom1 '[0-9]+(\.[0-9]+)+') && [[ -n $version ]] && {
-            printf '%s\n' "$version"
+        output=$("$1" "$flag" 2>&1) || true
+        if [[ $output =~ [0-9]+(\.[0-9]+)+ ]]; then
+            printf '%s\n' "${BASH_REMATCH[0]}"
             return
-        }
+        fi
     done
-    return 0
 }
 
 # Succeeds when version $1 is at least version $2.
@@ -40,10 +51,16 @@ run_check() {
     case $kind in
         cmd) check_command "$spec" ;;
         pc) pkg-config --exists "$spec" 2>/dev/null || check_status=MISSING ;;
-        target) rustup target list --installed 2>/dev/null | grep -qx "$spec" || check_status=MISSING ;;
+        target) check_rust_target "$spec" ;;
         file) [[ -e $spec ]] || check_status=MISSING ;;
         *) echo "prerequisites.tsv: unknown check kind '$kind'" >&2; exit 2 ;;
     esac
+}
+
+check_rust_target() {
+    local installed
+    installed=$(rustup target list --installed 2>/dev/null) || true
+    [[ $'\n'$installed$'\n' == *$'\n'"$1"$'\n'* ]] || check_status=MISSING
 }
 
 # check_command NAME[OP VERSION]: OP is >=, == or absent.
