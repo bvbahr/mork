@@ -37,6 +37,7 @@ mark launch-to-first-frame:
 mark connect-to-first-chunk:
 mark connect-to-playable:
 memory process frozen:
+memory ui frozen:
 memory content frozen:
 memory session frozen:
 timing gpu [
@@ -52,6 +53,8 @@ timing visit [
 timing pump [
 timing actors-pump [
 timing actors-script [
+timing ui [
+timing ui-script [
 untimed gpu frames:'
 
 frames_fail() {
