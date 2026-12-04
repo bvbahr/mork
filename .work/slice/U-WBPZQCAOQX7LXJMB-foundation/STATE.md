@@ -36,7 +36,7 @@ Opens shared-world, after founding-spikes settles the toolchains. Port skelly's 
 
 
 ## Next
-Owner answered the sheet (2026-12-04): CI local-for-now; shutdown wait yes, and the server must still handle abrupt disconnects and aborts; PILLARS.md approved with changes: review, adjudicate and integrate the owner's core-ffi-conventions.md (dert drop 20261204-151358-b1a15f94). An Opus adjudication of that document against the branch runs; then one coder round integrates it with an abrupt-abort scenario (the crash scenario does not yet check the server counts the session lost and keeps serving).
+Coder round integrating the FFI conventions and the abrupt-abort scenario; then Opus review, merge. The owner may overturn a departure on /opt/coding/share/mork/drive-calls/2026-12-04-ffi-conventions.ask.json; read it back before merging.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +45,7 @@ Owner answered the sheet (2026-12-04): CI local-for-now; shutdown wait yes, and 
 - Fix round bc8e193, 67713c6 (all 13 findings). Lead run on the tip: check + test pass, suite 7 s of 120 s; coder's clean clone 93 s total cold. Pushed as origin slice/foundation. origin is Gitea (gitea.lan.bjro.dev), not GitHub: Actions enabled but no run has ever happened on mork or the sibling repos, so no runner; criterion 2's CI run needs the owner. Opus verification of the fix round running.
 - Opus verification of the fix round: merge; all 13 hold (histogram math, live flag, per-checkout key, capi split, PILLARS pointers checked; scenarios run 6 times without a flake). Last small fixes sent back: glibc-floor passes unreadable binaries, hollow crash-log assertion, ticker kept on a failed welcome, env.sh key mismatch, mise-action token on Gitea.
 - Last fixes 3792781 (glibc check fails on unreadable binaries, failed welcome closes the session, one build-key hash, hollow crash-log assertion dropped, mise-action given no token for Gitea). Lead run: check + test pass, suite 7 s. Pushed slice/foundation at 3792781; ready to merge once CI is settled.
+- Opus adjudication of the owner's FFI conventions: adopted as checks (nodiscard via cbindgen must_use, out written only on Ok, one entry helper refusing null/stale/post-shutdown handles and the wrong thread, appended codes with VersionMismatch and WrongThread, no callbacks in the header, panic hook before load_settings, UTF-8-safe truncation, PILLARS section). Departures, following accepted decisions: abort on panic, header generated not committed, per-call error buffer, slots and views over two-call, Power of 10 as a mapping decision, lockstep rules restated, C17. Departures put to the owner on /opt/coding/share/mork/drive-calls/2026-12-04-ffi-conventions.ask.json; the coder round integrates the recommendations plus an abrupt-abort and SIGKILL scenario meanwhile.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
