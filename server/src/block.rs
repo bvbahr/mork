@@ -124,35 +124,39 @@ fn generators_bytes(world: &ServerWorldContent) -> usize {
     world.generation_threads as usize * (size_of::<Generator>() + Generator::heap_bytes())
 }
 
+/// Options of the shipped content, as `change` leaves it.
 #[cfg(test)]
-mod tests {
+pub(crate) fn shipped_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
     use std::path::Path;
 
     use mork_core::announcement::MorkAnnouncement;
     use mork_core::content::{Content, MovementContent};
+
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let mut content = ServerContent::load(&folder).expect("the shipped content loads");
+    change(&mut content);
+    ServerOptions {
+        listen: ([127, 0, 0, 1], 0).into(),
+        content,
+        movement: MovementContent::load(&folder).expect("the shipped movement loads"),
+        player_kind: 0,
+        link: None,
+        stop_after_sessions: None,
+        secret_seed: 0,
+        announcement: MorkAnnouncement::of_this_build(&folder).expect("the shipped content announces"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
+    use super::shipped_options as options;
     use super::*;
 
     #[global_allocator]
     static COUNTING: CountingAllocator = CountingAllocator;
-
-    fn options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
-        let mut content = ServerContent::load(&folder).expect("the shipped content loads");
-        change(&mut content);
-        ServerOptions {
-            listen: ([127, 0, 0, 1], 0).into(),
-            content,
-            movement: MovementContent::load(&folder).expect("the shipped movement loads"),
-            player_kind: 0,
-            link: None,
-            stop_after_sessions: None,
-            secret_seed: 0,
-            announcement: MorkAnnouncement::of_this_build(&folder).expect("the shipped content announces"),
-        }
-    }
 
     /// What allocating the block takes from this thread's heap, which nothing else touches.
     fn allocated(options: &ServerOptions) -> usize {

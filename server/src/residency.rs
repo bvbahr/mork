@@ -7,8 +7,13 @@
 //! load slot (D-NQZOY45L24TQMRQ7), so a tick never generates. Which chunks are held changes only
 //! as players cross chunk edges, and a tick starts at most the content's loads, so the cost of
 //! keeping them is bounded however fast anyone moves.
+//!
+//! What the sim holds is a function of its inputs, not of how fast the threads are: a chunk sent
+//! at tick T is held from tick T plus the content's load ticks, whether the thread was done long
+//! before or is waited for at that boundary, which is counted as an overrun.
 
 use std::sync::{Mutex, MutexGuard};
+use std::thread;
 
 use mork_core::movement::Solids;
 use mork_core::world::block::{BlockId, is_solid};
@@ -41,6 +46,13 @@ struct Resident {
 struct Load {
     pos: ChunkPos,
     blocks: Box<Blocks>,
+}
+
+/// A chunk a load slot is building, and the tick it is held from.
+#[derive(Clone, Copy)]
+struct Pending {
+    pos: ChunkPos,
+    due: u64,
 }
 
 /// The slots the sim hands chunks to the generation threads in, and takes them back from. The
@@ -87,10 +99,12 @@ pub(crate) struct Residency {
     /// How many chunks each way from a player's own are held, horizontally and vertically.
     reach: (i32, i32),
     loads_per_tick: usize,
+    /// How many ticks after it is sent a chunk is held.
+    load_ticks: u64,
     /// Where each seat's player is, if it has one.
     centres: Box<[Option<ChunkPos>]>,
     /// What each load slot is building, while it is the threads'.
-    pending: Box<[Option<ChunkPos>]>,
+    pending: Box<[Option<Pending>]>,
     /// A centre has changed since the chunks were last seen to be all held.
     moved: bool,
     /// Every chunk that is wanted is held, and none is on its way.
@@ -122,13 +136,21 @@ fn around(centre: ChunkPos, reach: (i32, i32)) -> impl Iterator<Item = ChunkPos>
 
 impl Residency {
     /// A pool of `places` chunks for `seats` players, all allocated now, that may have `slots`
-    /// chunks on their way.
-    pub(crate) fn new(places: usize, seats: usize, slots: usize, reach: (i32, i32), loads_per_tick: usize) -> Self {
+    /// chunks on their way, each held `load_ticks` after it is sent.
+    pub(crate) fn new(
+        places: usize,
+        seats: usize,
+        slots: usize,
+        reach: (i32, i32),
+        loads_per_tick: usize,
+        load_ticks: u64,
+    ) -> Self {
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
             index: PosTable::new(places),
             reach,
             loads_per_tick,
+            load_ticks,
             centres: vec![None; seats].into_boxed_slice(),
             pending: vec![None; slots].into_boxed_slice(),
             moved: true,
@@ -141,7 +163,8 @@ impl Residency {
     pub(crate) const fn bytes(places: usize, seats: usize, slots: usize) -> usize {
         places * (size_of::<Resident>() + size_of::<Blocks>())
             + PosTable::<u32>::bytes(places)
-            + (seats + slots) * size_of::<Option<ChunkPos>>()
+            + seats * size_of::<Option<ChunkPos>>()
+            + slots * size_of::<Option<Pending>>()
     }
 
     /// Tells where the player of `seat` is, or that it has none.
@@ -160,14 +183,15 @@ impl Residency {
         self.centres.iter().enumerate().filter(|(_, centre)| centre.is_some()).nth(turn).map(|(seat, _)| seat)
     }
 
-    /// Holds the chunks around the players as of `tick`: takes in the ones the threads have built,
+    /// Holds the chunks around the players as of `tick`: takes in the ones sent `load_ticks` ago,
     /// and sends for at most the content's loads of the missing ones. The nearest to any player
     /// come first, a ring of chunks at a time for all of them in an order that starts at the seat
     /// whose turn it is, so that a step's own chunks are held before any player's far ones. A
-    /// place no player wants is given up when another is needed.
-    pub(crate) fn keep(&mut self, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) {
+    /// place no player wants is given up when another is needed. Returns how many chunks the
+    /// threads had not finished at the tick they were due, which were waited for.
+    pub(crate) fn keep(&mut self, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> usize {
         if self.settled && !self.moved {
-            return;
+            return 0;
         }
         let first = self.first_seat(tick).unwrap_or(0);
         let reach = self.reach;
@@ -178,7 +202,7 @@ impl Residency {
                 }
             }
         }
-        self.take_in(tick, store, loads);
+        let overruns = self.take_in(tick, store, loads);
         let seats = self.centres.len();
         let mut starts = self.loads_per_tick;
         let mut complete = true;
@@ -190,7 +214,7 @@ impl Residency {
                         continue;
                     }
                     complete = false;
-                    if self.pending.contains(&Some(pos)) {
+                    if self.pending.iter().flatten().any(|pending| pending.pos == pos) {
                         continue;
                     }
                     let near = ring <= STEP_REACH;
@@ -203,6 +227,7 @@ impl Residency {
         }
         self.moved = false;
         self.settled = complete && self.pending.iter().all(Option::is_none);
+        overruns
     }
 
     /// Makes `pos` held, or sends it to be generated; false when there is no place or slot for it.
@@ -219,18 +244,27 @@ impl Residency {
         }
         let slot = self.pending.iter().position(Option::is_none).expect("a free slot was counted");
         loads.load(slot).pos = pos;
-        self.pending[slot] = Some(pos);
+        self.pending[slot] = Some(Pending { pos, due: tick + self.load_ticks });
         loads.0[slot].handoff.pass_to(Phase::Queued);
         jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
         true
     }
 
-    /// Takes the chunks the threads have built into the pool, as they are in the store now.
-    fn take_in(&mut self, tick: u64, store: &ChunkStore, loads: &Loads) {
+    /// Takes the chunks that are due into the pool, as they are in the store now: a chunk sent
+    /// `load_ticks` ago, and no sooner, though its thread finished long before. One the thread has
+    /// not finished is waited for, and counted; the count is returned.
+    fn take_in(&mut self, tick: u64, store: &ChunkStore, loads: &Loads) -> usize {
+        let mut overruns = 0;
         for slot in 0..self.pending.len() {
-            let Some(pos) = self.pending[slot] else { continue };
-            if loads.0[slot].handoff.phase() != Phase::Done {
+            let Some(Pending { pos, due }) = self.pending[slot] else { continue };
+            if due > tick {
                 continue;
+            }
+            if loads.0[slot].handoff.phase() != Phase::Done {
+                overruns += 1;
+                while loads.0[slot].handoff.phase() != Phase::Done {
+                    thread::yield_now();
+                }
             }
             // An edit may have come since it was sent, and the store's chunk is the truth. One
             // whose player has gone on is let go, as it would take the place of one that is wanted.
@@ -245,6 +279,7 @@ impl Residency {
             self.pending[slot] = None;
             loads.0[slot].handoff.pass_to(Phase::Free);
         }
+        overruns
     }
 
     /// A place that is free or that no one wants this tick, searching on from where the last was found.
@@ -322,9 +357,14 @@ mod tests {
 
     impl Rig {
         fn new(places: usize, seats: usize, loads_per_tick: usize) -> Self {
+            Self::slow(places, seats, loads_per_tick, 1)
+        }
+
+        /// A rig whose chunks are held `load_ticks` after they are sent.
+        fn slow(places: usize, seats: usize, loads_per_tick: usize, load_ticks: u64) -> Self {
             let slots = 8;
             Self {
-                residency: Residency::new(places, seats, slots, (1, 1), loads_per_tick),
+                residency: Residency::new(places, seats, slots, (1, 1), loads_per_tick, load_ticks),
                 store: ChunkStore::new(SEED, 4),
                 loads: Loads::new(slots),
                 jobs: Jobs::new(slots),
@@ -362,6 +402,41 @@ mod tests {
         // 27 chunks at 8 a tick: the fourth tick sends the last, the fifth takes it in.
         assert_eq!(rig.ticks_until_held_around(centre()), 5);
         assert_eq!(rig.residency.held(), 27);
+    }
+
+    #[test]
+    fn a_chunk_is_held_exactly_load_ticks_after_it_is_sent_whatever_the_thread_did() {
+        // The same ticks with the thread done at once, and with it a long way behind: the same chunks, at the same ticks.
+        let held_at = |slow: bool| {
+            let mut rig = Rig::slow(27, 1, 2, 3);
+            rig.residency.centre(0, Some(centre()));
+            let mut held = Vec::new();
+            let mut overruns = 0;
+            thread::scope(|scope| {
+                for tick in 1..=7 {
+                    overruns += rig.residency.keep(tick, &rig.store, &rig.loads, &rig.jobs);
+                    held.push(rig.residency.held());
+                    let (loads, jobs) = (&rig.loads, &rig.jobs);
+                    let build = move || {
+                        let mut generator = Generator::new();
+                        while let Some(Job::Load { slot }) = jobs.take() {
+                            if slow {
+                                thread::sleep(std::time::Duration::from_millis(5));
+                            }
+                            loads.build(slot as usize, &mut generator, SEED);
+                        }
+                    };
+                    // The slow thread leaves the sim waiting at the boundary a chunk falls due.
+                    if slow { drop(scope.spawn(build)) } else { build() }
+                }
+            });
+            (held, overruns)
+        };
+        let (quick, quick_overruns) = held_at(false);
+        let (slow, slow_overruns) = held_at(true);
+        assert_eq!(quick, [0, 0, 0, 2, 4, 6, 8], "two sent each tick from the first, held three ticks on");
+        assert_eq!(slow, quick);
+        assert_eq!((quick_overruns, slow_overruns > 0), (0, true), "the slow thread was waited for, and counted");
     }
 
     #[test]

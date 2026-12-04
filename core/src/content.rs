@@ -155,9 +155,12 @@ pub const MAX_ANSWERS_IN_FLIGHT: u32 = 256;
 /// order as the answers a client may have, since both are built by the generation threads.
 pub const MAX_LOADS_IN_FLIGHT: u32 = 256;
 
-/// The most ticks a held input may stand in for a client that has gone quiet: no longer than the
-/// lead window of the inputs it was sent in.
+/// The most ticks a held input may stand in for a client that has gone quiet: no longer than
+/// `MAX_INPUT_LEAD_TICKS`, the window the inputs it was sent in were stamped within.
 pub const MAX_STALE_AFTER_TICKS: u32 = MAX_INPUT_LEAD_TICKS;
+
+/// The most ticks a chunk may take to become visible to the sim once it is sent to be generated.
+pub const MAX_LOAD_TICKS: u32 = 32;
 
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
 /// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
@@ -449,6 +452,11 @@ pub struct ServerWorldContent {
     /// Chunks the sim may make resident in one tick, so that a player who walks into new ground,
     /// or joins, costs the tick a bounded few generations and never a burst of them.
     pub chunk_loads_per_tick: u32,
+    /// The ticks between the sim sending a chunk to be generated and the chunk being held: a chunk
+    /// sent at tick T is held from tick T plus this, never sooner and never later, however long
+    /// the threads took (D-NQZOY45L24TQMRQ7). The sim waits for one the threads have not finished
+    /// by then, which it counts, so that what the world is does not depend on how fast they are.
+    pub load_ticks: u32,
     /// How far from a player another actor is told to it, in metres.
     pub interest_horizontal_m: u32,
     pub interest_vertical_m: u32,
@@ -522,9 +530,12 @@ pub struct ServerPlayersContent {
     /// How many ticks a player may hold its last input without a new one, before it stands: a
     /// client that fell silent must not walk on forever.
     pub stale_after_ticks: u32,
-    /// The voxel column a player appears above.
+    /// The voxel column the player of the first seat appears above.
     pub spawn_x: i32,
     pub spawn_z: i32,
+    /// How many voxels along x each seat's column is from the one before, so that players who
+    /// join together do not stand in one another.
+    pub spawn_spacing_voxels: i32,
     /// How far above that column's terrain surface, in metres, so that the player lands.
     pub spawn_height_m: u32,
 }
@@ -582,14 +593,22 @@ impl Content for ServerContent {
             MAX_RESIDENT_CHUNKS,
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
+        between("world.load_ticks", world.load_ticks, 1, MAX_LOAD_TICKS)?;
         between("world.interest_horizontal_m", world.interest_horizontal_m, 0, MAX_VIEW_METRES)?;
         between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_VIEW_METRES)?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
         between("players.spawn_height_m", players.spawn_height_m, 0, MAX_VIEW_METRES)?;
-        for (name, voxel) in [("spawn_x", players.spawn_x), ("spawn_z", players.spawn_z)] {
-            if voxel.abs() > MAX_SPAWN_VOXELS {
+        let last_x =
+            i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
+        let columns = [
+            ("spawn_x", players.spawn_x.into()),
+            ("spawn_x of the last seat", last_x),
+            ("spawn_z", players.spawn_z.into()),
+        ];
+        for (name, voxel) in columns {
+            if voxel.abs() > i64::from(MAX_SPAWN_VOXELS) {
                 return Err(format!("players.{name} {voxel} is past {MAX_SPAWN_VOXELS} voxels from the origin"));
             }
         }
@@ -1243,7 +1262,7 @@ mod tests {
             r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
                 "view_vertical_m": 0,
                 "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit},
-                "sim_horizontal_m": 8, "sim_vertical_m": 8, "chunk_loads_per_tick": 4,
+                "sim_horizontal_m": 8, "sim_vertical_m": 8, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest_horizontal_m": 64, "interest_vertical_m": 16}}"#
         )
     }
@@ -1251,7 +1270,7 @@ mod tests {
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
         "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
 
-    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_height_m": 4}"#;
+    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
@@ -1329,6 +1348,32 @@ mod tests {
         };
         assert!(threads(1) && threads(MAX_GENERATION_THREADS));
         assert!(!threads(0) && !threads(MAX_GENERATION_THREADS + 1));
+    }
+
+    #[test]
+    fn a_load_takes_at_least_a_tick_and_a_bounded_few() {
+        let ticks = |ticks: u32| {
+            let world = world(1, 1, 1, 1).replace(r#""load_ticks": 2"#, &format!(r#""load_ticks": {ticks}"#));
+            server(20, 5000, &world).is_ok()
+        };
+        assert!(ticks(1) && ticks(MAX_LOAD_TICKS));
+        assert!(!ticks(0) && !ticks(MAX_LOAD_TICKS + 1));
+    }
+
+    #[test]
+    fn every_seats_spawn_column_is_within_the_span_of_the_world() {
+        let spawning = |spacing: i32| {
+            let players =
+                PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                world(1, 1, 1, 1)
+            );
+            ServerContent::parse(&json).is_ok()
+        };
+        // Two seats: the second is one spacing from the first.
+        assert!(spawning(0) && spawning(MAX_SPAWN_VOXELS) && spawning(-MAX_SPAWN_VOXELS));
+        assert!(!spawning(MAX_SPAWN_VOXELS + 1), "the second seat would stand past the span");
     }
 
     fn client_with(width: u32, chunks: &str, resident: u32, spare: u32) -> Result<ClientContent, String> {

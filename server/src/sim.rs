@@ -3,8 +3,10 @@
 //! a tick boundary: operator requests, joins, then each client's wants, inputs and leave, clients
 //! in an order that rotates a place each tick so that none is always last, each client's in the
 //! order it made them. The actors then step, and each client is told what it may see. A period
-//! the sim overran is counted, not simulated, and the sim never waits for a thread or a task, so
-//! a slow client costs only its own datagrams.
+//! the sim overran is counted, not simulated, and the sim waits for no thread or task but one: a
+//! chunk it sent to be generated is held from a tick the content names, so the sim waits at that
+//! tick for a thread that is not done, which is counted, and a slow client costs only its own
+//! datagrams.
 
 use std::sync::Arc;
 use std::thread;
@@ -218,6 +220,7 @@ impl Sim {
                 content.capacity.loads_in_flight as usize,
                 content.world.sim_reach_chunks(),
                 content.world.chunk_loads_per_tick as usize,
+                u64::from(content.world.load_ticks),
             ),
             interest: Interest::new(),
             step_seconds: 1.0 / f32::from(u16::try_from(content.tick_hz).expect("content bounds the tick rate")),
@@ -317,8 +320,8 @@ impl Sim {
             if !gate.is_knocking() {
                 continue;
             }
-            let state = spawn_state(&options.content.players, options.content.world.terrain_seed);
             let admitted = self.clients.iter().position(|client| client.seat == Seat::Vacant).and_then(|seat| {
+                let state = spawn_state(&options.content.players, seat, options.content.world.terrain_seed);
                 let actor = self.actors.spawn(Actor { kind: options.player_kind, state })?;
                 Some((seat, actor))
             });
@@ -364,7 +367,8 @@ impl Sim {
             });
             self.residency.centre(seat, centre);
         }
-        self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
+        let overruns = self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
+        shared.stats.load_overruns(overruns);
     }
 
     /// Applies the inputs due at this tick to the client's player and steps it, where the chunks
@@ -561,9 +565,81 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    use mork_core::movement::{ActorState, MoveInput};
+    use mork_core::net::MorkLinkStats;
+
     use super::*;
+    use crate::block::{Block, shipped_options};
+    use crate::lane::Move;
+    use crate::stats::ServerStats;
 
     const PERIOD: Duration = Duration::from_millis(10);
+
+    /// How many ticks the walks below run.
+    const WALK_TICKS: u64 = 160;
+
+    /// What the one player's actor was at the end of each tick of a walk, and the stats of it,
+    /// with generation threads that take `build_time` to build each chunk and `pause` between
+    /// the ticks: only the timing differs between walks, never the inputs.
+    fn walked(build_time: Duration, pause: Duration) -> (Vec<ActorState>, ServerStats) {
+        let options = shipped_options(|content| {
+            content.world.chunk_loads_per_tick = 1;
+            content.world.load_ticks = 2;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let stop = AtomicBool::new(false);
+        let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
+        let actor = sim.actors.spawn(Actor { kind: 0, state: spawn_state(players, 0, seed) }).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        let mut states = Vec::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Relaxed) {
+                    match shared.jobs.take() {
+                        Some(Job::Load { slot }) => {
+                            thread::sleep(build_time);
+                            shared.loads.build(slot as usize, &mut Generator::new(), seed);
+                        }
+                        _ => thread::yield_now(),
+                    }
+                }
+            });
+            for tick in 1..=WALK_TICKS {
+                // Inputs stamped for the tick, ahead of it and behind it, as a client's are.
+                let stamp = (tick + tick % 3).saturating_sub(tick % 2);
+                let input =
+                    MoveInput { forward: 127, strafe: if tick % 40 < 20 { 0 } else { 60 }, ..MoveInput::default() };
+                assert!(shared.lanes[0].moves.push(Move {
+                    seq: u32::try_from(tick).expect("few"),
+                    tick: stamp,
+                    input
+                }));
+                sim.run_tick(&shared, tick);
+                while shared.lanes[0].outbox.pop().is_some() {}
+                states.push(sim.actors.get(actor).expect("the actor stays").state);
+                thread::sleep(pause);
+            }
+            stop.store(true, Relaxed);
+        });
+        (states, shared.stats.snapshot(MorkLinkStats::default(), Vec::new()))
+    }
+
+    #[test]
+    fn the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do() {
+        let millis = Duration::from_millis;
+        // Threads that finish long before their chunk is due, and threads that fall behind it.
+        let (early, early_stats) = walked(Duration::ZERO, millis(2));
+        let (late, late_stats) = walked(millis(3), Duration::ZERO);
+        assert!(early_stats.steps_held > 0, "the walk waits for its chunks, so it has a hold to be the same through");
+        assert!(early_stats.steps_held < WALK_TICKS && early.last() != early.first(), "and then it walks");
+        assert_eq!(early_stats.load_overruns, 0);
+        assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
+        assert_eq!(late_stats.steps_held, early_stats.steps_held);
+        assert_eq!(late, early, "tick for tick");
+    }
 
     #[test]
     fn a_period_the_work_ran_past_is_skipped_and_still_numbered() {

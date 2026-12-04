@@ -60,12 +60,15 @@ impl ActorTable {
     }
 }
 
-/// Where a new player stands: above the terrain of the spawn column, high enough to land.
-pub(crate) fn spawn_state(players: &ServerPlayersContent, terrain_seed: u64) -> ActorState {
-    let ground = surface_height(terrain_seed, players.spawn_x, players.spawn_z);
+/// Where the player of `seat` stands: above the terrain of the seat's spawn column, high enough
+/// to land.
+pub(crate) fn spawn_state(players: &ServerPlayersContent, seat: usize, terrain_seed: u64) -> ActorState {
+    let seat = i32::try_from(seat).expect("content bounds the seats");
+    let x = players.spawn_x + seat * players.spawn_spacing_voxels;
+    let ground = surface_height(terrain_seed, x, players.spawn_z);
     let height_voxels =
         i32::try_from(players.spawn_height_m * VOXELS_PER_METRE).expect("content bounds a spawn height to a view");
-    let voxel = [players.spawn_x, ground + height_voxels + 1, players.spawn_z];
+    let voxel = [x, ground + height_voxels + 1, players.spawn_z];
     ActorState { position: MorkPosition::of_voxel_centre(voxel), ..ActorState::default() }
 }
 
@@ -136,6 +139,8 @@ impl Interest {
 #[cfg(test)]
 #[allow(clippy::cast_precision_loss)] // small counts and heights
 mod tests {
+    use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
+
     use super::*;
 
     fn walker(x: f32) -> Actor {
@@ -217,12 +222,30 @@ mod tests {
             stale_after_ticks: 4,
             spawn_x: -3,
             spawn_z: 5,
+            spawn_spacing_voxels: 40,
             spawn_height_m: 6,
         };
-        let state = spawn_state(&players, 7);
-        let height = state.position.chunk[1] as f32 * 8.0 + state.position.offset[1];
-        let ground = surface_height(7, -3, 5) as f32 / 2.0;
+        let state = spawn_state(&players, 0, 7);
+        let height = state.position.chunk[1] as f32 * CHUNK_EDGE_METRES as f32 + state.position.offset[1];
+        let ground = surface_height(7, -3, 5) as f32 * VOXEL_METRES;
         assert!((height - ground - 6.0).abs() < 1.0, "six metres above the surface, not {}", height - ground);
         assert!(state.position.is_valid());
+    }
+
+    #[test]
+    fn each_seat_spawns_in_a_column_of_its_own_along_x() {
+        let players = ServerPlayersContent {
+            input_lead_ticks: 4,
+            stale_after_ticks: 4,
+            spawn_x: 10,
+            spawn_z: 5,
+            spawn_spacing_voxels: 40,
+            spawn_height_m: 6,
+        };
+        let spawned = |seat| spawn_state(&players, seat, 7).position;
+        assert_eq!(spawned(0), MorkPosition::of_voxel_centre([10, surface_height(7, 10, 5) + 13, 5]));
+        let (second, third) = (spawned(1), spawned(2));
+        assert_eq!(second, MorkPosition::of_voxel_centre([50, surface_height(7, 50, 5) + 13, 5]));
+        assert_eq!(third, MorkPosition::of_voxel_centre([90, surface_height(7, 90, 5) + 13, 5]));
     }
 }
