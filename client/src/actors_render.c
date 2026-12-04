@@ -9,16 +9,23 @@
 /* The actor shader reads a bone as three texels, a row-major 3x4 transform, one row per texel. */
 static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone");
 
-/* A sun, a sky and a fog toward the horizon. Vertex colours are linear; the target is not. */
+/* Content's sun and sky, and its fog, which fades to the sky as the terrain's does. Vertex colours
+   are linear; the target is not. */
 #define LIGHTING                                                                                                       \
-    "const vec3 sun = normalize(vec3(0.45, 0.8, 0.35));\n"                                                             \
+    /* The sun's share of a face square to it, and the sky's of a face looking down and up. */                        \
+    "const float DIRECT = 0.9;\n"                                                                                      \
+    "const float SKY_BELOW = 0.18;\n"                                                                                  \
+    "const float SKY_ABOVE = 0.38;\n"                                                                                  \
+    "const float GAMMA = 2.2;\n"                                                                                       \
     "uniform vec4 sky;\n"                                                                                              \
+    "uniform vec4 sun;\n"                                                                                              \
+    "uniform vec4 fog;\n"                                                                                              \
     "vec3 lit(vec3 albedo, vec3 n, float distance) {\n"                                                                \
-    "  float direct = max(dot(n, sun), 0.0);\n"                                                                        \
+    "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
-    "  vec3 c = albedo * (0.9 * direct + mix(0.18, 0.38, hemi));\n"                                                    \
-    "  float fog = 1.0 - exp(-distance * 0.004);\n"                                                                    \
-    "  return mix(pow(c, vec3(1.0 / 2.2)), sky.rgb, fog);\n"                                                           \
+    "  vec3 c = albedo * (DIRECT * direct + mix(SKY_BELOW, SKY_ABOVE, hemi));\n"                                       \
+    "  float fogged = clamp((distance - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                        \
+    "  return mix(pow(c, vec3(1.0 / GAMMA)), sky.rgb, fogged);\n"                                                      \
     "}\n"
 
 /* The fragment stage's uniform block, LIGHTING's. */
@@ -90,8 +97,12 @@ static sg_pipeline make_actor_pipeline(void)
         },
         .uniform_blocks[LIGHTING_BLOCK] = {
             .stage = SG_SHADERSTAGE_FRAGMENT,
-            .size = sizeof(sg_color),
-            .glsl_uniforms[0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
+            .size = sizeof(ActorLighting),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sun" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
+            },
         },
         .views[0].texture = {
             .stage = SG_SHADERSTAGE_VERTEX,
@@ -135,10 +146,15 @@ bool actors_render_supported(void)
 }
 
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
-                        const float sky[3])
+                        const MorkViewSettings *view)
 {
     memset(renderer, 0, sizeof *renderer);
-    renderer->sky = (sg_color){ sky[0], sky[1], sky[2], 1.0f };
+    const float *sky = view->sky_colour, *sun = view->sun_direction;
+    renderer->lighting = (ActorLighting){
+        .sky = { sky[0], sky[1], sky[2], 1.0f },
+        .sun = { sun[0], sun[1], sun[2], 0.0f },
+        .fog = { view->fog_start_m, view->fog_end_m },
+    };
     uint32_t kinds = 0;
     if (mork_core_actor_kinds(core, &kinds) != MorkResult_Ok || kinds > MORK_MAX_ACTOR_KINDS) {
         fprintf(stderr, "actors: the core holds no actor kinds the renderer can draw\n");
@@ -219,7 +235,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
     ActorUniforms uniforms = {};
     camera_view_projection(camera, aspect, uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
-    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->sky));
+    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         const MorkKindRange *range = &renderer->drawn[kind];
         if (range->rows == 0) {

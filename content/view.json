@@ -1,7 +1,8 @@
 {
   "render": { "width": 1280, "height": 720 },
+  "letterbox": [15, 18, 26],
   "fov_y_degrees": 70,
-  "sky": { "colour": [150, 185, 225], "level": 15 },
+  "sky": { "colour": [150, 185, 225], "level": 15, "sun": [0.45, 0.8, 0.35] },
   "fog": { "start_m": 32, "end_m": 48 },
   "light": { "falloff": 0.8, "floor": 0.04, "occluded": 0.55, "faces": [0.8, 0.8, 0.5, 1.0, 0.65, 0.65] },
   "blocks": {
@@ -15,6 +16,7 @@
     "lamp": [255, 240, 200]
   },
   "camera": {
+    "near_m": 0.1,
     "travel_ms": 2500,
     "views": [
       { "name": "near", "eye_m": [2, 11, -4], "target_m": [12, 4, 6], "hold_ms": 1500 },

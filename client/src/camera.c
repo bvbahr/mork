@@ -3,8 +3,6 @@
 #include <math.h>
 #include <string.h>
 
-constexpr float NEAR_PLANE = 0.1f;
-
 /* Column-major, as GL takes them. */
 static void multiply(const float a[16], const float b[16], float out[16])
 {
@@ -35,10 +33,9 @@ void camera_view_projection(const Camera *camera, float aspect, float out[16])
         right[0], up[0], -f[0], 0, right[1], up[1], -f[1], 0, right[2], up[2], -f[2], 0, 0, 0, 0, 1,
     };
     float focal = 1.0f / tanf(camera->fov_y * 0.5f);
-    float far = camera->far;
+    float near = camera->near, far = camera->far;
     const float projection[16] = {
-        focal / aspect, 0, 0, 0, 0, focal, 0, 0, 0, 0, (far + NEAR_PLANE) / (NEAR_PLANE - far), -1,
-        0, 0, 2 * far * NEAR_PLANE / (NEAR_PLANE - far), 0,
+        focal / aspect, 0, 0, 0, 0, focal, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0,
     };
     multiply(projection, view, out);
 }
@@ -113,6 +110,7 @@ static bool place(const CameraPath *path, uint32_t from, uint32_t to, float t, C
         camera->forward[axis] = aim[axis] / length;
     }
     camera->fov_y = path->views->fov_y_radians;
+    camera->near = path->views->near_m;
     camera->far = path->views->fog_end_m;
     return true;
 }

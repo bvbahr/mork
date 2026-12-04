@@ -13,7 +13,8 @@ typedef struct Camera {
     float forward[3];
     /* Radians. */
     float fov_y;
-    /* Metres: nothing past it is drawn. */
+    /* Metres: nothing nearer than `near` or past `far` is drawn. */
+    float near;
     float far;
 } Camera;
 

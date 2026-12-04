@@ -15,7 +15,7 @@
 
 typedef struct ActorsScene {
     MorkCore *core;
-    const float *sky;
+    const MorkViewSettings *lit_as;
     void *content_block;
     uint64_t content_bytes;
     /* Whether the crowd was spawned. */
@@ -34,10 +34,10 @@ typedef struct ActorsScene {
 bool actors_scene_possible(const Options *options);
 
 /* Loads the kinds into a content block, before any session that holds actors is sized, and makes
-   room for a crowd of `count`, seen through fog that fades to `sky`, which must outlive the scene.
-   False, after saying why on stderr, when the content or the core refuses. */
+   room for a crowd of `count`, lit and fogged as `view` says, which must outlive the scene. False,
+   after saying why on stderr, when the content or the core refuses. */
 bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
-                       const float sky[3]);
+                       const MorkViewSettings *view);
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds

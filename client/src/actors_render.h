@@ -12,10 +12,19 @@
    one row per actor and three texels per bone, placed relative to the camera. GL only for now: the
    shaders are GLSL. */
 
+/* How the actors are lit and fogged, from content: the fragment stage's uniforms, laid out as it
+   takes them. */
+typedef struct ActorLighting {
+    float sky[4];
+    /* A unit vector toward the sun. */
+    float sun[4];
+    /* Where the fog starts and where it hides everything, in metres. */
+    float fog[4];
+} ActorLighting;
+
 typedef struct ActorsRenderer {
     sg_pipeline actor_pipeline;
-    /* What their fog fades to. */
-    sg_color sky;
+    ActorLighting lighting;
     sg_buffer vertices[MORK_MAX_ACTOR_KINDS];
     sg_buffer indices[MORK_MAX_ACTOR_KINDS];
     uint32_t index_counts[MORK_MAX_ACTOR_KINDS];
@@ -32,10 +41,10 @@ typedef struct ActorsRenderer {
 bool actors_render_supported(void);
 
 /* Uploads every kind's mesh and makes room for `capacity` actors of at most `row_floats` palette
-   floats each, seen through fog that fades to `sky`, sRGB. False, after saying why on stderr, when
-   the core or the GPU refuses. */
+   floats each, lit and fogged as `view` says. False, after saying why on stderr, when the core or
+   the GPU refuses. */
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
-                        const float sky[3]);
+                        const MorkViewSettings *view);
 void actors_render_shutdown(ActorsRenderer *renderer);
 
 /* Copies the view's palette rows and placements to the GPU, before the frame's draws of them. They

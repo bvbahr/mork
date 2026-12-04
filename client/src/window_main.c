@@ -30,9 +30,6 @@ constexpr float TEXT_SCALE = 0.67f;
 constexpr size_t SHOT_PATH_CAPACITY = 1024;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
-/* What the window shows around the world, and in place of it where there is none. */
-static const sg_color NIGHT = { 0.06f, 0.07f, 0.10f, 1.0f };
-
 static const char *state_name(MorkConnState state)
 {
     switch (state) {
@@ -116,7 +113,7 @@ static void init(void)
     }
     if (app.settings.session.actors > 0
         && !actors_scene_load(&app.actors, app.host.core, &app.options, app.settings.session.actors,
-                              app.settings.view.sky_colour)) {
+                              &app.settings.view)) {
         app.actors_failed = true;
         sapp_quit();
         return;
@@ -290,9 +287,12 @@ static void frame(void)
         app.actors_failed = true;
         sapp_request_quit();
     }
-    /* A pass that only clears takes the wait for the screen, ahead of the frame's work (gpu.h). */
+    /* A pass that only clears takes the wait for the screen, ahead of the frame's work (gpu.h). Its
+       colour is what the window shows around the world, and in place of it where there is none. */
+    const float *letterbox = app.settings.view.letterbox_colour;
     sg_begin_pass(&(sg_pass){
-        .action.colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = NIGHT },
+        .action.colors[0] = { .load_action = SG_LOADACTION_CLEAR,
+                              .clear_value = { letterbox[0], letterbox[1], letterbox[2], 1.0f } },
         .swapchain = sglue_swapchain(),
         .label = "wait pass",
     });

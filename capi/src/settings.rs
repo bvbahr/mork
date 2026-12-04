@@ -106,10 +106,15 @@ pub struct MorkViewPoint {
 pub struct MorkViewSettings {
     pub render_width: u32,
     pub render_height: u32,
+    /// What the window shows around the world's picture.
+    pub letterbox_colour: [f32; 3],
     pub fov_y_radians: f32,
+    pub near_m: f32,
     /// The sky's colour, which the fog fades to, and its brightness, of `max_light`.
     pub sky_colour: [f32; 3],
     pub sky_level: u32,
+    /// A unit vector toward the sun, which lights the actors.
+    pub sun_direction: [f32; 3],
     pub max_light: u32,
     pub fog_start_m: f32,
     pub fog_end_m: f32,
@@ -150,12 +155,16 @@ impl MorkViewSettings {
             let at = |metres| MorkPosition::at_metres(metres).expect("the content check placed it in the world");
             (view.eye, view.target, view.hold_ms) = (at(point.eye_m), at(point.target_m), point.hold_ms);
         }
+        let sun_length = content.sky.sun.iter().map(|d| d * d).sum::<f32>().sqrt();
         Self {
             render_width: content.render.width,
             render_height: content.render.height,
+            letterbox_colour: srgb(content.letterbox),
             fov_y_radians: content.fov_y_degrees.to_radians(),
+            near_m: content.camera.near_m,
             sky_colour: srgb(content.sky.colour),
             sky_level: u32::from(content.sky.level),
+            sun_direction: content.sky.sun.map(|d| d / sun_length),
             max_light: u32::from(MAX_LIGHT),
             fog_start_m: content.fog.start_m,
             fog_end_m: content.fog.end_m,
