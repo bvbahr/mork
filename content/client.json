@@ -1,5 +1,7 @@
 {
   "net_threads": 1,
+  "worker_threads": 2,
   "window": { "width": 1280, "height": 720 },
-  "visit": { "ticks": 20, "timeout_ms": 30000 }
+  "visit": { "ticks": 20, "timeout_ms": 30000 },
+  "world": { "resident_chunks": 512, "spare_slots": 32 }
 }
