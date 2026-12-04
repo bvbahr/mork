@@ -11,13 +11,14 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicI64, AtomicU64};
 
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static FREES: AtomicU64 = AtomicU64::new(0);
-static ALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
-static FREED_BYTES: AtomicU64 = AtomicU64::new(0);
+/// The bytes allocated and not yet freed, as one counter, so that one read of it is a moment's
+/// true value; two totals read one after the other would be two moments.
+static LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
 
 thread_local! {
     /// Allocations made by this thread. A `const` cell with no destructor, so reading it never
@@ -28,16 +29,21 @@ thread_local! {
 /// Counts every allocation and free, in the process and per thread, and leaves the work to `System`.
 pub struct CountingAllocator;
 
+/// An allocation's size as the live count's type: no allocation is larger than `isize::MAX`.
+fn signed(bytes: usize) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
 fn count_allocation(bytes: usize) {
     ALLOCATIONS.fetch_add(1, Relaxed);
-    ALLOCATED_BYTES.fetch_add(bytes as u64, Relaxed);
+    LIVE_BYTES.fetch_add(signed(bytes), Relaxed);
     // A thread being torn down has no counter left; its allocations still count in the process's.
     let _ = THREAD_ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
 }
 
 fn count_free(bytes: usize) {
     FREES.fetch_add(1, Relaxed);
-    FREED_BYTES.fetch_add(bytes as u64, Relaxed);
+    LIVE_BYTES.fetch_sub(signed(bytes), Relaxed);
 }
 
 // SAFETY: every call is passed on to `System` unchanged; the counting touches only atomics and a
@@ -79,41 +85,28 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
-/// What the whole process had allocated and freed when it was read.
+/// How many allocations and frees the whole process had made when it was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Counts {
     pub allocations: u64,
     pub frees: u64,
-    pub allocated_bytes: u64,
-    pub freed_bytes: u64,
 }
 
 impl Counts {
     pub fn now() -> Self {
-        Self {
-            allocations: ALLOCATIONS.load(Relaxed),
-            frees: FREES.load(Relaxed),
-            allocated_bytes: ALLOCATED_BYTES.load(Relaxed),
-            freed_bytes: FREED_BYTES.load(Relaxed),
-        }
-    }
-
-    /// The bytes allocated and not yet freed. Read while other threads allocate, the two totals
-    /// are a moment apart, so it is exact only when they are quiet.
-    pub fn live_bytes(&self) -> i64 {
-        i64::try_from(self.allocated_bytes).unwrap_or(i64::MAX) - i64::try_from(self.freed_bytes).unwrap_or(i64::MAX)
+        Self { allocations: ALLOCATIONS.load(Relaxed), frees: FREES.load(Relaxed) }
     }
 
     /// What happened between `earlier` and this reading.
     #[must_use]
     pub fn since(&self, earlier: &Self) -> Self {
-        Self {
-            allocations: self.allocations - earlier.allocations,
-            frees: self.frees - earlier.frees,
-            allocated_bytes: self.allocated_bytes - earlier.allocated_bytes,
-            freed_bytes: self.freed_bytes - earlier.freed_bytes,
-        }
+        Self { allocations: self.allocations - earlier.allocations, frees: self.frees - earlier.frees }
     }
+}
+
+/// The bytes the process holds allocated now.
+pub fn live_bytes() -> i64 {
+    LIVE_BYTES.load(Relaxed)
 }
 
 /// Allocations the calling thread has made since it started.
@@ -131,11 +124,15 @@ mod tests {
     /// The negative control of every test that asserts nothing was allocated.
     #[test]
     fn an_allocation_counts_in_its_thread_and_in_the_process() {
-        let (before, thread_before) = (Counts::now(), thread_allocations());
+        let (before, thread_before, live_before) = (Counts::now(), thread_allocations(), live_bytes());
         let kept = std::hint::black_box(vec![0_u8; 100]);
+        // The harness's own threads may allocate meanwhile, so the process's counts are bounds.
         assert_eq!(thread_allocations() - thread_before, 1);
-        assert!(Counts::now().since(&before).allocated_bytes >= 100);
+        assert!(Counts::now().since(&before).allocations >= 1);
+        assert!(live_bytes() - live_before >= 100);
+        let live_kept = live_bytes();
         drop(kept);
-        assert!(Counts::now().since(&before).freed_bytes >= 100);
+        assert!(Counts::now().since(&before).frees >= 1);
+        assert!(live_bytes() < live_kept);
     }
 }
