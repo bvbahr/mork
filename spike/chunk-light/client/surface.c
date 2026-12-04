@@ -71,10 +71,15 @@ static void free_target(void)
     glDeleteRenderbuffers(1, &headless.depth);
 }
 
-bool surface_run_headless(const SurfaceDesc *desc)
+SurfaceHeadless surface_run_headless(const SurfaceDesc *desc)
 {
-    if (!egl_open(GL_MAJOR, GL_MINOR)) {
-        return false;
+    switch (egl_open(GL_MAJOR, GL_MINOR)) {
+    case EGL_OPEN_OK:
+        break;
+    case EGL_OPEN_NO_DEVICE:
+        return SURFACE_NO_GPU;
+    case EGL_OPEN_FAILED:
+        return SURFACE_GPU_FAILED;
     }
     headless.on = true;
     headless.width = desc->width;
@@ -82,7 +87,7 @@ bool surface_run_headless(const SurfaceDesc *desc)
     if (!make_target()) {
         free_target();
         egl_close();
-        return false;
+        return SURFACE_GPU_FAILED;
     }
     desc->init();
     while (!headless.quit) {
@@ -93,7 +98,7 @@ bool surface_run_headless(const SurfaceDesc *desc)
     desc->cleanup();
     free_target();
     egl_close();
-    return true;
+    return SURFACE_HEADLESS_DONE;
 }
 
 sg_environment surface_environment(void)

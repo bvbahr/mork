@@ -26,21 +26,22 @@ egl_include=$out/deps/egl/include
 # The status the client exits with when a headless run finds no hardware GPU.
 client_no_gpu=3
 
-# Runs the client non-interactively (`run_client --check`): in the host's display; with none,
-# headless on a hardware GPU through EGL; with no such GPU either, in a virtual display, where GL
-# renders in software, so its GPU times are not the hardware's. Says which ran.
+# Runs the client non-interactively (`run_client --check`): headless on a hardware GPU through
+# EGL, so no compositor paces its frames; with no hardware GPU, in the host's display, or with
+# none, in a virtual one, where GL renders in software, so its GPU times are not the hardware's.
+# Says which ran.
 run_client() {
-    if [ -n "${DISPLAY:-}" ]; then
-        echo "display: the host's, $DISPLAY"
-        "$client" "$@"
-        return
-    fi
-    echo "display: none; headless on a hardware GPU through EGL"
+    echo "display: headless on a hardware GPU through EGL"
     status=0
     "$client" --headless "$@" || status=$?
     if [ "$status" -ne "$client_no_gpu" ]; then
         return "$status"
     fi
-    echo "display: no hardware GPU; Xvfb, software GL"
-    xvfb-run -a -s "-screen 0 1280x720x24" "$client" "$@"
+    if [ -n "${DISPLAY:-}" ]; then
+        echo "display: no hardware GPU; the host's, $DISPLAY"
+        "$client" "$@"
+    else
+        echo "display: no hardware GPU; Xvfb, software GL"
+        xvfb-run -a -s "-screen 0 1280x720x24" "$client" "$@"
+    fi
 }

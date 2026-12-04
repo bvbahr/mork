@@ -3,9 +3,11 @@
      --shots DIR         visit every scene, save DIR/SCENE.png and check its light
      --check             visit every scene and check its light; fails on a darker pixel
      --frames TSV        time the scripted fly-through, per stage, into a TSV report
-   --headless before the last three runs them with no display, on a hardware GPU through EGL. */
+   --headless before the last three runs them offscreen on a hardware GPU through EGL, with no
+   display or compositor to pace them; with no such GPU it exits 3. */
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +28,8 @@
 #include "stream.h"
 #include "surface.h"
 
-/* The exit status of a headless run that found no hardware GPU, so scripts can fall back. */
+/* The exit status of a headless run that found no hardware GPU at all, so scripts can fall back;
+   a hardware GPU that fails is an ordinary failure. */
 #define EXIT_NO_GPU 3
 
 #define WIDTH 1280
@@ -470,8 +473,15 @@ int main(int argc, char *argv[])
     };
     if (!headless) {
         surface_run_window(&desc);
-    } else if (!surface_run_headless(&desc)) {
-        return EXIT_NO_GPU;
+        return app.exit_code;
     }
-    return app.exit_code;
+    switch (surface_run_headless(&desc)) {
+    case SURFACE_HEADLESS_DONE:
+        return app.exit_code;
+    case SURFACE_NO_GPU:
+        return EXIT_NO_GPU;
+    case SURFACE_GPU_FAILED:
+        return 1;
+    }
+    unreachable();
 }
