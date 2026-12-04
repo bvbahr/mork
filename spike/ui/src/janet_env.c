@@ -18,12 +18,16 @@ static const char *const functions[] = {
     "find", "sort", "sorted", "array/push", "string/join", "string/format", "error",
 };
 
-// Macros, each with a sample call to audit its expansion on.
+// Macros, each with a sample program that uses it in every form a script may: the audit compiles
+// the sample in a script's environment and expands each call of the macro in it. Scripts may also
+// define macros of their own (`defmacro` is off the list, but `def` honours `:macro` metadata).
+// That opens no door: a script macro runs in the script's sandboxed environment and can put
+// into its expansion only values the script already holds.
 static const struct {
     const char *name;
-    const char *sample;
+    const char *sample;  // NULL for a macro only other macros' expansions call
 } macros[] = {
-    {"defn", "(defn f [x] (+ x 1))"},
+    {"defn", "(do (defn f [x] (+ x 1)) (defn g \"doc\" [& xs] xs))"},
     {"let", "(let [a 1 b 2] (+ a b))"},
     {"when", "(when true 1)"},
     {"unless", "(unless false 1)"},
@@ -33,12 +37,19 @@ static const struct {
     {"or", "(or 1 2)"},
     {"each", "(each x [1 2] x)"},
     {"for", "(for i 0 3 i)"},
-    {"loop", "(loop [x :in [1 2] :when x] x)"},
-    {"seq", "(seq [x :in [1 2]] x)"},
+    {"loop", "(do (loop [x :in [1 2] :when x :unless false :let [y x] :repeat 2 :while true :until false"
+             " :before 1 :after 1] y)"
+             " (loop [i :range [0 3]] i) (loop [i :range-to [0 3]] i) (loop [i :down [3 0]] i)"
+             " (loop [i :down-to [3 0]] i) (loop [k :keys {:a 1}] k) (loop [[k v] :pairs {:a 1}] v)"
+             " (loop [x :iterate nil] x))"},
+    {"seq", "(seq [i :range [0 6] :when (even? i)] i)"},
     {"->", "(-> 1 (+ 2))"},
     {"->>", "(->> 1 (+ 2))"},
-    {"++", "(++ x)"},
-    {"+=", "(+= x 2)"},
+    {"++", "(do (var x 1) (++ x))"},
+    {"--", "(do (var x 1) (-- x))"},
+    {"+=", "(do (var x 1) (+= x 2))"},
+    // Called with a function value, which a script cannot write; seq and loop expand to it.
+    {"as-macro", NULL},
 };
 
 enum { FUNCTION_COUNT = sizeof functions / sizeof functions[0], MACRO_COUNT = sizeof macros / sizeof macros[0] };
@@ -88,25 +99,57 @@ static Janet find_foreign_function(Janet x, JanetTable *allowed) {
     return janet_wrap_nil();
 }
 
-static void audit_macro(const char *name, JanetTable *entry, const char *sample, JanetTable *allowed) {
-    Janet macro = janet_table_get(entry, janet_ckeywordv("value"));
-    const Janet *form;
+typedef struct MacroAudit {
+    const char *name;
+    Janet symbol;
+    JanetFunction *macro;
+    JanetTable *allowed;
+} MacroAudit;
+
+// Expands every call of the audited macro within `form`, aborting on a foreign function value.
+static void audit_calls(const MacroAudit *audit, Janet form) {
+    const Janet *items;
     int32_t length;
-    if (!janet_checktype(macro, JANET_FUNCTION) || !janet_indexed_view(parse_sample(sample), &form, &length)) {
-        fprintf(stderr, "whitelist: %s is not a macro with a parsable sample\n", name);
-        abort();
-    }
+    if (!janet_checktype(form, JANET_TUPLE) || !janet_indexed_view(form, &items, &length)) return;
+    for (int32_t i = 0; i < length; i++) audit_calls(audit, items[i]);
+    if (length == 0 || !janet_equals(items[0], audit->symbol)) return;
     Janet expansion;
-    if (janet_pcall(janet_unwrap_function(macro), length - 1, form + 1, &expansion, NULL) != JANET_SIGNAL_OK) {
-        fprintf(stderr, "whitelist: %s fails on its sample: %s\n", name, (const char *)janet_formatc("%v", expansion));
+    if (janet_pcall(audit->macro, length - 1, items + 1, &expansion, NULL) != JANET_SIGNAL_OK) {
+        fprintf(stderr, "whitelist: %s fails on its sample: %s\n", audit->name,
+                (const char *)janet_formatc("%v", expansion));
         abort();
     }
-    Janet foreign = find_foreign_function(expansion, allowed);
+    Janet foreign = find_foreign_function(expansion, audit->allowed);
     if (!janet_checktype(foreign, JANET_NIL)) {
-        fprintf(stderr, "whitelist: %s expands to %s, which is not whitelisted\n", name,
+        fprintf(stderr, "whitelist: %s expands to %s, which is not whitelisted\n", audit->name,
                 (const char *)janet_formatc("%v", foreign));
         abort();
     }
+}
+
+static void audit_macro(const char *name, JanetTable *entry, const char *sample, JanetTable *whitelist,
+                        JanetTable *allowed) {
+    Janet macro = janet_table_get(entry, janet_ckeywordv("value"));
+    if (!janet_checktype(macro, JANET_FUNCTION)) {
+        fprintf(stderr, "whitelist: %s is not a macro\n", name);
+        abort();
+    }
+    if (!sample) return;
+    // Compiling runs macros, which may collect.
+    Janet form = parse_sample(sample);
+    Janet env = janet_wrap_table(janet_env_for_script(whitelist));
+    janet_gcroot(form);
+    janet_gcroot(env);
+    // The sample must compile where scripts do: an expansion naming a symbol off the whitelist fails here.
+    JanetCompileResult compiled = janet_compile(form, janet_unwrap_table(env), janet_cstring("whitelist"));
+    if (compiled.status != JANET_COMPILE_OK) {
+        fprintf(stderr, "whitelist: %s's sample does not compile: %s\n", name, (const char *)compiled.error);
+        abort();
+    }
+    MacroAudit audit = {name, janet_csymbolv(name), janet_unwrap_function(macro), allowed};
+    audit_calls(&audit, form);
+    janet_gcunroot(env);
+    janet_gcunroot(form);
 }
 
 JanetTable *janet_env_whitelist(void) {
@@ -128,7 +171,9 @@ JanetTable *janet_env_whitelist(void) {
     for (int i = 0; i < MACRO_COUNT; i++) {
         janet_table_put(allowed, janet_table_get(entries[i], janet_ckeywordv("value")), janet_wrap_true());
     }
-    for (int i = 0; i < MACRO_COUNT; i++) audit_macro(macros[i].name, entries[i], macros[i].sample, allowed);
+    for (int i = 0; i < MACRO_COUNT; i++) {
+        audit_macro(macros[i].name, entries[i], macros[i].sample, whitelist, allowed);
+    }
     janet_gcunroot(janet_wrap_table(allowed));
     return whitelist;
 }

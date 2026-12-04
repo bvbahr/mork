@@ -7,9 +7,10 @@
 // table with no prototype, so nothing else is reachable by name.
 //
 // Macros are values a script can take apart, and their expansions carry core functions as
-// values, past any name lookup. So every whitelisted macro is expanded on a sample at build
-// time, and one whose expansion carries a function outside the whitelist aborts the client:
-// the whitelist is wrong, not the script.
+// values, past any name lookup, and name symbols the script must be able to resolve. So every
+// whitelisted macro's sample is compiled in a script's environment and each call in it expanded
+// when the VM starts; a sample that does not compile, or an expansion that carries a function
+// outside the whitelist, aborts the client: the whitelist is wrong, not the script.
 
 // Builds the whitelist from the core environment, rooted for the VM's life; call once per VM,
 // before sandboxing.
