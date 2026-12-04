@@ -66,3 +66,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-04 owner (BR) ruled on review-1 finding 7: own-movement and block prediction and the content handshake move into shared-world; horde keeps only widening prediction; moddable keeps third-party packs
 - 2026-12-04 purpose review of the slice plan applied: walking skeleton by slice 6 (server-simulated walk and dig, prediction after), the worker spike first, world split from rendering, terrain-fits-rob1 its own slice, composer its own slice, test instruments in foundation, version skew in the handshake, values from content as a criterion, walkability left to horde, single-player and weather out
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 whole-picture review (Fable) kept at review-whole-picture.md; owner calls on /opt/coding/share/mork/drive-calls/2026-12-04-whole-picture.ask.json; findings backlogged
