@@ -37,6 +37,7 @@ Owner runs mise run setup and mise run frames on turd1 (X11/GL dev headers neede
 - Step 2 (spike/chunk-light b6805a8): sokol client draws all chunks in 1 draw (2 with the flashlight) from paged shared storage, camera-relative with integer chunk offsets. Day, moonlit-blue night, pitch-black caves, glowstick, and a shadow-mapped flashlight render. mise run check compares every pixel's light level with the sim's perceived light at the same point: 0 darker pixels in 7 scenes (62k-223k samples each), and the check catches injected faults (26,818 darker pixels without the flashlight's rounding, 21 at shadow edges without the lit-leaning filter). The roof 640 voxels up darkens the ground. GPU numbers here are software GL; turd1 frames pending. Test 26 s, clean build 8.1 s, one C file 1.5 s
 - turd1 Iris Xe (Mesa 25.0.7), window run: gpu camera pass p50/p99 7.6/16.2 ms, shadow 0.44 ms, remesh 3.0 ms p50, cull 0.43 ms, ~480 chunks and ~0.98M quads drawn; wall pinned at 16.67 ms by the compositor's vsync, so wall and submit are not the work's.
 - turd1 Iris Xe headless (frames-turd1-20261204T123402.tsv): wall p50/p99 1.47/7.0 ms; gpu camera 1.29/4.9 ms; shadow 0.12/0.17 ms; remesh 0/3.1 ms; cull 0.22/0.51 ms; ~570 chunks, 1.23M quads. The window run's GPU times (camera 7.6 ms) were inflated by the compositor, not the work.
+- RTX 3080 Ti headless through EGL (llvmpipe before): gpu camera pass p50/p99 0.34/0.50 ms (158/327 ms), shadow 0.07/0.14 ms (5.6/18.6 ms); on a quiet host wall 0.55/7.7 ms, camera 0.09/0.11 ms; check 0 darker pixels in every scene; shots match llvmpipe's to rounding.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,6 +50,7 @@ Owner runs mise run setup and mise run frames on turd1 (X11/GL dev headers neede
 - [ ] backlog: chunk unloading in core and GPU pools, and occlusion culling (a cave view still draws 455 chunks)
 - [ ] perf: done: remesh p99 at 16³ vs 32³ on turd1; GPU pass times on llvmpipe and RTX 3080 Ti (camera 0.34 ms p50, shadow 0.07 ms). Not done: Iris Xe frames; unloading; occlusion culling. Gaps: frame wall p50 ~3 ms above the sum of timed stages, unexplained; streaming work per frame varies by timing budget.
 - [ ] backlog: frames reports should name their render path (headless EGL, window, Xvfb) in the header, as the actor spike's do.
+- [ ] learning: a display-less Linux host renders on its GPU through an EGL device display (EGL_EXT_platform_device) with a surfaceless core context; glvnd's libGL dispatches to it, so a sokol GL client swaps only its environment and swapchain, and Xvfb's llvmpipe is a fallback, not the way. Measurements run headless even with a display, since a compositor paces and inflates a window's GPU times.
 
 ## Log
 - 2026-12-04 initialized

@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Owner runs mise run frames and mise run bench on turd1 (vertex fetch check prints OK/FAILED first) and drops the TSVs; then finalize
+Confirm the crowd's draw cost headless on the reference hardware: turd1's 8.75 ms came from a composited window. The crowd submits 733k triangles for about 50k fragments, so a draw still slow headless is bound by vertices and triangles, not fill; distance LOD is then the lever.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
