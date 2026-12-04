@@ -15,8 +15,8 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::time::Duration;
 
+use mork_core::content::{Content, ServerContent};
 use mork_core::net::LinkConditions;
-use mork_server::content::ServerContent;
 use mork_server::{Server, ServerOptions};
 
 const DEFAULT_CONTENT: &str = "content";

@@ -56,14 +56,14 @@ impl Cache {
         Self { root }
     }
 
-    /// `MORK_CACHE`, else `$XDG_CACHE_HOME/mork`, else `$HOME/.cache/mork`.
+    /// `MORK_CACHE`, else `$XDG_CACHE_HOME/mork`, else `$HOME/.cache/mork`; none when the
+    /// environment names no place, because a guess inside the working folder would litter the repo.
     #[must_use]
-    pub fn default_root() -> PathBuf {
+    pub fn default_root() -> Option<PathBuf> {
         let var = |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
         var("MORK_CACHE")
             .or_else(|| var("XDG_CACHE_HOME").map(|dir| dir.join("mork")))
             .or_else(|| var("HOME").map(|dir| dir.join(".cache").join("mork")))
-            .unwrap_or_else(|| PathBuf::from(".mork-cache"))
     }
 
     #[must_use]
@@ -104,8 +104,14 @@ impl Cache {
         // Written beside its place under a name of this process's own, and renamed in, so neither
         // a reader nor a second fetcher ever sees half a file.
         let partial = path.with_file_name(format!("{}.{}.partial", file.file, std::process::id()));
-        std::fs::write(&partial, &bytes).map_err(|error| io(&partial, &error))?;
-        std::fs::rename(&partial, &path).map_err(|error| io(&path, &error))?;
+        let stored = std::fs::write(&partial, &bytes)
+            .map_err(|error| io(&partial, &error))
+            .and_then(|()| std::fs::rename(&partial, &path).map_err(|error| io(&path, &error)));
+        if stored.is_err() {
+            // Best effort: a leftover would only be clutter, and the error already says what failed.
+            let _ = std::fs::remove_file(&partial);
+        }
+        stored?;
         Ok(bytes)
     }
 }

@@ -10,8 +10,6 @@
 #include "visit.h"
 
 #define PUMP_INTERVAL_MS 1u
-/* A visit over a lossy, slow link needs seconds; one that needs this long is stuck. */
-#define VISIT_TIMEOUT_MS 30000u
 
 int main(int argc, char **argv)
 {
@@ -19,8 +17,12 @@ int main(int argc, char **argv)
     if (!options_parse(&options, argc, argv, NULL)) {
         return 2;
     }
+    MorkSettings settings;
+    if (!settings_load(&options, &settings)) {
+        return 1;
+    }
     Host host;
-    if (!host_open(&host, &options)) {
+    if (!host_open(&host, &options, &settings)) {
         return 1;
     }
     if (options.crash_test) {
@@ -29,7 +31,8 @@ int main(int argc, char **argv)
     }
 
     Visit visit;
-    visit_init(&visit, host.core, options.address, options.ticks, VISIT_TIMEOUT_MS);
+    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings),
+               settings.visit_timeout_ms);
     while (!visit_done(&visit)) {
         mork_core_pump(host.core);
         visit_step(&visit);

@@ -13,11 +13,11 @@ use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mork_core::content::MAX_THREADS;
+use mork_core::net::client::{self, Link};
+use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
+use mork_core::shared::{Command, Event, Shared};
 use tokio::runtime::{Builder, Runtime};
-
-use crate::net::client::{self, Link};
-use crate::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
-use crate::shared::{Command, Event, Shared};
 
 pub const MORK_API_VERSION: u32 = 1;
 
@@ -36,6 +36,8 @@ const GOODBYE_POLL: Duration = Duration::from_millis(1);
 #[repr(C)]
 pub struct MorkConfig {
     pub api_version: u32,
+    /// Threads of the core's runtime, its networking; from the client's content.
+    pub net_threads: u32,
     /// Latency the link conditioner adds to every datagram the client sends; 0 for none.
     pub link_latency_ms: u32,
     /// Chance, in thousandths, that the link conditioner discards a datagram the client sends.
@@ -64,6 +66,12 @@ pub enum MorkResult {
     BadBlock = 3,
     /// The runtime's queue is full; pump and retry.
     QueueFull = 4,
+    /// A core is already live in this process; shut it down first.
+    AlreadyLive = 5,
+    /// The core could not start its runtime.
+    StartFailed = 6,
+    /// A content folder could not be read or holds a value that cannot run.
+    BadContent = 7,
 }
 
 #[repr(u32)]
@@ -118,7 +126,8 @@ const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
 
 pub fn footprint(config: &MorkConfig) -> Option<MorkFootprint> {
     conditions(config)?;
-    (config.api_version == MORK_API_VERSION).then(|| MorkFootprint {
+    let usable = config.api_version == MORK_API_VERSION && (1..=MAX_THREADS).contains(&config.net_threads);
+    usable.then(|| MorkFootprint {
         bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT),
         alignment: BLOCK_ALIGNMENT,
     })
@@ -143,18 +152,26 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
     text.to_str().ok().map(PathBuf::from)
 }
 
+/// Starts a core in `block`. Whether one core at a time may live in the process is the C API's
+/// rule (`mork_core_init`); Rust tests run many.
+///
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
 /// returned core is shut down.
-pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Option<NonNull<MorkCore>> {
-    let needed = footprint(config)?.bytes;
+pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, MorkResult> {
+    let needed = footprint(config).ok_or(MorkResult::BadArgument)?.bytes;
+    let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
+    let core = NonNull::new(block).ok_or(MorkResult::BadBlock)?.cast::<MorkCore>();
     if len < needed || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
-        return None;
+        return Err(MorkResult::BadBlock);
     }
-    let conditions = conditions(config)?;
-    let runtime = Builder::new_multi_thread().worker_threads(1).thread_name("mork-net").enable_all().build().ok()?;
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(config.net_threads as usize)
+        .thread_name("mork-net")
+        .enable_all()
+        .build()
+        .map_err(|_| MorkResult::StartFailed)?;
     let link = Arc::new(LinkCounters::default());
-    let core = NonNull::new(block)?.cast::<MorkCore>();
     let handle = runtime.handle().clone();
     let at = core.as_ptr();
     // SAFETY: the block is large enough and aligned, checked above. `shared` is written first,
@@ -168,7 +185,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Option<No
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
     }
-    Some(core)
+    Ok(core)
 }
 
 impl CoreApi {
@@ -182,19 +199,35 @@ impl CoreApi {
         unsafe { &mut *addr_of_mut!((*core.as_ptr()).api) }
     }
 
+    /// The view of a core, borrowed for as long as the API thread leaves the core alone.
+    ///
+    /// # Safety
+    /// `core` must be a live core from `init`, and no `&mut` to its API side may be in use.
+    pub unsafe fn view_of<'a>(core: NonNull<MorkCore>) -> &'a MorkView {
+        // SAFETY: the caller guarantees the core is live and unborrowed; nothing is written.
+        unsafe { &*addr_of!((*core.as_ptr()).api.view) }
+    }
+
     pub fn view(&self) -> &MorkView {
         &self.view
     }
 
     /// Ends the session if one is up and waits, a moment at most, for the server to have the
-    /// goodbye, then stops the runtime. Afterwards nothing refers to the block but the client.
+    /// goodbye, then stops the runtime. A goodbye already under way is waited for as well: the
+    /// runtime must not be dropped in the middle of it. Afterwards nothing refers to the block but
+    /// the client.
     pub fn shutdown(&mut self) {
-        if self.view.state == MorkConnState::Connected && self.disconnect() == MorkResult::Ok {
-            let deadline = Instant::now() + GOODBYE_PATIENCE;
-            while self.view.state == MorkConnState::Closing && Instant::now() < deadline {
-                std::thread::sleep(GOODBYE_POLL);
-                self.pump();
-            }
+        if self.runtime.is_none() {
+            return;
+        }
+        if self.view.state == MorkConnState::Connected {
+            // A refusal leaves the state as it was, and the wait below is then skipped.
+            self.disconnect();
+        }
+        let deadline = Instant::now() + GOODBYE_PATIENCE;
+        while self.view.state == MorkConnState::Closing && Instant::now() < deadline {
+            std::thread::sleep(GOODBYE_POLL);
+            self.pump();
         }
         // Dropping the runtime waits for its threads, so no task outlives the block.
         drop(self.runtime.take());

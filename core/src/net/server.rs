@@ -4,6 +4,7 @@
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
@@ -55,7 +56,7 @@ impl Pending {
     pub async fn establish(self) -> Result<Session, Failure> {
         let connection = self.0.await?;
         let (send, recv) = connection.accept_bi().await?;
-        Ok(Session { connection, send, recv })
+        Ok(Session::new(connection, send, recv))
     }
 }
 
@@ -68,30 +69,89 @@ pub enum SessionEnd {
     Lost,
 }
 
+/// What one connection has carried on the wire, with the time base that turns it into a rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    pub sent_bytes: u64,
+    pub received_bytes: u64,
+    /// How long the connection has existed, handshake included.
+    pub age: Duration,
+}
+
+impl Traffic {
+    /// Kilobits a second the connection has sent over its life; zero before it has an age.
+    #[must_use]
+    pub fn sent_kbit_per_s(&self) -> u64 {
+        Self::kbit_per_s(self.sent_bytes, self.age)
+    }
+
+    /// The same rate over the time between two readings of one connection.
+    #[must_use]
+    pub fn sent_kbit_per_s_since(&self, earlier: &Self) -> u64 {
+        Self::kbit_per_s(self.sent_bytes.saturating_sub(earlier.sent_bytes), self.age.saturating_sub(earlier.age))
+    }
+
+    fn kbit_per_s(bytes: u64, age: Duration) -> u64 {
+        // Bits per millisecond are kilobits per second.
+        let millis = u64::try_from(age.as_millis()).unwrap_or(u64::MAX);
+        (bytes * 8).checked_div(millis).unwrap_or(0)
+    }
+}
+
+/// A connection's wire traffic, read from quinn's own counters for it.
+#[derive(Clone)]
+struct Meter {
+    connection: Connection,
+    started: Instant,
+}
+
+impl Meter {
+    fn traffic(&self) -> Traffic {
+        let stats = self.connection.stats();
+        Traffic { sent_bytes: stats.udp_tx.bytes, received_bytes: stats.udp_rx.bytes, age: self.started.elapsed() }
+    }
+}
+
 pub struct Session {
     connection: Connection,
     send: SendStream,
     recv: RecvStream,
+    meter: Meter,
 }
 
 impl Session {
-    /// Reads the client's `Hello` and welcomes it. `tick` is asked for only once the hello is in,
-    /// so the welcome carries the tick the client really joins on.
-    pub async fn greet(&mut self, tick_hz: u32, tick: impl FnOnce() -> u64) -> Result<(), Failure> {
+    fn new(connection: Connection, send: SendStream, recv: RecvStream) -> Self {
+        let meter = Meter { connection: connection.clone(), started: Instant::now() };
+        Self { connection, send, recv, meter }
+    }
+
+    /// Reads the client's `Hello`.
+    pub async fn receive_hello(&mut self) -> Result<(), Failure> {
         let hello = read_frame(&mut self.recv).await?;
         if hello.tag != Tag::Hello {
             return Err(Failure(MorkFailure::Protocol));
         }
-        write_frame(&mut self.send, Frame::welcome(tick_hz, tick())).await?;
+        Ok(())
+    }
+
+    /// Welcomes the client, telling it the tick rate and the tick it joins on. The caller makes
+    /// the ticker known to the tick loop before it reads that tick, so the client hears every tick
+    /// after it and none before.
+    pub async fn welcome(&mut self, tick_hz: u32, tick: u64) -> Result<(), Failure> {
+        write_frame(&mut self.send, Frame::welcome(tick_hz, tick)).await?;
         Ok(())
     }
 
     pub fn ticker(&self) -> Ticker {
-        Ticker(self.connection.clone())
+        Ticker { connection: self.connection.clone(), meter: self.meter.clone() }
+    }
+
+    pub fn traffic(&self) -> Traffic {
+        self.meter.traffic()
     }
 
     /// Waits for the client to leave, then closes the connection.
-    pub async fn until_end(mut self) -> SessionEnd {
+    pub async fn until_end(&mut self) -> SessionEnd {
         let (end, code) = match read_frame(&mut self.recv).await {
             Ok(frame) if frame.tag == Tag::Bye => (SessionEnd::Clean, CloseCode::Done),
             _ => (SessionEnd::Lost, CloseCode::Violation),
@@ -101,14 +161,21 @@ impl Session {
     }
 }
 
-/// Sends tick datagrams to one client.
+/// Sends tick datagrams to one client, and can say what the connection has carried.
 #[derive(Clone)]
-pub struct Ticker(Connection);
+pub struct Ticker {
+    connection: Connection,
+    meter: Meter,
+}
 
 impl Ticker {
     /// False once the connection is gone, so the caller can forget it.
     pub fn send(&self, tick: u64) -> bool {
         let datagram = Bytes::copy_from_slice(&Frame::tick(tick).encode());
-        self.0.send_datagram(datagram).is_ok()
+        self.connection.send_datagram(datagram).is_ok()
+    }
+
+    pub fn traffic(&self) -> Traffic {
+        self.meter.traffic()
     }
 }

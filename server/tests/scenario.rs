@@ -1,21 +1,26 @@
 //! Headless scenarios: a scripted client against a real server over real QUIC on loopback, with the
 //! link conditioner in the core's transport making the link bad where a scenario asks for it. The
-//! assertions read the server's tick and bandwidth counters and the client's view.
+//! assertions read the server's tick and bandwidth counters and the client's view, and every
+//! scenario ends by checking that the crash log stayed empty.
 
 mod support;
 
 use std::time::Duration;
 
+use mork_capi::state::{MorkConnState, MorkView};
 use mork_core::net::LinkConditions;
 use mork_core::protocol::FRAME_LEN;
-use mork_core::state::{MorkConnState, MorkView};
-use support::{ScriptedClient, start_server, wait_for};
+use support::{ScriptedClient, assert_crash_log_empty, start_server, wait_for};
 
 const TICK_HZ: u32 = 50;
 /// Ticks a bad-link scenario lets pass: enough that a fifth lost leaves a gap with near certainty.
 const TICKS_TO_SPAN: u64 = 80;
 /// What one tick datagram may cost on the wire, headers included, when nothing else is sent.
 const TICK_WIRE_BYTES_LIMIT: u64 = 200;
+
+fn tick_period() -> Duration {
+    Duration::from_secs(1) / TICK_HZ
+}
 
 /// How many ticks the server has made since it welcomed the client, as far as the client can tell.
 fn ticks_sent(view: &MorkView) -> u64 {
@@ -31,30 +36,48 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
     assert_eq!(client.view().server_tick_hz, TICK_HZ);
     client.pump_until("ten ticks", |view| view.ticks_received >= 10);
-    // The handshake costs far more than a tick, so the cost of ticks is read between two moments of steady state.
+    // The handshake costs far more than a tick, so costs are read between two moments of steady state.
     let before = server.stats();
     client.pump_until("thirty more ticks", |view| view.ticks_received >= 40);
     let after = server.stats();
     client.disconnect();
     client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
 
+    // Loopback loses nothing, and the server counts the client in before it names the join tick:
+    // the client hears every tick after the join tick, in the order it was sent, and no other.
     let view = client.view();
-    let heard = view.ticks_received;
-    // Loopback loses nothing; a tick or two may be sent before the server counts the client in.
-    assert!(ticks_sent(view) <= heard + 2, "ticks went missing on a clean link");
+    assert_eq!(view.ticks_received, ticks_sent(view), "ticks went missing or were heard twice on a clean link");
     assert_eq!(view.link.datagrams_dropped, 0);
+    let heard = view.ticks_received;
 
     let ticks = after.ticks - before.ticks;
     let bytes = after.link.bytes_sent - before.link.bytes_sent;
     assert!(bytes >= ticks * FRAME_LEN as u64, "the tick payloads alone are more than the bytes sent");
     assert!(bytes <= ticks * TICK_WIRE_BYTES_LIMIT, "{bytes} bytes for {ticks} ticks is more than a tick should cost");
 
+    // The same, for the one connection and as a rate: what a player's bandwidth budget is stated in.
+    let [then] = before.connections[..] else { panic!("one client is connected, not {:?}", before.connections) };
+    let [now] = after.connections[..] else { panic!("one client is connected, not {:?}", after.connections) };
+    let rate = now.sent_kbit_per_s_since(&then);
+    let floor = u64::from(TICK_HZ) * FRAME_LEN as u64 * 8 / 1000;
+    let ceiling = u64::from(TICK_HZ) * TICK_WIRE_BYTES_LIMIT * 8 / 1000;
+    assert!((floor..=ceiling).contains(&rate), "the server sent {rate} kbit/s to one client, not {floor}..={ceiling}");
+
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
     assert!(stats.ticks >= heard, "the server ticked {} times and the client heard {heard}", stats.ticks);
     assert!(stats.link.bytes_received > 0 && stats.link.datagrams_received > 0);
-    assert!(stats.lateness_us_max >= stats.lateness_us_total / stats.ticks.max(1));
-    server.stop();
+    assert_eq!(stats.ended.connections, 1);
+    assert!(stats.ended.sent_bytes >= FRAME_LEN as u64 * heard);
+    assert!(stats.ended.age >= now.age.saturating_sub(then.age), "the connection ended younger than it was measured");
+
+    // The tick budget is a percentile: the loop's work fits its period at p99, and it starts on
+    // time at the median. Both are read from histograms, not derived from a total and a maximum.
+    let last = server.stop();
+    assert_eq!(last.busy.count(), last.ticks);
+    assert!(last.busy.percentile(0.99) < tick_period(), "p99 of a tick's work is {}", last.busy);
+    assert!(last.lateness.percentile(0.5) < tick_period(), "median tick lateness is {}", last.lateness);
+    assert_crash_log_empty();
 }
 
 #[test]
@@ -81,6 +104,7 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
     assert!(stats.link.datagrams_dropped > 0, "the server's link conditioner dropped nothing");
     assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();
+    assert_crash_log_empty();
 }
 
 #[test]
@@ -96,4 +120,24 @@ fn a_client_that_quits_while_connected_still_says_goodbye() {
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
     server.stop();
+    assert_crash_log_empty();
+}
+
+#[test]
+fn a_client_that_quits_while_leaving_does_not_cut_its_goodbye_short() {
+    // The latency makes the goodbye take long enough that the shutdown arrives in the middle of it.
+    let link = LinkConditions::new(Duration::from_millis(40), 0.0, 3);
+    let server = start_server(TICK_HZ, link);
+    let mut client = ScriptedClient::start(link);
+    client.connect(server.local_addr());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+
+    client.disconnect();
+    assert_eq!(client.view().state, MorkConnState::Closing);
+    drop(client);
+
+    let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
+    assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
+    server.stop();
+    assert_crash_log_empty();
 }

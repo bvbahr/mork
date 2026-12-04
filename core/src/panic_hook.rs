@@ -9,8 +9,6 @@ use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
-use crate::state::MORK_API_VERSION;
-
 static INSTALL: Once = Once::new();
 
 /// Installs the hook once per process; later calls change nothing, so every entry point can call it.
@@ -42,7 +40,7 @@ fn report(info: &PanicHookInfo<'_>) -> String {
         .map_or_else(|| "<unknown location>".to_string(), |l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
     let thread = std::thread::current();
     format!(
-        "mork-core PANIC (api v{MORK_API_VERSION}, core {}): {message}\n  at {location}\n  thread: {}\nbacktrace:\n{}\n",
+        "mork-core PANIC (core {}): {message}\n  at {location}\n  thread: {}\nbacktrace:\n{}\n",
         env!("CARGO_PKG_VERSION"),
         thread.name().unwrap_or("<unnamed>"),
         Backtrace::force_capture(),

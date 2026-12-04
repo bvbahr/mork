@@ -330,6 +330,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mork-capi"
+version = "0.0.0"
+dependencies = [
+ "mork-core",
+ "tokio",
+]
+
+[[package]]
 name = "mork-core"
 version = "0.0.0"
 dependencies = [
@@ -337,6 +345,8 @@ dependencies = [
  "quinn",
  "rcgen",
  "rustls",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -344,9 +354,8 @@ dependencies = [
 name = "mork-server"
 version = "0.0.0"
 dependencies = [
+ "mork-capi",
  "mork-core",
- "serde",
- "serde_json",
  "tokio",
 ]
 

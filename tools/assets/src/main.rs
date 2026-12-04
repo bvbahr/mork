@@ -17,7 +17,8 @@ fn fetch(remote: bool) -> Result<(), Box<dyn Error>> {
     let content = AssetContent::load(Path::new(CONTENT))?;
     pin.agrees_with(&content)?;
 
-    let cache = Cache::new(Cache::default_root());
+    let root = Cache::default_root().ok_or("no cache folder: set MORK_CACHE, XDG_CACHE_HOME or HOME")?;
+    let cache = Cache::new(root);
     let get = |name: &str, file: &PinnedFile| -> Result<Vec<u8>, CacheError> {
         let bytes = cache.ensure(file, || download(&pin, file))?;
         println!("{name}: {} ({} bytes)", file.sha256, bytes.len());

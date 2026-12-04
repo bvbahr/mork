@@ -42,6 +42,12 @@ pub struct Shared {
     last_tick: AtomicU64,
 }
 
+impl Default for Shared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Shared {
     pub fn new() -> Self {
         Self {

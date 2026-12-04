@@ -9,6 +9,8 @@ workspace = true
 
 [dependencies]
 mork-core = { path = "../core" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
+
+[dev-dependencies]
+# The scenario tests drive the client's core through the same calls the C client makes.
+mork-capi = { path = "../capi" }

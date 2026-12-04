@@ -7,18 +7,15 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mork_core::net::server::{Listener, Pending, SessionEnd, Ticker};
-use mork_core::net::{LinkConditions, LinkCounters};
+use mork_core::content::ServerContent;
+use mork_core::net::server::{Listener, Pending, Session, SessionEnd, Ticker};
+use mork_core::net::{Failure, LinkConditions, LinkCounters};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
-use crate::content::ServerContent;
 use crate::stats::{Counters, ServerStats};
-
-/// Threads of the server's async runtime: networking and the tick loop share them.
-const RUNTIME_THREADS: usize = 2;
 
 /// How long a stopping server waits for its tasks.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
@@ -44,6 +41,14 @@ struct Context {
     stop: watch::Sender<bool>,
 }
 
+impl Context {
+    fn snapshot(&self) -> ServerStats {
+        let connections =
+            self.tickers.lock().expect("no task panics while holding the lock").iter().map(Ticker::traffic).collect();
+        self.stats.snapshot(self.link.snapshot(), connections)
+    }
+}
+
 pub struct Server {
     runtime: Runtime,
     context: Arc<Context>,
@@ -53,7 +58,8 @@ pub struct Server {
 
 impl Server {
     pub fn start(options: ServerOptions) -> io::Result<Self> {
-        let runtime = Builder::new_multi_thread().worker_threads(RUNTIME_THREADS).enable_all().build()?;
+        let runtime =
+            Builder::new_multi_thread().worker_threads(options.content.threads as usize).enable_all().build()?;
         let listener = {
             let _entered = runtime.enter();
             Listener::bind(options.listen, options.link)?
@@ -78,7 +84,7 @@ impl Server {
     }
 
     pub fn stats(&self) -> ServerStats {
-        self.context.stats.snapshot(self.context.link.snapshot())
+        self.context.snapshot()
     }
 
     /// Makes Ctrl-C stop the server.
@@ -104,7 +110,7 @@ impl Server {
             // A task that panicked has already aborted the process; there is nothing to report here.
             let _ = self.runtime.block_on(task);
         }
-        let stats = self.context.stats.snapshot(self.context.link.snapshot());
+        let stats = self.context.snapshot();
         self.runtime.shutdown_timeout(STOP_PATIENCE);
         stats
     }
@@ -129,18 +135,27 @@ async fn serve_session(pending: Pending, context: Arc<Context>) {
         return;
     };
     context.stats.session_started();
-    let welcome = session.greet(context.options.content.tick_hz, || context.tick.load(Relaxed)).await;
-    let clean = match welcome {
-        Ok(()) => {
-            context.tickers.lock().expect("no task panics while holding the lock").push(session.ticker());
-            session.until_end().await == SessionEnd::Clean
-        }
+    let clean = match join(&mut session, &context).await {
+        Ok(()) => session.until_end().await == SessionEnd::Clean,
         Err(_) => false,
     };
-    let ended = context.stats.session_ended(clean);
+    let ended = context.stats.session_ended(clean, session.traffic());
     if context.options.stop_after_sessions.is_some_and(|limit| ended >= limit) {
         context.stop.send_replace(true);
     }
+}
+
+/// Takes the client's hello and welcomes it. The ticker joins the tick loop's list before the join
+/// tick is read, both under the list's lock, which the loop also holds while it counts a tick and
+/// sends it: so the join tick is the last one sent without this client, and the next is its first.
+async fn join(session: &mut Session, context: &Context) -> Result<(), Failure> {
+    session.receive_hello().await?;
+    let join_tick = {
+        let mut tickers = context.tickers.lock().expect("no task panics while holding the lock");
+        tickers.push(session.ticker());
+        context.tick.load(Relaxed)
+    };
+    session.welcome(context.options.content.tick_hz, join_tick).await
 }
 
 /// Ticks at the content's rate, sending every session its tick, and records how well it keeps time.
@@ -155,8 +170,11 @@ async fn run_ticks(context: Arc<Context>) {
         }
         let started = Instant::now();
         let lateness = started.saturating_duration_since(due);
-        let tick = context.tick.fetch_add(1, Relaxed) + 1;
-        context.tickers.lock().expect("no task panics while holding the lock").retain(|ticker| ticker.send(tick));
+        {
+            let mut tickers = context.tickers.lock().expect("no task panics while holding the lock");
+            let tick = context.tick.fetch_add(1, Relaxed) + 1;
+            tickers.retain(|ticker| ticker.send(tick));
+        }
         let finished = Instant::now();
         due += period;
         // A loop that fell whole periods behind skips them rather than bursting to catch up.

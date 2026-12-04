@@ -3,7 +3,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod content;
 mod server;
 pub mod stats;
 

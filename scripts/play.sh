@@ -23,7 +23,7 @@ done
 client=$(variant_dir linux)/client-window
 if [ -n "$shot" ]; then
     mkdir -p "$(dirname "$shot")"
-    timeout 60 xvfb-run -a -s "-screen 0 1280x720x24" "$client" --shot "$shot" "$address"
+    timeout 60 xvfb-run -a -s "-screen 0 3840x2160x24" "$client" --shot "$shot" "$address"
     echo "shot saved to $shot"
 else
     "$client" "$address"

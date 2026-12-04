@@ -18,7 +18,6 @@
 
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
 #define FRAMES_AFTER_DONE 5
-#define VISIT_TIMEOUT_MS 30000u
 #define TEXT_SCALE 0.67f
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
@@ -43,6 +42,7 @@ static const char *state_name(MorkConnState state)
 
 static struct {
     Options options;
+    MorkSettings settings;
     Host host;
     Visit visit;
     int frames_after_done;
@@ -53,11 +53,12 @@ static void init(void)
 {
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
-    if (!host_open(&app.host, &app.options)) {
+    if (!host_open(&app.host, &app.options, &app.settings)) {
         sapp_quit();
         return;
     }
-    visit_init(&app.visit, app.host.core, app.options.address, app.options.ticks, VISIT_TIMEOUT_MS);
+    visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
+               app.settings.visit_timeout_ms);
 }
 
 static void draw_text(const MorkView *view)
@@ -123,12 +124,16 @@ sapp_desc sokol_main(int argc, char *argv[])
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }
+    /* The window opens before init runs, so its size is read from the content here. */
+    if (!settings_load(&app.options, &app.settings)) {
+        exit(1);
+    }
     return (sapp_desc){
         .init_cb = init,
         .frame_cb = frame,
         .cleanup_cb = cleanup,
-        .width = 1280,
-        .height = 720,
+        .width = (int)app.settings.window_width,
+        .height = (int)app.settings.window_height,
         .window_title = "mork",
         .logger.func = slog_func,
     };

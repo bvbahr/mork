@@ -11,10 +11,13 @@
 
 typedef struct Options {
     const char *address;
+    /* The folder client.json is read from. */
+    const char *content_dir;
     /* Where fatal signals and core panics leave their report; NULL for nowhere. */
     const char *crash_log;
     /* Written by the windowed client once the visit is done; NULL for none. */
     const char *shot_path;
+    /* Ticks a visit listens to; 0 leaves it to the content. */
     uint64_t ticks;
     uint32_t latency_ms;
     uint32_t loss_permille;
@@ -26,13 +29,21 @@ typedef struct Options {
 /* Returns false, after saying why on stderr, when the command line is not usable. */
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log);
 
+/* The client's content, as the core read and validated it. False, after saying why on stderr, when
+   it is unusable. */
+bool settings_load(const Options *options, MorkSettings *settings);
+
+/* Ticks a visit listens to: the command line's, else the content's. */
+uint64_t visit_ticks(const Options *options, const MorkSettings *settings);
+
 typedef struct Host {
     void *block;
     MorkCore *core;
 } Host;
 
-/* Installs the crash log when the options name one, and starts the core. False on refusal. */
-bool host_open(Host *host, const Options *options);
+/* Installs the crash log when the options name one, and starts the core. False, after saying why
+   on stderr, on refusal. */
+bool host_open(Host *host, const Options *options, const MorkSettings *settings);
 /* Stops the core and frees its block. Safe on a host that did not open. */
 void host_close(Host *host);
 

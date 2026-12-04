@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "server", "tools/assets"]
+members = ["core", "capi", "server", "tools/assets"]
 # The spikes are frozen references with workspaces of their own.
 exclude = ["spike"]
 resolver = "3"

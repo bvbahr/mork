@@ -67,7 +67,7 @@ esac
     CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/scripts/zig-dlltool.sh" \
     CC_x86_64_pc_windows_gnu="$here/scripts/zig-cc-windows.sh" \
     AR_x86_64_pc_windows_gnu="$here/scripts/zig-ar.sh" \
-    cargo build --release $cargo_target -p mork-core -p mork-server)
+    cargo build --release $cargo_target -p mork-capi -p mork-server)
 
 dir=$(variant_dir "$variant")
 mkdir -p "$dir/obj"
@@ -86,7 +86,7 @@ objects() { for name in "$@"; do printf '%s ' "$dir/obj/$name.o"; done; }
 
 for name in $headless_sources; do compile "$here/client/src/$name.c" "$name"; done
 # shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_core.a" $ldflags
+$cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_capi.a" $ldflags
 built="$dir/client$exe_suffix"
 
 if [ "$build_window" = yes ]; then
@@ -101,7 +101,7 @@ if [ "$build_window" = yes ]; then
     done
     # shellcheck disable=SC2046,SC2086
     $cc $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources) "$dir/obj/sokol_impl.o" \
-        "$target_dir/libmork_core.a" $ldflags $window_ldflags
+        "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi
 

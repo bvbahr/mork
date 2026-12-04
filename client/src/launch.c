@@ -8,7 +8,9 @@
 #include "crash_log.h"
 #include "platform.h"
 
-#define DEFAULT_TICKS 20u
+/* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
+#define DEFAULT_CONTENT_DIR "content"
+#define REASON_CAPACITY 256
 
 static bool parse_number(const char *text, uint64_t *out)
 {
@@ -49,9 +51,13 @@ static bool number_flag(int argc, char **argv, int *i, uint64_t *out)
 
 static bool u32_flag(int argc, char **argv, int *i, uint32_t *out)
 {
+    const char *flag = argv[*i];
     uint64_t number = 0;
-    if (!number_flag(argc, argv, i, &number) || number > UINT32_MAX) {
-        fprintf(stderr, "%s needs a number that fits 32 bits\n", argv[*i - 1]);
+    if (!number_flag(argc, argv, i, &number)) {
+        return false;
+    }
+    if (number > UINT32_MAX) {
+        fprintf(stderr, "%s needs a number that fits 32 bits\n", flag);
         return false;
     }
     *out = (uint32_t)number;
@@ -62,9 +68,13 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
 {
     memset(options, 0, sizeof *options);
     options->crash_log = default_crash_log;
-    options->ticks = DEFAULT_TICKS;
+    options->content_dir = DEFAULT_CONTENT_DIR;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--crash-log") == 0) {
+        if (strcmp(argv[i], "--content") == 0) {
+            if ((options->content_dir = flag_value(argc, argv, &i)) == NULL) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--crash-log") == 0) {
             if ((options->crash_log = flag_value(argc, argv, &i)) == NULL) {
                 return false;
             }
@@ -98,7 +108,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         }
     }
     if (options->address == NULL) {
-        fprintf(stderr, "usage: %s [--crash-log PATH] [--ticks N] [--latency-ms N] [--loss-permille N] [--seed N] "
+        fprintf(stderr, "usage: %s [--content DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] [--loss-permille N] [--seed N] "
                         "[--shot PATH] [--crash-test] ADDRESS\n",
                 argv[0]);
         return false;
@@ -106,7 +116,22 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     return true;
 }
 
-bool host_open(Host *host, const Options *options)
+bool settings_load(const Options *options, MorkSettings *settings)
+{
+    char reason[REASON_CAPACITY] = "";
+    if (mork_core_load_settings(options->content_dir, settings, reason, sizeof reason) != MorkResult_Ok) {
+        fprintf(stderr, "the client's content is unusable: %s\n", reason);
+        return false;
+    }
+    return true;
+}
+
+uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
+{
+    return options->ticks != 0 ? options->ticks : settings->visit_ticks;
+}
+
+bool host_open(Host *host, const Options *options, const MorkSettings *settings)
 {
     memset(host, 0, sizeof *host);
     if (options->crash_log != NULL) {
@@ -114,6 +139,7 @@ bool host_open(Host *host, const Options *options)
     }
     MorkConfig config = {
         .api_version = MORK_API_VERSION,
+        .net_threads = settings->net_threads,
         .link_latency_ms = options->latency_ms,
         .link_loss_permille = options->loss_permille,
         .link_seed = options->seed,
@@ -125,9 +151,13 @@ bool host_open(Host *host, const Options *options)
         return false;
     }
     host->block = block_alloc(footprint.bytes, footprint.alignment);
-    host->core = host->block == NULL ? NULL : mork_core_init(host->block, footprint.bytes, &config);
-    if (host->core == NULL) {
-        fprintf(stderr, "the core refused the block\n");
+    if (host->block == NULL) {
+        fprintf(stderr, "no memory for the core's block\n");
+        return false;
+    }
+    MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core);
+    if (started != MorkResult_Ok) {
+        fprintf(stderr, "the core did not start (result %u)\n", (unsigned)started);
         host_close(host);
         return false;
     }

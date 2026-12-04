@@ -68,7 +68,7 @@ impl Pin {
         }
         for (name, file) in self.files() {
             // The name becomes a path and a URL segment, so it must stay one plain component.
-            if file.file.is_empty() || file.file == ".." || file.file.contains(['/', '\\']) {
+            if file.file.is_empty() || matches!(file.file.as_str(), "." | "..") || file.file.contains(['/', '\\']) {
                 return Err(PinError::Invalid(format!("{name}: file '{}' is not a plain file name", file.file)));
             }
             if !is_lower_hex(&file.sha256, 64) {
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn a_file_name_that_could_leave_the_cache_is_refused() {
         // The names are spliced into JSON text, so a backslash is written escaped.
-        for name in ["../a.tar.gz", "a/b", "..", r"a\\b", ""] {
+        for name in ["../a.tar.gz", "a/b", ".", "..", r"a\\b", ""] {
             let text = pin_text(HEX40, HEX64).replace("a.tar.gz", name);
             assert!(Pin::parse(&text).is_err(), "{name:?} should be refused");
         }

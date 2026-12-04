@@ -6,17 +6,30 @@
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
+use mork_capi::state::{self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkView};
+use mork_core::content::{Content, ServerContent};
 use mork_core::net::LinkConditions;
-use mork_core::state::{self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkView};
-use mork_server::content::ServerContent;
+use mork_core::panic_hook;
 use mork_server::{Server, ServerOptions};
 
 /// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
 pub const STEP_LIMIT: Duration = Duration::from_secs(20);
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
+
+/// Where this process's scenarios keep their crash log.
+fn crash_log_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("scenario-crash-{}.log", std::process::id()))
+}
+
+/// Fails unless the crash log holds nothing: no scenario that is meant to go well may have crashed.
+pub fn assert_crash_log_empty() {
+    let log = std::fs::read_to_string(crash_log_path()).unwrap_or_default();
+    assert!(log.is_empty(), "the crash log is not empty:\n{log}");
+}
 
 pub struct ScriptedClient {
     block: NonNull<u8>,
@@ -26,8 +39,12 @@ pub struct ScriptedClient {
 
 impl ScriptedClient {
     pub fn start(link: Option<LinkConditions>) -> Self {
+        // The client's crash log, as the C client has it: a panic anywhere in the process leaves a
+        // report here and aborts, instead of unwinding into a test that would hang or pass.
+        panic_hook::install(Some(crash_log_path()));
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
+            net_threads: 1,
             link_latency_ms: link.map_or(0, |link| u32::try_from(link.latency.as_millis()).expect("a short latency")),
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
@@ -91,7 +108,8 @@ impl Drop for ScriptedClient {
 
 /// A server on a free local port with the given tick rate and link conditions.
 pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
-    let content = ServerContent::parse(&format!(r#"{{"tick_hz": {tick_hz}, "port": 1}}"#)).expect("valid content");
+    let content =
+        ServerContent::parse(&format!(r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2}}"#)).expect("valid content");
     let options = ServerOptions { listen: ([127, 0, 0, 1], 0).into(), content, link, stop_after_sessions: None };
     Server::start(options).expect("the server starts")
 }

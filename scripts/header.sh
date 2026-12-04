@@ -7,10 +7,19 @@ set -eu
 mkdir -p "$include_dir"
 header=$include_dir/mork_core.h
 rm -f "$header"
-if ! (cd "$here" && cbindgen --config core/cbindgen.toml --crate mork-core --output "$header" 2> "$header.log"); then
+if ! (cd "$here" && cbindgen --config capi/cbindgen.toml --crate mork-capi --output "$header" 2> "$header.log"); then
     cat "$header.log" >&2
     echo "header: generation failed" >&2
     exit 1
 fi
 rm -f "$header.log"
 [ -s "$header" ] || { echo "header: generation made nothing" >&2; exit 1; }
+
+# The header shares the C client's namespace, so every name in it carries the project's prefix.
+unprefixed=$(grep -E '^#define ' "$header" | grep -vE '^#define MORK_' || true)
+if [ -n "$unprefixed" ]; then
+    rm -f "$header"
+    echo "header: names without the MORK_ prefix would leak into C:" >&2
+    echo "$unprefixed" >&2
+    exit 1
+fi

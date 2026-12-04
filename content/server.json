@@ -1,4 +1,5 @@
 {
   "tick_hz": 20,
-  "port": 7777
+  "port": 7777,
+  "threads": 2
 }
