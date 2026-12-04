@@ -317,6 +317,11 @@ impl Residency {
         around(centre, (STEP_REACH, STEP_REACH)).all(|pos| !pos.in_world() || self.index.get(pos).is_some())
     }
 
+    /// Whether every chunk wanted around the players is held, with none on its way.
+    pub(crate) fn is_settled(&self) -> bool {
+        self.settled && !self.moved
+    }
+
     /// How many chunks are held.
     #[cfg(test)]
     pub(crate) fn held(&self) -> usize {

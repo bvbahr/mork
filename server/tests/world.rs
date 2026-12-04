@@ -16,7 +16,7 @@ use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::block::LAMP;
-use mork_core::world::coords::CHUNK_EDGE_METRES;
+use mork_core::world::coords::{CHUNK_EDGE_METRES, VOLUME, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
@@ -55,7 +55,7 @@ fn window() -> Vec<ChunkPos> {
 
 /// A voxel of the chunk that no scenario edit touches twice in one burst.
 fn voxel_in(pos: ChunkPos, salt: i32) -> VoxelPos {
-    VoxelPos::new(pos.x * 16 + 3 + salt, pos.y * 16 + 5, pos.z * 16 + 7)
+    pos.voxel(local_index(usize::try_from(3 + salt).expect("a salt is small"), 5, 7))
 }
 
 /// Sets each voxel to a lamp from a thread of its own, so that they are asked for at the same
@@ -340,7 +340,7 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
 /// show it what it missed, and it holds the server's chunk all the same.
 #[test]
 fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
-    const EDITS_TOGETHER: i32 = 6;
+    const EDITS_TOGETHER: usize = 6;
     let server = start_server_with(TICK_HZ, None, |mut content| {
         // A tick sends its tick, its actors and its digests; the edits made in it are the rest of the room.
         content.capacity.outbox = MIN_OUTBOX;
@@ -355,8 +355,8 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
         assert!(started.elapsed() < STEP_LIMIT, "no edit was ever dropped from the smallest outbox");
         let voxels = (next..next + EDITS_TOGETHER)
             // Each a voxel not yet a lamp: an edit that changes nothing sends nothing, and the
-            // chunk has room for 4096 of them.
-            .map(|at| VoxelPos::new(pos.x * 16 + at % 16, pos.y * 16 + at / 16 % 16, pos.z * 16 + at / 256 % 16));
+            // chunk has room for a voxel's worth of them.
+            .map(|at| pos.voxel(at % VOLUME));
         edit_together(&server, voxels);
         next += EDITS_TOGETHER;
     }
@@ -514,12 +514,22 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
     }
 
+    // Joining holds every player while the ground around it comes in; the walk is judged on what
+    // it asks of the sim beyond that.
+    wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
     let start: Vec<_> = players.iter_mut().map(|player| player.player().position).collect();
-    let before = server.stats().connections;
+    let before = server.stats();
     walk_for(WALKING, &mut players);
-    let after = server.stats().connections;
-    let steady =
-        before.iter().zip(&after).map(|(before, after)| after.sent_kbit_per_s_since(before)).max().unwrap_or(0);
+    let after = server.stats();
+    let steady = before
+        .connections
+        .iter()
+        .zip(&after.connections)
+        .map(|(before, after)| after.sent_kbit_per_s_since(before))
+        .max()
+        .unwrap_or(0);
+    let held_walking = after.steps_held - before.steps_held;
+    let overruns_walking = after.load_overruns - before.load_overruns;
     let walked: Vec<f32> = players
         .iter_mut()
         .zip(&start)
@@ -534,8 +544,15 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     let stats = server.stop();
     println!(
         "walk: {PLAYERS} players walking for {WALKING:?}, {:.0} m on average; steady {steady} kbit/s to the busiest; \
-         tick work {}; off-tick work {}; inputs late {}, refused {}; player ticks held for chunks {}",
-        mean_walked, stats.busy, stats.world_work, stats.inputs_late, stats.inputs_refused, stats.steps_held
+         tick work {}; off-tick work {}; inputs late {}, refused {}; of {} player ticks walking, \
+         {held_walking} held for chunks (joining and landing held {}), {overruns_walking} loads waited for",
+        mean_walked,
+        stats.busy,
+        stats.world_work,
+        stats.inputs_late,
+        stats.inputs_refused,
+        PLAYERS as u64 * WALKING.as_secs() * u64::from(TICK_HZ),
+        before.steps_held
     );
     assert!(mean_walked >= LEAST_MEAN_WALKED_METRES, "they walked {walked:?} m");
     assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
@@ -543,4 +560,5 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     assert!(steady > 0, "nothing was sent to the players");
     assert_eq!(stats.missed_ticks, 0);
     assert_eq!(stats.inputs_refused, 0);
+    assert_eq!(held_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
 }

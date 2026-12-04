@@ -369,6 +369,7 @@ impl Sim {
         }
         let overruns = self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
         shared.stats.load_overruns(overruns);
+        shared.stats.residency_settled(self.residency.is_settled());
     }
 
     /// Applies the inputs due at this tick to the client's player and steps it, where the chunks

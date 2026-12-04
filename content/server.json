@@ -9,7 +9,7 @@
     "input_ring": 64,
     "outbox": 64,
     "answers_in_flight": 32,
-    "loads_in_flight": 8,
+    "loads_in_flight": 16,
     "operator_requests": 32,
     "actors": 16
   },
@@ -22,8 +22,8 @@
     "digests_per_tick": 8,
     "stream_kbit_per_s": 8000,
     "sim_horizontal_m": 16,
-    "sim_vertical_m": 8,
-    "chunk_loads_per_tick": 2,
+    "sim_vertical_m": 16,
+    "chunk_loads_per_tick": 6,
     "load_ticks": 2,
     "interest_horizontal_m": 96,
     "interest_vertical_m": 48
