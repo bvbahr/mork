@@ -1,8 +1,9 @@
-// Writes the conformance fixtures: `node gen.mjs <out dir> <mob build dir>`, the mobs first built into the latter
-// from the pinned skelly-assets checkout.
+// Writes the conformance fixtures: `node gen.mjs <out dir> <mob build dir> <generator digest>`, the mobs first built
+// into the latter from the pinned skelly-assets checkout. scripts/fixtures.sh takes the digest, which it also keys the
+// kept set on, so the digest is taken in one place.
 //
-//   manifest.json        the pinned reference's tags and commits, the generator's digest, each mob's role clip paths,
-//                        and the case counts
+//   manifest.json        the pinned reference's tags and commits, the generator's digest, node's version, each mob's
+//                        role clip paths, and the case counts
 //   mobs/<name>.body.json, mobs/<name>.clips.json
 //                        the inputs the composer reads, in skelly-assets' built format, minus the voxel lists
 //   mobs/<name>.glb      the real mobs' meshes, as skelly-assets ships them, for the client
@@ -12,16 +13,15 @@
 // Everything expected comes from skelly-assets' JavaScript (reference.mjs). The orchestrated cases are
 // also composed by skelly's own `posedActor`, and the generator fails if the two disagree.
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { lowLevelCases, orchestratedCases } from './cases.mjs';
 import * as ref from './reference.mjs';
 
-const [out, built] = process.argv.slice(2);
-if (!out || !built) throw new Error('usage: node gen.mjs <out dir> <mob build dir>');
+const [out, built, generator] = process.argv.slice(2);
+if (!out || !built || !generator) throw new Error('usage: node gen.mjs <out dir> <mob build dir> <generator digest>');
 
-const REAL = ['shambler', 'bogling', 'gorehorn'];
+const REAL = ref.KINDS;
 const SYNTHETIC = 'shambler-synthetic';
 const SK_AGREEMENT = 1e-12;
 
@@ -154,14 +154,6 @@ const write = (file, value) => {
   fs.writeFileSync(path.join(making, file), JSON.stringify(value));
 };
 
-/** What made the set: a digest of the generator's modules, which scripts/fixtures.sh takes the same way. */
-const generator = () => {
-  const hash = crypto.createHash('sha256');
-  const modules = fs.readdirSync(import.meta.dirname).filter((file) => file.endsWith('.mjs')).sort();
-  for (const file of modules) hash.update(fs.readFileSync(path.join(import.meta.dirname, file)));
-  return hash.digest('hex');
-};
-
 const mobs = load();
 for (const name of mobs.all) {
   write(`mobs/${name}.body.json`, trimBody(mobs.byName[name].body));
@@ -188,7 +180,7 @@ write('orchestrated.json', orchestrated);
 
 write('manifest.json', {
   reference: ref.PINNED,
-  generator: generator(),
+  generator,
   node: process.version,
   mobs: mobs.all,
   meshes: mobs.real,

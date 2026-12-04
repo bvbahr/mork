@@ -17,11 +17,14 @@ skelly_commit=$(pinned skelly 3)
 [ -n "$assets_commit" ] && [ -n "$skelly_commit" ] || { echo "fixtures: $pin names no skelly-assets or skelly commit" >&2; exit 1; }
 
 fixtures=$out/fixtures
-# The digest gen.mjs writes of the generator's modules: a set from another generator has other cases or fields.
-generator=$(cat "$here"/tools/fixtures/*.mjs | sha256sum | cut -d' ' -f1)
+# What made a set besides the pinned commits: the generator's modules and the content naming the mobs, in
+# this order, and node, whose floating point the expected values come from. gen.mjs records them all.
+generator=$(cd "$here" && cat tools/fixtures/cases.mjs tools/fixtures/gen.mjs tools/fixtures/reference.mjs \
+    content/actors.json | sha256sum | cut -d' ' -f1)
+node_version=$(node --version)
 manifest=$fixtures/manifest.json
 if grep -qs "\"commit\":\"$assets_commit\"" "$manifest" && grep -qs "\"commit\":\"$skelly_commit\"" "$manifest" &&
-    grep -qs "\"generator\":\"$generator\"" "$manifest"; then
+    grep -qs "\"generator\":\"$generator\"" "$manifest" && grep -qs "\"node\":\"$node_version\"" "$manifest"; then
     echo "fixtures: keeping $fixtures"
     exit 0
 fi
@@ -72,4 +75,4 @@ check skelly "$SKELLY" "$skelly_commit"
 [ -n "$(ls -A "$SKELLY/packages/skelly-assets" 2> /dev/null)" ] && [ -d "$SKELLY/node_modules" ] \
     || die "$SKELLY is not prepared; in it run: $skelly_steps"
 
-node "$here/tools/fixtures/gen.mjs" "$fixtures" "$out/fixtures-mobs"
+node "$here/tools/fixtures/gen.mjs" "$fixtures" "$out/fixtures-mobs" "$generator"

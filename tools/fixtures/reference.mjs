@@ -19,7 +19,11 @@ const required = (name, what) => {
 };
 export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the commit reference.pin names');
 export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's posedActor cross-checks the reference");
-export const PACK = 'skelly.bestiary';
+
+/** The pack and the real kinds, as the shipped content names them: the fixtures hold what the client draws. */
+const content = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../content/actors.json'), 'utf8'));
+export const PACK = content.pack;
+export const KINDS = content.kinds;
 
 /** The commits reference.pin names, by repository: { tag, commit } for each. */
 export const PINNED = (() => {
