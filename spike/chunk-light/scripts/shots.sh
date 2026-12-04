@@ -5,5 +5,5 @@ set -eu
 . "$(dirname "$0")/env.sh"
 dir=${1:-$out/shots}
 mkdir -p "$dir"
-with_display "$client" --shots "$dir"
+run_client --shots "$dir"
 echo "shots: $dir"

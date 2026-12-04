@@ -5,4 +5,4 @@ set -eu
 . "$(dirname "$0")/env.sh"
 report=${1:-$out/reports/frames-$(hostname)-$(date +%Y%m%dT%H%M%S).tsv}
 mkdir -p "$(dirname "$report")"
-with_display "$client" --frames "$report"
+run_client --frames "$report"

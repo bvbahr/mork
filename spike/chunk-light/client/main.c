@@ -2,16 +2,15 @@
      --view SCENE        show one scene in a window
      --shots DIR         visit every scene, save DIR/SCENE.png and check its light
      --check             visit every scene and check its light; fails on a darker pixel
-     --frames TSV        time the scripted fly-through, per stage, into a TSV report */
+     --frames TSV        time the scripted fly-through, per stage, into a TSV report
+   --headless before the last three runs them with no display, on a hardware GPU through EGL. */
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "sokol_app.h"
 #include "sokol_gfx.h"
-#include "sokol_glue.h"
 #include "sokol_log.h"
 
 #define GL_GLEXT_PROTOTYPES
@@ -25,6 +24,10 @@
 #include "scene.h"
 #include "shot.h"
 #include "stream.h"
+#include "surface.h"
+
+/* The exit status of a headless run that found no hardware GPU, so scripts can fall back. */
+#define EXIT_NO_GPU 3
 
 #define WIDTH 1280
 #define HEIGHT 720
@@ -102,6 +105,8 @@ static struct {
     const char *out;
     const char *view_scene;
     int exit_code;
+    /* GL_RENDERER and GL_VERSION, so every result names the GPU that produced it. */
+    char renderer[512];
 
     ClWorld *world;
     Stream *stream;
@@ -143,7 +148,7 @@ static GpuView gpu_view(void)
         .camera_offset = { app.scene.camera.pos.offset.x, app.scene.camera.pos.offset.y, app.scene.camera.pos.offset.z },
         .forward = camera_forward(&app.scene.camera),
         .fov_y = FOV_Y,
-        .aspect = sapp_widthf() / sapp_heightf(),
+        .aspect = (float)surface_width() / (float)surface_height(),
         .view_distance = VIEW_DISTANCE,
         .sky_level = app.scene.sky_level,
         .sky_colour = look.light,
@@ -158,7 +163,7 @@ static void draw(const GpuView *view)
 {
     gpu_cull(view);
     gpu_flush();
-    gpu_render(view, sglue_swapchain());
+    gpu_render(view, surface_swapchain());
 }
 
 static void place_scene(void)
@@ -170,7 +175,7 @@ static void place_scene(void)
         }
         fprintf(stderr, "\n");
         app.exit_code = 2;
-        sapp_quit();
+        surface_quit();
     }
     app.phase = PHASE_LOAD;
     app.settle = 0;
@@ -180,7 +185,7 @@ static void shoot(void)
 {
     char path[4096];
     snprintf(path, sizeof path, "%s/%s.png", app.out, current_scene());
-    if (!shot_save(path, sapp_width(), sapp_height())) {
+    if (!shot_save(path, surface_width(), surface_height())) {
         fprintf(stderr, "shot: could not write %s\n", path);
         app.exit_code = 1;
     }
@@ -206,7 +211,7 @@ static void check_frame(void)
     }
     app.scene_index++;
     if (scene_names[app.scene_index] == NULL) {
-        sapp_quit();
+        surface_quit();
     } else {
         place_scene();
     }
@@ -276,15 +281,11 @@ static bool flight_edit(FlightAction action)
 
 static void write_frames_report(void)
 {
-    char renderer[512];
-    snprintf(renderer, sizeof renderer, "%s / %s", (const char *)glGetString(GL_RENDERER),
-             (const char *)glGetString(GL_VERSION));
-    FILE *tsv = report_open(app.out, renderer);
+    FILE *tsv = report_open(app.out, app.renderer);
     if (tsv == NULL) {
         app.exit_code = 1;
         return;
     }
-    printf("renderer %s\n", renderer);
     report_value(tsv, "frames: first load, before the flight", "ms", app.first_load_us / 1e3);
     for (int s = 0; s < STAGE_COUNT; s++) {
         report_samples(tsv, STAGES[s].measure, STAGES[s].unit, &app.samples[s]);
@@ -322,7 +323,7 @@ static void flight_frame(void)
     }
     if (app.frame == FLIGHT_FRAMES) {
         write_frames_report();
-        sapp_quit();
+        surface_quit();
         return;
     }
     double now = clock_us();
@@ -357,7 +358,7 @@ static void flight_frame(void)
     gpu_flush();
     samples_push(&app.samples[STAGE_UPLOAD], clock_us() - t);
     t = clock_us();
-    gpu_render(&view, sglue_swapchain());
+    gpu_render(&view, surface_swapchain());
     sg_commit();
     samples_push(&app.samples[STAGE_SUBMIT], clock_us() - t);
 
@@ -381,7 +382,10 @@ static void flight_frame(void)
 
 static void init(void)
 {
-    sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
+    snprintf(app.renderer, sizeof app.renderer, "%s / %s", (const char *)glGetString(GL_RENDERER),
+             (const char *)glGetString(GL_VERSION));
+    printf("renderer %s\n", app.renderer);
+    sg_setup(&(sg_desc){ .environment = surface_environment(), .logger.func = slog_func });
     sg_enable_stats();
     gpu_init(&(GpuConfig){
         .chunk_slots = CHUNK_SLOTS,
@@ -423,18 +427,24 @@ static void cleanup(void)
     for (int s = 0; s < STAGE_COUNT; s++) {
         samples_free(&app.samples[s]);
     }
-    exit(app.exit_code);
 }
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: chunk-light-client (--view SCENE | --shots DIR | --check | --frames TSV)\n");
+    fprintf(stderr, "usage: chunk-light-client (--view SCENE | [--headless] (--shots DIR | --check | --frames TSV))\n");
     exit(2);
 }
 
-sapp_desc sokol_main(int argc, char *argv[])
+int main(int argc, char *argv[])
 {
-    if (argc == 3 && strcmp(argv[1], "--view") == 0) {
+    /* The log reads in order with stderr's when piped, the renderer line first. */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    bool headless = argc > 1 && strcmp(argv[1], "--headless") == 0;
+    if (headless) {
+        argc--;
+        argv++;
+    }
+    if (argc == 3 && strcmp(argv[1], "--view") == 0 && !headless) {
         app.mode = MODE_VIEW;
         app.view_scene = argv[2];
     } else if (argc == 3 && strcmp(argv[1], "--shots") == 0) {
@@ -448,15 +458,20 @@ sapp_desc sokol_main(int argc, char *argv[])
     } else {
         usage();
     }
-    return (sapp_desc){
-        .init_cb = init,
-        .frame_cb = frame,
-        .cleanup_cb = cleanup,
+    SurfaceDesc desc = {
         .width = WIDTH,
         .height = HEIGHT,
-        .window_title = "chunk-light",
+        .title = "chunk-light",
         /* Timing wants every frame drawn as fast as it can be, not paced by the display. */
-        .swap_interval = app.mode == MODE_FRAMES ? 0 : 1,
-        .logger.func = slog_func,
+        .vsync = app.mode != MODE_FRAMES,
+        .init = init,
+        .frame = frame,
+        .cleanup = cleanup,
     };
+    if (!headless) {
+        surface_run_window(&desc);
+    } else if (!surface_run_headless(&desc)) {
+        return EXIT_NO_GPU;
+    }
+    return app.exit_code;
 }
