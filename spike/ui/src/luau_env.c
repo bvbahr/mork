@@ -72,6 +72,14 @@ static int sort_polled(lua_State *L) {
     return 0;
 }
 
+// `require`, for the one thing scripts take from elsewhere: their types (ui/types.luau), which only
+// luau-analyze reads. Loading code is not on offer, so this gives back an empty table, whatever the
+// name.
+static int require_types_only(lua_State *L) {
+    lua_newtable(L);
+    return 1;
+}
+
 // Whether `pattern` holds a character that makes it more than text.
 static bool has_pattern_characters(const char *pattern, size_t length) {
     for (const char *special = "^$*+?.([%-"; *special; special++) {
@@ -161,6 +169,8 @@ void luau_env_install(lua_State *L) {
         lua_getglobal(L, base_functions[i]);
         lua_setfield(L, env, base_functions[i]);
     }
+    lua_pushcfunction(L, require_types_only, "require");
+    lua_setfield(L, env, "require");
     for (size_t i = 0; i < sizeof pure_libraries / sizeof pure_libraries[0]; i++) {
         push_library(L, pure_libraries[i], NULL, 0);
         if (guarded && strcmp(pure_libraries[i], "table") == 0) guard_sort(L);

@@ -6,71 +6,25 @@
 -- Three panes, after skelly's screen: what is on the person, the selected item and where it can
 -- go, and what is within reach around them. Each scrolls on its own, so nothing is cut off.
 
--- --- what the client gives and takes ---------------------------------------------------------------
--- The shapes of the view model it passes `ui`, of the intents a node emits and of the tree `ui`
--- returns. luau-analyze checks the script against them (scripts/analyze.sh).
-
-type ContainerName = "hotbar" | "equipped" | "pockets" | "backpack" | "floor" | "crate"
-type Category = "weapon" | "ammo" | "tool" | "food" | "medical" | "material" | "clothing" | "container"
-type Refusal = "out-of-reach" | "not-worn-there" | "slot-taken" | "inside-itself" | "no-room"
-
-type Stack = {kind: string, limit: number, pile: number}
-type Item = {
-    id: number, kind: string, name: string, short: string?, category: Category, count: number, weight: number,
-    condition: number, w: number, h: number, stack: Stack?, opens: ContainerName?,
-    x: number?, y: number?, rotated: boolean?,
-}
--- An empty slot is `false`: a Luau array cannot hold a nil.
-type SlotsContainer = {layout: "slots", columns: number, slots: {Item | false}, open: boolean}
-type GridContainer = {layout: "grid", width: number, height: number, items: {Item}, open: boolean}
-type PileContainer = {layout: "pile", capacity: number, rows: {Item}, open: boolean}
-type Container = SlotsContainer | GridContainer | PileContainer
-type MoveOption = {to: ContainerName, seconds: number, refusal: Refusal?}
-type Move = {item: number, from: ContainerName, to: ContainerName, seconds: number, elapsed: number?}
-type ViewModel = {
-    player: string, items: number, health: number, healthMax: number, held: number, selected: number?,
-    find: string, revision: number, options: {MoveOption}, moves: {Move},
-    containers: {
-        hotbar: SlotsContainer, equipped: SlotsContainer, pockets: GridContainer, backpack: GridContainer,
-        floor: PileContainer, crate: GridContainer,
-    },
-}
-
-type Place =
-    {kind: "slot", container: ContainerName, index: number}
-    | {kind: "item", id: number}
-    | {kind: "cell", container: ContainerName, x: number, y: number, rotated: boolean?}
-    | {kind: "pile", container: ContainerName}
-    | {kind: "into", container: ContainerName}
--- The verbs that act on one place share a shape, as luau-analyze cannot tell apart two members of a
--- union that differ only in a string; `count` is for splitStack alone.
-type Intent =
-    {verb: "moveItem", from: Place, to: Place, read count: number?}
-    | {verb: "quickMove" | "dropItem" | "useItem" | "selectItem" | "splitStack", at: Place, read count: number?}
-    | {verb: "cancelMoves"}
-    | {verb: "toggleContainer", id: ContainerName}
-    | {verb: "find", text: string}
-
--- Where a drop lands, as onDrop's second argument; x, y and rotated only in an item grid.
-type Where = {count: number, x: number?, y: number?, rotated: boolean?}
-type Color = {number}
-type Size = {number}
-
-type Node = {
-    tag: string,
-    id: string?, title: string?, anchor: Size?, offset: Size?, size: number | Size | nil, fill: Size?, bare: boolean?,
-    gap: number?, columns: number?, width: number?, height: number?, cell: number?, weight: number?,
-    capacity: number?, footer: Node | {Node} | false?,
-    text: string?, label: string?, detail: string?, hint: string?, note: string?, color: Color?,
-    value: number?, elapsed: number?, duration: number?,
-    disabled: boolean?, selected: boolean?, dimmed: boolean?, rotated: boolean?,
-    count: number?, meter: number?, x: number?, y: number?, w: number?, h: number?,
-    stack: Stack?, footprint: Size?, drag: Place?,
-    tooltip: {Node}?, menu: {Node | false}?,
-    onClick: Intent?, onDoubleClick: Intent?, onDrop: ((drag: Place, at: Where) -> Intent)?,
-    onChange: ((text: string) -> Intent)?,
-    children: {Node | false}?,
-}
+-- The shapes of what the client gives and takes are the host's (ui/types.luau), which
+-- luau-analyze checks the script against (scripts/analyze.sh).
+local types = require("@mork/types")
+type ContainerName = types.ContainerName
+type Category = types.Category
+type Refusal = types.Refusal
+type Item = types.Item
+type SlotsContainer = types.SlotsContainer
+type GridContainer = types.GridContainer
+type PileContainer = types.PileContainer
+type Container = types.Container
+type MoveOption = types.MoveOption
+type ViewModel = types.ViewModel
+type Place = types.Place
+type Intent = types.Intent
+type Where = types.Where
+type Color = types.Color
+type Size = types.Size
+type Node = types.Node
 
 -- Places and intents are made by functions, as luau-analyze reads the strings of a table literal as
 -- `string` unless the place it goes to says which they must be.
@@ -481,4 +435,5 @@ local function ui(vm: ViewModel): Node
     }
 end
 
-return {ui = ui}
+local script: types.Script = {ui = ui}
+return script

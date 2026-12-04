@@ -2,17 +2,11 @@
 -- The always-on HUD: health, the hotbar with the held item, and the keys. It is bare, so it draws
 -- over the world without a frame of its own.
 
--- Only what this script reads of the view model, and of the tree it returns; the inventory's script
--- types the whole of both.
-type Item = {name: string, count: number}
-type ViewModel = {health: number, healthMax: number, held: number, containers: {hotbar: {slots: {Item | false}}}}
-type Color = {number}
-type Node = {
-    tag: string,
-    id: string?, title: string?, bare: boolean?, anchor: {number}?, offset: {number}?, size: number | {number} | nil,
-    gap: number?, text: string?, label: string?, color: Color?, value: number?, count: number?, selected: boolean?,
-    children: {Node}?,
-}
+local types = require("@mork/types")
+type Item = types.Item
+type ViewModel = types.ViewModel
+type Color = types.Color
+type Node = types.Node
 
 local healthColor: Color = {186, 58, 52}
 local dim: Color = {150, 150, 160}
@@ -22,7 +16,7 @@ local function heldItem(vm: ViewModel): Item | false
 end
 
 local function hotbar(vm: ViewModel): Node
-    local cells: {Node} = {}
+    local cells: {Node | false} = {}
     for i, item in vm.containers.hotbar.slots do
         table.insert(cells, {
             tag = "slot", id = "hud-" .. (i - 1), size = 36,
@@ -51,4 +45,5 @@ local function ui(vm: ViewModel): Node
     }
 end
 
-return {ui = ui}
+local script: types.Script = {ui = ui}
+return script

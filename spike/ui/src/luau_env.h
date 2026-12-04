@@ -11,6 +11,7 @@
 //   interrupt callback, which a script's own pcall would catch and run on;
 // - metatables, so that no script code runs when the client reads a value; the files, the OS,
 //   loading code, debug, buffers, utf8 and vectors, which a UI has no use for.
+// `require` is there only so that a script can import its types, and gives back an empty table.
 // Luau's pattern matcher and table.sort poll the interrupt as they work (sort through a wrapper),
 // so they stay.
 //
