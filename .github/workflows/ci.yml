@@ -12,9 +12,9 @@ permissions:
 # to look up tool releases, and on Gitea that token is Gitea's: so the action is given none.
 # The runner needs the ubuntu-24.04 label and its cache server enabled, for rust-cache.
 env:
-  # One folder inside the workspace for everything a build makes, so the cargo cache can name it.
+  # One folder inside the workspace for everything a build makes. mise.toml keys the checkout's own
+  # folder inside it, so each job asks mise where cargo builds and hands that to the cache.
   MORK_BUILD: ${{ github.workspace }}/build
-  MORK_OUT: ${{ github.workspace }}/build/out
 
 jobs:
   linux:
@@ -28,9 +28,11 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           github_token: ""
+      - name: Locate the cargo target
+        run: echo "CARGO_TARGET_RELATIVE=$(realpath --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> build/out/cargo"
+          workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       - name: Check
         run: mise run check
       - name: Test
@@ -46,8 +48,10 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           github_token: ""
+      - name: Locate the cargo target
+        run: echo "CARGO_TARGET_RELATIVE=$(realpath --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ". -> build/out/cargo"
+          workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       - name: Cross-build for Windows
         run: mise run build-windows
