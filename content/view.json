@@ -3,7 +3,7 @@
   "fov_y_degrees": 70,
   "sky": { "colour": [150, 185, 225], "level": 15 },
   "fog": { "start_m": 48, "end_m": 72 },
-  "light": { "falloff": 0.8, "floor": 0.04 },
+  "light": { "falloff": 0.8, "floor": 0.04, "occluded": 0.55, "faces": [0.8, 0.8, 0.5, 1.0, 0.65, 0.65] },
   "blocks": {
     "stone": [128, 128, 132],
     "dirt": [121, 85, 58],

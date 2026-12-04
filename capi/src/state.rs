@@ -28,6 +28,8 @@ use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::ChunkPos;
 use mork_core::world::block::MorkBlockTable;
+use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
+use mork_core::world::mesh::Quad;
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
@@ -66,17 +68,31 @@ pub struct MorkConfig {
     pub blocks: MorkBlockTable,
 }
 
+/// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
+/// voxels and in metres, which place a quad's chunk-local corners: named again here as literals
+/// because the header takes constants from this crate alone.
+pub const MORK_PAGE_QUADS: usize = 64;
+pub const MORK_QUAD_WORDS: usize = 3;
+pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
+pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
+
+const _: () = {
+    assert!(MORK_PAGE_QUADS == PAGE_QUADS);
+    assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
+    assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
+    assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
+};
+
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
 /// borrowed from the session's block, the pages to copy since the client last said it had, and
 /// the pages to draw. Valid until the next pump.
 #[repr(C)]
 pub struct MorkTerrain {
-    /// How many pages each region holds, and how many quads a page.
+    /// How many pages each region holds: the session spec's `mesh_pages`.
     pub page_count: u32,
-    pub page_quads: u32,
     /// A page's chunk position and its quad count, four `i32` a page.
     pub page_headers: *const i32,
-    /// Each page's quads, three `u32` a quad: see `world::mesh::Quad`.
+    /// Each page's quads, `MORK_PAGE_QUADS` of `MORK_QUAD_WORDS` words each.
     pub pages: *const u32,
     pub dirty: *const u32,
     pub dirty_count: u32,
@@ -576,7 +592,6 @@ impl CoreApi {
         let count = |list: &[u32]| u32::try_from(list.len()).expect("pages are u32");
         Ok(MorkTerrain {
             page_count,
-            page_quads: u32::try_from(PAGE_QUADS).expect("a page's quads"),
             page_headers: headers.cast::<i32>(),
             pages: pages.cast::<u32>(),
             dirty: view.dirty.as_ptr(),

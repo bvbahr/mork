@@ -515,13 +515,17 @@ pub struct FogContent {
     pub end_m: f32,
 }
 
-/// What a light level looks like: a level `falloff` times as bright as the one above it, and
-/// nothing darker than `floor`, of full brightness.
+/// What light looks like on a face: a level `falloff` times as bright as the one above it, and
+/// nothing darker than `floor`, of full brightness; a corner shut in by blocks `occluded` times as
+/// bright as an open one; and each face, in `-x, +x, -y, +y, -z, +z` order, scaled by its share
+/// of `faces`, so that the sides of a block tell apart under the same light.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LightCurveContent {
     pub falloff: f32,
     pub floor: f32,
+    pub occluded: f32,
+    pub faces: [f32; 6],
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -566,6 +570,13 @@ impl Content for ViewContent {
             return Err(format!(
                 "light.falloff {} or light.floor {} is outside (0, 1] or [0, 1)",
                 light.falloff, light.floor
+            ));
+        }
+        let share = |scale: f32| scale > 0.0 && scale <= 1.0;
+        if !share(light.occluded) || !light.faces.into_iter().all(share) {
+            return Err(format!(
+                "light.occluded {} or light.faces {:?} has a scale outside (0, 1]",
+                light.occluded, light.faces
             ));
         }
         let drawn = &NAMES[1..];

@@ -49,11 +49,13 @@ pub enum MorkTiming {
     GpuTerrain = 12,
     /// A worker's mesh job, from its start to its end: one chunk lit and meshed.
     MeshJob = 13,
+    /// The main thread's CPU handing the GPU the frame's changed mesh pages.
+    TerrainUpload = 14,
 }
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -68,6 +70,7 @@ impl MorkTiming {
         Self::GpuUpload,
         Self::GpuTerrain,
         Self::MeshJob,
+        Self::TerrainUpload,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -92,6 +95,7 @@ pub struct Timings {
     gpu_actors: Histogram,
     gpu_upload: Histogram,
     gpu_terrain: Histogram,
+    terrain_upload: Histogram,
 }
 
 impl Timings {
@@ -128,6 +132,7 @@ impl Timings {
             MorkTiming::GpuActors => &self.gpu_actors,
             MorkTiming::GpuUpload => &self.gpu_upload,
             MorkTiming::GpuTerrain => &self.gpu_terrain,
+            MorkTiming::TerrainUpload => &self.terrain_upload,
             MorkTiming::Pump
             | MorkTiming::WorkerJob
             | MorkTiming::WorkerLatency
@@ -154,6 +159,7 @@ impl Timings {
             MorkTiming::GpuActors => self.gpu_actors.summary(),
             MorkTiming::GpuUpload => self.gpu_upload.summary(),
             MorkTiming::GpuTerrain => self.gpu_terrain.summary(),
+            MorkTiming::TerrainUpload => self.terrain_upload.summary(),
             MorkTiming::MeshJob => pool.meshing(),
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,

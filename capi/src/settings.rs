@@ -115,6 +115,9 @@ pub struct MorkViewSettings {
     pub fog_end_m: f32,
     pub light_falloff: f32,
     pub light_floor: f32,
+    pub light_occluded: f32,
+    /// By face, in `-x, +x, -y, +y, -z, +z` order.
+    pub light_faces: [f32; 6],
     /// By block id; air's is unused.
     pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
     pub travel_ms: u32,
@@ -158,6 +161,8 @@ impl MorkViewSettings {
             fog_end_m: content.fog.end_m,
             light_falloff: content.light.falloff,
             light_floor: content.light.floor,
+            light_occluded: content.light.occluded,
+            light_faces: content.light.faces,
             block_colours,
             travel_ms: content.camera.travel_ms,
             view_count: u32::try_from(content.camera.views.len()).expect("the content check bounded the views"),

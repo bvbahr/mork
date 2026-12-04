@@ -109,6 +109,8 @@ static const char *timing_name(MorkTiming timing)
         return "gpu-terrain";
     case MorkTiming_MeshJob:
         return "mesh-job";
+    case MorkTiming_TerrainUpload:
+        return "terrain-upload";
     }
     return nullptr;
 }
@@ -128,6 +130,7 @@ static const char *timing_clock(MorkTiming timing)
     case MorkTiming_Visit:
     case MorkTiming_Draw:
     case MorkTiming_ActorsScript:
+    case MorkTiming_TerrainUpload:
         return THREAD_CPU_CLOCK;
     case MorkTiming_Gpu:
     case MorkTiming_GpuActors:
