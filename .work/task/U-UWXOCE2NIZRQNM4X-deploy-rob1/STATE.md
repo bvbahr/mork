@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -41,6 +41,7 @@ A mise task that builds the release bundle here (binaries plus content and the b
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch a7d063c: mise run deploy <unit> bench|shot|client-test builds a bundle laid out like a built checkout (61 MB unstripped), ships it to MORK_DEPLOY_HOST under <unit>-<commit>, runs it, brings logs back. On rob1: shot visit OK (xvfb), client-test's four scenarios pass, bench 402 ticks none missed; 9 s, 9 s and 24 s start to logs back with a cached build; rob1's non-interactive PATH has no mise, cargo, zig or git. check passes. Opus review pending.
+- After the Opus review (cleanup, fresh logs, provenance, loud failures, pinned paths, validated inputs, BatchMode, one run list) and the owner's call: shot on rob1's real display through MORK_DEPLOY_ENV='MORK_DISPLAY=:0 DRI_PRIME=1', 1916x1041 PNG, visit OK, the client had renderD128 (AMD 0x1002) and libdrm_amdgpu loaded; client-test's four scenarios pass; a SIGTERM mid-bench exits 143 and leaves no process or folder; bad unit, '..' folder and unknown run refused with exit 2; target folder and its root removed after each run; 11 to 18 s start to logs back; 61 MB bundle. Merged as fdd3368; on main (own build folder) setup, check and test pass, suite 14 s of 120.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,9 +50,18 @@ A mise task that builds the release bundle here (binaries plus content and the b
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: measurement runs on rob1 draw to its real display, by the owner; xvfb and headless EGL stay for hosts without one (L-HIBYQSNT77ESV437)
+- [x] decision: measurements on another machine run a shipped bundle on its real display, by the owner → D-ZPKOLVF6FK4D3ZIK
+- [x] learning: a run that must die with its connection needs an explicit process-tree kill → L-DC3NCOM2VDYIVQR5
+- [x] learning: rob1's display runs on the Intel iGPU; the Radeon needs DRI_PRIME=1 → L-DVZIEHVJRWR6FUZY
+- [x] backlog (perf): the client logs its GL renderer → B-IONVWBZVQJMDDAOV
+- [x] backlog (perf): shrink the 61 MB bundle → B-QC7NA3U4P2F2E7IH
+- [x] backlog: deploy checks the target's tools first → B-QLU5LWHEUFGURL27
+- [x] backlog: the EGL device display for shots → dropped, superseded by the owner's real-display call
+- [x] process: AGENTS.md's Drive test line now names `mise run deploy` for rob1 measurements
+- [x] perf: done: no build or toolchain on rob1, logs back in one tar stream, the shot a hardware frame on the Radeon, 11 to 18 s start to logs back. Not done: bundle stripping (B-QC7NA3U4P2F2E7IH). Gaps: the client does not log which GPU drew (B-IONVWBZVQJMDDAOV); vsync and the compositor are in no timing yet, accepted until slice 7 measures frames on rob1.
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 owner: runs on rob1 use its real display, not xvfb or a headless EGL display (2026-12-04)
+- 2026-12-04 phase execute → finalize
