@@ -1,14 +1,18 @@
 //! Measuring durations the way the performance budgets are stated: as percentiles. The budgets
 //! name p99s, which a total and a maximum cannot give, so durations are counted into a histogram
-//! whose size is fixed when it is made. Recording allocates nothing and takes no lock, so it can
-//! sit on a hot path.
+//! whose size is fixed by its type. Recording allocates nothing and takes no lock, so it can sit on
+//! a hot path, and a histogram can live in a block the client lends.
+//!
+//! A percentile is known only to its bucket, so it is reported as the bucket's bounds: the truth
+//! lies between them, and a budget is judged on the upper one.
 
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
-/// Buckets per doubling of the value: a percentile is at most 1/8 above the truth.
-const SUB_BITS: u32 = 3;
+/// Buckets per doubling of the value, as a power of two: a bucket spans at most 1/64 of the values
+/// in it, which is finer than a budget is ever judged to.
+const SUB_BITS: u32 = 6;
 const SUBS: u64 = 1 << SUB_BITS;
 /// Longest duration kept apart, in microseconds, about 12 days; anything longer counts as this.
 const MAX_MICROS: u64 = (1 << 40) - 1;
@@ -16,7 +20,7 @@ const BUCKETS: usize = bucket_of(MAX_MICROS) + 1;
 
 /// The bucket a value, in microseconds, is counted in: exact below `SUBS`, then `SUBS` buckets per
 /// doubling.
-// Bucket numbers are below `BUCKETS`, a few hundred: they fit any `usize`.
+// Bucket numbers are below `BUCKETS`, a few thousand: they fit any `usize`.
 #[allow(clippy::cast_possible_truncation)]
 const fn bucket_of(micros: u64) -> usize {
     if micros < SUBS {
@@ -27,20 +31,79 @@ const fn bucket_of(micros: u64) -> usize {
     ((shift as u64 + 1) * SUBS + sub) as usize
 }
 
-/// The largest value, in microseconds, that lands in `bucket`.
-const fn upper_bound(bucket: usize) -> u64 {
+/// The smallest and the largest value, in microseconds, that land in `bucket`.
+const fn bounds_of(bucket: usize) -> (u64, u64) {
     let bucket = bucket as u64;
     if bucket < SUBS {
-        return bucket;
+        return (bucket, bucket);
     }
     let shift = bucket / SUBS - 1;
     let lowest = (SUBS | (bucket % SUBS)) << shift;
-    lowest + (1 << shift) - 1
+    (lowest, lowest + (1 << shift) - 1)
+}
+
+/// What a histogram has counted, summed up for a report: plain data, so the C client can read it.
+/// Each percentile is the pair of bounds of the bucket it fell in, in microseconds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkSummary {
+    pub count: u64,
+    pub p50_low_us: u64,
+    pub p50_high_us: u64,
+    pub p99_low_us: u64,
+    pub p99_high_us: u64,
+    pub max_us: u64,
+    pub mean_us: u64,
+}
+
+impl std::fmt::Display for MorkSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "p50 {}..{} p99 {}..{} max {} mean {} us, {} counted",
+            self.p50_low_us, self.p50_high_us, self.p99_low_us, self.p99_high_us, self.max_us, self.mean_us, self.count
+        )
+    }
+}
+
+/// The bounds of the bucket that `fraction` (0 to 1) of `count` values did not exceed; zeros when
+/// nothing was counted. Neither bound lies above the largest value seen.
+fn percentile_of(counts: impl Iterator<Item = u64>, count: u64, max_micros: u64, fraction: f64) -> (u64, u64) {
+    if count == 0 {
+        return (0, 0);
+    }
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let wanted = ((count as f64 * fraction.clamp(0.0, 1.0)).ceil() as u64).max(1);
+    let mut seen = 0;
+    for (bucket, counted) in counts.enumerate() {
+        seen += counted;
+        if seen >= wanted {
+            let (low, high) = bounds_of(bucket);
+            return (low.min(max_micros), high.min(max_micros));
+        }
+    }
+    // Counts read while others record can fall short of the total read before them.
+    (max_micros, max_micros)
+}
+
+fn summarise(counts: impl Iterator<Item = u64> + Clone, total_micros: u64, max_micros: u64) -> MorkSummary {
+    let count = counts.clone().sum();
+    let (p50_low_us, p50_high_us) = percentile_of(counts.clone(), count, max_micros, 0.5);
+    let (p99_low_us, p99_high_us) = percentile_of(counts, count, max_micros, 0.99);
+    MorkSummary {
+        count,
+        p50_low_us,
+        p50_high_us,
+        p99_low_us,
+        p99_high_us,
+        max_us: max_micros,
+        mean_us: total_micros.checked_div(count).unwrap_or(0),
+    }
 }
 
 #[derive(Debug)]
 pub struct Histogram {
-    buckets: Box<[AtomicU64]>,
+    buckets: [AtomicU64; BUCKETS],
     total_micros: AtomicU64,
     max_micros: AtomicU64,
 }
@@ -48,7 +111,7 @@ pub struct Histogram {
 impl Default for Histogram {
     fn default() -> Self {
         Self {
-            buckets: (0..BUCKETS).map(|_| AtomicU64::new(0)).collect(),
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
             total_micros: AtomicU64::new(0),
             max_micros: AtomicU64::new(0),
         }
@@ -69,6 +132,12 @@ impl Histogram {
             total_micros: self.total_micros.load(Relaxed),
             max_micros: self.max_micros.load(Relaxed),
         }
+    }
+
+    /// The summary of what has been counted so far, read in place: it allocates nothing.
+    pub fn summary(&self) -> MorkSummary {
+        let counts = self.buckets.iter().map(|bucket| bucket.load(Relaxed));
+        summarise(counts, self.total_micros.load(Relaxed), self.max_micros.load(Relaxed))
     }
 }
 
@@ -102,38 +171,23 @@ impl Distribution {
         Duration::from_micros(self.total_micros.checked_div(self.count()).unwrap_or(0))
     }
 
-    /// The duration that `fraction` (0 to 1) of the counted ones did not exceed, rounded up to the
-    /// bucket's top; zero when nothing was counted.
+    /// The upper bound of the duration that `fraction` (0 to 1) of the counted ones did not exceed:
+    /// never below the truth, so a budget judged on it is never flattered. Zero when nothing was counted.
     #[must_use]
     pub fn percentile(&self, fraction: f64) -> Duration {
-        let count = self.count();
-        if count == 0 {
-            return Duration::ZERO;
-        }
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let wanted = ((count as f64 * fraction.clamp(0.0, 1.0)).ceil() as u64).max(1);
-        let mut seen = 0;
-        for (bucket, counted) in self.buckets.iter().enumerate() {
-            seen += counted;
-            if seen >= wanted {
-                // A bucket's top can lie above the largest value actually seen.
-                return Duration::from_micros(upper_bound(bucket).min(self.max_micros));
-            }
-        }
-        self.max()
+        let (_, high) = percentile_of(self.buckets.iter().copied(), self.count(), self.max_micros, fraction);
+        Duration::from_micros(high)
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> MorkSummary {
+        summarise(self.buckets.iter().copied(), self.total_micros, self.max_micros)
     }
 }
 
 impl std::fmt::Display for Distribution {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "p50 {} p99 {} max {} mean {} us",
-            self.percentile(0.5).as_micros(),
-            self.percentile(0.99).as_micros(),
-            self.max().as_micros(),
-            self.mean().as_micros()
-        )
+        self.summary().fmt(f)
     }
 }
 
@@ -143,34 +197,45 @@ mod tests {
 
     #[test]
     fn every_bucket_holds_the_values_that_map_to_it() {
-        for micros in (0..5000).chain([1 << 20, MAX_MICROS]) {
-            let bucket = bucket_of(micros);
-            assert!(upper_bound(bucket) >= micros, "{micros} above its bucket's top");
-            assert!(bucket == 0 || upper_bound(bucket - 1) < micros, "{micros} below its bucket's bottom");
+        for micros in (0..20_000).chain([1 << 20, MAX_MICROS]) {
+            let (low, high) = bounds_of(bucket_of(micros));
+            assert!((low..=high).contains(&micros), "{micros} outside its bucket {low}..={high}");
+        }
+        for bucket in 1..BUCKETS {
+            assert_eq!(bounds_of(bucket - 1).1 + 1, bounds_of(bucket).0, "a gap or an overlap before bucket {bucket}");
         }
     }
 
     #[test]
-    fn percentiles_are_close_to_the_truth_and_never_below_it() {
+    fn a_bucket_spans_at_most_a_sixty_fourth_of_its_values() {
+        for bucket in 0..BUCKETS {
+            let (low, high) = bounds_of(bucket);
+            assert!((high - low) * SUBS <= low, "bucket {bucket} spans {low}..={high}");
+        }
+    }
+
+    #[test]
+    fn percentiles_hold_the_truth_between_their_bounds() {
         let histogram = Histogram::default();
         for micros in 1..=1000 {
             histogram.record(Duration::from_micros(micros));
         }
-        let seen = histogram.snapshot();
-        assert_eq!(seen.count(), 1000);
-        let p99 = seen.percentile(0.99).as_micros();
-        assert!((990..=990 + 990 / 8).contains(&p99), "p99 was {p99}");
-        let p50 = seen.percentile(0.5).as_micros();
-        assert!((500..=500 + 500 / 8).contains(&p50), "p50 was {p50}");
-        assert_eq!(seen.max(), Duration::from_micros(1000));
-        assert_eq!(seen.mean(), Duration::from_micros(500));
+        let summary = histogram.summary();
+        assert_eq!(summary, histogram.snapshot().summary(), "read in place and from a snapshot alike");
+        assert_eq!(summary.count, 1000);
+        assert!((summary.p99_low_us..=summary.p99_high_us).contains(&990), "{summary}");
+        assert!((summary.p50_low_us..=summary.p50_high_us).contains(&500), "{summary}");
+        assert_eq!((summary.max_us, summary.mean_us), (1000, 500));
+        assert_eq!(histogram.snapshot().percentile(0.99), Duration::from_micros(summary.p99_high_us));
     }
 
     #[test]
     fn nothing_counted_is_zero_and_the_extremes_are_kept() {
         assert_eq!(Distribution::default().percentile(0.99), Duration::ZERO);
+        assert_eq!(Histogram::default().summary(), MorkSummary::default());
         let histogram = Histogram::default();
         histogram.record(Duration::from_secs(10_000_000));
         assert_eq!(histogram.snapshot().count(), 1);
+        assert_eq!(histogram.summary().p99_high_us, MAX_MICROS);
     }
 }
