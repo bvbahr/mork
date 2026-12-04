@@ -1,6 +1,7 @@
-// The spike's client: a sokol window, or a headless shot, whose ImGui UI comes from Janet scripts,
-// each run on a thread of its own (ui_supervisor): an always-on HUD and a panel, the inventory,
-// shown on demand. This, the render thread, never touches Janet: it draws the latest list each
+// The spike's client: a sokol window, or a headless shot, whose ImGui UI comes from scripts of one
+// language (Janet or Luau, script_host.h), each run on a thread of its own (ui_supervisor): an
+// always-on HUD and a panel, the inventory, shown on demand. This, the render thread, never
+// touches a script's VM: it draws the latest list each
 // script thread finished, whatever that thread is doing, and applies the intents they emit to its
 // stand-in for the server's model (inventory_model). Intents also go to stdout, one per line.
 #include <signal.h>

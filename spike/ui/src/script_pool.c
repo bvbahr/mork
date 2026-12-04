@@ -95,14 +95,20 @@ static void *pin(size_t size) {
     return ptr;
 }
 
-void *script_pool_malloc(size_t size) {
+void *script_pool_try_malloc(size_t size) {
     if (pool.pinning) return pin(size);
     // TLSF answers a zero-byte request with NULL, which would read as exhaustion.
     void *ptr = tlsf_malloc(pool.tlsf, size ? size : 1);
-    if (!ptr) script_pool_exhausted();
+    if (!ptr) return NULL;
     size_t usable = tlsf_block_size(ptr);
     UNPOISON(ptr, usable);
     pool.live += usable;
+    return ptr;
+}
+
+void *script_pool_malloc(size_t size) {
+    void *ptr = script_pool_try_malloc(size);
+    if (!ptr) script_pool_exhausted();
     return ptr;
 }
 
@@ -115,16 +121,23 @@ void script_pool_free(void *ptr) {
 }
 
 // Never grows in place: TLSF's own copy would read and write poisoned memory under ASan.
-void *script_pool_realloc(void *ptr, size_t size) {
-    if (!ptr) return script_pool_malloc(size);
+void *script_pool_try_realloc(void *ptr, size_t size) {
+    if (!ptr) return script_pool_try_malloc(size);
     if (is_pinned(ptr)) {
         fprintf(stderr, "script pool: pinned allocations are never resized\n");
         abort();
     }
-    void *grown = script_pool_malloc(size);
+    void *grown = script_pool_try_malloc(size);
+    if (!grown) return NULL;
     size_t old = tlsf_block_size(ptr);
     memcpy(grown, ptr, old < size ? old : size);
     script_pool_free(ptr);
+    return grown;
+}
+
+void *script_pool_realloc(void *ptr, size_t size) {
+    void *grown = script_pool_try_realloc(ptr, size);
+    if (!grown) script_pool_exhausted();
     return grown;
 }
 

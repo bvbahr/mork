@@ -17,7 +17,7 @@ run = "$MORK_BUILD/ui-spike/normal/ui-spike"
 [tasks.inventory]
 description = "Run the client with the HUD; I opens the inventory, 1-8 hold a hotbar item"
 depends = ["build"]
-run = "$MORK_BUILD/ui-spike/normal/ui-spike --script ui/inventory.janet --hud ui/hud.janet"
+run = "scripts/inventory.sh"
 
 [tasks.inventory-shots]
 description = "Shoot the inventory open, selected with its destinations, with a tooltip and a menu, mid-drag fitting, blocked, merging and turned, after a split, off and onto the floor, mid-move and moved, filtered by the find box, played by keyboard, and the HUD alone"
@@ -44,7 +44,7 @@ run = "scripts/build.sh asan && scripts/adversarial.sh $SHOT_DIR/adversarial asa
 [tasks.bench]
 description = "Time the 200-item tree over 1200 frames and 5 seconds at the least"
 depends = ["build"]
-run = "scripts/shot.sh normal $SHOT_DIR/bench.png --script scripts/bench.janet --frames 1200 --seconds 5"
+run = "scripts/bench.sh $SHOT_DIR/bench.png"
 
 [tasks.abandon]
 description = "Check that hung scripts past their interrupt are abandoned at most three times"

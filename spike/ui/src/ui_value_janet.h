@@ -31,6 +31,11 @@ static inline bool uv_is_nil(UiValue v) {
     return janet_checktype(v, JANET_NIL);
 }
 
+// A child that is left out, so that scripts can write `when`.
+static inline bool uv_is_skipped(UiValue v) {
+    return janet_checktype(v, JANET_NIL);
+}
+
 static inline bool uv_is_function(UiValue v) {
     return janet_checktype(v, JANET_FUNCTION);
 }

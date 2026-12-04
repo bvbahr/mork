@@ -13,7 +13,7 @@ cd "$here"
 shoot() {
     name=$1
     shift
-    "$here/scripts/shot.sh" normal "$out/$name.png" --script ui/inventory.janet --hud ui/hud.janet "$@" \
+    "$here/scripts/shot.sh" normal "$out/$name.png" --script "ui/inventory.$script_ext" --hud "ui/hud.$script_ext" "$@" \
         > "$out/$name.log" 2>&1 &
 }
 shoot open --open-inventory --stats

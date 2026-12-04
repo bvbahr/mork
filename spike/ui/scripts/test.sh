@@ -24,7 +24,7 @@ fi
 echo "adversarial: $(grep -c ': client ok:' "$out/adversarial/adversarial.txt") scripts ok"
 
 # Bounded by time too: headless frames are so short that 600 of them leave the script a handful.
-"$here/scripts/shot.sh" "$variant" "$out/bench.png" --script "$here/scripts/bench.janet" --frames 600 --seconds 3 \
+"$here/scripts/shot.sh" "$variant" "$out/bench.png" --script "$here/scripts/bench.$script_ext" --frames 600 --seconds 3 \
     > "$out/bench.log" 2>&1 &
 bench=$!
 pids=""

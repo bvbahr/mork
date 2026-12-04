@@ -4,7 +4,24 @@
 here=$(cd "$(dirname "$0")/.." && pwd)
 build_root=${MORK_BUILD:-$(cd "$here/../.." && pwd)/build}
 deps=$build_root/deps
-spike_out=$build_root/ui-spike
+
+# The script language the client is built for, `janet` or `luau`: every script and task follows it,
+# each host's build kept apart, its scripts told by their extension.
+ui_host=${MORK_UI_HOST:-janet}
+case "$ui_host" in
+    janet) spike_out=$build_root/ui-spike ;;
+    luau) spike_out=$build_root/ui-spike-luau ;;
+    *) echo "unknown MORK_UI_HOST: $ui_host (janet|luau)" >&2; exit 2 ;;
+esac
+script_ext=$ui_host
+# What a script of this language that does not parse is, and the error the host reports for it.
+case "$ui_host" in
+    janet) broken_script='(defn ui [vm]' broken_error='unexpected end of source' comment='#'
+           # The case that hangs inside one C call, which an interrupt cannot stop.
+           hang_case=eq_dag_hang ;;
+    luau) broken_script='local function ui(vm' broken_error="Expected ')' (to close '(' at line 1)" comment='--'
+          hang_case=pattern_hang ;;
+esac
 
 # The Khronos EGL headers, pinned as chunk-light pins them; setup fetches them into the deps dir.
 # The client loads libEGL itself, so hosts need no EGL development package.

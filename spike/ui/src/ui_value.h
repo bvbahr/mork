@@ -81,7 +81,8 @@ typedef struct UiName {
     X(elapsed, "elapsed", "elapsed")            \
     X(duration, "duration", "duration")         \
     X(capacity, "capacity", "capacity")         \
-    X(note, "note", "note")
+    X(note, "note", "note")                     \
+    X(text, "text", "text")
 
 // The host's side: UiValue, UiKey (an interned attribute key), UiKept (a value held across
 // frames), UiList (the children of a node, or any list), UiScope, and the inline functions.

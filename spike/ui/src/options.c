@@ -4,13 +4,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "script_host.h"
+
 // A shot needs a few frames before the window is laid out, and a gesture a dozen more, since
 // ImGui takes one input change per frame. The default is far longer: the script thread starts
 // and draws at its own pace, and headless frames are short.
 enum { DEFAULT_SHOT_FRAMES = 300, MIN_SHOT_FRAMES = 3, MIN_GESTURE_FRAMES = 24 };
 
 static bool usage(void) {
-    fprintf(stderr, "usage: ui-spike [--script <panel.janet>] [--hud <hud.janet> [--open-inventory]] [--stats]\n"
+    fprintf(stderr, "usage: ui-spike [--script <panel." SCRIPT_HOST_EXTENSION ">] [--hud <hud." SCRIPT_HOST_EXTENSION
+                    " [--open-inventory]] [--stats]\n"
                     "                [--content <items.json>]\n"
                     "                [--shot <out.png> [--headless] [--frames <n> | --seconds <s>]\n"
                     "                 [--click <id> | --hover <id> | --menu <id> | --drag <id>,<id> | --drop <id>,<id>\n"
@@ -55,7 +58,7 @@ static bool parse_gesture(const char *flag, char *value, Gesture *gesture) {
 }
 
 bool options_parse(int argc, char **argv, Options *options) {
-    *options = (Options){.script_path = "ui/main.janet", .content_path = "ui/content/items.json",
+    *options = (Options){.script_path = "ui/main." SCRIPT_HOST_EXTENSION, .content_path = "ui/content/items.json",
                          .frames = DEFAULT_SHOT_FRAMES};
     bool half = false, rotate = false;
     for (int i = 1; i < argc; i++) {

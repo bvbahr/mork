@@ -5,7 +5,7 @@ set -eu
 . "$(dirname "$0")/env.sh"
 render_shots normal "$0" "$@"
 out=$1 script=$(realpath "$2") frames=$3
-name=$(basename "$script" .janet)
+name=$(basename "$script" ".$script_ext")
 mkdir -p "$out"
 log="$out/$name-rss.log"
 # shot.sh becomes the client, so this is its pid.

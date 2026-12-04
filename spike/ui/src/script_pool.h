@@ -28,11 +28,16 @@ void script_pool_set_unwind(jmp_buf *unwind);
 size_t script_pool_live(void);
 size_t script_pool_capacity(void);
 
-// The allocator Janet calls, and exhaustion as Janet reports it.
+// The allocator Janet calls, and exhaustion as Janet reports it: by unwinding.
 void *script_pool_malloc(size_t size);
 void *script_pool_realloc(void *ptr, size_t size);
 void *script_pool_calloc(size_t count, size_t size);
 void script_pool_free(void *ptr);
 _Noreturn void script_pool_exhausted(void);
+
+// The same, but exhaustion is NULL, for a VM such as Luau's whose allocator is allowed to refuse
+// (it keeps its state and raises an out-of-memory error); a refused resize leaves `ptr` as it was.
+void *script_pool_try_malloc(size_t size);
+void *script_pool_try_realloc(void *ptr, size_t size);
 
 #endif

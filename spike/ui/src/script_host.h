@@ -29,6 +29,13 @@
 // nothing may interrupt the VM: an interrupt sent while the VM's state is being replaced would
 // race with the reset.
 
+// The extension of the host's scripts, which the client's defaults follow.
+#ifdef MORK_UI_LUAU
+#define SCRIPT_HOST_EXTENSION "luau"
+#else
+#define SCRIPT_HOST_EXTENSION "janet"
+#endif
+
 typedef struct ScriptHostConfig {
     const char *script_path;
     void *block;              // owned by the caller; the host never frees it
@@ -84,7 +91,7 @@ void script_host_settle(void);
 
 // What an event made the script emit.
 typedef struct Emitted {
-    char text[1024];   // the script's value, as Janet source
+    char text[1024];   // the script's value, as its language's source
     bool understood;   // the client's model knows it as `intent`
     Intent intent;
 } Emitted;

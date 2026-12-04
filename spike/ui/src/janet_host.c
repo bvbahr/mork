@@ -1,20 +1,15 @@
-// st_mtim, for reloading on a change finer than a second; strnlen.
-#define _POSIX_C_SOURCE 200809L
-
 #include "script_host.h"
 
 #include <setjmp.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
 #include <threads.h>
 
 #include "clocks.h"
 #include "janet.h"
 #include "janet_env.h"
 #include "script_pool.h"
+#include "script_support.h"
 #include "ui_tree.h"
 #include "value_text.h"
 #include "view_model_janet.h"
@@ -48,16 +43,7 @@ static thread_local struct {
 } host;
 
 // Records a failure; prints it once rather than every frame.
-static void fail(const char *format, ...) {
-    char message[sizeof host.error];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(message, sizeof message, format, args);
-    va_end(args);
-    if (strcmp(host.error, message) == 0) return;
-    memcpy(host.error, message, sizeof message);
-    fprintf(stderr, "ui script: %s\n", message);
-}
+#define fail(...) script_report(host.error, sizeof host.error, __VA_ARGS__)
 
 static size_t kib_rounded_up(size_t bytes) {
     return (bytes + 1023) >> 10;
@@ -129,41 +115,18 @@ static void collect_and_check(const char *what) {
 // --- loading ----------------------------------------------------------------------------------
 
 bool script_host_script_changed(struct timespec *mtime) {
-    struct stat info;
-    if (stat(host.config.script_path, &info) != 0) {
+    if (!script_file_mtime(host.config.script_path, mtime)) {
         if (!host.ui) fail("cannot read %s", host.config.script_path);
         return false;
     }
-    *mtime = info.st_mtim;
-    return mtime->tv_sec != host.version.tv_sec || mtime->tv_nsec != host.version.tv_nsec;
+    return !script_same_version(*mtime, host.version);
 }
 
 static bool read_source(void) {
     free(host.source);
-    host.source = NULL;
-    FILE *file = fopen(host.config.script_path, "rb");
-    if (!file) {
-        fail("cannot read %s", host.config.script_path);
-        return false;
-    }
-    long size = -1;
-    if (fseek(file, 0, SEEK_END) == 0 && (size = ftell(file)) >= 0 && fseek(file, 0, SEEK_SET) == 0) {
-        if ((size_t)size > host.config.max_source_bytes) {
-            fail("%s is over the %zu KiB a script may be", host.config.script_path, host.config.max_source_bytes >> 10);
-            fclose(file);
-            return false;
-        }
-        host.source = malloc((size_t)size + 1);
-        if (host.source && fread(host.source, 1, (size_t)size, file) == (size_t)size) {
-            host.source[size] = '\0';
-        } else {
-            free(host.source);
-            host.source = NULL;
-        }
-    }
-    fclose(file);
-    if (!host.source) fail("cannot read %s", host.config.script_path);
-    return host.source != NULL;
+    size_t length;
+    return script_read_source(host.config.script_path, host.config.max_source_bytes, &host.source, &length, host.error,
+                              sizeof host.error);
 }
 
 // Compiles and runs one top-level form; false when loading must end. An interrupt is the

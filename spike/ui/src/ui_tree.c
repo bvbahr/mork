@@ -152,7 +152,7 @@ static void build_nodes(Walk *w, UiValue value, int depth, uint64_t path) {
     for (int32_t i = 0; i < count && !walk_stopped(w); i++) {
         UiScope scope = uv_scope();
         UiValue item = uv_list_at(items, i);
-        if (uv_is_nil(item)) {
+        if (uv_is_skipped(item)) {
             walk_visit(w);
         } else {
             build_child(w, item, depth, node_id_child(path, (uint32_t)i));
@@ -175,12 +175,12 @@ static void build_block(Walk *w, DrawOp begin, DrawOp end, uint64_t id, UiValue 
 
 void build_item_extras(Walk *w, const Node *node, uint64_t id, uint32_t item_cmd) {
     UiValue menu = node_attr(node, ui_keys.menu);
-    if (!uv_is_nil(menu)) {
+    if (!uv_is_skipped(menu)) {
         w->out->cmds[item_cmd].flags |= DRAW_FLAG_MENU;
         build_block(w, DRAW_MENU, DRAW_MENU_END, id, menu, node->depth, node_id_child(node->path, MENU_BRANCH));
     }
     UiValue tooltip = node_attr(node, ui_keys.tooltip);
-    if (!uv_is_nil(tooltip)) {
+    if (!uv_is_skipped(tooltip)) {
         build_block(w, DRAW_TOOLTIP, DRAW_TOOLTIP_END, id, tooltip, node->depth,
                     node_id_child(node->path, TOOLTIP_BRANCH));
     }
@@ -316,7 +316,7 @@ static void build_panes(Walk *w, const Node *node) {
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_PANES_END, w->out->text_used);
     walk_leave_table(w);
     UiValue footer = node_attr(node, ui_keys.footer);
-    if (!uv_is_nil(footer)) {
+    if (!uv_is_skipped(footer)) {
         build_block(w, DRAW_FOOTER, DRAW_FOOTER_END, id, footer, node->depth, node_id_child(node->path, FOOTER_BRANCH));
     }
 }

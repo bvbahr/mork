@@ -13,9 +13,9 @@ run() {
     echo "$name: exit $?, $(grep -c 'WARNING: ThreadSanitizer' "$out/$name.log") TSan reports"
 }
 run click --click drop
-run inventory_drop --script "$here/ui/inventory.janet" --hud "$here/ui/hud.janet" --open-inventory \
+run inventory_drop --script "$here/ui/inventory.$script_ext" --hud "$here/ui/hud.$script_ext" --open-inventory \
     --drop pockets:0:0,backpack:3:3
-for script in infinite_loop eq_dag_hang v_load_eq load_loop alloc_bomb; do
-    run "$script" --script "$here/scripts/adversarial/$script.janet" --frames 2000
+for script in infinite_loop $hang_case load_loop alloc_bomb; do
+    run "$script" --script "$here/scripts/adversarial/$script.$script_ext" --frames 2000
 done
-run drop_loop --script "$here/scripts/adversarial/drop_loop.janet" --frames 2000 --drop a,b
+run drop_loop --script "$here/scripts/adversarial/drop_loop.$script_ext" --frames 2000 --drop a,b
