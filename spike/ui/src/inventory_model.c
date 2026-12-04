@@ -7,16 +7,17 @@
 
 static const struct {
     ContainerLayout layout;
-    int columns, slots;   // slots
+    int columns, slots;   // slots; a pile's rows
     int width, height;    // grid; a bag's comes from its kind
     bool open;
+    bool on_person;       // else within reach around them: a quick move goes to the other side
 } layouts[CONTAINER_COUNT] = {
-    [CONTAINER_HOTBAR] = {LAYOUT_SLOTS, 8, 8, 0, 0, true},
-    [CONTAINER_EQUIPPED] = {LAYOUT_SLOTS, 1, 5, 0, 0, true},
-    [CONTAINER_POCKETS] = {LAYOUT_GRID, 0, 0, 6, 3, true},
-    [CONTAINER_BACKPACK] = {LAYOUT_GRID, 0, 0, 0, 0, true},
-    [CONTAINER_FLOOR] = {LAYOUT_PILE, 0, 0, 0, 0, true},
-    [CONTAINER_CRATE] = {LAYOUT_GRID, 0, 0, 6, 4, true},
+    [CONTAINER_HOTBAR] = {LAYOUT_SLOTS, 8, 8, 0, 0, true, true},
+    [CONTAINER_EQUIPPED] = {LAYOUT_SLOTS, 1, 5, 0, 0, true, true},
+    [CONTAINER_POCKETS] = {LAYOUT_GRID, 0, 0, 6, 3, true, true},
+    [CONTAINER_BACKPACK] = {LAYOUT_GRID, 0, 0, 0, 0, true, true},
+    [CONTAINER_FLOOR] = {LAYOUT_PILE, 0, 12, 0, 0, true, false},
+    [CONTAINER_CRATE] = {LAYOUT_GRID, 0, 0, 6, 4, true, false},
 };
 
 // The worn slots, by the `worn` a kind names.
@@ -60,6 +61,9 @@ static const SampleItem samples[] = {
     {CONTAINER_BACKPACK, 6, 1, false, "shells", 10, 1.0f, -1},
     {CONTAINER_BACKPACK, 7, 1, false, "water", 1, 0.5f, -1},
     {CONTAINER_FLOOR, 0, 0, false, "planks", 120, 1.0f, -1},
+    {CONTAINER_FLOOR, 0, 0, false, "beans", 9, 1.0f, -1},
+    {CONTAINER_FLOOR, 0, 0, false, "water", 1, 0.3f, -1},
+    {CONTAINER_FLOOR, 0, 0, false, "rope", 4, 0.9f, -1},
     {CONTAINER_CRATE, 0, 0, false, "nails", 48, 1.0f, -1},
     {CONTAINER_CRATE, 1, 0, false, "beans", 3, 1.0f, -1},
     {CONTAINER_CRATE, 2, 0, false, "medkit", 1, 0.95f, -1},
@@ -75,7 +79,12 @@ static int kind_by_key(const ViewModel *vm, const char *key) {
     return -1;
 }
 
-static bool read_kinds(ViewModel *vm, const char *path) {
+static int32_t reach_of(const ViewModel *vm, int c) {
+    const char *name = view_model_container_name(c);
+    return mork_handling_place(&vm->handling, (const uint8_t *)name, strlen(name));
+}
+
+static bool read_content(ViewModel *vm, const char *path) {
     static char json[MAX_CONTENT_BYTES];
     FILE *file = fopen(path, "rb");
     if (!file) {
@@ -90,7 +99,8 @@ static bool read_kinds(ViewModel *vm, const char *path) {
         return false;
     }
     char error[160];
-    vm->kind_count = mork_content_parse((const uint8_t *)json, length, vm->kinds, VIEW_MODEL_MAX_KINDS, error, sizeof error);
+    vm->kind_count = mork_content_parse((const uint8_t *)json, length, vm->kinds, VIEW_MODEL_MAX_KINDS, &vm->handling,
+                                        error, sizeof error);
     if (vm->kind_count < 0) {
         fprintf(stderr, "%s: %s\n", path, error);
         return false;
@@ -98,6 +108,12 @@ static bool read_kinds(ViewModel *vm, const char *path) {
     for (int k = 0; k < vm->kind_count; k++) {
         if (view_model_category_of(&vm->kinds[k]) == CATEGORY_COUNT) {
             fprintf(stderr, "%s: kinds[%d].category: is none the client knows\n", path, k);
+            return false;
+        }
+    }
+    for (int c = 0; c < CONTAINER_COUNT; c++) {
+        if (reach_of(vm, c) < 0) {
+            fprintf(stderr, "%s: handling.reach: has no time for %s\n", path, view_model_container_name(c));
             return false;
         }
     }
@@ -133,19 +149,21 @@ static bool size_bag(ViewModel *vm, int container, const MorkKind *kind) {
     return true;
 }
 
+static void refresh_options(ViewModel *vm);
+
 bool inventory_model_seed(ViewModel *vm, const char *content_path) {
     *vm = (ViewModel){.revision = 1, .player_name = "Ana", .health = 72, .health_max = 100};
-    if (!read_kinds(vm, content_path)) return false;
+    if (!read_content(vm, content_path)) return false;
     for (int c = 0; c < CONTAINER_COUNT; c++) {
         ContainerView *container = &vm->containers[c];
+        bool slotted = layouts[c].layout == LAYOUT_SLOTS;
         container->layout = (uint8_t)layouts[c].layout;
         container->columns = (uint8_t)layouts[c].columns;
         container->width = (uint8_t)layouts[c].width;
         container->height = (uint8_t)layouts[c].height;
         container->open = layouts[c].open;
-        container->item_count = (uint8_t)(layouts[c].layout == LAYOUT_SLOTS ? layouts[c].slots
-                                          : layouts[c].layout == LAYOUT_PILE  ? 1
-                                                                              : 0);
+        container->item_count = (uint8_t)(slotted ? layouts[c].slots : 0);
+        container->capacity = (uint8_t)(layouts[c].layout == LAYOUT_PILE ? layouts[c].slots : 0);
     }
     for (int i = 0; i < SAMPLE_COUNT; i++) {
         const SampleItem *s = &samples[i];
@@ -163,10 +181,13 @@ bool inventory_model_seed(ViewModel *vm, const char *content_path) {
                 fprintf(stderr, "the sample %s does not fit at %d, %d\n", s->kind, s->x, s->y);
                 return false;
             }
+        } else if (container->layout == LAYOUT_PILE) {
+            container->items[container->item_count++] = item;
         } else {
             container->items[s->x] = item;
         }
     }
+    refresh_options(vm);
     return true;
 }
 
@@ -273,14 +294,13 @@ static bool source_of(const ViewModel *vm, Place place, Where *where) {
         if (!find_in(vm, place.container, container->cells[place.y * container->width + place.x], where)) return false;
         break;
     case PLACE_PILE:
-        if (container->layout != LAYOUT_PILE) return false;
-        *where = (Where){place.container, 0};
-        break;
+    case PLACE_INTO: return false;  // where an item goes, not where one is: a pile's rows are items
     }
     return vm->containers[where->container].items[where->index].id != 0 && reachable(vm, where->container);
 }
 
-// The place an item is to go, as a slot, a cell or a pile: an item names the place it lies at.
+// The place an item is to go, as a slot, a cell, a pile or a container: an item names the place
+// it lies at.
 static bool target_of(const ViewModel *vm, Place place, Place *to) {
     *to = place;
     if (place.kind == PLACE_ITEM) {
@@ -297,18 +317,86 @@ static bool target_of(const ViewModel *vm, Place place, Place *to) {
     const ContainerView *container = &vm->containers[to->container];
     bool shaped = (to->kind == PLACE_SLOT && container->layout == LAYOUT_SLOTS && to->index < container->item_count)
                || (to->kind == PLACE_CELL && container->layout == LAYOUT_GRID)
-               || (to->kind == PLACE_PILE && container->layout == LAYOUT_PILE);
-    return shaped && reachable(vm, to->container);
+               || (to->kind == PLACE_PILE && container->layout == LAYOUT_PILE)
+               || to->kind == PLACE_INTO;
+    return shaped && to->container >= 0 && to->container < CONTAINER_COUNT && reachable(vm, to->container);
+}
+
+// The worn slot a kind is worn in, or -1.
+static int worn_slot_of(const MorkKind *kind) {
+    for (int s = 0; s < (int)(sizeof worn_slots / sizeof worn_slots[0]); s++) {
+        if (strncmp(kind->worn, worn_slots[s], sizeof kind->worn) == 0) return s;
+    }
+    return -1;
 }
 
 // Whether `item` may lie in container `c`, at `slot` if it has slots: a worn slot takes what is
 // worn there, and no bag goes inside itself.
 static bool accepts(const ViewModel *vm, int c, int slot, const ItemView *item) {
     if (item->id == 0) return true;
-    if (c == CONTAINER_EQUIPPED && strncmp(vm->kinds[item->kind].worn, worn_slots[slot], sizeof vm->kinds[0].worn) != 0) {
-        return false;
-    }
+    if (c == CONTAINER_EQUIPPED && worn_slot_of(&vm->kinds[item->kind]) != slot) return false;
     return item->opens < 0 || !inside(vm, c, item->opens);
+}
+
+// Where in container `c` a quick move puts the item at `from`: onto a stack of its kind with
+// room, else the first free place; or why it cannot go there. Whether it then fits is the move's
+// to say.
+static Refusal landing(const ViewModel *vm, Where from, int c, Place *to) {
+    const ItemView *item = &vm->containers[from.container].items[from.index];
+    const MorkKind *kind = &vm->kinds[item->kind];
+    const ContainerView *container = &vm->containers[c];
+    bool stacks = kind->stack > 0;
+    if (!reachable(vm, c)) return REFUSAL_OUT_OF_REACH;
+    if (item->opens >= 0 && inside(vm, c, item->opens)) return REFUSAL_INSIDE_ITSELF;
+    *to = (Place){.container = (int8_t)c};
+    switch ((ContainerLayout)container->layout) {
+    case LAYOUT_SLOTS:
+        if (c == CONTAINER_EQUIPPED) {
+            int slot = worn_slot_of(kind);
+            if (slot < 0) return REFUSAL_NOT_WORN_THERE;
+            if (container->items[slot].id != 0) return REFUSAL_SLOT_TAKEN;
+            to->kind = PLACE_SLOT, to->index = (int8_t)slot;
+            return REFUSAL_NONE;
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            for (int s = 0; s < container->item_count; s++) {
+                const ItemView *lying = &container->items[s];
+                bool joins = stacks && lying->id != 0 && lying->kind == item->kind && lying->count < kind->stack;
+                if (pass == 0 ? joins : lying->id == 0) {
+                    to->kind = PLACE_SLOT, to->index = (int8_t)s;
+                    return REFUSAL_NONE;
+                }
+            }
+        }
+        return REFUSAL_NO_ROOM;
+    case LAYOUT_GRID: {
+        for (int i = 0; i < container->item_count; i++) {
+            const ItemView *lying = &container->items[i];
+            if (stacks && lying->kind == item->kind && lying->count < kind->stack) {
+                to->kind = PLACE_CELL, to->x = lying->x, to->y = lying->y;
+                return REFUSAL_NONE;
+            }
+        }
+        int32_t x, y, rotated;
+        if (mork_inv_find_free(container->cells, grid_cells(container), container->width, kind->w, kind->h, 1, &x, &y,
+                               &rotated) != 1) {
+            return REFUSAL_NO_ROOM;
+        }
+        to->kind = PLACE_CELL, to->x = (int8_t)x, to->y = (int8_t)y, to->rotated = rotated;
+        return REFUSAL_NONE;
+    }
+    case LAYOUT_PILE: to->kind = PLACE_PILE; return REFUSAL_NONE;
+    }
+    return REFUSAL_NO_ROOM;
+}
+
+// How long moving the item at `from` into container `to` takes, as content times it.
+static float handling_seconds(const ViewModel *vm, Where from, int to) {
+    const MorkKind *kind = &vm->kinds[vm->containers[from.container].items[from.index].kind];
+    float seconds = 0.0f;
+    // Seeding checked every container has a reach, and every kind a footprint.
+    mork_handling_seconds(&vm->handling, reach_of(vm, from.container), reach_of(vm, to), kind->w * kind->h, &seconds);
+    return seconds;
 }
 
 // --- changing the books -----------------------------------------------------------------------
@@ -321,11 +409,13 @@ static MorkStack stack_of(const ViewModel *vm, const ItemView *item, int count, 
 
 static void remove_item(ViewModel *vm, Where where) {
     ContainerView *container = &vm->containers[where.container];
-    if (container->layout != LAYOUT_GRID) {
+    if (container->layout == LAYOUT_SLOTS) {
         container->items[where.index] = (ItemView){0};
         return;
     }
-    mork_inv_take(container->cells, grid_cells(container), container->width, container->items[where.index].id);
+    if (container->layout == LAYOUT_GRID) {
+        mork_inv_take(container->cells, grid_cells(container), container->width, container->items[where.index].id);
+    }
     container->item_count--;
     memmove(&container->items[where.index], &container->items[where.index + 1],
             (size_t)(container->item_count - where.index) * sizeof container->items[0]);
@@ -358,14 +448,16 @@ static bool merge(ViewModel *vm, Where from, ItemView *onto, int joins) {
 }
 
 static bool move_to_pile(ViewModel *vm, Where from, int count, int c) {
-    ItemView *pile = &vm->containers[c].items[0];
-    const ItemView *source = item_at(vm, from);
-    MorkStack lying = pile->id ? stack_of(vm, pile, pile->count, true) : (MorkStack){0};
-    MorkStack moving = stack_of(vm, source, count, true);
-    int32_t joins;
-    if (from.container == c || mork_stack_preview_pile(&lying, &moving, &joins) < 0) return false;
-    if (pile->id) return merge(vm, from, pile, joins);
-    *pile = lift(vm, from, joins);
+    ContainerView *pile = &vm->containers[c];
+    if (from.container == c) return false;
+    MorkStack rows[VIEW_MODEL_MAX_ITEMS];
+    for (int i = 0; i < pile->item_count; i++) rows[i] = stack_of(vm, &pile->items[i], pile->items[i].count, true);
+    MorkStack moving = stack_of(vm, item_at(vm, from), count, true);
+    int32_t row, joins;
+    int32_t drop = mork_heap_preview(rows, pile->item_count, pile->capacity, &moving, &row, &joins);
+    if (drop < 0) return false;
+    if (drop == MorkDrop_Merge) return merge(vm, from, &pile->items[row], joins);
+    pile->items[pile->item_count++] = lift(vm, from, count);
     return true;
 }
 
@@ -432,14 +524,116 @@ static bool move_item(ViewModel *vm, const Intent *intent) {
     int all = off_pile && kind->stack < source->count ? kind->stack : source->count;
     int count = intent->count ? intent->count : all;
     if (count > source->count) return false;
+    if (to.kind == PLACE_INTO && (to.container == from.container || landing(vm, from, to.container, &to) != REFUSAL_NONE)) {
+        return false;
+    }
     switch ((PlaceKind)to.kind) {
     case PLACE_PILE: return move_to_pile(vm, from, count, to.container);
     case PLACE_SLOT: return move_to_slot(vm, from, count, to.container, to.index);
     case PLACE_CELL: return move_to_cell(vm, from, count, to);
     case PLACE_NONE:
-    case PLACE_ITEM: break;
+    case PLACE_ITEM:
+    case PLACE_INTO: break;
     }
     return false;
+}
+
+// Whether `intent` would move anything now, tried on a copy.
+static bool would_move(const ViewModel *vm, const Intent *intent) {
+    static ViewModel trial;
+    trial = *vm;
+    return move_item(&trial, intent);
+}
+
+// --- moves take time --------------------------------------------------------------------------
+
+// Where the item at `from` could go: every container but its own, each with how long the move
+// takes or why it cannot go there. Returns how many.
+static int options_for(const ViewModel *vm, Where from, MoveOption options[CONTAINER_COUNT]) {
+    uint32_t item = vm->containers[from.container].items[from.index].id;
+    int count = 0;
+    for (int c = 0; c < CONTAINER_COUNT; c++) {
+        if (c == from.container) continue;
+        Place to;
+        Refusal refusal = landing(vm, from, c, &to);
+        Intent move = {.verb = INTENT_MOVE_ITEM, .from = {.kind = PLACE_ITEM, .item = item},
+                       .to = {.kind = PLACE_INTO, .container = (int8_t)c}};
+        if (refusal == REFUSAL_NONE && !would_move(vm, &move)) refusal = REFUSAL_NO_ROOM;
+        options[count++] = (MoveOption){.container = (int8_t)c, .refusal = (uint8_t)refusal,
+                                        .seconds = handling_seconds(vm, from, c)};
+    }
+    return count;
+}
+
+static void refresh_options(ViewModel *vm) {
+    Where from;
+    bool shown = find(vm, vm->selected, &from) && reachable(vm, from.container);
+    vm->option_count = shown ? options_for(vm, from, vm->options) : 0;
+}
+
+static bool moving(const ViewModel *vm, uint32_t item) {
+    for (int m = 0; m < vm->move_count; m++) {
+        if (vm->moves[m].intent.from.item == item) return true;
+    }
+    return false;
+}
+
+// Queues a move that would go through now; it is checked again when it lands.
+static bool queue_move(ViewModel *vm, const Intent *intent, double now) {
+    Where from;
+    Place to;
+    if (vm->move_count == VIEW_MODEL_MAX_MOVES || !source_of(vm, intent->from, &from) || !target_of(vm, intent->to, &to)
+        || !would_move(vm, intent)) {
+        return false;
+    }
+    uint32_t item = item_at(vm, from)->id;
+    if (moving(vm, item)) return false;
+    MoveJob *job = &vm->moves[vm->move_count];
+    *job = (MoveJob){.intent = *intent, .from = (int8_t)from.container, .to = to.container,
+                     .started = vm->move_count == 0 ? now : 0.0, .seconds = handling_seconds(vm, from, to.container)};
+    // By the item, not the place, which something else may take meanwhile.
+    job->intent.from = (Place){.kind = PLACE_ITEM, .item = item};
+    vm->move_count++;
+    return true;
+}
+
+// Moves the item at `at` to the other side, person or vicinity, wherever that is quickest.
+static bool quick_move(ViewModel *vm, Place at, double now) {
+    Where from;
+    if (!source_of(vm, at, &from)) return false;
+    MoveOption options[CONTAINER_COUNT];
+    int count = options_for(vm, from, options);
+    const MoveOption *best = NULL;
+    for (int o = 0; o < count; o++) {
+        const MoveOption *option = &options[o];
+        bool across = layouts[option->container].on_person != layouts[from.container].on_person;
+        if (across && option->refusal == REFUSAL_NONE && (!best || option->seconds < best->seconds)) best = option;
+    }
+    if (!best) return false;
+    Intent move = {.verb = INTENT_MOVE_ITEM, .from = {.kind = PLACE_ITEM, .item = item_at(vm, from)->id},
+                   .to = {.kind = PLACE_INTO, .container = best->container}};
+    return queue_move(vm, &move, now);
+}
+
+void inventory_model_tick(ViewModel *vm, double now) {
+    bool landed = false;
+    while (vm->move_count > 0 && now >= vm->moves[0].started + vm->moves[0].seconds) {
+        // Applied whole or not at all: the world may have changed since it was queued.
+        static ViewModel draft;
+        draft = *vm;
+        if (move_item(&draft, &vm->moves[0].intent)) {
+            *vm = draft;
+        } else {
+            fprintf(stderr, "the move of item %u no longer goes through; dropped\n", (unsigned)vm->moves[0].intent.from.item);
+        }
+        vm->move_count--;
+        memmove(&vm->moves[0], &vm->moves[1], (size_t)vm->move_count * sizeof vm->moves[0]);
+        if (vm->move_count > 0) vm->moves[0].started = now;
+        landed = true;
+    }
+    if (!landed) return;
+    refresh_options(vm);
+    vm->revision++;
 }
 
 // Makes a stack of `count` (half when 0) out of one, beside it in its container.
@@ -507,25 +701,40 @@ static bool toggle_container(ViewModel *vm, int c) {
     return true;
 }
 
-static bool apply(ViewModel *vm, const Intent *intent) {
+static bool cancel_moves(ViewModel *vm) {
+    if (vm->move_count == 0) return false;
+    vm->move_count = 0;
+    return true;
+}
+
+static bool look_for(ViewModel *vm, const char *text) {
+    snprintf(vm->find, sizeof vm->find, "%s", text);
+    return true;
+}
+
+static bool apply(ViewModel *vm, const Intent *intent, double now) {
     switch (intent->verb) {
     case INTENT_NONE: return false;
-    case INTENT_MOVE_ITEM: return move_item(vm, intent);
+    case INTENT_MOVE_ITEM: return queue_move(vm, intent, now);
+    case INTENT_QUICK_MOVE: return quick_move(vm, intent->from, now);
+    case INTENT_CANCEL_MOVES: return cancel_moves(vm);
     case INTENT_SPLIT_STACK: return split_stack(vm, intent->from, intent->count);
     case INTENT_DROP_ITEM: return drop_item(vm, intent->from);
     case INTENT_USE_ITEM: return use_item(vm, intent->from);
     case INTENT_SELECT_ITEM: return select_item(vm, intent->from);
     case INTENT_TOGGLE_CONTAINER: return toggle_container(vm, intent->container);
+    case INTENT_FIND: return look_for(vm, intent->text);
     }
     return false;
 }
 
-bool inventory_model_apply(ViewModel *vm, const Intent *intent) {
+bool inventory_model_apply(ViewModel *vm, const Intent *intent, double now) {
     // Applied to a draft, so that a step refused part-way leaves nothing half done.
     static ViewModel draft;
     draft = *vm;
-    if (!apply(&draft, intent)) return false;
+    if (!apply(&draft, intent, now)) return false;
     *vm = draft;
+    refresh_options(vm);
     vm->revision++;
     return true;
 }

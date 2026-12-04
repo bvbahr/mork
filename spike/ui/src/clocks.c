@@ -3,6 +3,7 @@
 
 #include "clocks.h"
 
+#include <threads.h>
 #include <time.h>
 
 int64_t clock_read_ns(clockid_t clock) {
@@ -21,4 +22,16 @@ int64_t clock_thread_cpu_ns(void) {
 
 double clock_ns_to_ms(int64_t ns) {
     return (double)ns / 1e6;
+}
+
+static int64_t epoch_ns;
+
+static void set_epoch(void) {
+    epoch_ns = clock_wall_ns();
+}
+
+double clock_seconds(void) {
+    static once_flag epoch_once = ONCE_FLAG_INIT;
+    call_once(&epoch_once, set_epoch);
+    return (double)(clock_wall_ns() - epoch_ns) / 1e9;
 }

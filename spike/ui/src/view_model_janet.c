@@ -32,10 +32,13 @@ static Janet item_value(const ViewModel *vm, const ItemView *item, bool in_grid)
     if (item->id == 0) return janet_wrap_nil();
     const MorkKind *kind = &vm->kinds[item->kind];
     bool stacks = kind->stack > 0;
-    JanetKV *fields = janet_struct_begin(9 + (stacks ? 1 : 0) + (item->opens >= 0 ? 1 : 0) + (in_grid ? 3 : 0));
+    bool short_name = kind->short_name[0] != '\0';
+    JanetKV *fields = janet_struct_begin(9 + (stacks ? 1 : 0) + (item->opens >= 0 ? 1 : 0) + (in_grid ? 3 : 0)
+                                        + (short_name ? 1 : 0));
     janet_struct_put(fields, keyword("id"), janet_wrap_number(item->id));
     janet_struct_put(fields, keyword("kind"), keyword_value(kind->key, sizeof kind->key));
     janet_struct_put(fields, keyword("name"), text_value(kind->name, sizeof kind->name));
+    if (short_name) janet_struct_put(fields, keyword("short"), text_value(kind->short_name, sizeof kind->short_name));
     janet_struct_put(fields, keyword("category"), keyword(view_model_category_name(view_model_category_of(kind))));
     janet_struct_put(fields, keyword("count"), janet_wrap_integer(item->count));
     janet_struct_put(fields, keyword("weight"), janet_wrap_number(kind->weight));
@@ -76,12 +79,35 @@ static Janet container_value(const ViewModel *vm, const ContainerView *container
         break;
     case LAYOUT_PILE:
     default:
-        fields = janet_struct_begin(3);
+        fields = janet_struct_begin(4);
         janet_struct_put(fields, keyword("layout"), keyword("pile"));
-        janet_struct_put(fields, keyword("stack"), item_value(vm, &container->items[0], false));
+        janet_struct_put(fields, keyword("capacity"), janet_wrap_integer(container->capacity));
+        janet_struct_put(fields, keyword("rows"), items_value(vm, container, false));
         break;
     }
     janet_struct_put(fields, keyword("open"), janet_wrap_boolean(container->open));
+    return janet_wrap_struct(janet_struct_end(fields));
+}
+
+// {:to :crate :seconds 1.4}, or {:to :equipped :seconds 2.1 :refusal :not-worn-there}
+static Janet option_value(const MoveOption *option) {
+    bool refused = option->refusal != REFUSAL_NONE;
+    JanetKV *fields = janet_struct_begin(refused ? 3 : 2);
+    janet_struct_put(fields, keyword("to"), keyword(view_model_container_name(option->container)));
+    janet_struct_put(fields, keyword("seconds"), janet_wrap_number(option->seconds));
+    if (refused) janet_struct_put(fields, keyword("refusal"), keyword(view_model_refusal_name(option->refusal)));
+    return janet_wrap_struct(janet_struct_end(fields));
+}
+
+// {:item 12 :from :pockets :to :crate :seconds 2.0 :started 31.5}; no :started while it waits.
+static Janet move_value(const MoveJob *move) {
+    bool started = move->started > 0.0;
+    JanetKV *fields = janet_struct_begin(started ? 5 : 4);
+    janet_struct_put(fields, keyword("item"), janet_wrap_number(move->intent.from.item));
+    janet_struct_put(fields, keyword("from"), keyword(view_model_container_name(move->from)));
+    janet_struct_put(fields, keyword("to"), keyword(view_model_container_name(move->to)));
+    janet_struct_put(fields, keyword("seconds"), janet_wrap_number(move->seconds));
+    if (started) janet_struct_put(fields, keyword("started"), janet_wrap_number(move->started));
     return janet_wrap_struct(janet_struct_end(fields));
 }
 
@@ -90,7 +116,14 @@ Janet view_model_janet(const ViewModel *vm) {
     for (int c = 0; c < CONTAINER_COUNT; c++) {
         janet_struct_put(containers, keyword(view_model_container_name(c)), container_value(vm, &vm->containers[c]));
     }
-    JanetKV *fields = janet_struct_begin(8);
+    Janet *options = janet_tuple_begin(vm->option_count);
+    for (int o = 0; o < vm->option_count; o++) options[o] = option_value(&vm->options[o]);
+    Janet *moves = janet_tuple_begin(vm->move_count);
+    for (int m = 0; m < vm->move_count; m++) moves[m] = move_value(&vm->moves[m]);
+    JanetKV *fields = janet_struct_begin(11);
+    janet_struct_put(fields, keyword("find"), text_value(vm->find, sizeof vm->find));
+    janet_struct_put(fields, keyword("options"), janet_wrap_tuple(janet_tuple_end(options)));
+    janet_struct_put(fields, keyword("moves"), janet_wrap_tuple(janet_tuple_end(moves)));
     janet_struct_put(fields, keyword("player"), text_value(vm->player_name, sizeof vm->player_name));
     janet_struct_put(fields, keyword("items"), janet_wrap_integer(view_model_item_count(vm)));
     janet_struct_put(fields, keyword("health"), janet_wrap_integer(vm->health));
@@ -109,11 +142,14 @@ static const struct {
     IntentVerb verb;
 } verbs[] = {
     {"move-item", INTENT_MOVE_ITEM},
+    {"quick-move", INTENT_QUICK_MOVE},
+    {"cancel-moves", INTENT_CANCEL_MOVES},
     {"split-stack", INTENT_SPLIT_STACK},
     {"drop-item", INTENT_DROP_ITEM},
     {"use-item", INTENT_USE_ITEM},
     {"select-item", INTENT_SELECT_ITEM},
     {"toggle-container", INTENT_TOGGLE_CONTAINER},
+    {"find", INTENT_FIND},
 };
 
 static int container_of(Janet value) {
@@ -151,9 +187,9 @@ static bool read_slot_place(Janet value, Place *place) {
     return true;
 }
 
-// {:item 12}, {:grid :pockets :x 1 :y 0 :rotated true} or {:pile :floor}
+// {:item 12}, {:grid :pockets :x 1 :y 0 :rotated true}, {:pile :floor} or {:into :crate}
 static bool read_keyed_place(Janet value, Place *place) {
-    Janet item = arg(value, "item"), grid = arg(value, "grid"), pile = arg(value, "pile");
+    Janet item = arg(value, "item"), grid = arg(value, "grid"), pile = arg(value, "pile"), into = arg(value, "into");
     if (!janet_checktype(item, JANET_NIL)) {
         double id = janet_checktype(item, JANET_NUMBER) ? janet_unwrap_number(item) : 0.0;
         if (!(id >= 1.0 && id <= (double)UINT32_MAX && id == (double)(uint32_t)id)) return false;
@@ -171,9 +207,22 @@ static bool read_keyed_place(Janet value, Place *place) {
                          .rotated = janet_truthy(arg(value, "rotated"))};
         return true;
     }
-    int container = container_of(pile);
+    bool is_pile = !janet_checktype(pile, JANET_NIL);
+    int container = container_of(is_pile ? pile : into);
     if (container < 0) return false;
-    *place = (Place){.kind = PLACE_PILE, .container = (int8_t)container};
+    *place = (Place){.kind = is_pile ? PLACE_PILE : PLACE_INTO, .container = (int8_t)container};
+    return true;
+}
+
+// :text, a string that fits.
+static bool read_text(Janet args, char text[INTENT_MAX_TEXT]) {
+    Janet value = arg(args, "text");
+    if (!janet_checktype(value, JANET_STRING)) return false;
+    const uint8_t *bytes = janet_unwrap_string(value);
+    int32_t length = janet_string_length(bytes);
+    if (length >= INTENT_MAX_TEXT || memchr(bytes, 0, (size_t)length)) return false;
+    memcpy(text, bytes, (size_t)length);
+    text[length] = '\0';
     return true;
 }
 
@@ -205,10 +254,13 @@ bool intent_read(Janet value, Intent *out) {
         return read_place(arg(args, "from"), &out->from) && read_place(arg(args, "to"), &out->to)
             && read_count(args, &out->count);
     case INTENT_SPLIT_STACK: return read_place(arg(args, "at"), &out->from) && read_count(args, &out->count);
+    case INTENT_QUICK_MOVE:
     case INTENT_DROP_ITEM:
     case INTENT_USE_ITEM:
     case INTENT_SELECT_ITEM: return read_place(arg(args, "at"), &out->from);
+    case INTENT_CANCEL_MOVES: return true;
     case INTENT_TOGGLE_CONTAINER: return (out->container = (int8_t)container_of(arg(args, "id"))) >= 0;
+    case INTENT_FIND: return read_text(args, out->text);
     }
     return false;
 }

@@ -22,6 +22,19 @@ static const char *const category_names[CATEGORY_COUNT] = {
     [CATEGORY_CONTAINER] = "container",
 };
 
+static const char *const refusal_names[REFUSAL_COUNT] = {
+    [REFUSAL_NONE] = "none",
+    [REFUSAL_OUT_OF_REACH] = "out-of-reach",
+    [REFUSAL_NOT_WORN_THERE] = "not-worn-there",
+    [REFUSAL_SLOT_TAKEN] = "slot-taken",
+    [REFUSAL_INSIDE_ITSELF] = "inside-itself",
+    [REFUSAL_NO_ROOM] = "no-room",
+};
+
+const char *view_model_refusal_name(Refusal refusal) {
+    return refusal_names[refusal];
+}
+
 const char *view_model_container_name(ContainerId id) {
     return container_names[id];
 }

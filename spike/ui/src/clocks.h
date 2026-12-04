@@ -15,4 +15,8 @@ int64_t clock_read_ns(clockid_t clock);
 
 double clock_ns_to_ms(int64_t ns);
 
+// Monotonic wall time in seconds since the client started: small enough that a float keeps it to
+// the millisecond for days, so timed things can travel in a draw list.
+double clock_seconds(void);
+
 #endif
