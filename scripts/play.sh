@@ -9,7 +9,7 @@ mkdir -p "$run_dir"
 cd "$here"
 
 log=$run_dir/play-server.log
-timeout 600 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$log" 2>&1 &
+"$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$log" 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2> /dev/null || true' EXIT
 address=""

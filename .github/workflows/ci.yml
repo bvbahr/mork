@@ -2,27 +2,30 @@ name: ci
 
 on:
   push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  # Build output stays inside the workspace.
+  # One folder inside the workspace for everything a build makes, so the cargo cache can name it.
   MORK_BUILD: ${{ github.workspace }}/build
+  MORK_OUT: ${{ github.workspace }}/build/out
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # A clean clone's steps take about 70 s locally, tool installs not counted; twice that is too
-    # tight to be safe before a first run on GitHub shows the install time. Tighten it then.
-    timeout-minutes: 10
+    # Loose until a first run on GitHub shows how long the tool installs take; tighten it then.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: System packages
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc curl xvfb pkg-config libgl-dev libx11-dev libxi-dev libxcursor-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc binutils curl xvfb pkg-config libgl-dev libx11-dev libxi-dev libxcursor-dev
       - uses: jdx/mise-action@v2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> build/out/cargo"
       - name: Check
         run: mise run check
       - name: Test
@@ -32,12 +35,12 @@ jobs:
 
   windows:
     runs-on: ubuntu-24.04
-    # The cross-build takes about 30 s on a warm dependency cache and about 90 s without one.
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: System packages
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends curl pkg-config
       - uses: jdx/mise-action@v2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> build/out/cargo"
       - name: Cross-build for Windows
         run: mise run build-windows

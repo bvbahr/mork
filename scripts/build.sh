@@ -22,9 +22,13 @@ case "$variant" in
         cflags="-O2 -g"
         # Rust's std wants the unwinder (libgcc_s elsewhere); zig bundles libunwind.
         ldflags="-lpthread -ldl -lm -lunwind"
-        # sokol_app's X11 and GL headers are the system's; zig's own libc headers stay first.
-        window_cflags="-idirafter /usr/include -DSOKOL_GLCORE"
-        window_ldflags="-L/usr/lib/x86_64-linux-gnu -lX11 -lXi -lXcursor -lGL"
+        # sokol_app's X11 and GL come from the system, wherever pkg-config says its distro keeps them;
+        # zig's own libc headers stay first, so the system's are searched last.
+        window_cflags="-DSOKOL_GLCORE"
+        for include in $(PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --cflags-only-I x11 xi xcursor gl); do
+            window_cflags="$window_cflags -idirafter ${include#-I}"
+        done
+        window_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11 xi xcursor gl)
         exe_suffix=""
         ;;
     asan)
@@ -99,6 +103,10 @@ if [ "$build_window" = yes ]; then
     $cc $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources) "$dir/obj/sokol_impl.o" \
         "$target_dir/libmork_core.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
+fi
+
+if [ "$variant" = linux ]; then
+    "$here/scripts/glibc-floor.sh" "$dir/client" "$dir/client-window" "$target_dir/mork-server"
 fi
 
 echo "built $built and $target_dir/mork-server$exe_suffix"

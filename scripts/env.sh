@@ -1,16 +1,20 @@
 # shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
-# Sourced by the build scripts: where things live. Everything generated goes under MORK_BUILD.
+# Sourced by the build scripts: where things live. Everything generated goes under MORK_OUT, the
+# checkout's own folder inside MORK_BUILD; mise.toml sets it, and the fallback keys it the same way
+# for scripts run directly.
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-out=${MORK_BUILD:-$here/build}
+build_root=${MORK_BUILD:-$here/build}
+out=${MORK_OUT:-$build_root/$(printf %s "$here" | cksum | cut -d' ' -f1)}
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 deps_dir=$out/deps
 run_dir=$out/run
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
-# that new, while cargo builds against the host's Rust std.
-linux_target=x86_64-linux-gnu.2.31
+# that new, while cargo builds against the host's Rust std. The build checks the floor held.
+glibc_floor=2.31
+linux_target=x86_64-linux-gnu.$glibc_floor
 windows_target=x86_64-windows-gnu
 
 variant_dir() { echo "$out/$1"; }
