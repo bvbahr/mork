@@ -77,7 +77,8 @@ case "$ui_host" in
             -DLUAU_BUILD_TESTS=OFF -DCMAKE_C_FLAGS="$sanitize_vendor" -DCMAKE_CXX_FLAGS="$sanitize_vendor" > /dev/null
         cmake --build "$luau_out" --target Luau.VM Luau.Compiler Luau.Ast -j "$(nproc)" > /dev/null
         host_sources="luau_host luau_env value_text_luau view_model_luau ui_value_luau"
-        host_libs="$luau_out/libLuau.Compiler.a $luau_out/libLuau.Ast.a $luau_out/libLuau.VM.a" ;;
+        host_libs="$luau_out/libLuau.Compiler.a $luau_out/libLuau.Bytecode.a $luau_out/libLuau.Ast.a \
+$luau_out/libLuau.Common.a $luau_out/libLuau.VM.a" ;;
 esac
 for name in main surface egl imgui_window ui_supervisor script_worker script_support script_pool ui_tree ui_walk \
     ui_leaves ui_items text_writer draw_list_render draw_slot draw_item node_id view_model inventory_model triple_buffer \
