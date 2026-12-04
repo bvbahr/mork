@@ -7,8 +7,11 @@ owner:
 created: 2026-12-04
 success_criteria:
   - A C + sokol client linking the Rust shared core through cbindgen talks to a Rust server over QUIC on loopback, builds from mise tasks on Linux and cross-builds for Windows; the findings are recorded as a decision
+  - The stack spike also checks that worldgen output hashes identically on the Linux and Windows builds
+  - The stack spike also proves the memory phases, namely a process block at start, a per-session block sized after the server announces content and capacities, freeze, disconnect, and rejoin with different capacities
   - Chunk size (16³ or 32³) is chosen from relight, remesh and streaming costs measured on turd1, and recorded
-  - Skylight in cubic chunks (column height map plus capped flood), cascaded sun shadows and one shadow-casting flashlight have frame costs measured on turd1, and the lighting model is recorded
+  - Skylight in cubic chunks (column height map plus capped flood) and one shadow-casting flashlight have frame costs measured on turd1, and the lighting model is recorded; the skylight check covers an edit above the client's interest volume (the column height map as replicated data, or another answer the spike finds)
+  - 300 composed actors are drawn on turd1, with frame time and core compose time recorded, because the numbers are wanted from the start even though pathfinding and actions are what will be costly
   - A Dear ImGui inventory screen driven by embedded Janet, following the embedding recipe (pooled allocator, audited whitelist environment, sandbox, watchdog, soft limit and VM reset), is judged by the owner; its GC pauses and allocator behaviour are measured on turd1 and recorded
 ---
 
@@ -31,6 +34,7 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Stack spike: first criterion met (D-25NNWIRHCCKJBMSL, D-2ALCNHCOIESHETD5) except the real-Windows run, which waits for CI (owner ruling, B-62X67LUUJ2HQHUJN)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,10 +43,13 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-
-## Harvest
 - [ ] backlog: report upstream to Janet the UBSan undefined shifts at src/core/vm.c:866-878, reachable from plain source as (blshift 1 100); and JANET_NO_THREADS being a dead flag
 
 ## Log
 - 2026-12-04 initialized
+- 2026-12-04 owner (BR): UI mods are Janet, not Luau ("i'm leaning janet"), confirmed once the probe showed a sandbox and memory limit are feasible
+- 2026-12-04 owner (BR) accepted the review's spike changes: Linux-vs-Windows worldgen hash, memory phases, the skylight edit above the interest volume, 300 composed actors, and dropping cascaded sun shadows
 - 2026-12-04 UI spike narrowed to Janet only, after the embedding probe (report: janet-embed.md beside this file; probe in /scratch/agent2/mork/janet-probe/)
+- 2026-12-04 stack spike closed with D-25NNWIRHCCKJBMSL and D-2ALCNHCOIESHETD5 and amendments to D-EXHBTKQYWWCHTYMC and D-WAITJHUJJGGWCIPM; its first criterion is met except the real-Windows run, which waits for CI (owner ruling)
+- 2026-12-04 owner (BR) ruled on review-1 finding 9: integer chunk coordinates plus a local offset, camera-relative rendering, horizontally unbounded and vertically bounded; the 300-actor spike draws humanoids only, in skelly's units and facing
+- 2026-12-04 owner (BR) kept the live composer port (over baked GLBs first); actor-spike slice started

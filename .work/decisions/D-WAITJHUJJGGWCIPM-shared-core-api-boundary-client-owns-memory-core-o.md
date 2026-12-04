@@ -21,6 +21,12 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 - The interface uses opaque handles, fixed-layout plain data and explicit tagged unions. The client asks and the core never calls back. Views are borrowed and stay valid until the next pump.
 - The core aborts on panic, loudly, with as much diagnostics as possible. Expected failures are result codes.
 - The API is called from the client's main thread only. The core runs its own fixed worker pool, and calls may be parallel inside. The client keeps its own threads only for what must be in C, such as the audio callback.
+- Boundary rules, from the spike review:
+  - The core never forms a mutable borrow over memory a core worker can reach; shared state is split from API-thread state or uses interior mutability.
+  - The client frees or reuses a block it lent only after the core says so in its view, never as a side effect of a call that can fail.
+  - Expected failures (bind, connect, refused, a full queue) are result codes, never panics, on any thread.
+  - Network arrival order never reaches the sim; inputs are applied at tick boundaries in a defined order.
+- The API refuses the misuse it can detect (double init, calls after shutdown, null handles) with a result code.
 
 ## Why
 - Rules in one place: the server needs bodies, poses, light and worldgen too, so the core holds them once, and asset quirks are handled once.
@@ -28,6 +34,11 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 - One budget, owned by the client, lets one clamp to a share of system memory cover the core's pools, the client's arenas and the UI script heap.
 - No callbacks means no re-entrancy and no unwinding across the boundary. A core whose state is broken cannot be trusted, so aborting is honest, and diagnostics make it useful.
 - sokol_gfx is single-threaded and the heavy CPU work is in the core, so a single-threaded API loses nothing. Recording graphics commands from several threads is not available through sokol and would not help on Iris Xe.
+- A mutable borrow over memory another thread reads is undefined behaviour even when nothing visibly breaks; it surfaces later as a heisenbug after a compiler upgrade or a new field.
+- A release that depends on a fallible call leaves the client freeing a block the core still writes to. One signal in the view gives the client a single rule it can read.
+- A panic aborts the game, so a refused port or a full queue must not be one; these happen on healthy machines.
+- Arrival order is nondeterministic, so letting it reach the sim would break replays and determinism (D-276Z5EFVMZJ73CIW).
+- Misuse the core can detect is cheap to refuse and expensive to debug once it corrupts a block.
 
 ## Consequences
 - Each new asset feature (textures, materials, morph targets) needs core-side parsing plus surface in neutral form. The client then picks the GPU representation.

@@ -1,0 +1,98 @@
+{
+  "title": "Founding review 1: rulings needed",
+  "intro": "The independent review (review-1.md beside this sheet) found gaps that are expensive to retrofit. These need your call; the rest are text fixes or spike work I will do. The first option is my recommendation.",
+  "questions": [
+    {
+      "id": "world-identity",
+      "ask": "What makes a save 'the same world', so an update does not refuse or silently corrupt it?",
+      "context": "Untouched terrain is regenerated from the seed, so any worldgen change rewrites every untouched chunk of every old world, and edits stored as diffs against it break. Shared-world says 'a mismatched save is refused', which with a build-hash identity refuses every world after every update.",
+      "unblocks": "U-BGHIMD6A7ESFRYR4",
+      "options": [
+        {"id": "versioned-gen", "label": "Identity = save-format version + worldgen version + worldgen content identity; edited chunks stored whole; old worlds keep their generator version or are refused with a reason", "why": "Never bricks on a code-only update; corruption is impossible by construction"},
+        {"id": "materialise", "label": "Same, but a worldgen change materialises (bakes) the already-visited region instead of keeping old generators", "why": "Only one generator in code, at the cost of bigger saves"},
+        {"id": "no-compat", "label": "No compatibility before 1.0: any worldgen change refuses old worlds, with a message"}
+      ]
+    },
+    {
+      "id": "player-identity",
+      "ask": "Who is a player, and how does a client trust a self-hosted server?",
+      "context": "Characters in a save must be keyed by something. QUIC needs TLS, so self-hosted servers need a certificate story. No accounts or services are in scope.",
+      "unblocks": "U-BGHIMD6A7ESFRYR4",
+      "options": [
+        {"id": "keypair-tofu", "label": "A client-generated keypair is the identity; the server keys characters by public key; the server certificate is trusted on first use and pinned", "why": "No service needed; ssh-like and familiar"},
+        {"id": "name-password", "label": "Per-server name + password"},
+        {"id": "later", "label": "Decide later; key characters by a name for now"}
+      ]
+    },
+    {
+      "id": "pvp",
+      "ask": "Is mork co-op only, PvP optional per server, or PvP?",
+      "context": "Decides lag compensation for body-part hits, how hard interest culling must hide actors behind walls, griefing tools for 'everything breakable', and how secret the world must be.",
+      "options": [
+        {"id": "coop-pvp-later", "label": "Co-op first; PvP a per-server option later, designed for but not built", "why": "Keeps the first slices cheap without closing the door"},
+        {"id": "coop-only", "label": "Co-op only, trusted friends"},
+        {"id": "pvp-optional", "label": "PvP optional per server from the start"},
+        {"id": "pvp", "label": "PvP is core"}
+      ]
+    },
+    {
+      "id": "seed-split",
+      "ask": "Split the world seed into a client-visible terrain seed and a server-secret seed for loot, spawns and container contents?",
+      "context": "Clients generate untouched terrain from the seed, so a modified client sees every sealed room and any loot that worldgen places. Splitting is near free now and impossible once worldgen places loot.",
+      "options": [
+        {"id": "split", "label": "Yes, split; loot never comes from client-visible worldgen"},
+        {"id": "no-split", "label": "No, the seed is public; accept it"}
+      ]
+    },
+    {
+      "id": "offline-time",
+      "ask": "Time never pauses, but single-player is a server inside the client: what happens when nobody runs it?",
+      "options": [
+        {"id": "catch-up", "label": "On load, catch up the elapsed wall time through the abstract tier, bounded", "why": "Keeps 'the world moved on' everywhere at a bounded cost"},
+        {"id": "sp-freezes", "label": "Single-player freezes while closed; dedicated servers run always"},
+        {"id": "dedicated-only", "label": "Only dedicated servers keep time; single-player is a local dedicated server you can leave running"}
+      ]
+    },
+    {
+      "id": "base-ui-janet",
+      "ask": "Is the base game's own UI written in Janet (the core game is a mod), or in C with Janet only for player mods?",
+      "context": "If base UI is Janet, Janet runs on every frame's hot path and its budget matters more. The spike running now will measure it either way.",
+      "options": [
+        {"id": "janet-base", "label": "Base UI is Janet, held to the spike's budget", "why": "Dogfoods the mod API; the core game is a mod, as in skelly"},
+        {"id": "c-base", "label": "Base UI in C; Janet only for player mods"},
+        {"id": "after-spike", "label": "Decide after the spike's numbers"}
+      ]
+    },
+    {
+      "id": "platforms",
+      "ask": "Which platforms are targets?",
+      "multiple": true,
+      "options": [
+        {"id": "linux", "label": "Linux"},
+        {"id": "windows", "label": "Windows"},
+        {"id": "steamdeck", "label": "Steam Deck (implies gamepad and UI navigation)"},
+        {"id": "macos", "label": "macOS"}
+      ]
+    },
+    {
+      "id": "spike-plan",
+      "ask": "Which of the review's spike changes do you accept?",
+      "multiple": true,
+      "options": [
+        {"id": "worldgen-xplat", "label": "Add a Linux-vs-Windows worldgen hash check to the stack spike"},
+        {"id": "actor-render", "label": "Add a spike: 300 composed actors drawn on turd1"},
+        {"id": "heightmap-case", "label": "Skylight spike must cover an edit above the interest volume (height map as replicated data)"},
+        {"id": "memory-phases", "label": "Stack spike proves the memory phases: process block, per-session block, freeze, rejoin"},
+        {"id": "drop-csm", "label": "Drop cascaded sun shadows from the lighting spike; keep the shadowed flashlight"}
+      ]
+    },
+    {
+      "id": "split-actors",
+      "ask": "Split the actors-and-navigation decision into actors and tiers / navigation / breakability, and move 'hordes move on an empty server' to the time decision?",
+      "options": [
+        {"id": "split", "label": "Yes, split it"},
+        {"id": "keep", "label": "Keep it as one record"}
+      ]
+    }
+  ]
+}

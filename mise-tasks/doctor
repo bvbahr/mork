@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#MISE description="Check this machine for everything mork needs and say how to get what is missing"
+set -euo pipefail
+# shellcheck source=mise-tasks/prerequisites.sh
+source "$(dirname "${BASH_SOURCE[0]}")/prerequisites.sh"
+
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+    green=$'\e[32m' red=$'\e[31m' reset=$'\e[0m'
+else
+    green='' red='' reset=''
+fi
+
+total=0
+failed=0
+
+report() {
+    local name=$1 check=$2 why=$3 get=$4 colour fix=''
+    run_check "$check"
+    total=$((total + 1))
+    if [[ $check_status == ok ]]; then
+        colour=$green
+    else
+        colour=$red
+        failed=$((failed + 1))
+        [[ -n $check_detail ]] && fix=" ($check_detail)"
+        fix+=" -> $([[ $get == mise ]] && echo 'mise run setup' || echo "$get")"
+    fi
+    # The colour codes sit outside the padded field so the columns stay aligned.
+    printf '%s%-13s%s %-17s %s%s\n' "$colour" "$check_status" "$reset" "$name" "$why" "$fix"
+}
+
+for_each_prerequisite report
+
+if ((failed)); then
+    echo "$failed of $total prerequisites need attention"
+    exit 1
+fi
+echo "all $total prerequisites present"

@@ -16,10 +16,10 @@ Build the native, server/client successor to skelly's deadvox: a multiplayer vox
 
 ## Scope
 In:
-- An authoritative Rust server; a C + sokol client; a Rust shared core linked into both (via cbindgen for the client).
+- An authoritative Rust server; a C + sokol client; a Rust shared core linked into both (via cbindgen for the client). Both run on Linux and Windows.
 - A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
 - The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
-- A declarative, pure content and mod pipeline (Jsonnet + CEL); Luau for UI mods only.
+- A declarative, pure content and mod pipeline (Jsonnet + CEL); Janet for UI, the base game's and player-installed mods'.
 - Graphics and audio consumed from [skelly-assets](https://github.com/roobie/skelly-assets) through a pinned, verified release.
 
 Out:
@@ -49,3 +49,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 ## Log
 - 2026-12-04 initialized from the founding riff (stack, determinism, time, mods, protocol, memory, lighting, darkness rulings)
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 review-1's rulings applied: save identity, player identity, same rules for all actors, split seed, time tied to a running server, actors/navigation/breakability split, Janet base UI, Linux and Windows targets, and the spike-plan changes
