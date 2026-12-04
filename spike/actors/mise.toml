@@ -1,0 +1,27 @@
+[tools]
+node = "26.12.1"
+
+[env]
+# Rust binaries link through zig cc (D-25NNWIRHCCKJBMSL). Build output and fixtures live under
+# MORK_BUILD, which the root mise.toml defines.
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "{{ config_root }}/scripts/zig-cc-linux.sh"
+CARGO_TARGET_DIR = "{{ env.MORK_BUILD }}/actors/cargo"
+ACTORS_FIXTURES = "{{ env.MORK_BUILD }}/actors/fixtures"
+
+[tasks.fixtures]
+description = "Generate the conformance fixtures with skelly-assets' JavaScript"
+run = "scripts/fixtures.sh"
+
+[tasks.build]
+description = "Build the core and the bench"
+run = "scripts/build.sh"
+
+[tasks.test]
+description = "Run the composer against the fixtures"
+depends = ["fixtures"]
+run = "scripts/test.sh"
+
+[tasks.bench]
+description = "Measure compose time per actor and for 300 actors; writes a TSV report"
+depends = ["build", "fixtures"]
+run = "scripts/bench.sh"

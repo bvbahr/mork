@@ -1,0 +1,122 @@
+// The case lists. Inputs are fixed by a seeded generator, so a regeneration writes the same files.
+
+/** mulberry32: a small seeded generator. */
+export const rng = (seed) => {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+const pick = (random, list) => list[Math.floor(random() * list.length)];
+const between = (random, lo, hi) => lo + random() * (hi - lo);
+
+/** The walk cursors a looping clip is sampled at: on a key, between keys, the seam, past the end, negative. */
+const loopCursors = (frames) => [
+  0,
+  1 / frames,
+  0.5 / frames,
+  (frames - 0.5) / frames,
+  0.9999999,
+  1,
+  1.37,
+  -0.25,
+  -1,
+  2.5,
+];
+
+/** Cursors of a finite clip, in seconds over a span: the start, a key, between keys, the end, outside. */
+const finiteCursors = (span, frames) => [
+  0,
+  span / (frames - 1),
+  span * 0.3333,
+  span * 0.5,
+  span,
+  span * 1.5,
+  -0.4,
+];
+
+/** Layer 1: clip sampling, oscillators, ground fit, blends and overlays, each against one mob. */
+export const lowLevelCases = (mobs, random = rng(1)) => {
+  const cases = [];
+  for (const name of mobs.real) {
+    const walk = mobs.byName[name].clips.standing.walk;
+    for (const cursor of loopCursors(walk.frames.length)) cases.push({ kind: 'clip', mob: name, clip: 'walk', cursor });
+    for (const stance of ['slack', 'aggravated']) {
+      for (const time of [0, 0.7, 3.3, 25, 601.25]) {
+        const seed = Math.floor(random() * 5000);
+        cases.push({ kind: 'motion', mob: name, stance, time, seed });
+      }
+    }
+    for (const clip of ['attack', 'flinch']) {
+      const { durationSimSeconds: span, frames } = mobs.byName[name].clips.standing[clip];
+      const times = [0, span / (frames.length - 1), span * 0.17, span * 0.5, span * 0.93, span, span * 2, -0.1];
+      for (const time of times) cases.push({ kind: 'overlay', mob: name, clip, time, side: clip === 'flinch' ? 0.37 : 0 });
+    }
+    for (const smoothing of [0, 0.006]) {
+      for (const cursor of [0, 0.123, 0.5, 0.871]) cases.push({ kind: 'ground', mob: name, cursor, smoothing });
+    }
+    for (const speed of [0, 0.1, 0.3, 0.5]) {
+      cases.push({ kind: 'walkToIdle', mob: name, cursor: between(random, 0, 1), speed, stanceWeight: pick(random, [0, 0.4, 1]) });
+    }
+  }
+  const synth = mobs.synthetic;
+  const walk = mobs.byName[synth].clips.standing.walk;
+  for (const cursor of loopCursors(walk.frames.length)) cases.push({ kind: 'clip', mob: synth, clip: 'walk', cursor });
+  const once = mobs.byName[synth].clips.standing.walkOnce;
+  for (const cursor of finiteCursors(once.durationSimSeconds, once.frames.length)) {
+    cases.push({ kind: 'clip', mob: synth, clip: 'walkOnce', cursor });
+  }
+  for (const yaw of [0, 0.2, -0.7, 1.5, -3]) cases.push({ kind: 'headYaw', mob: synth, cursor: 0.31, headYaw: yaw });
+  for (const yaw of [0.4, -1.2]) cases.push({ kind: 'headYaw', mob: mobs.real[0], cursor: 0.31, headYaw: yaw });
+  for (const [seed, salt] of [[0, 0], [1, 2], [7, 1], [250, 3], [4093, 2], [123456, 1], [4294967295, 4], [987654321, 2]]) {
+    cases.push({ kind: 'phase', seed, salt });
+  }
+  for (const id of [0, 1, 2, 77, 4096, 123456789, 4294967295]) cases.push({ kind: 'flinchSide', id });
+  return cases;
+};
+
+const SPEEDS = [0, 0, 0.05, 0.1, 0.3, 0.3, 0.8, 1, 2.2, 3];
+const STANCE_WEIGHTS = [undefined, undefined, 0, 0.25, 0.49999, 0.5, 0.75, 1];
+const YAWS = [0, 0, 0, 0.4, -0.4, 1.5, -2.9];
+
+/** Layer 2: one actor's game inputs per case. Fields left undefined are omitted, as the game omits them. */
+export const orchestratedCases = (mobs, perMob) => {
+  const cases = [];
+  mobs.all.forEach((name, index) => {
+    const random = rng(100 + index);
+    const mob = mobs.byName[name];
+    const { attack, flinch } = mob.clips.standing;
+    const count = name === mobs.synthetic ? perMob.synthetic : perMob.real;
+    for (let n = 0; n < count; n++) {
+      const input = {
+        id: random() < 0.85 ? Math.floor(random() * 4294967296) : undefined,
+        seed: Math.floor(random() * 100000),
+        gaitPhase: between(random, -4, 60),
+        speed: pick(random, SPEEDS),
+        chasing: random() < 0.3,
+        idleTime: random() < 0.9 ? between(random, 0, 800) : undefined,
+        stanceWeight: pick(random, STANCE_WEIGHTS),
+        headYaw: pick(random, YAWS),
+        attackWindup: 0,
+        attackWindupSeconds: between(random, 0.2, 0.9),
+      };
+      const attackMode = random();
+      if (attackMode < 0.35) {
+        input.attackWindup = between(random, 0.001, input.attackWindupSeconds);
+        if (random() < 0.3) input.attackWindup = input.attackWindupSeconds;
+      } else if (attackMode < 0.55) {
+        input.attackCooldown = between(random, 0.5, 2);
+        input.attackWait = random() < 0.2 ? 0 : between(random, 0, input.attackCooldown);
+      }
+      if (random() < 0.4) input.hitFlinchTime = pick(random, [0, flinch.durationSimSeconds, between(random, 0, flinch.durationSimSeconds * 1.3)]);
+      if (random() < 0.05) input.attackWindup = attack.durationSimSeconds;
+      cases.push({ mob: name, input });
+    }
+  });
+  return cases;
+};
