@@ -19,12 +19,13 @@ client_of() { echo "$spike_out/$1/ui-spike"; }
 # `seconds` pass first. `log_wait <log> <text> <count> <seconds>`
 # A client that ends without the text costs the whole wait: until the caller reaps it, it stays a
 # zombie, which `tail --pid` takes for alive. tail feeds grep through a fifo rather than a pipe, so
-# it can be ended the moment grep is done: in a pipe it would linger until its next write.
+# it can be ended the moment grep is done: in a pipe it would linger until its next write. It
+# follows the name, as the log may not exist yet: the client's shell opens it in the background.
 log_wait() {
     log_wait_fifo="$1.wait"
     rm -f "$log_wait_fifo"
     mkfifo "$log_wait_fifo"
-    tail -n +1 -f "$1" > "$log_wait_fifo" &
+    tail -n +1 -F "$1" 2> /dev/null > "$log_wait_fifo" &
     log_wait_tail=$!
     # Counted, not printed to /dev/null: grep stops at the first match when its output is
     # /dev/null, and then never sees the rest.
