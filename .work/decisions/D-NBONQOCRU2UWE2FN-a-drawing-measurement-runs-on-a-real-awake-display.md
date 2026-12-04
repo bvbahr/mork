@@ -1,0 +1,28 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you measure a frame, a GPU time or a main-thread system on a real display
+  - you add a measured run or a stamp part
+refs:
+  - scripts/frame.sh
+  - scripts/stamp.sh
+  - client/src/gpu.c#gpu_report
+  - capi/src/timings.rs
+---
+
+# D-NBONQOCRU2UWE2FN A drawing measurement runs on a real, awake display, times the main thread in thread CPU and names its render path
+
+## Context
+The instruments task's first rob1 runs measured nothing true. With rob1's screen asleep, presentation was held to about one frame a second. A wall-clock draw scope read 15.4 ms, because Mesa makes the frame wait for vsync inside the next frame's first GPU call. A run without a display fell back to software rendering and still passed with a full stamp.
+
+## Decision
+- A drawing measurement runs on a real display unless a software run is asked for by name, and its stamp names the render path.
+- It wakes the display and then judges the result, not the display's state: it fails if the frame interval's median is well above the screen's refresh period, if an instrument went quiet, or if too many GPU frames went untimed.
+- Main-thread scopes count the thread's CPU time; the frame interval alone is wall-clock; each reported line names its clock.
+
+## Why
+A number taken on a sleeping screen, a software renderer or a wall clock that includes vsync looks like a measurement and is not one. Judging the frame interval catches every kind of throttle, where asking X catches only one. Thread CPU measures the code; wall time inside a frame measures the screen.
+
+## Consequences
+Windows thread CPU moves only at each scheduler tick and is labelled coarse; budgets are judged on rob1's Linux. D-CBCY4M2MH23FPM7A's instruments are these.
