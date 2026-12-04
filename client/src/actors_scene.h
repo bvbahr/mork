@@ -20,8 +20,12 @@ typedef struct ActorsScene {
     /* Whether the crowd was spawned. */
     bool started;
     Crowd crowd;
+    /* The actors the session's table holds at most: the crowd and the other players. */
+    uint32_t capacity;
     ActorsRenderer renderer;
     Camera camera;
+    /* Where the ground is drawn: under the crowd, or under the player once the server has said where it is. */
+    MorkPosition ground;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
        call, so uploaded in the same frame's pass, and then let go. */
     MorkActorsView view;
@@ -34,14 +38,16 @@ typedef struct ActorsScene {
 bool actors_scene_possible(const Options *options);
 
 /* Loads the kinds into a content block, before any session that holds actors is sized, and makes
-   room for a crowd of `count`. False, after saying why on stderr, when the content or the core
-   refuses. */
-bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count);
+   room for a crowd of `count` and `remotes` other players the server tells of. False, after
+   saying why on stderr, when the content or the core refuses. */
+bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
+                       uint32_t remotes);
 
 /* One frame's actors, before the frame's pass, while a session holds them: the first call spawns
-   them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
-   and composed. False, after saying why on stderr, on any refusal. */
-bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt);
+   the crowd with its grid's low corner at `corner`. Then they are told what to do over `dt`
+   seconds and composed, as seen by the circling camera, or by the player's eyes once the server
+   has said where `player` is. False, after saying why on stderr, on any refusal. */
+bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPlayer *player);
 
 /* Inside the frame's pass, with no actor call since the update: the ground and the actors last
    composed, once there are any, uploading this frame's composition first. The upload is made in the

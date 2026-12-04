@@ -17,6 +17,7 @@
 #include "sokol_glue.h"
 #include "sokol_log.h"
 #include "visit.h"
+#include "walk.h"
 /* After sokol_gfx.h, which it builds on. */
 #include "sokol_debugtext.h"
 
@@ -54,6 +55,7 @@ static struct {
     Host host;
     Visit visit;
     ActorsScene actors;
+    Walk walk;
     bool actors_failed;
     /* Frames begun, and when the last one began. */
     uint64_t frames;
@@ -77,15 +79,19 @@ static void init(void)
     }
     /* The kinds are loaded before the visit sizes a session that holds actors; a client that cannot
        show them has none in its session. */
-    if (app.settings.session.actors > 0 && !actors_scene_possible(&app.options)) {
-        app.settings.session.actors = 0;
+    uint32_t crowd = app.settings.session.actors;
+    uint32_t remotes = app.settings.remote_actors;
+    if (crowd + remotes > 0 && !actors_scene_possible(&app.options)) {
+        crowd = 0;
+        remotes = 0;
     }
-    if (app.settings.session.actors > 0
-        && !actors_scene_load(&app.actors, app.host.core, &app.options, app.settings.session.actors)) {
+    if (crowd + remotes > 0 && !actors_scene_load(&app.actors, app.host.core, &app.options, crowd, remotes)) {
         app.actors_failed = true;
         sapp_quit();
         return;
     }
+    /* The session's table holds the crowd and the other players. */
+    app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings);
 }
@@ -114,14 +120,37 @@ static void draw_text(const MorkView *view)
 }
 
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. */
-static bool update_actors(void)
+static bool update_actors(const MorkView *view)
 {
     if (app.settings.session.actors == 0 || app.visit.stage != VISIT_LISTEN) {
         return true;
     }
     MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],
                                        app.settings.visit_centre[2] } };
-    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration());
+    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &view->player);
+}
+
+static const struct {
+    sapp_keycode code;
+    WalkKey key;
+} KEYS[] = {
+    { SAPP_KEYCODE_W, WALK_FORWARD },      { SAPP_KEYCODE_S, WALK_BACK },
+    { SAPP_KEYCODE_A, WALK_LEFT },         { SAPP_KEYCODE_D, WALK_RIGHT },
+    { SAPP_KEYCODE_LEFT, WALK_TURN_LEFT }, { SAPP_KEYCODE_RIGHT, WALK_TURN_RIGHT },
+    { SAPP_KEYCODE_SPACE, WALK_JUMP },
+};
+
+static void event(const sapp_event *event)
+{
+    bool down = event->type == SAPP_EVENTTYPE_KEY_DOWN;
+    if (!down && event->type != SAPP_EVENTTYPE_KEY_UP) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
+        if (KEYS[i].code == event->key_code) {
+            walk_key(&app.walk, KEYS[i].key, down);
+        }
+    }
 }
 
 static void report_gpu(MorkCore *core, const GpuTimes *gpu)
@@ -169,12 +198,17 @@ static void frame(void)
     CpuScope visit = cpu_scope_begin();
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
+    if (!walk_step(&app.walk, core, view, (float)sapp_frame_duration())) {
+        app.core_refused = true;
+        sapp_request_quit();
+        return;
+    }
 
     GpuTimes gpu = {};
     if (gpu_timer_begin(&gpu)) {
         report_gpu(core, &gpu);
     }
-    if (!update_actors()) {
+    if (!update_actors(view)) {
         app.actors_failed = true;
         sapp_request_quit();
     }
@@ -239,6 +273,7 @@ sapp_desc sokol_main(int argc, char *argv[])
     return (sapp_desc){
         .init_cb = init,
         .frame_cb = frame,
+        .event_cb = event,
         .cleanup_cb = cleanup,
         .width = (int)app.settings.window_width,
         .height = (int)app.settings.window_height,
