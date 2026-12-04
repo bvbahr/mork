@@ -99,8 +99,7 @@ static void draw_script_error(const char *message) {
 static void print_intents(void) {
     char line[1024];
     for (int i = 0; i < app.walk.intent_count; i++) {
-        // A VM thrown away while formatting takes the remaining intents with it.
-        if (!janet_host_describe(app.walk.intents[i], line, sizeof line)) break;
+        janet_host_describe(app.walk.intents[i], line, sizeof line);
         printf("%s\n", line);
     }
     if (app.walk.intents_dropped) fprintf(stderr, "dropped %d intents this frame\n", app.walk.intents_dropped);

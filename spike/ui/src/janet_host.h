@@ -37,9 +37,8 @@ void janet_host_reload_if_changed(void);
 // false and janet_host_error() says why.
 bool janet_host_frame(const ViewModel *vm, Janet *tree);
 
-// Formats a value from this frame's tree, such as an intent, into `out`; false when the VM had to
-// be thrown away while formatting.
-bool janet_host_describe(Janet value, char *out, size_t size);
+// Formats a value from this frame's tree, such as an intent, into `out`, cut to fit.
+void janet_host_describe(Janet value, char *out, size_t size);
 
 // Releases the frame's tree and collects garbage, as the frame's last use of the VM.
 void janet_host_end_frame(void);

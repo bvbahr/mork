@@ -13,6 +13,7 @@
 #include "janet_env.h"
 #include "script_pool.h"
 #include "ui_tree.h"
+#include "value_text.h"
 #include "watchdog.h"
 
 // Room for the snapshot of a VM before janet_init, which every reset restores.
@@ -119,12 +120,14 @@ static bool stopped_by_limits(const char *what, double budget_ms, Janet *keep) {
     return false;
 }
 
-static void report_raise(const char *what, JanetSignal signal, Janet err, JanetFiber *fiber) {
+static void report_raise(const char *what, JanetSignal signal, Janet err) {
     if (signal == JANET_SIGNAL_INTERRUPT) {
         fail("%s was interrupted at the memory limit", what);
         return;
     }
-    if (fail("%s raised %s", what, (const char *)janet_formatc("%q", err))) janet_stacktrace(fiber, err);
+    char text[256];
+    value_text(err, text, sizeof text);
+    fail("%s raised %s", what, text);
 }
 
 // --- loading ----------------------------------------------------------------------------------
@@ -168,7 +171,7 @@ static bool run_form(Janet form, bool *interrupted) {
     Janet out;
     JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &out);
     *interrupted = signal == JANET_SIGNAL_INTERRUPT;
-    if (signal != JANET_SIGNAL_OK && !*interrupted) report_raise("loading", signal, out, fiber);
+    if (signal != JANET_SIGNAL_OK && !*interrupted) report_raise("loading", signal, out);
     return signal == JANET_SIGNAL_OK;
 }
 
@@ -202,7 +205,7 @@ static bool load_script(void) {
     Janet nothing = janet_wrap_nil();
     if (stopped_by_limits("loading", host.config.load_budget_ms, &nothing)) return false;
     janet_gcunroot(janet_wrap_abstract(parser));
-    if (interrupted) report_raise("loading", JANET_SIGNAL_INTERRUPT, nothing, NULL);
+    if (interrupted) report_raise("loading", JANET_SIGNAL_INTERRUPT, nothing);
     if (!ok) return false;
 
     Janet ui;
@@ -263,7 +266,7 @@ static bool call_ui(const ViewModel *vm, Janet *tree) {
     JanetSignal signal = janet_continue(host.fiber, janet_wrap_nil(), &out);
     if (stopped_by_limits("`ui`", host.config.frame_budget_ms, &out)) return false;
     if (signal != JANET_SIGNAL_OK) {
-        report_raise("`ui`", signal, out, host.fiber);
+        report_raise("`ui`", signal, out);
         return false;
     }
 
@@ -287,15 +290,8 @@ bool janet_host_frame(const ViewModel *vm, Janet *tree) {
     return ok;
 }
 
-bool janet_host_describe(Janet value, char *out, size_t size) {
-    if (setjmp(host.unwind)) {
-        stop_exhausted("formatting an intent");
-        return false;
-    }
-    script_pool_set_unwind(&host.unwind);
-    snprintf(out, size, "%s", (const char *)janet_formatc("%n", value));
-    script_pool_set_unwind(NULL);
-    return true;
+void janet_host_describe(Janet value, char *out, size_t size) {
+    value_text(value, out, size);
 }
 
 void janet_host_end_frame(void) {
