@@ -448,9 +448,15 @@ pub struct ServerWorldContent {
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
     pub generation_threads: u32,
-    /// How many chunks' digests, and how many columns' heights' digests, a client hears each tick,
-    /// round-robin: how fast a lost edit is noticed against what the steady-state bandwidth costs.
+    /// How many chunks' digests a client hears each tick, round-robin: how fast a lost edit is
+    /// noticed against what the steady-state bandwidth costs.
     pub digests_per_tick: u32,
+    /// The same for the digests of the columns whose heights edits have changed, which a standing
+    /// roof keeps sending for as long as it stands: its steady cost is set apart from the chunks'.
+    pub column_digests_per_tick: u32,
+    /// The most requests the sim takes from the operator's desk in one tick, so that a flood of
+    /// edits makes the desk wait and never the tick overrun.
+    pub desk_requests_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
     /// How far around each player the sim holds the world resident for collision, in metres: whole
@@ -601,6 +607,8 @@ impl Content for ServerContent {
         within("the view's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
+        within("world.column_digests_per_tick", world.column_digests_per_tick, MAX_DIGESTS_PER_TICK)?;
+        within("world.desk_requests_per_tick", world.desk_requests_per_tick, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
         between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_VIEW_METRES)?;
         between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_VIEW_METRES)?;
@@ -1434,7 +1442,8 @@ mod tests {
         format!(
             r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
                 "view_vertical_m": 0,
-                "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit},
+                "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
+                "desk_requests_per_tick": 4, "stream_kbit_per_s": {kbit},
                 "sim_horizontal_m": 8, "sim_vertical_m": 16, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest_horizontal_m": 64, "interest_vertical_m": 16}}"#
         )
@@ -1501,6 +1510,18 @@ mod tests {
     }
 
     #[test]
+    fn the_server_lets_a_client_follow_every_column_the_client_keeps() {
+        let server = ServerContent::load(&shipped()).expect("the shipped server content loads");
+        let client = ClientContent::load(&shipped()).expect("the shipped client content loads");
+        assert!(
+            client.world.columns <= server.world.max_column_subscriptions(),
+            "a client that keeps {} columns would be refused some of them by a server that lets it follow {}",
+            client.world.columns,
+            server.world.max_column_subscriptions()
+        );
+    }
+
+    #[test]
     fn the_worlds_limits_are_checked() {
         let digests = MAX_DIGESTS_PER_TICK;
         let checked = |world: String| server(20, 5000, &world).is_ok();
@@ -1522,6 +1543,17 @@ mod tests {
         };
         assert!(threads(1) && threads(MAX_GENERATION_THREADS));
         assert!(!threads(0) && !threads(MAX_GENERATION_THREADS + 1));
+        let with = |field: &str, value: u32| {
+            let was = format!(r#""{field}": "#);
+            let world = world(1, 1, 1, 1);
+            let at = world.find(&was).expect("the field is in the world") + was.len();
+            let end = at + world[at..].find(|c: char| !c.is_ascii_digit()).expect("a number ends");
+            server(20, 5000, &format!("{}{value}{}", &world[..at], &world[end..])).is_ok()
+        };
+        assert!(with("column_digests_per_tick", MAX_DIGESTS_PER_TICK) && !with("column_digests_per_tick", 0));
+        assert!(!with("column_digests_per_tick", MAX_DIGESTS_PER_TICK + 1));
+        assert!(with("desk_requests_per_tick", 1) && !with("desk_requests_per_tick", 0));
+        assert!(!with("desk_requests_per_tick", MAX_QUEUE_DEPTH + 1));
     }
 
     #[test]

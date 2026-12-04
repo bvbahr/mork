@@ -103,12 +103,12 @@ pub enum Refusal {
     /// What was asked for lies outside the world.
     OutOfWorld = 1,
     /// The client already follows as many chunks, or as many columns, as the server allows one client.
-    TooManyChunks = 2,
+    TooManyFollowed = 2,
 }
 
 impl Refusal {
     fn from_byte(byte: u8) -> Option<Self> {
-        [Self::OutOfWorld, Self::TooManyChunks].into_iter().find(|reason| *reason as u8 == byte)
+        [Self::OutOfWorld, Self::TooManyFollowed].into_iter().find(|reason| *reason as u8 == byte)
     }
 }
 
@@ -929,7 +929,7 @@ mod tests {
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
             Message::Refused { pos: pos(), reason: Refusal::OutOfWorld },
-            Message::Refused { pos: pos(), reason: Refusal::TooManyChunks },
+            Message::Refused { pos: pos(), reason: Refusal::TooManyFollowed },
             Message::Tick { tick: 7 },
             Message::Edit(EditEvent { pos: pos(), version: 9, index: 4095, block: 3, hash: 5 }),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
@@ -937,7 +937,7 @@ mod tests {
             Message::WantColumn { column: column() },
             Message::ColumnState { column: column(), state, payload: vec![0; MAX_HEIGHTS_BYTES] },
             Message::ColumnState { column: column(), state, payload: Vec::new() },
-            Message::ColumnRefused { column: column(), reason: Refusal::TooManyChunks },
+            Message::ColumnRefused { column: column(), reason: Refusal::TooManyFollowed },
             Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
             Message::ColumnDigests(Vec::new()),

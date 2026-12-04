@@ -503,13 +503,6 @@ mod roof {
     const ROOF_REACH: i32 = 8;
     /// The roof's edge, in voxels.
     const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
-    /// What an edit may cost the sim, which includes the generation of a chunk's first edit: a tick
-    /// of the tick budget then holds sixty-four of them.
-    const EDIT_COST_LIMIT: Duration = if cfg!(debug_assertions) {
-        Duration::from_millis(2)
-    } else {
-        TICK_P99_LIMIT.checked_div(64).expect("a divisor")
-    };
     /// Threads that edit at once, so that the roof's voxels share ticks. Few: the sim takes the
     /// desk's requests with a try-lock, and a crowd of waiting threads woken at every reply keeps
     /// it from taking more than a few a tick.
@@ -623,16 +616,13 @@ mod roof {
             world.columns_held,
         );
         let stats = server.stop();
-        // The desk lets the editors fill a tick with as many edits as they can make, so the tick's
-        // own time is not the figure: what one edit costs the sim is, over every tick of the run.
-        let busy = stats.busy.mean().as_nanos() * u128::from(stats.busy.count());
-        let per_edit = Duration::from_nanos(u64::try_from(busy / u128::from(stats.edits_applied)).expect("nanos"));
         let kbit = roof_bytes * 8 / u64::try_from(took.as_millis()).expect("millis").max(1);
         println!(
-            "roof: {} edits, the sim spent {per_edit:?} on each; the roof streamed at {kbit} kbit/s; tick work {}",
-            stats.edits_applied, stats.busy
+            "roof: {} edits; the roof streamed at {kbit} kbit/s; tick work {}; {} missed ticks",
+            stats.edits_applied, stats.busy, stats.missed_ticks
         );
-        assert!(per_edit <= EDIT_COST_LIMIT, "an edit costs the sim {per_edit:?}");
+        assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+        assert_eq!(stats.missed_ticks, 0);
         assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
         assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
     }

@@ -181,27 +181,29 @@ impl Client {
         if self.column_index.get(column.key()).is_some() {
             return Ok(());
         }
-        let at = u32::try_from(self.column_len).map_err(|_| Refusal::TooManyChunks)?;
-        let place = self.columns.get_mut(self.column_len).ok_or(Refusal::TooManyChunks)?;
-        self.column_index.insert(column.key(), at).map_err(|_| Refusal::TooManyChunks)?;
+        let at = u32::try_from(self.column_len).map_err(|_| Refusal::TooManyFollowed)?;
+        let place = self.columns.get_mut(self.column_len).ok_or(Refusal::TooManyFollowed)?;
+        self.column_index.insert(column.key(), at).map_err(|_| Refusal::TooManyFollowed)?;
         *place = column;
         self.column_len += 1;
         Ok(())
     }
 
     /// Writes the digests due this tick, at most `count`, into `out`, and returns how many: of the
-    /// columns an edit changed the heights of, those this client follows, each in its turn.
+    /// columns this client follows, those an edit changed the heights of, each in its turn. The
+    /// walk is over the client's own columns, which the content bounds, and never over every
+    /// column the edits have changed.
     fn next_column_digests(&mut self, count: usize, sky: &SkyStore, out: &mut [ColumnDigest]) -> usize {
-        let edited = sky.len();
         let mut written = 0;
-        for _ in 0..edited {
+        for _ in 0..self.column_len {
             if written == count {
                 break;
             }
-            let column = sky.column_at(self.column_cursor % edited);
-            self.column_cursor = (self.column_cursor + 1) % edited;
-            if self.column_index.get(column.key()).is_some() {
-                out[written] = ColumnDigest { column, state: sky.state(column) };
+            let column = self.columns[self.column_cursor];
+            self.column_cursor = (self.column_cursor + 1) % self.column_len;
+            let state = sky.state(column);
+            if state != UNTOUCHED {
+                out[written] = ColumnDigest { column, state };
                 written += 1;
             }
         }
@@ -217,9 +219,9 @@ impl Client {
         if self.index.get(pos).is_some() {
             return Ok(());
         }
-        let at = u32::try_from(self.len).map_err(|_| Refusal::TooManyChunks)?;
-        let place = self.subscriptions.get_mut(self.len).ok_or(Refusal::TooManyChunks)?;
-        self.index.insert(pos, at).map_err(|_| Refusal::TooManyChunks)?;
+        let at = u32::try_from(self.len).map_err(|_| Refusal::TooManyFollowed)?;
+        let place = self.subscriptions.get_mut(self.len).ok_or(Refusal::TooManyFollowed)?;
+        self.index.insert(pos, at).map_err(|_| Refusal::TooManyFollowed)?;
         *place = Subscription { pos, base_hash: None };
         self.len += 1;
         Ok(())
@@ -338,8 +340,9 @@ impl Sim {
         }
     }
 
-    /// One tick: the world's changes, then what each client asked, the actors' steps, and what
-    /// each client is told. Clients go in an order that rotates a place each tick.
+    /// One tick: the operator's requests, the joins, what each client asked, the chunks held
+    /// around the players, the players' steps, and then what each client is told. Clients go in
+    /// an order that rotates a place each tick, so that none is always last.
     fn run_tick(&mut self, shared: &Shared, tick: u64) {
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
@@ -360,7 +363,9 @@ impl Sim {
     }
 
     fn take_operator_requests(&mut self, shared: &Shared) {
-        while let Some((id, request)) = shared.desk.take() {
+        let most = shared.options.content.world.desk_requests_per_tick as usize;
+        for _ in 0..most {
+            let Some((id, request)) = shared.desk.take() else { break };
             let reply = match request {
                 Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
                 Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
@@ -643,6 +648,7 @@ impl Sim {
         if count > 0 {
             queued |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
         }
+        let per_tick = shared.options.content.world.column_digests_per_tick as usize;
         let count = client.next_column_digests(per_tick, &self.sky, &mut self.column_digests);
         if count > 0 {
             queued |= send(lane, shared, &Datagram::of_column_digests(&self.column_digests[..count]));

@@ -47,8 +47,8 @@ impl ColumnPos {
         Self { x, z }
     }
 
-    /// Whether the column is one a chunk of the world is lit from: a chunk lights from the
-    /// columns around its own, so the ring just outside the span chunks may stand in counts.
+    /// Whether the column is one a chunk of the world is lit from: a chunk is lit from the columns
+    /// around its own, so the ring just outside the chunks the world spans counts too.
     pub const fn in_world(self) -> bool {
         self.x.unsigned_abs() <= MAX_CHUNK_XZ + 1 && self.z.unsigned_abs() <= MAX_CHUNK_XZ + 1
     }
