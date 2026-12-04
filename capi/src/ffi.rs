@@ -11,7 +11,7 @@
 //!   attribute too.
 //! - A function taking a `MorkCore*` goes through `enter` (or `live_core`): a null, stale or
 //!   shut-down handle is refused without being dereferenced, and so is a call from a thread
-//!   other than init's.
+//!   other than init's, which a flag of the thread tells and nothing in the block.
 //! - Everything from C is validated before Rust believes it: pointers for null, strings for UTF-8,
 //!   integers for range. Enums and `bool` never come in from C, as a value Rust's types forbid is
 //!   undefined behaviour.
@@ -22,6 +22,7 @@
 // Raw pointers from C are the whole job of this module.
 #![allow(unsafe_code)]
 
+use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{NonNull, null, null_mut};
 use std::net::SocketAddr;
@@ -38,6 +39,13 @@ use crate::state::{self, CoreApi, MorkConfig, MorkCore, MorkFootprint, MorkResul
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
 static LIVE: AtomicPtr<MorkCore> = AtomicPtr::new(null_mut());
+
+thread_local! {
+    /// Whether this thread initialised the live core. It lives with the thread, not in the client's
+    /// block, so that asking it never reads memory a caller on another thread may be freeing or
+    /// initialising.
+    static OWNS_CORE: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Writes `value` to `out`, when the call succeeded: a refused call leaves `out` as it was.
 /// `out` must not be null, which the caller has checked before doing any work.
@@ -67,8 +75,8 @@ unsafe fn live_core(core: *const MorkCore) -> Result<NonNull<MorkCore>, MorkResu
     if LIVE.load(Acquire) != core.as_ptr() {
         return Err(MorkResult::BadArgument);
     }
-    // SAFETY: it is the live core, whose block the client keeps until shutdown.
-    if !unsafe { CoreApi::is_called_by_owner(core) } {
+    // Only the thread that ran init may touch the block, so any other is refused before it does.
+    if !OWNS_CORE.get() {
         return Err(MorkResult::WrongThread);
     }
     Ok(core)
@@ -178,7 +186,9 @@ pub unsafe extern "C" fn mork_core_init(
     }
     // SAFETY: the caller guarantees the block.
     let started = unsafe { state::init(block.as_ptr().cast(), len, config) };
-    if started.is_err() {
+    if started.is_ok() {
+        OWNS_CORE.set(true);
+    } else {
         LIVE.store(null_mut(), Release);
     }
     // SAFETY: non-null, and the caller promises it is valid for a write.
@@ -193,6 +203,7 @@ pub unsafe extern "C" fn mork_core_init(
 #[must_use = "a refusal means no connection is being made"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const c_char) -> MorkResult {
+    panic_hook::install();
     if address.is_null() {
         return MorkResult::BadArgument;
     }
@@ -256,6 +267,7 @@ pub unsafe extern "C" fn mork_core_shutdown(core: *mut MorkCore) -> MorkResult {
     unsafe {
         enter(core, |api| {
             api.shutdown();
+            OWNS_CORE.set(false);
             LIVE.store(null_mut(), Release);
             MorkResult::Ok
         })

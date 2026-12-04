@@ -11,7 +11,6 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
-use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use mork_core::content::MAX_THREADS;
@@ -128,8 +127,6 @@ pub struct CoreApi {
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
-    /// The thread that ran init: the only one the API may be called from.
-    owner: ThreadId,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -193,13 +190,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
         let shared: &'static Shared = &*addr_of!((*at).shared);
-        let api = CoreApi {
-            shared,
-            runtime: Some(runtime),
-            link: Some(link.clone()),
-            view: MorkView::idle(0),
-            owner: thread::current().id(),
-        };
+        let api = CoreApi { shared, runtime: Some(runtime), link: Some(link.clone()), view: MorkView::idle(0) };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
     }
@@ -224,15 +215,6 @@ impl CoreApi {
     pub unsafe fn view_of<'a>(core: NonNull<MorkCore>) -> &'a MorkView {
         // SAFETY: the caller guarantees the core is live and unborrowed; nothing is written.
         unsafe { &*addr_of!((*core.as_ptr()).api.view) }
-    }
-
-    /// Whether the calling thread is the one that initialised `core`.
-    ///
-    /// # Safety
-    /// `core` must be a live core from `init`, and no `&mut` to its API side may be in use.
-    pub unsafe fn is_called_by_owner(core: NonNull<MorkCore>) -> bool {
-        // SAFETY: the caller guarantees the core is live and unborrowed; nothing is written.
-        thread::current().id() == unsafe { *addr_of!((*core.as_ptr()).api.owner) }
     }
 
     pub fn view(&self) -> &MorkView {

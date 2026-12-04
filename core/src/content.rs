@@ -14,6 +14,11 @@ pub const MAX_TICK_HZ: u32 = 1000;
 /// More threads than a machine has cores only costs; this is the most a runtime is ever given.
 pub const MAX_THREADS: u32 = 64;
 
+/// A live client acknowledges every tick, and the slowest tick the content allows is a second
+/// apart, so a shorter limit could end a session that is alive. Two periods leave room for one
+/// ack to be lost.
+pub const MIN_IDLE_TIMEOUT_MS: u32 = 2000;
+
 /// A session silent for longer than this is as good as lost, so a longer limit only keeps a dead
 /// player's slot: ten minutes is already generous.
 pub const MAX_IDLE_TIMEOUT_MS: u32 = 600_000;
@@ -59,8 +64,12 @@ pub trait Content: DeserializeOwned {
     }
 }
 
+fn between(name: &str, value: u32, least: u32, most: u32) -> Result<(), String> {
+    if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
+}
+
 fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
-    if (1..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside 1..={most}")) }
+    between(name, value, 1, most)
 }
 
 /// `server.json`.
@@ -83,7 +92,7 @@ impl Content for ServerContent {
     fn validate(&self) -> Result<(), String> {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
         within("threads", self.threads, MAX_THREADS)?;
-        within("idle_timeout_ms", self.idle_timeout_ms, MAX_IDLE_TIMEOUT_MS)
+        between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)
     }
 }
 
@@ -143,16 +152,24 @@ mod tests {
     }
 
     #[test]
-    fn the_scenario_scripts_content_is_valid() {
+    fn the_scenario_scripts_content_is_the_shipped_content_but_for_what_it_changes() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/test-content");
         assert!(ServerContent::load(&folder).is_ok());
+        let without_changes = |folder: &Path| {
+            let text = std::fs::read_to_string(folder.join(ServerContent::FILE)).expect("the file is there");
+            let mut values: serde_json::Value = serde_json::from_str(&text).expect("the file is JSON");
+            let removed = values.as_object_mut().expect("an object").remove("idle_timeout_ms");
+            assert!(removed.is_some(), "{} states the value the scenario changes", folder.display());
+            values
+        };
+        assert_eq!(without_changes(&folder), without_changes(&shipped()), "the copy has drifted");
     }
 
     #[test]
     fn unknown_fields_and_out_of_range_values_are_errors() {
         let server = |tick_hz: u32, extra: &str| {
             ServerContent::parse(&format!(
-                r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": 1000 {extra}}}"#
+                r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": 5000 {extra}}}"#
             ))
         };
         assert!(server(20, "").is_ok());
@@ -160,8 +177,8 @@ mod tests {
         assert!(server(0, "").is_err());
         assert!(server(100_000, "").is_err());
         assert!(ServerContent::parse("{}").is_err());
-        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 0, "idle_timeout_ms": 1000}"#).is_err());
-        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 0}"#).is_err());
+        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 0, "idle_timeout_ms": 5000}"#).is_err());
+        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 1999}"#).is_err());
         assert!(
             ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 600001}"#).is_err()
         );
