@@ -1,0 +1,47 @@
+[tools]
+node = "26.12.1"
+
+[env]
+# Rust binaries link through zig cc (D-25NNWIRHCCKJBMSL). Build output and fixtures live under
+# MORK_BUILD, which the root mise.toml defines.
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "{{ config_root }}/scripts/zig-cc-linux.sh"
+CARGO_TARGET_DIR = "{{ env.MORK_BUILD }}/actors/cargo"
+ACTORS_FIXTURES = "{{ env.MORK_BUILD }}/actors/fixtures"
+
+[tasks.setup]
+description = "Fetch the pinned C dependencies (sokol, Khronos' EGL headers)"
+run = "scripts/setup.sh"
+
+[tasks.fixtures]
+description = "Generate the conformance fixtures and copy the meshes with skelly-assets' JavaScript"
+run = "scripts/fixtures.sh"
+
+[tasks.build]
+description = "Build the core, its C header, the bench, the client and the C API test"
+depends = ["setup"]
+run = "scripts/build.sh"
+
+[tasks.test]
+description = "Run the composer against the fixtures, the actor table and the C API test"
+depends = ["build", "fixtures"]
+run = "scripts/test.sh"
+
+[tasks.bench]
+description = "Measure compose time per actor and for 300 actors; writes a TSV report"
+depends = ["build", "fixtures"]
+run = "scripts/bench.sh"
+
+[tasks.frames]
+description = "Time each stage of the client's frame over a scripted run; `mise run frames [report] [--measure N]`"
+depends = ["build", "fixtures"]
+run = "scripts/frames.sh"
+
+[tasks.shots]
+description = "Render the crowd from above, a close-up and a head following the camera; `mise run shots [dir]`"
+depends = ["build", "fixtures"]
+run = "scripts/shots.sh"
+
+[tasks.run]
+description = "Show the crowd in a window, the camera circling over it"
+depends = ["build", "fixtures"]
+run = "scripts/display.sh $MORK_BUILD/actors/client/actors-client $ACTORS_FIXTURES/mobs"
