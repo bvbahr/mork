@@ -13,19 +13,21 @@ use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mork_core::content::MAX_THREADS;
+use mork_core::clock;
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
+use mork_core::replica::{ChunkView, MorkWorldStats, Replica, WantError};
+use mork_core::session::{self, ApiSide, BLOCK_ALIGNMENT, MorkAnnouncement, MorkSessionSpec, Session};
 use mork_core::shared::{Command, Event, Shared};
+use mork_core::workers::{self, MorkWorkerStats, Pool};
+use mork_core::world::ChunkPos;
 use tokio::runtime::{Builder, Runtime};
 
-pub const MORK_API_VERSION: u32 = 1;
-
-/// Block alignment the client must provide; the cache-line size covers every field.
-pub(crate) const BLOCK_ALIGNMENT: usize = 64;
+pub const MORK_API_VERSION: u32 = 2;
 
 /// Events handled per pump: bounded synchronous work.
-const EVENTS_PER_PUMP: usize = 16;
+const EVENTS_PER_PUMP: usize = 64;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -38,6 +40,8 @@ pub struct MorkConfig {
     pub api_version: u32,
     /// Threads of the core's runtime, its networking; from the client's content.
     pub net_threads: u32,
+    /// Threads that build chunks; from the client's content.
+    pub worker_threads: u32,
     /// Latency the link conditioner adds to every datagram the client sends; 0 for none.
     pub link_latency_ms: u32,
     /// Chance, in thousandths, that the link conditioner discards a datagram the client sends.
@@ -79,6 +83,10 @@ pub enum MorkResult {
     VersionMismatch = 8,
     /// The call came from a thread other than the one that initialised the core.
     WrongThread = 9,
+    /// The client does not hold that chunk.
+    NotHeld = 10,
+    /// The window or the block has no room for what was asked.
+    NoRoom = 11,
 }
 
 #[repr(u32)]
@@ -93,6 +101,28 @@ pub enum MorkConnState {
     Failed = 5,
 }
 
+/// A chunk the client holds, borrowed from the session's block: valid until the next pump.
+#[repr(C)]
+pub struct MorkChunk {
+    pub version: u32,
+    pub hash: u64,
+    /// Bytes of one voxel in `voxels`, 1 or 2 (little-endian block ids).
+    pub voxel_bytes: u32,
+    /// The chunk's voxels, x fastest, then z, then y.
+    pub voxels: *const u8,
+}
+
+impl From<ChunkView> for MorkChunk {
+    fn from(view: ChunkView) -> Self {
+        Self {
+            version: view.state.version,
+            hash: view.state.hash,
+            voxel_bytes: u32::try_from(view.width.bytes()).expect("a voxel is a few bytes"),
+            voxels: view.data,
+        }
+    }
+}
+
 /// Read-only view of the core, borrowed: valid until the next pump.
 #[repr(C)]
 pub struct MorkView {
@@ -105,6 +135,10 @@ pub struct MorkView {
     /// Tick datagrams received this session, and the highest tick number among them.
     pub ticks_received: u64,
     pub last_server_tick: u64,
+    /// The terrain seed from the server's welcome; 0 before.
+    pub terrain_seed: u64,
+    pub world: MorkWorldStats,
+    pub workers: MorkWorkerStats,
     /// Everything the client's socket has carried since init.
     pub link: MorkLinkStats,
     pub pumps: u64,
@@ -118,12 +152,16 @@ pub struct MorkView {
 #[repr(C, align(64))]
 pub struct MorkCore {
     shared: Shared,
+    pool: Pool,
     api: CoreApi,
 }
 
 /// The API thread's side of the core.
 pub struct CoreApi {
     shared: &'static Shared,
+    pool: &'static Pool,
+    workers: Vec<std::thread::JoinHandle<()>>,
+    replica: Option<Replica>,
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
@@ -136,7 +174,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
-    if !(1..=MAX_THREADS).contains(&config.net_threads) {
+    if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
         return Err(MorkResult::BadArgument);
     }
     Ok(MorkFootprint { bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
@@ -180,6 +218,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         .enable_all()
         .build()
         .map_err(|_| MorkResult::StartFailed)?;
+    clock::start();
     let link = Arc::new(LinkCounters::default());
     let handle = runtime.handle().clone();
     let at = core.as_ptr();
@@ -189,8 +228,19 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     unsafe {
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
+        addr_of_mut!((*at).pool).write(Pool::new());
         let shared: &'static Shared = &*addr_of!((*at).shared);
-        let api = CoreApi { shared, runtime: Some(runtime), link: Some(link.clone()), view: MorkView::idle(0) };
+        let pool: &'static Pool = &*addr_of!((*at).pool);
+        let workers = (0..config.worker_threads).map(|index| workers::spawn(index, pool, &shared.inbox)).collect();
+        let api = CoreApi {
+            shared,
+            pool,
+            workers,
+            replica: None,
+            runtime: Some(runtime),
+            link: Some(link.clone()),
+            view: MorkView::idle(0),
+        };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions) }));
     }
@@ -238,9 +288,81 @@ impl CoreApi {
             std::thread::sleep(GOODBYE_POLL);
             self.pump();
         }
+        self.end_session();
+        self.pool.stop();
+        for worker in self.workers.drain(..) {
+            // A worker that panicked has already aborted the process.
+            let _ = worker.join();
+        }
         // Dropping the runtime waits for its threads, so no task outlives the block.
         drop(self.runtime.take());
         self.link = None;
+    }
+
+    /// What the block of a session of this size must be like.
+    pub fn session_footprint(spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> Result<MorkFootprint, MorkResult> {
+        let bytes = session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?;
+        Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
+    }
+
+    /// Starts holding the world in `block`, for a connected client. The announcement stands in for
+    /// the handshake's until slice 5.
+    ///
+    /// # Safety
+    /// `block` must be valid for `len` bytes and stay untouched by the client until `end_session`
+    /// or `shutdown` has returned.
+    pub unsafe fn begin_session(
+        &mut self,
+        block: *mut u8,
+        len: usize,
+        spec: &MorkSessionSpec,
+        announcement: &MorkAnnouncement,
+    ) -> MorkResult {
+        if self.runtime.is_none() || self.view.state != MorkConnState::Connected || self.replica.is_some() {
+            return MorkResult::BadState;
+        }
+        // SAFETY: from the caller.
+        let Some(session) = (unsafe { Session::init(block, len, spec, announcement) }) else {
+            return MorkResult::BadBlock;
+        };
+        // SAFETY: the one handle for this session; the block outlives it by the caller's promise.
+        let api = unsafe { ApiSide::new(session) };
+        // SAFETY: the session is live and stays so until `end_session` has waited the workers out.
+        self.pool.attach(unsafe { session.as_ref() });
+        self.replica =
+            Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec.resident_chunks as usize));
+        MorkResult::Ok
+    }
+
+    /// Gives the session's block back: stops what the workers are doing in it and waits for them.
+    pub fn end_session(&mut self) {
+        if let Some(replica) = self.replica.take() {
+            replica.end();
+            self.pool.detach();
+        }
+    }
+
+    /// Asks for the chunk and its edits.
+    pub fn want_chunk(&mut self, pos: ChunkPos) -> MorkResult {
+        let Some(replica) = &mut self.replica else {
+            return MorkResult::BadState;
+        };
+        match replica.want(pos) {
+            Ok(()) => MorkResult::Ok,
+            Err(WantError::Full) => MorkResult::NoRoom,
+            Err(WantError::QueueFull) => MorkResult::QueueFull,
+        }
+    }
+
+    /// The chunk as held, valid until the next pump.
+    pub fn chunk(&self, pos: ChunkPos) -> Result<ChunkView, MorkResult> {
+        let replica = self.replica.as_ref().ok_or(MorkResult::BadState)?;
+        replica.chunk(pos).ok_or(MorkResult::NotHeld)
+    }
+
+    /// How long the workers' jobs ran, and how long each took from its request to its completion.
+    pub fn worker_timings(&self) -> (mork_core::metrics::Distribution, mork_core::metrics::Distribution) {
+        self.pool.timings()
     }
 
     pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
@@ -249,6 +371,8 @@ impl CoreApi {
         {
             return MorkResult::BadState;
         }
+        // The last visit's world is not this one's.
+        self.end_session();
         // Before the command, so a tick of the new session can never be wiped by it.
         self.shared.reset_ticks();
         if !self.shared.send_command(Command::Connect(address)) {
@@ -279,6 +403,11 @@ impl CoreApi {
             };
             self.apply(event);
         }
+        if let Some(replica) = &mut self.replica {
+            replica.advance();
+            self.view.world = replica.stats();
+        }
+        self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
         if let Some(link) = &self.link {
             self.view.link = link.snapshot();
@@ -287,9 +416,10 @@ impl CoreApi {
 
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Connected { tick_hz, tick } => {
+            Event::Connected { tick_hz, tick, terrain_seed } => {
                 self.view.server_tick_hz = tick_hz;
                 self.view.join_tick = tick;
+                self.view.terrain_seed = terrain_seed;
                 self.view.state = MorkConnState::Connected;
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
@@ -297,6 +427,14 @@ impl CoreApi {
                 self.view.failure = failure;
                 self.view.state = MorkConnState::Failed;
             }
+            world => match &mut self.replica {
+                Some(replica) => replica.on_event(world),
+                None => {
+                    if let Event::ChunkState { parcel: Some(parcel), .. } = world {
+                        self.shared.inbox.free(parcel.buffer);
+                    }
+                }
+            },
         }
     }
 }
@@ -310,6 +448,9 @@ impl MorkView {
             join_tick: 0,
             ticks_received: 0,
             last_server_tick: 0,
+            terrain_seed: 0,
+            world: MorkWorldStats::default(),
+            workers: MorkWorkerStats::default(),
             link: MorkLinkStats::default(),
             pumps,
         }

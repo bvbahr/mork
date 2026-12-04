@@ -1,6 +1,6 @@
-//! What the API thread and the runtime share: two fixed rings, a wake-up, and the telemetry the
-//! runtime publishes without queueing. It lives in the process block, so neither side allocates
-//! to talk to the other.
+//! What the API thread and the runtime share: two fixed rings, a wake-up, the inbox that carries
+//! chunks across, and the telemetry the runtime publishes without queueing. It lives in the process
+//! block, so neither side allocates to talk to the other.
 
 use std::net::SocketAddr;
 use std::sync::atomic::AtomicU64;
@@ -9,14 +9,19 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
+use crate::inbox::{Inbox, Parcel};
 use crate::net::MorkFailure;
 use crate::ring::Ring;
+use crate::world::ChunkPos;
+use crate::world::store::{ChunkState, EditEvent};
 
 /// API thread to runtime.
 #[derive(Clone, Copy)]
 pub enum Command {
     Connect(SocketAddr),
     Disconnect,
+    /// Ask the server for a chunk, and its edits from then on.
+    Want { pos: ChunkPos, full: bool },
 }
 
 /// Runtime to API thread.
@@ -25,14 +30,21 @@ pub enum Event {
     Connected {
         tick_hz: u32,
         tick: u64,
+        terrain_seed: u64,
     },
     /// The session ended in an orderly way, by either side.
     Closed,
     Failed(MorkFailure),
+    /// The server's answer to a `Want`: the chunk's state, and the whole chunk when it sent one.
+    ChunkState { pos: ChunkPos, state: ChunkState, parcel: Option<Parcel> },
+    Edit(EditEvent),
+    /// What the server says a chunk is now, to be compared with what the client holds.
+    Digest { pos: ChunkPos, state: ChunkState },
 }
 
-pub const COMMAND_SLOTS: usize = 8;
-pub const EVENT_SLOTS: usize = 16;
+/// Room for a window's worth of wants and answers between two pumps.
+pub const COMMAND_SLOTS: usize = 256;
+pub const EVENT_SLOTS: usize = 512;
 
 pub struct Shared {
     commands: Ring<Command, COMMAND_SLOTS>,
@@ -40,6 +52,7 @@ pub struct Shared {
     wake: Notify,
     ticks_received: AtomicU64,
     last_tick: AtomicU64,
+    pub inbox: Inbox,
 }
 
 impl Default for Shared {
@@ -56,6 +69,7 @@ impl Shared {
             wake: Notify::new(),
             ticks_received: AtomicU64::new(0),
             last_tick: AtomicU64::new(0),
+            inbox: Inbox::new(),
         }
     }
 
@@ -95,6 +109,19 @@ impl Shared {
     /// Runtime: queues an event, waiting while the API thread has not drained the ring.
     pub async fn emit(&self, event: Event) {
         while !self.events.push(event) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// Runtime: copies a chunk into the inbox, waiting while the API thread has no buffer to give.
+    pub async fn park(&self, bytes: &[u8]) -> Option<Parcel> {
+        loop {
+            if bytes.len() > crate::world::codec::MAX_ENCODED_BYTES {
+                return None;
+            }
+            if let Some(parcel) = self.inbox.put(bytes) {
+                return Some(parcel);
+            }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }

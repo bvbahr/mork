@@ -7,13 +7,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
+use quinn::{Connection, Endpoint, Incoming, SendStream, VarInt};
+use tokio::sync::mpsc;
 
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::server_config;
-use super::{Failure, MorkFailure, close, read_frame, socket, write_frame};
-use crate::protocol::{CloseCode, Frame, Tag};
+use super::{Failure, MorkFailure, close, read_message, socket, write_message};
+use crate::protocol::{CloseCode, Message};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -112,34 +113,57 @@ impl Meter {
     }
 }
 
+/// Messages the client may have sent before the session task gets to them.
+const INBOUND_MESSAGES: usize = 64;
+
 pub struct Session {
     connection: Connection,
     send: SendStream,
-    recv: RecvStream,
+    /// The control stream, read by a task of its own: reading a message takes several awaits, so
+    /// a caller that also waits on a timer must not be the one reading.
+    inbound: mpsc::Receiver<Result<Message, Failure>>,
     meter: Meter,
 }
 
 impl Session {
-    fn new(connection: Connection, send: SendStream, recv: RecvStream) -> Self {
+    fn new(connection: Connection, send: SendStream, mut recv: quinn::RecvStream) -> Self {
         let meter = Meter { connection: connection.clone(), started: Instant::now() };
-        Self { connection, send, recv, meter }
+        let (to_session, inbound) = mpsc::channel(INBOUND_MESSAGES);
+        tokio::spawn(async move {
+            loop {
+                let message = read_message(&mut recv).await;
+                let last = message.is_err();
+                if to_session.send(message).await.is_err() || last {
+                    break;
+                }
+            }
+        });
+        Self { connection, send, inbound, meter }
+    }
+
+    /// The client's next message on the control stream.
+    pub async fn next_message(&mut self) -> Result<Message, Failure> {
+        self.inbound.recv().await.unwrap_or(Err(Failure(MorkFailure::Transport)))
     }
 
     /// Reads the client's `Hello`.
     pub async fn receive_hello(&mut self) -> Result<(), Failure> {
-        let hello = read_frame(&mut self.recv).await?;
-        if hello.tag != Tag::Hello {
-            return Err(Failure(MorkFailure::Protocol));
+        match self.next_message().await? {
+            Message::Hello => Ok(()),
+            _ => Err(Failure(MorkFailure::Protocol)),
         }
-        Ok(())
+    }
+
+    /// Sends `message` on the control stream.
+    pub async fn send(&mut self, message: &Message) -> Result<(), Failure> {
+        write_message(&mut self.send, message).await
     }
 
     /// Welcomes the client, telling it the tick rate and the tick it joins on. The caller makes
     /// the ticker known to the tick loop before it reads that tick, so the client hears every tick
     /// after it and none before.
-    pub async fn welcome(&mut self, tick_hz: u32, tick: u64) -> Result<(), Failure> {
-        write_frame(&mut self.send, Frame::welcome(tick_hz, tick)).await?;
-        Ok(())
+    pub async fn welcome(&mut self, tick_hz: u32, tick: u64, terrain_seed: u64) -> Result<(), Failure> {
+        self.send(&Message::Welcome { tick_hz, tick, terrain_seed }).await
     }
 
     pub fn ticker(&self) -> Ticker {
@@ -157,14 +181,13 @@ impl Session {
         close(&self.connection, CloseCode::Violation);
     }
 
-    /// Waits for the client to leave, then closes the connection.
-    pub async fn until_end(&mut self) -> SessionEnd {
-        let (end, code) = match read_frame(&mut self.recv).await {
-            Ok(frame) if frame.tag == Tag::Bye => (SessionEnd::Clean, CloseCode::Done),
-            _ => (SessionEnd::Lost, CloseCode::Violation),
+    /// Closes the connection, saying whether the session ended in an orderly way.
+    pub fn end(&self, end: SessionEnd) {
+        let code = match end {
+            SessionEnd::Clean => CloseCode::Done,
+            SessionEnd::Lost => CloseCode::Violation,
         };
         close(&self.connection, code);
-        end
     }
 }
 
@@ -177,9 +200,8 @@ pub struct Ticker {
 
 impl Ticker {
     /// False once the connection is gone, so the caller can forget it.
-    pub fn send(&self, tick: u64) -> bool {
-        let datagram = Bytes::copy_from_slice(&Frame::tick(tick).encode());
-        self.connection.send_datagram(datagram).is_ok()
+    pub fn send(&self, message: &Message) -> bool {
+        self.connection.send_datagram(Bytes::from(message.encode())).is_ok()
     }
 
     pub fn traffic(&self) -> Traffic {

@@ -140,6 +140,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
     MorkConfig config = {
         .api_version = MORK_API_VERSION,
         .net_threads = settings->net_threads,
+        .worker_threads = settings->worker_threads,
         .link_latency_ms = options->latency_ms,
         .link_loss_permille = options->loss_permille,
         .link_seed = options->seed,

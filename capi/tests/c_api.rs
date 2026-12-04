@@ -18,6 +18,7 @@ fn config() -> MorkConfig {
     MorkConfig {
         api_version: MORK_API_VERSION,
         net_threads: 1,
+        worker_threads: 1,
         link_latency_ms: 0,
         link_loss_permille: 0,
         link_seed: 0,
