@@ -1,10 +1,9 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
-awaiting: owner
 created: 2026-12-04
 success_criteria:
   - The UI spike's inventory runs with Luau as the host behind the same seam (view model, intents, tree, draw list), passing the same checks
@@ -36,7 +35,7 @@ A slice beside shared-world's early waves, decided before any real screen. Swap 
 
 
 ## Next
-awaiting the owner's choice of UI script language and the sandbox's restrictions on /opt/coding/share/mork/drive-calls/2026-12-04-ui-language.ask.json; then record the decision (confirming or superseding D-LA45IPBMOXEW5VSL), harvest and close
+harvest and close
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +44,7 @@ awaiting the owner's choice of UI script language and the sandbox's restrictions
 - Fix round 3abda29..412aa1b: protected load (return 5 and friends now reported), interrupt-polling sort wrapper, Luau's quadratic plain find replaced by memmem (hung for hours at 16 MiB/4 MiB), patterns restored through the interruptible matcher, disabledBuiltins closes the safe-env bypass (39 refused), flag cleared once per phase, relaxed-load-first callback, one host-owned ui/types.luau that rejects a script declaring health: string, handlers captured at build for both hosts, equal bench work. Suites pass both hosts, normal/ASan/TSan locally and normal on rob1. rob1 interleaved, 6 runs each, frame p50/p99: Janet 0.608/1.09 ms, Luau 0.325/0.44 ms; heap 321 vs 535-566 KiB. The coder did not reproduce the review's sort hang; Opus verification running.
 - Opus verification of the fix round: merge as spike reference once a real sort case is added. The review's sort hang is real (two distinct 1 MiB+1 strings alternating over 200k slots: Luau's sort 12.2 s, the wrapper stops it at 51 ms; the coder's equal strings were one interned string). The coder's quadratic plain-find hang is real and memmem fixes it. disabledBuiltins matches Luau 0.748's 104 fast-call names exactly. Callback cost now +13-23% over none (was +70-75%). Wrapped sort about 6x slower on 1M numbers. Recommendation for Luau holds. Coder adds sort_two.luau and fixes two comments.
 - Merged to main as 24788db (spike/ui, both hosts behind MORK_UI_HOST) after the verification's sort case e0bc44a (two 1 MiB+1 strings over 1M slots: interrupted at 128 ms guarded, abandoned unguarded). Suite on main: Luau 34 adversarial + core, reload, abandon, pause, 39 builtins refused, 4 s; Janet 76 adversarial + the same, 6 s.
+- Owner chose Luau and accepted the restrictions, asking for fewer (least privilege, opened only for a good reason), on 2026-12-04-ui-language.ask.json. Recorded D-XWZZ4ZLC54CTEBWR superseding D-LA45IPBMOXEW5VSL; L-7GLUWSJLDEN4EJDI repointed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,7 +53,12 @@ awaiting the owner's choice of UI script language and the sandbox's restrictions
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] decision: D-XWZZ4ZLC54CTEBWR UI scripts run in Luau with least privilege (supersedes D-LA45IPBMOXEW5VSL)
+- [x] backlog: B-E22JOKLODDRRMYLI trim the UI allowlist to what screens use, each opening with its reason
+- [x] process: the Janet host in spike/ui goes with the owner's spikes call on the whole-picture sheet, not its own item
+- [x] perf: measured headless on rob1 beside Janet (in Evidence); the remaining UI p99 watch is B-VCXUJSR73UYBZJ4Y, the callback exchange cost was fixed in the fix round; nothing else open
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 phase execute → finalize
