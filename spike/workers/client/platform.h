@@ -18,6 +18,10 @@ void block_allow_huge_pages(int allowed);
 
 void sleep_us(unsigned microseconds);
 
+/* CPU time this process has used so far, in user and in kernel mode (the kernel's share is
+   mostly futex wake-ups and sleeps for this pattern), across all its threads. */
+void cpu_times(uint64_t *user_ns, uint64_t *kernel_ns);
+
 /* Resident set size of this process in bytes, or 0 when unknown. */
 size_t resident_bytes(void);
 

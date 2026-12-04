@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -68,6 +69,14 @@ void sleep_us(unsigned microseconds)
 {
     struct timespec span = { .tv_sec = microseconds / 1000000, .tv_nsec = (long)(microseconds % 1000000) * 1000L };
     nanosleep(&span, NULL);
+}
+
+void cpu_times(uint64_t *user_ns, uint64_t *kernel_ns)
+{
+    struct rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    *user_ns = (uint64_t)usage.ru_utime.tv_sec * UINT64_C(1000000000) + (uint64_t)usage.ru_utime.tv_usec * 1000u;
+    *kernel_ns = (uint64_t)usage.ru_stime.tv_sec * UINT64_C(1000000000) + (uint64_t)usage.ru_stime.tv_usec * 1000u;
 }
 
 size_t resident_bytes(void)

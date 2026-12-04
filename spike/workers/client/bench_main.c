@@ -147,6 +147,8 @@ static void run(const Params *params)
     uint64_t ready[2] = { 0 }, too_large = 0, bytes = 0, written[2] = { 0 }, consumed = 0, key = 1;
     unsigned inflight = 0;
     MorkStats before = harness_pump(&harness)->stats;
+    uint64_t user_before, kernel_before;
+    cpu_times(&user_before, &kernel_before);
     uint64_t start = mork_core_now_ns();
     uint64_t end = start + (uint64_t)params->secs * UINT64_C(1000000000);
     uint64_t now = start;
@@ -193,6 +195,8 @@ static void run(const Params *params)
         }
     }
     uint64_t elapsed = now - start;
+    uint64_t user_after, kernel_after;
+    cpu_times(&user_after, &kernel_after);
     MorkStats after = mork_core_view(harness.core)->stats;
     uint64_t closing = harness_close(&harness);
     uint64_t total = ready[0] + ready[1] + too_large;
@@ -220,7 +224,11 @@ static void run(const Params *params)
     /* Busy time over the workers' wall time: low means the workers waited for the client, high
        means they, or the queue they share, were the limit. */
     double busy_ns = (double)(after.worker_busy_ns - before.worker_busy_ns);
-    printf("worker_busy_pct=%.1f\n", 100.0 * busy_ns / ((double)elapsed * params->workers));
+    /* CPU of the whole process (client and workers) in cores, split into user and kernel mode:
+       kernel time is the futex wake-ups and sleeps a request costs when a worker is parked. */
+    printf("worker_busy_pct=%.1f cpu_user_cores=%.2f cpu_kernel_cores=%.2f\n",
+        100.0 * busy_ns / ((double)elapsed * params->workers), (double)(user_after - user_before) / (double)elapsed,
+        (double)(kernel_after - kernel_before) / (double)elapsed);
     harness_stop(&harness);
 }
 
