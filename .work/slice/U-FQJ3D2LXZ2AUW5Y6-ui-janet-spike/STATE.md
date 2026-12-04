@@ -28,7 +28,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Step 4 (owner approved): skelly-style inventory: sized items on grids with rotation, rog1's inventory-grid rules ported to Rust with its shared cases, stacks with merge and split, and pile pockets for ad-hoc piles (one stack per pile); render-thread fit ghost through the core's preview call
+Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes with independent scrolling and a splitter, full-height grids, readable labels for small items, list rows for piles, handling-time options per destination with inline reasons, timed move jobs with progress, find that dims, double-click quick moves, keyboard focus; trim the script frame back under 1 ms p50
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -37,6 +37,7 @@ Step 4 (owner approved): skelly-style inventory: sized items on grids with rotat
 - Step 2b (spike/ui-janet 31f76c6): the VM runs on its own thread behind lock-free triple buffers and a click queue; 66 adversarial scripts (the reviewer's included) end with the client rendering under normal and ASan+UBSan, TSan clean; uninterruptible hangs (deep compare, sort, format on DAGs) are abandoned to a detached idle thread, the last good list stays up greyed, a fresh VM starts, and after 3 abandonments UI scripts switch off; external stalls never park the UI. 200 items: script+build p50/p99 0.47/0.89 ms, GC 0.40/0.81 ms, render draw 0.06/0.18 ms
 - Build: clean 8.1 s (janet.c 6.9 s and imgui.cpp 6.6 s dominate), incremental 0.26 s. Spike tests: adversarial 171 s normal / 227 s ASan, run serially, over the 120 s budget until parallelised
 - Step 3 (spike/ui-janet 1d6e864): inventory screen in Janet data trees (worn, 8x5 pockets, hotbar, nested backpack window, tooltips, context menus, drag and drop emitting move intents applied by a fake model) and an always-on HUD. Inventory open: script frame p50/p99 0.88/1.42 ms, render draw 0.065/0.24 ms, heap 962 KiB; HUD only: 0.32/0.65 ms; a closed inventory costs nothing. Spike suite: normal 16-20 s, ASan 24 s, TSan about 30 s, all inside the 120 s budget
+- Step 4 (spike/ui-janet 5fa476f): footprint grids with rotation, rog1's grid rules ported to a Rust core staticlib and passing rog1's cases, stacks (merge, split, per-kind limits from content) and pile pockets, a three-column screen (person | selected item details and actions with disabled reasons | vicinity with a plank pile and a crate). Fit ghost (green, red, amber merge) previewed on the render thread through the core: 2 us p50 per hover. Script frame p50/p99 1.32/2.30 ms, render draw 0.085/0.28 ms. Suite 46 s; TSan 0 reports
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
