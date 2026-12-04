@@ -12,17 +12,19 @@ void build_text(Walk *w, const Node *node) {
         return;
     }
     uint32_t start = w->out->text_used;
-    for (int32_t i = 0; i < node->child_count; i++) {
+    int32_t parts = uv_text_part_count(node);
+    for (int32_t i = 0; i < parts; i++) {
         if (!walk_visit(w)) return;
-        Janet child = node->children[i];
-        if (janet_checktype(child, JANET_NIL)) continue;
-        if (!janet_checktype(child, JANET_STRING)) {
+        UiScope scope = uv_scope();
+        UiBytes text;
+        AttrRead part = uv_text_part(node, i, &text);
+        if (part == ATTR_WRONG) {
             w->out->text_used = start;
             walk_bad(w, ":text holds only strings", node->value);
             return;
         }
-        const uint8_t *text = janet_unwrap_string(child);
-        if (!walk_append_line(w, start, text, janet_string_length(text))) return;
+        if (part == ATTR_OK && !walk_append_line(w, start, text)) return;
+        uv_unscope(scope);
     }
     uint32_t cmd = walk_add_cmd(w, DRAW_TEXT, start);
     if (colored == ATTR_OK) {
@@ -31,31 +33,30 @@ void build_text(Walk *w, const Node *node) {
     }
 }
 
-// The one string a labelled node holds, or NULL after noting why not.
-static const uint8_t *single_label(Walk *w, const Node *node, const char *why) {
-    if (node->child_count != 1 || !janet_checktype(node->children[0], JANET_STRING)) {
+// The one string a labelled node holds; false after noting why not.
+static bool single_label(Walk *w, const Node *node, const char *why, UiBytes *label) {
+    if (uv_node_label(node, label) != ATTR_OK) {
         walk_bad(w, why, node->value);
-        return NULL;
+        return false;
     }
-    return janet_unwrap_string(node->children[0]);
+    return true;
 }
 
 // A labelled node that reports a click: a :button or a :menu-item. Returns its command, or -1.
 static int64_t build_clickable(Walk *w, const Node *node, DrawOp op, const char *what) {
     uint64_t id;
+    UiBytes label;
     if (!node_identity(node, &id)) {
         walk_bad(w, "an :id is a keyword or string", node->value);
         return -1;
     }
-    const uint8_t *label = single_label(w, node, what);
-    if (!label) return -1;
-    UiTarget target = node_target(node, id);
-    if (!add_target(w->builder, &target)) {
+    if (!single_label(w, node, what, &label)) return -1;
+    if (!add_target(w->builder, node, id)) {
         walk_bad(w, "another item has this :id", node->value);
         return -1;
     }
     uint32_t start = w->out->text_used;
-    if (!walk_append_label(w, label, janet_string_length(label), DRAW_LIST_MAX_LABEL, "(no label)")) return -1;
+    if (!walk_append_label(w, label, DRAW_LIST_MAX_LABEL, "(no label)")) return -1;
     uint32_t cmd = walk_add_cmd(w, op, start);
     w->out->cmds[cmd].id = id;
     return cmd;
@@ -122,24 +123,22 @@ void build_slot(Walk *w, const Node *node) {
         walk_bad(w, ":stack is {:kind :k :limit n :pile m}, :footprint [w h] in cells", node->value);
         return;
     }
-    const uint8_t *label = (const uint8_t *)"";
-    int32_t label_length = 0;
-    if (attr_label(node, ui_keys.label, &label, &label_length) == ATTR_WRONG) {
+    UiBytes label = {(const uint8_t *)"", 0};
+    if (attr_label(node, ui_keys.label, &label) == ATTR_WRONG) {
         walk_bad(w, ":label is a string", node->value);
         return;
     }
-    UiTarget target = node_target(node, id);
-    target.drag = node_attr(node, ui_keys.drag);
-    target.callback = node_attr(node, ui_keys.on_drop);
-    if (!callback_ok(w, node, target.callback, ":on-drop is a function of what is dropped")) return;
-    if (!add_target(w->builder, &target)) {
+    UiValue drag = node_attr(node, ui_keys.drag);
+    UiValue on_drop = node_attr(node, ui_keys.on_drop);
+    if (!callback_ok(w, node, on_drop, ":on-drop is a function of what is dropped")) return;
+    if (!add_target(w->builder, node, id)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
     uint32_t ref = 0;
     if ((stacked == ATTR_OK || sized == ATTR_OK) && !walk_add_item(w, node, &item, &ref)) return;
     uint32_t start = w->out->text_used;
-    if (!walk_append_label(w, label, label_length, DRAW_LIST_MAX_SLOT_LABEL, "")) return;
+    if (!walk_append_label(w, label, DRAW_LIST_MAX_SLOT_LABEL, "")) return;
     uint32_t index = walk_add_cmd(w, DRAW_SLOT, start);
     DrawCmd *cmd = &w->out->cmds[index];
     cmd->id = id;
@@ -148,8 +147,8 @@ void build_slot(Walk *w, const Node *node) {
     cmd->value = look.value;
     cmd->amount = look.amount;
     cmd->flags = look.flags;
-    if (!janet_checktype(target.drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
-    if (!janet_checktype(target.callback, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    if (!uv_is_nil(drag)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
+    if (!uv_is_nil(on_drop)) cmd->flags |= DRAW_FLAG_DROPPABLE;
     cmd->item = ref;
     build_item_extras(w, node, id, index);
 }
@@ -170,10 +169,13 @@ void build_bar(Walk *w, const Node *node) {
         return;
     }
     uint32_t start = w->out->text_used;
-    if (node->child_count > 0) {
-        const uint8_t *label = single_label(w, node, ":bar holds at most one string");
-        if (!label || !walk_append_label(w, label, janet_string_length(label), DRAW_LIST_MAX_LABEL, "")) return;
+    UiBytes label;
+    AttrRead labelled = uv_node_label(node, &label);
+    if (labelled == ATTR_WRONG) {
+        walk_bad(w, ":bar holds at most one string", node->value);
+        return;
     }
+    if (labelled == ATTR_OK && !walk_append_label(w, label, DRAW_LIST_MAX_LABEL, "")) return;
     uint32_t index = walk_add_cmd(w, DRAW_BAR, start);
     DrawCmd *cmd = &w->out->cmds[index];
     cmd->amount = (float)value;
@@ -196,23 +198,21 @@ void build_action(Walk *w, const Node *node) {
         walk_bad(w, ":action's :id must be a keyword or string", node->value);
         return;
     }
-    const uint8_t *label = single_label(w, node, ":action holds exactly one string label");
-    const uint8_t *detail = (const uint8_t *)"";
-    int32_t detail_length = 0;
-    if (!label) return;
-    if (attr_label(node, ui_keys.detail, &detail, &detail_length) == ATTR_WRONG) {
+    UiBytes label;
+    UiBytes detail = {(const uint8_t *)"", 0};
+    if (!single_label(w, node, ":action holds exactly one string label", &label)) return;
+    if (attr_label(node, ui_keys.detail, &detail) == ATTR_WRONG) {
         walk_bad(w, ":detail is a string", node->value);
         return;
     }
-    UiTarget target = node_target(node, id);
-    if (!add_target(w->builder, &target)) {
+    if (!add_target(w->builder, node, id)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
     uint32_t start = w->out->text_used;
-    if (!walk_append_label(w, label, janet_string_length(label), DRAW_LIST_MAX_LABEL, "(no label)")) return;
+    if (!walk_append_label(w, label, DRAW_LIST_MAX_LABEL, "(no label)")) return;
     uint32_t label_length = w->out->text_used - start;
-    if (!walk_append_label(w, detail, detail_length, DRAW_LIST_MAX_LABEL, "")) return;
+    if (!walk_append_label(w, detail, DRAW_LIST_MAX_LABEL, "")) return;
     uint32_t index = walk_add_cmd(w, DRAW_ACTION, start);
     DrawCmd *cmd = &w->out->cmds[index];
     cmd->id = id;
@@ -224,13 +224,12 @@ void build_action(Walk *w, const Node *node) {
 void build_input(Walk *w, const Node *node) {
     double width = 0.0;
     uint64_t id;
-    const uint8_t *hint = (const uint8_t *)"";
-    int32_t hint_length = 0;
+    UiBytes hint = {(const uint8_t *)"", 0};
     if (!node_identity(node, &id)) {
         walk_bad(w, ":input's :id must be a keyword or string", node->value);
         return;
     }
-    if (attr_label(node, ui_keys.hint, &hint, &hint_length) == ATTR_WRONG
+    if (attr_label(node, ui_keys.hint, &hint) == ATTR_WRONG
         || attr_number(node, ui_keys.width, 0.0, DRAW_LIST_MAX_EXTENT, &width) == ATTR_WRONG) {
         walk_bad(w, ":hint is a string, :width a number of pixels", node->value);
         return;
@@ -239,15 +238,13 @@ void build_input(Walk *w, const Node *node) {
         walk_bad(w, "more :input nodes than the UI allows", node->value);
         return;
     }
-    UiTarget target = node_target(node, id);
-    target.callback = node_attr(node, ui_keys.on_change);
-    if (!callback_ok(w, node, target.callback, ":on-change is a function of the text")) return;
-    if (!add_target(w->builder, &target)) {
+    if (!callback_ok(w, node, node_attr(node, ui_keys.on_change), ":on-change is a function of the text")) return;
+    if (!add_target(w->builder, node, id)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
     uint32_t start = w->out->text_used;
-    if (!walk_append_label(w, hint, hint_length, DRAW_LIST_MAX_LABEL, "")) return;
+    if (!walk_append_label(w, hint, DRAW_LIST_MAX_LABEL, "")) return;
     w->inputs++;
     uint32_t index = walk_add_cmd(w, DRAW_INPUT, start);
     w->out->cmds[index].id = id;

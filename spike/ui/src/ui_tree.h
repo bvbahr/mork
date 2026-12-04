@@ -5,12 +5,16 @@
 #include <stdint.h>
 
 #include "draw_list.h"
-#include "janet.h"
+#include "ui_value.h"
 
-// Reads a UI script's tree into a draw list. A node is a tuple
+// Reads a UI script's tree into a draw list. The tree is the same for every script language, as
+// spelled by its host (ui_value.h). In Janet a node is a tuple
 //     [tag attrs? child...]
 // where tag is a keyword, attrs an optional struct, and each child a node, a string (a line of
-// text) or nil (skipped, so scripts can use `when`). Tags, with their attributes:
+// text) or nil (skipped, so scripts can use `when`). In Luau a node is a table
+//     {tag = "name", attr = ..., children = {child...}}
+// with camelCase attributes, a child skipped when nil or false, and a leaf's text as its `text`
+// or `label` rather than as a child. The tags and attributes below are written as Janet spells them. Tags, with their attributes:
 //     :window    :title (string) :id :anchor [x y] :offset [x y] :size [w h] :bare
 //                :fill [w h]   sized as fractions of the screen
 //     :row       :gap          children side by side
@@ -58,17 +62,18 @@
 // Titles and labels are cut at a NUL, stripped of "##", cut to length and given a placeholder
 // when empty: ImGui reads all of those as ids. ImGui ids are made by C (node_id.h).
 //
-// The build never allocates in Janet: running out of script memory there would leave the list
+// The build never allocates in the script's memory: running out of it there would leave the list
 // half-made. Events come back later by node id and are matched against the last built tree.
 
 // A power of two at least twice the most interactive nodes a list can hold.
 enum { UI_TREE_TARGET_SLOTS = 2 * 4096 };
 
+// An interactive node of the last tree: the host reads its :on-click, :drag, :on-drop and the
+// rest from the node when an event comes back.
 typedef struct UiTarget {
     uint64_t id;
     uint64_t build;   // the build that wrote it; older entries are empty
-    Janet on_click, on_double_click, drag;
-    Janet callback;   // the script function its event calls: :on-drop or :on-change
+    UiKept node;
 } UiTarget;
 
 typedef struct UiWindowSlot {
@@ -81,14 +86,13 @@ typedef struct UiTreeBuilder {
     uint64_t build;
     UiWindowSlot windows[DRAW_LIST_MAX_WINDOWS];
     UiTarget targets[UI_TREE_TARGET_SLOTS];  // the last tree's interactive nodes, by id
+    uint32_t live[DRAW_LIST_MAX_NODES];      // the slots of `targets` the last build filled
+    uint32_t live_count;
 } UiTreeBuilder;
 
-// Interns the keywords the build looks attributes up by; call once per VM, after it starts.
-void ui_tree_bind_keys(void);
-
-// Builds `tree` into `out`. The tree must stay reachable to the Janet GC until the next build,
-// for the targets point into it.
-void ui_tree_build(UiTreeBuilder *builder, Janet tree, DrawList *out);
+// Builds `tree` into `out`, and lets go of the last build's targets. The tree must stay
+// reachable to the script's GC until the next build, for the targets point into it.
+void ui_tree_build(UiTreeBuilder *builder, UiValue tree, DrawList *out);
 
 // Drops the targets, for a tree that is gone with its VM. Window slots stay, so windows keep
 // their places across a reload.
