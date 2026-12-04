@@ -111,6 +111,10 @@ static const char *timing_name(MorkTiming timing)
         return "mesh-job";
     case MorkTiming_TerrainUpload:
         return "terrain-upload";
+    case MorkTiming_Ui:
+        return "ui";
+    case MorkTiming_UiScript:
+        return "ui-script";
     }
     return nullptr;
 }
@@ -131,6 +135,8 @@ static const char *timing_clock(MorkTiming timing)
     case MorkTiming_Draw:
     case MorkTiming_ActorsScript:
     case MorkTiming_TerrainUpload:
+    case MorkTiming_Ui:
+    case MorkTiming_UiScript:
         return THREAD_CPU_CLOCK;
     case MorkTiming_Gpu:
     case MorkTiming_GpuActors:
