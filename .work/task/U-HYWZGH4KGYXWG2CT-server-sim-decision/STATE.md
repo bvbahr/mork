@@ -39,6 +39,7 @@ A decision before slice 6: the sim on its own thread at a fixed tick, fixed queu
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- D-NQZOY45L24TQMRQ7 recorded (Opus draft read against server/src and the client workers); amended D-PSG42SGCEEZ762OS (decision and test sentence), D-VJ4AJBXXRDPTBKNA, D-CBCY4M2MH23FPM7A and D-2ALCNHCOIESHETD5; the world server's changes are backlog, the ticker lock resolved by the outboxes. Sizes stay functions of player count and view distance, both on the owner's whole-picture sheet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

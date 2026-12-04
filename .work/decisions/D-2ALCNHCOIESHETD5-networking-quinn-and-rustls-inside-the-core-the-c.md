@@ -14,7 +14,7 @@ refs:
 Client and server talk over QUIC. The stack spike ran quinn with rustls in the core on loopback, with the C side only pumping the core.
 
 ## Decision
-- Networking is quinn plus rustls inside the shared core, on a runtime the core owns. The runtime talks to the API thread only through fixed-capacity queues; the C side only pumps.
+- Networking is quinn plus rustls inside the shared core, on a runtime the core owns. The runtime talks to the client's API thread, and to the server's sim thread (D-NQZOY45L24TQMRQ7), only through fixed-capacity queues; the C side only pumps.
 - Not locked in:
   - multi-thread runtime versus a single I/O thread on the client (lean single);
   - ring as the crypto provider;
