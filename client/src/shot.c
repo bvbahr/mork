@@ -13,7 +13,7 @@
 bool shot_save(const char *path, int width, int height)
 {
     uint8_t *pixels = malloc((size_t)width * (size_t)height * 4);
-    if (pixels == NULL) {
+    if (pixels == nullptr) {
         return false;
     }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);

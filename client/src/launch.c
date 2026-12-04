@@ -10,11 +10,11 @@
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
-#define REASON_CAPACITY 256
+constexpr size_t REASON_CAPACITY = 256;
 
 static bool parse_number(const char *text, uint64_t *out)
 {
-    char *end = NULL;
+    char *end = nullptr;
     errno = 0;
     unsigned long long value = strtoull(text, &end, 10);
     if (errno != 0 || end == text || *end != '\0') {
@@ -24,12 +24,12 @@ static bool parse_number(const char *text, uint64_t *out)
     return true;
 }
 
-/* The value after the flag at argv[*i], advancing past it; NULL, after saying so, when it is missing. */
+/* The value after the flag at argv[*i], advancing past it; nullptr, after saying so, when it is missing. */
 static const char *flag_value(int argc, char **argv, int *i)
 {
     if (*i + 1 >= argc) {
         fprintf(stderr, "%s needs a value\n", argv[*i]);
-        return NULL;
+        return nullptr;
     }
     *i += 1;
     return argv[*i];
@@ -39,7 +39,7 @@ static bool number_flag(int argc, char **argv, int *i, uint64_t *out)
 {
     const char *flag = argv[*i];
     const char *text = flag_value(argc, argv, i);
-    if (text == NULL) {
+    if (text == nullptr) {
         return false;
     }
     if (!parse_number(text, out)) {
@@ -71,15 +71,15 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     options->content_dir = DEFAULT_CONTENT_DIR;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--content") == 0) {
-            if ((options->content_dir = flag_value(argc, argv, &i)) == NULL) {
+            if ((options->content_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
         } else if (strcmp(argv[i], "--crash-log") == 0) {
-            if ((options->crash_log = flag_value(argc, argv, &i)) == NULL) {
+            if ((options->crash_log = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
         } else if (strcmp(argv[i], "--shot") == 0) {
-            if ((options->shot_path = flag_value(argc, argv, &i)) == NULL) {
+            if ((options->shot_path = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
         } else if (strcmp(argv[i], "--ticks") == 0) {
@@ -100,14 +100,14 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
         } else if (strcmp(argv[i], "--crash-test") == 0) {
             options->crash_test = true;
-        } else if (options->address == NULL && argv[i][0] != '-') {
+        } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
             fprintf(stderr, "unknown argument '%s'\n", argv[i]);
             return false;
         }
     }
-    if (options->address == NULL) {
+    if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] [--loss-permille N] [--seed N] "
                         "[--shot PATH] [--crash-test] ADDRESS\n",
                 argv[0]);
@@ -134,7 +134,7 @@ uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
 bool host_open(Host *host, const Options *options, const MorkSettings *settings)
 {
     memset(host, 0, sizeof *host);
-    if (options->crash_log != NULL) {
+    if (options->crash_log != nullptr) {
         crash_log_install(options->crash_log);
     }
     MorkConfig config = {
@@ -145,14 +145,14 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .link_seed = options->seed,
         .crash_log_path = options->crash_log,
     };
-    MorkFootprint footprint = {0};
+    MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);
     if (sized != MorkResult_Ok) {
         fprintf(stderr, "the core refused the config (result %u)\n", (unsigned)sized);
         return false;
     }
     host->block = block_alloc(footprint.bytes, footprint.alignment);
-    if (host->block == NULL) {
+    if (host->block == nullptr) {
         fprintf(stderr, "no memory for the core's block\n");
         return false;
     }
@@ -167,10 +167,14 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
 
 void host_close(Host *host)
 {
-    if (host->core != NULL) {
+    if (host->core != nullptr) {
         MorkResult stopped = mork_core_shutdown(host->core);
         if (stopped != MorkResult_Ok) {
-            fprintf(stderr, "the core did not shut down (result %u)\n", (unsigned)stopped);
+            /* The core may still run on the block, so it is leaked rather than freed under it. */
+            fprintf(stderr, "the core did not shut down (result %u); its block is left allocated\n",
+                    (unsigned)stopped);
+            memset(host, 0, sizeof *host);
+            return;
         }
     }
     block_free(host->block);

@@ -77,7 +77,7 @@ compile() {
     src=$1 name=$2
     shift 2
     # shellcheck disable=SC2086
-    $cc -std=c17 -Wall -Wextra -Wpedantic -Werror $cflags "$@" -I"$include_dir" -I"$here/client/src" \
+    $cc -std=c23 -Wall -Wextra -Wpedantic -Werror $cflags "$@" -I"$include_dir" -I"$here/client/src" \
         -c "$src" -o "$dir/obj/$name.o"
 }
 

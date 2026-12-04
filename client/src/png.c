@@ -55,8 +55,8 @@ static uint8_t *scanlines(const uint8_t *pixels, int width, int height, size_t *
     size_t row = 1 + (size_t)width * 3;
     *count = row * (size_t)height;
     uint8_t *raw = malloc(*count);
-    if (raw == NULL) {
-        return NULL;
+    if (raw == nullptr) {
+        return nullptr;
     }
     for (int y = 0; y < height; y++) {
         uint8_t *out = raw + row * (size_t)y;
@@ -78,8 +78,8 @@ static uint8_t *zlib_stored(const uint8_t *raw, size_t count, size_t *out_count)
     size_t blocks = count / block_max + 1;
     *out_count = 2 + blocks * 5 + count + 4;
     uint8_t *out = malloc(*out_count);
-    if (out == NULL) {
-        return NULL;
+    if (out == nullptr) {
+        return nullptr;
     }
     uint8_t *p = out;
     *p++ = 0x78;
@@ -104,9 +104,9 @@ bool png_write_rgba_bottom_up(const char *path, const uint8_t *pixels, int width
 {
     size_t raw_count, zlib_count;
     uint8_t *raw = scanlines(pixels, width, height, &raw_count);
-    uint8_t *zlib = raw ? zlib_stored(raw, raw_count, &zlib_count) : NULL;
-    FILE *file = zlib ? fopen(path, "wb") : NULL;
-    if (file != NULL) {
+    uint8_t *zlib = raw ? zlib_stored(raw, raw_count, &zlib_count) : nullptr;
+    FILE *file = zlib ? fopen(path, "wb") : nullptr;
+    if (file != nullptr) {
         static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
         /* 8 bits per channel, truecolour, deflate, adaptive filtering, no interlace. */
         uint8_t header[13] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 0, 0, 0 };
@@ -115,10 +115,10 @@ bool png_write_rgba_bottom_up(const char *path, const uint8_t *pixels, int width
         fwrite(signature, 1, sizeof signature, file);
         write_chunk(file, "IHDR", header, sizeof header);
         write_chunk(file, "IDAT", zlib, zlib_count);
-        write_chunk(file, "IEND", NULL, 0);
+        write_chunk(file, "IEND", nullptr, 0);
     }
-    bool ok = file != NULL && !ferror(file);
-    if (file != NULL && fclose(file) != 0) {
+    bool ok = file != nullptr && !ferror(file);
+    if (file != nullptr && fclose(file) != 0) {
         ok = false;
     }
     free(zlib);

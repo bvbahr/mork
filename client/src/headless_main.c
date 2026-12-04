@@ -9,15 +9,15 @@
 #include "platform.h"
 #include "visit.h"
 
-#define PUMP_INTERVAL_MS 1u
+constexpr unsigned PUMP_INTERVAL_MS = 1;
 
 int main(int argc, char **argv)
 {
     Options options;
-    if (!options_parse(&options, argc, argv, NULL)) {
+    if (!options_parse(&options, argc, argv, nullptr)) {
         return 2;
     }
-    MorkSettings settings = {0};
+    MorkSettings settings = {};
     if (!settings_load(&options, &settings)) {
         return 1;
     }

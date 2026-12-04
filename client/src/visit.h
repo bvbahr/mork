@@ -1,7 +1,6 @@
 #ifndef MORK_CLIENT_VISIT_H
 #define MORK_CLIENT_VISIT_H
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #include "mork_core.h"
@@ -9,8 +8,8 @@
 /* A visit is the whole of what this client does with a server so far: connect, listen to some
    ticks, leave in an orderly way. Both mains drive it; call visit_step after every pump. */
 
-#define VISIT_LOG_LINES 16
-#define VISIT_LOG_WIDTH 120
+constexpr int VISIT_LOG_LINES = 16;
+constexpr int VISIT_LOG_WIDTH = 120;
 
 typedef enum {
     VISIT_CONNECT,
@@ -36,7 +35,7 @@ typedef struct Visit {
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted, uint64_t timeout_ms);
 void visit_step(Visit *visit);
 bool visit_done(const Visit *visit);
-/* The text of log line `i` counted from the oldest kept line, or NULL past the end. */
+/* The text of log line `i` counted from the oldest kept line, or nullptr past the end. */
 const char *visit_log_line(const Visit *visit, int i);
 
 #endif

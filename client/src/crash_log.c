@@ -18,9 +18,7 @@
 #include <unistd.h>
 #endif
 
-#define PATH_CAPACITY 512
-#define BACKTRACE_DEPTH 48
-#define HANDLER_STACK_BYTES 65536
+constexpr size_t PATH_CAPACITY = 512;
 
 static char log_path[PATH_CAPACITY];
 
@@ -56,13 +54,13 @@ static size_t format_decimal(char *out, uint64_t value)
 static void write_all(HANDLE file, const char *text)
 {
     DWORD written;
-    WriteFile(file, text, (DWORD)strlen(text), &written, NULL);
+    WriteFile(file, text, (DWORD)strlen(text), &written, nullptr);
 }
 
 static void write_record(const char *what, uint64_t code, uint64_t address)
 {
-    HANDLE file = CreateFileA(log_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE file = CreateFileA(log_path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file != INVALID_HANDLE_VALUE) {
         char number[21];
         write_all(file, "mork-client FATAL ");
@@ -100,6 +98,9 @@ void crash_log_install(const char *path)
 }
 
 #else
+
+constexpr int BACKTRACE_DEPTH = 48;
+constexpr size_t HANDLER_STACK_BYTES = 65536;
 
 static const int fatal_signals[] = { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT };
 
@@ -141,7 +142,7 @@ void crash_log_install(const char *path)
     backtrace(warm_up, 1);
 
     stack_t stack = { .ss_sp = handler_stack, .ss_size = sizeof handler_stack, .ss_flags = 0 };
-    sigaltstack(&stack, NULL);
+    sigaltstack(&stack, nullptr);
 
     struct sigaction action;
     memset(&action, 0, sizeof action);
@@ -149,7 +150,7 @@ void crash_log_install(const char *path)
     action.sa_flags = SA_RESETHAND | SA_ONSTACK;
     sigemptyset(&action.sa_mask);
     for (size_t i = 0; i < sizeof fatal_signals / sizeof fatal_signals[0]; i++) {
-        sigaction(fatal_signals[i], &action, NULL);
+        sigaction(fatal_signals[i], &action, nullptr);
     }
 }
 

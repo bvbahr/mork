@@ -17,8 +17,8 @@
 #include "sokol_debugtext.h"
 
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
-#define FRAMES_AFTER_DONE 5
-#define TEXT_SCALE 0.67f
+constexpr int FRAMES_AFTER_DONE = 5;
+constexpr float TEXT_SCALE = 0.67f;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
 static const char *state_name(MorkConnState state)
@@ -73,7 +73,7 @@ static void draw_text(const MorkView *view)
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
                 view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
-    for (int i = 0; visit_log_line(&app.visit, i) != NULL; i++) {
+    for (int i = 0; visit_log_line(&app.visit, i) != nullptr; i++) {
         sdtx_printf("%s\n", visit_log_line(&app.visit, i));
     }
     if (visit_done(&app.visit)) {
@@ -84,12 +84,12 @@ static void draw_text(const MorkView *view)
 
 static void frame(void)
 {
-    if (app.host.core == NULL) {
+    if (app.host.core == nullptr) {
         return;
     }
     MorkResult pumped = mork_core_pump(app.host.core);
     const MorkView *view = mork_core_view(app.host.core);
-    if (pumped != MorkResult_Ok || view == NULL) {
+    if (pumped != MorkResult_Ok || view == nullptr) {
         fprintf(stderr, "the core refused a frame (result %u)\n", (unsigned)pumped);
         app.core_refused = true;
         sapp_request_quit();
@@ -105,7 +105,7 @@ static void frame(void)
     sdtx_draw();
     sg_end_pass();
 
-    if (visit_done(&app.visit) && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != NULL) {
+    if (visit_done(&app.visit) && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
         app.shot_failed = !shot_save(app.options.shot_path, sapp_width(), sapp_height());
         if (app.shot_failed) {
             fprintf(stderr, "the shot failed\n");
@@ -117,12 +117,12 @@ static void frame(void)
 
 static void cleanup(void)
 {
-    bool failed = app.host.core == NULL || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed || app.core_refused;
+    bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed || app.core_refused;
     host_close(&app.host);
     sdtx_shutdown();
     sg_shutdown();
     /* The exit status tells scripts whether the visit held, even though sokol owns main. */
-    if (app.options.shot_path != NULL && failed) {
+    if (app.options.shot_path != nullptr && failed) {
         exit(1);
     }
 }

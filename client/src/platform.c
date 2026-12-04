@@ -22,7 +22,7 @@ void *block_alloc(size_t bytes, size_t alignment)
 #else
     void *block = aligned_alloc(alignment, rounded);
 #endif
-    if (block != NULL) {
+    if (block != nullptr) {
         memset(block, 0, rounded);
     }
     return block;
@@ -43,7 +43,7 @@ void sleep_ms(unsigned milliseconds)
     Sleep(milliseconds);
 #else
     struct timespec span = { .tv_sec = milliseconds / 1000, .tv_nsec = (long)(milliseconds % 1000) * 1000000L };
-    nanosleep(&span, NULL);
+    nanosleep(&span, nullptr);
 #endif
 }
 

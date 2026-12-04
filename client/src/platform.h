@@ -6,7 +6,7 @@
 
 /* The client owns every byte the core uses; this is where they come from. */
 
-/* Returns a zero-filled block of at least `bytes`, aligned to `alignment`, or NULL. */
+/* Returns a zero-filled block of at least `bytes`, aligned to `alignment`, or nullptr. */
 void *block_alloc(size_t bytes, size_t alignment);
 void block_free(void *block);
 

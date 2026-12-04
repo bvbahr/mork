@@ -37,14 +37,20 @@ done
 sokol=$deps_dir/sokol
 for source in $sources; do
     # The analyzer runs after parsing, so this compiles, to nowhere; sokol's headers are system headers.
-    gcc -std=c17 -Wall -Wextra -Wpedantic -Werror -fanalyzer -DSOKOL_GLCORE \
+    gcc -std=c23 -Wall -Wextra -Wpedantic -Werror -fanalyzer -DSOKOL_GLCORE \
         -I"$include_dir" -Isrc -isystem "$sokol" -isystem "$sokol/util" -c "$source" -o /dev/null
 done
 
-# Negative control: a client that ignores a refusal must not compile, or the attribute checked
-# above in the header protects nothing.
-if printf '#include "mork_core.h"\nvoid f(struct MorkCore *core) { mork_core_connect(core, "127.0.0.1:1"); }\n' \
-    | gcc -std=c17 -Wall -Wextra -Werror -I"$include_dir" -x c -c - -o /dev/null 2> /dev/null; then
+# Negative control: a client that ignores a refusal must not compile, and for that reason, or the
+# attribute checked above in the header protects nothing.
+ignored='#include "mork_core.h"
+void f(MorkCore *core) { mork_core_connect(core, "127.0.0.1:1"); }'
+if diagnostics=$(printf '%s\n' "$ignored" | gcc -std=c23 -Wall -Wextra -Werror -I"$include_dir" -x c -c - -o /dev/null 2>&1); then
     echo "lint-c: ignoring a mork_core_connect result compiled; MORK_NODISCARD does not bite" >&2
+    exit 1
+fi
+if ! printf '%s\n' "$diagnostics" | grep -q 'ignoring return value'; then
+    echo "lint-c: the ignored-result snippet failed for another reason:" >&2
+    echo "$diagnostics" >&2
     exit 1
 fi

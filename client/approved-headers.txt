@@ -4,7 +4,6 @@
 errno.h
 inttypes.h
 stdarg.h
-stdbool.h
 stddef.h
 stdint.h
 stdio.h

@@ -40,7 +40,7 @@ const char *visit_log_line(const Visit *visit, int i)
 {
     int kept = visit->log_count < VISIT_LOG_LINES ? visit->log_count : VISIT_LOG_LINES;
     if (i < 0 || i >= kept) {
-        return NULL;
+        return nullptr;
     }
     return visit->log[(visit->log_count - kept + i) % VISIT_LOG_LINES];
 }
@@ -65,7 +65,7 @@ static void finish(Visit *visit, const MorkView *view)
 void visit_step(Visit *visit)
 {
     const MorkView *view = mork_core_view(visit->core);
-    if (view == NULL) {
+    if (view == nullptr) {
         if (visit->stage != VISIT_DONE) {
             fail(visit, "the core refused the view");
         }

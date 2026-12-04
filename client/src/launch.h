@@ -1,7 +1,6 @@
 #ifndef MORK_CLIENT_LAUNCH_H
 #define MORK_CLIENT_LAUNCH_H
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #include "mork_core.h"
@@ -13,9 +12,9 @@ typedef struct Options {
     const char *address;
     /* The folder client.json is read from. */
     const char *content_dir;
-    /* Where fatal signals and core panics leave their report; NULL for nowhere. */
+    /* Where fatal signals and core panics leave their report; nullptr for nowhere. */
     const char *crash_log;
-    /* Written by the windowed client once the visit is done; NULL for none. */
+    /* Written by the windowed client once the visit is done; nullptr for none. */
     const char *shot_path;
     /* Ticks a visit listens to; 0 leaves it to the content. */
     uint64_t ticks;
