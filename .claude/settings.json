@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v chirp >/dev/null 2>&1 || exit 0; chirp ~/.agents/skills/dev-proc/scripts/dev-proc.janet check",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
