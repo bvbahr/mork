@@ -23,6 +23,12 @@ typedef struct Options {
     uint64_t seed;
     /* Crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
+    /* The unpacked skelly-assets the actors are loaded from. */
+    const char *assets_dir;
+    /* Humanoids the windowed client stages and measures instead of a visit; 0 for a visit. */
+    uint32_t crowd;
+    /* Frames the crowd is measured over, after it has settled. */
+    uint32_t crowd_frames;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */

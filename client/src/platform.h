@@ -14,5 +14,7 @@ void sleep_ms(unsigned milliseconds);
 
 /* Milliseconds on a clock that only moves forward, from an arbitrary start. */
 uint64_t now_ms(void);
+/* Nanoseconds on the same kind of clock, for timing work within a frame. */
+uint64_t now_ns(void);
 
 #endif

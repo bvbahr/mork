@@ -1,13 +1,16 @@
 /* The windowed client: the visit, shown as text. One core pump per frame.
-   With --shot PATH it saves a screenshot once the visit is done, then quits. */
+   With --shot PATH it saves a screenshot once the visit is done, then quits.
+   With --crowd N it stages and measures a crowd of actors instead, then quits. */
 
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "crowd_stage.h"
 #include "gpu.h"
 #include "launch.h"
 #include "mork_core.h"
+#include "platform.h"
 #include "shot.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
@@ -46,6 +49,8 @@ static struct {
     MorkSettings settings;
     Host host;
     Visit visit;
+    CrowdStage crowd;
+    bool crowd_failed;
     int frames_after_done;
     bool shot_failed;
     bool core_refused;
@@ -58,6 +63,13 @@ static void init(void)
     gpu_report();
     if (!host_open(&app.host, &app.options, &app.settings)) {
         sapp_quit();
+        return;
+    }
+    if (app.options.crowd != 0) {
+        if (!crowd_stage_init(&app.crowd, app.host.core, &app.options, &app.settings)) {
+            app.crowd_failed = true;
+            sapp_quit();
+        }
         return;
     }
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
@@ -86,15 +98,24 @@ static void draw_text(const MorkView *view)
 
 static void frame(void)
 {
-    if (app.host.core == nullptr) {
+    if (app.host.core == nullptr || app.crowd_failed) {
         return;
     }
+    uint64_t began_ns = now_ns();
     MorkResult pumped = mork_core_pump(app.host.core);
     const MorkView *view = mork_core_view(app.host.core);
     if (pumped != MorkResult_Ok || view == nullptr) {
         fprintf(stderr, "the core refused a frame (result %u)\n", (unsigned)pumped);
         app.core_refused = true;
         sapp_request_quit();
+        return;
+    }
+    if (app.options.crowd != 0) {
+        crowd_stage_frame(&app.crowd, began_ns);
+        if (crowd_stage_done(&app.crowd)) {
+            sapp_request_quit();
+        }
+        sg_commit();
         return;
     }
     visit_step(&app.visit);
@@ -119,12 +140,17 @@ static void frame(void)
 
 static void cleanup(void)
 {
-    bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed || app.core_refused;
+    bool crowd = app.options.crowd != 0;
+    bool failed = app.host.core == nullptr || app.core_refused
+               || (crowd ? app.crowd_failed || !crowd_stage_done(&app.crowd) || !app.crowd.ok
+                         : !visit_done(&app.visit) || !app.visit.ok || app.shot_failed);
     host_close(&app.host);
+    /* Only now is the core done with the crowd's blocks. */
+    crowd_stage_free(&app.crowd);
     sdtx_shutdown();
     sg_shutdown();
-    /* The exit status tells scripts whether the visit held, even though sokol owns main. */
-    if (app.options.shot_path != nullptr && failed) {
+    /* The exit status tells scripts whether the visit or the crowd held, even though sokol owns main. */
+    if ((app.options.shot_path != nullptr || crowd) && failed) {
         exit(1);
     }
 }

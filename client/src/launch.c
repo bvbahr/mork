@@ -10,6 +10,10 @@
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
+/* Where `mork-assets unpack` is asked to put the packs beside a bundled client. */
+#define DEFAULT_ASSETS_DIR "assets"
+/* About ten seconds at 60 Hz: enough frames for a p99 that is not just the worst one. */
+constexpr uint32_t DEFAULT_CROWD_FRAMES = 600;
 constexpr size_t REASON_CAPACITY = 256;
 
 static bool parse_number(const char *text, uint64_t *out)
@@ -69,9 +73,23 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     memset(options, 0, sizeof *options);
     options->crash_log = default_crash_log;
     options->content_dir = DEFAULT_CONTENT_DIR;
+    options->assets_dir = DEFAULT_ASSETS_DIR;
+    options->crowd_frames = DEFAULT_CROWD_FRAMES;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--content") == 0) {
             if ((options->content_dir = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--assets") == 0) {
+            if ((options->assets_dir = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--crowd") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->crowd)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--crowd-frames") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->crowd_frames)) {
                 return false;
             }
         } else if (strcmp(argv[i], "--crash-log") == 0) {
@@ -108,8 +126,9 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         }
     }
     if (options->address == nullptr) {
-        fprintf(stderr, "usage: %s [--content DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] [--loss-permille N] [--seed N] "
-                        "[--shot PATH] [--crash-test] ADDRESS\n",
+        fprintf(stderr, "usage: %s [--content DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--crash-test] [--crowd N [--crowd-frames N]] "
+                        "ADDRESS\n",
                 argv[0]);
         return false;
     }
