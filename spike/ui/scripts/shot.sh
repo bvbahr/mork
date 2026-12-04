@@ -9,4 +9,4 @@ mkdir -p "$(dirname "$png")"
 cd "$here"
 export LSAN_OPTIONS="suppressions=$here/lsan.supp:print_suppressions=0"
 exec xvfb-run -a -s "-screen 0 1024x768x24" \
-    "/scratch/agent2/mork/build/ui-spike/$variant/ui-spike" --shot "$png" "$@"
+    "/scratch/agent2/mork/build/ui-spike/$variant/ui-spike" --stats --shot "$png" "$@"

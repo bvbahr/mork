@@ -9,13 +9,17 @@
 enum { DEFAULT_SHOT_FRAMES = 10, MIN_SHOT_FRAMES = 3, MIN_CLICK_FRAMES = 8 };
 
 static bool usage(void) {
-    fprintf(stderr, "usage: ui-spike [--script <main.janet>] [--shot <out.png> [--frames <n>] [--click <button id>]]\n");
+    fprintf(stderr, "usage: ui-spike [--script <main.janet>] [--stats] [--shot <out.png> [--frames <n>] [--click <button id>]]\n");
     return false;
 }
 
 bool options_parse(int argc, char **argv, Options *options) {
     *options = (Options){.script_path = "ui/main.janet", .frames = DEFAULT_SHOT_FRAMES};
     for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--stats") == 0) {
+            options->stats = true;
+            continue;
+        }
         if (i + 1 >= argc) return usage();
         const char *flag = argv[i];
         const char *value = argv[++i];

@@ -17,11 +17,14 @@ case "$variant" in
     *) echo "unknown variant: $variant (normal|asan)" >&2; exit 2 ;;
 esac
 
-includes="-I$deps/sokol -I$deps/sokol/util -I$deps/dcimgui/src -I$deps/janet-amalg"
-defines="-DSOKOL_GLCORE -DSOKOL_DISABLE_WAYLAND"
+includes="-I$deps/sokol -I$deps/sokol/util -I$deps/dcimgui/src -I$deps/janet-amalg -I$deps/tlsf"
+# MORK_SCRIPT_POOL points Janet's allocator at the script pool (janet/janetconf.h).
+defines="-DSOKOL_GLCORE -DSOKOL_DISABLE_WAYLAND -DMORK_SCRIPT_POOL"
 # sokol_app needs POSIX declarations such as clock_gettime, which strict C17 hides.
 vendor_c="-std=gnu17 -w $opt $sanitize_vendor $includes $defines"
 vendor_cxx="-std=c++17 -w $opt $sanitize_vendor -I$deps/dcimgui/src"
+# TLSF is never instrumented: under ASan its bookkeeping lives in memory the pool poisons.
+tlsf_c="-std=gnu17 -w $opt"
 own_c="-std=c17 -Wall -Wextra -Werror $opt $sanitize_own $includes $defines"
 
 pids=""
@@ -35,10 +38,11 @@ vendor() {
 vendor "cc $vendor_c" "$here/src/vendor/sokol_impl.c" "$out/obj/sokol_impl.o"
 vendor "cc $vendor_c" "$here/src/vendor/simgui_impl.c" "$out/obj/simgui_impl.o"
 vendor "cc $vendor_c" "$deps/janet-amalg/janet.c" "$out/obj/janet.o"
+vendor "cc $tlsf_c" "$deps/tlsf/tlsf.c" "$out/obj/tlsf.o"
 for name in imgui imgui_draw imgui_tables imgui_widgets imgui_demo cimgui; do
     vendor "c++ $vendor_cxx" "$deps/dcimgui/src/$name.cpp" "$out/obj/$name.o"
 done
-for name in main janet_host ui_tree options shot png; do
+for name in main janet_host janet_env script_pool watchdog frame_stats ui_tree options shot png; do
     cc $own_c -c "$here/src/$name.c" -o "$out/obj/$name.o" &
     pids="$pids $!"
 done
