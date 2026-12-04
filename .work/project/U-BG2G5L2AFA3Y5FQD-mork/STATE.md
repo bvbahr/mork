@@ -20,7 +20,7 @@ In:
 - A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
 - The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
 - A declarative, pure content and mod pipeline (Jsonnet + CEL); Luau for UI mods only.
-- Graphics and audio consumed from skelly-assets through a pinned, verified release.
+- Graphics and audio consumed from [skelly-assets](https://github.com/roobie/skelly-assets) through a pinned, verified release.
 
 Out:
 - Porting skelly's TypeScript, its browser plumbing, or its lockstep plan.
@@ -32,7 +32,7 @@ Milestone order: founding-spikes → shared-world → horde → survival-loop �
 starts in shared-world, because the first slice already loads content; moddable adds mod stacks on top.
 
 ## Context & constraints
-- Skelly (`../skelly`) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
+- [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
 - The founding riff and both survey reports are on the dert shelf at `/opt/coding/share/mork/founding/`: `synthesis.md`, `harvest.md`, `siblings.md`, `protocol.md`.
 - Reference machine "turd1": an 11th-gen i7 laptop with Iris Xe graphics, the owner's daily driver. Hundreds of actors must be smooth on it.
