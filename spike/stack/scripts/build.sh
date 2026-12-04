@@ -44,7 +44,7 @@ case "$variant" in
         cc="zig cc -target $windows_target"
         cflags="-O2 -g"
         # What Rust's std needs from Windows, from `rustc --print native-static-libs`.
-        ldflags="-lws2_32 -luserenv -lbcrypt -lntdll"
+        ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind"
         exe=client.exe
         ;;
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;

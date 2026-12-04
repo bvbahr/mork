@@ -6,7 +6,8 @@ set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 
-digest_of() { grep '^worldgen-digest ' | awk '{print $2}'; }
+# The Windows C runtime's stdout writes CRLF; Rust's does not.
+digest_of() { tr -d '\r' | grep '^worldgen-digest ' | awk '{print $2}'; }
 
 case "$variant" in
     linux)   client=$out/linux/client;      server=$cargo_dir/release/mork-server; runner="" ;;
