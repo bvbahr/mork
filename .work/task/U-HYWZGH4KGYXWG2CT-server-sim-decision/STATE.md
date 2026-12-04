@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -48,7 +48,11 @@ A decision before slice 6: the sim on its own thread at a fixed tick, fixed queu
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] decision: D-NQZOY45L24TQMRQ7 the server's sim thread, queues and frozen block
+- [x] backlog: B-MUUEVTDCI6YLCOR6 reshape the world server (perf), B-TNUSO73AGY5D2FU2 sim-resident pool (perf), B-7YKVF46JR7RUJEPJ bound tokio's and quinn's heap (perf)
+- [x] perf: a design task with no code; every performance consequence is one of the three backlog items above, all marked perf
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 phase execute → finalize
