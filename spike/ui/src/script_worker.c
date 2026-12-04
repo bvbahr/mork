@@ -88,6 +88,7 @@ static void begin_phase(ScriptWorker *w, WorkerPhase phase, const struct timespe
     w->phase = phase;
     w->phase_seq++;
     w->interrupted = false;
+    script_host_phase_begins();
     if (version) w->version = *version;
     w->phase_start_cpu_ns = clock_thread_cpu_ns();
     pthread_mutex_unlock(&w->lock);

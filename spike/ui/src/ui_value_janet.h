@@ -94,13 +94,18 @@ static inline UiValue uv_list_at(UiList list, int32_t index) {
     return list[index];
 }
 
+// A name that is a keyword, which is how Janet scripts name a kind.
+static inline bool uv_keyword(UiValue v, UiName *out) {
+    if (!janet_checktype(v, JANET_KEYWORD)) return false;
+    out->text.bytes = janet_unwrap_keyword(v);
+    out->text.length = janet_string_length(out->text.bytes);
+    out->kind = NODE_ID_KEYWORD;
+    return true;
+}
+
 // Held across frames: the tree stays rooted until the next one, so a handle needs nothing more.
 static inline UiKept uv_keep(UiValue v) {
     return v;
-}
-
-static inline void uv_release(UiKept kept) {
-    (void)kept;
 }
 
 static inline UiValue uv_kept(UiKept kept) {

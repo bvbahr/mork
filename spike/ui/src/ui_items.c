@@ -12,7 +12,7 @@ static AttrRead read_stack(UiValue stack, DrawItem *item) {
     UiName kind;
     UiValue pile = uv_field(stack, ui_keys.pile);
     int32_t limit, pile_limit;
-    if (!uv_name(uv_field(stack, ui_keys.kind), &kind) || !uv_integer(uv_field(stack, ui_keys.limit), &limit)) {
+    if (!uv_keyword(uv_field(stack, ui_keys.kind), &kind) || !uv_integer(uv_field(stack, ui_keys.limit), &limit)) {
         return ATTR_WRONG;
     }
     if (uv_is_nil(pile)) {

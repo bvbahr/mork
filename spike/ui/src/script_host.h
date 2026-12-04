@@ -53,6 +53,10 @@ typedef struct ScriptInterrupt ScriptInterrupt;
 ScriptInterrupt *script_host_interrupt_handle(void);
 // Stops the script at its next safe point. Callable from any thread.
 void script_host_interrupt(ScriptInterrupt *handle);
+// Voids an interrupt that no call took, which was meant for an earlier phase. The caller runs it as
+// a phase begins, under the lock that decides whom an interrupt goes to: one call in a phase must
+// not wipe an interrupt that landed between two of them.
+void script_host_phase_begins(void);
 
 // Whether the script's file differs from the version last loaded or parked; `mtime` names the
 // version on disk.

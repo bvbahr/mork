@@ -8,7 +8,7 @@
 //
 // The builder reads through the thread's stack, never calling script code: every read is a raw
 // get, so no metamethod can run, and the builder allocates nothing in the script's memory but
-// what it keeps (a registry reference to each node that answers events). A UiValue is a stack
+// what it keeps (the handlers and payloads of the nodes that answer events). A UiValue is a stack
 // index, good until the scope that pushed it ends; the strings read from it need no more, for the
 // tree they lie in is held by the host while the build runs.
 
@@ -17,11 +17,15 @@
 typedef int UiValue;
 typedef int UiList;   // the stack index of a table
 typedef int UiKey;    // a registry reference to an attribute name
-typedef int UiKept;   // a registry reference
+typedef int UiKept;   // a place in the capture table; 0 for nil
 typedef int UiScope;  // what the stack held when it began
 
 // The thread the builder reads; set by the host before a build.
 extern thread_local lua_State *ui_L;
+// The stack index of the capture table that uv_keep fills and uv_kept reads, and how many values
+// it holds; set by the host before a build and before an event.
+extern thread_local int ui_capture;
+extern thread_local int ui_captured;
 
 static inline UiScope uv_scope(void) {
     return lua_gettop(ui_L);
@@ -89,6 +93,10 @@ static inline bool uv_name(UiValue v, UiName *out) {
     return uv_string(v, &out->text);
 }
 
+static inline bool uv_keyword(UiValue v, UiName *out) {
+    return uv_name(v, out);
+}
+
 // Pushes the field, nil when `map` is no table or lacks it.
 static inline UiValue uv_field(UiValue map, UiKey key) {
     if (lua_type(ui_L, map) == LUA_TTABLE) {
@@ -113,18 +121,22 @@ static inline UiValue uv_list_at(UiList list, int32_t index) {
     return lua_gettop(ui_L);
 }
 
-// Held across frames by a registry reference, which the build releases when the node's turn is
-// over.
+// Held across frames in the frame's capture table, which the host keeps with the tree: one table
+// per frame, rather than a registry reference for each value. This allocates in the script's
+// memory, so the host runs a build in a protected call.
 static inline UiKept uv_keep(UiValue v) {
-    return lua_ref(ui_L, v);
-}
-
-static inline void uv_release(UiKept kept) {
-    lua_unref(ui_L, kept);
+    if (lua_isnil(ui_L, v)) return 0;
+    lua_pushvalue(ui_L, v);
+    lua_rawseti(ui_L, ui_capture, ++ui_captured);
+    return ui_captured;
 }
 
 static inline UiValue uv_kept(UiKept kept) {
-    lua_getref(ui_L, kept);
+    if (kept == 0) {
+        lua_pushnil(ui_L);
+    } else {
+        lua_rawgeti(ui_L, ui_capture, kept);
+    }
     return lua_gettop(ui_L);
 }
 

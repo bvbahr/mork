@@ -37,7 +37,7 @@ static thread_local struct {
     // Valid while the VM runs; cleared with it.
     lua_State *L;
     int ui;                        // registry references to what the host holds across frames
-    int tree;                      // the last frame's tree, until the next one replaces it
+    int captures;                  // the last frame's capture table: what its targets' events act on
     int view_model;                // the script's view of the model at `view_revision`
     uint64_t view_revision;
     UiTreeBuilder builder;         // its targets point into the tree
@@ -73,7 +73,9 @@ static void *pool_allocate(void *user, void *ptr, size_t old_size, size_t new_si
 // environment. The garbage collector also calls the interrupt, in its own phases, where nothing
 // may be raised: it waits for the next safe point of the script.
 static void on_interrupt(lua_State *L, int gc) {
-    if (gc >= 0 || !atomic_exchange(&host.interrupt.requested, false)) return;
+    // The callback runs at every call and loop back-edge, so the common case is one plain load.
+    if (gc >= 0 || !atomic_load_explicit(&host.interrupt.requested, memory_order_relaxed)) return;
+    if (!atomic_exchange(&host.interrupt.requested, false)) return;
     host.interrupt_taken = true;
     luaL_error(L, "interrupted");
 }
@@ -84,6 +86,11 @@ ScriptInterrupt *script_host_interrupt_handle(void) {
 
 void script_host_interrupt(ScriptInterrupt *handle) {
     atomic_store(&handle->requested, true);
+}
+
+void script_host_phase_begins(void) {
+    atomic_store(&host.interrupt.requested, false);
+    host.interrupt_taken = false;
 }
 
 // --- VM lifecycle -----------------------------------------------------------------------------
@@ -106,7 +113,7 @@ static void vm_discard(void) {
     script_pool_reset();
     host.L = NULL;
     ui_L = NULL;
-    host.ui = host.tree = host.view_model = LUA_NOREF;
+    host.ui = host.captures = host.view_model = LUA_NOREF;
     host.view_revision = 0;
     host.interrupted_in = NULL;
     host.interrupt_taken = false;
@@ -132,6 +139,30 @@ void script_host_settle(void) {
     host.reset_due = false;
 }
 
+typedef struct ErrorText {
+    char *out;
+    size_t size;
+} ErrorText;
+
+static int error_text_call(lua_State *L) {
+    ErrorText *text = lua_tolightuserdata(L, 2);
+    value_text_luau(L, 1, text->out, text->size);
+    return 0;
+}
+
+// Writes the error on top of the stack as text. Printing it asks the VM for stack room, which can
+// be refused, so it runs as a protected call and gives up with a note.
+static void error_text(char *out, size_t size) {
+    ErrorText text = {.out = out, .size = size};
+    lua_pushcfunction(host.L, error_text_call, "errortext");
+    lua_pushvalue(host.L, -2);
+    lua_pushlightuserdata(host.L, &text);
+    if (lua_pcall(host.L, 2, 0, 0) != LUA_OK) {
+        lua_pop(host.L, 1);
+        snprintf(out, size, "an error too big to print");
+    }
+}
+
 // What the call that ended with `status` and left its error on the stack means; false always. An
 // interrupt is for the caller to report, as it knows the caller's phase.
 static bool report_failure(const char *what, int status) {
@@ -142,7 +173,7 @@ static bool report_failure(const char *what, int status) {
         host.interrupted_in = what;
     } else {
         char text[256];
-        value_text_luau(host.L, -1, text, sizeof text);
+        error_text(text, sizeof text);
         fail("%s raised %s", what, text);
     }
     lua_pop(host.L, 1);
@@ -154,13 +185,6 @@ static bool report_failure(const char *what, int status) {
 static bool call_script(const char *what, int argc) {
     int status = lua_pcall(host.L, argc, 1, 0);
     return status == LUA_OK || report_failure(what, status);
-}
-
-// What every call into the script starts with: an interrupt meant for an earlier one, which landed
-// after it ended, is void.
-static void begin_call(void) {
-    atomic_store(&host.interrupt.requested, false);
-    host.interrupt_taken = false;
 }
 
 // Runs `function` as a C function of the VM, so that what it allocates in the script's memory and
@@ -191,43 +215,61 @@ bool script_host_script_changed(struct timespec *mtime) {
     return !script_same_version(*mtime, host.version);
 }
 
-// Compiles the source and loads it as a function on the stack; false, with the reason reported,
-// when it does not compile.
-static bool load_chunk(void) {
-    char chunk_name[512];
-    snprintf(chunk_name, sizeof chunk_name, "=%s", host.config.script_path);
+// What the protected load of a script is given, and what it finds.
+typedef struct LoadCall {
+    const char *chunk_name;
+    const char *bytecode;
     size_t size;
-    char *bytecode = luau_compile(host.source, host.source_length, NULL, &size);
-    int status = luau_load(host.L, chunk_name, bytecode, size, 0);
-    free(bytecode);
-    if (status == LUA_OK) return true;
-    if (status == LUA_ERRMEM) {
-        stop_exhausted("loading");
-    } else {
-        fail("%s", lua_tostring(host.L, -1));
+    bool defines_ui;     // the script returned a table holding a function `ui`, now referenced
+    bool does_not_load;  // the script's text is not a Luau program; the stack holds why
+} LoadCall;
+
+// Loads the compiled script and runs its top level, which returns {ui = function (vm) ... end}.
+// All of it can run out of memory, or be stopped, so all of it is behind one protected call. The
+// result is read raw: a script's table may carry a metatable whose __index raises.
+static int load_call(lua_State *L) {
+    LoadCall *call = lua_tolightuserdata(L, 1);
+    if (!lua_checkstack(L, HOST_STACK_SLOTS)) luaL_error(L, "no stack");
+    if (luau_load(L, call->chunk_name, call->bytecode, call->size, 0) != LUA_OK) {
+        call->does_not_load = true;
+        lua_error(L);
     }
-    lua_pop(host.L, 1);
-    return false;
+    lua_call(L, 0, 1);
+    if (lua_type(L, -1) != LUA_TTABLE) return 0;
+    lua_rawgetfield(L, -1, "ui");
+    if (lua_isLfunction(L, -1)) {
+        host.ui = lua_ref(L, -1);
+        call->defines_ui = true;
+    }
+    return 0;
 }
 
-// Runs the script's top level, which returns {ui = function (vm) ... end}.
+// Runs the script's top level; false, with the reason reported, when it does not load or run, or
+// does not define `ui`.
 static bool load_script(void) {
     free(host.source);
     host.source = NULL;
     if (!script_read_source(host.config.script_path, host.config.max_source_bytes, &host.source, &host.source_length,
-                            host.error, sizeof host.error)
-        || !load_chunk() || !call_script("loading", 0)) {
+                            host.error, sizeof host.error)) {
         return false;
     }
-    lua_getfield(host.L, -1, "ui");
-    bool defined = lua_isLfunction(host.L, -1);
-    if (defined) {
-        host.ui = lua_ref(host.L, -1);
-    } else {
-        fail("%s returns no table with a function `ui`", host.config.script_path);
+    char chunk_name[512];
+    snprintf(chunk_name, sizeof chunk_name, "=%s", host.config.script_path);
+    size_t size;
+    char *bytecode = luau_compile(host.source, host.source_length, luau_env_compile_options(), &size);
+    LoadCall call = {.chunk_name = chunk_name, .bytecode = bytecode, .size = size};
+    int status = lua_cpcall(host.L, load_call, &call);
+    free(bytecode);
+    if (status == LUA_OK) {
+        if (!call.defines_ui) fail("%s returns no table with a function `ui`", host.config.script_path);
+        return call.defines_ui;
     }
-    lua_settop(host.L, 0);
-    return defined;
+    if (call.does_not_load && status != LUA_ERRMEM) {
+        fail("%s", lua_tostring(host.L, -1));
+        lua_pop(host.L, 1);
+        return false;
+    }
+    return report_failure("loading", status);
 }
 
 void script_host_fresh_vm(void) {
@@ -239,7 +281,6 @@ void script_host_load(struct timespec mtime) {
     host.version = mtime;
     host.error[0] = '\0';
     host.parked = false;
-    begin_call();
     if (load_script()) {
         if (!host.reset_due) collect_and_check("loading");
     } else if (!host.reset_due) {
@@ -295,16 +336,19 @@ static int frame_call(lua_State *L) {
     push_view_model(call->vm);
     int64_t viewed = clock_thread_cpu_ns();
     call->times->view_model_ns = viewed - start;
-    begin_call();
     bool called = call_script("`ui`", 1);
     int64_t ended = clock_thread_cpu_ns();
     call->times->call_ns = ended - viewed;
     if (!called) return 0;
 
-    int tree = lua_ref(L, -1);
-    ui_tree_build(&host.builder, lua_gettop(L), call->list);
-    if (host.tree != LUA_NOREF) lua_unref(L, host.tree);
-    host.tree = tree;
+    int tree = lua_gettop(L);
+    lua_createtable(L, 16, 0);
+    ui_capture = lua_gettop(L);
+    ui_captured = 0;
+    ui_tree_build(&host.builder, tree, call->list);
+    int captures = lua_ref(L, ui_capture);
+    if (host.captures != LUA_NOREF) lua_unref(L, host.captures);
+    host.captures = captures;
     host.error[0] = '\0';
     call->list->view_time = call->vm->time;
     call->times->build_ns = clock_thread_cpu_ns() - ended;
@@ -369,8 +413,8 @@ static bool takes_where(void) {
 static bool call_on_drop(const UiTarget *target, const UiTarget *source, const UiDrop *drop) {
     lua_State *L = host.L;
     UiScope scope = uv_scope();
-    UiValue callback = uv_node_attr(uv_kept(target->node), ui_keys.on_drop);
-    UiValue drag = uv_node_attr(uv_kept(source->node), ui_keys.drag);
+    UiValue callback = uv_kept(target->on_drop);
+    UiValue drag = uv_kept(source->drag);
     bool called = false;
     if (uv_is_function(callback) && !uv_is_nil(drag)) {
         lua_pushvalue(L, callback);
@@ -386,7 +430,7 @@ static bool call_on_drop(const UiTarget *target, const UiTarget *source, const U
 static bool call_on_change(const UiTarget *input, const char *text) {
     lua_State *L = host.L;
     UiScope scope = uv_scope();
-    UiValue callback = uv_node_attr(uv_kept(input->node), ui_keys.on_change);
+    UiValue callback = uv_kept(input->on_change);
     bool called = false;
     if (uv_is_function(callback)) {
         lua_pushvalue(L, callback);
@@ -401,8 +445,8 @@ static bool push_emitted(const UiEvent *event) {
     const UiTarget *node = ui_tree_target(&host.builder, event->id);
     if (!node) return false;
     switch (event->kind) {
-    case UI_EVENT_CLICK: uv_node_attr(uv_kept(node->node), ui_keys.on_click); return true;
-    case UI_EVENT_DOUBLE_CLICK: uv_node_attr(uv_kept(node->node), ui_keys.on_double_click); return true;
+    case UI_EVENT_CLICK: uv_kept(node->on_click); return true;
+    case UI_EVENT_DOUBLE_CLICK: uv_kept(node->on_double_click); return true;
     case UI_EVENT_DROP: {
         const UiTarget *target = ui_tree_target(&host.builder, event->target);
         return target && call_on_drop(target, node, &event->drop);
@@ -421,7 +465,9 @@ typedef struct InputCall {
 static int input_call(lua_State *L) {
     InputCall *call = lua_tolightuserdata(L, 1);
     if (!lua_checkstack(L, HOST_STACK_SLOTS)) luaL_error(L, "no stack");
-    begin_call();
+    if (host.captures == LUA_NOREF) return 0;
+    lua_getref(L, host.captures);
+    ui_capture = lua_gettop(L);
     if (!push_emitted(call->event) || lua_isnil(L, -1)) return 0;
     value_text_luau(L, -1, call->out->text, sizeof call->out->text);
     call->out->understood = intent_read_luau(L, -1, &call->out->intent);
@@ -439,7 +485,7 @@ bool script_host_input(const UiEvent *event, Emitted *out) {
 
 void script_host_init(const ScriptHostConfig *config) {
     host.config = *config;
-    host.ui = host.tree = host.view_model = LUA_NOREF;
+    host.ui = host.captures = host.view_model = LUA_NOREF;
     script_pool_init(config->block, config->block_size, 0);
     vm_start();
 }

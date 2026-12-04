@@ -62,18 +62,19 @@
 // Titles and labels are cut at a NUL, stripped of "##", cut to length and given a placeholder
 // when empty: ImGui reads all of those as ids. ImGui ids are made by C (node_id.h).
 //
-// The build never allocates in the script's memory: running out of it there would leave the list
-// half-made. Events come back later by node id and are matched against the last built tree.
+// A host that allocates in the script's memory while it builds (Luau, for the values it keeps)
+// runs the build in a protected call, and a refused allocation discards the half-made list.
+// Events come back later by node id and are matched against the last built tree.
 
 // A power of two at least twice the most interactive nodes a list can hold.
 enum { UI_TREE_TARGET_SLOTS = 2 * 4096 };
 
-// An interactive node of the last tree: the host reads its :on-click, :drag, :on-drop and the
-// rest from the node when an event comes back.
+// An interactive node of the last tree, with what its events act on as the build found it: a
+// script that changes the node afterwards does not change what its events do.
 typedef struct UiTarget {
     uint64_t id;
     uint64_t build;   // the build that wrote it; older entries are empty
-    UiKept node;
+    UiKept on_click, on_double_click, drag, on_drop, on_change;
 } UiTarget;
 
 typedef struct UiWindowSlot {
@@ -86,12 +87,11 @@ typedef struct UiTreeBuilder {
     uint64_t build;
     UiWindowSlot windows[DRAW_LIST_MAX_WINDOWS];
     UiTarget targets[UI_TREE_TARGET_SLOTS];  // the last tree's interactive nodes, by id
-    uint32_t live[DRAW_LIST_MAX_NODES];      // the slots of `targets` the last build filled
-    uint32_t live_count;
 } UiTreeBuilder;
 
-// Builds `tree` into `out`, and lets go of the last build's targets. The tree must stay
-// reachable to the script's GC until the next build, for the targets point into it.
+// Builds `tree` into `out`, and drops the last build's targets. What the targets hold must stay
+// reachable to the script's GC until the next build: the host keeps the tree, and for a host
+// whose kept values lie outside it, those too (see uv_keep).
 void ui_tree_build(UiTreeBuilder *builder, UiValue tree, DrawList *out);
 
 // Drops the targets, for a tree that is gone with its VM. Window slots stay, so windows keep

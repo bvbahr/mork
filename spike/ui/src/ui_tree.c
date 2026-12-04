@@ -29,28 +29,34 @@ static int take_window_slot(UiTreeBuilder *builder, uint64_t key) {
     return best;
 }
 
+static UiKept keep_attr(const Node *node, UiKey key) {
+    UiScope scope = uv_scope();
+    UiKept kept = uv_keep(node_attr(node, key));
+    uv_unscope(scope);
+    return kept;
+}
+
 bool add_target(UiTreeBuilder *builder, const Node *node, uint64_t id) {
     const uint64_t mask = UI_TREE_TARGET_SLOTS - 1;
     for (uint64_t probe = id & mask;; probe = (probe + 1) & mask) {
         UiTarget *slot = &builder->targets[probe];
         if (slot->build != builder->build) {
-            *slot = (UiTarget){.id = id, .build = builder->build, .node = uv_keep(node->value)};
-            builder->live[builder->live_count++] = (uint32_t)probe;
+            *slot = (UiTarget){.id = id,
+                               .build = builder->build,
+                               .on_click = keep_attr(node, ui_keys.on_click),
+                               .on_double_click = keep_attr(node, ui_keys.on_double_click),
+                               .drag = keep_attr(node, ui_keys.drag),
+                               .on_drop = keep_attr(node, ui_keys.on_drop),
+                               .on_change = keep_attr(node, ui_keys.on_change)};
             return true;
         }
         if (slot->id == id) return false;
     }
 }
 
-static void release_targets(UiTreeBuilder *builder) {
-    for (uint32_t i = 0; i < builder->live_count; i++) uv_release(builder->targets[builder->live[i]].node);
-    builder->live_count = 0;
-}
-
 void ui_tree_forget_targets(UiTreeBuilder *builder) {
     // Targets count only for the current build; what they held went with the VM.
     builder->build++;
-    builder->live_count = 0;
 }
 
 const UiTarget *ui_tree_target(const UiTreeBuilder *builder, uint64_t id) {
@@ -417,7 +423,6 @@ void build_node(Walk *w, UiValue value, int depth, uint64_t path) {
 }
 
 void ui_tree_build(UiTreeBuilder *builder, UiValue tree, DrawList *out) {
-    release_targets(builder);
     builder->build++;
     out->cmd_count = 0;
     out->text_used = 0;

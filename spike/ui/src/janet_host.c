@@ -335,8 +335,8 @@ static bool call_handler(const char *what, JanetFunction *function, int32_t argc
 // What :on-drop returns for the drop; false when it emits nothing. It is called with the dragged
 // item's :drag, and with where it lands when it takes a second argument.
 static bool call_on_drop(const UiTarget *target, const UiTarget *source, const UiDrop *drop, Janet *out) {
-    Janet callback = uv_node_attr(target->node, ui_keys.on_drop);
-    Janet drag = uv_node_attr(source->node, ui_keys.drag);
+    Janet callback = uv_kept(target->on_drop);
+    Janet drag = uv_kept(source->drag);
     if (!janet_checktype(callback, JANET_FUNCTION) || janet_checktype(drag, JANET_NIL)) return false;
     JanetFunction *on_drop = janet_unwrap_function(callback);
     bool takes_where = on_drop->def->max_arity >= 2 || (on_drop->def->flags & JANET_FUNCDEF_FLAG_VARARG);
@@ -346,7 +346,7 @@ static bool call_on_drop(const UiTarget *target, const UiTarget *source, const U
 
 // What :on-change returns for the input's new text.
 static bool call_on_change(const UiTarget *input, const char *text, Janet *out) {
-    Janet callback = uv_node_attr(input->node, ui_keys.on_change);
+    Janet callback = uv_kept(input->on_change);
     if (!janet_checktype(callback, JANET_FUNCTION)) return false;
     Janet argv[1] = {janet_cstringv(text)};
     return call_handler(":on-change", janet_unwrap_function(callback), 1, argv, out);
@@ -372,8 +372,8 @@ static bool emitted_value(const UiEvent *event, Janet *value) {
     const UiTarget *node = ui_tree_target(&host.builder, event->id);
     if (!node) return false;
     switch (event->kind) {
-    case UI_EVENT_CLICK: *value = uv_node_attr(node->node, ui_keys.on_click); return true;
-    case UI_EVENT_DOUBLE_CLICK: *value = uv_node_attr(node->node, ui_keys.on_double_click); return true;
+    case UI_EVENT_CLICK: *value = uv_kept(node->on_click); return true;
+    case UI_EVENT_DOUBLE_CLICK: *value = uv_kept(node->on_double_click); return true;
     case UI_EVENT_DROP:
     case UI_EVENT_CHANGE: return called_value(event, node, value);
     }
@@ -408,6 +408,10 @@ ScriptInterrupt *script_host_interrupt_handle(void) {
 void script_host_interrupt(ScriptInterrupt *handle) {
     janet_interpreter_interrupt((JanetVM *)handle);
 }
+
+// Janet counts interrupts and its interpreter takes each one at its next safe point, so none is
+// wiped between two calls.
+void script_host_phase_begins(void) {}
 
 void script_host_shutdown(void) {
     if (!host.reset_due || host.reset_consistent) janet_deinit();

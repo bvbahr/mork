@@ -1,6 +1,8 @@
 #include "ui_value.h"
 
 thread_local lua_State *ui_L;
+thread_local int ui_capture;
+thread_local int ui_captured;
 
 void uv_bind_keys(void) {
 #define UI_KEY_BIND(field, janet_name, luau_name) \
@@ -69,8 +71,4 @@ bool uv_child_is_nil(const Node *node, int32_t index) {
     bool skipped = uv_is_skipped(uv_list_at(node->children, index));
     uv_unscope(scope);
     return skipped;
-}
-
-UiValue uv_node_attr(UiValue node, UiKey key) {
-    return uv_field(node, key);
 }

@@ -6,13 +6,14 @@
 // ui_value_luau.h) gives it these types and functions, and the build picks one.
 //
 // A UiValue is a handle to a value of the script's tree. The builder only reads, never runs script
-// code, and never allocates in the script's memory: a map is read by key, a list by index. It
-// brackets the reads of one node or child in a scope, which frees what the host pushed to read
-// them, so a host that reads through a stack stays bounded however wide the tree is.
+// code: a map is read by key, a list by index. It brackets the reads of one node or child in a
+// scope, which frees what the host pushed to read them, so a host that reads through a stack stays
+// bounded however wide the tree is. Only what uv_keep holds may allocate in the script's memory,
+// and a host for which it does runs the build where a refused allocation unwinds to it.
 //
 // Terms: a map is a Janet struct or table, a Luau table with named fields; a list is a Janet
-// tuple or array, a Luau table with a sequence; a name is what an :id or a :stack's kind is, a
-// Janet keyword or string, a Luau string.
+// tuple or array, a Luau table with a sequence; a name is what an :id is, a Janet keyword or
+// string, a Luau string; a keyword is what a :stack's kind is, a Janet keyword, a Luau string.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -84,8 +85,9 @@ typedef struct UiName {
     X(note, "note", "note")                     \
     X(text, "text", "text")
 
-// The host's side: UiValue, UiKey (an interned attribute key), UiKept (a value held across
-// frames), UiList (the children of a node, or any list), UiScope, and the inline functions.
+// The host's side: UiValue, UiKey (an interned attribute key), UiKept (a value held across frames,
+// made by uv_keep during a build and read back by uv_kept while the build's tree is the last), UiList
+// (the children of a node, or any list), UiScope, and the inline functions.
 #ifdef MORK_UI_LUAU
 #include "ui_value_luau.h"
 #else
@@ -132,9 +134,5 @@ bool uv_node(UiValue value, Node *node, const char **why);
 bool uv_tag_of(UiValue value, UiBytes *tag);
 // What kind of value this is, for a note on why it is not a node.
 const char *uv_type_name(UiValue value);
-
-// The attribute `key` of a node value; nil when it has none. For code that holds a node, not a
-// Node.
-UiValue uv_node_attr(UiValue node, UiKey key);
 
 #endif

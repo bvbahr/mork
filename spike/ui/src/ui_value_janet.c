@@ -58,10 +58,3 @@ AttrRead uv_text_part(const Node *node, int32_t index, UiBytes *out) {
 bool uv_child_is_nil(const Node *node, int32_t index) {
     return uv_is_nil(node->children[index]);
 }
-
-UiValue uv_node_attr(UiValue node, UiKey key) {
-    const Janet *items;
-    int32_t count;
-    if (!janet_indexed_view(node, &items, &count) || count < 2) return janet_wrap_nil();
-    return uv_field(items[1], key);
-}
