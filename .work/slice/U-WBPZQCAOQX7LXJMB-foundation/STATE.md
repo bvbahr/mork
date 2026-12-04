@@ -1,0 +1,55 @@
+---
+phase: execute
+parent: U-BGHIMD6A7ESFRYR4
+owner:
+  - BR
+  - claude
+created: 2026-12-04
+success_criteria:
+  - A Cargo workspace for core and server, the C client and the generated header, laid out as the stack decisions say, build from mise tasks on Linux and cross-build for Windows
+  - mise tasks setup, build, run, test, check, shot and bench exist; a pre-commit check runs within a stated time budget; CI on Linux runs the suite and the Windows cross-build, green on a clean clone
+  - A server and a client connect over QUIC and exit cleanly, and the first headless scenario test drives a scripted client against a real server, also through the core transport's link conditioner (latency, loss)
+  - Server tick and bandwidth counters and a client crash log exist and are used by the scenario test
+  - Pillars are written for C and Rust, and the skelly-assets pin is verified by tag, manifest and pack digests
+---
+
+# slice/foundation
+
+## Purpose
+The repo the game grows in: the real core, server and client, with the tasks, checks, CI and test instruments every later slice relies on from its first test.
+
+## Scope
+In: TODO
+Out: TODO
+
+## Context & constraints
+TODO: what is already true, what must stay true, resources available.
+
+### Origin
+Promoted from backlog: B-2J4566HC3KNGT5M5 Repo foundation: pillars, agent rules, mise tasks, CI, scratch build dirs
+
+### Why
+TODO: the need or problem, and who has it.
+
+### Notes
+Opens shared-world, after founding-spikes settles the toolchains. Port skelly's PILLARS in spirit, rewriting the static-analysis pillar for C and Rust. Add AGENTS.md, mise tasks (setup, build, run, test, shot, bench, check), a pre-commit check with a time budget, a CI run bound of about twice the measured time, and build output under /scratch/$USER/mork per checkout. Pin skelly-assets the ahg3/rog1 way: tag plus manifest sha plus per-pack sha, a cache keyed by digest, and a test that the pin equals what content names.
+
+
+## Next
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-04 initialized
+- 2026-12-04 phase initialize → execute

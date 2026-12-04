@@ -1,0 +1,53 @@
+---
+phase: execute
+parent: U-BGHIMD6A7ESFRYR4
+owner:
+  - BR
+  - claude
+created: 2026-12-04
+success_criteria:
+  - Core workers write chunk and mesh output into client-owned session slots with per-slot state, variable-size output and cancellation on disconnect, with no core allocation after freeze
+  - ASan, UBSan and TSan runs are clean, including cancellation mid-write
+  - The pattern's costs are measured on rob1 and recorded as a decision
+---
+
+# slice/worker-spike
+
+## Purpose
+Retire the riskiest unknown under shared-world before streaming and meshing are built on it: how the core's workers write into memory the client owns. Spike code under spike/; only the decision and learnings carry on.
+
+## Scope
+In: TODO
+Out: TODO
+
+## Context & constraints
+TODO: what is already true, what must stay true, resources available.
+
+### Origin
+Promoted from backlog: B-PLICD25XCQC7W5OI Spike: core workers writing into client-owned session blocks
+
+### Why
+The boundary has only been exercised with the API thread writing into session blocks. The heavy work lives on the core's workers (D-WAITJHUJJGGWCIPM), so chunk and mesh output must land in client-owned slots with per-slot state, variable-size output views and cancellation on disconnect. Unproven until spiked.
+
+### Notes
+TODO
+
+
+## Next
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-04 initialized
+- 2026-12-04 phase initialize → execute

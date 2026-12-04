@@ -50,3 +50,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 initialized from the founding riff (stack, determinism, time, mods, protocol, memory, lighting, darkness rulings)
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 review-1's rulings applied: save identity, player identity, same rules for all actors, split seed, time tied to a running server, actors/navigation/breakability split, Janet base UI, Linux and Windows targets, and the spike-plan changes
+- 2026-12-04 drive: shared-world to execute; started worker-spike (U-WZLO6NSKSHEVLPR5) and foundation (U-WBPZQCAOQX7LXJMB); budgets (U-ZJ4Z3HG763L7NYRC) gated on the owner's frame rate and resolution

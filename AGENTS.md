@@ -7,6 +7,15 @@ Work here runs through dev-proc (`.work/`). These rules add to it.
 `.work/` is edited on main only. An agent working on another branch reports its evidence and harvest to the lead,
 who records them on main; a branch that edits `.work/` grows a second copy of the record that drifts from the first.
 
+## Drive
+
+- parallel: 2
+- setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets
+- test: the unit's own suite as its plan names it (`mise run test` once the foundation slice provides it); measurements run on rob1, the reference machine
+- owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
+- review: the unit's `## Evidence`, with shots and logs linked through dert
+- integrate: merge to main once the branch tip builds and passes and an Opus review is addressed; push main and prune merged branches
+
 ## Performance is accounted for in every unit
 
 Every unit's Harvest has a `perf:` line stating the performance work done, the work not done, and the gaps left. Each
