@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -35,6 +35,7 @@ TODO: what is already true, what must stay true, resources available.
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Stack spike: first criterion met (D-25NNWIRHCCKJBMSL, D-2ALCNHCOIESHETD5) except the real-Windows run, which waits for CI (owner ruling, B-62X67LUUJ2HQHUJN)
+- Criteria check at finalize: (1) stack met, real Windows waits for CI by the owner's ruling (B-62X67LUUJ2HQHUJN); (2) worldgen digest identical on Linux and on Windows under wine (stack step 1); (3) memory phases process/handshake/session/frozen with zero core allocations after freeze, and rejoin with other capacities (stack step 2); (4) 16³ chosen from relight, remesh and streaming measured here and on turd1 (D-BRJGP6EVDI7UABQI); (5) skylight with the column summary, the edit above the interest volume, and the shadow-casting flashlight measured on turd1 and rob1 (D-DN5S2O3ILYK6OQWP, D-ZS43UVPNS5JBWJAV); (6) 300 composed actors drawn on turd1 (window run) and headless on rob1, frame and compose times recorded (D-BRIC4XEFD4VCJ7SO); (7) inventory screen judged by the owner, GC and allocator measured headless on rob1 (D-LA45IPBMOXEW5VSL). Where criteria say turd1, rob1 took its place as the reference (D-RT4GMB2MWNBOLGCO); turd1 supplied the chunk-light numbers and the actors' window run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -43,7 +44,7 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: report upstream to Janet the UBSan undefined shifts at src/core/vm.c:866-878, reachable from plain source as (blshift 1 100); and JANET_NO_THREADS being a dead flag
+- [x] backlog (→ B-ILFRAXOYHAXA7BER, for the owner to file): report upstream to Janet the UBSan undefined shifts at src/core/vm.c:866-878, reachable from plain source as (blshift 1 100); and JANET_NO_THREADS being a dead flag
 
 ## Log
 - 2026-12-04 initialized
@@ -55,3 +56,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-04 owner (BR) kept the live composer port (over baked GLBs first); actor-spike slice started
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 chunk-light and actor spikes delivered: 16³ chunks, light model and terrain drawing recorded (D-DN5S2O3ILYK6OQWP, D-ZS43UVPNS5JBWJAV), composer and crowd draw recorded (D-BRIC4XEFD4VCJ7SO); code kept under spike/; rob1 is the reference machine; perf gaps in backlog, budgets after the owner settles the reference.
+- 2026-12-04 phase execute → finalize
