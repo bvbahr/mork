@@ -6,10 +6,12 @@
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ffi::{CString, c_void};
+use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkUiSettings};
 use mork_capi::state::{
     MORK_API_VERSION, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint, MorkResult, MorkSessionState,
     MorkView,
@@ -19,8 +21,8 @@ use mork_capi::{
     mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_chunk, mork_core_connect, mork_core_content_footprint,
     mork_core_content_load, mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_init,
-    mork_core_pump, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
-    mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_load_ui, mork_core_pump, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_shutdown, mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -481,6 +483,42 @@ fn the_content_footprint_explains_a_refusal() {
     // SAFETY: the explanation is NUL-terminated within the buffer.
     let reason = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned();
     assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
+}
+
+#[test]
+fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
+    fn load(
+        dir: &CString,
+        settings: &mut MaybeUninit<MorkUiSettings>,
+        script: &mut [u8],
+        capacity: usize,
+    ) -> MorkResult {
+        let mut why = [0 as std::ffi::c_char; 256];
+        // SAFETY: the strings are NUL-terminated, the buffers valid for at least the lengths given.
+        unsafe {
+            mork_core_load_ui(
+                dir.as_ptr(),
+                settings.as_mut_ptr(),
+                script.as_mut_ptr(),
+                capacity.min(script.len()),
+                why.as_mut_ptr(),
+                why.len(),
+            )
+        }
+    }
+    let content = content_dir();
+    let elsewhere = CString::new(env!("CARGO_MANIFEST_DIR")).expect("no NUL in a path");
+    let mut settings = MaybeUninit::<MorkUiSettings>::zeroed();
+    let mut script = vec![0xAA_u8; MORK_UI_SCRIPT_BYTES];
+    let short = MORK_UI_SCRIPT_BYTES - 1;
+    assert_eq!(load(&content, &mut settings, &mut script, short), MorkResult::BadArgument, "short of the largest");
+    assert_eq!(load(&elsewhere, &mut settings, &mut script, MORK_UI_SCRIPT_BYTES), MorkResult::BadContent);
+    assert!(script.iter().all(|byte| *byte == 0xAA), "a refusal writes nothing");
+    assert_eq!(load(&content, &mut settings, &mut script, MORK_UI_SCRIPT_BYTES), MorkResult::Ok);
+    // SAFETY: written on success.
+    let settings = unsafe { settings.assume_init() };
+    let source = &script[..settings.script_bytes as usize];
+    assert!(std::str::from_utf8(source).is_ok_and(|text| text.contains("ui")), "the script's text came over");
 }
 
 #[test]

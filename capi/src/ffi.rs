@@ -41,7 +41,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
 use crate::actors::Actors;
-use crate::settings::MorkSettings;
+use crate::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use crate::state::{self, CoreApi, MorkChunk, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkTerrain, MorkView};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
@@ -127,6 +127,49 @@ pub unsafe extern "C" fn mork_core_load_settings(
         unsafe { explain(why, why_len, &error.to_string()) };
         MorkResult::BadContent
     });
+    // SAFETY: non-null, and the caller promises it is valid for a write.
+    unsafe { deliver(out, loaded) }
+}
+
+/// Reads the UI mod from `content_dir`: its settings into `out`, and its script's text into
+/// `script`, which must hold `MORK_UI_SCRIPT_BYTES`; `out->script_bytes` says how much of it the
+/// text takes, with no NUL after it. On `MorkResult_BadContent`, `why` holds the reason as
+/// `mork_core_load_settings` writes it. `out` and `script` are written only on `MorkResult_Ok`.
+///
+/// # Safety
+/// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write,
+/// `script` null or valid for writes of `script_capacity` bytes, and `why` null or valid for
+/// writes of `why_len` bytes.
+#[must_use = "a refusal means `out` and `script` were not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_load_ui(
+    content_dir: *const c_char,
+    out: *mut MorkUiSettings,
+    script: *mut u8,
+    script_capacity: usize,
+    why: *mut c_char,
+    why_len: usize,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: the caller promises a null or NUL-terminated string.
+    let Some(folder) = (unsafe { path_arg(content_dir) }) else {
+        return MorkResult::BadArgument;
+    };
+    if out.is_null() || script.is_null() || script_capacity < MORK_UI_SCRIPT_BYTES {
+        return MorkResult::BadArgument;
+    }
+    let loaded = MorkUiSettings::load(folder)
+        .map(|(settings, source)| {
+            // SAFETY: the caller promises `script_capacity` bytes, which the content check has
+            // bounded the text below; Rust's vector does not overlap the client's memory.
+            unsafe { core::ptr::copy_nonoverlapping(source.as_ptr(), script, source.len()) };
+            settings
+        })
+        .map_err(|error| {
+            // SAFETY: from the caller.
+            unsafe { explain(why, why_len, &error.to_string()) };
+            MorkResult::BadContent
+        });
     // SAFETY: non-null, and the caller promises it is valid for a write.
     unsafe { deliver(out, loaded) }
 }

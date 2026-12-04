@@ -6,7 +6,7 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, ClientContent, Content, ContentError, RefusalContent, ViewContent};
+use mork_core::content::{BlocksContent, ClientContent, Content, ContentError, RefusalContent, UiContent, ViewContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
@@ -28,8 +28,12 @@ pub const MORK_REFUSAL_TEXTS: usize = 6;
 pub const MORK_BLOCK_KINDS: usize = 9;
 pub const MORK_MAX_VIEWS: usize = 8;
 pub const MORK_VIEW_NAME_BYTES: usize = 32;
+pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
+pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 
 const _: () = {
+    assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
+    assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_VIEWS == mork_core::content::MORK_MAX_VIEWS);
     assert!(MORK_VIEW_NAME_BYTES == mork_core::content::MORK_VIEW_NAME_BYTES);
@@ -232,9 +236,67 @@ impl MorkSettings {
     }
 }
 
+/// The UI mod the client runs and the limits it runs under (`content::UiContent`); the script's
+/// text is handed over beside it, into the client's own memory.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkUiSettings {
+    /// The script's memory, and what it may keep across frames.
+    pub script_heap_bytes: u64,
+    pub script_keeps_bytes: u64,
+    /// The memory the UI is drawn in.
+    pub draw_heap_bytes: u64,
+    /// The script's CPU: a frame's budget, the frames whose unused time lends it more, its load's
+    /// budget, and the wait for a call stuck past its interrupt.
+    pub frame_budget_ns: u64,
+    pub window_frames: u32,
+    pub load_budget_ns: u64,
+    pub grace_ns: u64,
+    /// The script's name in the content folder, NUL-terminated, and the length of its text.
+    pub script_name: [c_char; MORK_UI_SCRIPT_NAME_BYTES],
+    pub script_bytes: u32,
+}
+
+impl MorkUiSettings {
+    /// The settings and the script's text.
+    pub fn load(folder: &Path) -> Result<(Self, Vec<u8>), ContentError> {
+        let content = UiContent::load(folder)?;
+        let source = content.script_source(folder)?;
+        let kib = |kib: u32| u64::from(kib) * 1024;
+        let ms = |ms: u32| u64::from(ms) * 1_000_000;
+        let mut script_name = [0; MORK_UI_SCRIPT_NAME_BYTES];
+        for (char, byte) in script_name.iter_mut().zip(content.script.bytes()) {
+            *char = c_char::from_ne_bytes([byte]);
+        }
+        let settings = Self {
+            script_heap_bytes: kib(content.script_heap_kib),
+            script_keeps_bytes: kib(content.script_keeps_kib),
+            draw_heap_bytes: kib(content.draw_heap_kib),
+            frame_budget_ns: u64::from(content.frame_budget_us) * 1000,
+            window_frames: content.window_frames,
+            load_budget_ns: ms(content.load_budget_ms),
+            grace_ns: ms(content.grace_ms),
+            script_name,
+            script_bytes: u32::try_from(source.len()).expect("the content check bounded the script"),
+        };
+        Ok((settings, source))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shipped_ui_names_its_script_and_hands_over_its_text() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let (settings, source) = MorkUiSettings::load(&folder).expect("the shipped UI content loads");
+        assert_eq!(settings.script_bytes as usize, source.len());
+        assert!(settings.script_keeps_bytes < settings.script_heap_bytes);
+        let name: Vec<u8> =
+            settings.script_name.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
+        assert!(name.ends_with(b".luau"));
+    }
 
     fn shipped() -> MorkSettings {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
