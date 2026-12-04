@@ -17,10 +17,11 @@ skelly_commit=$(pinned skelly 3)
 [ -n "$assets_commit" ] && [ -n "$skelly_commit" ] || { echo "fixtures: $pin names no skelly-assets or skelly commit" >&2; exit 1; }
 
 fixtures=$out/fixtures
-# What made a set besides the pinned commits: the generator's modules and the content naming the mobs, in
-# this order, and node, whose floating point the expected values come from. gen.mjs records them all.
-generator=$(cd "$here" && cat tools/fixtures/cases.mjs tools/fixtures/gen.mjs tools/fixtures/reference.mjs \
-    content/actors.json | sha256sum | cut -d' ' -f1)
+# What made a set besides the pinned commits: every module of the generator, by name in byte order, then
+# the content naming the mobs, and node, whose floating point the expected values come from. gen.mjs
+# records them all.
+generator=$(cd "$here" && { find tools/fixtures -maxdepth 1 -name '*.mjs' -print0 | LC_ALL=C sort -z \
+    | xargs -0 cat; cat content/actors.json; } | sha256sum | cut -d' ' -f1)
 node_version=$(node --version)
 manifest=$fixtures/manifest.json
 if grep -qs "\"commit\":\"$assets_commit\"" "$manifest" && grep -qs "\"commit\":\"$skelly_commit\"" "$manifest" &&
