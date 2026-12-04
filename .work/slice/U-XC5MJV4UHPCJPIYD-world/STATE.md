@@ -45,3 +45,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 Opus review: three high (two writers on the client ring, unbounded server growth, a server-wide subscription cap that disconnects), nine medium, six low. Sent back to the coder with main's build fix to merge; worldgen numbers wait on the owner's sheet; the secret seed leaves committed content.

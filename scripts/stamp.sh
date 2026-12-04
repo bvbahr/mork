@@ -1,0 +1,204 @@
+#!/bin/sh
+# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware and how busy
+# the machine was. A result without a complete stamp is not a measurement, so a script reports its
+# numbers only after `end` succeeds, and deploy fails a measurement whose logs hold no complete stamp.
+# <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
+#   stamp.sh identity               the commit, the tree of the files as they are, a name
+#   stamp.sh built <file>...        the identity the build wrote beside what it built; fails unless
+#                                   every file holds the same one, so that the client and the server agree
+#   stamp.sh begin <file> <debug|release|asan> <pid> [identity file]...
+#                                   starts the stamp. The identity files are what the build wrote
+#                                   beside its binaries; without any, the checkout's own is taken
+#   stamp.sh end <file> <pid> <draws|headless> [client log]
+#                                   adds the load after the run and the GPU that drew, then verifies.
+#                                   A run that draws needs the client's `gpu` line in its log
+#   stamp.sh verify <file>...       fails unless every part is there and none is unknown
+#   stamp.sh verify-folder <folder> verifies every *.stamp under it, and fails when there is none
+set -eu
+# Physical, so that it compares with what git reports for a checkout's top level.
+here=$(cd "$(dirname "$0")/.." && pwd -P)
+# One decimal separator and one column layout, whatever the host's locale.
+export LC_ALL=C
+
+# How many of the busiest other processes the stamp names.
+busiest=3
+parts="commit changes name checkout profile host cpu-model threads load-before busiest-before ticks-before
+    load-after busiest-after ticks-after others gpu"
+
+usage() {
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
+    exit 2
+}
+die() { echo "stamp: $*" >&2; exit 1; }
+
+# Whether this is a checkout; a bundle shipped inside some other repository is not one.
+in_checkout() { [ "$(git -C "$here" rev-parse --show-toplevel 2> /dev/null)" = "$here" ]; }
+
+# The checkout's identity: the one place it is worked out. `changes` is the tree of the files as
+# they are, tracked and untracked, made in a throwaway index so that nothing but their content
+# counts (not the times of the files, not what the real index has staged), and `clean` when that tree is the commit's own.
+identity() {
+    commit=$(git -C "$here" rev-parse HEAD)
+    name=$(printf %s "$commit" | cut -c1-10)
+    index=$(mktemp -d)
+    trap 'rm -f "$index/index"; rmdir "$index"' EXIT
+    # The throwaway index starts as a copy of the real one, so that the files git already knows are
+    # not hashed again, and only the changed ones are written to the repository.
+    cp "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null || true
+    tree=$(
+        export GIT_INDEX_FILE="$index"/index
+        git -C "$here" add -A && git -C "$here" write-tree
+    )
+    changes=clean
+    if [ "$tree" != "$(git -C "$here" rev-parse 'HEAD^{tree}')" ]; then
+        changes=$tree
+        name=$name-$(printf %s "$changes" | cut -c1-8)
+    fi
+    echo "commit $commit"
+    echo "changes $changes"
+    echo "name $name"
+}
+
+built() {
+    [ "$#" -gt 0 ] || usage
+    for file in "$@"; do
+        [ -s "$file" ] || die "$file holds no identity: the build did not finish, or has not run"
+        [ "$(cat "$file")" = "$(cat "$1")" ] || die "$file and $1 were built from different code; build again"
+    done
+    cat "$1"
+}
+
+cpu_model() {
+    awk -F': ' '/^model name/ { model = $2 } END { gsub(/^ +| +$/, "", model); gsub(/ +/, " ", model); print model }' /proc/cpuinfo
+}
+
+# load <when>: the load average, and the busiest processes other than the one measuring.
+load() {
+    echo "load-$1 $(cut -d' ' -f1-3 /proc/loadavg)"
+    top -b -w 512 -n 2 -d 0.5 -o %CPU | awk -v when="$1" -v count="$busiest" '
+        /^top -/ { rows = 0; reading = 0; next }
+        /^ *PID / { for (i = 1; i <= NF; i++) { if ($i == "%CPU") cpu = i; if ($i == "COMMAND") name = i }; reading = 1; next }
+        reading && $name != "top" && rows < count { rows++; line[rows] = $cpu "% " $name }
+        END {
+            if (!cpu || !name) { print "stamp: top printed no %CPU and COMMAND columns" > "/dev/stderr"; exit 1 }
+            out = "busiest-" when
+            for (i = 1; i <= rows; i++) out = out (i > 1 ? "," : "") " " line[i]
+            print out
+        }'
+}
+
+# cpu_ticks <pid>: the CPU time of the process and of the children it has waited for, in clock ticks.
+# The fields after the command name, which may hold spaces, are utime, stime, cutime and cstime.
+cpu_ticks() { awk '{ sub(/^.*\) /, ""); print $12 + $13 + $14 + $15 }' "/proc/$1/stat"; }
+
+# ticks <when> <pid>: the machine's busy and idle CPU time (clock ticks since boot), the run's own
+# CPU time, the pid it is read from, what this stamping itself has cost so far (it is part of the
+# run's own once it ends), and the time now.
+ticks() {
+    machine=$(awk '/^cpu / { print $2 + $3 + $4 + $7 + $8 + $9, $5 + $6 }' /proc/stat)
+    echo "ticks-$1 $machine $(cpu_ticks "$2") $2 $(cpu_ticks $$) $(date +%s.%N)"
+}
+
+# others <file>: the CPU the rest of the machine used while the run went on. A helper that the
+# run starts outside its own process tree, such as the virtual X server of a shot, counts as the
+# rest of the machine.
+others() {
+    awk -v hz="$(getconf CLK_TCK)" -v threads="$(nproc --all)" '
+        /^ticks-before / { busy0 = $2; own0 = $4; cost0 = $6; time0 = $7 }
+        /^ticks-after / { busy1 = $2; own1 = $4; time1 = $7 }
+        END {
+            own = own1 - own0 - cost0
+            printf "others %.1f cpu-seconds over %.1f s on %d threads, the run itself %.1f\n",
+                (busy1 - busy0 - own) / hz, time1 - time0, threads, own / hz
+        }' "$1"
+}
+
+# A run that draws must name its GPU; the headless clients say there is none, and it is never guessed.
+check_gpu() {
+    case "$1" in
+        "gpu none"*) ;;
+        "gpu vendor unknown "*|*"| renderer unknown "*) die "the GPU that drew is unknown: $1" ;;
+        "gpu vendor "*) ;;
+        *) die "not a gpu line: $1" ;;
+    esac
+}
+
+verify() {
+    for file in "$@"; do
+        [ -f "$file" ] || die "$file is missing: a result without a stamp is not a measurement"
+        for part in $parts; do
+            grep -q "^$part ." "$file" || die "$file has no '$part': a result without a complete stamp is not a measurement"
+        done
+        check_gpu "$(grep '^gpu ' "$file")"
+    done
+}
+
+begin() {
+    file=$1 profile=$2 pid=$3
+    shift 3
+    case "$profile" in debug|release|asan) ;; *) die "the profile is debug, release or asan, not '$profile'" ;; esac
+    # A bundle has no checkout to compare with: it is the build, shipped.
+    now=""
+    ! in_checkout || now=$(identity)
+    if [ "$#" -gt 0 ]; then
+        recorded=$(built "$@")
+    else
+        recorded=$now
+    fi
+    [ -n "$recorded" ] || die "no identity: name the build's identity files, or run in a checkout"
+    {
+        echo "$recorded"
+        if [ -z "$now" ]; then
+            echo "checkout none, this is a bundle"
+        elif [ "$recorded" = "$now" ]; then
+            echo "checkout current"
+        else
+            echo "checkout moved on since the build"
+        fi
+        echo "profile $profile"
+        echo "host $(uname -n)"
+        echo "cpu-model $(cpu_model)"
+        echo "threads $(nproc --all)"
+        # The load is sampled before the start ticks, so that sampling is not part of the run.
+        load before
+        ticks before "$pid"
+    } > "$file"
+}
+
+end() {
+    file=$1 pid=$2
+    [ "$(awk '/^ticks-before / { print $5 }' "$file")" = "$pid" ] \
+        || die "$file was begun by another script than $pid, so its CPU figures do not describe this run"
+    case "$3" in
+        headless) gpu="gpu none: the headless client opens no graphics context" ;;
+        draws)
+            gpu=$(tr -d '\r' < "${4:?a run that draws needs the log of the client}" | grep -m1 '^gpu ') \
+                || die "the client logged no 'gpu' line, so the stamp cannot name what drew"
+            check_gpu "$gpu"
+            ;;
+        *) usage ;;
+    esac
+    { ticks after "$pid"; load after; } >> "$file"
+    summary=$(others "$file")
+    {
+        echo "$summary"
+        echo "$gpu"
+    } >> "$file"
+    verify "$file"
+}
+
+command=${1:-}
+[ "$#" -gt 0 ] && shift
+case "$command" in
+    identity) identity ;;
+    built) built "$@" ;;
+    begin) [ "$#" -ge 3 ] || usage; begin "$@" ;;
+    end) [ "$#" -ge 3 ] || usage; end "$@" ;;
+    verify) [ "$#" -gt 0 ] || usage; verify "$@" ;;
+    verify-folder)
+        [ "$#" -eq 1 ] || usage
+        [ -n "$(find "$1" -name '*.stamp')" ] || die "no stamp under $1: the run's results are not measurements"
+        find "$1" -name '*.stamp' | while read -r file; do verify "$file"; done
+        ;;
+    *) usage ;;
+esac

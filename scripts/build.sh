@@ -4,13 +4,15 @@
 #   asan     system gcc with ASan+UBSan, headless client only: zig cc ships UBSan but cannot
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
-# Client outputs: `client` (headless) and, except under asan, `client-window` (sokol).
+# Client outputs: `client` (headless) and, except under asan, `client-window` (sokol). The build also
+# records the code it was made from beside the client and the server, which the stamps of the runs
+# name (stamp.sh); a build that does not finish leaves none.
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 
 headless_sources="platform crash_log launch visit headless_main"
-window_sources="platform crash_log launch visit window_main shot png"
+window_sources="platform crash_log launch visit window_main shot png gpu"
 build_window=yes
 sokol=$deps_dir/sokol
 
@@ -49,11 +51,16 @@ case "$variant" in
         ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind"
         # Console subsystem with main(): the client prints to a terminal too.
         window_cflags="-DSOKOL_D3D11 -DSOKOL_WIN32_FORCE_MAIN"
-        window_ldflags="-lgdi32 -lole32 -luser32 -lshell32 -ld3d11 -ldxgi"
+        window_ldflags="-lgdi32 -lole32 -luser32 -lshell32 -ld3d11 -ldxgi -ldxguid"
         exe_suffix=.exe
         ;;
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;
 esac
+
+# What is built is what the stamps of its runs name: the checkout must not move while it builds.
+built_from=$("$here/scripts/stamp.sh" identity)
+# A build that fails part way leaves no identity to be mistaken for the one before it.
+rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_identity "$variant")"
 
 "$here/scripts/header.sh"
 [ "$build_window" = no ] || "$here/scripts/deps.sh"
@@ -111,6 +118,9 @@ if [ "$build_window" = yes ]; then
     built="$built and $dir/client-window$exe_suffix"
 fi
 
+[ "$("$here/scripts/stamp.sh" identity)" = "$built_from" ] \
+    || { echo "build: the checkout changed while it was built; build again" >&2; exit 1; }
+
 if [ "$variant" = linux ]; then
     # The test binary the build just made names itself in the build's messages, among the binaries
     # it built for it.
@@ -119,5 +129,8 @@ if [ "$variant" = linux ]; then
     cp "$world_test" "$dir/world-test"
     "$here/scripts/glibc-floor.sh" "$dir/client" "$dir/client-window" "$target_dir/mork-server" "$dir/world-test"
 fi
+# Last, so that a build that fails any check leaves no identity.
+printf '%s\n' "$built_from" | tee "$(client_identity "$variant")" > "$(server_identity "$variant")"
+[ "$variant" != linux ] || printf '%s\n' "$built_from" > "$(world_identity linux)"
 
 echo "built $built and $target_dir/mork-server$exe_suffix"
