@@ -11,7 +11,7 @@ The settled rulings are decision records; `dev-proc find` routes to them. The sh
 - **Two binaries, one core.** The Rust shared core holds every rule both sides need: sim types,
   worldgen, movement and collision, content loading, protocol codec, actor composer, networking. The
   server links it natively; the C client links it as a static library through cbindgen and owns platform,
-  rendering, audio, UI and input. Single-player is the server running in-process.
+  rendering, audio, UI and input. Single-player is the server as a child process on loopback (D-B55FU43Y54ZJ5EEM).
 - **State is truth, events are hints.** Versioned state per subject, an ordered event fast path, a refetch
   on any gap. Derived data (light, meshes, untouched terrain) is never networked or saved.
 - **Bounded by construction.** Pools are sized at startup from declared capacities (estimate + N%,
