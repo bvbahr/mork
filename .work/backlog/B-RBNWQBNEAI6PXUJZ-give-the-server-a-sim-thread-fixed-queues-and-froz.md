@@ -10,3 +10,4 @@ perf. The server's tick runs as a tokio task on the two-thread network runtime a
 
 ## Notes
 A decision before slice 6: the sim on its own thread at a fixed tick, fixed queues to the net runtime, inputs ordered at tick boundaries, pools sized at start and frozen, the counting-allocator test in the real workspace.
+- Absorbs B-YXHSNPXZ2VLA4RNC: the tick sends to every client under the ticker lock, so joins and stats reads wait on the slowest send.
