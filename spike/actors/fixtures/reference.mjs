@@ -17,6 +17,12 @@ export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the
 export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's posedActor cross-checks the reference");
 export const PACK = 'skelly.bestiary';
 
+// The composer's modules import Jsonnet outputs and the mobs come from the built pack; skelly-assets ignores both, so a
+// fresh checkout has neither until it is built once.
+if (!fs.existsSync(path.join(ASSETS, 'built', PACK, 'actors'))) {
+  throw new Error(`${ASSETS} is not built: run ${path.join(ASSETS, 'tools/build_models.sh')} once, then retry`);
+}
+
 const tools = path.join(ASSETS, 'tools');
 const compose = await import(path.join(tools, 'actorCompose.mjs'));
 const gait = await import(path.join(tools, 'packages/mobgen/src/mob/gait.ts'));
