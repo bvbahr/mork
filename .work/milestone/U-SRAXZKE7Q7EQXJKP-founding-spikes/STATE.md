@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -53,3 +53,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-04 stack spike closed with D-25NNWIRHCCKJBMSL and D-2ALCNHCOIESHETD5 and amendments to D-EXHBTKQYWWCHTYMC and D-WAITJHUJJGGWCIPM; its first criterion is met except the real-Windows run, which waits for CI (owner ruling)
 - 2026-12-04 owner (BR) ruled on review-1 finding 9: integer chunk coordinates plus a local offset, camera-relative rendering, horizontally unbounded and vertically bounded; the 300-actor spike draws humanoids only, in skelly's units and facing
 - 2026-12-04 owner (BR) kept the live composer port (over baked GLBs first); actor-spike slice started
+- 2026-12-04 phase initialize → execute
