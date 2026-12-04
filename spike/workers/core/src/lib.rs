@@ -2,6 +2,7 @@
 //! and the core's own worker threads write chunk and mesh output into client-owned slots.
 
 mod alloc_track;
+mod cache_line;
 mod clock;
 mod ffi;
 pub mod panic_hook;

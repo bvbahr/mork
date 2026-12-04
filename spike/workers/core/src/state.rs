@@ -14,7 +14,7 @@ use std::thread::JoinHandle;
 
 use crate::alloc_track::{self, MorkPhase};
 use crate::clock;
-use crate::pool::{MorkStats, Shared};
+use crate::pool::{MAX_WORKERS as MAX_WORKER_THREADS, MorkStats, Shared};
 use crate::session::{self, ApiSide, MorkSessionSpec, MorkSlotState, MorkSlotView, Session};
 
 pub const MORK_API_VERSION: u32 = 1;
@@ -24,8 +24,6 @@ pub(crate) const BLOCK_ALIGNMENT: usize = 64;
 
 /// Completions delivered per pump: bounded synchronous work.
 pub const EVENTS_PER_PUMP: usize = 256;
-
-const MAX_WORKER_THREADS: usize = 8;
 
 pub(crate) fn align_up(value: usize, alignment: usize) -> usize {
     value.next_multiple_of(alignment)

@@ -1,10 +1,12 @@
 /* Measures what the worker pattern costs. Every number prints as key=value on one line per
    measurement, so a script can collect them.
-   Usage: bench run   [workers= chunks= meshes= work= secs= inflight= pump_us= touch=]
+   Usage: bench run   [workers= chunks= meshes= work= secs= inflight= pump_us= touch= constant=]
           bench cancel [workers= slots= work= trials=]
           bench memory [workers= chunks= meshes=]
    `work` is the synthetic compute per 512-byte block (spin rounds); `inflight` bounds the
-   requests outstanding (0 means every slot); `pump_us` is the pause between pumps (0 spins). */
+   requests outstanding (0 means every slot); `pump_us` is the pause between pumps (0 spins);
+   `touch=0` leaves the payload unread by the client; `constant=1` has the workers write a fixed
+   block instead of generating words, the baseline for the pattern's own cost. */
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -18,7 +20,7 @@
 #define MAX_SAMPLES (1u << 22)
 
 typedef struct Params {
-    unsigned workers, chunks, meshes, work, secs, inflight, pump_us, touch, slots, trials, thp;
+    unsigned workers, chunks, meshes, work, secs, inflight, pump_us, touch, slots, trials, thp, constant;
 } Params;
 
 typedef struct Samples {
@@ -72,7 +74,8 @@ static Params parse(int argc, char **argv)
     } fields[] = { { "workers", &params.workers }, { "chunks", &params.chunks }, { "meshes", &params.meshes },
         { "work", &params.work }, { "secs", &params.secs }, { "inflight", &params.inflight },
         { "pump_us", &params.pump_us }, { "touch", &params.touch }, { "slots", &params.slots },
-        { "trials", &params.trials }, { "thp", &params.thp } };
+        { "trials", &params.trials }, { "thp", &params.thp },
+        { "constant", &params.constant } };
     for (int i = 2; i < argc; i++) {
         bool known = false;
         for (size_t f = 0; f < sizeof fields / sizeof fields[0]; f++) {
@@ -98,9 +101,9 @@ static void must_start(Harness *harness, unsigned workers)
     }
 }
 
-static void must_open(Harness *harness, unsigned chunks, unsigned meshes, unsigned work)
+static void must_open(Harness *harness, unsigned chunks, unsigned meshes, unsigned work, unsigned constant)
 {
-    MorkSessionSpec spec = { .chunk_slots = chunks, .mesh_slots = meshes, .work_rounds = work };
+    MorkSessionSpec spec = { .chunk_slots = chunks, .mesh_slots = meshes, .work_rounds = work, .constant_fill = constant };
     if (!harness_open(harness, spec)) {
         fprintf(stderr, "bench: the session was refused\n");
         exit(1);
@@ -125,7 +128,7 @@ static void run(const Params *params)
     Harness harness;
     must_start(&harness, params->workers);
     unsigned slots = params->chunks + params->meshes;
-    must_open(&harness, params->chunks, params->meshes, params->work);
+    must_open(&harness, params->chunks, params->meshes, params->work, params->constant);
     unsigned limit = params->inflight == 0 || params->inflight > slots ? slots : params->inflight;
 
     uint64_t *requested_at = calloc(slots, sizeof *requested_at);
@@ -195,8 +198,9 @@ static void run(const Params *params)
     uint64_t total = ready[0] + ready[1] + too_large;
     double seconds = (double)elapsed / 1e9;
 
-    printf("run workers=%u chunks=%u meshes=%u work=%u inflight=%u pump_us=%u secs=%.2f\n", params->workers,
-        params->chunks, params->meshes, params->work, limit, params->pump_us, seconds);
+    printf("run workers=%u chunks=%u meshes=%u work=%u inflight=%u pump_us=%u touch=%u constant=%u secs=%.2f\n",
+        params->workers, params->chunks, params->meshes, params->work, limit, params->pump_us, params->touch,
+        params->constant, seconds);
     printf("completed=%" PRIu64 " rate_per_s=%.0f mb_per_s=%.1f too_large=%" PRIu64 " consumed=%" PRIu64 "\n", total,
         (double)total / seconds, (double)bytes / seconds / 1e6, too_large, consumed & 1);
     printf("fill_chunk=%.3f fill_mesh=%.3f\n",
@@ -213,6 +217,10 @@ static void run(const Params *params)
         acquired, contended, acquired ? 100.0 * (double)contended / (double)acquired : 0.0,
         (double)(after.lock_wait_ns - before.lock_wait_ns) / 1e3, after.worker_sleeps - before.worker_sleeps,
         (double)closing / 1e3);
+    /* Busy time over the workers' wall time: low means the workers waited for the client, high
+       means they, or the queue they share, were the limit. */
+    double busy_ns = (double)(after.worker_busy_ns - before.worker_busy_ns);
+    printf("worker_busy_pct=%.1f\n", 100.0 * busy_ns / ((double)elapsed * params->workers));
     harness_stop(&harness);
 }
 
@@ -221,7 +229,7 @@ static void run(const Params *params)
 static double block_micros(Harness *harness, unsigned work)
 {
     enum { REPEATS = 25, BLOCKS = CHUNK_CAPACITY / 512 };
-    must_open(harness, 1, 0, work);
+    must_open(harness, 1, 0, work, 0);
     uint64_t key = harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, 1);
     Samples service;
     samples_init(&service);
@@ -253,7 +261,7 @@ static void cancel(const Params *params)
     samples_init(&session_close);
     samples_init(&slot_cancel);
     for (unsigned trial = 0; trial < params->trials; trial++) {
-        must_open(&harness, params->slots, 0, params->work);
+        must_open(&harness, params->slots, 0, params->work, 0);
         for (uint32_t slot = 0; slot < params->slots; slot++) {
             if (mork_core_request(harness.core, slot, 1000u * trial + slot) != MorkResult_Ok) {
                 exit(1);
@@ -267,7 +275,7 @@ static void cancel(const Params *params)
         }
 
         /* One slot: a long output, cancelled once a worker is writing it. */
-        must_open(&harness, 1, 0, params->work);
+        must_open(&harness, 1, 0, params->work, 0);
         if (mork_core_request(harness.core, 0, harness_long_key(MorkKind_Chunk, CHUNK_CAPACITY, trial)) != MorkResult_Ok) {
             exit(1);
         }
@@ -303,7 +311,7 @@ static void memory(const Params *params)
     size_t resident_start = resident_bytes();
     MorkSessionSpec spec = { .chunk_slots = params->chunks, .mesh_slots = params->meshes, .work_rounds = 0 };
     MorkFootprint footprint = mork_core_session_footprint(harness.core, &spec);
-    must_open(&harness, params->chunks, params->meshes, 0);
+    must_open(&harness, params->chunks, params->meshes, 0, 0);
     size_t resident_open = resident_bytes();
     unsigned slots = params->chunks + params->meshes;
     uint64_t used = 0;

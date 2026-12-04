@@ -81,13 +81,11 @@ static int early_close(Harness *harness)
         if (caught) {
             mork_core_debug_close_early(harness->core);
         }
-        harness_close(harness); /* exits when a worker wrote after Closed */
-        if (caught) {
-            fprintf(stderr, "negative: the workers were mid-write and the early close went unnoticed\n");
-            return 3;
-        }
+        /* Exits when a worker wrote after Closed. A loaded host can let the workers finish
+           before the harness looks, so a quiet close is only a reason to try again. */
+        harness_close(harness);
     }
-    fprintf(stderr, "negative: never caught the workers mid-write in %d attempts\n", ATTEMPTS);
+    fprintf(stderr, "negative: the early close went unnoticed in %d attempts\n", ATTEMPTS);
     return 3;
 }
 

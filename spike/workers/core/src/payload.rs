@@ -85,6 +85,21 @@ pub fn generate(kind: MorkKind, key: u64, len: usize, mut sink: impl FnMut(&[u64
     (digest, true)
 }
 
+/// The baseline for `generate`: the same blocks of the same length, but one fixed block over
+/// and over, with no generator and no digest. True when the run reached the end.
+pub fn constant(len: usize, mut sink: impl FnMut(&[u64]) -> bool) -> bool {
+    let block = [0x0123_4567_89AB_CDEF_u64; BLOCK_WORDS];
+    let mut remaining = len / 8;
+    while remaining > 0 {
+        let words = remaining.min(BLOCK_WORDS);
+        if !sink(&block[..words]) {
+            return false;
+        }
+        remaining -= words;
+    }
+    true
+}
+
 /// Stands in for the real generator's compute: `rounds` per block, never optimised away.
 pub fn spin(rounds: u32) {
     let mut acc = 1u64;

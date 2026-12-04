@@ -30,6 +30,7 @@ use std::sync::atomic::{
     Ordering::{Acquire, Relaxed, Release},
 };
 
+use crate::cache_line::CacheLine;
 use crate::payload::{CHUNK_DENSE_BYTES, MorkKind};
 use crate::state::{BLOCK_ALIGNMENT, MorkFootprint, align_up};
 
@@ -45,6 +46,9 @@ pub struct MorkSessionSpec {
     pub chunk_slots: u32,
     pub mesh_slots: u32,
     pub work_rounds: u32,
+    /// Nonzero: write a fixed block in place of generated words, and no digest. A baseline for
+    /// measuring the pattern without the generator; the output's size is still the key's.
+    pub constant_fill: u32,
 }
 
 impl MorkSessionSpec {
@@ -114,9 +118,6 @@ pub struct SlotHeader {
 }
 
 const _: () = assert!(size_of::<SlotHeader>() == 64);
-
-#[repr(align(64))]
-struct CacheLine<T>(T);
 
 /// Single producer (a worker), single consumer (the API thread); entries follow the header.
 #[repr(C)]
