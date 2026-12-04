@@ -318,6 +318,20 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
+    /// Where the actor stands.
+    pub fn position_of(&self, handle: MorkActorHandle) -> Result<MorkPosition, ActorError> {
+        Ok(self.actor(handle)?.position)
+    }
+
+    /// Puts the actor at `position`, as a system that knows better than its walking does.
+    pub fn place(&mut self, handle: MorkActorHandle, position: MorkPosition) -> Result<(), ActorError> {
+        if !position.is_valid() {
+            return Err(ActorError::BadArgument);
+        }
+        self.actor_mut(handle)?.position = position;
+        Ok(())
+    }
+
     /// Starts an attack that hits after `windup_seconds`; one already under way starts over.
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
         if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError};
+use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError, MovementContent};
 use crate::identity::{
     BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity, STRUCTURAL_SCHEMA,
 };
@@ -66,6 +66,7 @@ impl MorkAnnouncement {
     pub fn of_this_build(folder: &Path) -> Result<Self, ContentError> {
         let assets = AssetsContent::load(folder)?;
         let actors = ActorsContent::load(folder)?;
+        let movement = MovementContent::load(folder)?;
         let blocks = BlocksContent::load(folder)?;
         let mut structural = IdentityHasher::new();
         structural.u32(STRUCTURAL_SCHEMA);
@@ -73,11 +74,13 @@ impl MorkAnnouncement {
         blocks.feed_structural(&mut structural);
         assets.feed_structural(&mut structural);
         actors.feed_structural(&mut structural);
+        movement.feed_structural(&mut structural);
         // The full digest continues from the structural one, so it covers everything it does.
         let mut full = structural;
         blocks.feed_tunable(&mut full);
         assets.feed_tunable(&mut full);
         actors.feed_tunable(&mut full);
+        movement.feed_tunable(&mut full);
         let mut packs = [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS];
         for (field, name) in packs.iter_mut().zip(&assets.packs) {
             field[..name.len()].copy_from_slice(name.as_bytes());
@@ -211,7 +214,7 @@ mod tests {
         let scratch = Scratch(std::env::temp_dir().join(format!("mork-announcement-{}", std::process::id())));
         let folder = &scratch.0;
         std::fs::create_dir_all(folder).expect("a scratch folder");
-        for file in [ActorsContent::FILE, BlocksContent::FILE] {
+        for file in [ActorsContent::FILE, MovementContent::FILE, BlocksContent::FILE] {
             std::fs::copy(shipped_folder.join(file), folder.join(file)).expect("the shipped file");
         }
         let announce = |file: &str, text: &str| {
@@ -227,12 +230,18 @@ mod tests {
         assert_ne!(extended.content.structural, shipped.content.structural);
         assert!(extended.pack_names().eq(["skelly.bestiary", "more"]));
 
+        let movement = std::fs::read_to_string(shipped_folder.join(MovementContent::FILE)).expect("shipped movement");
+        let faster = announce(MovementContent::FILE, &movement.replace("\"walk_speed\": 5.0", "\"walk_speed\": 6.0"));
+        assert_ne!(faster.content.full, shipped.content.full, "a peer that predicts with a speed must share it");
+
         assets(&std::fs::read_to_string(shipped_folder.join(AssetsContent::FILE)).expect("the shipped assets"));
         let actors = ActorsContent::load(&shipped_folder).expect("the shipped actors load");
         assert!(actors.kinds.len() > 1, "a reorder needs two kinds");
         let reordered: Vec<_> = actors.kinds.iter().rev().collect();
-        let renumbered =
-            announce(ActorsContent::FILE, &serde_json::json!({"pack": actors.pack, "kinds": reordered}).to_string());
+        let renumbered = announce(
+            ActorsContent::FILE,
+            &serde_json::json!({"pack": actors.pack, "kinds": reordered, "player": actors.player}).to_string(),
+        );
         assert_ne!(renumbered.content.structural, shipped.content.structural);
 
         announce(

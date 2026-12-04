@@ -4,15 +4,15 @@
 //! holds no gate, and one that asks while every gate is claimed waits for one to be freed.
 
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
-use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, AtomicUsize};
 
 use tokio::sync::Notify;
 
 /// What the sim answered a join with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// The client has this seat, and hears every tick after `tick`.
-    Admitted { seat: usize, tick: u64 },
+    /// The client has this seat and plays this actor, and hears every tick after `tick`.
+    Admitted { seat: usize, tick: u64, actor: u16 },
     /// No seat is free.
     Full,
 }
@@ -26,12 +26,19 @@ pub(crate) struct Gate {
     state: AtomicU8,
     seat: AtomicUsize,
     tick: AtomicU64,
+    actor: AtomicU16,
     answered: Notify,
 }
 
 impl Gate {
     pub(crate) fn new() -> Self {
-        Self { state: AtomicU8::new(FREE), seat: AtomicUsize::new(0), tick: AtomicU64::new(0), answered: Notify::new() }
+        Self {
+            state: AtomicU8::new(FREE),
+            seat: AtomicUsize::new(0),
+            tick: AtomicU64::new(0),
+            actor: AtomicU16::new(0),
+            answered: Notify::new(),
+        }
     }
 
     /// Network side: takes the gate for a join, false when another join holds it.
@@ -43,7 +50,11 @@ impl Gate {
     pub(crate) async fn answer(&self) -> Outcome {
         loop {
             let outcome = match self.state.load(Acquire) {
-                ADMITTED => Outcome::Admitted { seat: self.seat.load(Relaxed), tick: self.tick.load(Relaxed) },
+                ADMITTED => Outcome::Admitted {
+                    seat: self.seat.load(Relaxed),
+                    tick: self.tick.load(Relaxed),
+                    actor: self.actor.load(Relaxed),
+                },
                 FULL => Outcome::Full,
                 _ => {
                     self.answered.notified().await;
@@ -60,9 +71,10 @@ impl Gate {
         self.state.load(Acquire) == KNOCKING
     }
 
-    pub(crate) fn admit(&self, seat: usize, tick: u64) {
+    pub(crate) fn admit(&self, seat: usize, tick: u64, actor: u16) {
         self.seat.store(seat, Relaxed);
         self.tick.store(tick, Relaxed);
+        self.actor.store(actor, Relaxed);
         self.state.store(ADMITTED, Release);
         self.answered.notify_one();
     }

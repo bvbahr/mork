@@ -9,8 +9,14 @@ pub const AREA: usize = EDGE * EDGE;
 pub const VOLUME: usize = AREA * EDGE;
 const MASK: i32 = EDGE as i32 - 1;
 
-/// A voxel is half a metre (D-IBHNQ4KHH6FS5FEP), so a chunk's edge is `EDGE / 2` metres.
-pub const CHUNK_EDGE_METRES: u32 = EDGE as u32 / 2;
+/// A voxel's edge in metres, skelly's block size (D-IBHNQ4KHH6FS5FEP): the scale the actor rigs
+/// are authored at, and the one fact every conversion between voxels and metres rests on.
+pub const VOXELS_PER_METRE: u32 = 2;
+#[allow(clippy::cast_precision_loss)] // 2
+pub const VOXEL_METRES: f32 = 1.0 / VOXELS_PER_METRE as f32;
+
+/// A chunk's edge in metres.
+pub const CHUNK_EDGE_METRES: u32 = EDGE as u32 / VOXELS_PER_METRE;
 
 /// The world spans `MIN_Y..MAX_Y` voxels, chunk-aligned at both ends.
 pub const MIN_Y: i32 = -1024;

@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
 use mork_core::content::ServerCapacityContent;
+use mork_core::movement::MoveInput;
 use mork_core::net::server::{Ticker, Traffic};
 use mork_core::protocol::{
-    ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_column_digests, encode_digests,
+    ActorWire, ActorsHeader, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors,
+    encode_column_digests, encode_digests,
 };
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
@@ -25,6 +27,17 @@ use tokio::sync::Notify;
 pub(crate) enum Want {
     Chunk { pos: ChunkPos, full: bool },
     Column(ColumnPos),
+}
+
+/// What a client's player wants for a tick, as the client stamped it. The sim takes these from a
+/// ring of their own, so that chunk asks waiting for an answer slot never hold a step back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Move {
+    /// Counts the client's inputs from 1; the sim applies them in this order.
+    pub(crate) seq: u32,
+    /// The tick the input was made for.
+    pub(crate) tick: u64,
+    pub(crate) input: MoveInput,
 }
 
 /// What a message is written into: a slice that shortens as it is written.
@@ -61,6 +74,11 @@ impl Datagram {
         Self::encoded(|out| encode_column_digests(out, digests))
     }
 
+    /// An `Actors` message of at most `MAX_ACTORS` actors.
+    pub(crate) fn of_actors(header: &ActorsHeader, actors: &[ActorWire]) -> Self {
+        Self::encoded(|out| encode_actors(out, header, actors))
+    }
+
     pub(crate) fn as_slice(&self) -> &[u8] {
         &self.bytes[..self.len]
     }
@@ -88,6 +106,24 @@ impl Phase {
             2 => Self::Deliver,
             _ => Self::Done,
         }
+    }
+}
+
+/// The phase of a slot that threads pass between them: whoever holds the phase owns the slot.
+pub(crate) struct Handoff(AtomicU8);
+
+impl Handoff {
+    pub(crate) fn new() -> Self {
+        Self(AtomicU8::new(Phase::Free as u8))
+    }
+
+    pub(crate) fn phase(&self) -> Phase {
+        Phase::from_byte(self.0.load(Acquire))
+    }
+
+    /// Hands the slot on; what its previous owner wrote is the next one's to read.
+    pub(crate) fn pass_to(&self, phase: Phase) {
+        self.0.store(phase as u8, Release);
     }
 }
 
@@ -119,7 +155,7 @@ pub(crate) struct Answer {
 /// One chunk answer in flight. The phase says whose it is, so the lock around its contents is
 /// never contended: it is taken only by the owner of the moment.
 pub(crate) struct AnswerSlot {
-    phase: AtomicU8,
+    handoff: Handoff,
     /// When the sim dispatched it, so that of the answers ready to send the earliest asked goes
     /// first; one still being built is overtaken.
     order: AtomicU64,
@@ -129,7 +165,7 @@ pub(crate) struct AnswerSlot {
 impl AnswerSlot {
     fn new() -> Self {
         Self {
-            phase: AtomicU8::new(Phase::Free as u8),
+            handoff: Handoff::new(),
             order: AtomicU64::new(0),
             data: Mutex::new(Answer {
                 pos: ChunkPos::new(0, 0, 0),
@@ -142,12 +178,11 @@ impl AnswerSlot {
     }
 
     pub(crate) fn phase(&self) -> Phase {
-        Phase::from_byte(self.phase.load(Acquire))
+        self.handoff.phase()
     }
 
-    /// Hands the slot on; what its previous owner wrote is the next one's to read.
     pub(crate) fn pass_to(&self, phase: Phase) {
-        self.phase.store(phase as u8, Release);
+        self.handoff.pass_to(phase);
     }
 
     pub(crate) fn order(&self) -> u64 {
@@ -165,8 +200,10 @@ impl AnswerSlot {
 
 /// A client slot's side of the world that both threads see.
 pub(crate) struct Lane {
-    /// Network task to sim.
+    /// Network task to sim: the chunks the client asks for.
     pub(crate) inputs: Spsc<Want>,
+    /// Network task to sim: what the client's player wants.
+    pub(crate) moves: Spsc<Move>,
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
     pub(crate) outbox: Spsc<Datagram>,
     pub(crate) answers: Box<[AnswerSlot]>,
@@ -185,6 +222,7 @@ impl Lane {
     pub(crate) fn new(capacity: &ServerCapacityContent) -> Self {
         Self {
             inputs: Spsc::new(capacity.input_ring as usize),
+            moves: Spsc::new(capacity.input_ring as usize),
             outbox: Spsc::new(capacity.outbox as usize),
             answers: (0..capacity.answers_in_flight).map(|_| AnswerSlot::new()).collect(),
             wake: Notify::new(),
@@ -198,6 +236,7 @@ impl Lane {
     pub(crate) fn bytes(capacity: &ServerCapacityContent) -> usize {
         size_of::<Self>()
             + Spsc::<Want>::bytes(capacity.input_ring as usize)
+            + Spsc::<Move>::bytes(capacity.input_ring as usize)
             + Spsc::<Datagram>::bytes(capacity.outbox as usize)
             + capacity.answers_in_flight as usize * (size_of::<AnswerSlot>() + size_of::<Blocks>() + MAX_ENCODED_BYTES)
     }

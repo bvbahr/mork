@@ -56,6 +56,11 @@ impl IdentityHasher {
         self.raw(&value.to_le_bytes());
     }
 
+    /// A value as its exact bits, so that two values differ in the identity when they differ at all.
+    pub fn f32(&mut self, value: f32) {
+        self.u32(value.to_bits());
+    }
+
     pub fn text(&mut self, text: &str) {
         self.u32(u32::try_from(text.len()).expect("a content text is short"));
         self.raw(text.as_bytes());

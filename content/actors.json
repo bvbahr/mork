@@ -1,4 +1,5 @@
 {
   "pack": "skelly.bestiary",
-  "kinds": ["shambler", "bogling", "gorehorn"]
+  "kinds": ["shambler", "bogling", "gorehorn"],
+  "player": "shambler"
 }

@@ -67,3 +67,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 drive: merged and closed slice reshape (U-QC2VFX4APAOJK6SL); 6a split, terrain-draw running
 - 2026-12-04 drive: merged and closed slice terrain (U-HWPHXRB3UE2XVDIJ) at a 6-chunk view; walk fixing review findings
 - 2026-12-04 drive: merged and closed ui-host (Luau base UI, 184 us p99 screen up on rob1); walk fixes in, re-review after it merges main
+- 2026-12-05 drive: merged and closed walk (deterministic loads, 0.43 ms p99 for 8 walkers on rob1); sky in flight; owner asked the drive to stop once in-flight work settles

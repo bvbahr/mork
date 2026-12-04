@@ -21,6 +21,8 @@ typedef struct ActorsScene {
     /* Whether the crowd was spawned. */
     bool started;
     Crowd crowd;
+    /* The actors the session's table holds at most: the crowd and the other players. */
+    uint32_t capacity;
     ActorsRenderer renderer;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
        call, so uploaded in the same frame, and then let go. */
@@ -34,10 +36,11 @@ typedef struct ActorsScene {
 bool actors_scene_possible(const Options *options);
 
 /* Loads the kinds into a content block, before any session that holds actors is sized, and makes
-   room for a crowd of `count`, lit and fogged as `view` says, which must outlive the scene. False,
-   after saying why on stderr, when the content or the core refuses. */
+   room for a crowd of `count` and `remotes` other players the server tells of, lit and fogged as
+   `view` says, which must outlive the scene. False, after saying why on stderr, when the content or
+   the core refuses. */
 bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
-                       const MorkViewSettings *view);
+                       uint32_t remotes, const MorkViewSettings *view);
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds

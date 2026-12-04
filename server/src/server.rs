@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::ServerContent;
+use mork_core::content::{MovementContent, ServerContent};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{BlockId, MorkBlockTable};
@@ -37,6 +37,10 @@ pub struct ServerOptions {
     /// What light passes: the server keeps the heights sky light starts from, and a block's
     /// opacity decides them. It is the clients' blocks content, which both read alike.
     pub blocks: MorkBlockTable,
+    /// How actors walk, which the clients that predict their own player share.
+    pub movement: MovementContent,
+    /// The actors content's number of the kind players are drawn as.
+    pub player_kind: u8,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
@@ -68,6 +72,10 @@ pub struct Server {
 
 impl Server {
     pub fn start(options: ServerOptions) -> io::Result<Self> {
+        options
+            .movement
+            .check_for_tick(options.content.tick_hz)
+            .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
         let Block { shared, sim, generators } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)

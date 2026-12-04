@@ -512,7 +512,12 @@ impl Replica {
             Event::ColumnEdit(edit) => self.on_column_edit(&edit),
             Event::ColumnDigest { column, state } => self.on_column_digest(column, state),
             Event::ColumnRefused { column, .. } => self.on_column_refused(column),
-            Event::Connected { .. } | Event::Declined(_) | Event::Closed | Event::Failed(_) => {}
+            Event::Connected { .. }
+            | Event::ActorsFrame { .. }
+            | Event::Actor(_)
+            | Event::Declined(_)
+            | Event::Closed
+            | Event::Failed(_) => {}
         }
     }
 

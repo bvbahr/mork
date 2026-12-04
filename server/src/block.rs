@@ -15,6 +15,7 @@ use crate::desk::Desk;
 use crate::gate::Gate;
 use crate::generation::Jobs;
 use crate::lane::Lane;
+use crate::residency::Loads;
 use crate::server::ServerOptions;
 use crate::sim::Sim;
 use crate::stats::Counters;
@@ -33,6 +34,8 @@ pub(crate) struct Shared {
     /// Where edits and reads of the edited chunks wait for the sim.
     pub(crate) desk: Desk,
     pub(crate) jobs: Jobs,
+    /// The slots the sim's pool of chunks is generated in.
+    pub(crate) loads: Loads,
     pub(crate) stats: Counters,
     stopping: AtomicBool,
     stopped: Notify,
@@ -48,7 +51,8 @@ impl Shared {
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
             desk: Desk::new(capacity.operator_requests as usize),
-            jobs: Jobs::new(answers),
+            jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
+            loads: Loads::new(capacity.loads_in_flight as usize),
             stats: Counters::default(),
             stopping: AtomicBool::new(false),
             stopped: Notify::new(),
@@ -64,7 +68,8 @@ impl Shared {
             + capacity.players as usize * Lane::bytes(capacity)
             + capacity.pending_joins as usize * size_of::<Gate>()
             + Desk::bytes(capacity.operator_requests as usize)
-            + Jobs::bytes(answers)
+            + Jobs::bytes(answers + capacity.loads_in_flight as usize)
+            + Loads::bytes(capacity.loads_in_flight as usize)
     }
 
     pub(crate) fn is_stopping(&self) -> bool {
@@ -119,34 +124,40 @@ fn generators_bytes(world: &ServerWorldContent) -> usize {
     world.generation_threads as usize * (size_of::<Generator>() + Generator::heap_bytes())
 }
 
+/// Options of the shipped content, as `change` leaves it.
 #[cfg(test)]
-mod tests {
+pub(crate) fn shipped_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
     use std::path::Path;
 
     use mork_core::announcement::MorkAnnouncement;
-    use mork_core::content::{BlocksContent, Content};
+    use mork_core::content::{BlocksContent, Content, MovementContent};
+
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let mut content = ServerContent::load(&folder).expect("the shipped content loads");
+    change(&mut content);
+    ServerOptions {
+        listen: ([127, 0, 0, 1], 0).into(),
+        content,
+        blocks: BlocksContent::load(&folder).expect("the shipped blocks load").table(),
+        movement: MovementContent::load(&folder).expect("the shipped movement loads"),
+        player_kind: 0,
+        link: None,
+        stop_after_sessions: None,
+        secret_seed: 0,
+        announcement: MorkAnnouncement::of_this_build(&folder).expect("the shipped content announces"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
+    use super::shipped_options as options;
     use super::*;
 
     #[global_allocator]
     static COUNTING: CountingAllocator = CountingAllocator;
-
-    fn options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
-        let mut content = ServerContent::load(&folder).expect("the shipped content loads");
-        change(&mut content);
-        ServerOptions {
-            listen: ([127, 0, 0, 1], 0).into(),
-            content,
-            blocks: BlocksContent::load(&folder).expect("the shipped blocks load").table(),
-            link: None,
-            stop_after_sessions: None,
-            secret_seed: 0,
-            announcement: MorkAnnouncement::of_this_build(&folder).expect("the shipped content announces"),
-        }
-    }
 
     /// What allocating the block takes from this thread's heap, which nothing else touches.
     fn allocated(options: &ServerOptions) -> usize {
@@ -166,7 +177,12 @@ mod tests {
     type Change = fn(&mut ServerContent);
 
     /// Each capacity that sizes the block, changed alone.
-    const CAPACITIES: [(&str, Change); 9] = [
+    const CAPACITIES: [(&str, Change); 14] = [
+        ("loads_in_flight", |content| content.capacity.loads_in_flight += 1),
+        ("actors", |content| content.capacity.actors += 1),
+        ("input_lead_ticks", |content| content.players.input_lead_ticks += 1),
+        ("sim_horizontal_m", |content| content.world.sim_horizontal_m += CHUNK_EDGE_METRES),
+        ("sim_vertical_m", |content| content.world.sim_vertical_m += CHUNK_EDGE_METRES),
         ("players", |content| content.capacity.players += 1),
         ("pending_joins", |content| content.capacity.pending_joins += 1),
         ("input_ring", |content| content.capacity.input_ring += 1),

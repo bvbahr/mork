@@ -1,7 +1,8 @@
 //! The generation pool: a fixed set of threads that build the chunk answers the sim dispatches,
 //! each into the answer slot its job names (the pattern of the core's workers). A thread
 //! generates, hashes and encodes in place and hands the slot to the client's network task; it
-//! never touches the sim's state, and the sim never waits for it.
+//! never touches the sim's state. The sim does not wait for an answer; it waits for a load, at
+//! the tick the load is due, if the thread has not built it by then (`residency`).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,39 +16,78 @@ use mork_core::world::worldgen::Generator;
 use crate::block::Shared;
 use crate::lane::{Answer, AnswerKind, Phase};
 
-/// An answer slot to build: which lane, and which of its slots.
+/// A slot to build.
 #[derive(Clone, Copy)]
-pub(crate) struct Job {
-    pub(crate) lane: u32,
-    pub(crate) answer: u32,
+pub(crate) enum Job {
+    /// An answer for a client: which lane, and which of its slots.
+    Answer { lane: u32, answer: u32 },
+    /// A chunk for the sim's pool: which load slot.
+    Load { slot: u32 },
 }
 
-/// What waits for a generation thread. Every answer slot holds at most one job, so a queue with
-/// a place for each slot cannot be full.
+/// What waits for a generation thread. Every answer slot and load slot holds at most one job, so
+/// a queue with a place for each slot cannot be full.
 pub(crate) struct Jobs {
-    queue: Mutex<VecDeque<Job>>,
+    queue: Mutex<Queue>,
     available: Condvar,
+}
+
+/// The jobs in the order they are taken: the loads, each behind the loads sent before it, then
+/// the answers in the order they were sent.
+struct Queue {
+    jobs: VecDeque<Job>,
+    /// How many of the first `jobs` are loads.
+    loads: usize,
+}
+
+impl Queue {
+    fn push(&mut self, job: Job) {
+        match job {
+            Job::Answer { .. } => self.jobs.push_back(job),
+            Job::Load { .. } => {
+                self.jobs.insert(self.loads, job);
+                self.loads += 1;
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<Job> {
+        let job = self.jobs.pop_front()?;
+        if matches!(job, Job::Load { .. }) {
+            self.loads -= 1;
+        }
+        Some(job)
+    }
 }
 
 impl Jobs {
     pub(crate) fn new(places: usize) -> Self {
-        Self { queue: Mutex::new(VecDeque::with_capacity(places)), available: Condvar::new() }
+        let queue = Queue { jobs: VecDeque::with_capacity(places), loads: 0 };
+        Self { queue: Mutex::new(queue), available: Condvar::new() }
     }
 
     pub(crate) const fn bytes(places: usize) -> usize {
         places * size_of::<Job>()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Job>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
         self.queue.lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
+    /// Queues the job. A load goes ahead of the answers, since a player waits on it to take its
+    /// next step, and behind the loads sent before it, which fall due first.
     pub(crate) fn push(&self, job: Job) {
         let mut queue = self.lock();
-        assert!(queue.len() < queue.capacity(), "an answer slot has one job, so the queue has room for it");
-        queue.push_back(job);
+        assert!(queue.jobs.len() < queue.jobs.capacity(), "a slot has one job, so the queue has room for it");
+        queue.push(job);
         drop(queue);
         self.available.notify_one();
+    }
+
+    /// The next job, if one waits.
+    #[cfg(test)]
+    pub(crate) fn take(&self) -> Option<Job> {
+        self.lock().pop()
     }
 
     /// Ends the wait of every thread that has nothing to build, once the server is stopping.
@@ -59,7 +99,7 @@ impl Jobs {
     fn next(&self, shared: &Shared) -> Option<Job> {
         let mut queue = self.lock();
         loop {
-            if let Some(job) = queue.pop_front() {
+            if let Some(job) = queue.pop() {
                 return Some(job);
             }
             if shared.is_stopping() {
@@ -75,13 +115,21 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
     let seed = shared.options.content.world.terrain_seed;
     while let Some(job) = shared.jobs.next(shared) {
         let started = Instant::now();
-        let lane = &shared.lanes[job.lane as usize];
-        let slot = &lane.answers[job.answer as usize];
-        build(&mut generator, seed, &mut slot.answer());
-        shared.stats.record_work(started.elapsed());
-        // On to the wire at once; the sim learns what it needs when the slot comes back to it.
-        slot.pass_to(Phase::Deliver);
-        lane.wake.notify_one();
+        match job {
+            Job::Answer { lane, answer } => {
+                let lane = &shared.lanes[lane as usize];
+                let slot = &lane.answers[answer as usize];
+                build(&mut generator, seed, &mut slot.answer());
+                shared.stats.record_work(started.elapsed());
+                // On to the wire at once; the sim learns what it needs when the slot comes back to it.
+                slot.pass_to(Phase::Deliver);
+                lane.wake.notify_one();
+            }
+            Job::Load { slot } => {
+                shared.loads.build(slot as usize, &mut generator, seed);
+                shared.stats.record_work(started.elapsed());
+            }
+        }
     }
 }
 
@@ -99,5 +147,34 @@ fn build(generator: &mut Generator, seed: u64, answer: &mut Answer) {
         AnswerKind::Edited => codec::encode(&answer.blocks, &mut answer.payload),
         // The sim built these where they were asked for and delivered them; none is queued.
         AnswerKind::Refused(_) | AnswerKind::Column | AnswerKind::ColumnRefused(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken(jobs: &Jobs) -> Vec<(char, u32)> {
+        std::iter::from_fn(|| jobs.take())
+            .map(|job| match job {
+                Job::Answer { answer, .. } => ('a', answer),
+                Job::Load { slot } => ('l', slot),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn loads_go_in_the_order_they_were_sent_ahead_of_the_answers() {
+        let jobs = Jobs::new(8);
+        jobs.push(Job::Answer { lane: 0, answer: 0 });
+        jobs.push(Job::Load { slot: 5 });
+        jobs.push(Job::Answer { lane: 0, answer: 1 });
+        jobs.push(Job::Load { slot: 2 });
+        jobs.push(Job::Load { slot: 7 });
+        assert_eq!(taken(&jobs), [('l', 5), ('l', 2), ('l', 7), ('a', 0), ('a', 1)]);
+        jobs.push(Job::Load { slot: 1 });
+        jobs.push(Job::Answer { lane: 0, answer: 3 });
+        jobs.push(Job::Load { slot: 4 });
+        assert_eq!(taken(&jobs), [('l', 1), ('l', 4), ('a', 3)], "the count of loads follows the pops");
     }
 }

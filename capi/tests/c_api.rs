@@ -27,7 +27,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, Content, MAX_ACTORS};
+use mork_core::content::{BlocksContent, Content, MAX_DRAWN_ACTORS};
 use mork_core::net::server::Listener;
 use mork_core::protocol::Message;
 use mork_core::session::MorkSessionSpec;
@@ -55,6 +55,8 @@ fn config() -> MorkConfig {
         link_seed: 0,
         local: announcement().content,
         crash_log_path: null(),
+        remote_blend_per_second: 12,
+        remote_carry_ms: 250,
         blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
     }
 }
@@ -199,7 +201,7 @@ impl StubServer {
             session.receive_hello().await.expect("a hello");
             session.announce(&announcement()).await.expect("an announcement");
             assert!(matches!(session.next_message().await, Ok(Message::Join)), "a join");
-            session.welcome(30, 0, 1).await.expect("a welcome");
+            session.welcome(30, 0, 1, 0, 8).await.expect("a welcome");
             while session.next_message().await.is_ok() {}
         });
         Self { address, _runtime: runtime }
@@ -248,7 +250,7 @@ fn the_session_footprint_writes_on_success_only() {
         MorkSessionSpec { resident_chunks: 0, ..SPEC },
         MorkSessionSpec { spare_slots: 0, ..SPEC },
         MorkSessionSpec { resident_chunks: u32::MAX, ..SPEC },
-        MorkSessionSpec { actors: MAX_ACTORS + 1, ..SPEC },
+        MorkSessionSpec { actors: MAX_DRAWN_ACTORS + 1, ..SPEC },
         MorkSessionSpec { columns: 0, ..SPEC },
         MorkSessionSpec { mesh_pages: 0, ..SPEC },
         MorkSessionSpec { mesh_pages: u32::MAX, ..SPEC },

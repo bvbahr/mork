@@ -1,7 +1,7 @@
 //! A table from chunk positions to small values, of a capacity fixed when it is made: the server's
 //! per-client subscriptions and its edited chunks are looked up by position in tables that must
 //! never grow (D-PSG42SGCEEZ762OS). Open addressing at no more than half full, so a lookup is a
-//! probe or two, and no removal but `clear`, so no tombstones. The hash is fixed, so a table
+//! probe or two, and a removal that moves the entries behind it back, so no tombstones. The hash is fixed, so a table
 //! behaves the same in every run (D-276Z5EFVMZJ73CIW).
 
 use super::coords::ChunkPos;
@@ -79,6 +79,30 @@ impl<V: Copy> PosTable<V> {
         Ok(())
     }
 
+    /// Forgets `pos`. The entries after it that probed past its place move back into the gap, so
+    /// that no lookup stops short at it.
+    pub fn remove(&mut self, pos: ChunkPos) {
+        let mask = self.entries.len() - 1;
+        let mut gap = self.find(pos);
+        if self.entries[gap].is_none() {
+            return;
+        }
+        self.entries[gap] = None;
+        self.len -= 1;
+        let mut at = gap;
+        loop {
+            at = (at + 1) & mask;
+            let Some((held, value)) = self.entries[at] else { return };
+            // The entry may move into the gap unless its home lies cyclically between the gap and it.
+            let home = hash(held) & mask;
+            if (at.wrapping_sub(home) & mask) >= (at.wrapping_sub(gap) & mask) {
+                self.entries[gap] = Some((held, value));
+                self.entries[at] = None;
+                gap = at;
+            }
+        }
+    }
+
     /// Forgets every entry, keeping the room.
     pub fn clear(&mut self) {
         self.entries.fill(None);
@@ -104,6 +128,21 @@ mod tests {
         assert_eq!(table.insert(pos(7), 700), Ok(()), "a held position is updated, not added");
         assert_eq!((table.get(pos(7)), table.get(pos(99)), table.get(pos(100))), (Some(700), Some(99), None));
         assert_eq!(table.len(), 100);
+    }
+
+    #[test]
+    fn a_removed_position_is_forgotten_and_the_ones_probed_past_it_are_still_found() {
+        let mut table = PosTable::new(64);
+        (0..64).for_each(|i| table.insert(pos(i), i).expect("room"));
+        for gone in (0..64).step_by(3) {
+            table.remove(pos(gone));
+            table.remove(pos(gone));
+        }
+        for i in 0..64 {
+            assert_eq!(table.get(pos(i)), (i % 3 != 0).then_some(i), "position {i}");
+        }
+        assert_eq!(table.len(), 42);
+        assert_eq!(table.insert(pos(0), 0), Ok(()));
     }
 
     #[test]

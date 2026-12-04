@@ -3,8 +3,8 @@
 //! budget is a percentile, so durations are histograms, and bandwidth is a rate per player, so
 //! bytes come with the time they were carried in.
 
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 
 use mork_core::metrics::{Distribution, Histogram};
@@ -57,6 +57,17 @@ pub struct ServerStats {
     /// Control messages held back because the client's input ring was full: the client was
     /// asking faster than the sim takes, and its stream waited.
     pub input_pushbacks: u64,
+    /// Inputs that reached the sim after the tick they were made for, and so wait for the next
+    /// boundary: one of a burst is applied, the newest, and the others are replaced by it.
+    pub inputs_late: u64,
+    /// Ticks a player stood still for want of the chunks around it: its residency was behind.
+    pub steps_held: u64,
+    /// Loads the generation threads had not finished when the sim needed them, which it waited for.
+    pub load_overruns: u64,
+    /// Every chunk around every player that the sim wants held is held, as of the last tick.
+    pub residency_settled: bool,
+    /// Inputs the sim refused: stamped past the content's lead window, or with no room to wait in.
+    pub inputs_refused: u64,
     /// Datagrams dropped because the client's outbox was full, which the digests make good.
     pub datagrams_dropped: u64,
     /// Everything the server's socket has carried, over `uptime`.
@@ -88,6 +99,11 @@ pub(crate) struct Counters {
     busy: Histogram,
     work: Histogram,
     input_pushbacks: AtomicU64,
+    inputs_late: AtomicU64,
+    steps_held: AtomicU64,
+    load_overruns: AtomicU64,
+    residency_settled: AtomicBool,
+    inputs_refused: AtomicU64,
     datagrams_dropped: AtomicU64,
     seats_held: AtomicU64,
     sessions_started: AtomicU64,
@@ -114,6 +130,11 @@ impl Default for Counters {
             busy: Histogram::default(),
             work: Histogram::default(),
             input_pushbacks: AtomicU64::default(),
+            inputs_late: AtomicU64::default(),
+            steps_held: AtomicU64::default(),
+            load_overruns: AtomicU64::default(),
+            residency_settled: AtomicBool::default(),
+            inputs_refused: AtomicU64::default(),
             datagrams_dropped: AtomicU64::default(),
             seats_held: AtomicU64::default(),
             sessions_started: AtomicU64::default(),
@@ -146,6 +167,26 @@ impl Counters {
 
     pub(crate) fn input_pushed_back(&self) {
         self.input_pushbacks.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn input_late(&self) {
+        self.inputs_late.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn step_held(&self) {
+        self.steps_held.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn load_overruns(&self, count: usize) {
+        self.load_overruns.fetch_add(count as u64, Relaxed);
+    }
+
+    pub(crate) fn residency_settled(&self, settled: bool) {
+        self.residency_settled.store(settled, Relaxed);
+    }
+
+    pub(crate) fn input_refused(&self) {
+        self.inputs_refused.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn outbox_dropped(&self) {
@@ -201,6 +242,11 @@ impl Counters {
             busy: self.busy.snapshot(),
             world_work: self.work.snapshot(),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
+            inputs_late: self.inputs_late.load(Relaxed),
+            steps_held: self.steps_held.load(Relaxed),
+            load_overruns: self.load_overruns.load(Relaxed),
+            residency_settled: self.residency_settled.load(Relaxed),
+            inputs_refused: self.inputs_refused.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
             seats_held: self.seats_held.load(Relaxed),
             sessions_started: self.sessions_started.load(Relaxed),

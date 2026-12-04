@@ -13,8 +13,9 @@ use tokio::sync::Notify;
 use crate::announcement::MorkAnnouncement;
 pub use crate::inbox::INBOX_BUFFERS;
 use crate::inbox::{Inbox, Parcel};
+use crate::movement::MoveInput;
 use crate::net::MorkFailure;
-use crate::protocol::{JoinRefusal, Refusal};
+use crate::protocol::{ActorWire, ActorsHeader, JoinRefusal, Refusal};
 use crate::ring::Ring;
 use crate::world::sky::{ColumnEdit, ColumnState};
 use crate::world::store::{ChunkState, EditEvent};
@@ -32,6 +33,12 @@ pub enum Command {
     },
     /// Ask the server for a chunk column's heights, and their changes from then on.
     WantColumn(ColumnPos),
+    /// Tell the server what the player wants for a tick.
+    Input {
+        seq: u32,
+        tick: u64,
+        input: MoveInput,
+    },
 }
 
 /// Runtime to API thread.
@@ -41,7 +48,18 @@ pub enum Event {
         tick_hz: u32,
         tick: u64,
         terrain_seed: u64,
+        /// The actor the player is, among those the server tells of.
+        actor: u16,
+        /// How many ticks past the server's an input may be stamped.
+        input_lead_ticks: u32,
     },
+    /// An `Actors` datagram arrived: `count` `Actor` events, which follow at once, belong to it.
+    /// Datagrams older than one already delivered are dropped, so frames only go forward.
+    ActorsFrame {
+        header: ActorsHeader,
+        count: u8,
+    },
+    Actor(ActorWire),
     /// The server's announcement is in `Shared::announced`, and the join is refused: by the server's
     /// `Declined`, or by the client's own judgement of what the server announced. The session is over.
     Declined(JoinRefusal),
