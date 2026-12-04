@@ -46,10 +46,13 @@ static struct {
     DrawInput input;
     FrameStats draw;
     int frame_index;
+    int64_t started_ns;
     bool click_injected;
+    bool shot_taken;
 } app;
 
 static void init(void) {
+    app.started_ns = clock_wall_ns();
     sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = slog_func});
     simgui_setup(&(simgui_desc_t){.logger.func = slog_func});
     app.view_model = (ViewModel){.player_name = "Ana", .item_count = 3};
@@ -123,8 +126,15 @@ static void draw_ui(void) {
     if (app.input.clicks_dropped) fprintf(stderr, "dropped %d clicks this frame\n", app.input.clicks_dropped);
 }
 
+static bool shot_due(void) {
+    if (app.frame_index < app.options.frames) return false;
+    if (app.options.seconds <= 0.0) return true;
+    return clock_ns_to_ms(clock_wall_ns() - app.started_ns) >= app.options.seconds * 1000.0;
+}
+
 static void finish_shot_if_due(void) {
-    if (!app.options.shot_path || app.frame_index != app.options.frames) return;
+    if (!app.options.shot_path || app.shot_taken || !shot_due()) return;
+    app.shot_taken = true;
     if (!shot_save(app.options.shot_path, sapp_width(), sapp_height())) {
         fprintf(stderr, "cannot save the shot to %s\n", app.options.shot_path);
     }

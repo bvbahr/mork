@@ -17,13 +17,17 @@ run = "/scratch/agent2/mork/build/ui-spike/normal/ui-spike"
 description = "Render headless, click the Drop button and save a screenshot"
 run = "scripts/shot.sh normal $SHOT_DIR/shot.png --click drop"
 
+[tasks.test]
+description = "Build, run the whole suite and print its wall time; `mise run test asan` for ASan+UBSan"
+run = "scripts/test.sh $SHOT_DIR/test"
+
 [tasks.tsan]
 description = "Run the clicked UI and the hang scripts in the TSan build"
 run = "scripts/tsan.sh $SHOT_DIR/tsan"
 
 [tasks.adversarial]
-description = "Run every adversarial script in the ASan+UBSan build and report how each ended"
-run = "scripts/adversarial.sh $SHOT_DIR asan"
+description = "Run every adversarial script, one per core, in the ASan+UBSan build and report how each ended"
+run = "scripts/adversarial.sh $SHOT_DIR/adversarial asan"
 
 [tasks.bench]
 description = "Time the 200-item tree over 1200 frames"

@@ -10,7 +10,7 @@
 enum { DEFAULT_SHOT_FRAMES = 300, MIN_SHOT_FRAMES = 3, MIN_CLICK_FRAMES = 8 };
 
 static bool usage(void) {
-    fprintf(stderr, "usage: ui-spike [--script <main.janet>] [--stats] [--shot <out.png> [--frames <n>] [--click <button id>]]\n");
+    fprintf(stderr, "usage: ui-spike [--script <main.janet>] [--stats] [--shot <out.png> [--frames <n> | --seconds <s>] [--click <button id>]]\n");
     return false;
 }
 
@@ -32,6 +32,8 @@ bool options_parse(int argc, char **argv, Options *options) {
             options->click_id = value;
         } else if (strcmp(flag, "--frames") == 0) {
             options->frames = atoi(value);
+        } else if (strcmp(flag, "--seconds") == 0) {
+            options->seconds = atof(value);
         } else {
             return usage();
         }
