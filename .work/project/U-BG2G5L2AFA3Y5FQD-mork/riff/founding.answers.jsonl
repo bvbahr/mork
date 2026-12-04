@@ -1,0 +1,8 @@
+{"target":"language","time":"2026-12-03T23:18:52Z","kind":"answer","payload":{"choice":null,"comment":"Client=Sokol+C\nServer=Rust\nSharedCore in Rust with cbindgen"}}
+{"target":"determinism","time":"2026-12-03T23:18:52Z","kind":"answer","payload":{"choice":"per-build-plus-worldgen","comment":null}}
+{"target":"ui-moddability","time":"2026-12-03T23:18:52Z","kind":"answer","payload":{"choice":"spike-inventory","comment":"the UI doesn't have to be deterministic, nor fully declarative+pure only. So we can consider allowing Lua(u) code for UI specifically. All other mod aspects are declarative+pure (ie./eg. jsonnet+CEL)\n\nbut yeah, let's spike a ImgUi for the inventory based on this idea"}}
+{"target":"time-compression","time":"2026-12-03T23:18:52Z","kind":"answer","payload":{"choice":"shorter-actions","comment":"'short' as in no compression, but still that the percieved time taken can be long - that is, the action \"read a book\" could for example take 30 seconds wall clock time, which in gameSeconds is GameTimeFactor*30 \nso->no pause ever, no compression ever"}}
+{"target":"licence","time":"2026-12-03T23:18:52Z","kind":"answer","payload":{"choice":null,"comment":"i own all assets and code, so i'm able to relicense at will. If it turns out to be good, maybe commercial"}}
+{"target":"actor-animation","time":"2026-12-03T23:18:52Z","kind":"answer","payload":{"choice":"live-composer","comment":"i'm unsure of the trade offs here"}}
+{"target":"first-slice","time":"2026-12-03T23:18:52Z","kind":"answer","payload":{"choice":"foundation","comment":"MP from the getgo - that is the \"selling point\" or raison d'etre of this incarnation"}}
+{"time":"2026-12-03T23:19:16Z","target":"sheet","kind":"lifecycle","payload":{"state":"applied"}}

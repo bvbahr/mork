@@ -20,8 +20,8 @@ The settled rulings are decision records; `dev-proc find` routes to them. The sh
   kits and capacities are content or config values.
 
 ## Alternatives considered
-Recorded in the decision records together with their rulings. The survey material is on the dert shelf
-(see STATE "Context & constraints").
+Recorded in the decision records together with their rulings. The survey material is in `riff/` beside
+this file.
 
 ## Risks & open questions
 - Skylight across cubic chunks: the known hard problem. Spike it early (milestone `founding-spikes`).

@@ -13,7 +13,7 @@ supersedes:
 # D-ZWUMAS525G6GUV2X Mods: sim surfaces are JSON and CEL; UI mods are player-installed Janet; servers never push code
 
 ## Context
-Skelly's content and mod design is its best part: content holds values and code holds mechanisms; the core game is a mod; typed field patches fail closed; CEL rules sit in typed Jsonnet envelopes. UI also needs to be moddable, and a declarative-only UI is hard to make expressive. An embedding probe of Janet (v1.43.1+, shelf `janet-embed.md`) found:
+Skelly's content and mod design is its best part: content holds values and code holds mechanisms; the core game is a mod; typed field patches fail closed; CEL rules sit in typed Jsonnet envelopes. UI also needs to be moddable, and a declarative-only UI is hard to make expressive. An embedding probe of Janet (v1.43.1+, run under milestone founding-spikes; `dev-proc dig U-SRAXZKE7Q7EQXJKP` finds its report) found:
 - A whitelist environment holds, as long as whitelisted macros are audited.
 - The interrupt stops bytecode loops but not long C built-ins (PEG backtracking).
 - Out-of-memory is fatal, but a soft limit plus interrupt plus VM reset works.

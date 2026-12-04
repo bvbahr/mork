@@ -34,7 +34,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 ## Context & constraints
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
-- The founding riff and both survey reports are on the dert shelf at `/opt/coding/share/mork/founding/`: `synthesis.md`, `harvest.md`, `siblings.md`, `protocol.md`.
+- The founding riff material is in `riff/` beside this file: the two survey reports (`harvest.md`, `siblings.md`), the synthesis of both, the protocol write-up, and the answered question sheets. It is reading material, to be deleted once founding-spikes settles what it informs; git keeps it.
 - Reference machine "turd1": an 11th-gen i7 laptop with Iris Xe graphics, the owner's daily driver. Hundreds of actors must be smooth on it.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `/scratch/$USER/mork`, never in /home.
@@ -44,7 +44,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
-- [ ] process: the founding riff lived in dert shelf files before the repo existed; decide whether shelf write-ups get folded into decision records or stay as reading material
+- [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
 
 ## Log
 - 2026-12-04 initialized from the founding riff (stack, determinism, time, mods, protocol, memory, lighting, darkness rulings)

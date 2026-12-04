@@ -45,4 +45,4 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Log
 - 2026-12-04 initialized
-- 2026-12-04 UI spike narrowed to Janet only, after the embedding probe (shelf: janet-embed.md; probe in /scratch/agent2/mork/janet-probe/)
+- 2026-12-04 UI spike narrowed to Janet only, after the embedding probe (report: janet-embed.md beside this file; probe in /scratch/agent2/mork/janet-probe/)

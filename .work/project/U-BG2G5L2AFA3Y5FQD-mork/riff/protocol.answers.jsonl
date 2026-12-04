@@ -1,0 +1,4 @@
+{"target":"static-alloc-scope","time":"2026-12-03T23:45:04Z","kind":"answer","payload":{"choice":"freeze-after-load","comment":"i'd say it's ok if we upfront allocate +N% over the estimate clamped to some percent of the system's total memory"}}
+{"target":"chunk-size","time":"2026-12-03T23:45:04Z","kind":"answer","payload":{"choice":"measure","comment":"i'm leaning 16 cubed, but we'll see after measurement"}}
+{"target":"lighting-with-chunks","time":"2026-12-03T23:45:04Z","kind":"answer","payload":{"choice":"yes-early","comment":null}}
+{"time":"2026-12-03T23:45:36Z","target":"sheet","kind":"lifecycle","payload":{"state":"applied"}}

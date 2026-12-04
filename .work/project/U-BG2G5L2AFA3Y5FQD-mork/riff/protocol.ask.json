@@ -1,0 +1,35 @@
+{
+  "title": "mork: protocol and memory follow-ups",
+  "intro": "From protocol.md beside this sheet. Three choices the next spikes depend on.",
+  "questions": [
+    {
+      "id": "static-alloc-scope",
+      "ask": "How far does TigerBeetle-style static allocation reach?",
+      "context": "Content size is known only after mods load; loaded terrain scales with players times interest volume; quinn and rapier allocate internally.",
+      "options": [
+        {"id": "freeze-after-load", "label": "Everything we own: init, load content, size the pools, then freeze. Third-party allocation is a named, measured exception. Tests assert zero allocations per tick", "why": "Captures the benefits without rewriting networking or physics"},
+        {"id": "strict", "label": "Strict: no runtime allocation anywhere, including dependencies (own transport and physics, or fork them)"},
+        {"id": "tick-only", "label": "Only the sim tick is allocation-free; everything else allocates normally"}
+      ]
+    },
+    {
+      "id": "chunk-size",
+      "ask": "What cubic chunk size, at half-metre blocks?",
+      "context": "Smaller chunks give finer interest and streaming but more chunks, headers and draw calls. Larger chunks mean more remeshing per edit and coarser interest.",
+      "options": [
+        {"id": "32", "label": "32 cubed (16 m)", "why": "A building storey or a basement fits; it matches typical meshing batch sizes"},
+        {"id": "16", "label": "16 cubed (8 m)"},
+        {"id": "measure", "label": "Decide in the stack-skeleton spike by measuring"}
+      ]
+    },
+    {
+      "id": "lighting-with-chunks",
+      "ask": "Should the lighting model be decided together with the chunk model, before slice 1?",
+      "context": "Skylight across cubic chunks is the known hard problem, and skylight was skelly's biggest rendering sink (about 81 commits). Light exposure may also be sim truth, for stealth.",
+      "options": [
+        {"id": "yes-early", "label": "Yes: riff lighting next, and spike skylight in cubic chunks early"},
+        {"id": "later", "label": "No: slice 1 uses flat or simple lighting; decide later"}
+      ]
+    }
+  ]
+}
