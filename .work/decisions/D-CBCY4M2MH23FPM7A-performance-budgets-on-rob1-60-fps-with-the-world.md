@@ -16,7 +16,7 @@ Every unit accounts for its performance (D-N7G7P7MV55V2NHX2) on rob1, the refere
 The owner set the frame: rob1 holds 60 fps in play, with the world rendered at 1280x720 and scaled to the screen; the UI draws at native resolution. The rest follows from that frame and the 30 Hz sim:
 - Client frame, 16.7 ms: GPU at most 14 ms p99 (terrain and its shadows 7, actors 4, UI and post 1, the rest headroom); main-thread CPU at most 8 ms p99, with no single system over 3 ms in any frame, so meshing and streaming stay off the main thread.
 - Server tick, 33.3 ms at 30 Hz: at most 8 ms p99 under the milestone's own load, a quarter, so the in-process single-player server and later hordes fit beside the client (B-5PIZLSVGDH6XIX45).
-- Memory: client at most 2 GiB resident and 1 GiB of GPU memory; the server's per-session block sized by content and frozen, its total stated at freeze.
+- Memory: client at most 2 GiB resident and 1 GiB of GPU memory; the client's blocks' total stated at each freeze (D-VJ4AJBXXRDPTBKNA); the server's memory sized from its declared capacities and frozen, its total stated at freeze.
 - Bandwidth per player: at most 256 kbit/s down in steady play and 64 kbit/s up; chunk streaming may burst to 8 Mbit/s while a player crosses new ground.
 - Startup and join: client to its first frame within 3 s; join to a playable view within 5 s on a LAN.
 Each is measured on rob1 by the foundation's instruments: GPU time stamps and the client's frame counters, the server's tick and bandwidth counters, resident memory at freeze, wall time from launch and from connect.
