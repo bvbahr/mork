@@ -25,12 +25,13 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
   - one shared flow field per pursued player.
 - Terrain and buildings are breakable by both enemies and players; bashing through is a costed edge.
 - Enemies are very dumb: they wander, and use the shared flow field once they have noticed a player.
-- Abstract hordes stay put while no player is joined.
+- Abstract hordes keep moving across the region graph whether or not any player is joined.
 
 ## Why
 - Plain data and tiers keep hundreds of actors within budget and deterministic per build. Tiers that follow position, never load timing, are skelly's lesson.
 - A shared flow field per target costs players × nearby cells rather than one search per zombie, which is what makes hundreds of pursuers affordable.
 - Everything breakable means no base is permanently safe. That serves dread, and sieges emerge from bash costs.
+- The world never pauses (D-SHEK7V45XSFBH4T5), and an empty server is no exception: players return to a world that has moved on.
 - Dumb enemies are cheaper and scarier in numbers. A smarter stalker (GOAP or similar) is far-future work.
 - Body abilities (climbing, jumping gaps, crawling, opening doors) are content-selected mechanisms. The initial set is small, but nothing rules any of them out later.
 
