@@ -19,11 +19,11 @@ success_criteria:
 The repo the game grows in: the real core, server and client, with the tasks, checks, CI and test instruments every later slice relies on from its first test.
 
 ## Scope
-In: TODO
-Out: TODO
+In: plan item 1 in the milestone's PLAN.md: the workspace, mise tasks, pre-commit check, CI, pillars, the skelly-assets pin, the link conditioner, tick and bandwidth counters, the crash log, and the first headless scenario test.
+Out: worldgen, streaming, gameplay; the composer (slice 3); budgets' values (task 2).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The stack is settled by D-EXHBTKQYWWCHTYMC, D-25NNWIRHCCKJBMSL and D-2ALCNHCOIESHETD5; `spike/stack` shows a working build to start from, as reference, not source. The suite stays under 120 s (D-LLHSP6UXEYNJMLBR). Build output goes under `MORK_BUILD`, set by each host; no repo file names a host path (the backlog note's scratch path is superseded by that).
 
 ### Origin
 Promoted from backlog: B-2J4566HC3KNGT5M5 Repo foundation: pillars, agent rules, mise tasks, CI, scratch build dirs
