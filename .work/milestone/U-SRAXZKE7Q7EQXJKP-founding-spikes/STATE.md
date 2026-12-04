@@ -7,8 +7,11 @@ owner:
 created: 2026-12-04
 success_criteria:
   - A C + sokol client linking the Rust shared core through cbindgen talks to a Rust server over QUIC on loopback, builds from mise tasks on Linux and cross-builds for Windows; the findings are recorded as a decision
+  - The stack spike also checks that worldgen output hashes identically on the Linux and Windows builds
+  - The stack spike also proves the memory phases, namely a process block at start, a per-session block sized after the server announces content and capacities, freeze, disconnect, and rejoin with different capacities
   - Chunk size (16³ or 32³) is chosen from relight, remesh and streaming costs measured on turd1, and recorded
-  - Skylight in cubic chunks (column height map plus capped flood), cascaded sun shadows and one shadow-casting flashlight have frame costs measured on turd1, and the lighting model is recorded
+  - Skylight in cubic chunks (column height map plus capped flood) and one shadow-casting flashlight have frame costs measured on turd1, and the lighting model is recorded; the skylight check covers an edit above the client's interest volume (the column height map as replicated data, or another answer the spike finds)
+  - 300 composed actors are drawn on turd1, with frame time and core compose time recorded, because the numbers are wanted from the start even though pathfinding and actions are what will be costly
   - A Dear ImGui inventory screen driven by embedded Janet, following the embedding recipe (pooled allocator, audited whitelist environment, sandbox, watchdog, soft limit and VM reset), is judged by the owner; its GC pauses and allocator behaviour are measured on turd1 and recorded
 ---
 
@@ -44,4 +47,5 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 owner (BR): UI mods are Janet, not Luau ("i'm leaning janet"), confirmed once the probe showed a sandbox and memory limit are feasible
+- 2026-12-04 owner (BR) accepted the review's spike changes: Linux-vs-Windows worldgen hash, memory phases, the skylight edit above the interest volume, 300 composed actors, and dropping cascaded sun shadows
 - 2026-12-04 UI spike narrowed to Janet only, after the embedding probe (report: janet-embed.md beside this file; probe in /scratch/agent2/mork/janet-probe/)
