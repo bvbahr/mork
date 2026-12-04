@@ -12,12 +12,13 @@ enum { DEFAULT_SHOT_FRAMES = 300, MIN_SHOT_FRAMES = 3, MIN_GESTURE_FRAMES = 24 }
 static bool usage(void) {
     fprintf(stderr, "usage: ui-spike [--script <panel.janet>] [--hud <hud.janet> [--open-inventory]] [--stats]\n"
                     "                [--content <items.json>]\n"
-                    "                [--shot <out.png> [--frames <n> | --seconds <s>]\n"
+                    "                [--shot <out.png> [--headless] [--frames <n> | --seconds <s>]\n"
                     "                 [--click <id> | --hover <id> | --menu <id> | --drag <id>,<id> | --drop <id>,<id>\n"
                     "                  | --double-click <id> | --type <id>,<text> | --keys <key>,<key>...]\n"
                     "                 [--half] [--rotate]]\n"
                     "a <key> is tab, up, down, left, right, enter or space\n"
-                    "an <id> is a node's :id keyword, or <grid>:<x>:<y> for a cell of an item grid\n");
+                    "an <id> is a node's :id keyword, or <grid>:<x>:<y> for a cell of an item grid\n"
+                    "--headless draws on a hardware GPU with no window; with none, it exits with status 3\n");
     return false;
 }
 
@@ -61,6 +62,10 @@ bool options_parse(int argc, char **argv, Options *options) {
             options->stats = true;
             continue;
         }
+        if (strcmp(argv[i], "--headless") == 0) {
+            options->headless = true;
+            continue;
+        }
         if (strcmp(argv[i], "--open-inventory") == 0) {
             options->open_inventory = true;
             continue;
@@ -96,7 +101,8 @@ bool options_parse(int argc, char **argv, Options *options) {
     bool shot = options->shot_path != NULL;
     bool gesture = options->gesture.kind != GESTURE_NONE;
     bool dragging = options->gesture.kind == GESTURE_DRAG || options->gesture.kind == GESTURE_DROP;
-    if ((gesture && !shot) || ((half || rotate) && !dragging)) return usage();
+    // A run with no window has no player, so it must end by itself.
+    if ((gesture && !shot) || (options->headless && !shot) || ((half || rotate) && !dragging)) return usage();
     options->gesture.half = half;
     options->gesture.rotate = rotate;
     int min_frames = gesture ? MIN_GESTURE_FRAMES : MIN_SHOT_FRAMES;

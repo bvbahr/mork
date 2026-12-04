@@ -4,7 +4,8 @@
 set -eu
 variant=${1:-normal}
 . "$(dirname "$0")/env.sh"
-[ -s "$deps/janet-amalg/janet.c" ] || { echo "build: no dependencies in $deps; run \`mise run setup\`" >&2; exit 1; }
+[ -s "$deps/janet-amalg/janet.c" ] && [ -f "$egl_include/EGL/egl.h" ] \
+    || { echo "build: no dependencies in $deps; run \`mise run setup\`" >&2; exit 1; }
 out=$spike_out/$variant
 mkdir -p "$out/obj"
 
@@ -21,9 +22,10 @@ case "$variant" in
     *) echo "unknown variant: $variant (normal|asan|tsan)" >&2; exit 2 ;;
 esac
 
-includes="-I$deps/sokol -I$deps/sokol/util -I$deps/dcimgui/src -I$deps/janet-amalg -I$deps/tlsf"
-# MORK_SCRIPT_POOL points Janet's allocator at the script pool (janet/janetconf.h).
-defines="-DSOKOL_GLCORE -DSOKOL_DISABLE_WAYLAND -DMORK_SCRIPT_POOL"
+includes="-I$deps/sokol -I$deps/sokol/util -I$deps/dcimgui/src -I$deps/janet-amalg -I$deps/tlsf -I$egl_include"
+# MORK_SCRIPT_POOL points Janet's allocator at the script pool (janet/janetconf.h). sokol_imgui
+# goes without sokol_app, which a headless run never starts.
+defines="-DSOKOL_GLCORE -DSOKOL_DISABLE_WAYLAND -DMORK_SCRIPT_POOL -DSOKOL_IMGUI_NO_SOKOL_APP"
 # sokol_app needs POSIX declarations such as clock_gettime, which strict C17 hides.
 vendor_c="-std=gnu17 -w $opt $sanitize_vendor $includes $defines"
 vendor_cxx="-std=c++17 -w $opt $sanitize_vendor -I$deps/dcimgui/src"
@@ -56,7 +58,7 @@ vendor "cc $tlsf_c" "$deps/tlsf/tlsf.c" "$out/obj/tlsf.o"
 for name in imgui imgui_draw imgui_tables imgui_widgets imgui_demo cimgui; do
     vendor "c++ $vendor_cxx" "$deps/dcimgui/src/$name.cpp" "$out/obj/$name.o"
 done
-for name in main ui_supervisor script_worker janet_host janet_env script_pool ui_tree ui_walk ui_leaves \
+for name in main surface egl imgui_window ui_supervisor script_worker janet_host janet_env script_pool ui_tree ui_walk ui_leaves \
     ui_items draw_list_render draw_slot draw_item node_id value_text view_model view_model_janet inventory_model triple_buffer \
     spsc_ring clocks frame_stats options shot shot_input png; do
     cc $own_c -c "$here/src/$name.c" -o "$out/obj/$name.o" &

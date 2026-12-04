@@ -2,8 +2,9 @@
 # Races between the render and script threads show up where they meet: events and intents,
 # reload, interrupt and abandonment. `tsan.sh <out dir>` runs those paths in the TSan build and counts its reports.
 set -u
+. "$(dirname "$0")/env.sh"
+render_shots tsan "$0" "$@"
 out=$1
-here=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
 run() {
     name=$1

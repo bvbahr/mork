@@ -23,6 +23,15 @@ grep -v '^#' "$here/deps.pin" | while read -r name url commit; do
     [ -n "$name" ] && fetch "$name" "$url" "$commit"
 done
 
+if [ "$(cat "$egl_include/commit" 2>/dev/null || true)" != "$egl_registry_commit" ]; then
+    for header in EGL/egl.h EGL/eglext.h EGL/eglplatform.h KHR/khrplatform.h; do
+        mkdir -p "$egl_include/$(dirname "$header")"
+        curl -fsSL -o "$egl_include/$header" "$egl_registry_url/$egl_registry_commit/api/$header"
+    done
+    echo "$egl_registry_commit" > "$egl_include/commit"
+fi
+echo "egl headers: at $egl_registry_commit"
+
 # Janet's documented build generates the single-file amalgamation and its header. The removal
 # flags must be in its conf before generation, since the boot image references the C functions,
 # so it builds from a copy of the pinned tree with the spike's conf in place of upstream's.

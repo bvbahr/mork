@@ -1,15 +1,14 @@
 #!/bin/sh
-# Builds, then runs the whole spike suite under one virtual X server and times it: the
-# adversarial scripts one per core, then the bench and the checks that take wall time, side by side.
-# `test.sh <out dir> [variant]`
+# Builds, then runs the whole spike suite and times it: the adversarial scripts one per core,
+# then the bench and the checks that take wall time, side by side. Its shots render headless on a
+# hardware GPU, or under one virtual X server on a host with none. `test.sh <out dir> [variant]`
 set -eu
 . "$(dirname "$0")/env.sh"
-if [ -z "${SHOT_DISPLAY:-}" ]; then
-    "$here/scripts/build.sh" "${2:-normal}"
-    exec "$here/scripts/xvfb.sh" "$0" "$@"
-fi
-started=$(date +%s.%N)
 out=$1 variant=${2:-normal}
+# Run again under a virtual X server, the render is settled and the client built.
+[ -n "${SHOT_RENDER:-}" ] || "$here/scripts/build.sh" "$variant"
+render_shots "$variant" "$0" "$@"
+started=$(date +%s.%N)
 mkdir -p "$out"
 status=0
 # The core's rules first: rog1's shared cases among them.
@@ -24,7 +23,8 @@ fi
 [ -n "$(grep -v ': client ok:' "$out/adversarial/adversarial.txt")" ] && status=1
 echo "adversarial: $(grep -c ': client ok:' "$out/adversarial/adversarial.txt") scripts ok"
 
-"$here/scripts/shot.sh" "$variant" "$out/bench.png" --script "$here/scripts/bench.janet" --frames 600 \
+# Bounded by time too: headless frames are so short that 600 of them leave the script a handful.
+"$here/scripts/shot.sh" "$variant" "$out/bench.png" --script "$here/scripts/bench.janet" --frames 600 --seconds 3 \
     > "$out/bench.log" 2>&1 &
 bench=$!
 pids=""
@@ -33,6 +33,7 @@ for check in reload abandon pause; do
     pids="$pids $!"
 done
 if wait "$bench" && ! grep -q '^ui script:' "$out/bench.log"; then echo "bench: ok"; else echo "bench: FAILED"; status=1; fi
+grep '^render:' "$out/bench.log" || true
 for pid in $pids; do wait "$pid" || status=1; done
 cat "$out/reload.txt" "$out/abandon.txt" "$out/pause.txt"
 echo "suite: $(echo "$(date +%s.%N) - $started" | bc | cut -d. -f1) s wall"

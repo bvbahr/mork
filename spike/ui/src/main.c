@@ -1,28 +1,35 @@
-// The spike's client: a sokol window whose ImGui UI comes from Janet scripts, each run on a thread
-// of its own (ui_supervisor): an always-on HUD and a panel, the inventory, shown on demand. This,
-// the render thread, never touches Janet: it draws the latest list each script thread finished,
-// whatever that thread is doing, and applies the intents they emit to its stand-in for the
-// server's model (inventory_model). Intents also go to stdout, one per line.
+// The spike's client: a sokol window, or a headless shot, whose ImGui UI comes from Janet scripts,
+// each run on a thread of its own (ui_supervisor): an always-on HUD and a panel, the inventory,
+// shown on demand. This, the render thread, never touches Janet: it draws the latest list each
+// script thread finished, whatever that thread is doing, and applies the intents they emit to its
+// stand-in for the server's model (inventory_model). Intents also go to stdout, one per line.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <GL/gl.h>
+
 #include "cimgui.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
-#include "sokol_glue.h"
 #include "sokol_imgui.h"
 #include "sokol_log.h"
 
 #include "clocks.h"
 #include "draw_list_render.h"
 #include "frame_stats.h"
+#include "imgui_window.h"
 #include "inventory_model.h"
 #include "options.h"
 #include "shot.h"
 #include "shot_input.h"
+#include "surface.h"
 #include "ui_supervisor.h"
 #include "view_model.h"
+
+// The status a headless run exits with when there is no hardware GPU, for its caller to run it
+// in a window instead.
+enum { EXIT_NO_GPU = 3 };
 
 // Each UI script's share of the client's memory and CPU. A script frame may average about one
 // frame at 60 Hz over 8 frames; past that it is interrupted, and 100 ms later abandoned.
@@ -61,6 +68,7 @@ static struct {
     ShotInput shot_input;
     int frame_index;
     int64_t started_ns;
+    int64_t last_frame_ns;
     bool shot_taken;
 } app;
 
@@ -82,10 +90,18 @@ static void start_ui(Ui *ui, const char *name, unsigned scope, const char *scrip
     }
 }
 
+// Says what draws the frames, for timings to be read against.
+static void print_render_path(void) {
+    printf("render: %s, %s\n", (const char *)glGetString(GL_RENDERER),
+           surface_windowed() ? "in a window" : "headless on a hardware GPU through EGL");
+}
+
 static void init(void) {
     app.started_ns = clock_wall_ns();
-    sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = slog_func});
+    app.last_frame_ns = app.started_ns;
+    sg_setup(&(sg_desc){.environment = surface_environment(), .logger.func = slog_func});
     simgui_setup(&(simgui_desc_t){.logger.func = slog_func});
+    if (app.options.stats) print_render_path();
     // The panel is played with the keyboard too: Tab and the arrows move between items.
     igGetIO()->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (!inventory_model_seed(&app.view_model, app.options.content_path)) exit(1);
@@ -134,7 +150,7 @@ static void handle_key(sapp_keycode key) {
 }
 
 static void event(const sapp_event *ev) {
-    simgui_handle_event(ev);
+    imgui_window_event(ev);
     if (ev->type == SAPP_EVENTTYPE_KEY_DOWN && !ev->key_repeat && !igGetIO()->WantTextInput) handle_key(ev->key_code);
 }
 
@@ -158,7 +174,7 @@ static void draw_status(const UiView *views[], int count) {
         any = any || views[v]->error[0] || views[v]->notice[0] || views[v]->list->cut != DRAW_CUT_NONE;
     }
     if (!any) return;
-    igSetNextWindowPos((ImVec2){10.0f, (float)sapp_height() - 150.0f}, ImGuiCond_Always);
+    igSetNextWindowPos((ImVec2){10.0f, igGetIO()->DisplaySize.y - 150.0f}, ImGuiCond_Always);
     igSetNextWindowSize((ImVec2){560.0f, 0.0f}, ImGuiCond_Always);
     if (igBegin("UI script status###mork_ui_status", NULL, ImGuiWindowFlags_NoCollapse)) {
         igPushTextWrapPos(0.0f);
@@ -220,27 +236,32 @@ static bool shot_due(void) {
 static void finish_shot_if_due(void) {
     if (!app.options.shot_path || app.shot_taken || !shot_due()) return;
     app.shot_taken = true;
-    if (!shot_save(app.options.shot_path, sapp_width(), sapp_height())) {
+    if (!shot_save(app.options.shot_path, surface_width(), surface_height())) {
         fprintf(stderr, "cannot save the shot to %s\n", app.options.shot_path);
     }
-    sapp_request_quit();
+    surface_quit();
 }
 
 static void frame(void) {
     app.frame_index++;
+    int64_t now = clock_wall_ns();
+    // ImGui takes a frame of no time as a fault.
+    double delta = clock_ns_to_ms(now - app.last_frame_ns) / 1000.0;
+    app.last_frame_ns = now;
     simgui_new_frame(&(simgui_frame_desc_t){
-        .width = sapp_width(),
-        .height = sapp_height(),
-        .delta_time = sapp_frame_duration(),
-        .dpi_scale = sapp_dpi_scale(),
+        .width = surface_width(),
+        .height = surface_height(),
+        .delta_time = delta > 0.0 ? delta : 1e-6,
+        .dpi_scale = surface_dpi_scale(),
     });
     shot_input_frame(&app.shot_input, app.frame_index);
     run_uis();
+    if (surface_windowed()) imgui_window_cursor();
     simgui_flush();
 
     sg_begin_pass(&(sg_pass){
         .action = {.colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {0.12f, 0.13f, 0.15f, 1.0f}}},
-        .swapchain = sglue_swapchain(),
+        .swapchain = surface_swapchain(),
     });
     simgui_draw();
     sg_end_pass();
@@ -248,16 +269,26 @@ static void frame(void) {
     finish_shot_if_due();
 }
 
-sapp_desc sokol_main(int argc, char *argv[]) {
-    if (!options_parse(argc, argv, &app.options)) exit(2);
-    return (sapp_desc){
-        .init_cb = init,
-        .frame_cb = frame,
-        .cleanup_cb = cleanup,
-        .event_cb = event,
+int main(int argc, char *argv[]) {
+    if (!options_parse(argc, argv, &app.options)) return 2;
+    SurfaceDesc desc = {
         .width = 1024,
         .height = 720,
-        .window_title = "mork ui spike",
-        .logger.func = slog_func,
+        .title = "mork ui spike",
+        .vsync = true,
+        .init = init,
+        .frame = frame,
+        .cleanup = cleanup,
+        .event = event,
     };
+    if (!app.options.headless) {
+        surface_run_window(&desc);
+        return 0;
+    }
+    switch (surface_run_headless(&desc)) {
+        case SURFACE_HEADLESS_DONE: return 0;
+        case SURFACE_NO_GPU: return EXIT_NO_GPU;
+        case SURFACE_GPU_FAILED: return 1;
+    }
+    return 1;
 }

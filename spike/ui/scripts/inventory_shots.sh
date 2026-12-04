@@ -1,12 +1,12 @@
 #!/bin/sh
 # Shoots the inventory and HUD in the states the owner judges them by:
-# `inventory_shots.sh <out dir>`. Each shot is its own client run, all at once under one X server.
-# Places are cells of the seeded inventory, as `grid:x:y`, or items by their seeded ids, as
-# `item-n`: 26 is the planks on the floor.
+# `inventory_shots.sh <out dir>`. Each shot is its own client run, all at once. Places are cells of
+# the seeded inventory, as `grid:x:y`, or items by their seeded ids, as `item-n`: 26 is the planks
+# on the floor.
 set -eu
-[ -n "${SHOT_DISPLAY:-}" ] || exec "$(dirname "$0")/xvfb.sh" "$0" "$@"
+. "$(dirname "$0")/env.sh"
+render_shots normal "$0" "$@"
 out=$1
-here=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
 cd "$here"
 

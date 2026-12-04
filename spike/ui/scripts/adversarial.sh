@@ -1,10 +1,10 @@
 #!/bin/sh
-# Runs every adversarial script headless in the given build (asan by default), one per core, and
+# Runs every adversarial script with no player in the given build (asan by default), one per core, and
 # reports how each ended, sorted by name. `adversarial.sh <out dir> [variant]`
 set -eu
-here=$(cd "$(dirname "$0")/.." && pwd)
-if [ -z "${SHOT_DISPLAY:-}" ]; then exec "$here/scripts/xvfb.sh" "$0" "$@"; fi
+. "$(dirname "$0")/env.sh"
 out=$1 variant=${2:-asan}
+render_shots "$variant" "$0" "$@"
 mkdir -p "$out"
 status=0
 ls "$here"/scripts/adversarial/*.janet "$here"/scripts/adversarial/*/*.janet |

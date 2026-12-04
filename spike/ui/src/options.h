@@ -33,6 +33,7 @@ typedef struct Options {
     const char *content_path; // the item kinds
     bool open_inventory;     // with a HUD, start with the panel shown; without one it always is
     const char *shot_path;   // where to save a screenshot before exiting; NULL to run until closed
+    bool headless;           // a shot drawn offscreen on a hardware GPU, with no window
     Gesture gesture;         // during a shot
     int frames;              // frames a shot draws at least before it is taken
     double seconds;          // if above 0, how long after start a shot is taken, at the earliest:
