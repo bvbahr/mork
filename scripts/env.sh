@@ -73,6 +73,14 @@ window_client() {
     shift 2
     client=$(variant_dir linux)/client-window
     if [ -n "${MORK_DISPLAY:-}" ]; then
+        # A screen that has gone to sleep holds presentation to about once a second, so its frames
+        # would measure the sleep: it is woken, and a run on one that stays asleep fails.
+        DISPLAY=$MORK_DISPLAY xset dpms force on || { echo "could not wake X display $MORK_DISPLAY" >&2; return 1; }
+        DISPLAY=$MORK_DISPLAY xset s reset
+        if DISPLAY=$MORK_DISPLAY xset q | grep -Eq 'Monitor is (Off|Standby|Suspend)'; then
+            echo "X display $MORK_DISPLAY stays asleep" >&2
+            return 1
+        fi
         render_path="window on X display $MORK_DISPLAY"
         DISPLAY=$MORK_DISPLAY timeout "$seconds" "$client" "$@" > "$log" 2>&1
     else
