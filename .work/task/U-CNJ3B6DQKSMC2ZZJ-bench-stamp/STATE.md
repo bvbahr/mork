@@ -9,7 +9,7 @@ success_criteria:
   - One shared stamp records the git commit, whether the checkout was clean (with a hash of the changes when not), the CPU model and cores, and the load around the run (load average and the busiest other processes, before and after)
   - The client logs its GL renderer, version and driver at start in every variant that opens a context, and the stamp carries the renderer that drew
   - bench.sh, the scenario timings, the shot and deploy's provenance all carry the stamp in their results; a measurement without one fails its check
-  - A deploy bench on rob1 shows the Radeon (radeonsi) as the renderer, and the same run without DRI_PRIME shows the iGPU, from the stamp alone
+  - A deploy shot on rob1 shows the Radeon (radeonsi) as the renderer, and the same run without DRI_PRIME shows the iGPU, from the stamp alone
 ---
 
 # task/bench-stamp
@@ -53,3 +53,4 @@ From deploy-rob1 (U-UWXOCE2NIZRQNM4X). Log GL_RENDERER, GL_VERSION and the drive
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 Opus review: identity must name the build, not the checkout; enforcement untested; Rust measurements unstamped; Windows GPU unnamed; load sampled around, not over, the run. Sent back to the coder. Criterion 4 names the shot, since bench is headless.
