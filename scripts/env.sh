@@ -41,3 +41,42 @@ client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
 # The optimised world scenarios are a third artefact, with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
+
+# server_start <log> [seconds]: starts the Linux server for one session on a free local port, logging
+# to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
+# a hung run cannot hold the machine. The server is stopped when the script exits.
+server_start() {
+    if [ -n "${2:-}" ]; then
+        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
+    else
+        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
+    fi
+    server_pid=$!
+    trap 'kill "$server_pid" 2> /dev/null || true' EXIT
+    address=""
+    for _ in $(seq 100); do
+        address=$(awk '/^listening /{print $2}' "$1")
+        [ -n "$address" ] && return 0
+        sleep 0.1
+    done
+    echo "the server did not start" >&2
+    cat "$1" >&2
+    exit 1
+}
+
+# window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
+# to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
+# software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
+# two apart, and returns the client's status.
+window_client() {
+    log=$1 seconds=$2
+    shift 2
+    client=$(variant_dir linux)/client-window
+    if [ -n "${MORK_DISPLAY:-}" ]; then
+        render_path="window on X display $MORK_DISPLAY"
+        DISPLAY=$MORK_DISPLAY timeout "$seconds" "$client" "$@" > "$log" 2>&1
+    else
+        render_path="window under Xvfb"
+        timeout "$seconds" xvfb-run -a -s "-screen 0 3840x2160x24" "$client" "$@" > "$log" 2>&1
+    fi
+}

@@ -19,7 +19,7 @@ mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$(variant_dir linux)/world-test" "$(world_identity linux)" "$(client_identity linux)" "$bundle/out/linux/"
 cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/release/"
 cp -R "$here/content" "$bundle/content"
-for script in env.sh stamp.sh bench.sh play.sh client-test.sh world.sh bundle-run.sh; do
+for script in env.sh stamp.sh bench.sh frame.sh play.sh client-test.sh world.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
 cp -R "$here/scripts/test-content" "$bundle/scripts/test-content"

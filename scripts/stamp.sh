@@ -9,9 +9,13 @@
 #   stamp.sh begin <file> <debug|release|asan> <pid> [identity file]...
 #                                   starts the stamp. The identity files are what the build wrote
 #                                   beside its binaries; without any, the checkout's own is taken
-#   stamp.sh end <file> <pid> <draws|headless> [client log]
-#                                   adds the load after the run and the GPU that drew, then verifies.
-#                                   A run that draws needs the client's `gpu` line in its log
+#   stamp.sh end <file> <pid> headless
+#   stamp.sh end <file> <pid> draws <client log> <render path>
+#                                   adds the load after the run, the GPU that drew and the way its
+#                                   frames reached a screen, then verifies. A run that draws needs the
+#                                   client's `gpu` line in its log, and names its render path: a window
+#                                   on a real display and one under a virtual X server are not the same
+#                                   measurement
 #   stamp.sh verify <file>...       fails unless every part is there and none is unknown
 #   stamp.sh verify-folder <folder> verifies every *.stamp under it, and fails when there is none
 set -eu
@@ -23,7 +27,7 @@ export LC_ALL=C
 # How many of the busiest other processes the stamp names.
 busiest=3
 parts="commit changes name checkout profile host cpu-model threads load-before busiest-before ticks-before
-    load-after busiest-after ticks-after others gpu"
+    load-after busiest-after ticks-after others gpu render-path"
 
 usage() {
     awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
@@ -170,11 +174,15 @@ end() {
     [ "$(awk '/^ticks-before / { print $5 }' "$file")" = "$pid" ] \
         || die "$file was begun by another script than $pid, so its CPU figures do not describe this run"
     case "$3" in
-        headless) gpu="gpu none: the headless client opens no graphics context" ;;
+        headless)
+            gpu="gpu none: the headless client opens no graphics context"
+            render_path="none: headless"
+            ;;
         draws)
             gpu=$(tr -d '\r' < "${4:?a run that draws needs the log of the client}" | grep -m1 '^gpu ') \
                 || die "the client logged no 'gpu' line, so the stamp cannot name what drew"
             check_gpu "$gpu"
+            render_path=${5:?a run that draws names its render path}
             ;;
         *) usage ;;
     esac
@@ -183,6 +191,7 @@ end() {
     {
         echo "$summary"
         echo "$gpu"
+        echo "render-path $render_path"
     } >> "$file"
     verify "$file"
 }
