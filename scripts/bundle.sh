@@ -26,12 +26,8 @@ for script in env.sh stamp.sh bench.sh frames.sh frame.sh frame-far.sh play.sh c
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
 cp -R "$here/scripts/test-content" "$here/scripts/test-content-skewed" "$bundle/scripts/"
-# Derived here, as the target has no node to derive them with; where env.sh's content_variant finds them.
-mkdir -p "$bundle/out/content-variants"
-for variant in "$here"/scripts/content-variants/*.json; do
-    name=$(basename "$variant" .json)
-    node "$here/scripts/content-variant.mjs" "$here/content" "$variant" "$bundle/out/content-variants/$name"
-done
+# The content variant frame-far.sh takes, derived here, as the target has no node to derive it with.
+content_variant_derive far-view "$bundle/out"
 
 {
     echo "$identity"

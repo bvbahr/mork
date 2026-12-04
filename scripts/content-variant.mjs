@@ -17,7 +17,7 @@ function changed(base, change, where) {
     const out = { ...base };
     for (const [key, value] of Object.entries(change)) {
         const at = `${where}.${key}`;
-        if (!(key in base)) {
+        if (!Object.hasOwn(base, key)) {
             throw new Error(`the variant changes ${at}, which the content does not have`);
         }
         out[key] = isObject(value) && isObject(base[key]) ? changed(base[key], value, at) : value;

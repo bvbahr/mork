@@ -84,18 +84,24 @@ server_log_address() {
     return 1
 }
 
+# content_variant_derive <name> <out>: derives the shipped content as
+# scripts/content-variants/<name>.json changes it into <out>/content-variants/<name>, where
+# content_variant looks for it in a checkout's or a bundle's out folder. Needs node.
+content_variant_derive() {
+    mkdir -p "$2/content-variants"
+    node "$here/scripts/content-variant.mjs" "$here/content" "$here/scripts/content-variants/$1.json" \
+        "$2/content-variants/$1"
+}
+
 # content_variant <name>: prints the folder of the shipped content as scripts/content-variants/<name>.json
 # changes it. A checkout derives it afresh, so it follows the content; a bundle, which has no node
 # to derive it with, holds the one derived when it was assembled (bundle.sh).
 content_variant() {
-    content_variant_dir=$out/content-variants/$1
     if [ -f "$here/scripts/content-variant.mjs" ]; then
-        mkdir -p "$out/content-variants"
-        node "$here/scripts/content-variant.mjs" "$here/content" "$here/scripts/content-variants/$1.json" \
-            "$content_variant_dir" || return 1
+        content_variant_derive "$1" "$out" || return 1
     fi
-    [ -d "$content_variant_dir" ] || { echo "no content variant $1 in $out/content-variants" >&2; return 1; }
-    echo "$content_variant_dir"
+    [ -d "$out/content-variants/$1" ] || { echo "no content variant $1 in $out/content-variants" >&2; return 1; }
+    echo "$out/content-variants/$1"
 }
 
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging

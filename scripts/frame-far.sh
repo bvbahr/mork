@@ -7,4 +7,5 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
-frames_run frame-far "${1:-$frames_standing_ticks}" unsynced --content "$(content_variant far-view)"
+far_view=$(content_variant far-view)
+frames_run frame-far "${1:-$frames_standing_ticks}" unsynced --content "$far_view"
