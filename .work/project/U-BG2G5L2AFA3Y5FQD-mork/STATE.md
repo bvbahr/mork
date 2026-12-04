@@ -62,3 +62,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-04 drive: closed server-sim-decision (D-NQZOY45L24TQMRQ7); world server rework is B-MUUEVTDCI6YLCOR6
 - 2026-12-04 drive: closed luau-probe on the owner's call (D-XWZZ4ZLC54CTEBWR)
 - 2026-12-04 drive: merged and closed instruments; every budget measured on rob1, first frame over on the GPU wake
+- 2026-12-04 drive: merged and closed slice 5a handshake (U-ZRGUEZO4N3XSB6MC); composer merging main on top
