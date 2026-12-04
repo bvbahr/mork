@@ -28,10 +28,12 @@ TODO: what is already true, what must stay true, resources available.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+- Confirm turd1's draw cost on a headless run: its 8.75 ms came from a window on a composited desktop, which inflated chunk-light's GPU pass about sixfold. The crowd submits 733k triangles a frame for about 50k fragments, so a draw still slow headless is bound by vertices and triangles, not fill; distance LOD is then the lever.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - gpc21, RTX 3080 Ti headless through EGL, fixtures rebuilt from skelly-assets v0.16.0 by the pipeline's own mob build (the bogling's grouped clip paths, the 3.75 s breathing): conformance max error 3.0e-12 (orchestrated 2.8e-12); 300 actors compose p50 626 us in frames, 806 us in the bench; frame interval p50 915 us, p99 1429 us; draw 153 us and palette upload 150 us on the GPU.
+- gpc21, the crowd draw's pipeline statistics per frame: 1.47M vertex shader invocations (the meshes' unique vertices, so no shading is repeated), 733k triangles, all inside the frustum, and about 50k fragments, 5% of the 1280x720 target.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
