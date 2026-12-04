@@ -15,7 +15,9 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A clean clone's steps take about 70 s locally, tool installs not counted; twice that is too
+    # tight to be safe before a first run on GitHub shows the install time. Tighten it then.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: System packages
@@ -30,7 +32,8 @@ jobs:
 
   windows:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The cross-build takes about 30 s on a warm dependency cache and about 90 s without one.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: System packages
