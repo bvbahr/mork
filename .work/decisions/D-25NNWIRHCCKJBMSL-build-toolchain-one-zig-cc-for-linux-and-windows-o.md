@@ -38,4 +38,4 @@ The stack spike built the C client, the Rust core and the server for Linux and W
 - Drop `panic = "abort"` from the cargo profiles. The panic hook aborts before unwinding anyway, and the setting makes test builds compile every dependency twice.
 - Real Windows, not wine, is proven in CI; until then the Windows build is unproven (backlog).
 - The build host needs the X11 and GL development headers; list them as prerequisites.
-- Build output and the zig cache live under scratch, not home.
+- Where build output and the zig and cargo caches live is a per-host choice, made in the ignored `mise.local.toml`, not in the repo.
