@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "janet.h"
 #include "janet_env.h"
 #include "script_pool.h"
 #include "ui_tree.h"
@@ -30,8 +31,9 @@ static struct {
     JanetTable *env;
     JanetFunction *ui;
     JanetFiber *fiber;             // reused for every call to `ui`, rooted
-    Janet tree;                    // the frame's tree, rooted until the frame ends
+    Janet tree;                    // the last frame's tree, rooted until the next one replaces it
     bool has_tree;
+    UiTreeBuilder builder;         // its click targets point into the tree
     bool parked;                   // stopped until the file changes
     jmp_buf unwind;                // where an exhausted pool unwinds to
     char error[1024];
@@ -78,6 +80,7 @@ static void vm_discard(bool consistent) {
     host.ui = NULL;
     host.fiber = NULL;
     host.has_tree = false;
+    ui_tree_forget_targets(&host.builder);
 }
 
 // Stops a script that overran: a fresh VM, and the script parked until its file changes.
@@ -247,7 +250,7 @@ static Janet view_model_value(const ViewModel *vm) {
     return janet_wrap_struct(janet_struct_end(fields));
 }
 
-static bool call_ui(const ViewModel *vm, Janet *tree) {
+static bool call_ui(const ViewModel *vm, DrawList *list) {
     Janet argv[1] = {view_model_value(vm)};
     if (!host.fiber) {
         host.fiber = janet_fiber(host.ui, 64, 1, argv);
@@ -270,35 +273,35 @@ static bool call_ui(const ViewModel *vm, Janet *tree) {
         return false;
     }
 
+    if (host.has_tree) janet_gcunroot(host.tree);
     janet_gcroot(out);
     host.tree = out;
     host.has_tree = true;
     host.error[0] = '\0';
-    *tree = out;
+    ui_tree_build(&host.builder, out, list);
     return true;
 }
 
-bool janet_host_frame(const ViewModel *vm, Janet *tree) {
+bool janet_host_frame(const ViewModel *vm, DrawList *list) {
     if (host.parked || !host.ui) return false;
     if (setjmp(host.unwind)) {
         stop_exhausted("`ui`");
         return false;
     }
     script_pool_set_unwind(&host.unwind);
-    bool ok = call_ui(vm, tree);
+    bool ok = call_ui(vm, list);
     script_pool_set_unwind(NULL);
     return ok;
 }
 
-void janet_host_describe(Janet value, char *out, size_t size) {
-    value_text(value, out, size);
+bool janet_host_click(uint64_t id, char *intent, size_t size) {
+    Janet on_click;
+    if (!ui_tree_target(&host.builder, id, &on_click)) return false;
+    value_text(on_click, intent, size);
+    return true;
 }
 
 void janet_host_end_frame(void) {
-    if (host.has_tree) {
-        janet_gcunroot(host.tree);
-        host.has_tree = false;
-    }
     janet_collect();
 }
 

@@ -4,7 +4,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "janet.h"
+#include <stdint.h>
+
+#include "draw_list.h"
 #include "view_model.h"
 
 // The Janet VM that runs one UI script, kept safe for the client:
@@ -32,15 +34,16 @@ void janet_host_shutdown(void);
 // of that load; the first call loads it.
 void janet_host_reload_if_changed(void);
 
-// Calls `ui` with `vm`, unless the script failed to load or is parked. On success stores the
-// tree, which stays alive until janet_host_end_frame(), and returns true. On failure returns
-// false and janet_host_error() says why.
-bool janet_host_frame(const ViewModel *vm, Janet *tree);
+// Calls `ui` with `vm`, unless the script failed to load or is parked, and builds its tree into
+// `list`. The tree is kept until the next frame's replaces it, for clicks on the list. On failure
+// returns false and janet_host_error() says why.
+bool janet_host_frame(const ViewModel *vm, DrawList *list);
 
-// Formats a value from this frame's tree, such as an intent, into `out`, cut to fit.
-void janet_host_describe(Janet value, char *out, size_t size);
+// Writes the intent a click on button `id` of the last built list emits; false when the button
+// is gone or emits nothing.
+bool janet_host_click(uint64_t id, char *intent, size_t size);
 
-// Releases the frame's tree and collects garbage, as the frame's last use of the VM.
+// Collects garbage, as the frame's last use of the VM.
 void janet_host_end_frame(void);
 
 // The last failure, as a NUL-terminated message; empty when the last frame succeeded.

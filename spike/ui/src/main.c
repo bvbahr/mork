@@ -2,6 +2,7 @@
 // UI emits go to stdout, one per line.
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "cimgui.h"
 #include "sokol_app.h"
@@ -11,11 +12,12 @@
 #include "sokol_log.h"
 #include "sokol_time.h"
 
+#include "draw_list_render.h"
 #include "frame_stats.h"
 #include "janet_host.h"
+#include "node_id.h"
 #include "options.h"
 #include "shot.h"
-#include "ui_tree.h"
 #include "view_model.h"
 
 // The frame a shot's click is injected on: by then the button has been laid out and located.
@@ -32,7 +34,8 @@ static struct {
     Options options;
     void *script_block;
     ViewModel view_model;
-    UiWalk walk;
+    DrawList list;
+    DrawInput input;
     FrameStats stats;
     int frame_index;
     bool click_injected;
@@ -55,7 +58,11 @@ static void init(void) {
         .load_budget_ms = SCRIPT_LOAD_BUDGET_MS,
     });
     app.view_model = (ViewModel){.player_name = "Ana", .item_count = 3};
-    app.walk = (UiWalk){.locate_id = app.options.click_id};
+    if (app.options.click_id) {
+        app.input.locate = true;
+        app.input.locate_id = node_id_explicit(NODE_ID_KEYWORD, (const uint8_t *)app.options.click_id,
+                                               strlen(app.options.click_id));
+    }
 }
 
 static void cleanup(void) {
@@ -75,12 +82,12 @@ static void event(const sapp_event *ev) {
 static void inject_click_if_due(void) {
     if (!app.options.click_id || app.click_injected || app.frame_index < CLICK_FRAME) return;
     app.click_injected = true;
-    if (!app.walk.located) {
-        fprintf(stderr, "--click: no button with id %s\n", app.options.click_id);
+    if (!app.input.located) {
+        fprintf(stderr, "--click: no button with id :%s\n", app.options.click_id);
         return;
     }
     ImGuiIO *io = igGetIO();
-    ImGuiIO_AddMousePosEvent(io, app.walk.located_x, app.walk.located_y);
+    ImGuiIO_AddMousePosEvent(io, app.input.located_x, app.input.located_y);
     ImGuiIO_AddMouseButtonEvent(io, 0, true);
     ImGuiIO_AddMouseButtonEvent(io, 0, false);
 }
@@ -97,12 +104,11 @@ static void draw_script_error(const char *message) {
 }
 
 static void print_intents(void) {
-    char line[1024];
-    for (int i = 0; i < app.walk.intent_count; i++) {
-        janet_host_describe(app.walk.intents[i], line, sizeof line);
-        printf("%s\n", line);
+    char intent[1024];
+    for (int i = 0; i < app.input.click_count; i++) {
+        if (janet_host_click(app.input.clicks[i], intent, sizeof intent)) printf("%s\n", intent);
     }
-    if (app.walk.intents_dropped) fprintf(stderr, "dropped %d intents this frame\n", app.walk.intents_dropped);
+    if (app.input.clicks_dropped) fprintf(stderr, "dropped %d clicks this frame\n", app.input.clicks_dropped);
     fflush(stdout);
 }
 
@@ -110,15 +116,15 @@ static double lap_ms(uint64_t *since) {
     return stm_ms(stm_laptime(since));
 }
 
+// A failed frame leaves the last good list, drawn disabled under the error.
 static void draw_ui(void) {
     janet_host_reload_if_changed();
     uint64_t lap = stm_now();
-    Janet tree;
-    bool ok = janet_host_frame(&app.view_model, &tree);
+    bool ok = janet_host_frame(&app.view_model, &app.list);
     frame_stats_record(&app.stats, PHASE_SCRIPT, lap_ms(&lap));
+    draw_list_render(&app.list, !ok, &app.input);
+    frame_stats_record(&app.stats, PHASE_WALK, lap_ms(&lap));
     if (ok) {
-        ui_tree_draw(tree, &app.walk);
-        frame_stats_record(&app.stats, PHASE_WALK, lap_ms(&lap));
         print_intents();
     } else {
         draw_script_error(janet_host_error());

@@ -42,7 +42,8 @@ vendor "cc $tlsf_c" "$deps/tlsf/tlsf.c" "$out/obj/tlsf.o"
 for name in imgui imgui_draw imgui_tables imgui_widgets imgui_demo cimgui; do
     vendor "c++ $vendor_cxx" "$deps/dcimgui/src/$name.cpp" "$out/obj/$name.o"
 done
-for name in main janet_host janet_env script_pool watchdog frame_stats ui_tree value_text options shot png; do
+for name in main janet_host janet_env script_pool watchdog frame_stats ui_tree draw_list_render node_id \
+    value_text options shot png; do
     cc $own_c -c "$here/src/$name.c" -o "$out/obj/$name.o" &
     pids="$pids $!"
 done
