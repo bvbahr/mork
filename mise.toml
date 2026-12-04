@@ -5,8 +5,9 @@ rust = { version = "1.99.1", profile = "minimal", targets = "x86_64-pc-windows-g
 # The C compiler and linker for both Linux and Windows builds, through `zig cc`.
 zig = "0.17.1"
 # Generates the shared core's C header. Prebuilt, since cbindgen is not in mise's registry and
-# the only x86-64 asset is Ubuntu's; it sits ahead of any system cbindgen on PATH.
-"github:mozilla/cbindgen" = { version = "0.29.4", asset_pattern = "cbindgen-ubuntu22.04" }
+# the only x86-64 asset is Ubuntu's; it sits ahead of any system cbindgen on PATH. The asset is a
+# bare binary named after the distro, which newer mise keeps as its name, so `bin` names it.
+"github:mozilla/cbindgen" = { version = "0.29.4", asset_pattern = "cbindgen-ubuntu22.04", bin = "cbindgen" }
 
 [env]
 # Every build writes under MORK_BUILD. It defaults to the checkout's ignored build/ folder; a host
