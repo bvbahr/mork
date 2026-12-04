@@ -20,4 +20,4 @@ A content variant names only the values it changes, is derived from the shipped 
 A copy drifts silently; a variant that names only its difference always measures the shipped content with that one change, and a renamed value fails it at once.
 
 ## Consequences
-TODO: what this makes easier, harder, or forbidden from now on.
+No run or test keeps a copied content file; deriving a variant needs node where the run starts, so a bundle carries its variants already derived.
