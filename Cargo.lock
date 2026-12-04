@@ -354,6 +354,7 @@ dependencies = [
 name = "mork-server"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "mork-capi",
  "mork-core",
  "tokio",

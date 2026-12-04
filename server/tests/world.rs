@@ -9,27 +9,39 @@ mod support;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use mork_capi::state::MorkConnState;
 use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
+use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::block::LAMP;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
-use support::{STEP_LIMIT, ScriptedClient, start_server};
+use support::{STEP_LIMIT, ScriptedClient, start_server, start_server_with};
 
 const CLIENTS: usize = 3;
 /// A window of chunks: wide enough to stream a burst, small enough to keep the suite short.
 const SIDE: i32 = 4;
 const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 64, spare_slots: 16 };
+const TICK_HZ: u32 = 30;
 /// The tick budget is for the optimised server; an unoptimised build is held to its period, which
 /// is what keeping its rate means. `cargo test --release` holds it to the budget.
-const TICK_P99_LIMIT: Duration =
-    if cfg!(debug_assertions) { Duration::from_millis(50) } else { Duration::from_millis(8) };
+const TICK_P99_LIMIT: Duration = if cfg!(debug_assertions) {
+    Duration::from_nanos(1_000_000_000 / TICK_HZ as u64)
+} else {
+    Duration::from_millis(8)
+};
+/// The world's work off the tick: a chunk's generation, and the scans of a subscription and an
+/// edit. It runs beside the tick, so only its sum with the tick's work has to fit the period.
+const WORLD_WORK_P99_LIMIT: Duration =
+    if cfg!(debug_assertions) { Duration::from_millis(100) } else { Duration::from_millis(8) };
 /// A player's steady downstream budget.
 const STEADY_KBIT_LIMIT: u64 = 256;
-/// The burst budget, to which the transport's headers add a little.
-const BURST_KBIT_LIMIT: u64 = 8_800;
+/// The burst budget (D-CBCY4M2MH23FPM7A), counted in the bytes the wire carries, headers included.
+const BURST_KBIT_LIMIT: u64 = 8_000;
+/// Edits one chunk takes within one tick, which the clients chain instead of fetching the chunk again.
+const EDITS_IN_ONE_TICK: i32 = 3;
 const SAMPLE_EVERY: Duration = Duration::from_millis(20);
 const STEADY_SPAN: Duration = Duration::from_secs(1);
 
@@ -52,7 +64,7 @@ struct Scenario {
 
 impl Scenario {
     fn start(link: impl Fn(u64) -> Option<LinkConditions>) -> Self {
-        let server = start_server(30, link(100));
+        let server = start_server(TICK_HZ, link(100));
         let clients = (0..CLIENTS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
         Self { server, clients, truth: HashMap::new(), peak_kbit: 0 }
     }
@@ -111,6 +123,19 @@ impl Scenario {
         applied
     }
 
+    /// Edits `EDITS_IN_ONE_TICK` voxels of one chunk back to back, faster than a tick, so a client
+    /// hears of a chunk's next version while it is still building the one before.
+    fn edit_chunk_in_one_tick(&mut self, pos: ChunkPos, first_salt: i32) -> usize {
+        let mut applied = 0;
+        for salt in first_salt..first_salt + EDITS_IN_ONE_TICK {
+            if let Some(edit) = self.server.edit(voxel_in(pos, salt), LAMP).expect("the edit is allowed") {
+                self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
+                applied += 1;
+            }
+        }
+        applied
+    }
+
     /// The downstream rate of the busiest connection over `STEADY_SPAN` of nothing happening.
     fn steady_kbit(&mut self) -> u64 {
         let before = self.server.stats().connections;
@@ -134,16 +159,22 @@ impl Scenario {
         // The same chunks again: each is now at version 1 on every client, so these edits chain.
         edits += self.edit_chunks(12, 1);
         self.settle("the second edits");
+        edits += self.edit_chunk_in_one_tick(window()[0], 2);
+        self.settle("the edits made within one tick");
         for (pos, state) in &self.truth {
             assert_eq!(self.server.chunk_state(*pos), *state, "the scenario's own books and the server disagree");
         }
         let steady = self.steady_kbit();
         let (mut applied, mut refetches, mut differing) = (0, 0, 0);
         for client in &mut self.clients {
-            let world = client.view().world;
+            let view = client.view();
+            let (world, workers) = (view.world, view.workers);
             (applied, refetches, differing) =
                 (applied + world.edits_applied, refetches + world.refetches, differing + world.digests_differing);
             assert_eq!(world.chunks_resident as usize, window().len());
+            assert_eq!(world.wants_refused, 0, "the window is inside the world and the limits");
+            // No chunk came out with a hash other than the server's, and none was malformed.
+            assert_eq!((workers.mismatched, workers.failed), (0, 0), "{workers:?}");
         }
         let (service, latency) = self.clients[0].worker_timings();
         println!("workers: job {service}; request to done {latency}");
@@ -164,20 +195,23 @@ impl Scenario {
     fn finish(self, measured: &Measured) {
         let stats = self.server.stop();
         let p99 = stats.busy.percentile(0.99);
+        let work_p99 = stats.world_work.percentile(0.99);
         println!(
             "world: {} chunks x {CLIENTS} clients streamed in {:?}; peak {} kbit/s, steady {} kbit/s; \
-             tick work {}; edits {} applied by clients {}, refetches {}, digests differing {}",
+             tick work {}; off-tick work {}; edits {} applied by clients {}, refetches {}, digests differing {}",
             window().len(),
             measured.streamed_in,
             self.peak_kbit,
             measured.steady,
             stats.busy,
+            stats.world_work,
             measured.edits,
             measured.applied,
             measured.refetches,
             measured.differing
         );
         assert!(p99 <= TICK_P99_LIMIT, "tick p99 is {p99:?}: {}", stats.busy);
+        assert!(work_p99 <= WORLD_WORK_P99_LIMIT, "off-tick work p99 is {work_p99:?}: {}", stats.world_work);
         assert!(self.peak_kbit <= BURST_KBIT_LIMIT, "streamed at {} kbit/s", self.peak_kbit);
         assert!(measured.steady <= STEADY_KBIT_LIMIT, "steady state costs {} kbit/s", measured.steady);
         assert_eq!(stats.missed_ticks, 0);
@@ -202,4 +236,67 @@ fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
     assert!(measured.refetches > 0, "no edit was lost on a link that loses a fifth");
     assert!(measured.differing > 0, "no digest ever caught a client out");
     scenario.finish(&measured);
+}
+
+/// Leaving while the reader waits for a buffer of the inbox must not lose that buffer: each visit
+/// ends like that, one more than the inbox has buffers, and a last one must still stream in whole.
+#[test]
+fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
+    let server = start_server(TICK_HZ, None);
+    let chunks: Vec<ChunkPos> = window().into_iter().take(INBOX_BUFFERS + 4).collect();
+    for pos in &chunks {
+        server.edit(voxel_in(*pos, 0), LAMP).expect("the edit is allowed");
+    }
+    let mut client = ScriptedClient::start(None);
+    let visit = |client: &mut ScriptedClient| {
+        client.connect(server.local_addr());
+        client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        client.begin_world(&SPEC);
+        for pos in &chunks {
+            client.want(*pos);
+        }
+    };
+    for _ in 0..=INBOX_BUFFERS {
+        visit(&mut client);
+        // Unpumped, the answers fill the inbox, and the reader waits for a buffer to be freed.
+        std::thread::sleep(Duration::from_millis(150));
+        client.disconnect();
+        client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+        client.end_world();
+    }
+    visit(&mut client);
+    client.pump_until("every chunk", |view| view.world.chunks_resident as usize == chunks.len());
+}
+
+#[test]
+fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_others_are_unaffected() {
+    const LIMIT: usize = 4;
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.world.max_subscriptions = u32::try_from(LIMIT).expect("a small limit");
+        content
+    });
+    let mut greedy = ScriptedClient::start(None);
+    let mut modest = ScriptedClient::start(None);
+    for client in [&mut greedy, &mut modest] {
+        client.connect(server.local_addr());
+        client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        client.begin_world(&SPEC);
+    }
+    let chunks = window();
+    for pos in &chunks[..LIMIT + 2] {
+        greedy.want(*pos);
+    }
+    for pos in &chunks[..LIMIT] {
+        modest.want(*pos);
+    }
+    // The limit is each client's own: the modest one holds what the greedy one holds, whole.
+    modest.pump_until("the modest client's chunks", |view| view.world.chunks_resident as usize == LIMIT);
+    greedy.pump_until("the refusals and the chunks", |view| {
+        view.world.wants_refused == 2 && view.world.chunks_resident as usize == LIMIT
+    });
+    let view = greedy.view();
+    assert_eq!(view.world.chunks_resident as usize, LIMIT);
+    assert_eq!(view.state, MorkConnState::Connected, "a refusal is an answer, not a violation");
+    assert_eq!(modest.view().world.wants_refused, 0);
+    assert_eq!(server.stats().sessions_ended_lost, 0);
 }

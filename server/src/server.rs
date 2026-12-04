@@ -1,6 +1,5 @@
 //! The server: accepts sessions over the core's transport, runs the tick loop, and counts both.
 
-use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -19,7 +18,9 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
+use crate::pacer::Pacer;
 use crate::stats::{Counters, ServerStats};
+use crate::wants::WantQueue;
 use crate::world::World;
 
 /// How long a stopping server waits for its tasks.
@@ -33,6 +34,10 @@ pub struct ServerOptions {
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
     pub stop_after_sessions: Option<u64>,
+    /// Never leaves the server: loot, spawns and container contents are placed from it. It is
+    /// not content, because content is shared; the one who starts the server gives it, or lets
+    /// it be drawn at random.
+    pub secret_seed: u64,
 }
 
 /// What the tasks share.
@@ -48,7 +53,7 @@ struct Context {
 
 impl Context {
     fn snapshot(&self) -> ServerStats {
-        self.stats.snapshot(self.link.snapshot(), self.world.traffic())
+        ServerStats { world_work: self.world.work(), ..self.stats.snapshot(self.link.snapshot(), self.world.traffic()) }
     }
 }
 
@@ -61,8 +66,12 @@ pub struct Server {
 
 impl Server {
     pub fn start(options: ServerOptions) -> io::Result<Self> {
-        let runtime =
-            Builder::new_multi_thread().worker_threads(options.content.threads as usize).enable_all().build()?;
+        // Generation is the runtime's only blocking work, so its thread limit is the generation pool.
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(options.content.threads as usize)
+            .max_blocking_threads(options.content.world.generation_threads as usize)
+            .enable_all()
+            .build()?;
         let listener = {
             let _entered = runtime.enter();
             Listener::bind(
@@ -181,28 +190,45 @@ async fn join(session: &mut Session, context: &Context) -> Result<u64, Failure> 
     Ok(id)
 }
 
-/// Answers the client's wants, no faster than the content's stream rate, until it leaves.
+/// Answers the client's wants, paced to the content's stream rate on the wire, until it leaves. A
+/// want the world refuses is answered with the refusal, and the client stays.
 async fn serve(session: &mut Session, context: &Context, id: u64) -> SessionEnd {
     let stream_kbit = u64::from(context.options.content.world.stream_kbit_per_s);
-    let mut wants = VecDeque::new();
-    let mut next_send = Instant::now();
+    let mut wants = WantQueue::default();
+    let mut pacer = Pacer::new(stream_kbit, Instant::now());
     loop {
         tokio::select! {
             message = session.next_message() => match message {
-                Ok(Message::Want { pos, full }) if context.world.subscribe(id, pos) => wants.push_back((pos, full)),
+                Ok(Message::Want { pos, full }) => match context.world.subscribe(id, pos) {
+                    Ok(()) => {
+                        if wants.is_empty() {
+                            pacer.rest(Instant::now(), session.traffic().sent_bytes);
+                        }
+                        wants.push(pos, full);
+                    }
+                    Err(reason) => {
+                        if session.send(&Message::Refused { pos, reason }).await.is_err() {
+                            return SessionEnd::Lost;
+                        }
+                    }
+                },
                 Ok(Message::Bye) => return SessionEnd::Clean,
                 _ => return SessionEnd::Lost,
             },
-            () = sleep_until(next_send), if !wants.is_empty() => {
-                let (pos, full) = wants.pop_front().expect("guarded by the branch condition");
-                let answer = context.world.answer(id, pos, full).await;
-                let sent = answer.encode().len() as u64;
-                if session.send(&answer).await.is_err() {
-                    return SessionEnd::Lost;
+            () = sleep_until(pacer.due()), if !wants.is_empty() => {
+                // What the wire has carried since the last answer may put the next one off.
+                pacer.observe(session.traffic().sent_bytes);
+                if pacer.due() > Instant::now() {
+                    continue;
                 }
+                let (pos, full) = wants.pop().expect("guarded by the branch condition");
+                let answer = context.world.answer(id, pos, full).await;
+                let Ok(sent) = session.send(&answer).await else {
+                    return SessionEnd::Lost;
+                };
+                let sent = sent as u64;
                 context.stats.chunk_served(sent);
-                // One answer's bytes take as long on the wire as the stream rate says.
-                next_send = Instant::now().max(next_send) + Duration::from_micros(sent * 8000 / stream_kbit);
+                pacer.charge(Instant::now(), sent);
             }
         }
     }

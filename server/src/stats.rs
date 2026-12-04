@@ -33,6 +33,9 @@ pub struct ServerStats {
     pub lateness: Distribution,
     /// How long each tick's work took.
     pub busy: Distribution,
+    /// How long the world's work off the tick took: generating an answer, and the scans of a
+    /// subscription and of an edit.
+    pub world_work: Distribution,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
@@ -133,6 +136,7 @@ impl Counters {
             missed_ticks: self.missed_ticks.load(Relaxed),
             lateness: self.lateness.snapshot(),
             busy: self.busy.snapshot(),
+            world_work: Distribution::default(),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
@@ -158,6 +162,7 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick: ticks {} missed {}", self.ticks, self.missed_ticks)?;
         writeln!(f, "tick lateness: {}", self.lateness)?;
         writeln!(f, "tick busy: {}", self.busy)?;
+        writeln!(f, "world work: {}", self.world_work)?;
         writeln!(
             f,
             "sessions: started {} clean {} lost {}",

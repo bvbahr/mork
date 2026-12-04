@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
-use mork_capi::state::{self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkView};
+use mork_capi::state::{
+    self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkSessionState, MorkView,
+};
 use mork_core::content::{Content, ServerContent};
 use mork_core::metrics::Distribution;
 use mork_core::net::LinkConditions;
@@ -30,7 +32,14 @@ const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// it, so no test can read it back: a test that survives is the proof it stayed empty, and the C
 /// client's crash scenario (`scripts/client-test.sh`) is the one that proves the log is written.
 fn crash_log_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("scenario-crash-{}.log", std::process::id()))
+    std::env::temp_dir().join(format!("scenario-crash-{}.log", std::process::id()))
+}
+
+/// The content the scenarios run on: the checkout's, unless the run says where it lives, as a
+/// binary built on one machine and run on another does.
+fn content_folder() -> PathBuf {
+    std::env::var_os("MORK_CONTENT")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"), PathBuf::from)
 }
 
 /// A block of memory the client lends the core, freed when dropped.
@@ -95,6 +104,13 @@ impl ScriptedClient {
         let begun = unsafe { self.core().begin_session(lent.at.as_ptr(), lent.layout.size(), spec, &announcement) };
         assert_eq!(begun, MorkResult::Ok);
         self.session_block = Some(lent);
+    }
+
+    /// Ends the world session without waiting, and pumps until the core has given the block back.
+    pub fn end_world(&mut self) {
+        self.core().end_session();
+        self.pump_until("the session block to come back", |view| view.session == MorkSessionState::Absent);
+        self.session_block = None;
     }
 
     /// Asks for a chunk, pumping while the core's queue is full.
@@ -163,12 +179,29 @@ impl Drop for ScriptedClient {
     }
 }
 
+/// The secret seed the scenarios' servers run on; no scenario depends on its value.
+const TEST_SECRET_SEED: u64 = 0x5eed;
+
 /// A server on a free local port with the given tick rate and link conditions.
 pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
-    let shipped = ServerContent::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
-        .expect("the shipped content loads");
-    let content = ServerContent { tick_hz, ..shipped };
-    let options = ServerOptions { listen: ([127, 0, 0, 1], 0).into(), content, link, stop_after_sessions: None };
+    start_server_with(tick_hz, link, |content| content)
+}
+
+/// The same, with the shipped content changed by `change` for what the scenario is about.
+pub fn start_server_with(
+    tick_hz: u32,
+    link: Option<LinkConditions>,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
+    let content = change(ServerContent { tick_hz, ..shipped });
+    let options = ServerOptions {
+        listen: ([127, 0, 0, 1], 0).into(),
+        content,
+        link,
+        stop_after_sessions: None,
+        secret_seed: TEST_SECRET_SEED,
+    };
     Server::start(options).expect("the server starts")
 }
 
