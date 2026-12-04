@@ -45,6 +45,7 @@ Owner runs mise run setup and mise run frames on turd1 (X11/GL dev headers neede
 -->
 - [ ] decision: chunk edge 16, once turd1 confirms; skylight as an authority-owned column height summary; vertical range -1024..1024 voxels
 - [ ] backlog: chunk unloading in core and GPU pools, and occlusion culling (a cave view still draws 455 chunks)
+- [ ] perf: done: remesh p99 at 16³ vs 32³ on turd1; GPU pass times on llvmpipe and RTX 3080 Ti (camera 0.34 ms p50, shadow 0.07 ms). Not done: Iris Xe frames; unloading; occlusion culling. Gaps: frame wall p50 ~3 ms above the sum of timed stages, unexplained; streaming work per frame varies by timing budget.
 
 ## Log
 - 2026-12-04 initialized

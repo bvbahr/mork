@@ -42,6 +42,7 @@ Owner runs mise run frames and mise run bench on turd1 (vertex fetch check print
 -->
 - [ ] learning: matching JS floats bit-for-bit in Rust needs file-ordered maps (serde sorts keys), serde_json float_roundtrip, and the same operation order (deg*PI/180, lerp as a*(1-t)+b*t)
 - [ ] decision: the actor core allocates its tables at create and load rather than in a client-owned block; reconcile with D-PSG42SGCEEZ762OS (static allocation) when the core API is designed for real
+- [ ] perf: done: compose 300 humanoids ~0.65–0.75 ms p50 (CPU); 3080 Ti draw 0.15 ms, palette upload 0.12 ms. Not done: Iris Xe frames; compose across worker threads; LOD or reduced-rate posing for distant actors. Gaps: compose dominates the frame on real GPUs; frame p99 swings 2.3–3.6 ms between runs; core allocates at create/load (static-allocation reconcile).
 
 ## Log
 - 2026-12-04 initialized

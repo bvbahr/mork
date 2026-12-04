@@ -52,6 +52,7 @@ Step 5: carry skelly's inventory lessons (skelly-inventory.md): weighted panes w
 - [ ] learning: Janet C built-ins (=, <, sort, string/format) on shared-subtree DAGs run unbounded and ignore interrupts; the host must abandon the VM thread, and real code should guard or replace those built-ins
 - [ ] learning: :on-drop is the one place a tree carries a function, called by the host inside the budgeted frame; everything else stays plain data
 - [ ] backlog: a few audited string and math helpers (split, floor, mapcat) for UI scripts, and window placement relative to other windows
+- [ ] perf: done: script frame p50/p99 1.32/2.30 ms at step 4; fit preview 2 µs. Not done: profile of the script frame; turd1 numbers. Gaps: script frame over the 1 ms p50 target since step 4 (step 5 aims to bring it back).
 
 ## Log
 - 2026-12-04 initialized
