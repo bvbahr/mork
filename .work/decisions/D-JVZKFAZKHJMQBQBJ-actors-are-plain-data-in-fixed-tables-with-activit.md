@@ -15,14 +15,17 @@ supersedes:
 Skelly's unloaded zombies became regional hordes. mork adds multiplayer, verticality (basements, storeys, mountains) and a target of hundreds of actors smooth on turd1.
 
 ## Decision
-- Actors are plain data in fixed-capacity tables, one set of arrays per system, addressed by generational handles. A content kind selects mechanisms and their values.
+- Actors live in a hand-rolled ECS with a fixed set of mechanisms: each mechanism is a fixed-capacity table keyed by generational actor handle, and systems run in one explicit order. A content kind selects mechanisms and their values; a new mechanism is code. No archetype ECS library.
+- A player is an actor whose controller is a client's input (D-PEN2IMC2LDAPWBO2).
 - Activity tiers follow position only, as distance in the 3D interest volume:
   - full near a player;
   - reduced and staggered further out in the volume;
   - abstract regional hordes outside every player's volume.
 
 ## Why
-Plain data and tiers keep hundreds of actors within budget and deterministic per build. Tiers that follow position, never load timing, are skelly's lesson.
+- Plain data and tiers keep hundreds of actors within budget and deterministic per build. Tiers that follow position, never load timing, are skelly's lesson.
+- An archetype ECS buys runtime composition that mork's size (hundreds of actors, a few dozen mechanisms) does not need, and costs what mork holds dear: entities move between tables (against static allocation), schedulers reorder systems (against determinism), arbitrary component sets complicate saves, and its queries do not cross the C boundary. Fixed mechanism tables keep composition by content while sizing at freeze and exposing flat views.
+- Revisit if the mechanism count grows past what explicit ordering keeps readable.
 
 ## Consequences
 - Abstract hordes keep moving whether or not any player is joined; that follows from D-ACRGUUGY43XFEXGW.
