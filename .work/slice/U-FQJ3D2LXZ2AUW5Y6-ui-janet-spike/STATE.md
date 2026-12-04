@@ -28,7 +28,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Owner judges the step 3 shots and the authoring style in ui/inventory.janet; then finalize: record the UI host decision (Janet data trees lowered to a bounded draw list, VM on its own thread, abandonment) and turd1 numbers
+Step 4 (owner approved): skelly-style inventory: sized items on grids with rotation, rog1's inventory-grid rules ported to Rust with its shared cases, stacks with merge and split, and pile pockets for ad-hoc piles (one stack per pile); render-thread fit ghost through the core's preview call
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
