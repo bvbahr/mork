@@ -139,12 +139,16 @@ static void listen_step(Visit *visit, const MorkView *view)
         fail(visit, "the server refused a chunk");
         return;
     }
-    /* Playable until slice 6 says more: the first chunk of the world is in. */
-    if (!visit->playable && view->world.chunks_resident > 0) {
+    if (!visit->first_chunk && view->world.chunks_resident > 0) {
+        visit->first_chunk = true;
+        report_mark("connect-to-first-chunk", visit->connect_ns);
+    }
+    /* Playable until slice 6 says more: every chunk the visit wants is in. */
+    if (!visit->playable && view->world.chunks_resident >= chunks_wanted(visit)) {
         visit->playable = true;
         report_mark("connect-to-playable", visit->connect_ns);
     }
-    if (view->ticks_received < visit->ticks_wanted || view->world.chunks_resident < chunks_wanted(visit)) {
+    if (view->ticks_received < visit->ticks_wanted || !visit->playable) {
         return;
     }
     visit_log(visit, "heard %" PRIu64 " ticks, up to server tick %" PRIu64 ", holding %" PRIu32 " chunks",
@@ -171,17 +175,21 @@ void visit_step(Visit *visit)
     }
     switch (visit->stage) {
     case VISIT_CONNECT:
+        visit->connect_ns = now_ns();
         if (mork_core_connect(visit->core, visit->address) != MorkResult_Ok) {
             fail(visit, "connect refused");
             return;
         }
-        visit->connect_ns = now_ns();
         visit_log(visit, "connecting to %s", visit->address);
         visit->stage = VISIT_JOIN;
         break;
     case VISIT_JOIN:
         if (view->state == MorkConnState_Connected) {
             visit_log(visit, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
+            /* The time limit is for the waits; the ticks asked for take the time they take. */
+            if (view->server_tick_hz > 0) {
+                visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
+            }
             if (open_session(visit)) {
                 visit->stage = VISIT_LISTEN;
             }

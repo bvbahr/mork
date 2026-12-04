@@ -166,7 +166,8 @@ pub struct WindowContent {
 pub struct VisitContent {
     /// Server ticks a visit listens to before it leaves.
     pub ticks: u32,
-    /// How long a visit may take in all before it is given up as hung.
+    /// How long a visit may wait, beyond the time its ticks take to come, before it is given up as
+    /// hung: a visit asked for more ticks is not more likely to hang.
     pub timeout_ms: u32,
     pub chunks: VisitChunksContent,
 }

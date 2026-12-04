@@ -18,7 +18,7 @@ pub struct MorkSettings {
     pub session: MorkSessionSpec,
     pub window_width: u32,
     pub window_height: u32,
-    /// Server ticks a visit listens to, and how long it may take in all.
+    /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
     pub visit_ticks: u32,
     pub visit_timeout_ms: u32,
     /// The cube of chunks a visit holds: its centre, in chunk coordinates, and the chunks on each

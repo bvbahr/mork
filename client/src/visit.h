@@ -28,8 +28,10 @@ typedef struct Visit {
     int32_t centre[3];
     uint32_t radius;
     uint64_t deadline_ms;
-    /* When the client asked to connect, for the mark of when it could play. */
+    /* When the client asked to connect, for the marks of its first chunk and of when it could
+       play, which is once it holds every chunk it wants. */
     uint64_t connect_ns;
+    bool first_chunk;
     bool playable;
     /* The session's block, while the client has given it to the core or not yet freed it. */
     void *session_block;
@@ -41,7 +43,8 @@ typedef struct Visit {
 } Visit;
 
 /* The visit takes the session spec, the chunks and the time limit from `settings`, and gives up
-   and fails once that limit has passed since it began. */
+   and fails once that limit, and the time the ticks it listens to take, have passed since it
+   began. */
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
                 const MorkSettings *settings);
 void visit_step(Visit *visit);
