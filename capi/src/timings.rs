@@ -33,7 +33,8 @@ pub enum MorkTiming {
     Visit = 5,
     /// The main thread's CPU recording the frame's draws.
     Draw = 6,
-    /// The GPU's time on a frame, from timer queries.
+    /// The GPU's time on a frame, from timer queries: its pass and its uploads, which the frame's
+    /// GPU budget is on.
     Gpu = 7,
     /// One actors' pump, which composes every actor's pose, by the wall clock; the core measures it,
     /// and it never waits on the GPU.
@@ -42,11 +43,15 @@ pub enum MorkTiming {
     ActorsScript = 9,
     /// The GPU's time on a frame's actors, from timer queries.
     GpuActors = 10,
+    /// The GPU's time on a frame's uploads, made before its pass, from timer queries.
+    GpuUpload = 11,
+    /// The GPU's time on a frame's pass, from timer queries.
+    GpuPass = 12,
 }
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -58,6 +63,8 @@ impl MorkTiming {
         Self::ActorsPump,
         Self::ActorsScript,
         Self::GpuActors,
+        Self::GpuUpload,
+        Self::GpuPass,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -66,9 +73,9 @@ impl MorkTiming {
     }
 }
 
-/// The histograms of the timings the API thread records; the workers' live in their pool. Nine
-/// histograms are some hundred and fifty kilobytes, so they are made in their place in the block
-/// (`init_in_place`), never on a stack.
+/// The histograms of the timings the API thread records; the workers' live in their pool. They are
+/// some kilobytes each, so they are made in their place in the block (`init_in_place`), never on a
+/// stack.
 #[cfg_attr(test, derive(Default))]
 pub struct Timings {
     pump: Histogram,
@@ -80,6 +87,8 @@ pub struct Timings {
     actors_pump: Histogram,
     actors_script: Histogram,
     gpu_actors: Histogram,
+    gpu_upload: Histogram,
+    gpu_pass: Histogram,
 }
 
 impl Timings {
@@ -114,6 +123,8 @@ impl Timings {
             MorkTiming::Gpu => &self.gpu,
             MorkTiming::ActorsScript => &self.actors_script,
             MorkTiming::GpuActors => &self.gpu_actors,
+            MorkTiming::GpuUpload => &self.gpu_upload,
+            MorkTiming::GpuPass => &self.gpu_pass,
             MorkTiming::Pump | MorkTiming::WorkerJob | MorkTiming::WorkerLatency | MorkTiming::ActorsPump => {
                 return false;
             }
@@ -134,6 +145,8 @@ impl Timings {
             MorkTiming::ActorsPump => self.actors_pump.summary(),
             MorkTiming::ActorsScript => self.actors_script.summary(),
             MorkTiming::GpuActors => self.gpu_actors.summary(),
+            MorkTiming::GpuUpload => self.gpu_upload.summary(),
+            MorkTiming::GpuPass => self.gpu_pass.summary(),
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,
         }

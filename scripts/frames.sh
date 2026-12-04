@@ -38,6 +38,8 @@ memory process frozen:
 memory content frozen:
 memory session frozen:
 timing gpu [
+timing gpu-pass [
+timing gpu-upload [
 timing gpu-actors [
 timing frame [
 timing frame-interval [
@@ -126,7 +128,7 @@ frames_run() {
         else
             # Upper bounds throughout, so that neither side of a comparison is given its bucket's slack.
             frames_interval_us=$(frames_p50 frame-interval | awk '{ print $2 }')
-            # The slower of the GPU's frame and the main thread's.
+            # The slower of the GPU's frame, its pass and its uploads, and the main thread's.
             frames_work_us=$({ frames_p50 gpu; frames_p50 frame; } | awk '$2 > most { most = $2 } END { print most }')
             awk -v us="$frames_interval_us" -v work="$frames_work_us" -v tenths="$frames_interval_tenths_limit" \
                 'BEGIN { exit !(us * 10 <= work * tenths) }' \

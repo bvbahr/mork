@@ -124,15 +124,20 @@ static bool update_actors(void)
     return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration());
 }
 
+/* The frame's GPU time, which its budget is on, is its pass and its uploads together; the parts
+   are reported on their own too. */
 static void report_gpu(MorkCore *core, const GpuTimes *gpu)
 {
-    static const MorkTiming TIMINGS[GPU_SPANS] = {
-        [GPU_SPAN_FRAME] = MorkTiming_Gpu,
+    uint64_t frame = gpu->ns[GPU_SPAN_PASS] + (gpu->timed[GPU_SPAN_UPLOAD] ? gpu->ns[GPU_SPAN_UPLOAD] : 0);
+    report_timing(core, MorkTiming_Gpu, frame);
+    static const MorkTiming PARTS[GPU_SPANS] = {
+        [GPU_SPAN_PASS] = MorkTiming_GpuPass,
+        [GPU_SPAN_UPLOAD] = MorkTiming_GpuUpload,
         [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
     };
     for (int span = 0; span < GPU_SPANS; span++) {
         if (gpu->timed[span]) {
-            report_timing(core, TIMINGS[span], gpu->ns[span]);
+            report_timing(core, PARTS[span], gpu->ns[span]);
         }
     }
 }
@@ -182,13 +187,13 @@ static void frame(void)
                                    .clear_value = app.actors.started ? ACTORS_SKY : NIGHT } },
         .swapchain = sglue_swapchain(),
     });
-    gpu_span_begin(GPU_SPAN_FRAME);
+    gpu_span_begin(GPU_SPAN_PASS);
     CpuScope draw = cpu_scope_begin();
     actors_scene_draw(&app.actors, sapp_widthf() / sapp_heightf());
     draw_text(view);
     sdtx_draw();
     cpu_scope_end(core, MorkTiming_Draw, draw);
-    gpu_span_end(GPU_SPAN_FRAME);
+    gpu_span_end(GPU_SPAN_PASS);
     sg_end_pass();
     gpu_timer_end();
 

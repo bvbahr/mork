@@ -280,7 +280,7 @@ static bool read_slot(int slot, GpuTimes *times)
             times->timed[span] = true;
         }
     }
-    return times->timed[GPU_SPAN_FRAME];
+    return times->timed[GPU_SPAN_PASS];
 }
 
 static void stamp(GpuSpan span, bool end)

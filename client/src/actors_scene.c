@@ -116,7 +116,9 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt)
     if (refused(mork_core_actors_view(scene->core, &view), "the actors' view")) {
         return false;
     }
+    gpu_span_begin(GPU_SPAN_UPLOAD);
     actors_render_upload(&scene->renderer, &view);
+    gpu_span_end(GPU_SPAN_UPLOAD);
     return true;
 }
 

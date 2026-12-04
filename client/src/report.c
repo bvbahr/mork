@@ -103,6 +103,10 @@ static const char *timing_name(MorkTiming timing)
         return "actors-script";
     case MorkTiming_GpuActors:
         return "gpu-actors";
+    case MorkTiming_GpuUpload:
+        return "gpu-upload";
+    case MorkTiming_GpuPass:
+        return "gpu-pass";
     }
     return nullptr;
 }
@@ -124,6 +128,8 @@ static const char *timing_clock(MorkTiming timing)
         return THREAD_CPU_CLOCK;
     case MorkTiming_Gpu:
     case MorkTiming_GpuActors:
+    case MorkTiming_GpuUpload:
+    case MorkTiming_GpuPass:
         return "gpu timer";
     }
     return nullptr;
