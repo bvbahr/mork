@@ -11,7 +11,7 @@ use crate::{panic_hook, worldgen};
 ///
 /// # Safety
 /// `config` must be null or point to a valid `MorkConfig`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig) -> MorkFootprint {
     // SAFETY: the caller guarantees validity.
     let config = unsafe { config.as_ref() };
@@ -25,7 +25,7 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig) -> MorkF
 /// # Safety
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown;
 /// `config` must be null or valid.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_init(
     block: *mut c_void,
     len: usize,
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn mork_core_init(
 ///
 /// # Safety
 /// `core` must come from `mork_core_init` and not be shut down.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) {
     // SAFETY: the caller guarantees the handle.
     unsafe { &mut *core }.pump();
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) {
 ///
 /// # Safety
 /// `core` must come from `mork_core_init` and not be shut down.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkView {
     // SAFETY: the caller guarantees the handle.
     unsafe { &*core }.view()
@@ -64,21 +64,21 @@ pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkVie
 ///
 /// # Safety
 /// `core` must come from `mork_core_init` and not be used again.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_shutdown(core: *mut MorkCore) {
     // The core owns nothing outside the block, so there is nothing to release.
     let _ = core;
 }
 
 /// Digest of the `edge`³ block of chunks around the origin chunk; zero when `edge` is refused.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn mork_core_worldgen_digest(seed: u64, edge: u32) -> u64 {
     worldgen::block_digest(seed, edge).unwrap_or(0)
 }
 
 /// Panics on purpose, to show the panic hook.
 #[cfg(feature = "debug-api")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn mork_core_debug_panic() {
     panic_hook::install();
     panic!("deliberate panic from mork_core_debug_panic");

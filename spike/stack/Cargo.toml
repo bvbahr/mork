@@ -4,8 +4,7 @@ resolver = "3"
 
 [workspace.package]
 version = "0.0.0"
-# 2021, not 2024: cbindgen 0.27 does not see `#[unsafe(no_mangle)]` and silently drops the function.
-edition = "2021"
+edition = "2024"
 publish = false
 
 # A panic aborts: the core's state is not trusted after one (D-WAITJHUJJGGWCIPM).
