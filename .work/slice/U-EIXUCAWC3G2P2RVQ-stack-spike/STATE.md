@@ -28,11 +28,13 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Step 2: quinn transport in the core behind the boundary rules (its allocation named and measured as the static-allocation exception), the process and session memory phases with freeze and rejoin, a sokol window, and zig linking quinn's C deps (ring or aws-lc) for Windows
+Independent Opus review of the core boundary, threading and memory phases; then record the stack decision and finalize the slice
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 1 (spike/stack 6d78138): Rust core staticlib + cbindgen header + C client (zig cc) + server; core lives in the client's block with no heap after init; worldgen digest 0x28a0c6317c3fa990 identical on Linux client, server, ASan client and the Windows client and server under wine; panic demo aborts with message, location and a symbolised backtrace through C frames
+- Step 2 (spike/stack 22ae017): C sokol client and Rust server over QUIC loopback (quinn, rustls+ring) through the core; phases process/handshake/session/frozen with core-owned allocations 0 after freeze over 709 pumps (runtime ~0.57 allocs/pump while the stream is busy, 0 when idle); rejoin with larger capacities gets a fresh session block (16960 B vs 69696 B); 200/200 digests verified per session; Windows client vs Windows and Linux servers under wine pass, digest 0x28a0c6317c3fa990 everywhere
+- Build times (this desktop): clean 19.1 s Linux / 26.4 s Windows; touch one C file 2.6 / 4.6 s; touch one core .rs 3.3 / 5.0 s; no-op 1.5 / 2.6 s; cargo test --release 26.8 s
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -44,6 +46,8 @@ Step 2: quinn transport in the core behind the boundary rules (its allocation na
 - [ ] learning: rustc's windows-gnu target names mingw libs zig lacks; a linker wrapper drops them and adds -lunwind (also needed on Linux, since std wants _Unwind_* even with panic=abort)
 - [ ] learning: zig cc links UBSan but not the ASan runtime; ASan builds use the system gcc
 - [ ] learning: cbindgen 0.27 silently drops #[unsafe(no_mangle)] functions, so the core stays on edition 2021 until cbindgen is 0.28 or later
+- [ ] learning: wine rejects the ECN and packet-info socket options quinn sets; wine runs use a plain-UDP socket (MORK_PLAIN_UDP); real Windows is untested
+- [ ] decision: the stack (zig cc for Linux and Windows with a shared linker wrapper, glibc floor 2.31, gcc for ASan, rustls+ring, a fixed tokio runtime behind SPSC rings, third-party runtime allocation as the named exception), after review
 
 ## Log
 - 2026-12-04 initialized
