@@ -108,8 +108,8 @@ pub(crate) struct Answer {
 /// never contended: it is taken only by the owner of the moment.
 pub(crate) struct AnswerSlot {
     phase: AtomicU8,
-    /// When the sim dispatched it, so that answers go out in the order they were asked for, a
-    /// refusal among them.
+    /// When the sim dispatched it, so that of the answers ready to send the earliest asked goes
+    /// first; one still being built is overtaken.
     order: AtomicU64,
     data: Mutex<Answer>,
 }

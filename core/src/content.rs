@@ -107,7 +107,7 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
-/// The farthest a view may reach: the world is this many metres across (D-IBHNQ4KHH6FS5FEP).
+/// The farthest a view may reach: the world is this many metres tall (D-IBHNQ4KHH6FS5FEP).
 pub const MAX_VIEW_METRES: u32 = 1024;
 
 /// The fewest datagrams an outbox must hold: a tick sends its tick and its digests, and an edit

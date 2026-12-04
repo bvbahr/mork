@@ -71,6 +71,8 @@ async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure>
     }
     let outcome = {
         let _place = shared.joining.acquire().await.expect("the semaphore is never closed");
+        // A place is held per gate, and a gate is let go when its join's answer is read; only a
+        // join dropped mid-wait, at shutdown, could keep one.
         let gate = shared.gates.iter().find(|gate| gate.claim()).expect("a place is held for each gate");
         gate.answer().await
     };
