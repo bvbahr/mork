@@ -54,3 +54,4 @@ Independent Opus review of the core boundary, threading and memory phases; then 
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 owner (BR): the C build goes the zig cc route, one pinned toolchain for Linux and Windows; step 1 started on branch spike/stack
 - 2026-12-04 owner (BR): cbindgen is pinned through mise (latest 0.29.x), so the core can use Rust edition 2024; step 2 started (QUIC loopback, memory phases, sokol window, Windows under wine)
+- 2026-12-04 independent review of the core boundary: aliasing UB between API calls and workers, two use-after-free paths (disconnect on a full queue, shutdown timeout), unguarded misuse; the allocation claim holds but proves little; Windows proven only under wine; panic=abort doubles the dependency build. Report in boundary-review.md
