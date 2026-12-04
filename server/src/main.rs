@@ -106,6 +106,7 @@ fn main() -> ExitCode {
         announcement.build().unwrap_or("unreadable"),
         announcement.pack_names().collect::<Vec<_>>().join(",")
     );
+    println!("block {} bytes", mork_server::block_bytes(&options.content));
     let server = match Server::start(options) {
         Ok(server) => server,
         Err(error) => {

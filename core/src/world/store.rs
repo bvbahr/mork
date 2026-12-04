@@ -231,10 +231,7 @@ mod tests {
         let top = VoxelPos::new(0, super::super::coords::MAX_Y, 0);
         assert_eq!(edit(&mut store, top, STONE), Err(EditError::OutOfWorld));
         let origin = VoxelPos::new(0, 0, 0);
-        assert_eq!(
-            edit(&mut store, origin, BlockId::try_from(KINDS).expect("small")),
-            Err(EditError::UnknownBlock)
-        );
+        assert_eq!(edit(&mut store, origin, BlockId::try_from(KINDS).expect("small")), Err(EditError::UnknownBlock));
         let at = |x| VoxelPos::new(x * 16, 0, 0);
         assert!(edit(&mut store, at(0), changing(at(0))).is_ok());
         assert_eq!(edit(&mut store, at(1), changing(at(1))), Err(EditError::StoreFull));

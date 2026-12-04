@@ -1,12 +1,28 @@
-//! The authoritative server (D-GB2UEMPM6DXPL7LQ): sessions over the core's transport and a tick
-//! loop that keeps the rate the content names. Safe Rust only; the unsafe boundary is the core's.
+//! The authoritative server (D-GB2UEMPM6DXPL7LQ), reshaped by D-NQZOY45L24TQMRQ7: a sim thread that
+//! keeps the tick rate and alone touches the world, a fixed pool that generates chunks, and the
+//! network runtime that carries bytes between the connections and each client's lane. Everything
+//! the content's capacities size is allocated once, at start. Safe Rust only; the unsafe boundary
+//! is the core's.
 
 #![forbid(unsafe_code)]
 
+mod block;
+mod desk;
+mod gate;
+mod generation;
+mod lane;
 mod pacer;
 mod server;
+mod session;
+mod sim;
 pub mod stats;
-mod wants;
-mod world;
 
-pub use server::{Server, ServerOptions};
+pub use server::{Server, ServerOptions, block_bytes};
+
+/// The names of the threads the server starts, as prefixes: the generation threads are numbered.
+/// A test that judges what each kind of thread allocates tells the allocator these.
+pub mod threads {
+    pub const SIM: &str = "mork-sim";
+    pub const GENERATION: &str = "mork-gen";
+    pub const NETWORK: &str = "mork-net";
+}

@@ -11,6 +11,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::OnceLock;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI64, AtomicU64};
 
@@ -20,13 +21,43 @@ static FREES: AtomicU64 = AtomicU64::new(0);
 /// true value; two totals read one after the other would be two moments.
 static LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
 
+/// The kinds of thread whose heap use a test judges apart from the rest of the process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Sim,
+    Generation,
+    Network,
+}
+
+/// The name each group's threads start with.
+#[derive(Clone, Copy, Debug)]
+pub struct GroupNames {
+    pub sim: &'static str,
+    pub generation: &'static str,
+    pub network: &'static str,
+}
+
+/// The groups, and the one for every thread that is in none of them.
+const GROUPS: usize = 4;
+const OTHER: u8 = 3;
+/// What a thread's group is before it has been looked up.
+const UNKNOWN: u8 = u8::MAX;
+
+static NAMES: OnceLock<GroupNames> = OnceLock::new();
+static GROUP_ALLOCATIONS: [AtomicU64; GROUPS] = [const { AtomicU64::new(0) }; GROUPS];
+static GROUP_LIVE_BYTES: [AtomicI64; GROUPS] = [const { AtomicI64::new(0) }; GROUPS];
+
 thread_local! {
     /// Allocations made by this thread. A `const` cell with no destructor, so reading it never
     /// allocates, which an allocator must not do.
     static THREAD_ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    /// Bytes this thread has allocated less those it has freed.
+    static THREAD_LIVE_BYTES: Cell<i64> = const { Cell::new(0) };
+    static THREAD_GROUP: Cell<u8> = const { Cell::new(UNKNOWN) };
 }
 
-/// Counts every allocation and free, in the process and per thread, and leaves the work to `System`.
+/// Counts every allocation and free, in the process, per thread and per group of threads, and
+/// leaves the work to `System`.
 pub struct CountingAllocator;
 
 /// An allocation's size as the live count's type: no allocation is larger than `isize::MAX`.
@@ -34,16 +65,53 @@ fn signed(bytes: usize) -> i64 {
     i64::try_from(bytes).unwrap_or(i64::MAX)
 }
 
+/// Names the threads of each group; until it is called every thread counts as no group's. Once.
+pub fn name_groups(names: GroupNames) {
+    NAMES.set(names).expect("the groups are named once");
+}
+
+/// The group of the calling thread, from its name, looked up on its first allocation.
+fn group_of_this_thread() -> usize {
+    THREAD_GROUP
+        .try_with(|cell| {
+            if cell.get() == UNKNOWN {
+                let Some(names) = NAMES.get() else { return OTHER };
+                // Whatever the lookup allocates counts as no group's.
+                cell.set(OTHER);
+                let current = std::thread::current();
+                let name = current.name().unwrap_or("");
+                let group = if name.starts_with(names.sim) {
+                    Group::Sim as u8
+                } else if name.starts_with(names.generation) {
+                    Group::Generation as u8
+                } else if name.starts_with(names.network) {
+                    Group::Network as u8
+                } else {
+                    OTHER
+                };
+                cell.set(group);
+            }
+            cell.get()
+        })
+        .map_or(OTHER as usize, usize::from)
+}
+
 fn count_allocation(bytes: usize) {
     ALLOCATIONS.fetch_add(1, Relaxed);
     LIVE_BYTES.fetch_add(signed(bytes), Relaxed);
+    let group = group_of_this_thread();
+    GROUP_ALLOCATIONS[group].fetch_add(1, Relaxed);
+    GROUP_LIVE_BYTES[group].fetch_add(signed(bytes), Relaxed);
     // A thread being torn down has no counter left; its allocations still count in the process's.
     let _ = THREAD_ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+    let _ = THREAD_LIVE_BYTES.try_with(|live| live.set(live.get() + signed(bytes)));
 }
 
 fn count_free(bytes: usize) {
     FREES.fetch_add(1, Relaxed);
     LIVE_BYTES.fetch_sub(signed(bytes), Relaxed);
+    GROUP_LIVE_BYTES[group_of_this_thread()].fetch_sub(signed(bytes), Relaxed);
+    let _ = THREAD_LIVE_BYTES.try_with(|live| live.set(live.get() - signed(bytes)));
 }
 
 // SAFETY: every call is passed on to `System` unchanged; the counting touches only atomics and a
@@ -112,6 +180,22 @@ pub fn live_bytes() -> i64 {
 /// Allocations the calling thread has made since it started.
 pub fn thread_allocations() -> u64 {
     THREAD_ALLOCATIONS.with(Cell::get)
+}
+
+/// The bytes the calling thread has allocated and not freed: what a stretch of code that frees
+/// nothing another thread made holds on to, exactly, whatever the rest of the process does.
+pub fn thread_live_bytes() -> i64 {
+    THREAD_LIVE_BYTES.with(Cell::get)
+}
+
+/// Allocations the threads of `group` have made since the groups were named.
+pub fn group_allocations(group: Group) -> u64 {
+    GROUP_ALLOCATIONS[group as usize].load(Relaxed)
+}
+
+/// The bytes the threads of `group` have allocated less those they have freed.
+pub fn group_live_bytes(group: Group) -> i64 {
+    GROUP_LIVE_BYTES[group as usize].load(Relaxed)
 }
 
 #[cfg(test)]

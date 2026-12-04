@@ -21,6 +21,12 @@ pub struct Ring<T: Copy, const N: usize> {
 // SAFETY: one producer and one consumer, ordered through head and tail.
 unsafe impl<T: Copy + Send, const N: usize> Sync for Ring<T, N> {}
 
+impl<T: Copy, const N: usize> Default for Ring<T, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T: Copy, const N: usize> Ring<T, N> {
     const POWER_OF_TWO: () = assert!(N.is_power_of_two());
 
