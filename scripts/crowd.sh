@@ -33,7 +33,9 @@ shot=$out/shots/crowd.png
 mkdir -p "$(dirname "$shot")"
 client=$(variant_dir linux)/client-window
 client_log=$run_dir/crowd-client.log
-set -- "$client" --assets "$assets_dir" --crowd "$actors" --crowd-frames "$frames" --shot "$shot" "$address"
+# Mesa's switch for the wait on the screen's refresh: with it, the frame's graphics calls wait out
+# the rest of the refresh, and that wait would read as their cost.
+set -- env vblank_mode=0 "$client" --assets "$assets_dir" --crowd "$actors" --crowd-frames "$frames" --shot "$shot" "$address"
 status=0
 if [ -n "${MORK_DISPLAY:-}" ]; then
     DISPLAY=$MORK_DISPLAY timeout 120 "$@" > "$client_log" 2>&1 || status=$?
