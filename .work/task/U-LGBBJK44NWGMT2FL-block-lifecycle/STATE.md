@@ -48,7 +48,7 @@ One decision replacing the "one block" sentence and closing B-ROC5CRF2MRSSRUMF: 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] - [x] decision: D-VJ4AJBXXRDPTBKNA the three blocks
+- [x] decision: D-VJ4AJBXXRDPTBKNA the three blocks
 - [x] backlog: six follow-ups listed in Evidence
 - [x] perf: a design task with no code; its perf consequences are B-NM7PKKTUHM2WPBKO and B-WJXZDGOVFF6R4WDU, both marked perf
 - [x] process: owner calls (budget off rob1, what a player sees when a session does not fit) go on the next drive sheet
