@@ -36,7 +36,7 @@ Opens shared-world, after founding-spikes settles the toolchains. Port skelly's 
 
 
 ## Next
-Coder round integrating the FFI conventions and the abrupt-abort scenario; then Opus review, merge. The owner may overturn a departure on /opt/coding/share/mork/drive-calls/2026-12-04-ffi-conventions.ask.json; read it back before merging.
+Opus review of the FFI round runs; then one coder round: its fixes plus C23 (-std=c23, [[nodiscard]] behind __has_c_attribute, fixed-width MorkResult enum); then merge. At finalize record the C API conventions decision (adjudication, Power of 10 mapping, lockstep rules restated).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,6 +48,7 @@ Coder round integrating the FFI conventions and the abrupt-abort scenario; then 
 - Opus adjudication of the owner's FFI conventions: adopted as checks (nodiscard via cbindgen must_use, out written only on Ok, one entry helper refusing null/stale/post-shutdown handles and the wrong thread, appended codes with VersionMismatch and WrongThread, no callbacks in the header, panic hook before load_settings, UTF-8-safe truncation, PILLARS section). Departures, following accepted decisions: abort on panic, header generated not committed, per-call error buffer, slots and views over two-call, Power of 10 as a mapping decision, lockstep rules restated, C17. Departures put to the owner on /opt/coding/share/mork/drive-calls/2026-12-04-ffi-conventions.ask.json; the coder round integrates the recommendations plus an abrupt-abort and SIGKILL scenario meanwhile.
 - FFI conventions round cd21214, 8ec1898, f14eedf: nodiscard on every fallible call (header.sh and a lint-c.sh negative control prove it bites), one entry helper refusing null/stale/post-shutdown handles and other threads, out written only on Ok, VersionMismatch and WrongThread appended, footprint/pump/shutdown return results, panic hook before load_settings, UTF-8-safe why, PILLARS section on the C API. Abrupt ends: one server serves a client that aborts mid-visit, one SIGKILLed after joining, then a clean visit, and exits 0 with started 3 clean 1 lost 2. check 2 s; suite 66 s of 120, the lost sessions waiting out quinn's 30 s idle timeout; sent back to make the timeout content so the suite returns near 7 s.
 - b7503c2: session idle timeout is server content (idle_timeout_ms, 1..600000, shipped 10000); the abrupt-end scenario loads scripts/test-content/server.json (2000) through --content. Suite back to 11 s of 120, check 4 s. Opus review of the round (cd21214..b7503c2) running.
+- Owner's FFI sheet (2026-12-04): abort on panic (debug builds must capture as much clear diagnostics as possible; release trade-off open, recorded as B-OYVBBPOAE3MX4GN2), header generated, error detail later, footprint/slots/views, Power of 10 as a decision mapping rules to checks, lockstep rules restated, C23 for the client. C23 goes in after the running review, with its fixes.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
