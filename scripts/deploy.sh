@@ -69,7 +69,7 @@ bundle=$("$here/scripts/bundle.sh")
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
 version=$(awk '$1 == "name" { print $2 }' "$bundle/provenance")
 
-folder=$(quote "$remote_root/$version-$run")
+folder=$(quote "$remote_root/$unit-$version-$run")
 remote "rm -rf -- $folder && mkdir -p -- $folder"
 tar -C "$bundle" -czf - . | ssh -o BatchMode=yes "$host" "tar -xzf - -C $folder"
 
