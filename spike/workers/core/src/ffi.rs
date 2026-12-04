@@ -132,7 +132,8 @@ pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkVie
     unsafe { &*core }.view()
 }
 
-/// Stops the workers. The blocks are the client's to free afterwards.
+/// Stops the workers, even with a session active and jobs in flight. The blocks are the
+/// client's to free afterwards, the view reads ShutDown and every other call is refused.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_shutdown(core: *mut MorkCore) {
     // SAFETY: the caller guarantees the handle.

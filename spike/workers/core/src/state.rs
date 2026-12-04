@@ -72,6 +72,9 @@ pub enum MorkSessionState {
     Closing = 3,
     /// No worker holds the session block: it is the client's again.
     Closed = 4,
+    /// The core is shut down: the workers are joined and both blocks are the client's. Every
+    /// call but `shutdown` is refused, and nothing leaves this state.
+    ShutDown = 5,
 }
 
 /// A completion the last pump delivered.
@@ -184,7 +187,8 @@ impl MorkCore {
         &self.view
     }
 
-    /// Stops the workers; afterwards nothing refers to either block but the client.
+    /// Stops the workers, with or without a session and with jobs in flight; afterwards nothing
+    /// refers to either block but the client, and the view reads ShutDown for good.
     pub fn shutdown(&mut self) {
         if let Some(session) = self.session() {
             session.cancel_all();
@@ -195,8 +199,10 @@ impl MorkCore {
                 thread.join().expect("a panic aborts, so a worker never unwinds");
             }
         }
+        self.shared().detach();
         self.session = None;
-        self.view.state = MorkSessionState::Idle;
+        self.view.state = MorkSessionState::ShutDown;
+        self.view.event_count = 0;
         alloc_track::set_phase(MorkPhase::Process);
     }
 
