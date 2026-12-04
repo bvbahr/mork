@@ -4,7 +4,8 @@
 #   asan     system gcc with ASan+UBSan, headless client only: zig cc ships UBSan but cannot
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
-# Client outputs: `client` (headless) and, except under asan, `client-window` (sokol).
+# Client outputs: `client` (headless) and, except under asan, `client-window` (sokol), and `identity`:
+# the commit the build was made from, which the stamps of its runs name (stamp.sh).
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
@@ -49,11 +50,14 @@ case "$variant" in
         ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind"
         # Console subsystem with main(): the client prints to a terminal too.
         window_cflags="-DSOKOL_D3D11 -DSOKOL_WIN32_FORCE_MAIN"
-        window_ldflags="-lgdi32 -lole32 -luser32 -lshell32 -ld3d11 -ldxgi"
+        window_ldflags="-lgdi32 -lole32 -luser32 -lshell32 -ld3d11 -ldxgi -ldxguid"
         exe_suffix=.exe
         ;;
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;
 esac
+
+# What is built is what the stamps of its runs name: the checkout must not move while it builds.
+built_from=$("$here/scripts/stamp.sh" identity)
 
 "$here/scripts/header.sh"
 [ "$build_window" = no ] || "$here/scripts/deps.sh"
@@ -104,6 +108,10 @@ if [ "$build_window" = yes ]; then
         "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi
+
+[ "$("$here/scripts/stamp.sh" identity)" = "$built_from" ] \
+    || { echo "build: the checkout changed while it was built; build again" >&2; exit 1; }
+printf '%s\n' "$built_from" > "$dir/identity"
 
 if [ "$variant" = linux ]; then
     "$here/scripts/glibc-floor.sh" "$dir/client" "$dir/client-window" "$target_dir/mork-server"

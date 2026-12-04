@@ -1,8 +1,7 @@
 #!/bin/sh
 # Runs a measurement or check on another machine from a bundle built here:
 # `deploy.sh <unit> <run> [args]`; bundle-run.sh --list names the runs.
-# Builds, ships the bundle to a folder named after the unit, the commit (or the hash of the
-# uncommitted changes) and the run, runs it there and brings the logs back to
+# Builds, ships the bundle to a folder named after the unit, the bundle's name (see stamp.sh) and the run, runs it there and brings the logs back to
 # $MORK_OUT/deploy/<unit>-<commit>/<run>/: the console output, the exit status, the bundle's
 # provenance, run/ and shots/. Whether the run passed or not, the target's folder is removed
 # afterwards, and the exit status is the run's. The target comes from the host's own config, so no

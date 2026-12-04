@@ -7,7 +7,7 @@ ticks=${1:-400}
 mkdir -p "$run_dir"
 cd "$here"
 stamp=$run_dir/bench.stamp
-"$here/scripts/stamp.sh" begin "$stamp"
+"$here/scripts/stamp.sh" begin "$stamp" release "$(variant_dir linux)/identity"
 
 log=$run_dir/bench-server.log
 timeout 120 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$log" 2>&1 &

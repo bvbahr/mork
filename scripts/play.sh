@@ -9,6 +9,10 @@ shot=${1:-}
 mkdir -p "$run_dir"
 cd "$here"
 
+# The stamp opens before the server starts, so that it covers the whole run.
+stamp=$run_dir/play.stamp
+[ -z "$shot" ] || "$here/scripts/stamp.sh" begin "$stamp" release "$(variant_dir linux)/identity"
+
 log=$run_dir/play-server.log
 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$log" 2>&1 &
 server_pid=$!
@@ -24,22 +28,23 @@ done
 client=$(variant_dir linux)/client-window
 if [ -n "$shot" ]; then
     mkdir -p "$(dirname "$shot")"
-    stamp=$run_dir/play.stamp
     client_log=$run_dir/play-client.log
-    "$here/scripts/stamp.sh" begin "$stamp"
+    status=0
     if [ -n "${MORK_DISPLAY:-}" ]; then
         DISPLAY=$MORK_DISPLAY timeout 60 "$client" --shot "$shot" "$address" > "$client_log" 2>&1 || status=$?
     else
         timeout 60 xvfb-run -a -s "-screen 0 3840x2160x24" "$client" --shot "$shot" "$address" > "$client_log" 2>&1 || status=$?
     fi
     cat "$client_log"
-    [ "${status:-0}" -eq 0 ] || exit "$status"
+    # A failed client exits here, and the trap stops the server it leaves behind.
+    [ "$status" -eq 0 ] || exit "$status"
+    # The server's CPU time counts in the run's own only once it has ended.
+    wait "$server_pid"
     # The shot is reported under the stamp that names the GPU that drew it.
     "$here/scripts/stamp.sh" end "$stamp" draws "$client_log"
     cat "$stamp"
     echo "shot saved to $shot"
 else
     "$client" "$address"
+    wait "$server_pid"
 fi
-# A failed client exits above, and the trap stops the server it leaves behind.
-wait "$server_pid"
