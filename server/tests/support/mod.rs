@@ -15,9 +15,10 @@ use mork_capi::state::{
     self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
     MorkView,
 };
+use mork_capi::timings::MorkTiming;
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, ClientContent, Content, MovementContent, ServerContent};
-use mork_core::metrics::Distribution;
+use mork_core::content::{ActorsContent, BlocksContent, ClientContent, Content, MovementContent, ServerContent};
+use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
@@ -105,6 +106,7 @@ impl ScriptedClient {
             crash_log_path: std::ptr::null(),
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
+            blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
@@ -207,6 +209,23 @@ impl ScriptedClient {
         // SAFETY: the view is valid until the next pump, and this reads it at once.
         let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
         Some((view.state, chunk_hash(view.width.blocks(bytes))))
+    }
+
+    /// The version of the chunk its drawn mesh was made of, if it has one.
+    pub fn mesh_version(&mut self, pos: ChunkPos) -> Option<u32> {
+        self.core().mesh_version(pos)
+    }
+
+    /// The mesh pages the client would draw, after taking what changed as the C client does.
+    pub fn live_pages(&mut self) -> u32 {
+        let terrain = self.core().terrain().expect("a session is held");
+        assert_eq!(self.core().terrain_taken(), MorkResult::Ok);
+        terrain.live_count
+    }
+
+    /// How long the workers' mesh jobs took.
+    pub fn mesh_timing(&mut self) -> MorkSummary {
+        self.core().timing_summary(MorkTiming::MeshJob as u32).expect("a timing the core keeps")
     }
 
     pub fn worker_timings(&mut self) -> (Distribution, Distribution) {

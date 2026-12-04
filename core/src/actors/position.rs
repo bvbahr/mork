@@ -36,6 +36,23 @@ impl MorkPosition {
         }
     }
 
+    /// The point `metres` from the world's origin; `None` for one that is not finite or lies past
+    /// the world's last chunk.
+    #[allow(clippy::cast_possible_truncation)] // checked against i32's range first
+    pub fn at_metres(metres: [f64; 3]) -> Option<Self> {
+        let mut out = Self::default();
+        for ((chunk, offset), metres) in out.chunk.iter_mut().zip(&mut out.offset).zip(metres) {
+            let chunks = (metres / CHUNK_METRES).floor();
+            if !chunks.is_finite() || chunks < f64::from(i32::MIN) || chunks > f64::from(i32::MAX) {
+                return None;
+            }
+            *chunk = chunks as i32;
+            // Below the edge, as the f64 remainder is; rounding to f32 may still reach it.
+            *offset = ((metres - chunks * CHUNK_METRES) as f32).min(CHUNK_METRES_F32.next_down());
+        }
+        Some(out)
+    }
+
     /// Moved by `delta` metres, carried into the chunk coordinate so the offset stays inside its
     /// chunk; `None` for a delta that is not finite or is longer than `MAX_MOVE_METRES` on an axis,
     /// or a move past the world's last chunk.

@@ -26,7 +26,8 @@ const CLIENTS: usize = 3;
 /// A window of chunks: wide enough to stream a burst, small enough to keep the suite short.
 const SIDE: i32 = 4;
 const HEIGHT: i32 = 3;
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0 };
+const SPEC: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
 /// The tick budget is for the optimised server; an unoptimised build is held to its period, which
 /// is what keeping its rate means. `cargo test --release` holds it to the budget.
@@ -353,7 +354,9 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
     while server.stats().datagrams_dropped == 0 {
         assert!(started.elapsed() < STEP_LIMIT, "no edit was ever dropped from the smallest outbox");
         let voxels = (next..next + EDITS_TOGETHER)
-            .map(|at| VoxelPos::new(pos.x * 16 + at % 16, pos.y * 16 + at / 16 % 16, pos.z * 16 + 7));
+            // Each a voxel not yet a lamp: an edit that changes nothing sends nothing, and the
+            // chunk has room for 4096 of them.
+            .map(|at| VoxelPos::new(pos.x * 16 + at % 16, pos.y * 16 + at / 16 % 16, pos.z * 16 + at / 256 % 16));
         edit_together(&server, voxels);
         next += EDITS_TOGETHER;
     }

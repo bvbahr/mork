@@ -4,11 +4,16 @@
 use std::ffi::c_char;
 use std::path::Path;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent};
+use mork_core::content::{
+    BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent, ViewContent,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
+use mork_core::world::block::{MorkBlockTable, NAMES};
+use mork_core::world::light::MAX_LIGHT;
 
 use crate::state::MorkRefusal;
 
@@ -22,8 +27,14 @@ pub const MORK_REFUSAL_TEXT_BYTES: usize = 256;
 /// How many entries the refusal texts hold: one per refusal code, which start at 1, and the
 /// entry 0 of `MorkRefusal::None`, so that a code indexes its own text.
 pub const MORK_REFUSAL_TEXTS: usize = 6;
+pub const MORK_BLOCK_KINDS: usize = 9;
+pub const MORK_MAX_VIEWS: usize = 8;
+pub const MORK_VIEW_NAME_BYTES: usize = 32;
 
 const _: () = {
+    assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
+    assert!(MORK_MAX_VIEWS == mork_core::content::MORK_MAX_VIEWS);
+    assert!(MORK_VIEW_NAME_BYTES == mork_core::content::MORK_VIEW_NAME_BYTES);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
     assert!(MORK_MAX_PACKS == mork_core::announcement::MORK_MAX_PACKS);
     assert!(MORK_PACK_NAME_BYTES == mork_core::announcement::MORK_PACK_NAME_BYTES);
@@ -85,6 +96,107 @@ pub struct MorkSettings {
     pub local: MorkContentIdentity,
     /// What the player is told when a join is refused, indexed by the view's `refusal` code.
     pub refusal_texts: [MorkText; MORK_REFUSAL_TEXTS],
+    /// What each block is to light: goes into `MorkConfig::blocks`.
+    pub blocks: MorkBlockTable,
+    pub view: MorkViewSettings,
+}
+
+/// A view the scripted camera holds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkViewPoint {
+    /// NUL-terminated; it names the view's shot too.
+    pub name: [c_char; MORK_VIEW_NAME_BYTES],
+    pub eye: MorkPosition,
+    pub target: MorkPosition,
+    pub hold_ms: u32,
+}
+
+/// How the client shows the world (`content::ViewContent`), its colours sRGB from 0 to 1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkViewSettings {
+    pub render_width: u32,
+    pub render_height: u32,
+    /// What the window shows around the world's picture.
+    pub letterbox_colour: [f32; 3],
+    pub fov_y_radians: f32,
+    pub near_m: f32,
+    /// The sky's colour, which the fog fades to, and its brightness, of `max_light`.
+    pub sky_colour: [f32; 3],
+    pub sky_level: u32,
+    /// A unit vector toward the sun, which lights the actors.
+    pub sun_direction: [f32; 3],
+    pub max_light: u32,
+    pub fog_start_m: f32,
+    pub fog_end_m: f32,
+    pub light_falloff: f32,
+    pub light_floor: f32,
+    pub light_occluded: f32,
+    /// By face, in `-x, +x, -y, +y, -z, +z` order.
+    pub light_faces: [f32; 6],
+    /// An actor's face's share of full brightness from the sun square to it, and from the sky
+    /// looking down and up.
+    pub actor_sun_share: f32,
+    pub actor_sky_below_share: f32,
+    pub actor_sky_above_share: f32,
+    /// By block id; air's is unused.
+    pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
+    pub travel_ms: u32,
+    pub view_count: u32,
+    pub views: [MorkViewPoint; MORK_MAX_VIEWS],
+}
+
+fn srgb(colour: [u8; 3]) -> [f32; 3] {
+    colour.map(|channel| f32::from(channel) / f32::from(u8::MAX))
+}
+
+impl MorkViewSettings {
+    fn from_content(content: &ViewContent) -> Self {
+        let mut block_colours = [[0.0; 4]; MORK_BLOCK_KINDS];
+        for (id, name) in NAMES.iter().enumerate().skip(1) {
+            let [r, g, b] = srgb(content.blocks[*name]);
+            block_colours[id] = [r, g, b, 1.0];
+        }
+        let unset = MorkViewPoint {
+            name: [0; MORK_VIEW_NAME_BYTES],
+            eye: MorkPosition::default(),
+            target: MorkPosition::default(),
+            hold_ms: 0,
+        };
+        let mut views = [unset; MORK_MAX_VIEWS];
+        for (view, point) in views.iter_mut().zip(&content.camera.views) {
+            for (char, byte) in view.name.iter_mut().zip(point.name.bytes()) {
+                *char = c_char::from_ne_bytes([byte]);
+            }
+            let at = |metres| MorkPosition::at_metres(metres).expect("the content check placed it in the world");
+            (view.eye, view.target, view.hold_ms) = (at(point.eye_m), at(point.target_m), point.hold_ms);
+        }
+        Self {
+            render_width: content.render.width,
+            render_height: content.render.height,
+            letterbox_colour: srgb(content.letterbox),
+            fov_y_radians: content.fov_y_degrees.to_radians(),
+            near_m: content.camera.near_m,
+            sky_colour: srgb(content.sky.colour),
+            sky_level: u32::from(content.sky.level),
+            sun_direction: content.sky.sun_direction().expect("the content check gave the sun a direction"),
+            max_light: u32::from(MAX_LIGHT),
+            fog_start_m: content.fog.start_m,
+            fog_end_m: content.fog.end_m,
+            light_falloff: content.light.falloff,
+            light_floor: content.light.floor,
+            light_occluded: content.light.occluded,
+            light_faces: content.light.faces,
+            actor_sun_share: content.actor_light.sun,
+            actor_sky_below_share: content.actor_light.sky_below,
+            actor_sky_above_share: content.actor_light.sky_above,
+            block_colours,
+            travel_ms: content.camera.travel_ms,
+            view_count: u32::try_from(content.camera.views.len()).expect("the content check bounded the views"),
+            views,
+        }
+    }
 }
 
 impl MorkSettings {
@@ -93,7 +205,9 @@ impl MorkSettings {
         let refusals = RefusalContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
         let eye_height_m = MovementContent::load(folder)?.eye_height;
-        Ok(Self::from_content(client, &refusals, local, eye_height_m))
+        let blocks = BlocksContent::load(folder)?.table();
+        let view = ViewContent::load(folder)?;
+        Ok(Self::from_content(client, &refusals, local, eye_height_m, blocks, &view))
     }
 
     fn from_content(
@@ -101,6 +215,8 @@ impl MorkSettings {
         refusals: &RefusalContent,
         local: MorkContentIdentity,
         eye_height_m: f32,
+        blocks: MorkBlockTable,
+        view: &ViewContent,
     ) -> Self {
         let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];
         for refusal in JoinRefusal::all() {
@@ -113,6 +229,8 @@ impl MorkSettings {
                 resident_chunks: content.world.resident_chunks,
                 spare_slots: content.world.spare_slots,
                 actors: content.world.actors,
+                columns: content.world.columns,
+                mesh_pages: content.world.mesh_pages,
             },
             remote_actors: content.world.remote_actors,
             remote_blend_per_second: content.world.remote_blend_per_second,
@@ -129,6 +247,8 @@ impl MorkSettings {
             visit_radius: content.visit.chunks.radius,
             local,
             refusal_texts,
+            blocks,
+            view: MorkViewSettings::from_content(view),
         }
     }
 }

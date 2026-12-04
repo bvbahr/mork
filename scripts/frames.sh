@@ -12,6 +12,8 @@
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it, and
 # its stamp says so. A software renderer on a real display is refused too.
 
+# Enough frames at any refresh rate for the 99th percentile to rest on more than a handful.
+frames_standing_ticks=600
 # A run is ended past this, plus a second a tick: the server ticks at least once a second, and the
 # client gives up on its own once its content's visit.timeout_ms has passed beyond its ticks.
 frames_guard_base_seconds=120
@@ -40,6 +42,9 @@ memory session frozen:
 timing gpu [
 timing gpu-upload [
 timing gpu-actors [
+timing gpu-terrain [
+timing terrain-upload [
+timing mesh-job [
 timing frame [
 timing frame-interval [
 timing draw [
@@ -86,9 +91,14 @@ frames_run() {
         unsynced) vblank_mode=0; export vblank_mode ;;
         *) echo "frames_run: '$frames_sync' is neither synced nor unsynced" >&2; exit 2 ;;
     esac
-    # The visit ends in a shot, which is what makes the windowed client quit on its own.
+    # The visit ends in a shot, which is what makes the windowed client quit on its own, once its
+    # camera has flown content's views and shot each of them.
+    frames_views=$run_dir/$frames_name-views
+    rm -rf -- "$frames_views"
+    mkdir -p "$frames_views"
     frames_status=0
-    window_client "$frames_client_log" "$frames_guard" --ticks "$frames_ticks" --shot "$run_dir/$frames_name.png" "$@" "$address" || frames_status=$?
+    window_client "$frames_client_log" "$frames_guard" --ticks "$frames_ticks" --shot "$run_dir/$frames_name.png" \
+        --view-shots "$frames_views" "$@" "$address" || frames_status=$?
     if [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi

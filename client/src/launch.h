@@ -16,6 +16,10 @@ typedef struct Options {
     const char *crash_log;
     /* Written by the windowed client once the visit is done; nullptr for none. */
     const char *shot_path;
+    /* The folder the windowed client writes each content view's shot to, as `<view>.png`, as its
+       camera holds the view; nullptr for none. A client asked for them flies every view before
+       it quits. */
+    const char *view_shots_dir;
     /* Ticks a visit listens to; 0 leaves it to the content. */
     uint64_t ticks;
     uint32_t latency_ms;

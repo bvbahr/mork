@@ -16,7 +16,9 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::{Server, threads};
-use mork_test_support::{CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups};
+use mork_test_support::{
+    CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups, thread_allocations,
+};
 use support::{ScriptedClient, start_server, wait_for};
 
 #[global_allocator]
@@ -26,7 +28,8 @@ static COUNTING: CountingAllocator = CountingAllocator;
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const TICK_HZ: u32 = 30;
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0 };
+const SPEC: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
 /// Long enough for the transport's buffers to reach the size steady play keeps them at.
 const WARM_UP: Duration = Duration::from_secs(1);
 /// Each of the spans whose network heaps are compared. A leak of one allocation a tick raises the
@@ -35,6 +38,16 @@ const WARM_UP: Duration = Duration::from_secs(1);
 const SPAN: Duration = Duration::from_secs(1);
 const SPANS: usize = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
+/// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
+/// its neighbours.
+const MESHED_EDGE: i32 = 3;
+/// The meshing client's session: the cube and its columns, with few spare slots, so that the 27
+/// meshes an edit asks for find no room in one pump and wait for the next.
+const MESHED_SPEC: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 27, spare_slots: 4, actors: 0, columns: 25, mesh_pages: 256 };
+const MESHED_WITHIN: Duration = Duration::from_secs(20);
+/// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
+const REMESH_PUMPS: u32 = 100;
 
 /// Takes the turn, after naming the groups, which is once per process.
 fn serialized() -> MutexGuard<'static, ()> {
@@ -162,6 +175,55 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         !network_floors.windows(2).all(|pair| pair[1] > pair[0]),
         "the network runtime's heap grew in every span of steady play: {network_floors:?}"
     );
+}
+
+/// The client's pumps, on the thread that calls them, while its chunks arrive and the workers light
+/// and mesh them, and while an edit is meshed again: everything they touch was sized with the
+/// session.
+#[test]
+fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
+    let _one = serialized();
+    let server = start_server(TICK_HZ, None);
+    let mut client = ScriptedClient::start(None);
+    client.connect(server.local_addr());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.begin_world(&MESHED_SPEC);
+    let window: Vec<ChunkPos> = (0..MESHED_EDGE)
+        .flat_map(|x| (0..MESHED_EDGE).flat_map(move |y| (0..MESHED_EDGE).map(move |z| ChunkPos::new(x, y, z))))
+        .collect();
+    for &pos in &window {
+        client.want(pos);
+    }
+
+    let mut allocations = 0;
+    let mut pumped = 0;
+    let mut pump = |client: &mut ScriptedClient| {
+        let before = thread_allocations();
+        client.view();
+        allocations += thread_allocations() - before;
+        pumped += 1;
+        std::thread::sleep(PUMP_INTERVAL);
+    };
+    let started = Instant::now();
+    while !window.iter().all(|&pos| client.mesh_version(pos).is_some()) {
+        assert!(started.elapsed() < MESHED_WITHIN, "the window was not meshed");
+        pump(&mut client);
+    }
+    let centre = ChunkPos::new(1, 1, 1);
+    let edit = server.edit(VoxelPos::new(21, 21, 21), LAMP).expect("the edit is allowed").expect("the voxel changes");
+    while client.mesh_version(centre).is_none_or(|version| version < edit.version) {
+        assert!(started.elapsed() < MESHED_WITHIN, "the edit was not meshed");
+        pump(&mut client);
+    }
+    // The neighbours the edit's light may reach are meshed again after it.
+    for _ in 0..REMESH_PUMPS {
+        pump(&mut client);
+    }
+    println!(
+        "the client meshed {} chunks and an edit over {pumped} pumps, which made {allocations} allocations",
+        window.len()
+    );
+    assert_eq!(allocations, 0, "the client's pumps allocated");
 }
 
 #[test]

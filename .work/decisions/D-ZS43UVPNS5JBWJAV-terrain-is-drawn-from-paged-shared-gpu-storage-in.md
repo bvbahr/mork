@@ -5,8 +5,8 @@ read_if:
   - you change how chunks are meshed, uploaded or drawn
   - you add a shadow-casting light or a render pass
 refs:
-  - spike/chunk-light/client/gpu.c#gpu_init
-  - spike/chunk-light/client/stream.c
+  - client/src/terrain.c#terrain_init
+  - client/src/terrain.c#terrain_cull
 ---
 
 # D-ZS43UVPNS5JBWJAV Terrain is drawn from paged shared GPU storage in one draw, camera-relative, with one shadow-casting flashlight

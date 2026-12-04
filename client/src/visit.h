@@ -30,6 +30,9 @@ typedef struct Visit {
     const MorkText *refusal_texts;
     int32_t centre[3];
     uint32_t radius;
+    /* The next chunk to ask for: its shell of the cube, and its index in the cube that shell bounds. */
+    int32_t shell;
+    int32_t in_shell;
     uint64_t deadline_ms;
     /* When the client asked to connect, for the marks of its first chunk and of when it could
        play, which is once it holds every chunk it wants. */

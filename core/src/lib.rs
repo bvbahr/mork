@@ -13,6 +13,7 @@ mod inbox;
 pub mod metrics;
 pub mod movement;
 pub mod net;
+pub mod pages;
 pub mod panic_hook;
 pub mod protocol;
 pub mod replica;

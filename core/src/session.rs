@@ -1,15 +1,27 @@
-//! A session's chunk slots, living in the block the client lends (D-AHGQ7ATNXARUGNTS). Layout, each
-//! region 64-byte aligned: the `Session` header, one `SlotHeader` per slot, then one chunk payload
-//! per slot, each `VoxelWidth::chunk_bytes()` long.
+//! A session's world, living in the block the client lends (D-AHGQ7ATNXARUGNTS). Layout, each
+//! region 64-byte aligned:
+//! - the `Session` header;
+//! - one `SlotHeader` per chunk slot, then one chunk payload per slot, `VoxelWidth::chunk_bytes()`
+//!   long;
+//! - one `ColumnHeader` per column record, then each one's `ColumnTops`;
+//! - one `MeshHeader` per mesh slot, as many as chunk slots;
+//! - the mesh pages: a `[i32; 4]` header each (the chunk's position and how many of the page's
+//!   quads are its), a link each to the next page of the same mesh, the free page stack, and the
+//!   pages' quads, `PAGE_QUADS` each. The client mirrors headers and quads on the GPU one to one,
+//!   so a page is drawn from where it is (B-O4KTBHGBSXQ62DL2).
 //!
 //! Who touches what, which is the whole synchronisation story:
-//! - A slot is the API thread's while Free or delivered, and one worker's from Queued until it
-//!   publishes a terminal state with a release store.
-//! - The payload is plain memory: a worker writes it before that store; the client reads it only
-//!   after the pump that delivered the completion, which took it from the completion queue's lock.
-//! - A job's inputs are the slot's own header, written before the job is queued (the queue's lock
-//!   orders them for the worker), and the payload of the slot it names as its source, which the
-//!   API thread leaves untouched until the job completes.
+//! - A task's record (a chunk slot, a column record or a mesh slot) is the API thread's while
+//!   Free or delivered, and one worker's from Queued until it publishes a terminal state with a
+//!   release store.
+//! - Its output (a payload, the tops, the pages a mesh took) is plain memory: a worker writes it
+//!   before that store; the client reads it only after the pump that delivered the completion,
+//!   which took it from the completion queue's lock.
+//! - A job's inputs are its record's own header, written before the job is queued (the queue's
+//!   lock orders them for the worker), and the outputs of the records it names as its sources,
+//!   which the API thread leaves untouched until the job completes.
+//! - The free page stack is under its own lock: workers take pages from it, the API thread gives a
+//!   retired mesh's pages back.
 //! - The thread roles are types: `ApiSide` for the one API thread, `WorkerSide` for the workers.
 
 // Slot payloads are raw memory in the client's block, shared with the workers.
@@ -17,6 +29,7 @@
 
 use std::mem::size_of;
 use std::ptr::NonNull;
+use std::sync::Mutex;
 use std::sync::atomic::{
     AtomicI32, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
@@ -24,14 +37,28 @@ use std::sync::atomic::{
 
 use crate::announcement::MorkAnnouncement;
 use crate::content::MAX_SLOTS;
-use crate::world::block::BlockId;
+use crate::world::block::{BlockId, MorkBlockTable};
+use crate::world::light::{ColumnTops, NEIGHBOUR_COLUMNS, NEIGHBOURS};
+use crate::world::mesh::Quad;
 use crate::world::{ChunkPos, VoxelWidth};
 
 /// Block alignment the client must provide; the cache-line size covers every field.
 pub const BLOCK_ALIGNMENT: usize = 64;
 
+/// The quads of one mesh page: a page is what the GPU copy is updated by, so it is small enough
+/// that a chunk wastes little of its last one, and large enough that a mesh is a few.
+pub const PAGE_QUADS: usize = 64;
+/// The most mesh pages a session holds; page and quad numbers stay well inside what the client's
+/// shader indexes with.
+pub const MAX_MESH_PAGES: u32 = 1 << 18;
+/// The end of a mesh's chain of pages, and a mesh that has none.
+pub const NO_PAGE: u32 = u32::MAX;
+/// A neighbour a mesh job has no chunk of: its voxels are what the column tops make of them.
+pub const NO_SLOT: u32 = u32::MAX;
+
 /// What the client asks of a session: how many chunks it holds resident, the spare slots in which
-/// a chunk's next version is built while its current one is in use, and how many actors it draws.
+/// a chunk's next version is built while its current one is in use, how many actors it draws, the
+/// chunk columns whose tops the sky light starts from, and the pages its meshes fill.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkSessionSpec {
@@ -39,13 +66,17 @@ pub struct MorkSessionSpec {
     pub spare_slots: u32,
     /// The actor table follows the world in the same block, which the C API lays out; 0 for none.
     pub actors: u32,
+    pub columns: u32,
+    pub mesh_pages: u32,
 }
 
 impl MorkSessionSpec {
-    /// The slots the block holds; `None` for a spec that cannot work. An edit is built in a spare
-    /// slot while the chunk's current version stays readable, so without one no edit can land.
+    /// The chunk slots the block holds, and as many mesh slots; `None` for a spec that cannot
+    /// work. An edit is built in a spare slot while the chunk's current version stays readable,
+    /// so without one no edit can land.
     pub fn slots(&self) -> Option<u32> {
-        (self.resident_chunks >= 1 && self.spare_slots >= 1)
+        let terrain = (1..=MAX_SLOTS).contains(&self.columns) && (1..=MAX_MESH_PAGES).contains(&self.mesh_pages);
+        (terrain && self.resident_chunks >= 1 && self.spare_slots >= 1)
             .then(|| self.resident_chunks.checked_add(self.spare_slots))
             .flatten()
             .filter(|slots| *slots <= MAX_SLOTS)
@@ -55,10 +86,43 @@ impl MorkSessionSpec {
 /// Why a session block was not set up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitError {
-    /// The spec or the announcement cannot work.
+    /// The spec, the announcement or the block table cannot work.
     BadSpec,
     /// The block is too small or not aligned.
     BadBlock,
+}
+
+/// What a worker is asked to do, and the record it is done in: a chunk slot, a mesh slot or a
+/// column record. It travels the queues as one word, its kind in the top bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task {
+    Chunk(u32),
+    Mesh(u32),
+    Column(u32),
+}
+
+const TASK_KIND_SHIFT: u32 = 30;
+const TASK_INDEX: u32 = (1 << TASK_KIND_SHIFT) - 1;
+const _: () = assert!(MAX_SLOTS <= TASK_INDEX, "a record's index fits below the task's kind");
+
+impl Task {
+    pub fn encode(self) -> u32 {
+        match self {
+            Self::Chunk(index) => index,
+            Self::Mesh(index) => 1 << TASK_KIND_SHIFT | index,
+            Self::Column(index) => 2 << TASK_KIND_SHIFT | index,
+        }
+    }
+
+    pub fn decode(word: u32) -> Self {
+        let index = word & TASK_INDEX;
+        match word >> TASK_KIND_SHIFT {
+            0 => Self::Chunk(index),
+            1 => Self::Mesh(index),
+            2 => Self::Column(index),
+            _ => unreachable!("a task word is one `encode` made"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -81,7 +145,7 @@ impl JobKind {
     }
 }
 
-/// What a worker is asked to build in a slot.
+/// What a worker is asked to build in a chunk slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Job {
     pub kind: JobKind,
@@ -100,6 +164,34 @@ pub struct Job {
     pub edit_block: BlockId,
 }
 
+/// What a worker is asked to light and mesh in a mesh slot: a chunk, from its neighbourhood.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshJob {
+    pub pos: ChunkPos,
+    /// The version of the chunk the mesh is of.
+    pub version: u32,
+    /// The chunk slot of each neighbour, by `light::neighbour`, the chunk's own included; `NO_SLOT`
+    /// for one the client does not hold.
+    pub sources: [u32; NEIGHBOURS],
+    /// The column record of each neighbouring chunk column, by `light::neighbour_column`.
+    pub columns: [u32; NEIGHBOUR_COLUMNS],
+}
+
+/// What a worker is asked to find in a column record: the seed's column tops of a chunk column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColumnJob {
+    pub seed: u64,
+    pub x: i32,
+    pub z: i32,
+}
+
+/// The mesh a mesh slot holds: its first page, chained by `ApiSide::next_page`, and its quads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshOutput {
+    pub first_page: u32,
+    pub quads: u32,
+}
+
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SlotState {
@@ -107,15 +199,15 @@ pub enum SlotState {
     Free = 0,
     /// Requested, waiting for a worker.
     Queued = 1,
-    /// A worker is writing the payload; the client must not read it.
+    /// A worker is writing the output; the client must not read it.
     Writing = 2,
-    /// The payload holds the chunk the job asked for.
+    /// The output is what the job asked for.
     Ready = 3,
     /// The job built a chunk whose hash is not the one the server named.
     Mismatch = 4,
-    /// The job's input was not a chunk.
+    /// The job's input was not a chunk, or its mesh found no free pages.
     Failed = 5,
-    /// Stopped before it finished; the payload is garbage.
+    /// Stopped before it finished; the output is garbage.
     Cancelled = 6,
 }
 
@@ -128,7 +220,7 @@ impl SlotState {
     }
 }
 
-/// What a worker reports for a slot it is done with.
+/// What a worker reports for a task it is done with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The chunk came out with the expected hash.
@@ -138,12 +230,14 @@ pub enum Outcome {
     Mismatch {
         hash: u64,
     },
+    /// A mesh or a column's tops, which have no hash to be held against.
+    Built,
     Failed,
     Cancelled,
 }
 
-/// The API thread's own bookkeeping per slot, so a slot is never requested again before its
-/// completion was delivered: that bounds the completion queue by the slot count.
+/// The API thread's own bookkeeping per record, so a record is never requested again before its
+/// completion was delivered: that bounds the completion queue by the record count.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Handoff {
@@ -152,11 +246,18 @@ enum Handoff {
     Delivered = 2,
 }
 
+/// Where every record's state starts: what the handoff between the threads reads.
+#[repr(C)]
+struct Ticket {
+    state: AtomicU32,
+    handoff: AtomicU32,
+    requested_ns: AtomicU64,
+}
+
 /// Two cache lines per slot, so neighbouring slots' state never share a line.
 #[repr(C, align(64))]
 struct SlotHeader {
-    state: AtomicU32,
-    handoff: AtomicU32,
+    ticket: Ticket,
     kind: AtomicU32,
     version: AtomicU32,
     source: AtomicU32,
@@ -166,19 +267,46 @@ struct SlotHeader {
     seed: AtomicU64,
     expected_hash: AtomicU64,
     hash: AtomicU64,
-    requested_ns: AtomicU64,
+}
+
+#[repr(C, align(64))]
+struct MeshHeader {
+    ticket: Ticket,
+    pos: [AtomicI32; 3],
+    version: AtomicU32,
+    first_page: AtomicU32,
+    quads: AtomicU32,
+    sources: [AtomicU32; NEIGHBOURS],
+    columns: [AtomicU32; NEIGHBOUR_COLUMNS],
+}
+
+#[repr(C, align(64))]
+struct ColumnHeader {
+    ticket: Ticket,
+    seed: AtomicU64,
+    column: [AtomicI32; 2],
 }
 
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
+const _: () = assert!(size_of::<MeshHeader>() == 3 * BLOCK_ALIGNMENT);
+const _: () = assert!(size_of::<ColumnHeader>() == BLOCK_ALIGNMENT);
+
+/// A mesh page's header: the chunk's position, and how many of the page's quads are its.
+pub type PageHeader = [i32; 4];
 
 #[repr(C, align(64))]
 pub struct Session {
-    /// Raised when the session ends: every slot in flight finishes as cancelled.
+    /// Raised when the session ends: every task in flight finishes as cancelled.
     cancel_all: AtomicU32,
     base: *mut u8,
     slots: u32,
+    columns: u32,
+    pages: u32,
     width: VoxelWidth,
     kinds: u32,
+    table: MorkBlockTable,
+    /// How many pages the free stack holds; the stack is the bottom of its region.
+    free_pages: Mutex<u32>,
     layout: Layout,
 }
 
@@ -191,19 +319,45 @@ unsafe impl Send for Session {}
 struct Layout {
     slots_offset: usize,
     payloads_offset: usize,
+    payload_stride: usize,
+    columns_offset: usize,
+    tops_offset: usize,
+    meshes_offset: usize,
+    page_headers_offset: usize,
+    page_links_offset: usize,
+    free_pages_offset: usize,
+    pages_offset: usize,
     total: usize,
 }
 
-fn layout(slots: u32, width: VoxelWidth) -> Layout {
-    let slots_offset = size_of::<Session>().next_multiple_of(BLOCK_ALIGNMENT);
-    let payloads_offset = slots_offset + slots as usize * size_of::<SlotHeader>();
-    let stride = width.chunk_bytes().next_multiple_of(BLOCK_ALIGNMENT);
-    Layout { slots_offset, payloads_offset, total: payloads_offset + slots as usize * stride }
+fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
+    let slots = spec.slots()? as usize;
+    let (columns, pages) = (spec.columns as usize, spec.mesh_pages as usize);
+    let mut at = size_of::<Session>().next_multiple_of(BLOCK_ALIGNMENT);
+    let mut region = |bytes: usize| {
+        let start = at;
+        at = (at + bytes).next_multiple_of(BLOCK_ALIGNMENT);
+        start
+    };
+    let payload_stride = width.chunk_bytes().next_multiple_of(BLOCK_ALIGNMENT);
+    Some(Layout {
+        slots_offset: region(slots * size_of::<SlotHeader>()),
+        payloads_offset: region(slots * payload_stride),
+        payload_stride,
+        columns_offset: region(columns * size_of::<ColumnHeader>()),
+        tops_offset: region(columns * size_of::<ColumnTops>()),
+        meshes_offset: region(slots * size_of::<MeshHeader>()),
+        page_headers_offset: region(pages * size_of::<PageHeader>()),
+        page_links_offset: region(pages * size_of::<u32>()),
+        free_pages_offset: region(pages * size_of::<u32>()),
+        pages_offset: region(pages * PAGE_QUADS * size_of::<Quad>()),
+        total: at,
+    })
 }
 
 /// What the block must hold for `spec` and `announcement`; `None` when either is refused.
 pub fn footprint(spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> Option<usize> {
-    Some(layout(spec.slots()?, announcement.voxel_width()?).total)
+    Some(layout(spec, announcement.voxel_width()?)?.total)
 }
 
 impl Session {
@@ -215,25 +369,42 @@ impl Session {
         len: usize,
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
+        table: &MorkBlockTable,
     ) -> Result<NonNull<Session>, InitError> {
-        let (Some(slots), Some(width)) = (spec.slots(), announcement.voxel_width()) else {
+        let Some((layout, width)) = announcement
+            .voxel_width()
+            .filter(|_| table.fault().is_none())
+            .and_then(|width| Some((layout(spec, width)?, width)))
+        else {
             return Err(InitError::BadSpec);
         };
-        let layout = layout(slots, width);
         if len < layout.total || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
             return Err(InitError::BadBlock);
         }
         let session = NonNull::new(block).ok_or(InitError::BadBlock)?.cast::<Session>();
         // SAFETY: the block is large enough and aligned, checked above. Zero is a valid state of
-        // every slot header (all atomics), so zeroing the headers sets them up.
+        // every record header (all atomics), so zeroing the headers sets them up; the free stack
+        // is filled below, highest page first, so pages are taken from the lowest up and the
+        // client's copy stays dense.
         unsafe {
             block.write_bytes(0, layout.payloads_offset);
+            block.add(layout.columns_offset).write_bytes(0, layout.tops_offset - layout.columns_offset);
+            block.add(layout.meshes_offset).write_bytes(0, layout.page_headers_offset - layout.meshes_offset);
+            #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
+            let stack = block.add(layout.free_pages_offset).cast::<u32>();
+            for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
+                stack.add(at).write(page);
+            }
             session.write(Session {
                 cancel_all: AtomicU32::new(0),
                 base: block,
-                slots,
+                slots: spec.slots().expect("the layout checked the spec"),
+                columns: spec.columns,
+                pages: spec.mesh_pages,
                 width,
                 kinds: announcement.block_kinds,
+                table: *table,
+                free_pages: Mutex::new(spec.mesh_pages),
                 layout,
             });
         }
@@ -242,6 +413,14 @@ impl Session {
 
     pub fn slot_count(&self) -> u32 {
         self.slots
+    }
+
+    pub fn column_count(&self) -> u32 {
+        self.columns
+    }
+
+    pub fn page_count(&self) -> u32 {
+        self.pages
     }
 
     pub fn width(&self) -> VoxelWidth {
@@ -253,27 +432,71 @@ impl Session {
         self.kinds
     }
 
-    #[allow(clippy::cast_ptr_alignment)] // the block is 64-byte aligned and the offset keeps headers aligned
+    /// What each block is to light.
+    pub fn table(&self) -> &MorkBlockTable {
+        &self.table
+    }
+
+    /// Record `index` of a region of `count` records of `T` at `offset`.
+    #[allow(clippy::cast_ptr_alignment)] // the block is 64-byte aligned and every region keeps its records aligned
+    fn record<T>(&self, offset: usize, count: u32, index: u32) -> *mut T {
+        assert!(index < count, "record {index} is outside the session's {count}");
+        // SAFETY: init reserved `count` records of `T` at `offset`, inside the block.
+        unsafe { self.base.add(offset).cast::<T>().add(index as usize) }
+    }
+
     fn header(&self, slot: u32) -> &SlotHeader {
-        assert!(slot < self.slots, "slot {slot} is outside the session");
-        // SAFETY: init reserved a header per slot, aligned, inside the block.
-        unsafe { &*self.base.add(self.layout.slots_offset).cast::<SlotHeader>().add(slot as usize) }
+        // SAFETY: a header region, set up by init.
+        unsafe { &*self.record(self.layout.slots_offset, self.slots, slot) }
+    }
+
+    fn mesh_header(&self, mesh: u32) -> &MeshHeader {
+        // SAFETY: a header region, set up by init.
+        unsafe { &*self.record(self.layout.meshes_offset, self.slots, mesh) }
+    }
+
+    fn column_header(&self, column: u32) -> &ColumnHeader {
+        // SAFETY: a header region, set up by init.
+        unsafe { &*self.record(self.layout.columns_offset, self.columns, column) }
+    }
+
+    fn ticket(&self, task: Task) -> &Ticket {
+        match task {
+            Task::Chunk(slot) => &self.header(slot).ticket,
+            Task::Mesh(mesh) => &self.mesh_header(mesh).ticket,
+            Task::Column(column) => &self.column_header(column).ticket,
+        }
     }
 
     fn payload(&self, slot: u32) -> *mut u8 {
         assert!(slot < self.slots, "slot {slot} is outside the session");
-        let stride = self.width.chunk_bytes().next_multiple_of(BLOCK_ALIGNMENT);
         // SAFETY: init reserved this slot's payload inside the block.
-        unsafe { self.base.add(self.layout.payloads_offset + slot as usize * stride) }
+        unsafe { self.base.add(self.layout.payloads_offset + slot as usize * self.layout.payload_stride) }
     }
 
-    /// The job a slot was given.
+    fn tops(&self, column: u32) -> *mut ColumnTops {
+        self.record(self.layout.tops_offset, self.columns, column)
+    }
+
+    fn page_header(&self, page: u32) -> *mut PageHeader {
+        self.record(self.layout.page_headers_offset, self.pages, page)
+    }
+
+    fn page_link(&self, page: u32) -> *mut u32 {
+        self.record(self.layout.page_links_offset, self.pages, page)
+    }
+
+    fn page(&self, page: u32) -> *mut [Quad; PAGE_QUADS] {
+        self.record(self.layout.pages_offset, self.pages, page)
+    }
+
+    /// The job a chunk slot was given.
     pub fn job(&self, slot: u32) -> Job {
         let header = self.header(slot);
         let edit = header.edit.load(Relaxed);
         Job {
             kind: JobKind::from_raw(header.kind.load(Relaxed)),
-            pos: ChunkPos::new(header.pos[0].load(Relaxed), header.pos[1].load(Relaxed), header.pos[2].load(Relaxed)),
+            pos: load_pos(&header.pos),
             seed: header.seed.load(Relaxed),
             version: header.version.load(Relaxed),
             expected_hash: header.expected_hash.load(Relaxed),
@@ -284,17 +507,46 @@ impl Session {
         }
     }
 
-    /// When the API thread requested the slot, by the core's clock.
-    pub fn requested_ns(&self, slot: u32) -> u64 {
-        self.header(slot).requested_ns.load(Relaxed)
+    /// The job a mesh slot was given.
+    pub fn mesh_job(&self, mesh: u32) -> MeshJob {
+        let header = self.mesh_header(mesh);
+        MeshJob {
+            pos: load_pos(&header.pos),
+            version: header.version.load(Relaxed),
+            sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
+            columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
+        }
     }
 
-    /// The worker side, for a slot a worker has taken from the queue.
+    /// The job a column record was given.
+    pub fn column_job(&self, column: u32) -> ColumnJob {
+        let header = self.column_header(column);
+        let [x, z] = header.column.each_ref().map(|axis| axis.load(Relaxed));
+        ColumnJob { seed: header.seed.load(Relaxed), x, z }
+    }
+
+    /// When the API thread requested the task, by the core's clock.
+    pub fn requested_ns(&self, task: Task) -> u64 {
+        self.ticket(task).requested_ns.load(Relaxed)
+    }
+
+    /// The worker side, for a task a worker has taken from the queue.
     ///
     /// # Safety
-    /// Only a worker holding the slot's job may use it, and the session must outlive it.
+    /// Only a worker holding the task's job may use it, and the session must outlive it.
     pub unsafe fn worker_side(&self) -> WorkerSide<'_> {
         WorkerSide { session: self }
+    }
+}
+
+fn load_pos(pos: &[AtomicI32; 3]) -> ChunkPos {
+    let [x, y, z] = pos.each_ref().map(|axis| axis.load(Relaxed));
+    ChunkPos::new(x, y, z)
+}
+
+fn store_pos(cells: &[AtomicI32; 3], pos: ChunkPos) {
+    for (cell, axis) in cells.iter().zip([pos.x, pos.y, pos.z]) {
+        cell.store(axis, Relaxed);
     }
 }
 
@@ -321,61 +573,93 @@ impl ApiSide {
         Self { session }
     }
 
-    /// Claims a Free slot for `job`; false when the slot is not free to be requested.
-    pub fn request(&self, slot: u32, job: &Job, now_ns: u64) -> bool {
-        let header = self.header(slot);
-        if header.handoff.load(Relaxed) != Handoff::Free as u32 {
+    /// Claims a Free record for a job `write` puts in its header; false when it is not free.
+    fn request(&self, task: Task, now_ns: u64, write: impl FnOnce()) -> bool {
+        let ticket = self.ticket(task);
+        if ticket.handoff.load(Relaxed) != Handoff::Free as u32 {
             return false;
         }
-        header.kind.store(job.kind as u32, Relaxed);
-        for (cell, axis) in header.pos.iter().zip([job.pos.x, job.pos.y, job.pos.z]) {
-            cell.store(axis, Relaxed);
-        }
-        header.seed.store(job.seed, Relaxed);
-        header.version.store(job.version, Relaxed);
-        header.expected_hash.store(job.expected_hash, Relaxed);
-        header.source.store(job.source, Relaxed);
-        header.input_len.store(job.input_len, Relaxed);
-        header.edit.store(u32::from(job.edit_index) << 16 | u32::from(job.edit_block), Relaxed);
-        header.hash.store(0, Relaxed);
-        header.requested_ns.store(now_ns, Relaxed);
-        header.handoff.store(Handoff::Requested as u32, Relaxed);
-        // The queue's lock orders the fields above for the worker; the release makes the state
-        // what a reader of the view sees.
-        header.state.store(SlotState::Queued as u32, Release);
+        write();
+        ticket.requested_ns.store(now_ns, Relaxed);
+        ticket.handoff.store(Handoff::Requested as u32, Relaxed);
+        // The queue's lock orders the fields for the worker; the release makes the state what a
+        // reader of the view sees.
+        ticket.state.store(SlotState::Queued as u32, Release);
         true
     }
 
-    /// Undoes `request` for a job the queue refused.
-    pub fn unrequest(&self, slot: u32) {
+    /// Claims a Free chunk slot for `job`; false when the slot is not free to be requested.
+    pub fn request_chunk(&self, slot: u32, job: &Job, now_ns: u64) -> bool {
         let header = self.header(slot);
-        header.handoff.store(Handoff::Free as u32, Relaxed);
-        header.state.store(SlotState::Free as u32, Release);
+        self.request(Task::Chunk(slot), now_ns, || {
+            header.kind.store(job.kind as u32, Relaxed);
+            store_pos(&header.pos, job.pos);
+            header.seed.store(job.seed, Relaxed);
+            header.version.store(job.version, Relaxed);
+            header.expected_hash.store(job.expected_hash, Relaxed);
+            header.source.store(job.source, Relaxed);
+            header.input_len.store(job.input_len, Relaxed);
+            header.edit.store(u32::from(job.edit_index) << 16 | u32::from(job.edit_block), Relaxed);
+            header.hash.store(0, Relaxed);
+        })
     }
 
-    /// Cancels every slot in flight, for the end of the session.
+    pub fn request_mesh(&self, mesh: u32, job: &MeshJob, now_ns: u64) -> bool {
+        let header = self.mesh_header(mesh);
+        self.request(Task::Mesh(mesh), now_ns, || {
+            store_pos(&header.pos, job.pos);
+            header.version.store(job.version, Relaxed);
+            for (cell, source) in header.sources.iter().zip(job.sources) {
+                cell.store(source, Relaxed);
+            }
+            for (cell, column) in header.columns.iter().zip(job.columns) {
+                cell.store(column, Relaxed);
+            }
+            header.first_page.store(NO_PAGE, Relaxed);
+            header.quads.store(0, Relaxed);
+        })
+    }
+
+    pub fn request_column(&self, column: u32, job: &ColumnJob, now_ns: u64) -> bool {
+        let header = self.column_header(column);
+        self.request(Task::Column(column), now_ns, || {
+            header.seed.store(job.seed, Relaxed);
+            for (cell, axis) in header.column.iter().zip([job.x, job.z]) {
+                cell.store(axis, Relaxed);
+            }
+        })
+    }
+
+    /// Undoes a request whose job the queue refused.
+    pub fn unrequest(&self, task: Task) {
+        let ticket = self.ticket(task);
+        ticket.handoff.store(Handoff::Free as u32, Relaxed);
+        ticket.state.store(SlotState::Free as u32, Release);
+    }
+
+    /// Cancels every task in flight, for the end of the session.
     pub fn cancel_all(&self) {
         self.cancel_all.store(1, Release);
     }
 
-    /// Marks the slot's completion as taken from the queue: from here its result may be read.
-    pub fn delivered(&self, slot: u32) {
-        self.header(slot).handoff.store(Handoff::Delivered as u32, Relaxed);
+    /// Marks the task's completion as taken from the queue: from here its result may be read.
+    pub fn delivered(&self, task: Task) {
+        self.ticket(task).handoff.store(Handoff::Delivered as u32, Relaxed);
     }
 
-    /// Hands the slot back to the client for new requests, once its completion was delivered.
-    pub fn release(&self, slot: u32) -> bool {
-        let header = self.header(slot);
-        if header.handoff.load(Relaxed) != Handoff::Delivered as u32 {
+    /// Hands the record back to the client for new requests, once its completion was delivered.
+    pub fn release(&self, task: Task) -> bool {
+        let ticket = self.ticket(task);
+        if ticket.handoff.load(Relaxed) != Handoff::Delivered as u32 {
             return false;
         }
-        header.handoff.store(Handoff::Free as u32, Relaxed);
-        header.state.store(SlotState::Free as u32, Release);
+        ticket.handoff.store(Handoff::Free as u32, Relaxed);
+        ticket.state.store(SlotState::Free as u32, Release);
         true
     }
 
-    pub fn state(&self, slot: u32) -> SlotState {
-        SlotState::from_raw(self.header(slot).state.load(Acquire))
+    pub fn state(&self, task: Task) -> SlotState {
+        SlotState::from_raw(self.ticket(task).state.load(Acquire))
     }
 
     /// The hash of the chunk a delivered slot holds.
@@ -388,9 +672,54 @@ impl ApiSide {
     pub fn chunk_bytes(&self, slot: u32) -> *const u8 {
         self.payload(slot).cast_const()
     }
+
+    /// The mesh a delivered Ready mesh slot holds.
+    pub fn mesh(&self, mesh: u32) -> MeshOutput {
+        let header = self.mesh_header(mesh);
+        MeshOutput { first_page: header.first_page.load(Relaxed), quads: header.quads.load(Relaxed) }
+    }
+
+    /// The page after `page` in its mesh's chain, or `NO_PAGE`.
+    pub fn next_page(&self, page: u32) -> u32 {
+        // SAFETY: the page belongs to a delivered mesh, whose links its worker wrote before then.
+        unsafe { self.page_link(page).read() }
+    }
+
+    /// The pages of a delivered mesh's chain from `first_page`, in order.
+    pub fn page_chain(&self, first_page: u32) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(Some(first_page).filter(|&page| page != NO_PAGE), |&page| {
+            Some(self.next_page(page)).filter(|&next| next != NO_PAGE)
+        })
+    }
+
+    /// Gives the pages of a mesh no longer drawn back to the workers.
+    pub fn free_pages(&self, first_page: u32) {
+        let mut free = self.free_pages.lock().expect("a panic aborts, so the lock is never poisoned");
+        let mut page = first_page;
+        while page != NO_PAGE {
+            let next = self.next_page(page);
+            // SAFETY: under the stack's lock; the stack holds at most every page, so `free` is in it.
+            unsafe { self.free_stack().add(*free as usize).write(page) };
+            *free += 1;
+            page = next;
+        }
+    }
+
+    /// The page headers and the pages' quads, each region whole, for the client to mirror.
+    pub fn page_regions(&self) -> (*const PageHeader, *const Quad) {
+        (self.page_header(0).cast_const(), self.page(0).cast::<Quad>().cast_const())
+    }
 }
 
-/// One worker's side of a session: reads the slot it was given, writes its output, and finishes it.
+impl Session {
+    #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
+    fn free_stack(&self) -> *mut u32 {
+        // SAFETY: init reserved a word per page here.
+        unsafe { self.base.add(self.layout.free_pages_offset).cast::<u32>() }
+    }
+}
+
+/// One worker's side of a session: reads the task it was given, writes its output, and finishes it.
 pub struct WorkerSide<'s> {
     session: &'s Session,
 }
@@ -400,8 +729,8 @@ impl WorkerSide<'_> {
         self.session.cancel_all.load(Acquire) != 0
     }
 
-    pub fn mark_writing(&self, slot: u32) {
-        self.session.header(slot).state.store(SlotState::Writing as u32, Release);
+    pub fn mark_writing(&self, task: Task) {
+        self.session.ticket(task).state.store(SlotState::Writing as u32, Release);
     }
 
     /// The slot's payload, for the worker that owns the slot to write.
@@ -423,23 +752,67 @@ impl WorkerSide<'_> {
         unsafe { std::slice::from_raw_parts(self.session.payload(slot), self.session.width.chunk_bytes()) }
     }
 
-    /// Publishes the slot's final state. Nothing of the session may be touched afterwards: the
+    /// The column record's tops, for the worker that owns it to write.
+    ///
+    /// # Safety
+    /// The record is Writing and owned by the calling worker, and nothing else reads or writes it.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn tops_mut(&self, column: u32) -> &mut ColumnTops {
+        // SAFETY: from the caller.
+        unsafe { &mut *self.session.tops(column) }
+    }
+
+    /// Another column record's tops, for a job that reads them.
+    ///
+    /// # Safety
+    /// The record is delivered and Ready, and the API thread leaves it alone until the job finishes.
+    pub unsafe fn tops(&self, column: u32) -> &ColumnTops {
+        // SAFETY: from the caller.
+        unsafe { &*self.session.tops(column) }
+    }
+
+    /// Writes `quads` of the chunk at `pos` into free pages and makes them mesh slot `mesh`'s
+    /// output; false, with nothing taken, when there are not enough. `pages` is scratch.
+    pub fn store_mesh(&self, mesh: u32, pos: ChunkPos, quads: &[Quad], pages: &mut Vec<u32>) -> bool {
+        let needed = quads.len().div_ceil(PAGE_QUADS);
+        pages.clear();
+        {
+            let mut free = self.session.free_pages.lock().expect("a panic aborts, so the lock is never poisoned");
+            let Some(left) = (*free as usize).checked_sub(needed) else { return false };
+            // SAFETY: under the stack's lock; the stack's first `free` entries are pages.
+            pages.extend((left..*free as usize).rev().map(|at| unsafe { self.session.free_stack().add(at).read() }));
+            *free = u32::try_from(left).expect("below the page count");
+        }
+        for (at, (&page, chunk)) in pages.iter().zip(quads.chunks(PAGE_QUADS)).enumerate() {
+            let count = i32::try_from(chunk.len()).expect("a page's quads");
+            // SAFETY: the pages were just taken from the free stack, so they are this worker's
+            // alone until its mesh is delivered and later retired.
+            unsafe {
+                self.session.page_header(page).write([pos.x, pos.y, pos.z, count]);
+                self.session.page(page).cast::<Quad>().copy_from_nonoverlapping(chunk.as_ptr(), chunk.len());
+                self.session.page_link(page).write(pages.get(at + 1).copied().unwrap_or(NO_PAGE));
+            }
+        }
+        let header = self.session.mesh_header(mesh);
+        header.first_page.store(pages.first().copied().unwrap_or(NO_PAGE), Relaxed);
+        header.quads.store(u32::try_from(quads.len()).expect("a chunk's quads"), Relaxed);
+        true
+    }
+
+    /// Publishes the task's final state. Nothing of the session may be touched afterwards: the
     /// client may get the block back once the job is accounted.
-    pub fn finish(&self, slot: u32, outcome: Outcome) {
-        let header = self.session.header(slot);
+    pub fn finish(&self, task: Task, outcome: Outcome) {
         let state = match outcome {
-            Outcome::Ready { hash } => {
-                header.hash.store(hash, Relaxed);
-                SlotState::Ready
+            Outcome::Ready { hash } | Outcome::Mismatch { hash } => {
+                let Task::Chunk(slot) = task else { unreachable!("only a chunk has a hash") };
+                self.session.header(slot).hash.store(hash, Relaxed);
+                if matches!(outcome, Outcome::Ready { .. }) { SlotState::Ready } else { SlotState::Mismatch }
             }
-            Outcome::Mismatch { hash } => {
-                header.hash.store(hash, Relaxed);
-                SlotState::Mismatch
-            }
+            Outcome::Built => SlotState::Ready,
             Outcome::Failed => SlotState::Failed,
             Outcome::Cancelled => SlotState::Cancelled,
         };
-        header.state.store(state as u32, Release);
+        self.session.ticket(task).state.store(state as u32, Release);
     }
 }
 
@@ -453,31 +826,49 @@ mod tests {
         MorkAnnouncement { block_kinds: kinds, ..MorkAnnouncement::default() }
     }
 
+    const SPEC: MorkSessionSpec =
+        MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0, columns: 4, mesh_pages: 8 };
+
+    /// A session of `SPEC` in a block of its own, and the block's layout to free it with.
+    fn session() -> (ApiSide, *mut u8, AllocLayout) {
+        let announcement = palette(9);
+        let size = footprint(&SPEC, &announcement).expect("accepted");
+        let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
+        // SAFETY: a non-zero size.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: the block is `size` bytes, aligned, and freed only by the test that made it.
+        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &MorkBlockTable::default()) };
+        // SAFETY: the one handle, and the block outlives it.
+        (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
+    }
+
     #[test]
     fn the_footprint_follows_the_width_and_the_slot_count() {
-        let spec = MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0 };
-        let narrow = footprint(&spec, &palette(256)).expect("accepted");
-        let wide = footprint(&spec, &palette(257)).expect("accepted");
+        let narrow = footprint(&SPEC, &palette(256)).expect("accepted");
+        let wide = footprint(&SPEC, &palette(257)).expect("accepted");
         assert_eq!(wide - narrow, 5 * 4096, "five slots, each one byte a voxel wider");
-        let spec_of = |resident_chunks, spare_slots| MorkSessionSpec { resident_chunks, spare_slots, actors: 0 };
-        assert_eq!(footprint(&spec_of(0, 0), &palette(9)), None);
-        assert_eq!(footprint(&spec_of(4, 0), &palette(9)), None);
-        assert_eq!(footprint(&spec_of(0, 1), &palette(9)), None);
-        assert_eq!(footprint(&spec, &palette(0)), None);
+        for refused in [
+            MorkSessionSpec { resident_chunks: 0, spare_slots: 0, ..SPEC },
+            MorkSessionSpec { spare_slots: 0, ..SPEC },
+            MorkSessionSpec { resident_chunks: 0, ..SPEC },
+            MorkSessionSpec { columns: 0, ..SPEC },
+            MorkSessionSpec { mesh_pages: MAX_MESH_PAGES + 1, ..SPEC },
+        ] {
+            assert_eq!(footprint(&refused, &palette(9)), None, "{refused:?}");
+        }
+        assert_eq!(footprint(&SPEC, &palette(0)), None);
+    }
+
+    #[test]
+    fn a_task_survives_its_trip_through_a_word() {
+        for task in [Task::Chunk(0), Task::Mesh(MAX_SLOTS - 1), Task::Column(7)] {
+            assert_eq!(Task::decode(task.encode()), task);
+        }
     }
 
     #[test]
     fn a_job_survives_its_trip_through_the_header() {
-        let spec = MorkSessionSpec { resident_chunks: 2, spare_slots: 1, actors: 0 };
-        let announcement = palette(9);
-        let size = footprint(&spec, &announcement).expect("accepted");
-        let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
-        // SAFETY: a non-zero size.
-        let block = unsafe { alloc_zeroed(memory) };
-        // SAFETY: the block is `size` bytes, aligned, and freed only below.
-        let session = unsafe { Session::init(block, size, &spec, &announcement) }.expect("fits");
-        // SAFETY: the one handle, and the block outlives it.
-        let api = unsafe { ApiSide::new(session) };
+        let (api, block, memory) = session();
         let job = Job {
             kind: JobKind::Edit,
             pos: ChunkPos::new(-1, 2, -3),
@@ -489,11 +880,47 @@ mod tests {
             edit_index: 4095,
             edit_block: 8,
         };
-        assert!(api.request(0, &job, 11));
-        assert!(!api.request(0, &job, 11), "a requested slot cannot be requested again");
-        assert_eq!((api.job(0), api.state(0), api.requested_ns(0)), (job, SlotState::Queued, 11));
-        assert!(!api.release(0), "only a delivered slot can be released");
-        // SAFETY: allocated above with this layout.
+        assert!(api.request_chunk(0, &job, 11));
+        assert!(!api.request_chunk(0, &job, 11), "a requested slot cannot be requested again");
+        assert_eq!(
+            (api.job(0), api.state(Task::Chunk(0)), api.requested_ns(Task::Chunk(0))),
+            (job, SlotState::Queued, 11)
+        );
+        assert!(!api.release(Task::Chunk(0)), "only a delivered slot can be released");
+        let mesh = MeshJob {
+            pos: ChunkPos::new(1, -2, 3),
+            version: 4,
+            sources: [NO_SLOT; NEIGHBOURS],
+            columns: [3; NEIGHBOUR_COLUMNS],
+        };
+        assert!(api.request_mesh(4, &mesh, 12));
+        assert_eq!(api.mesh_job(4), mesh);
+        let column = ColumnJob { seed: 5, x: -6, z: 7 };
+        assert!(api.request_column(3, &column, 13));
+        assert_eq!(api.column_job(3), column);
+        // SAFETY: allocated by `session` with this layout.
+        unsafe { dealloc(block, memory) };
+    }
+
+    #[test]
+    fn a_mesh_takes_pages_lowest_first_and_gives_them_back() {
+        let (api, block, memory) = session();
+        // SAFETY: the test plays the worker, holding the mesh slots it writes.
+        let worker = unsafe { api.worker_side() };
+        let quads = vec![Quad([1, 2, 3]); 2 * PAGE_QUADS + 1];
+        let mut pages = Vec::new();
+        assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &mut pages));
+        assert_eq!(pages, [0, 1, 2]);
+        assert_eq!(api.mesh(0), MeshOutput { first_page: 0, quads: 129 });
+        assert_eq!([api.next_page(0), api.next_page(1), api.next_page(2)], [1, 2, NO_PAGE]);
+        // SAFETY: the pages were written above.
+        assert_eq!(unsafe { api.page_regions().0.add(2).read() }, [1, 2, 3, 1]);
+        assert!(!worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 6 * PAGE_QUADS], &mut pages));
+        api.free_pages(0);
+        assert!(worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 8 * PAGE_QUADS], &mut pages));
+        assert!(worker.store_mesh(2, ChunkPos::new(0, 0, 0), &[], &mut pages), "an empty mesh takes no page");
+        assert_eq!(api.mesh(2).first_page, NO_PAGE);
+        // SAFETY: allocated by `session` with this layout.
         unsafe { dealloc(block, memory) };
     }
 }

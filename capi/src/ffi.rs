@@ -43,7 +43,7 @@ use mork_core::world::ChunkPos;
 
 use crate::actors::Actors;
 use crate::settings::MorkSettings;
-use crate::state::{self, CoreApi, MorkChunk, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkView};
+use crate::state::{self, CoreApi, MorkChunk, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkTerrain, MorkView};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -732,6 +732,33 @@ pub unsafe extern "C" fn mork_core_chunk(
     }
     // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
     unsafe { enter(core, |api| deliver(out, api.chunk(ChunkPos::new(x, y, z)).map(MorkChunk::from))) }
+}
+
+/// The mesh pages of the chunks held, stored in `out`: what to copy to the GPU and what to draw.
+/// It names the same pages again at every call until `mork_core_terrain_taken` says they are
+/// copied. Valid until the next pump.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_terrain(core: *mut MorkCore, out: *mut MorkTerrain) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.terrain())) }
+}
+
+/// Says the client has copied the pages and taken the live list the last `mork_core_terrain` gave.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means nothing was marked copied"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_terrain_taken(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, CoreApi::terrain_taken) }
 }
 
 /// Counts `nanos` for the timing whose `MorkTiming` code is `timing`. Only the client's own timings

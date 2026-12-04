@@ -3,16 +3,21 @@
 //! sides load through the core, so one validation stands for them, and a server running inside
 //! the client (single-player) reads the same files.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
+use crate::session::MAX_MESH_PAGES;
 use crate::world::ChunkPos;
+use crate::world::block::{MorkBlockLight, MorkBlockTable, NAMES};
 use crate::world::coords::CHUNK_EDGE_METRES;
+use crate::world::light::MAX_LIGHT;
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // 40
@@ -356,6 +361,64 @@ impl Identified for MovementContent {
     }
 }
 
+/// `blocks.json`: what each block is to light, keyed by the names the world's ids have
+/// (`block::NAMES`). Peer-shared and structural: the server's perception and every client's picture
+/// must agree on how lit a place is, and the column tops sky light starts from follow opacity.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct BlocksContent {
+    pub blocks: BTreeMap<String, BlockContent>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockContent {
+    pub opaque: bool,
+    pub emission: u8,
+}
+
+impl BlocksContent {
+    /// The table by id; the content check has made sure every name is there.
+    pub fn table(&self) -> MorkBlockTable {
+        let mut table = MorkBlockTable::default();
+        for (light, name) in table.blocks.iter_mut().zip(NAMES) {
+            let BlockContent { opaque, emission } = self.blocks[name];
+            *light = MorkBlockLight { opaque, emission };
+        }
+        table
+    }
+}
+
+impl Content for BlocksContent {
+    const FILE: &'static str = "blocks.json";
+    type Scope = PeerShared;
+
+    fn validate(&self) -> Result<(), String> {
+        if let Some(missing) = NAMES.iter().find(|name| !self.blocks.contains_key(**name)) {
+            return Err(format!("block {missing} is not given"));
+        }
+        if let Some(unknown) = self.blocks.keys().find(|name| !NAMES.contains(&name.as_str())) {
+            return Err(format!("block {unknown} is not one the world has"));
+        }
+        self.table().fault().map_or(Ok(()), Err)
+    }
+}
+
+impl Identified for BlocksContent {
+    fn feed_structural(&self, into: &mut IdentityHasher) {
+        let Self { blocks: _ } = self;
+        // In id order, which the names fed before these already fix.
+        for MorkBlockLight { opaque, emission } in self.table().blocks {
+            into.u32(u32::from(opaque));
+            into.u32(u32::from(emission));
+        }
+    }
+
+    fn feed_tunable(&self, _into: &mut IdentityHasher) {
+        let Self { blocks: _ } = self;
+    }
+}
+
 /// The world as the server makes it and tells it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -602,6 +665,11 @@ pub struct ClientWorldContent {
     /// velocity it was last told, before it is held where it is: past it the server is gone, or
     /// the actor, and walking on would only walk it through walls.
     pub remote_carry_ms: u32,
+    /// Chunk columns whose tops the client keeps, where sky light starts: every column of the
+    /// chunks held and one around them.
+    pub columns: u32,
+    /// Pages of quads the meshes of the chunks held fill, `session::PAGE_QUADS` a page.
+    pub mesh_pages: u32,
 }
 
 /// Content gives its times in milliseconds; the client works in seconds.
@@ -659,6 +727,15 @@ impl Content for ClientContent {
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
+        between("world.mesh_pages", self.world.mesh_pages, 1, MAX_MESH_PAGES)?;
+        // The cube's columns and the ring around it, which its edge chunks are lit from.
+        let columns = (2 * u64::from(self.visit.chunks.radius) + 3).checked_pow(2);
+        if columns.is_none_or(|columns| columns > u64::from(self.world.columns)) || self.world.columns > MAX_SLOTS {
+            return Err(format!(
+                "world.columns {} does not hold the columns visit.chunks of radius {} is lit from, or is past {MAX_SLOTS}",
+                self.world.columns, self.visit.chunks.radius
+            ));
+        }
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -678,6 +755,231 @@ impl Content for ClientContent {
         }
         Ok(())
     }
+}
+
+/// The most views a scripted camera flies.
+pub const MORK_MAX_VIEWS: usize = 8;
+/// The field a view's name sits in, its NUL included; the name also names the view's shot file.
+pub const MORK_VIEW_NAME_BYTES: usize = 32;
+/// The vertical fields of view content may ask for, in degrees: past these a picture is a slit or
+/// a fisheye.
+const FOV_Y_DEGREES: std::ops::RangeInclusive<f32> = 20.0..=120.0;
+/// The farthest fog may reach, in metres: no view reaches farther, so a fog past it hides nothing.
+#[expect(clippy::cast_precision_loss, reason = "the view's metres are exact in an f32")]
+const MAX_FOG_METRES: f32 = MAX_VIEW_METRES as f32;
+/// The camera's near plane, in metres: past a quarter of a voxel an eye that stands against a wall
+/// sees through it, and below a centimetre the depth buffer loses what lies near the fog's end.
+const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;
+/// The steepest a view may look up or down, in degrees, at a view or on the way between two: a
+/// camera looking straight up or down has no way that is right.
+const MAX_PITCH_DEGREES: f32 = 85.0;
+
+/// `view.json`: how the client shows the world: the resolution it draws it at, the air and light
+/// it is seen through, each block's colour, and the views a scripted camera flies. Local: how one
+/// client shows the world is no other peer's concern.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ViewContent {
+    /// The world is drawn at this size and scaled to the window; the UI draws at the window's.
+    pub render: WindowContent,
+    /// sRGB: what the window shows around the world's picture where their shapes differ.
+    pub letterbox: [u8; 3],
+    pub fov_y_degrees: f32,
+    pub sky: SkyContent,
+    pub fog: FogContent,
+    pub light: LightCurveContent,
+    pub actor_light: ActorLightContent,
+    /// Each block's colour, sRGB, keyed by its name; every block but air, which is not drawn.
+    pub blocks: BTreeMap<String, [u8; 3]>,
+    pub camera: CameraContent,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkyContent {
+    /// sRGB; the fog fades to it too.
+    pub colour: [u8; 3],
+    /// How bright the sky is, of `MAX_LIGHT`: sky light is seen scaled by it.
+    pub level: u8,
+    /// The direction the sun shines from, which lights the actors; the terrain is lit by its
+    /// light levels alone.
+    pub sun: [f32; 3],
+}
+
+impl SkyContent {
+    /// `sun` as a unit vector; `None` when it has no length to divide by, which validation refuses.
+    #[must_use]
+    pub fn sun_direction(&self) -> Option<[f32; 3]> {
+        let length = self.sun.iter().map(|d| d * d).sum::<f32>().sqrt();
+        length.is_normal().then(|| self.sun.map(|d| d / length))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FogContent {
+    /// Where the fog starts and where it hides everything, in metres from the eye.
+    pub start_m: f32,
+    pub end_m: f32,
+}
+
+/// What light looks like on a face: a level `falloff` times as bright as the one above it, and
+/// nothing darker than `floor`, of full brightness; a corner shut in by blocks `occluded` times as
+/// bright as an open one; and each face, in `-x, +x, -y, +y, -z, +z` order, scaled by its share
+/// of `faces`, so that the sides of a block tell apart under the same light.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LightCurveContent {
+    pub falloff: f32,
+    pub floor: f32,
+    pub occluded: f32,
+    pub faces: [f32; 6],
+}
+
+/// What light looks like on an actor, of full brightness: `sun` on a face square to the sun, and
+/// the sky's from `sky_below` on a face looking down to `sky_above` on one looking up. Actors are
+/// lit by the sun and sky, not by the terrain's light levels.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ActorLightContent {
+    pub sun: f32,
+    pub sky_below: f32,
+    pub sky_above: f32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CameraContent {
+    /// Metres from the eye to the nearest that is drawn; the farthest is the fog's end.
+    pub near_m: f32,
+    /// How long the camera takes from one view to the next.
+    pub travel_ms: u32,
+    pub views: Vec<ViewPointContent>,
+}
+
+/// A view the camera holds: where the eye is and what it looks at, in metres from the world's
+/// origin, and for how long.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ViewPointContent {
+    pub name: String,
+    pub eye_m: [f64; 3],
+    pub target_m: [f64; 3],
+    pub hold_ms: u32,
+}
+
+impl Content for ViewContent {
+    const FILE: &'static str = "view.json";
+    type Scope = Local;
+
+    fn validate(&self) -> Result<(), String> {
+        within("render.width", self.render.width, MAX_WINDOW_EDGE)?;
+        within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
+        if !FOV_Y_DEGREES.contains(&self.fov_y_degrees) {
+            return Err(format!("fov_y_degrees {} is outside {FOV_Y_DEGREES:?}", self.fov_y_degrees));
+        }
+        between("sky.level", u32::from(self.sky.level), 0, u32::from(MAX_LIGHT))?;
+        let fog = self.fog;
+        if !(0.0 <= fog.start_m && fog.start_m < fog.end_m && fog.end_m <= MAX_FOG_METRES) {
+            return Err(format!(
+                "fog from {} m to {} m is not a range within 0..={MAX_FOG_METRES}",
+                fog.start_m, fog.end_m
+            ));
+        }
+        if !NEAR_METRES.contains(&self.camera.near_m) {
+            return Err(format!("camera.near_m {} is outside {NEAR_METRES:?}", self.camera.near_m));
+        }
+        if self.sky.sun_direction().is_none() {
+            return Err(format!("sky.sun {:?} is not a direction", self.sky.sun));
+        }
+        let light = self.light;
+        if !(light.falloff > 0.0 && light.falloff <= 1.0 && (0.0..1.0).contains(&light.floor)) {
+            return Err(format!(
+                "light.falloff {} or light.floor {} is outside (0, 1] or [0, 1)",
+                light.falloff, light.floor
+            ));
+        }
+        let share = |scale: f32| scale > 0.0 && scale <= 1.0;
+        if !share(light.occluded) || !light.faces.into_iter().all(share) {
+            return Err(format!(
+                "light.occluded {} or light.faces {:?} has a scale outside (0, 1]",
+                light.occluded, light.faces
+            ));
+        }
+        let actor = self.actor_light;
+        if ![actor.sun, actor.sky_below, actor.sky_above].iter().all(|scale| (0.0..=1.0).contains(scale)) {
+            return Err(format!(
+                "actor_light.sun {}, sky_below {} or sky_above {} is outside [0, 1]",
+                actor.sun, actor.sky_below, actor.sky_above
+            ));
+        }
+        let drawn = &NAMES[1..];
+        if let Some(missing) = drawn.iter().find(|name| !self.blocks.contains_key(**name)) {
+            return Err(format!("block {missing} has no colour"));
+        }
+        if let Some(unknown) = self.blocks.keys().find(|name| !drawn.contains(&name.as_str())) {
+            return Err(format!("block {unknown} is not one the world draws"));
+        }
+        let views = &self.camera.views;
+        if !(1..=MORK_MAX_VIEWS).contains(&views.len()) {
+            return Err(format!("camera.views holds {} views, outside 1..={MORK_MAX_VIEWS}", views.len()));
+        }
+        let mut aims = Vec::with_capacity(views.len());
+        for view in views {
+            let named = (1..MORK_VIEW_NAME_BYTES).contains(&view.name.len())
+                && view.name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+            if !named {
+                return Err(format!(
+                    "view {:?} is not a name of a-z, 0-9 and '-' shorter than {MORK_VIEW_NAME_BYTES}",
+                    view.name
+                ));
+            }
+            let (Some(eye), Some(target)) =
+                (MorkPosition::at_metres(view.eye_m), MorkPosition::at_metres(view.target_m))
+            else {
+                return Err(format!("view {} lies outside the world", view.name));
+            };
+            let aim = eye.to(&target);
+            if aim.iter().any(|d| d.abs() > MAX_MOVE_METRES) || aim.iter().all(|d| *d == 0.0) {
+                return Err(format!("view {} looks at itself, or at a point too far to aim at", view.name));
+            }
+            if steepest_pitch_degrees(aim, aim) > MAX_PITCH_DEGREES {
+                return Err(format!("view {} looks steeper than {MAX_PITCH_DEGREES} degrees up or down", view.name));
+            }
+            aims.push(aim);
+        }
+        // The camera travels from each view to the next, its aim moving straight between theirs.
+        for (at, pair) in aims.windows(2).enumerate() {
+            if steepest_pitch_degrees(pair[0], pair[1]) > MAX_PITCH_DEGREES {
+                return Err(format!(
+                    "the camera may look steeper than {MAX_PITCH_DEGREES} degrees up or down on its way from view {} to {}",
+                    views[at].name,
+                    views[at + 1].name
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// At least as steep as the steepest an aim moving straight from `from` to `to` looks up or down,
+/// in degrees: its rise at its steepest over its level reach at its shortest. An aim with no level
+/// reach along the way looks straight up or down, or, with no length, nowhere a camera can be
+/// placed to look, and counts as straight up or down.
+fn steepest_pitch_degrees(from: [f32; 3], to: [f32; 3]) -> f32 {
+    const STRAIGHT_UP_OR_DOWN_DEGREES: f32 = 90.0;
+    let level = |aim: [f32; 3]| [aim[0], aim[2]];
+    let ([ax, az], [bx, bz]) = (level(from), level(to));
+    // The level reach nearest the eye along the way, where the aim is nearest straight up or down.
+    let (dx, dz) = (bx - ax, bz - az);
+    let along = dx * dx + dz * dz;
+    let t = if along > 0.0 { (-(ax * dx + az * dz) / along).clamp(0.0, 1.0) } else { 0.0 };
+    let reach = (ax + t * dx).hypot(az + t * dz);
+    if reach == 0.0 {
+        return STRAIGHT_UP_OR_DOWN_DEGREES;
+    }
+    let rise = from[1].abs().max(to[1].abs());
+    rise.atan2(reach).to_degrees()
 }
 
 /// The room the client keeps for the text a player is shown for a refusal, its NUL included.
@@ -779,6 +1081,19 @@ impl Content for RefusalContent {
     }
 }
 
+/// What the core's own tests read of the shipped content.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::{BlocksContent, Content};
+    use crate::world::block::MorkBlockTable;
+
+    pub fn shipped_blocks() -> MorkBlockTable {
+        BlocksContent::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
+            .expect("the shipped blocks load")
+            .table()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,6 +1122,65 @@ mod tests {
         assert!(ServerContent::load(&shipped()).is_ok());
         assert!(ClientContent::load(&shipped()).is_ok());
         assert!(ActorsContent::load(&shipped()).is_ok());
+        assert!(BlocksContent::load(&shipped()).is_ok());
+        let view = ViewContent::load(&shipped());
+        assert!(view.is_ok(), "{view:?}");
+    }
+
+    #[test]
+    fn every_block_the_world_has_is_given_light_it_can_carry() {
+        let shipped = std::fs::read_to_string(shipped().join(BlocksContent::FILE)).expect("the shipped blocks");
+        let changed = |change: fn(&mut serde_json::Value)| {
+            let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+            change(&mut values);
+            BlocksContent::parse(&values.to_string())
+        };
+        assert!(changed(|_| {}).is_ok());
+        assert!(changed(|v| v["lamp"]["emission"] = MAX_LIGHT.into()).is_ok());
+        assert!(changed(|v| v["lamp"]["emission"] = (MAX_LIGHT + 1).into()).is_err());
+        assert!(changed(|v| drop(v.as_object_mut().expect("an object").remove("glass"))).is_err());
+        assert!(changed(|v| v["marble"] = v["stone"].clone()).is_err());
+        assert!(changed(|v| v["stone"]["shiny"] = true.into()).is_err());
+        assert!(changed(|v| v["air"]["opaque"] = true.into()).is_err());
+        assert!(changed(|v| v["air"]["emission"] = 1.into()).is_err());
+        assert!(changed(|v| v["stone"]["emission"] = 1.into()).is_err(), "an opaque emitter");
+    }
+
+    /// The camera's right is level and square to its aim, which an aim straight up or down, or no
+    /// aim at all, does not give.
+    #[test]
+    fn every_view_and_the_way_between_them_has_an_aim_that_is_not_straight_up_or_down() {
+        let shipped = std::fs::read_to_string(shipped().join(ViewContent::FILE)).expect("the shipped view");
+        let views = |views: serde_json::Value| {
+            let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+            values["camera"]["views"] = views;
+            ViewContent::parse(&values.to_string())
+        };
+        let view = |eye: [f64; 3], target: [f64; 3]| serde_json::json!({ "name": "v", "eye_m": eye, "target_m": target, "hold_ms": 1 });
+        assert!(views(serde_json::json!([view([0.0, 10.0, 0.0], [1.0, 0.0, 1.0])])).is_ok());
+        assert!(views(serde_json::json!([view([0.0, 10.0, 0.0], [0.0, 0.0, 0.0])])).is_err(), "straight down");
+        assert!(views(serde_json::json!([view([0.0, 0.0, 0.0], [0.0, 10.0, 0.5])])).is_err(), "nearly straight up");
+        assert!(views(serde_json::json!([view([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])])).is_err(), "no aim");
+        let level = |x: f64| view([0.0, 10.0, 0.0], [x, 0.0, 10.0]);
+        assert!(views(serde_json::json!([level(-10.0), level(10.0)])).is_ok());
+        let turning = views(serde_json::json!([
+            view([0.0, 10.0, 0.0], [10.0, 0.0, 0.0]),
+            view([0.0, 10.0, 0.0], [-10.0, 0.0, 0.0])
+        ]));
+        assert!(turning.is_err(), "the way from one view to the other passes straight down");
+        let level_from = |eye_x: f64, target_x: f64| view([eye_x, 0.0, 0.0], [target_x, 0.0, 0.0]);
+        let reversing = views(serde_json::json!([level_from(0.0, 10.0), level_from(10.0, 0.0)]));
+        assert!(reversing.is_err(), "the way from one view to the other passes an aim of no length");
+        let shipped = ViewContent::parse(&shipped).expect("the shipped view");
+        let near =
+            |near_m| ViewContent { camera: CameraContent { near_m, ..shipped.camera.clone() }, ..shipped.clone() };
+        assert!(near(0.0).validate().is_err() && near(1.0).validate().is_err());
+        let sun = |sun| ViewContent { sky: SkyContent { sun, ..shipped.sky }, ..shipped.clone() };
+        assert!(sun([0.0; 3]).validate().is_err() && sun([f32::NAN, 1.0, 0.0]).validate().is_err());
+        let actor_sun =
+            |sun| ViewContent { actor_light: ActorLightContent { sun, ..shipped.actor_light }, ..shipped.clone() };
+        assert!(actor_sun(-0.1).validate().is_err() && actor_sun(1.1).validate().is_err());
+        assert!(actor_sun(f32::NAN).validate().is_err());
     }
 
     #[test]
@@ -836,12 +1210,9 @@ mod tests {
             values
         };
         assert_eq!(without_changes(&folder), without_changes(&shipped()), "the copy has drifted");
-        let assets =
-            |folder: &Path| std::fs::read_to_string(folder.join(AssetsContent::FILE)).expect("the file is there");
-        assert_eq!(assets(&folder), assets(&shipped()), "the copy has drifted");
-        for file in [ActorsContent::FILE, MovementContent::FILE] {
-            let text = |folder: &Path| std::fs::read_to_string(folder.join(file)).expect("the file is there");
-            assert_eq!(text(&folder), text(&shipped()), "the copy of {file} has drifted");
+        for file in [AssetsContent::FILE, BlocksContent::FILE, ActorsContent::FILE, MovementContent::FILE] {
+            let read = |folder: &Path| std::fs::read_to_string(folder.join(file)).expect("the file is there");
+            assert_eq!(read(&folder), read(&shipped()), "the copy of {file} has drifted");
         }
     }
 
@@ -964,9 +1335,22 @@ mod tests {
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
-                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0, "remote_blend_per_second": 12, "remote_carry_ms": 250}},
+                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
+                           "remote_blend_per_second": 12, "remote_carry_ms": 250, "columns": 64, "mesh_pages": 64}},
                 "controls": {{"full_turn_ms": 2850}}}}"#
         ))
+    }
+
+    #[test]
+    fn the_columns_hold_the_ring_around_the_visit() {
+        let columns = |radius: u32, columns: u32| {
+            let chunks = format!(r#"{{"centre": [0, 1, 0], "radius": {radius}}}"#);
+            let content = client_with(1280, &chunks, 512, 8).expect("a client");
+            ClientContent { world: ClientWorldContent { columns, ..content.world }, ..content }.validate().is_ok()
+        };
+        assert!(columns(1, 25) && columns(1, MAX_SLOTS));
+        assert!(!columns(1, 24), "a radius of 1 is lit from 5 by 5 columns");
+        assert!(!columns(1, MAX_SLOTS + 1));
     }
 
     #[test]

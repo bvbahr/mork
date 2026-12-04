@@ -48,6 +48,7 @@ world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 # to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
 # a hung run cannot hold the machine. The server is stopped when the script exits.
 server_start() {
+    server_log_fresh "$1"
     if [ -n "${2:-}" ]; then
         timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
     else
@@ -55,15 +56,52 @@ server_start() {
     fi
     server_pid=$!
     trap 'kill "$server_pid" 2> /dev/null || true' EXIT
-    address=""
-    for _ in $(seq 100); do
-        address=$(awk '/^listening /{print $2}' "$1")
-        [ -n "$address" ] && return 0
-        sleep 0.1
-    done
+    address=$(server_log_address "$1") && return 0
     echo "the server did not start" >&2
     cat "$1" >&2
     exit 1
+}
+
+# server_log_fresh <log>: empties the log a server is about to be started on. The background server
+# truncates it only once it runs, so until then a log left by an earlier run would name that run's
+# address, and a log removed instead would not be there to read.
+server_log_fresh() {
+    : > "$1"
+}
+
+# server_log_address <log>: prints the address the server logging to <log> listens on, once it says
+# so, within ten seconds; fails if it does not.
+server_log_address() {
+    for _ in $(seq 100); do
+        # A server under wine ends its lines with carriage returns.
+        server_log_listening=$(tr -d '\r' < "$1" | awk '/^listening /{print $2}')
+        if [ -n "$server_log_listening" ]; then
+            echo "$server_log_listening"
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+
+# content_variant_derive <name> <out>: derives the shipped content as
+# scripts/content-variants/<name>.json changes it into <out>/content-variants/<name>, where
+# content_variant looks for it in a checkout's or a bundle's out folder. Needs node.
+content_variant_derive() {
+    mkdir -p "$2/content-variants"
+    node "$here/scripts/content-variant.mjs" "$here/content" "$here/scripts/content-variants/$1.json" \
+        "$2/content-variants/$1"
+}
+
+# content_variant <name>: prints the folder of the shipped content as scripts/content-variants/<name>.json
+# changes it. A checkout derives it afresh, so it follows the content; a bundle, which has no node
+# to derive it with, holds the one derived when it was assembled (bundle.sh).
+content_variant() {
+    if [ -f "$here/scripts/content-variant.mjs" ]; then
+        content_variant_derive "$1" "$out" || return 1
+    fi
+    [ -d "$out/content-variants/$1" ] || { echo "no content variant $1 in $out/content-variants" >&2; return 1; }
+    echo "$out/content-variants/$1"
 }
 
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging

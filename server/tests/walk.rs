@@ -25,7 +25,8 @@ const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
 const LATE_BOUNDARY_SLACK_TICKS: u64 = 6;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };
 const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, jump: false };
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4 };
+const SPEC: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
 
 fn metres(at: &MorkPosition) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_EDGE_METRES) + f64::from(at.offset[axis]))

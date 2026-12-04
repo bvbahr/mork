@@ -28,9 +28,9 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 
-# The sim generates the chunks it collides with, at tick rate, and the tests that hold a tick to its
-# period run unoptimised: world generation there takes thirty times what it does in a release build.
 [profile.dev.package.mork-core]
+# Lighting and meshing a chunk is some thirty times slower unoptimised, which starves the tests'
+# servers of their ticks while clients mesh. Debug assertions and overflow checks stay on.
 opt-level = 2
 
 [profile.release]

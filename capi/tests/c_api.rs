@@ -25,7 +25,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::MAX_DRAWN_ACTORS;
+use mork_core::content::{BlocksContent, Content, MAX_DRAWN_ACTORS};
 use mork_core::net::server::Listener;
 use mork_core::protocol::Message;
 use mork_core::session::MorkSessionSpec;
@@ -36,8 +36,11 @@ const SENTINEL: usize = 0x05e4_71e1;
 
 /// What the shipped content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
-        .expect("the shipped content announces")
+    MorkAnnouncement::of_this_build(&content_folder()).expect("the shipped content announces")
+}
+
+fn content_folder() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")
 }
 
 fn config() -> MorkConfig {
@@ -52,6 +55,7 @@ fn config() -> MorkConfig {
         crash_log_path: null(),
         remote_blend_per_second: 12,
         remote_carry_ms: 250,
+        blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
     }
 }
 
@@ -203,7 +207,8 @@ impl StubServer {
 }
 
 /// A spec whose block `session_footprint` sizes.
-const SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0 };
+const SPEC: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0, columns: 9, mesh_pages: 64 };
 
 fn session_footprint(
     core: *mut MorkCore,
@@ -244,6 +249,9 @@ fn the_session_footprint_writes_on_success_only() {
         MorkSessionSpec { spare_slots: 0, ..SPEC },
         MorkSessionSpec { resident_chunks: u32::MAX, ..SPEC },
         MorkSessionSpec { actors: MAX_DRAWN_ACTORS + 1, ..SPEC },
+        MorkSessionSpec { columns: 0, ..SPEC },
+        MorkSessionSpec { mesh_pages: 0, ..SPEC },
+        MorkSessionSpec { mesh_pages: u32::MAX, ..SPEC },
     ] {
         assert_eq!(session_footprint(core, Some(&refused), Some(&announcement)).err(), Some(MorkResult::BadArgument));
     }
