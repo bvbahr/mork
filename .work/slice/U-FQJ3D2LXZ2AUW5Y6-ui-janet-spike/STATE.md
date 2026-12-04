@@ -28,11 +28,11 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Step 2: the probe's safety recipe in janet_host.c, a depth limit in the tree walker, per-frame script and GC timing, hot reload by mtime. Step 3: grow the schema to the inventory (grid, containers, tooltips, drag and drop). Watch: :text builds a Janet buffer per node per frame, which feeds GC
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1 on branch spike/ui-janet (84bb2a5): a Janet tree drawn through dcimgui; a click emits (:intent :drop-item {:slot 3}); a throwing script and malformed nodes draw as errors, not fatal; normal and ASan+UBSan builds clean, shots exit 0 under xvfb
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,6 +41,7 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: this sokol drops simgui_render (simgui_flush before the pass, simgui_draw inside); sokol_app needs gnu17; injected ImGui clicks land three frames later
 
 ## Log
 - 2026-12-04 initialized
