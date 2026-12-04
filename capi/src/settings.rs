@@ -21,6 +21,10 @@ pub struct MorkSettings {
     /// Server ticks a visit listens to, and how long it may take in all.
     pub visit_ticks: u32,
     pub visit_timeout_ms: u32,
+    /// The cube of chunks a visit holds: its centre, in chunk coordinates, and the chunks on each
+    /// side of it. The content check has made sure it fits the session and the world.
+    pub visit_centre: [i32; 3],
+    pub visit_radius: u32,
 }
 
 impl MorkSettings {
@@ -42,6 +46,8 @@ impl From<ClientContent> for MorkSettings {
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
             visit_timeout_ms: content.visit.timeout_ms,
+            visit_centre: content.visit.chunks.centre,
+            visit_radius: content.visit.chunks.radius,
         }
     }
 }

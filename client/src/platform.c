@@ -1,17 +1,25 @@
-/* nanosleep is POSIX, which strict C17 hides. */
+/* nanosleep, clock_gettime and sysconf are POSIX, which strict C17 hides. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "platform.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
 #include <malloc.h>
 #include <windows.h>
+/* After windows.h, which it builds on. */
+#include <psapi.h>
 #else
 #include <time.h>
+#include <unistd.h>
 #endif
+
+constexpr uint64_t NANOS_PER_SECOND = 1000000000u;
+constexpr uint64_t NANOS_PER_MILLI = 1000000u;
 
 void *block_alloc(size_t bytes, size_t alignment)
 {
@@ -47,13 +55,52 @@ void sleep_ms(unsigned milliseconds)
 #endif
 }
 
-uint64_t now_ms(void)
+uint64_t now_ns(void)
 {
 #ifdef _WIN32
-    return GetTickCount64();
+    LARGE_INTEGER count;
+    LARGE_INTEGER frequency;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&frequency);
+    uint64_t ticks = (uint64_t)count.QuadPart;
+    uint64_t hertz = (uint64_t)frequency.QuadPart;
+    /* In two parts, so that the count times a billion cannot overflow. */
+    return ticks / hertz * NANOS_PER_SECOND + ticks % hertz * NANOS_PER_SECOND / hertz;
 #else
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+    return (uint64_t)now.tv_sec * NANOS_PER_SECOND + (uint64_t)now.tv_nsec;
+#endif
+}
+
+uint64_t now_ms(void)
+{
+    return now_ns() / NANOS_PER_MILLI;
+}
+
+bool resident_bytes(uint64_t *out)
+{
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters;
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters)) {
+        return false;
+    }
+    *out = (uint64_t)counters.WorkingSetSize;
+    return true;
+#else
+    /* The second field of statm is the resident set, in pages. */
+    FILE *statm = fopen("/proc/self/statm", "r");
+    if (statm == nullptr) {
+        return false;
+    }
+    uint64_t pages = 0;
+    bool read = fscanf(statm, "%*s %" SCNu64, &pages) == 1;
+    fclose(statm);
+    long page_bytes = sysconf(_SC_PAGESIZE);
+    if (!read || page_bytes <= 0) {
+        return false;
+    }
+    *out = pages * (uint64_t)page_bytes;
+    return true;
 #endif
 }

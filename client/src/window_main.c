@@ -8,6 +8,8 @@
 #include "gpu.h"
 #include "launch.h"
 #include "mork_core.h"
+#include "platform.h"
+#include "report.h"
 #include "shot.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
@@ -46,6 +48,10 @@ static struct {
     MorkSettings settings;
     Host host;
     Visit visit;
+    /* When the process began, for the mark of its first frame. */
+    uint64_t launch_ns;
+    /* When the last frame began; 0 before the first. */
+    uint64_t frame_start_ns;
     int frames_after_done;
     bool shot_failed;
     bool core_refused;
@@ -56,12 +62,13 @@ static void init(void)
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
     gpu_report();
+    gpu_timer_init();
     if (!host_open(&app.host, &app.options, &app.settings)) {
         sapp_quit();
         return;
     }
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
-               app.settings.visit_timeout_ms);
+               &app.settings);
 }
 
 static void draw_text(const MorkView *view)
@@ -73,6 +80,8 @@ static void draw_text(const MorkView *view)
     sdtx_printf("connection : %s\n", state_name(view->state));
     sdtx_printf("server     : %s, %" PRIu32 " ticks a second\n", app.options.address, view->server_tick_hz);
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
+    sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
+                view->world.chunks_wanted);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
                 view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
     for (int i = 0; visit_log_line(&app.visit, i) != nullptr; i++) {
@@ -89,23 +98,40 @@ static void frame(void)
     if (app.host.core == nullptr) {
         return;
     }
-    MorkResult pumped = mork_core_pump(app.host.core);
-    const MorkView *view = mork_core_view(app.host.core);
+    MorkCore *core = app.host.core;
+    uint64_t start = now_ns();
+    bool first = app.frame_start_ns == 0;
+    if (!first) {
+        report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
+    }
+    app.frame_start_ns = start;
+
+    MorkResult pumped = mork_core_pump(core);
+    const MorkView *view = mork_core_view(core);
     if (pumped != MorkResult_Ok || view == nullptr) {
         fprintf(stderr, "the core refused a frame (result %u)\n", (unsigned)pumped);
         app.core_refused = true;
         sapp_request_quit();
         return;
     }
+    uint64_t visit_start = now_ns();
     visit_step(&app.visit);
+    report_timing(core, MorkTiming_Visit, now_ns() - visit_start);
 
+    uint64_t gpu_ns = 0;
+    if (gpu_timer_begin(&gpu_ns)) {
+        report_timing(core, MorkTiming_Gpu, gpu_ns);
+    }
     sg_begin_pass(&(sg_pass){
         .action = { .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { 0.06f, 0.07f, 0.10f, 1.0f } } },
         .swapchain = sglue_swapchain(),
     });
+    uint64_t draw_start = now_ns();
     draw_text(view);
     sdtx_draw();
+    report_timing(core, MorkTiming_Draw, now_ns() - draw_start);
     sg_end_pass();
+    gpu_timer_end();
 
     if (visit_done(&app.visit) && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
         app.shot_failed = !shot_save(app.options.shot_path, sapp_width(), sapp_height());
@@ -115,12 +141,23 @@ static void frame(void)
         sapp_request_quit();
     }
     sg_commit();
+    report_timing(core, MorkTiming_Frame, now_ns() - start);
+    if (first) {
+        report_mark("launch-to-first-frame", app.launch_ns);
+    }
 }
 
 static void cleanup(void)
 {
     bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed || app.core_refused;
-    host_close(&app.host);
+    if (app.host.core != nullptr) {
+        report_timings(app.host.core);
+        printf("untimed gpu frames: %" PRIu64 "\n", gpu_timer_dropped());
+    }
+    if (host_close(&app.host)) {
+        visit_release(&app.visit);
+    }
+    gpu_timer_shutdown();
     sdtx_shutdown();
     sg_shutdown();
     /* The exit status tells scripts whether the visit held, even though sokol owns main. */
@@ -131,6 +168,7 @@ static void cleanup(void)
 
 sapp_desc sokol_main(int argc, char *argv[])
 {
+    app.launch_ns = now_ns();
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }
