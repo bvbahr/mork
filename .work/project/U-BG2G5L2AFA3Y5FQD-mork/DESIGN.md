@@ -8,7 +8,7 @@ reason mork exists, so the architecture has to start from an authoritative serve
 ## Approach
 The settled rulings are decision records; `dev-proc find` routes to them. The shape:
 
-- **Three binaries, one core.** The Rust shared core holds every rule both sides need: sim types,
+- **Two binaries, one core.** The Rust shared core holds every rule both sides need: sim types,
   worldgen, movement and collision, content loading, protocol codec, actor composer, networking. The
   server links it natively; the C client links it as a static library through cbindgen and owns platform,
   rendering, audio, UI and input. Single-player is the server running in-process.
@@ -30,4 +30,3 @@ this file.
 - Snapshot rates per entity priority: measured with hundreds of actors.
 - The cbindgen boundary: how wide the C ↔ Rust surface gets, and how often it changes.
 - C client discipline: arenas and pools, warnings as errors, sanitizers, clang-tidy, and the build tool (CMake, Meson, or `zig cc` purely as a C cross-compiler).
-- Next riff topics: actor representation and 3D pathfinding (stairs, ladders, climbing); the shape of the shared-core API.

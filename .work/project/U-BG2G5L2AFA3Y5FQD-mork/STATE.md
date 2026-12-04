@@ -19,7 +19,7 @@ In:
 - An authoritative Rust server; a C + sokol client; a Rust shared core linked into both (via cbindgen for the client).
 - A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
 - The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
-- A declarative, pure content and mod pipeline (Jsonnet + CEL); Luau for UI mods only.
+- A declarative, pure content and mod pipeline (Jsonnet + CEL); Janet for player-installed UI mods only.
 - Graphics and audio consumed from [skelly-assets](https://github.com/roobie/skelly-assets) through a pinned, verified release.
 
 Out:

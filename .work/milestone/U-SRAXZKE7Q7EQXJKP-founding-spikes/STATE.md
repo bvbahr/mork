@@ -39,10 +39,9 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-
-## Harvest
 - [ ] backlog: report upstream to Janet the UBSan undefined shifts at src/core/vm.c:866-878, reachable from plain source as (blshift 1 100); and JANET_NO_THREADS being a dead flag
 
 ## Log
 - 2026-12-04 initialized
+- 2026-12-04 owner (BR): UI mods are Janet, not Luau ("i'm leaning janet"), confirmed once the probe showed a sandbox and memory limit are feasible
 - 2026-12-04 UI spike narrowed to Janet only, after the embedding probe (report: janet-embed.md beside this file; probe in /scratch/agent2/mork/janet-probe/)
