@@ -145,6 +145,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .link_latency_ms = options->latency_ms,
         .link_loss_permille = options->loss_permille,
         .link_seed = options->seed,
+        .local = settings->local,
         .crash_log_path = options->crash_log,
     };
     MorkFootprint footprint = {};

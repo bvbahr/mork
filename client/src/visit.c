@@ -28,6 +28,7 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->address = address;
     visit->ticks_wanted = ticks_wanted;
     visit->spec = settings->session;
+    visit->refusal_texts = settings->refusal_texts;
     memcpy(visit->centre, settings->visit_centre, sizeof visit->centre);
     visit->radius = settings->visit_radius;
     visit->deadline_ms = now_ms() + settings->visit_timeout_ms;
@@ -82,14 +83,42 @@ static void finish(Visit *visit, const MorkView *view)
     visit->stage = VISIT_DONE;
 }
 
+/* Says which build the server is and which packs it runs, which is what a player or an operator
+   needs to tell a server that was refused or joined from one that was meant. */
+static void log_server(Visit *visit, const MorkAnnouncement *announcement)
+{
+    char packs[VISIT_LOG_WIDTH] = "";
+    size_t used = 0;
+    for (uint32_t i = 0; i < announcement->pack_count && i < MORK_MAX_PACKS; i++) {
+        int written = snprintf(packs + used, sizeof packs - used, "%s%s", i == 0 ? "" : ",",
+                               (const char *)announcement->packs[i]);
+        if (written < 0 || (size_t)written >= sizeof packs - used) {
+            break;
+        }
+        used += (size_t)written;
+    }
+    visit_log(visit, "server: build %s, packs %s", (const char *)announcement->build_id, packs);
+}
+
+/* Fails the visit with the reason the player is shown: text from content, by the view's code. */
+static void declined(Visit *visit, const MorkView *view)
+{
+    /* A server that declined at the hello announced nothing; any announcement names its build. */
+    if (view->announcement.build_id[0] != '\0') {
+        log_server(visit, &view->announcement);
+    }
+    visit_log(visit, "refused: %s", visit->refusal_texts[view->refusal].chars);
+    fail(visit, "the server refused the join");
+}
+
 /* Gives the core a block for the session, and asks for the visit's chunks. False, after failing
    the visit, on any refusal; a block given stays the visit's to free. */
-static bool open_session(Visit *visit)
+static bool open_session(Visit *visit, const MorkView *view)
 {
-    MorkAnnouncement announcement = {};
+    /* The world is the one the server announced, which the client has already judged its own. */
+    const MorkAnnouncement *announcement = &view->announcement;
     MorkFootprint footprint = {};
-    if (mork_core_stub_announcement(&announcement) != MorkResult_Ok
-        || mork_core_session_footprint(&visit->spec, &announcement, &footprint) != MorkResult_Ok) {
+    if (mork_core_session_footprint(&visit->spec, announcement, &footprint) != MorkResult_Ok) {
         fail(visit, "the core refused the session's spec");
         return false;
     }
@@ -98,8 +127,7 @@ static bool open_session(Visit *visit)
         fail(visit, "no memory for the session's block");
         return false;
     }
-    if (mork_core_session_begin(visit->core, visit->session_block, footprint.bytes, &visit->spec, &announcement)
-        != MorkResult_Ok) {
+    if (mork_core_session_begin(visit->core, visit->session_block, footprint.bytes, &visit->spec) != MorkResult_Ok) {
         block_free(visit->session_block);
         visit->session_block = nullptr;
         fail(visit, "the core refused the session");
@@ -185,14 +213,17 @@ void visit_step(Visit *visit)
         break;
     case VISIT_JOIN:
         if (view->state == MorkConnState_Connected) {
+            log_server(visit, &view->announcement);
             visit_log(visit, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             /* The time limit is for the waits; the ticks asked for take the time they take. */
             if (view->server_tick_hz > 0) {
                 visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
             }
-            if (open_session(visit)) {
+            if (open_session(visit, view)) {
                 visit->stage = VISIT_LISTEN;
             }
+        } else if (view->state == MorkConnState_Declined) {
+            declined(visit, view);
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "could not join");
         }

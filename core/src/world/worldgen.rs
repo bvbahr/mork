@@ -11,6 +11,11 @@ use super::block::{AIR, BRICK, BlockId, CONCRETE, DIRT, GLASS, GRASS, LAMP, STON
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, SHIFT, VoxelPos, column_index, local_index};
 
+/// Which terrain this code makes from a seed. A server and a client that differ here disagree on
+/// every untouched chunk, so the handshake refuses them and a save records it (D-D6P6OYIFXHKOTV7Z).
+/// Raise it with every change of the terrain, and so with the value `worldgen_is_pinned_across_builds` pins.
+pub const WORLDGEN_VERSION: u32 = 1;
+
 /// Half-height of the band around the surface where 3D noise carves overhangs.
 const OVERHANG: i32 = 32;
 /// Caves start this far below the surface, so the ground keeps a skin.
@@ -439,6 +444,6 @@ mod tests {
             }
         }
         // The spike hashed the blocks as little-endian u16s in the same order with the same function.
-        assert_eq!(chunk_hash(world), 5_188_315_543_903_788_549);
+        assert_eq!((WORLDGEN_VERSION, chunk_hash(world)), (1, 5_188_315_543_903_788_549));
     }
 }

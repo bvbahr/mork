@@ -32,9 +32,10 @@ use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::time::Duration;
 
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::metrics::MorkSummary;
 use mork_core::panic_hook;
-use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
+use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
 use crate::settings::MorkSettings;
@@ -259,21 +260,6 @@ pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkVie
     unsafe { live_core(core) }.map_or(null(), |core| core::ptr::from_ref(unsafe { CoreApi::view_of(core) }))
 }
 
-/// What the server will announce about its world, until the handshake carries the real one.
-///
-/// # Safety
-/// `out` must be null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_stub_announcement(out: *mut MorkAnnouncement) -> MorkResult {
-    panic_hook::install();
-    if out.is_null() {
-        return MorkResult::BadArgument;
-    }
-    // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, Ok(MorkAnnouncement::stub())) }
-}
-
 /// What the block of a session for `spec` and `announcement` must be like, stored in `out` on
 /// `MorkResult_Ok`.
 ///
@@ -300,12 +286,13 @@ pub unsafe extern "C" fn mork_core_session_footprint(
 
 /// Starts holding the server's world in `block`, once connected and with no session ending. The
 /// block stays the core's until the view's `session` shows `Absent` after `mork_core_session_end`,
-/// or `mork_core_shutdown` has returned. A spec or announcement that cannot work is `BadArgument`;
-/// a block too small or misaligned is `BadBlock`.
+/// or `mork_core_shutdown` has returned. The world is the one the view's `announcement` describes,
+/// which `mork_core_session_footprint` sized the block for. A spec that cannot work is
+/// `BadArgument`; a block too small or misaligned is `BadBlock`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `block` must be valid for `len` bytes;
-/// `spec` and `announcement` null or valid.
+/// `spec` null or valid.
 #[must_use = "a refusal means no session was started"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_session_begin(
@@ -313,18 +300,17 @@ pub unsafe extern "C" fn mork_core_session_begin(
     block: *mut c_void,
     len: usize,
     spec: *const MorkSessionSpec,
-    announcement: *const MorkAnnouncement,
 ) -> MorkResult {
     panic_hook::install();
     // SAFETY: the caller guarantees validity.
-    let (Some(spec), Some(announcement)) = (unsafe { spec.as_ref() }, unsafe { announcement.as_ref() }) else {
+    let Some(spec) = (unsafe { spec.as_ref() }) else {
         return MorkResult::BadArgument;
     };
     if block.is_null() {
         return MorkResult::BadBlock;
     }
     // SAFETY: the caller guarantees the handle and the block.
-    unsafe { enter(core, |api| api.begin_session(block.cast(), len, spec, announcement)) }
+    unsafe { enter(core, |api| api.begin_session(block.cast(), len, spec)) }
 }
 
 /// Starts giving the session's block back and returns at once. The block is the client's again

@@ -3,16 +3,18 @@
 //! block, so neither side allocates to talk to the other.
 
 use std::net::SocketAddr;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use tokio::sync::Notify;
 
+use crate::announcement::MorkAnnouncement;
 pub use crate::inbox::INBOX_BUFFERS;
 use crate::inbox::{Inbox, Parcel};
 use crate::net::MorkFailure;
-use crate::protocol::Refusal;
+use crate::protocol::{JoinRefusal, Refusal};
 use crate::ring::Ring;
 use crate::world::ChunkPos;
 use crate::world::store::{ChunkState, EditEvent};
@@ -37,6 +39,9 @@ pub enum Event {
         tick: u64,
         terrain_seed: u64,
     },
+    /// The server's announcement is in `Shared::announced`, and the join is refused: by the server's
+    /// `Declined`, or by the client's own judgement of what the server announced. The session is over.
+    Declined(JoinRefusal),
     /// The session ended in an orderly way, by either side.
     Closed,
     Failed(MorkFailure),
@@ -70,6 +75,9 @@ pub struct Shared {
     wake: Notify,
     ticks_received: AtomicU64,
     last_tick: AtomicU64,
+    /// What the server last announced, for the event that follows it: the ring's slots are small,
+    /// and an announcement is read once per join.
+    announcement: Mutex<MorkAnnouncement>,
     pub inbox: Inbox,
 }
 
@@ -87,8 +95,19 @@ impl Shared {
             wake: Notify::new(),
             ticks_received: AtomicU64::new(0),
             last_tick: AtomicU64::new(0),
+            announcement: Mutex::new(MorkAnnouncement::default()),
             inbox: Inbox::new(),
         }
+    }
+
+    /// Runtime: records what the server announced, before the event that says so.
+    pub fn announce(&self, announcement: MorkAnnouncement) {
+        *self.announcement.lock().expect("no thread panics while holding the lock") = announcement;
+    }
+
+    /// API thread: what the server announced, as of the last `Connected` or `Declined`.
+    pub fn announced(&self) -> MorkAnnouncement {
+        *self.announcement.lock().expect("no thread panics while holding the lock")
     }
 
     /// API thread: false when the ring is full. Wakes the runtime without allocating.

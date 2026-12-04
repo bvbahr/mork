@@ -15,3 +15,8 @@ pub const LAMP: BlockId = 8;
 
 /// The number of block ids worldgen and edits may use.
 pub const KINDS: u32 = 9;
+
+/// What each id is called, which the content identity covers: two palettes of the same size whose
+/// ids mean other blocks are other worlds. Slice 5b replaces it with the names content gives.
+pub const NAMES: [&str; KINDS as usize] =
+    ["air", "stone", "dirt", "grass", "brick", "concrete", "glass", "spawn-kit", "lamp"];

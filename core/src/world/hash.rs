@@ -3,15 +3,17 @@
 
 use super::block::BlockId;
 
-const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+pub const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// One byte of FNV-1a folded into `hash`; every digest the two ends compare is built from it.
+pub const fn fnv1a_step(hash: u64, byte: u8) -> u64 {
+    (hash ^ byte as u64).wrapping_mul(PRIME)
+}
 
 /// FNV-1a over the blocks as little-endian `u16`s, whatever width a store keeps them in.
 pub fn chunk_hash(blocks: impl IntoIterator<Item = BlockId>) -> u64 {
-    blocks
-        .into_iter()
-        .flat_map(BlockId::to_le_bytes)
-        .fold(OFFSET_BASIS, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(PRIME))
+    blocks.into_iter().flat_map(BlockId::to_le_bytes).fold(OFFSET_BASIS, fnv1a_step)
 }
 
 #[cfg(test)]

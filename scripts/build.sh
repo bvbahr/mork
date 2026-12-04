@@ -70,6 +70,9 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
 (
     cd "$here"
+    # The build announces the checkout's name as its build id (core/build.rs).
+    MORK_BUILD_ID=$("$here/scripts/stamp.sh" name)
+    export MORK_BUILD_ID
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$here/scripts/zig-cc-linux.sh"
     export CC_x86_64_unknown_linux_gnu="$here/scripts/zig-cc-linux.sh"
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$here/scripts/zig-cc-windows.sh"

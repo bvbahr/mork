@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::ServerContent;
 use mork_core::net::server::{Listener, Pending, Session, SessionEnd};
-use mork_core::net::{Failure, LinkConditions, LinkCounters};
-use mork_core::protocol::Message;
+use mork_core::net::{Failure, LinkConditions, LinkCounters, MorkFailure};
+use mork_core::protocol::{JoinRefusal, Message};
 use mork_core::world::block::BlockId;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -38,6 +39,10 @@ pub struct ServerOptions {
     /// not content, because content is shared; the one who starts the server gives it, or lets
     /// it be drawn at random.
     pub secret_seed: u64,
+    /// What the server tells every client that joins about its build and content; the world's
+    /// palette is the one it names. The server's own is `MorkAnnouncement::of_this_build`; a test
+    /// that plays a server of another version or content changes it, and nothing else does.
+    pub announcement: MorkAnnouncement,
 }
 
 /// What the tasks share.
@@ -167,27 +172,48 @@ async fn serve_session(pending: Pending, context: Arc<Context>) {
     };
     context.stats.session_started();
     let end = match join(&mut session, &context).await {
-        Ok(id) => {
+        Ok(Joined::Admitted(id)) => {
             let end = serve(&mut session, &context, id).await;
             context.world.leave(id);
             end
         }
+        Ok(Joined::Declined(reason)) => SessionEnd::Declined(reason),
         Err(_) => SessionEnd::Lost,
     };
     session.end(end);
-    let clean = end == SessionEnd::Clean;
-    let ended = context.stats.session_ended(clean, session.traffic());
+    let ended = context.stats.session_ended(end, session.traffic());
     if context.options.stop_after_sessions.is_some_and(|limit| ended >= limit) {
         context.stop.send_replace(true);
     }
 }
 
-/// Takes the client's hello and welcomes it; returns the id the world knows the client by.
-async fn join(session: &mut Session, context: &Context) -> Result<u64, Failure> {
-    session.receive_hello().await?;
+/// How a client's join ended.
+enum Joined {
+    /// Welcomed, and known to the world by this id.
+    Admitted(u64),
+    /// Refused for this reason, by the server or by the client, before the world knew the client.
+    Declined(JoinRefusal),
+}
+
+/// Takes the client's hello and tells it what this server is. The client then judges that and
+/// asks to join or declines, and only a join takes a place in the world: a client that will not
+/// stay costs the world nothing, and a full server would still say why the client cannot play.
+async fn join(session: &mut Session, context: &Context) -> Result<Joined, Failure> {
+    let announcement = &context.options.announcement;
+    let client_version = session.receive_hello().await?;
+    if let Some(reason) = announcement.protocol_disagreement(client_version) {
+        session.decline(reason).await;
+        return Ok(Joined::Declined(reason));
+    }
+    session.announce(announcement).await?;
+    match session.next_message().await? {
+        Message::Join => {}
+        Message::Declined { reason } => return Ok(Joined::Declined(reason)),
+        _ => return Err(Failure(MorkFailure::Protocol)),
+    }
     let (id, join_tick) = context.world.join(session.ticker(), &context.tick);
     session.welcome(context.options.content.tick_hz, join_tick, context.world.terrain_seed()).await?;
-    Ok(id)
+    Ok(Joined::Admitted(id))
 }
 
 /// Answers the client's wants, paced to the content's stream rate on the wire, until it leaves. A

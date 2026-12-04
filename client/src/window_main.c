@@ -39,6 +39,8 @@ static const char *state_name(MorkConnState state)
         return "closed";
     case MorkConnState_Failed:
         return "failed";
+    case MorkConnState_Declined:
+        return "declined";
     }
     return "unknown";
 }

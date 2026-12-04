@@ -10,7 +10,8 @@
    visit_step after every pump. */
 
 constexpr int VISIT_LOG_LINES = 16;
-constexpr int VISIT_LOG_WIDTH = 120;
+/* Wide enough for a refusal's text, which is what a player most needs to read whole. */
+constexpr int VISIT_LOG_WIDTH = 280;
 
 typedef enum {
     VISIT_CONNECT,
@@ -25,6 +26,8 @@ typedef struct Visit {
     const char *address;
     uint64_t ticks_wanted;
     MorkSessionSpec spec;
+    /* What the player is told when the join is refused, indexed by the view's refusal code. */
+    const MorkText *refusal_texts;
     int32_t centre[3];
     uint32_t radius;
     uint64_t deadline_ms;

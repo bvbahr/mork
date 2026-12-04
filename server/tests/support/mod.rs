@@ -14,11 +14,12 @@ use std::time::{Duration, Instant};
 use mork_capi::state::{
     self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkResult, MorkSessionState, MorkView,
 };
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{Content, ServerContent};
 use mork_core::metrics::Distribution;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
-use mork_core::session::{MorkAnnouncement, MorkSessionSpec};
+use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::store::ChunkState;
@@ -70,7 +71,13 @@ pub struct ScriptedClient {
     session_block: Option<Lent>,
 }
 
+/// What the shipped content announces: what a scripted client is, and what a scripted server says.
+pub fn shipped_announcement() -> MorkAnnouncement {
+    MorkAnnouncement::of_this_build(&content_folder()).expect("the shipped content announces")
+}
+
 impl ScriptedClient {
+    /// A client with the shipped content, which it holds the server against.
     pub fn start(link: Option<LinkConditions>) -> Self {
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass.
@@ -84,6 +91,7 @@ impl ScriptedClient {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
             link_seed: link.map_or(0, |link| link.seed),
+            local: shipped_announcement().content,
             crash_log_path: std::ptr::null(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
@@ -94,14 +102,14 @@ impl ScriptedClient {
         Self { core, block, session_block: None }
     }
 
-    /// Lends the core a block for the world's chunks, sized for the spec and the stub announcement.
+    /// Lends the core a block for the world's chunks, sized for the spec and the server's announcement.
     pub fn begin_world(&mut self, spec: &MorkSessionSpec) {
-        let announcement = MorkAnnouncement::stub();
+        let announcement = self.core().view().announcement;
         let footprint = CoreApi::session_footprint(spec, &announcement).expect("the spec is accepted");
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core is shut down, which ends the session.
-        let begun = unsafe { self.core().begin_session(lent.at.as_ptr(), lent.layout.size(), spec, &announcement) };
+        let begun = unsafe { self.core().begin_session(lent.at.as_ptr(), lent.layout.size(), spec) };
         assert_eq!(begun, MorkResult::Ok);
         self.session_block = Some(lent);
     }
@@ -194,13 +202,24 @@ pub fn start_server_with(
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
     let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
-    let content = change(ServerContent { tick_hz, ..shipped });
+    start_server_on(change(ServerContent { tick_hz, ..shipped }), link, &shipped_announcement())
+}
+
+/// A server on the shipped content that announces `announcement` instead of what it is, to be
+/// joined by clients it does not agree with.
+pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
+    let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
+    start_server_on(shipped, None, announcement)
+}
+
+fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announcement: &MorkAnnouncement) -> Server {
     let options = ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,
+        announcement: *announcement,
     };
     Server::start(options).expect("the server starts")
 }
