@@ -45,7 +45,7 @@ quote() {
 remote() { ssh -o BatchMode=yes -n "$host" "$1"; }
 # remote_run <command>: the same on a terminal there, so that an interrupt here hangs up the run.
 # shellcheck disable=SC2029
-remote_run() { ssh -o BatchMode=yes -n -tt "$host" "$1"; }
+remote_run() { ssh -q -o BatchMode=yes -n -tt "$host" "$1"; }
 
 # What this run left on either machine goes, however it ended.
 bundle=""

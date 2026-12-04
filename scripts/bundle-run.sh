@@ -25,8 +25,24 @@ shift
 no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" >&2; exit 2; }; }
 
 case "$run" in
-    bench) exec "$here/scripts/bench.sh" "$@" ;;
-    shot) no_arguments "$@"; exec "$here/scripts/play.sh" "$MORK_OUT/shots/visit.png" ;;
-    client-test) no_arguments "$@"; exec "$here/scripts/client-test.sh" linux ;;
+    bench) script=bench.sh ;;
+    shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
+    client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
     *) echo "bundle-run: unknown run '$run'; bundle-run.sh --list names the runs" >&2; exit 2 ;;
 esac
+
+# kill_tree <pid>: the process and everything below it, children first. The scripts start their
+# servers under timeout, which moves them to a process group of their own that a hangup misses.
+# shellcheck disable=SC2329 # called by the trap
+kill_tree() {
+    for child in $(pgrep -P "$1"); do kill_tree "$child"; done
+    kill "$1" 2> /dev/null || true
+}
+
+# When the connection that started the run drops, or the run is interrupted, nothing is left running.
+"$here/scripts/$script" "$@" &
+child=$!
+trap 'kill_tree "$child"; exit 129' HUP INT TERM
+status=0
+wait "$child" || status=$?
+exit "$status"
