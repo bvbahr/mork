@@ -110,12 +110,19 @@
                                                 :to {:grid name :x (at :x) :y (at :y) :rotated (at :rotated)}}])}
     ;(seq [item :in (c :items)] (grid-item vm item))]])
 
+# What a pile's free row says: how many rows are left.
+(defn rows-free [c]
+  (def free (- (c :capacity) (length (c :rows))))
+  (if (> free 0)
+    (string/format "%d of %d rows free" free (c :capacity))
+    "no room for another row"))
+
 # A heap on the ground: a row per stack, each named in full.
 (defn pile [vm name]
   (def c (get-in vm [:containers name]))
   [:column
    [:text {:color heading} (titles name)]
-   [:pile {:id name :capacity (c :capacity) :on-drop (move-to {:pile name})}
+   [:pile {:id name :capacity (c :capacity) :note (rows-free c) :on-drop (move-to {:pile name})}
     ;(seq [item :in (c :rows)]
        [:entry (with (item-look vm item) {:label (item :name) :footprint [(item :w) (item :h)]})])]])
 
@@ -174,8 +181,6 @@
 
 # --- moves ------------------------------------------------------------------------------------
 
-(def move-row 24)
-
 # The moves under way, one at a time, and those waiting their turn.
 (defn moves [vm]
   (def queued (vm :moves))
@@ -184,15 +189,10 @@
      ;(seq [m :in queued]
         (def item (item-by-id vm (m :item)))
         (def label (string/format "%s to %s" (if item (item :name) "?") (titles (m :to))))
-        (if (m :started)
-          [:bar {:started (m :started) :duration (m :seconds)} label]
+        (if (m :elapsed)
+          [:bar {:elapsed (m :elapsed) :duration (m :seconds)} label]
           [:bar {:value 0} (string label ", waiting")]))
      [:button {:id :stop-moves :on-click [:intent :cancel-moves {}]} "Stop"]]))
-
-# What the moves take below the panes: a row each, the stop button, the status line.
-(defn below-panes [vm]
-  (def queued (length (vm :moves)))
-  (+ 28 (if (= queued 0) 0 (* move-row (inc queued)))))
 
 # --- the screen -------------------------------------------------------------------------------
 
@@ -222,8 +222,7 @@
    [:row {:gap 12}
     [:input {:id :find :hint "find an item" :width 220 :on-change (fn [text] [:intent :find {:text text}])}]
     [:text {:color dim} (string/format "%.1f kg carried" (carried-weight vm))]]
-   [:panes {:id :columns :below (below-panes vm)}
+   [:panes {:id :columns :footer (moves vm)}
     [:pane {:id :person :weight 5} (person vm)]
     [:pane {:id :details :weight 2.6} (details vm)]
-    [:pane {:id :vicinity :weight 3.4} (vicinity vm)]]
-   (moves vm)])
+    [:pane {:id :vicinity :weight 3.4} (vicinity vm)]]])

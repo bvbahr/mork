@@ -26,11 +26,21 @@ typedef struct PilePass {
     bool droppable;
     float left, width;  // on screen
     int capacity, count;
+    const char *note;   // the free row's text
+    uint32_t note_length;
     int drawn;                             // the rows drawn so far
     uint64_t entries[DRAW_LIST_MAX_ROWS];  // each row's node
     MorkStack rows[DRAW_LIST_MAX_ROWS];
     float tops[DRAW_LIST_MAX_ROWS + 1];    // each drawn row's top, then the free row's
 } PilePass;
+
+// A :panes being drawn: where it began and how tall its panes are, to measure what it takes
+// beyond them.
+typedef struct PanesPass {
+    uint64_t id;
+    float top, height;
+    bool footed;  // its panes are drawn and its footer is being
+} PanesPass;
 
 typedef struct DrawPass {
     const DrawList *list;
@@ -39,9 +49,11 @@ typedef struct DrawPass {
     bool item_hovered;  // the last slot or button, for the tooltip that follows it
     GridPass grid;
     PilePass pile;
-    // The panes being drawn, nested: how tall each set's panes are.
-    float pane_heights[DRAW_LIST_MAX_DEPTH];
-    int pane_depth;
+    // The :panes being drawn, nested, each until its footer is drawn too.
+    PanesPass panes[DRAW_LIST_MAX_DEPTH];
+    int panes_count;
+    // The tables open, which the build caps; drawing guards the cap again, as ImGui needs it.
+    int tables;
     bool dragging_here; // a drag started from this list is under way
     bool ghost_drawn;   // a grid drew the dragged item where it would land
 } DrawPass;
@@ -49,7 +61,7 @@ typedef struct DrawPass {
 void draw_pass_event(DrawPass *pass, UiEventKind kind, uint64_t id, uint64_t target);
 void draw_pass_drop(DrawPass *pass, uint64_t source, uint64_t target, UiDrop drop);
 // Reports the clicks on the last item, which the command `id` drew: a click as it is let go, and
-// a second click soon after as a double click.
+// a second click soon after as a double click, whose letting go is no click of its own.
 void draw_pass_clicks(DrawPass *pass, uint64_t id, bool clicked);
 // Notes where the last item is, if it is one being looked for.
 void draw_pass_locate(DrawPass *pass, uint64_t id);

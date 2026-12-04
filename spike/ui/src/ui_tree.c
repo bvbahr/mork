@@ -5,8 +5,9 @@
 
 thread_local UiKeys ui_keys;
 
-// Salts that set the ids under an item's tooltip and menu apart from its children's.
-enum { TOOLTIP_BRANCH = 0xF0000001u, MENU_BRANCH = 0xF0000002u };
+// Salts that set the ids under an item's tooltip and menu, and a :panes' footer, apart from its
+// children's.
+enum { TOOLTIP_BRANCH = 0xF0000001u, MENU_BRANCH = 0xF0000002u, FOOTER_BRANCH = 0xF0000003u };
 
 static void bind(Janet *key, const char *name) {
     *key = janet_ckeywordv(name);
@@ -49,16 +50,17 @@ void ui_tree_bind_keys(void) {
     bind(&ui_keys.footprint, "footprint");
     bind(&ui_keys.disabled, "disabled");
     bind(&ui_keys.fill, "fill");
-    bind(&ui_keys.below, "below");
+    bind(&ui_keys.footer, "footer");
     bind(&ui_keys.weight, "weight");
     bind(&ui_keys.detail, "detail");
     bind(&ui_keys.hint, "hint");
     bind(&ui_keys.on_change, "on-change");
     bind(&ui_keys.on_double_click, "on-double-click");
     bind(&ui_keys.dimmed, "dimmed");
-    bind(&ui_keys.started, "started");
+    bind(&ui_keys.elapsed, "elapsed");
     bind(&ui_keys.duration, "duration");
     bind(&ui_keys.capacity, "capacity");
+    bind(&ui_keys.note, "note");
 }
 
 // --- per-frame identities ---------------------------------------------------------------------
@@ -84,7 +86,7 @@ static int take_window_slot(UiTreeBuilder *builder, uint64_t key) {
 UiTarget node_target(const Node *node, uint64_t id) {
     return (UiTarget){.id = id, .on_click = node_attr(node, ui_keys.on_click),
                       .on_double_click = node_attr(node, ui_keys.on_double_click), .drag = janet_wrap_nil(),
-                      .call = janet_wrap_nil()};
+                      .callback = janet_wrap_nil()};
 }
 
 bool add_target(UiTreeBuilder *builder, const UiTarget *target) {
@@ -131,8 +133,9 @@ static void build_child(Walk *w, Janet child, int depth, uint64_t path) {
     }
 }
 
-// Builds the children; when `only_tag` is set, each must be a node of that tag.
-static void build_flow(Walk *w, const Node *node, Flow flow, float gap, const char *only_tag) {
+// Builds the children; when `only_tag` is set, each must be a node of that tag, else `only_why`
+// is noted in its place.
+static void build_flow(Walk *w, const Node *node, Flow flow, float gap, const char *only_tag, const char *only_why) {
     bool first = true;
     for (int32_t i = 0; i < node->child_count && !walk_stopped(w); i++) {
         Janet child = node->children[i];
@@ -148,21 +151,41 @@ static void build_flow(Walk *w, const Node *node, Flow flow, float gap, const ch
         }
         first = false;
         w->only_tag = only_tag;
+        w->only_why = only_why;
         build_child(w, child, node->depth, node_id_child(node->path, (uint32_t)i));
         w->only_tag = NULL;
     }
 }
 
 static void build_children(Walk *w, const Node *node, Flow flow, float gap) {
-    build_flow(w, node, flow, gap, NULL);
+    build_flow(w, node, flow, gap, NULL, NULL);
 }
 
 void build_contents(Walk *w, const Node *node) {
     build_children(w, node, FLOW_DOWN, 0.0f);
 }
 
-void build_only(Walk *w, const Node *node, const char *tag) {
-    build_flow(w, node, FLOW_DOWN, 0.0f, tag);
+void build_only(Walk *w, const Node *node, const char *tag, const char *why) {
+    build_flow(w, node, FLOW_DOWN, 0.0f, tag, why);
+}
+
+int32_t count_children(const Node *node) {
+    int32_t count = 0;
+    for (int32_t i = 0; i < node->child_count; i++) count += !janet_checktype(node->children[i], JANET_NIL);
+    return count;
+}
+
+bool walk_enter_table(Walk *w, const Node *node) {
+    if (w->tables == DRAW_LIST_MAX_TABLES) {
+        walk_bad(w, "more :grid and :panes inside one another than the UI allows", node->value);
+        return false;
+    }
+    w->tables++;
+    return true;
+}
+
+void walk_leave_table(Walk *w) {
+    w->tables--;
 }
 
 // A tree, a :tooltip or a :menu: one node, or a sequence of them.
@@ -186,13 +209,16 @@ static void build_nodes(Walk *w, Janet value, int depth, uint64_t path) {
     }
 }
 
-// Opens a block that the render thread may skip whole; the walk visits it either way.
+// Opens a block that the render thread may skip whole; the walk visits it either way. Both ends
+// carry `id`.
 static void build_block(Walk *w, DrawOp begin, DrawOp end, uint64_t id, Janet value, int depth, uint64_t path) {
     if (!walk_visit(w)) return;
     uint32_t open = walk_add_cmd(w, begin, w->out->text_used);
     w->out->cmds[open].id = id;
     build_nodes(w, value, depth, path);
-    w->out->cmds[open].end = walk_add_cmd(w, end, w->out->text_used);
+    uint32_t close = walk_add_cmd(w, end, w->out->text_used);
+    w->out->cmds[open].end = close;
+    w->out->cmds[close].id = id;
 }
 
 void build_item_extras(Walk *w, const Node *node, uint64_t id, uint32_t item_cmd) {
@@ -291,11 +317,13 @@ static void build_grid(Walk *w, const Node *node) {
         walk_bad(w, ":grid's :id must be a keyword or string", node->value);
         return;
     }
+    if (!walk_enter_table(w, node)) return;
     uint32_t begin = walk_add_cmd(w, DRAW_GRID, w->out->text_used);
     w->out->cmds[begin].value = (int32_t)columns;
     w->out->cmds[begin].id = id;
     build_children(w, node, FLOW_CELLS, 0.0f);
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_GRID_END, w->out->text_used);
+    walk_leave_table(w);
 }
 
 static void build_scroll_child(Walk *w, const Node *node) {
@@ -319,36 +347,27 @@ static void build_scroll_child(Walk *w, const Node *node) {
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_CHILD_END, w->out->text_used);
 }
 
+// The panes, then their :footer: what lies under them, which the window keeps room for.
 static void build_panes(Walk *w, const Node *node) {
-    double below = 0.0;
     uint64_t id;
-    if (attr_number(node, ui_keys.below, 0.0, DRAW_LIST_MAX_EXTENT, &below) == ATTR_WRONG) {
-        walk_bad(w, ":below is a number of pixels", node->value);
-        return;
-    }
     if (!node_identity(node, &id)) {
         walk_bad(w, ":panes' :id must be a keyword or string", node->value);
         return;
     }
-    int32_t children = 0;
-    for (int32_t i = 0; i < node->child_count; i++) children += !janet_checktype(node->children[i], JANET_NIL);
-    if (children > DRAW_LIST_MAX_PANES) {
+    if (count_children(node) > DRAW_LIST_MAX_PANES) {
         walk_bad(w, "more :pane nodes than the UI allows", node->value);
         return;
     }
+    if (!walk_enter_table(w, node)) return;
     uint32_t begin = walk_add_cmd(w, DRAW_PANES, w->out->text_used);
     w->out->cmds[begin].id = id;
-    w->out->cmds[begin].h = (float)below;
-    build_only(w, node, "pane");
-    // Counted as built: a child that is not a good :pane is noted in its place, in the pane before.
-    int32_t panes = 0;
-    for (uint32_t i = begin + 1; i < w->out->cmd_count; i++) {
-        if (w->out->cmds[i].op != DRAW_PANE) continue;
-        panes++;
-        i = w->out->cmds[i].end;
-    }
-    w->out->cmds[begin].value = panes;
+    build_only(w, node, "pane", "only :pane nodes lie in :panes");
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_PANES_END, w->out->text_used);
+    walk_leave_table(w);
+    Janet footer = node_attr(node, ui_keys.footer);
+    if (!janet_checktype(footer, JANET_NIL)) {
+        build_block(w, DRAW_FOOTER, DRAW_FOOTER_END, id, footer, node->depth, node_id_child(node->path, FOOTER_BRANCH));
+    }
 }
 
 static void build_pane(Walk *w, const Node *node) {
@@ -443,8 +462,7 @@ void build_node(Walk *w, Janet value, int depth, uint64_t path) {
     const char *only_tag = w->only_tag;
     w->only_tag = NULL;
     if (only_tag && !janet_keyeq(node.tag, only_tag)) {
-        walk_bad(w, "its container holds only nodes of one tag: an :item-grid :items, :panes :panes, a :pile :entry rows",
-                 value);
+        walk_bad(w, w->only_why, value);
         return;
     }
     w->placed = only_tag != NULL;

@@ -48,8 +48,8 @@ static const char ON_DROP_WHY[] = ":on-drop is a function of what is dropped, an
 // A drop target's :on-drop, recorded under `id`; false, the node noted bad, when it cannot be.
 static bool add_drop_target(Walk *w, const Node *node, uint64_t id, UiTarget *target) {
     *target = node_target(node, id);
-    target->call = node_attr(node, ui_keys.on_drop);
-    if (!callback_ok(w, node, target->call, ON_DROP_WHY)) return false;
+    target->callback = node_attr(node, ui_keys.on_drop);
+    if (!callback_ok(w, node, target->callback, ON_DROP_WHY)) return false;
     if (!add_target(w->builder, target)) {
         walk_bad(w, "another item has this :id", node->value);
         return false;
@@ -82,10 +82,10 @@ void build_item_grid(Walk *w, const Node *node) {
     cmd->w = (float)(int)width;
     cmd->h = (float)(int)height;
     cmd->value = (int32_t)cell;
-    if (!janet_checktype(target.call, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    if (!janet_checktype(target.callback, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
     w->grid_width = (int)width;
     w->grid_height = (int)height;
-    build_only(w, node, "item");
+    build_only(w, node, "item", "only :item nodes lie in an :item-grid");
     w->grid_width = w->grid_height = 0;
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_ITEM_GRID_END, w->out->text_used);
 }
@@ -160,6 +160,8 @@ void build_item(Walk *w, const Node *node) {
 void build_pile(Walk *w, const Node *node) {
     uint64_t id;
     double width = 0.0, capacity;  // 0: the width left
+    const uint8_t *note = (const uint8_t *)"";
+    int32_t note_length = 0;
     if (!node_identity(node, &id)) {
         walk_bad(w, ":pile's :id must be a keyword or string", node->value);
         return;
@@ -169,26 +171,28 @@ void build_pile(Walk *w, const Node *node) {
         return;
     }
     if (attr_number(node, ui_keys.capacity, 1.0, DRAW_LIST_MAX_ROWS, &capacity) != ATTR_OK
-        || attr_number(node, ui_keys.width, 0.0, DRAW_LIST_MAX_EXTENT, &width) == ATTR_WRONG) {
-        walk_bad(w, ":pile needs a :capacity in rows; its :width is in pixels", node->value);
+        || attr_number(node, ui_keys.width, 0.0, DRAW_LIST_MAX_EXTENT, &width) == ATTR_WRONG
+        || attr_label(node, ui_keys.note, &note, &note_length) == ATTR_WRONG) {
+        walk_bad(w, ":pile needs a :capacity in rows; its :width is in pixels, its :note a string", node->value);
         return;
     }
-    int32_t rows = 0;
-    for (int32_t i = 0; i < node->child_count; i++) rows += !janet_checktype(node->children[i], JANET_NIL);
-    if (rows > (int32_t)capacity) {
+    if (count_children(node) > (int32_t)capacity) {
         walk_bad(w, "a :pile holds no more :entry rows than its :capacity", node->value);
         return;
     }
     UiTarget target;
     if (!add_drop_target(w, node, id, &target)) return;
-    uint32_t begin = walk_add_cmd(w, DRAW_PILE, w->out->text_used);
+    // Its note, for its free row.
+    uint32_t start = w->out->text_used;
+    if (!walk_append_label(w, note, note_length, DRAW_LIST_MAX_LABEL, "")) return;
+    uint32_t begin = walk_add_cmd(w, DRAW_PILE, start);
     DrawCmd *cmd = &w->out->cmds[begin];
     cmd->id = id;
     cmd->w = (float)width;
     cmd->value = (int32_t)capacity;
-    if (!janet_checktype(target.call, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    if (!janet_checktype(target.callback, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
     w->in_pile = true;
-    build_only(w, node, "entry");
+    build_only(w, node, "entry", "only :entry rows lie in a :pile");
     w->in_pile = false;
     w->out->cmds[begin].end = walk_add_cmd(w, DRAW_PILE_END, w->out->text_used);
 }

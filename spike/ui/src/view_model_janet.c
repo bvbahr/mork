@@ -99,15 +99,16 @@ static Janet option_value(const MoveOption *option) {
     return janet_wrap_struct(janet_struct_end(fields));
 }
 
-// {:item 12 :from :pockets :to :crate :seconds 2.0 :started 31.5}; no :started while it waits.
-static Janet move_value(const MoveJob *move) {
-    bool started = move->started > 0.0;
+// {:item 12 :from :pockets :to :crate :seconds 2.0 :elapsed 0.5}, :elapsed as of the model's
+// time, which only the move under way has.
+static Janet move_value(const ViewModel *vm, const MoveJob *move) {
+    bool started = move == &vm->moves[0];
     JanetKV *fields = janet_struct_begin(started ? 5 : 4);
     janet_struct_put(fields, keyword("item"), janet_wrap_number(move->intent.from.item));
     janet_struct_put(fields, keyword("from"), keyword(view_model_container_name(move->from)));
     janet_struct_put(fields, keyword("to"), keyword(view_model_container_name(move->to)));
     janet_struct_put(fields, keyword("seconds"), janet_wrap_number(move->seconds));
-    if (started) janet_struct_put(fields, keyword("started"), janet_wrap_number(move->started));
+    if (started) janet_struct_put(fields, keyword("elapsed"), janet_wrap_number(vm->time - move->started));
     return janet_wrap_struct(janet_struct_end(fields));
 }
 
@@ -119,7 +120,7 @@ Janet view_model_janet(const ViewModel *vm) {
     Janet *options = janet_tuple_begin(vm->option_count);
     for (int o = 0; o < vm->option_count; o++) options[o] = option_value(&vm->options[o]);
     Janet *moves = janet_tuple_begin(vm->move_count);
-    for (int m = 0; m < vm->move_count; m++) moves[m] = move_value(&vm->moves[m]);
+    for (int m = 0; m < vm->move_count; m++) moves[m] = move_value(vm, &vm->moves[m]);
     JanetKV *fields = janet_struct_begin(11);
     janet_struct_put(fields, keyword("find"), text_value(vm->find, sizeof vm->find));
     janet_struct_put(fields, keyword("options"), janet_wrap_tuple(janet_tuple_end(options)));

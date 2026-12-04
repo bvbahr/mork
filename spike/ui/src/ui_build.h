@@ -19,12 +19,16 @@ typedef struct Walk {
     // The :item-grid being built, which its :item children must fit; 0 by 0 outside one.
     int grid_width, grid_height;
     // The tag the next node must have, as the child of a container of one tag: an :item-grid's
-    // :item, a :panes' :pane, a :pile's :entry; NULL for any.
+    // :item, a :panes' :pane, a :pile's :entry; NULL for any. `only_why` says so, naming both.
     const char *only_tag;
+    const char *only_why;
     // Whether the node being built is such a child, which a :pane and an :entry must be.
     bool placed;
     // Within a :pile, whose rows' tooltips and menus cannot hold another, as it is drawn as one.
     bool in_pile;
+    // The tables open around the node being built, and the :input nodes built so far.
+    int tables;
+    int inputs;
 } Walk;
 
 typedef struct Node {
@@ -41,8 +45,8 @@ typedef struct Node {
 typedef struct UiKeys {
     Janet title, id, on_click, color, size, anchor, offset, bare, columns, gap, border, value, label,
         count, selected, meter, drag, on_drop, tooltip, menu, width, height, cell, x, y, w, h, rotated, stack, kind,
-        limit, pile, footprint, disabled, fill, below, weight, detail, hint, on_change, on_double_click, dimmed,
-        started, duration, capacity;
+        limit, pile, footprint, disabled, fill, footer, weight, detail, hint, on_change, on_double_click, dimmed,
+        elapsed, duration, capacity, note;
 } UiKeys;
 extern thread_local UiKeys ui_keys;
 
@@ -83,8 +87,14 @@ void build_contents(Walk *w, const Node *node);
 UiTarget node_target(const Node *node, uint64_t id);
 // Records an interactive node's values; false when another node this build has the id.
 bool add_target(UiTreeBuilder *builder, const UiTarget *target);
-// Builds a container's children, each of which must be a `tag` node.
-void build_only(Walk *w, const Node *node, const char *tag);
+// Builds a container's children, each of which must be a `tag` node; `why` notes one that is not.
+void build_only(Walk *w, const Node *node, const char *tag, const char *why);
+// The children that are not nil.
+int32_t count_children(const Node *node);
+// Counts a table opening around what is built next, until walk_leave_table; false, the node
+// noted bad, when ImGui could not open another inside those around it.
+bool walk_enter_table(Walk *w, const Node *node);
+void walk_leave_table(Walk *w);
 // Builds a :tooltip and a :menu after the item keyed `id`, once it is drawn.
 void build_item_extras(Walk *w, const Node *node, uint64_t id, uint32_t item_cmd);
 

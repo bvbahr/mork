@@ -97,12 +97,15 @@ typedef struct MoveOption {
 typedef struct MoveJob {
     Intent intent;             // the move, its item named by id; where it lands is checked on arrival
     int8_t from, to;           // containers
-    double started;            // on clock_seconds; 0 while it waits
+    double started;            // on clock_seconds; set once it is the first, under way
     float seconds;             // how long it takes
 } MoveJob;
 
 typedef struct ViewModel {
     uint64_t revision;         // changes whenever anything below does
+    // When the model was last changed by time passing or an intent, on clock_seconds: what the
+    // time scripts see a move's progress at, which the draw lists made from it carry on.
+    double time;
     char player_name[32];
     int health, health_max;
     int held;                  // the hotbar slot in hand

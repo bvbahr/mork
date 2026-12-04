@@ -314,12 +314,13 @@ static bool target_of(const ViewModel *vm, Place place, Place *to) {
         case LAYOUT_PILE: to->kind = PLACE_PILE; break;
         }
     }
+    if (to->container < 0 || to->container >= CONTAINER_COUNT) return false;
     const ContainerView *container = &vm->containers[to->container];
     bool shaped = (to->kind == PLACE_SLOT && container->layout == LAYOUT_SLOTS && to->index < container->item_count)
                || (to->kind == PLACE_CELL && container->layout == LAYOUT_GRID)
                || (to->kind == PLACE_PILE && container->layout == LAYOUT_PILE)
                || to->kind == PLACE_INTO;
-    return shaped && to->container >= 0 && to->container < CONTAINER_COUNT && reachable(vm, to->container);
+    return shaped && reachable(vm, to->container);
 }
 
 // The worn slot a kind is worn in, or -1.
@@ -590,7 +591,7 @@ static bool queue_move(ViewModel *vm, const Intent *intent, double now) {
     if (moving(vm, item)) return false;
     MoveJob *job = &vm->moves[vm->move_count];
     *job = (MoveJob){.intent = *intent, .from = (int8_t)from.container, .to = to.container,
-                     .started = vm->move_count == 0 ? now : 0.0, .seconds = handling_seconds(vm, from, to.container)};
+                     .started = now, .seconds = handling_seconds(vm, from, to.container)};
     // By the item, not the place, which something else may take meanwhile.
     job->intent.from = (Place){.kind = PLACE_ITEM, .item = item};
     vm->move_count++;
@@ -634,6 +635,7 @@ void inventory_model_tick(ViewModel *vm, double now) {
     if (!landed) return;
     refresh_options(vm);
     vm->revision++;
+    vm->time = now;
 }
 
 // Makes a stack of `count` (half when 0) out of one, beside it in its container.
@@ -736,6 +738,7 @@ bool inventory_model_apply(ViewModel *vm, const Intent *intent, double now) {
     *vm = draft;
     refresh_options(vm);
     vm->revision++;
+    vm->time = now;
     return true;
 }
 

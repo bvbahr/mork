@@ -130,8 +130,8 @@ void build_slot(Walk *w, const Node *node) {
     }
     UiTarget target = node_target(node, id);
     target.drag = node_attr(node, ui_keys.drag);
-    target.call = node_attr(node, ui_keys.on_drop);
-    if (!callback_ok(w, node, target.call, ":on-drop is a function of what is dropped")) return;
+    target.callback = node_attr(node, ui_keys.on_drop);
+    if (!callback_ok(w, node, target.callback, ":on-drop is a function of what is dropped")) return;
     if (!add_target(w->builder, &target)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
@@ -149,23 +149,23 @@ void build_slot(Walk *w, const Node *node) {
     cmd->amount = look.amount;
     cmd->flags = look.flags;
     if (!janet_checktype(target.drag, JANET_NIL)) cmd->flags |= DRAW_FLAG_DRAGGABLE;
-    if (!janet_checktype(target.call, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
+    if (!janet_checktype(target.callback, JANET_NIL)) cmd->flags |= DRAW_FLAG_DROPPABLE;
     cmd->item = ref;
     build_item_extras(w, node, id, index);
 }
 
 void build_bar(Walk *w, const Node *node) {
-    // A timed bar's clock reads seconds since the client started; a day is far past any move.
+    // A day is far past anything a bar times.
     const double DAY = 86400.0;
-    double value = 0.0, started = 0.0, duration = 0.0;
+    double value = 0.0, elapsed = 0.0, duration = 0.0;
     float size[2] = {-1.0f, 0.0f};  // the width left, the default height
     uint32_t color = 0;
     AttrRead colored = attr_color(node, ui_keys.color, &color);
-    AttrRead timed = attr_number(node, ui_keys.started, 0.0, 1e9, &started);
+    AttrRead timed = attr_number(node, ui_keys.duration, 0.001, DAY, &duration);
     if (attr_number(node, ui_keys.value, 0.0, 1.0, &value) == ATTR_WRONG || colored == ATTR_WRONG
         || attr_vec2(node, ui_keys.size, 0.0, DRAW_LIST_MAX_EXTENT, size) == ATTR_WRONG || timed == ATTR_WRONG
-        || attr_number(node, ui_keys.duration, 0.001, DAY, &duration) != (timed == ATTR_OK ? ATTR_OK : ATTR_ABSENT)) {
-        walk_bad(w, ":value is from 0 to 1, :color [r g b], :size [w h]; :started and :duration in seconds go together",
+        || attr_number(node, ui_keys.elapsed, 0.0, DAY, &elapsed) != (timed == ATTR_OK ? ATTR_OK : ATTR_ABSENT)) {
+        walk_bad(w, ":value is from 0 to 1, :color [r g b], :size [w h]; :elapsed and :duration in seconds go together",
                  node->value);
         return;
     }
@@ -185,7 +185,7 @@ void build_bar(Walk *w, const Node *node) {
     }
     if (timed == ATTR_OK) {
         cmd->flags |= DRAW_FLAG_TIMED;
-        cmd->amount = (float)started;
+        cmd->amount = (float)elapsed;
         cmd->value = (int32_t)(duration * 1000.0);
     }
 }
@@ -235,15 +235,20 @@ void build_input(Walk *w, const Node *node) {
         walk_bad(w, ":hint is a string, :width a number of pixels", node->value);
         return;
     }
+    if (w->inputs == DRAW_LIST_MAX_INPUTS) {
+        walk_bad(w, "more :input nodes than the UI allows", node->value);
+        return;
+    }
     UiTarget target = node_target(node, id);
-    target.call = node_attr(node, ui_keys.on_change);
-    if (!callback_ok(w, node, target.call, ":on-change is a function of the text")) return;
+    target.callback = node_attr(node, ui_keys.on_change);
+    if (!callback_ok(w, node, target.callback, ":on-change is a function of the text")) return;
     if (!add_target(w->builder, &target)) {
         walk_bad(w, "another item has this :id", node->value);
         return;
     }
     uint32_t start = w->out->text_used;
     if (!walk_append_label(w, hint, hint_length, DRAW_LIST_MAX_LABEL, "")) return;
+    w->inputs++;
     uint32_t index = walk_add_cmd(w, DRAW_INPUT, start);
     w->out->cmds[index].id = id;
     w->out->cmds[index].w = (float)width;

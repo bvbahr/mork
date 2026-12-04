@@ -17,13 +17,15 @@
 //     :column                  children one under another, as one item
 //     :grid      :columns :id  children fill the cells, row by row
 //     :child     :id :size [w h] :border   a scroll region; a side left at 0 fits its contents
-//     :panes     :id :below (pixels left under them); its children are :panes, side by side
-//                with splitters between, as tall as the window allows
+//     :panes     :id :footer; its children are :panes, side by side with splitters between,
+//                as tall as the window allows less its :footer (a node or a sequence of them),
+//                which lies under them
 //     :pane      :id :weight   its share of the width; it scrolls down on its own
 //     :separator, :space :size [w h]
 //     :text      :color        its strings as one line
-//     :bar       :value (0-1) :color :size [w h]; one string drawn over it. With :started (on
-//                the clock moves are timed on) and :duration (seconds) it fills as time passes
+//     :bar       :value (0-1) :color :size [w h]; one string drawn centred over it. With
+//                :duration and :elapsed (seconds, as the view model was made) it fills as time
+//                passes
 //     :button    :id :on-click :disabled :tooltip :menu; one string label
 //     :action    :id :on-click :detail (string) :disabled :tooltip; one string label: a row,
 //                as wide as what holds it, with its detail at the right
@@ -33,7 +35,8 @@
 //     :menu-item :id :on-click; one string label; inside a :menu
 //     :item-grid :id :width :height (cells) :cell (pixels) :on-drop; its children are :items
 //     :item      :id :x :y :w :h :rotated, and a slot's look and events; only in an :item-grid
-//     :pile      :id :width :capacity (rows) :on-drop; its children are :entry rows
+//     :pile      :id :width :capacity (rows) :note (string, in its free row) :on-drop; its
+//                children are :entry rows
 //     :entry     a slot's look and events, as a row; only in a :pile
 // A colour is [r g b] or [r g b a] in 0-255. A :tooltip or :menu is a node or a sequence of nodes.
 // An item's :id is a keyword or string; without one its path in the tree keys it. A :stack is
@@ -48,8 +51,9 @@
 //
 // A number out of its range is clamped into it, as a slider would. A malformed node, one with an
 // attribute of the wrong type or a number that is not finite, is drawn as a red line saying why,
-// and its siblings still draw. The walk stops
-// at the draw list's budgets, so a deep, wide or shared tree costs at most those.
+// and its siblings still draw; so is one past a count the draw list caps, such as tables inside
+// one another or :input nodes. The walk stops at the draw list's budgets, so a deep, wide or
+// shared tree costs at most those.
 //
 // Titles and labels are cut at a NUL, stripped of "##", cut to length and given a placeholder
 // when empty: ImGui reads all of those as ids. ImGui ids are made by C (node_id.h).
@@ -64,7 +68,7 @@ typedef struct UiTarget {
     uint64_t id;
     uint64_t build;   // the build that wrote it; older entries are empty
     Janet on_click, on_double_click, drag;
-    Janet call;       // the function its event calls: :on-drop or :on-change
+    Janet callback;   // the script function its event calls: :on-drop or :on-change
 } UiTarget;
 
 typedef struct UiWindowSlot {

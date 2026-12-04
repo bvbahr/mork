@@ -21,6 +21,11 @@ enum {
     DRAW_LIST_MAX_LABEL = 128,
     DRAW_LIST_MAX_SLOT_LABEL = 24,
     DRAW_LIST_MAX_PANES = 8,
+    // Tables open inside one another: :grid and :panes. ImGui's scratch for nested tables first
+    // holds eight, and growing it moves the outer tables' scratch out from under them.
+    DRAW_LIST_MAX_TABLES = 8,
+    // :input nodes per list, each of which keeps its text across frames.
+    DRAW_LIST_MAX_INPUTS = 4,
     // A pile's rows.
     DRAW_LIST_MAX_ROWS = 64,
     DRAW_LIST_MAX_COLUMNS = 16,
@@ -54,7 +59,7 @@ typedef enum {
     DRAW_SEPARATOR,
     DRAW_SPACE,       // `w` by `h` of nothing
     DRAW_BAR,         // a bar filled to `amount` in `color`, `w` by `h`, with its text over it; a timed
-                      // one started at `amount` on clock_seconds and fills over `value` ms
+                      // one was `amount` seconds along when the list was published, of `value` ms
     DRAW_SLOT,        // an item slot `w` square keyed `id`: its label, a `color` icon, a `value` count
                       // badge and an `amount` meter; flags say what it does
     DRAW_TOOLTIP,     // shown while the item before it is hovered; `end` indexes its end
@@ -66,15 +71,18 @@ typedef enum {
                       // is its items, each in a DRAW_ITEM
     DRAW_ITEM_GRID_END,
     DRAW_ITEM,        // an item in the grid: a slot's look over its footprint, its place in `item`
-    DRAW_PILE,        // a pile `w` wide keyed `id`, of at most `value` rows; what follows to `end`
-                      // is its rows, each a DRAW_ENTRY
+    DRAW_PILE,        // a pile `w` wide keyed `id`, of at most `value` rows, its text in its free
+                      // row; what follows to `end` is its rows, each a DRAW_ENTRY
     DRAW_PILE_END,
     DRAW_ENTRY,       // a row of a pile: a slot's look as a line, its stack in `item`
-    DRAW_PANES,       // `value` side-by-side panes keyed `id`, as tall as the window leaves less
-                      // `h` pixels; each a DRAW_PANE to its end; `end` indexes its end
+    DRAW_PANES,       // side-by-side panes keyed `id`, as tall as the window leaves less its
+                      // footer; each a DRAW_PANE to its end; `end` indexes its end
     DRAW_PANE,        // a pane of width weight `amount` that scrolls on its own, keyed `id`
     DRAW_PANE_END,
     DRAW_PANES_END,
+    DRAW_FOOTER,      // what lies under the panes keyed `id`, measured to size them; it follows
+                      // their DRAW_PANES_END, and `end` indexes its own end, which carries `id` too
+    DRAW_FOOTER_END,
     DRAW_ACTION,      // a row keyed `id` naming something to do: its first `value` bytes of text a
                       // label, the rest a detail at its right; disabled, it is dimmed and inert
     DRAW_INPUT,       // a line of text the player types, keyed `id`, `w` wide, its text a hint
@@ -141,6 +149,7 @@ typedef struct DrawWindowPlacement {
 typedef struct DrawList {
     uint64_t seq;          // counts the lists a script thread published; 0 for none yet
     int64_t published_ns;  // when it was published, on clock_wall_ns
+    double view_time;      // the time of the view model it was made from, on clock_seconds
     uint32_t cmd_count;
     uint32_t text_used;
     uint32_t item_count;

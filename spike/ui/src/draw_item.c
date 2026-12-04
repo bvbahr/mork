@@ -202,7 +202,8 @@ void draw_pile_begin(DrawPass *pass, uint32_t index) {
     PilePass *pile = &pass->pile;
     ImVec2 origin = igGetCursorScreenPos();
     *pile = (PilePass){.id = cmd->id, .droppable = cmd->flags & DRAW_FLAG_DROPPABLE, .left = origin.x,
-                       .width = cmd->w > 0.0f ? cmd->w : igGetContentRegionAvail().x, .capacity = cmd->value};
+                       .width = cmd->w > 0.0f ? cmd->w : igGetContentRegionAvail().x, .capacity = cmd->value,
+                       .note = pass->list->text + cmd->text, .note_length = cmd->length};
     // The rows, as the core reads a heap: each a stack held to its kind's pile limit.
     for (uint32_t i = index + 1; i < cmd->end; i++) {
         const DrawCmd *child = &pass->list->cmds[i];
@@ -291,14 +292,10 @@ void draw_pile_end(DrawPass *pass) {
     // The free row, where what does not join a row lies; it is also where an empty pile is.
     ImVec2 free_at = igGetCursorScreenPos();
     pile->tops[pile->drawn] = free_at.y;
-    char note[48];
-    int length = pile->count < pile->capacity
-                   ? snprintf(note, sizeof note, "%d of %d rows free", pile->capacity - pile->count, pile->capacity)
-                   : snprintf(note, sizeof note, "no room for another row");
     igDummy((ImVec2){pile->width, row_height()});
     ImDrawList *dl = igGetWindowDrawList();
     ImDrawList_AddRectEx(dl, free_at, at(free_at, pile->width, row_height()), CELL_LINE, 3.0f, 1.0f, 0);
-    ImDrawList_AddTextEx(dl, at(free_at, 8.0f, ROW_PAD), TEXT_DIM, note, note + length);
+    ImDrawList_AddTextEx(dl, at(free_at, 8.0f, ROW_PAD), TEXT_DIM, pile->note, pile->note + pile->note_length);
     igEndGroup();
     // The whole pile, as one item: it takes the drops.
     draw_pass_locate(pass, pile->id);

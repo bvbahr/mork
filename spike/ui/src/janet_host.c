@@ -308,6 +308,7 @@ static bool call_ui(const ViewModel *vm, DrawList *list, JanetHostTimes *times) 
     host.has_tree = true;
     host.error[0] = '\0';
     ui_tree_build(&host.builder, out, list);
+    list->view_time = vm->time;
     times->build_ns = clock_thread_cpu_ns() - called;
     return true;
 }
@@ -372,8 +373,8 @@ static bool call_handler(const char *what, JanetFunction *function, int32_t argc
 // What :on-drop returns for the drop; false when it emits nothing. It is called with the dragged
 // item's :drag, and with where it lands when it takes a second argument.
 static bool call_on_drop(const UiTarget *target, const UiTarget *source, const UiDrop *drop, Janet *out) {
-    if (!janet_checktype(target->call, JANET_FUNCTION) || janet_checktype(source->drag, JANET_NIL)) return false;
-    JanetFunction *on_drop = janet_unwrap_function(target->call);
+    if (!janet_checktype(target->callback, JANET_FUNCTION) || janet_checktype(source->drag, JANET_NIL)) return false;
+    JanetFunction *on_drop = janet_unwrap_function(target->callback);
     bool takes_where = on_drop->def->max_arity >= 2 || (on_drop->def->flags & JANET_FUNCDEF_FLAG_VARARG);
     Janet argv[2] = {source->drag, takes_where ? drop_value(drop) : janet_wrap_nil()};
     return call_handler(":on-drop", on_drop, takes_where ? 2 : 1, argv, out);
@@ -381,9 +382,9 @@ static bool call_on_drop(const UiTarget *target, const UiTarget *source, const U
 
 // What :on-change returns for the input's new text.
 static bool call_on_change(const UiTarget *input, const char *text, Janet *out) {
-    if (!janet_checktype(input->call, JANET_FUNCTION)) return false;
+    if (!janet_checktype(input->callback, JANET_FUNCTION)) return false;
     Janet argv[1] = {janet_cstringv(text)};
-    return call_handler(":on-change", janet_unwrap_function(input->call), 1, argv, out);
+    return call_handler(":on-change", janet_unwrap_function(input->callback), 1, argv, out);
 }
 
 // Calls the node's function for the event, guarded against the script running out of memory.
