@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::de::{MapAccess, Visitor};
+use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 
 use crate::math::Vec3;
 
@@ -92,15 +93,60 @@ pub struct Clips {
     pub standing: Option<ClipSet>,
 }
 
-/// The clips of one locomotion set. Pose clips beyond the walk (named by the producer) are kept by name.
-#[derive(Debug, Deserialize)]
+/// The clips of one locomotion set: its idle, and every other node in file order. A node is a clip, or a group of
+/// choices filed under one key (`move/trudge`); which clip plays a role is the figure's to decide.
+#[derive(Debug)]
 pub struct ClipSet {
     pub idle: Idle,
-    pub walk: PoseClip,
-    pub attack: OverlayClip,
-    pub flinch: OverlayClip,
-    #[serde(flatten)]
-    pub other: BTreeMap<String, serde_json::Value>,
+    pub nodes: Vec<(String, ClipNode)>,
+}
+
+/// A clip, kept as its text until the figure knows what kind it reads it as, or a group of nodes in file order.
+#[derive(Debug)]
+pub enum ClipNode {
+    Clip { kind: String, text: Box<RawValue> },
+    Group(Vec<(String, ClipNode)>),
+}
+
+/// What tells a clip from a group: a clip names its kind.
+#[derive(Deserialize)]
+struct Kind {
+    kind: Option<String>,
+}
+
+impl ClipNode {
+    /// The node `text` holds; None for a value that is neither a clip nor a group.
+    fn parse(text: Box<RawValue>) -> Result<Option<Self>, serde_json::Error> {
+        if !text.get().trim_start().starts_with('{') {
+            return Ok(None);
+        }
+        if let Some(kind) = serde_json::from_str::<Kind>(text.get())?.kind {
+            return Ok(Some(ClipNode::Clip { kind, text }));
+        }
+        Ok(Some(ClipNode::Group(nodes(serde_json::from_str(text.get())?)?)))
+    }
+}
+
+fn nodes(entries: Ordered<Box<RawValue>>) -> Result<Vec<(String, ClipNode)>, serde_json::Error> {
+    let mut nodes = Vec::new();
+    for (key, text) in entries.0 {
+        if let Some(node) = ClipNode::parse(text)? {
+            nodes.push((key, node));
+        }
+    }
+    Ok(nodes)
+}
+
+impl<'de> Deserialize<'de> for ClipSet {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut entries = Ordered::<Box<RawValue>>::deserialize(deserializer)?;
+        let Some(at) = entries.0.iter().position(|(key, _)| key == "idle") else {
+            return Err(D::Error::missing_field("idle"));
+        };
+        let (_, idle) = entries.0.remove(at);
+        let idle = serde_json::from_str(idle.get()).map_err(D::Error::custom)?;
+        Ok(ClipSet { idle, nodes: nodes(entries).map_err(D::Error::custom)? })
+    }
 }
 
 #[derive(Debug, Deserialize)]

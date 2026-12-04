@@ -104,7 +104,7 @@ fn low_level_cases_match() {
                 check_pose(&mut worst, kind, case, figure, &pose);
             }
             "overlay" => {
-                let clip = if case["clip"] == "attack" { &figure.attack } else { &figure.flinch };
+                let clip = if case["role"] == "attack" { &figure.attack } else { &figure.flinch };
                 let mut pose = figure.slack.base.clone();
                 apply_overlay(figure, clip, &mut pose, f(case, "time"), f(case, "side"), scratch.fit());
                 check_pose(&mut worst, kind, case, figure, &pose);

@@ -31,6 +31,7 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- gpc21, RTX 3080 Ti headless through EGL, fixtures rebuilt from skelly-assets v0.16.0 by the pipeline's own mob build (the bogling's grouped clip paths, the 3.75 s breathing): conformance max error 3.0e-12 (orchestrated 2.8e-12); 300 actors compose p50 626 us in frames, 806 us in the bench; frame interval p50 915 us, p99 1429 us; draw 153 us and palette upload 150 us on the GPU.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,6 +40,7 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: fixtures must come from a build the pipeline makes itself from the pinned tag, never from an ignored build folder of the reference checkout: a stale built/ at the right tag passed every check and hid a breaking content change.
 
 ## Log
 - 2026-12-04 initialized

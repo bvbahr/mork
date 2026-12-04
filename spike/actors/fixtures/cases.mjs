@@ -44,18 +44,19 @@ const finiteCursors = (span, frames) => [
 export const lowLevelCases = (mobs, random = rng(1)) => {
   const cases = [];
   for (const name of mobs.real) {
-    const walk = mobs.byName[name].clips.standing.walk;
-    for (const cursor of loopCursors(walk.frames.length)) cases.push({ kind: 'clip', mob: name, clip: 'walk', cursor });
+    const { roles } = mobs.byName[name];
+    const walk = roles.walk.clip;
+    for (const cursor of loopCursors(walk.frames.length)) cases.push({ kind: 'clip', mob: name, clip: roles.walk.path, cursor });
     for (const stance of ['slack', 'aggravated']) {
       for (const time of [0, 0.7, 3.3, 25, 601.25]) {
         const seed = Math.floor(random() * 5000);
         cases.push({ kind: 'motion', mob: name, stance, time, seed });
       }
     }
-    for (const clip of ['attack', 'flinch']) {
-      const { durationSimSeconds: span, frames } = mobs.byName[name].clips.standing[clip];
+    for (const role of ['attack', 'flinch']) {
+      const { durationSimSeconds: span, frames } = roles[role].clip;
       const times = [0, span / (frames.length - 1), span * 0.17, span * 0.5, span * 0.93, span, span * 2, -0.1];
-      for (const time of times) cases.push({ kind: 'overlay', mob: name, clip, time, side: clip === 'flinch' ? 0.37 : 0 });
+      for (const time of times) cases.push({ kind: 'overlay', mob: name, role, time, side: role === 'flinch' ? 0.37 : 0 });
     }
     for (const smoothing of [0, 0.006]) {
       for (const cursor of [0, 0.123, 0.5, 0.871]) cases.push({ kind: 'ground', mob: name, cursor, smoothing });
@@ -65,8 +66,8 @@ export const lowLevelCases = (mobs, random = rng(1)) => {
     }
   }
   const synth = mobs.synthetic;
-  const walk = mobs.byName[synth].clips.standing.walk;
-  for (const cursor of loopCursors(walk.frames.length)) cases.push({ kind: 'clip', mob: synth, clip: 'walk', cursor });
+  const { walk } = mobs.byName[synth].roles;
+  for (const cursor of loopCursors(walk.clip.frames.length)) cases.push({ kind: 'clip', mob: synth, clip: walk.path, cursor });
   const once = mobs.byName[synth].clips.standing.walkOnce;
   for (const cursor of finiteCursors(once.durationSimSeconds, once.frames.length)) {
     cases.push({ kind: 'clip', mob: synth, clip: 'walkOnce', cursor });
@@ -90,7 +91,7 @@ export const orchestratedCases = (mobs, perMob) => {
   mobs.all.forEach((name, index) => {
     const random = rng(100 + index);
     const mob = mobs.byName[name];
-    const { attack, flinch } = mob.clips.standing;
+    const [attack, flinch] = [mob.roles.attack.clip, mob.roles.flinch.clip];
     const count = name === mobs.synthetic ? perMob.synthetic : perMob.real;
     for (let n = 0; n < count; n++) {
       const input = {

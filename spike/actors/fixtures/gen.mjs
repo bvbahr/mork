@@ -1,4 +1,5 @@
-// Writes the conformance fixtures: `node gen.mjs <out dir>`.
+// Writes the conformance fixtures: `node gen.mjs <out dir> <mob build dir>`, the mobs first built into the latter
+// from the pinned skelly-assets checkout.
 //
 //   manifest.json        the pinned skelly-assets tag and commit, and the case counts
 //   mobs/<name>.body.json, mobs/<name>.clips.json
@@ -15,8 +16,8 @@ import path from 'node:path';
 import { lowLevelCases, orchestratedCases } from './cases.mjs';
 import * as ref from './reference.mjs';
 
-const out = process.argv[2];
-if (!out) throw new Error('usage: node gen.mjs <out dir>');
+const [out, built] = process.argv.slice(2);
+if (!out || !built) throw new Error('usage: node gen.mjs <out dir> <mob build dir>');
 
 const REAL = ['shambler', 'bogling', 'gorehorn'];
 const SYNTHETIC = 'shambler-synthetic';
@@ -39,13 +40,13 @@ const trimBody = ({ type, bodyPlan, scale, voxelSize, bones, extents, groundCont
  * yaw clamp), a walk with uneven key phases and per-move easing, and a finite pose clip.
  */
 const synthesise = ({ body, clips }) => {
-  const frames = clips.standing.walk.frames.length;
   const synthBody = structuredClone(body);
   const head = synthBody.bones.find((bone) => bone.id === 'head');
   head.frame = ref.frameAbout(head, [1, 0, 0]);
   head.limits = { flex: [-30, 30], twist: [-20, 20], abduct: [-15, 15] };
   const synthClips = structuredClone(clips);
-  const { walk } = synthClips.standing;
+  const walk = ref.clipAt(synthClips.standing, ref.rolePath(synthClips.standing, 'walk'));
+  const frames = walk.frames.length;
   walk.keyPhases = walk.frames.map((_, k) => (k / frames) ** 1.3);
   walk.easing = walk.frames.map((_, k) => ['minimum-jerk', 'ease-in', 'ease-out'][k % 3]);
   synthClips.standing.walkOnce = {
@@ -62,9 +63,10 @@ const synthesise = ({ body, clips }) => {
 };
 
 const load = () => {
+  ref.buildMobs(REAL, built);
   const byName = {};
-  for (const name of REAL) byName[name] = ref.prepare(ref.readMob(name));
-  byName[SYNTHETIC] = ref.prepare(synthesise(ref.readMob('shambler')));
+  for (const name of REAL) byName[name] = ref.prepare(ref.readMob(built, name));
+  byName[SYNTHETIC] = ref.prepare(synthesise(ref.readMob(built, 'shambler')));
   return { real: REAL, synthetic: SYNTHETIC, all: [...REAL, SYNTHETIC], byName };
 };
 
@@ -75,31 +77,33 @@ const phaseFor = (seed, salt) => {
   return (h - Math.floor(h)) * 2 * Math.PI;
 };
 
-const sampled = (mob, clip, cursor) => ref.decodeFrame(ref.sampleClip(mob.clips.standing[clip], cursor));
+const sample = (clip, cursor) => ref.decodeFrame(ref.sampleClip(clip, cursor));
+const walked = (mob, cursor) => sample(ref.role(mob, 'walk'), cursor);
 
 const expectLow = (mobs, spec) => {
   const mob = mobs.byName[spec.mob];
   const set = mob?.clips.standing;
   switch (spec.kind) {
     case 'clip':
-      return ref.poseOutput(mob, sampled(mob, spec.clip, spec.cursor));
+      return ref.poseOutput(mob, sample(ref.clipAt(set, spec.clip), spec.cursor));
     case 'motion': {
       const { base, motion } = set.idle[spec.stance];
       return ref.poseOutput(mob, ref.applyMotion(ref.decodeFrame(base), motion, spec.time, spec.seed));
     }
     case 'overlay': {
       const base = ref.idleBase(mob, 0);
-      return ref.poseOutput(mob, ref.applyOverlay(mob.body, base, set[spec.clip], spec.time, spec.side, 'standing'));
+      const clip = ref.role(mob, spec.role);
+      return ref.poseOutput(mob, ref.applyOverlay(mob.body, base, clip, spec.time, spec.side, 'standing'));
     }
     case 'ground':
-      return { value: ref.groundOffset(mob.body.bones, mob.extents, sampled(mob, 'walk', spec.cursor).rotations, spec.smoothing) };
+      return { value: ref.groundOffset(mob.body.bones, mob.extents, walked(mob, spec.cursor).rotations, spec.smoothing) };
     case 'walkToIdle': {
       const idle = ref.applyMotion(ref.idleBase(mob, spec.stanceWeight), set.idle.slack.motion, 1.5, 9);
-      const blended = ref.walkToIdle(sampled(mob, 'walk', spec.cursor), idle, spec.speed, set.walk.idleBlendSpeed);
-      return ref.poseOutput(mob, blended);
+      const speed = ref.role(mob, 'walk').idleBlendSpeed;
+      return ref.poseOutput(mob, ref.walkToIdle(walked(mob, spec.cursor), idle, spec.speed, speed));
     }
     case 'headYaw':
-      return ref.poseOutput(mob, ref.applyHeadYaw(mob.body, sampled(mob, 'walk', spec.cursor), spec.headYaw));
+      return ref.poseOutput(mob, ref.applyHeadYaw(mob.body, walked(mob, spec.cursor), spec.headYaw));
     case 'phase':
       return { value: phaseFor(spec.seed, spec.salt) };
     case 'flinchSide':
@@ -113,9 +117,16 @@ const expectLow = (mobs, spec) => {
 
 const skelly = await import(path.join(ref.SKELLY, 'packages/engine/src/core/actorPose.ts'));
 
+// skelly's posedActor reads each role at its key from before skelly-assets 0.16.0 (`walk`, `attack`, `flinch`), not
+// among a group's choices, so it is given the same clips filed there: what it checks is the composition, not the lookup.
+const filedForSkelly = (mob) => ({
+  ...mob.clips,
+  standing: { ...mob.clips.standing, ...Object.fromEntries(Object.entries(mob.roles).map(([role, { clip }]) => [role, clip])) },
+});
+
 const skellyWorld = (mob, input) => {
   const posed = skelly.posedActor({
-    figure: { body: mob.body, clips: mob.clips },
+    figure: { body: mob.body, clips: filedForSkelly(mob) },
     position: [0, 0, 0],
     facing: [0, 0, 1],
     severed: [],
@@ -143,7 +154,7 @@ for (const name of mobs.all) {
   write(`mobs/${name}.clips.json`, mobs.byName[name].clips);
 }
 for (const name of mobs.real) {
-  fs.copyFileSync(ref.meshPath(name), path.join(out, `mobs/${name}.glb`));
+  fs.copyFileSync(ref.meshPath(built, name), path.join(out, `mobs/${name}.glb`));
 }
 
 const low = lowLevelCases(mobs).map((spec) => ({ ...spec, expected: expectLow(mobs, spec) }));
@@ -162,7 +173,7 @@ if (worst > SK_AGREEMENT) throw new Error(`skelly's posedActor differs from the 
 write('orchestrated.json', orchestrated);
 
 write('manifest.json', {
-  skellyAssets: ref.assetsVersion(),
+  skellyAssets: ref.PINNED,
   node: process.version,
   mobs: mobs.all,
   meshes: mobs.real,

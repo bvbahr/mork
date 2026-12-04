@@ -153,11 +153,18 @@ pub struct Humanoid {
     pub slack: Stance,
     pub aggravated: Stance,
     pub walk: PoseClip,
-    /// Other pose clips of the standing set, by name.
+    /// Every pose clip of the standing set, the walk's too, by its path: its keys joined by `/`.
     pub poses: BTreeMap<String, PoseClip>,
     pub attack: OverlayClip,
     pub flinch: OverlayClip,
 }
+
+// The keys a role's clip is filed under in a stance's set, in the order they are looked for. Under a key is the clip,
+// or a group of choices whose first clip in file order plays, as skelly-assets' viewer picks them: since skelly-assets
+// 0.16.0 a walk may be one of the `move` group's choices, and an attack or a flinch one of its group's.
+const WALK_KEYS: &[&str] = &["walk", "move"];
+const ATTACK_KEYS: &[&str] = &["attack"];
+const FLINCH_KEYS: &[&str] = &["flinch"];
 
 impl Humanoid {
     /// Parses a built body file and the clips file beside it.
@@ -166,28 +173,59 @@ impl Humanoid {
         let clips: raw::Clips = serde_json::from_str(clips).map_err(|e| LoadError(format!("clips: {e}")))?;
         let Some(set) = clips.standing else { return fail("a humanoid needs standing clips") };
         let body = resolve_body(&body)?;
+        let mut clips = Vec::new();
+        clip_entries(&set.nodes, "", &mut clips);
         let mut poses = BTreeMap::new();
-        for (name, node) in set.other {
-            if node.get("kind").and_then(|kind| kind.as_str()) == Some("pose") {
-                let clip: raw::PoseClip = serde_json::from_value(node).map_err(|e| LoadError(format!("{name}: {e}")))?;
-                poses.insert(name.clone(), resolve_pose_clip(&body, &clip, &name)?);
+        for (path, kind, text) in &clips {
+            if *kind == "pose" {
+                poses.insert(path.clone(), resolve_pose_clip(&body, &parse_clip(path, text)?, path)?);
             }
         }
+        let (walk_path, _, walk) = role_clip(&clips, WALK_KEYS)?;
+        let (attack_path, _, attack) = role_clip(&clips, ATTACK_KEYS)?;
+        let (flinch_path, _, flinch) = role_clip(&clips, FLINCH_KEYS)?;
         Ok(Self {
             slack: resolve_stance(&body, &set.idle.slack)?,
             aggravated: resolve_stance(&body, &set.idle.aggravated)?,
-            walk: resolve_pose_clip(&body, &set.walk, "walk")?,
+            walk: resolve_pose_clip(&body, &parse_clip(walk_path, walk)?, walk_path)?,
             poses,
-            attack: resolve_overlay(&body, &set.attack, "attack")?,
-            flinch: resolve_overlay(&body, &set.flinch, "flinch")?,
+            attack: resolve_overlay(&body, &parse_clip(attack_path, attack)?, attack_path)?,
+            flinch: resolve_overlay(&body, &parse_clip(flinch_path, flinch)?, flinch_path)?,
             body,
         })
     }
 
-    /// A pose clip of the standing set by name.
-    pub fn pose_clip(&self, name: &str) -> Option<&PoseClip> {
-        if name == "walk" { Some(&self.walk) } else { self.poses.get(name) }
+    /// A pose clip of the standing set by its path.
+    pub fn pose_clip(&self, path: &str) -> Option<&PoseClip> {
+        self.poses.get(path)
     }
+}
+
+/// A clip of the set: its path, its kind and its text.
+type ClipEntry<'a> = (String, &'a str, &'a serde_json::value::RawValue);
+
+/// Every clip at or under `nodes`, depth first in file order, with its path.
+fn clip_entries<'a>(nodes: &'a [(String, raw::ClipNode)], prefix: &str, out: &mut Vec<ClipEntry<'a>>) {
+    for (key, node) in nodes {
+        let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}/{key}") };
+        match node {
+            raw::ClipNode::Clip { kind, text } => out.push((path, kind, text)),
+            raw::ClipNode::Group(children) => clip_entries(children, &path, out),
+        }
+    }
+}
+
+/// The clip filed under the first of `keys` the set has: the clip there, or the first of the group there, since the
+/// entries are in file order.
+fn role_clip<'c, 'a>(clips: &'c [ClipEntry<'a>], keys: &[&str]) -> Result<&'c ClipEntry<'a>, LoadError> {
+    let under = |key: &str, path: &str| path.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    keys.iter()
+        .find_map(|key| clips.iter().find(|(path, _, _)| under(key, path)))
+        .ok_or_else(|| LoadError(format!("the standing set has no clip under {}", keys.join(" or "))))
+}
+
+fn parse_clip<'a, T: serde::Deserialize<'a>>(path: &str, text: &'a serde_json::value::RawValue) -> Result<T, LoadError> {
+    serde_json::from_str(text.get()).map_err(|e| LoadError(format!("clip {path}: {e}")))
 }
 
 fn resolve_body(raw: &raw::Body) -> Result<Body, LoadError> {
