@@ -40,6 +40,7 @@ From deploy-rob1 (U-UWXOCE2NIZRQNM4X). Log GL_RENDERER, GL_VERSION and the drive
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch 0b2c47b, 88a4320 (coder report): scripts/stamp.sh writes commit, clean or changes hash, CPU and threads, load average and top three processes before and after, and the client's gpu line; bundle provenance takes its identity from it; bench, shot and client-test write stamps and report numbers only after a complete one; deploy verifies the stamps that come back. On rob1: shot stamped AMD VERDE (radeonsi) with DRI_PRIME, Intel HD 530 without; bench stamped gpu none (headless). check 4 s, test 15 s. Opus review pending.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
