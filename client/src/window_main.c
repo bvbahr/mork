@@ -1,5 +1,6 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
-   actors, seen from the camera content scripts. One core pump per frame. With --shot PATH it saves
+   actors, seen from the camera content scripts until the player takes the keys and walks, then
+   from the player's eyes. One core pump per frame. With --shot PATH it saves
    a screenshot once the visit is done, then quits. */
 
 #include <inttypes.h>
@@ -63,6 +64,8 @@ static struct {
     WorldTarget target;
     TerrainRenderer terrain;
     CameraPath path;
+    /* Whether a walking key was ever pressed: the player's eyes are the camera from then on. */
+    bool walking;
     Camera camera;
     ActorsScene actors;
     Walk walk;
@@ -153,21 +156,21 @@ static void draw_text(const MorkView *view)
     }
 }
 
-/* The camera in the player's eyes while the session holds the player; otherwise where its path is:
-   it holds the first view until the session has ended, then flies them. Sets `*ended` to the view
-   whose hold ends with this frame, or to -1. */
+/* The camera in the player's eyes once the player has taken the keys, which keep it there; until
+   then where its path is: it holds the first view until every chunk is in, then flies. Sets
+   `*ended` to the view whose hold ends with this frame, or to -1. The lens is the path's, set
+   before the keys were first taken. */
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
+    *ended = -1;
+    if (app.walking && view->player.tick > 0) {
+        return camera_on_player(&app.camera, &view->player, app.settings.eye_height_m);
+    }
     uint64_t now = now_ms();
-    if (app.visit.playable && app.visit.stage > VISIT_LISTEN && !app.path.started) {
+    if (app.visit.playable && !app.path.started) {
         camera_path_start(&app.path, now);
     }
-    /* The path sets the lens either way. */
-    if (!camera_path_step(&app.path, now, &app.camera, ended)) {
-        return false;
-    }
-    bool walking = app.visit.stage == VISIT_LISTEN && view->player.tick > 0;
-    return !walking || camera_on_player(&app.camera, &view->player, app.settings.eye_height_m);
+    return camera_path_step(&app.path, now, &app.camera, ended);
 }
 
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. */
@@ -200,6 +203,7 @@ static void event(const sapp_event *event)
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
         if (KEYS[i].code == event->key_code) {
             walk_key(&app.walk, KEYS[i].key, down);
+            app.walking = true;
         }
     }
 }
