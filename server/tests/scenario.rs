@@ -8,8 +8,13 @@ use std::time::Duration;
 
 use mork_capi::state::{MorkConnState, MorkView};
 use mork_core::net::LinkConditions;
-use mork_core::protocol::FRAME_LEN;
+use mork_core::protocol::Message;
 use support::{ScriptedClient, start_server, wait_for};
+
+/// What a tick datagram's payload is, before the transport adds its headers.
+fn tick_payload_bytes() -> usize {
+    Message::Tick { tick: 0 }.encode().len()
+}
 
 const TICK_HZ: u32 = 50;
 /// Ticks a bad-link scenario lets pass: enough that a fifth lost leaves a gap with near certainty.
@@ -51,14 +56,14 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
 
     let ticks = after.ticks - before.ticks;
     let bytes = after.link.bytes_sent - before.link.bytes_sent;
-    assert!(bytes >= ticks * FRAME_LEN as u64, "the tick payloads alone are more than the bytes sent");
+    assert!(bytes >= ticks * tick_payload_bytes() as u64, "the tick payloads alone are more than the bytes sent");
     assert!(bytes <= ticks * TICK_WIRE_BYTES_LIMIT, "{bytes} bytes for {ticks} ticks is more than a tick should cost");
 
     // The same, for the one connection and as a rate: what a player's bandwidth budget is stated in.
     let [then] = before.connections[..] else { panic!("one client is connected, not {:?}", before.connections) };
     let [now] = after.connections[..] else { panic!("one client is connected, not {:?}", after.connections) };
     let rate = now.sent_kbit_per_s_since(&then);
-    let floor = u64::from(TICK_HZ) * FRAME_LEN as u64 * 8 / 1000;
+    let floor = u64::from(TICK_HZ) * tick_payload_bytes() as u64 * 8 / 1000;
     let ceiling = u64::from(TICK_HZ) * TICK_WIRE_BYTES_LIMIT * 8 / 1000;
     assert!((floor..=ceiling).contains(&rate), "the server sent {rate} kbit/s to one client, not {floor}..={ceiling}");
 
@@ -67,7 +72,7 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     assert!(stats.ticks >= heard, "the server ticked {} times and the client heard {heard}", stats.ticks);
     assert!(stats.link.bytes_received > 0 && stats.link.datagrams_received > 0);
     assert_eq!(stats.ended.connections, 1);
-    assert!(stats.ended.sent_bytes >= FRAME_LEN as u64 * heard);
+    assert!(stats.ended.sent_bytes >= tick_payload_bytes() as u64 * heard);
     assert!(stats.ended.age >= now.age.saturating_sub(then.age), "the connection ended younger than it was measured");
 
     // The tick budget is a percentile: the loop's work fits its period at p99, and it starts on

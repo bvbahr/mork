@@ -5,5 +5,6 @@
 
 mod server;
 pub mod stats;
+mod world;
 
 pub use server::{Server, ServerOptions};
