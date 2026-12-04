@@ -1,0 +1,15 @@
+{
+  "repository": "roobie/skelly-assets",
+  "tag": "v0.16.0",
+  "commit": "a06b3d53e6cc1f9006f25e9cb8c5b42f5ead67a4",
+  "manifest": {
+    "file": "manifest.json",
+    "sha256": "699b9b98a6348017ac5c3085d7ea0cba92bb0723400e24ccedd735b895e6a020"
+  },
+  "packs": {
+    "skelly.bestiary": {
+      "file": "skelly.bestiary.tar.gz",
+      "sha256": "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b"
+    }
+  }
+}

@@ -1,0 +1,154 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::content::AssetContent;
+
+/// A file of the release and the digest it must have.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedFile {
+    pub file: String,
+    pub sha256: String,
+}
+
+/// One release of skelly-assets, pinned by tag, commit and digests.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    /// `owner/name` on GitHub.
+    pub repository: String,
+    pub tag: String,
+    /// What the tag must point at: a moved tag is the drift this catches.
+    pub commit: String,
+    pub manifest: PinnedFile,
+    pub packs: BTreeMap<String, PinnedFile>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PinError {
+    Unreadable(String),
+    Invalid(String),
+    /// Content and pin name different things.
+    Disagree(String),
+}
+
+impl fmt::Display for PinError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(why) | Self::Invalid(why) | Self::Disagree(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for PinError {}
+
+fn is_lower_hex(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl Pin {
+    pub fn load(path: &Path) -> Result<Self, PinError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| PinError::Unreadable(format!("{}: {error}", path.display())))?;
+        Self::parse(&text)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, PinError> {
+        let pin: Self = serde_json::from_str(text).map_err(|error| PinError::Invalid(error.to_string()))?;
+        pin.validate()?;
+        Ok(pin)
+    }
+
+    fn validate(&self) -> Result<(), PinError> {
+        if !is_lower_hex(&self.commit, 40) {
+            return Err(PinError::Invalid(format!("commit '{}' is not 40 lowercase hex digits", self.commit)));
+        }
+        for (name, file) in self.files() {
+            if !is_lower_hex(&file.sha256, 64) {
+                return Err(PinError::Invalid(format!(
+                    "{name}: sha256 '{}' is not 64 lowercase hex digits",
+                    file.sha256
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every pinned file, the manifest first, by the name it is reported under.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &PinnedFile)> {
+        std::iter::once(("manifest", &self.manifest)).chain(self.packs.iter().map(|(name, file)| (name.as_str(), file)))
+    }
+
+    /// Where a file of the pinned release downloads from.
+    #[must_use]
+    pub fn url(&self, file: &PinnedFile) -> String {
+        format!("https://github.com/{}/releases/download/{}/{}", self.repository, self.tag, file.file)
+    }
+
+    /// Fails unless the pin is for the release `content` names and holds exactly the packs it wants.
+    pub fn agrees_with(&self, content: &AssetContent) -> Result<(), PinError> {
+        if self.tag != content.release {
+            return Err(PinError::Disagree(format!(
+                "content names release {} but the pin is for {}",
+                content.release, self.tag
+            )));
+        }
+        let pinned: Vec<&str> = self.packs.keys().map(String::as_str).collect();
+        let mut wanted: Vec<&str> = content.packs.iter().map(String::as_str).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        if pinned != wanted {
+            return Err(PinError::Disagree(format!("content wants packs {wanted:?} but the pin holds {pinned:?}")));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEX64: &str = "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b";
+    const HEX40: &str = "a06b3d53e6cc1f9006f25e9cb8c5b42f5ead67a4";
+
+    fn pin_text(commit: &str, digest: &str) -> String {
+        format!(
+            r#"{{"repository":"o/r","tag":"v1","commit":"{commit}",
+                "manifest":{{"file":"manifest.json","sha256":"{digest}"}},
+                "packs":{{"a":{{"file":"a.tar.gz","sha256":"{digest}"}}}}}}"#
+        )
+    }
+
+    fn content(release: &str, packs: &[&str]) -> AssetContent {
+        AssetContent {
+            release: release.into(),
+            packs: packs.iter().map(|pack| (*pack).to_owned()).collect(),
+            models: vec![],
+        }
+    }
+
+    #[test]
+    fn a_wellformed_pin_parses() {
+        let pin = Pin::parse(&pin_text(HEX40, HEX64)).expect("parses");
+        assert_eq!(pin.url(&pin.packs["a"]), "https://github.com/o/r/releases/download/v1/a.tar.gz");
+    }
+
+    #[test]
+    fn a_short_or_uppercase_digest_is_refused() {
+        assert!(Pin::parse(&pin_text(HEX40, "abc")).is_err());
+        assert!(Pin::parse(&pin_text(HEX40, &HEX64.to_uppercase())).is_err());
+        assert!(Pin::parse(&pin_text("abc", HEX64)).is_err());
+    }
+
+    #[test]
+    fn content_and_pin_must_name_the_same_release_and_packs() {
+        let pin = Pin::parse(&pin_text(HEX40, HEX64)).expect("parses");
+        assert_eq!(pin.agrees_with(&content("v1", &["a"])), Ok(()));
+        assert!(pin.agrees_with(&content("v2", &["a"])).is_err());
+        assert!(pin.agrees_with(&content("v1", &["a", "b"])).is_err());
+        assert!(pin.agrees_with(&content("v1", &[])).is_err());
+    }
+}
