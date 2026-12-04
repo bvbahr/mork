@@ -106,6 +106,10 @@ fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
     between(name, value, 1, most)
 }
 
+/// How many chunks each way from its own an actor's step reads: its box and the step it takes are
+/// less than a chunk, which `MovementContent::check_for_tick` holds the content to.
+pub const STEP_REACH_CHUNKS: i32 = 1;
+
 /// The most chunks a store pools: each is a whole chunk, so this bounds the server's memory.
 pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 
@@ -451,6 +455,8 @@ pub struct ServerWorldContent {
     pub stream_kbit_per_s: u32,
     /// How far around each player the sim holds the world resident for collision, in metres: whole
     /// chunks, as the view's are. An actor moves only while all of them are held.
+    /// The vertical reach must be more than `STEP_REACH_CHUNKS`: a player at a chunk's edge steps
+    /// into the next, and ground that is only just the step's is never loaded ahead of it.
     pub sim_horizontal_m: u32,
     pub sim_vertical_m: u32,
     /// Chunks the sim may make resident in one tick, so that a player who walks into new ground,
@@ -591,6 +597,14 @@ impl Content for ServerContent {
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
         between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_VIEW_METRES)?;
         between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_VIEW_METRES)?;
+        let (_, vertical_reach) = world.sim_reach_chunks();
+        if vertical_reach <= STEP_REACH_CHUNKS {
+            return Err(format!(
+                "world.sim_vertical_m {} reaches {vertical_reach} chunk each way, which a step alone needs: \
+                 it must reach more than {STEP_REACH_CHUNKS}, so that the ground below a walker is held ahead of it",
+                world.sim_vertical_m
+            ));
+        }
         let resident = u64::from(world.resident_per_player()) * u64::from(capacity.players);
         within(
             "the chunks resident for the players",
@@ -1414,7 +1428,7 @@ mod tests {
             r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
                 "view_vertical_m": 0,
                 "generation_threads": 2, "digests_per_tick": {digests}, "stream_kbit_per_s": {kbit},
-                "sim_horizontal_m": 8, "sim_vertical_m": 8, "chunk_loads_per_tick": 4, "load_ticks": 2,
+                "sim_horizontal_m": 8, "sim_vertical_m": 16, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest_horizontal_m": 64, "interest_vertical_m": 16}}"#
         )
     }
@@ -1500,6 +1514,17 @@ mod tests {
         };
         assert!(threads(1) && threads(MAX_GENERATION_THREADS));
         assert!(!threads(0) && !threads(MAX_GENERATION_THREADS + 1));
+    }
+
+    #[test]
+    fn the_sim_reaches_further_down_than_a_step_alone_or_is_refused_with_a_reason() {
+        let reaching = |metres: u32| {
+            let world = world(1, 1, 1, 1).replace(r#""sim_vertical_m": 16"#, &format!(r#""sim_vertical_m": {metres}"#));
+            server(20, 5000, &world)
+        };
+        assert!(reaching(CHUNK_EDGE_METRES + 1).is_ok());
+        let refused = reaching(CHUNK_EDGE_METRES).expect_err("one chunk of vertical reach is a step alone");
+        assert!(refused.contains("sim_vertical_m"), "{refused}");
     }
 
     #[test]

@@ -16,6 +16,7 @@
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 
+use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
 use mork_core::movement::Solids;
 use mork_core::world::block::{BlockId, is_solid};
 use mork_core::world::chunk::{Blocks, air};
@@ -26,10 +27,6 @@ use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::generation::{Job, Jobs};
 use crate::lane::{Handoff, Phase};
-
-/// How many chunks each way from its own an actor's step reads: its box and the step it takes are
-/// less than a chunk, which `MovementContent::check_for_tick` holds the content to.
-pub(crate) const STEP_REACH: i32 = 1;
 
 /// How many load slots only the chunks of a step may fill, so that a player who crosses into
 /// chunks nobody holds is not kept waiting behind another's far ones.
@@ -57,7 +54,8 @@ struct Pending {
 }
 
 /// The slots the sim hands chunks to the generation threads in, and takes them back from. The
-/// phase says whose a slot is, so the lock around its chunk is never contended.
+/// phase says whose a slot is, so the lock around its chunk is taken by one side at a time, but for
+/// the sim that waits on a thread that has not finished, which sleeps on it.
 pub(crate) struct Loads(Box<[LoadSlot]>);
 
 struct LoadSlot {
