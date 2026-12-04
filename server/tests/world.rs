@@ -268,6 +268,51 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
     client.pump_until("every chunk", |view| view.world.chunks_resident as usize == chunks.len());
 }
 
+/// The content's stream rate binds what a connection puts on the wire, answers and ticks together,
+/// however many chunks the client has asked for at once.
+#[test]
+fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
+    const STREAM_KBIT: u64 = 300;
+    // Long enough for a whole answer to be a small part of it, short enough to see several.
+    const WINDOW: Duration = Duration::from_millis(500);
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.world.stream_kbit_per_s = u32::try_from(STREAM_KBIT).expect("a small rate");
+        content
+    });
+    // Only edited chunks are answered whole, and so paced.
+    let chunks = window();
+    for pos in &chunks {
+        server.edit(voxel_in(*pos, 0), LAMP).expect("the edit is allowed");
+    }
+    let mut client = ScriptedClient::start(None);
+    client.connect(server.local_addr());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.begin_world(&SPEC);
+    for pos in &chunks {
+        client.want(*pos);
+    }
+    let started = Instant::now();
+    let (mut last, mut peak) = (server.stats().connections, 0);
+    let mut window_started = Instant::now();
+    while client.view().world.chunks_resident as usize != chunks.len() {
+        assert!(started.elapsed() < STEP_LIMIT, "the chunks did not arrive");
+        if window_started.elapsed() >= WINDOW {
+            let now = server.stats().connections;
+            for (before, after) in last.iter().zip(&now) {
+                peak = peak.max(after.sent_kbit_per_s_since(before));
+            }
+            (last, window_started) = (now, Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    println!("streamed {} chunks in {:?} at a peak of {peak} kbit/s", chunks.len(), started.elapsed());
+    assert!(started.elapsed() > 2 * WINDOW, "the stream was too short to be paced: {:?}", started.elapsed());
+    // The pacer spaces whole answers, so a window may hold one more than its share, and ticks and
+    // digests ride along; an unpaced stream is orders of magnitude above this.
+    let allowed = STREAM_KBIT * 3 / 2;
+    assert!(peak <= allowed, "streamed at {peak} kbit/s against a limit of {STREAM_KBIT}");
+}
+
 #[test]
 fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_others_are_unaffected() {
     const LIMIT: usize = 4;
