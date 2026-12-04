@@ -11,6 +11,8 @@ run_dir=$run_dir/client-$variant
 rm -rf "$run_dir"
 mkdir -p "$run_dir"
 cd "$here"
+stamp=$run_dir/client-test.stamp
+"$here/scripts/stamp.sh" begin "$stamp"
 
 # Wine lacks the socket options quinn's default UDP layer insists on, so the core is told to use
 # plain sockets there.
@@ -107,3 +109,4 @@ killed_pid=""
 run_client survivor --ticks 10
 stop_server 3 1 2
 echo "ok: abrupt ends"
+"$here/scripts/stamp.sh" end "$stamp" headless

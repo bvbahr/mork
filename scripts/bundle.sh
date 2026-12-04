@@ -17,30 +17,13 @@ mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$bundle/out/linux/"
 cp "$(server_binary linux)" "$bundle/out/cargo/release/"
 cp -R "$here/content" "$bundle/content"
-for script in env.sh bench.sh play.sh client-test.sh bundle-run.sh; do
+for script in env.sh stamp.sh bench.sh play.sh client-test.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
 cp -R "$here/scripts/test-content" "$bundle/scripts/test-content"
 
-# The uncommitted changes, tracked and untracked, as one hash.
-changes_hash() {
-    {
-        git -C "$here" diff HEAD
-        git -C "$here" ls-files --others --exclude-standard -z | (cd "$here" && xargs -0 -r sha256sum)
-    } | sha256sum | cut -d' ' -f1
-}
-
-commit=$(git -C "$here" rev-parse HEAD)
-name=$(printf %s "$commit" | cut -c1-10)
-changes=clean
-if [ -n "$(git -C "$here" status --porcelain)" ]; then
-    changes=$(changes_hash)
-    name=$name-$(printf %s "$changes" | cut -c1-8)
-fi
 {
-    echo "commit $commit"
-    echo "changes $changes"
-    echo "name $name"
+    "$here/scripts/stamp.sh" identity
     cd "$bundle"
     sha256sum out/linux/client out/linux/client-window out/cargo/release/mork-server
 } > "$bundle/provenance"

@@ -96,6 +96,8 @@ if [ ! -d "$logs/run" ]; then
     echo "deploy: the logs did not come back from $host" >&2
     [ "$status" -ne 0 ] || status=1
 fi
+# A run that did not bring a complete stamp back measured nothing.
+"$here/scripts/stamp.sh" verify-folder "$logs/run" || [ "$status" -ne 0 ] || status=1
 echo "logs: $logs"
 echo "deploy: $run took $(($(date +%s) - began)) s from start to logs back, exit $status"
 exit "$status"
