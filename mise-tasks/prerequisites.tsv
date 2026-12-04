@@ -14,7 +14,7 @@ cargo	cmd:cargo>=1.99	builds the Rust workspace	mise
 rust windows-gnu	target:x86_64-pc-windows-gnu	cross-builds the Windows client and server	mise
 zig	cmd:zig>=0.17	C compiler and linker for the Linux and Windows builds (zig cc)	mise
 cbindgen	cmd:cbindgen==0.27.0	generates the shared core's C header (the stack spike needs exactly this version)	apt cbindgen
-clang	cmd:clang>=0	system clang for the ASan and UBSan builds	apt clang
+gcc	cmd:gcc	the ASan build (zig cc cannot link the ASan runtime)	apt gcc
 wine	cmd:wine	runs the Windows build on Linux	apt wine
 wine64	file:/usr/lib/wine/wine64	the 64-bit Wine loader the Windows build needs	apt wine64
 xvfb-run	cmd:xvfb-run	renders headless screenshots	apt xvfb
