@@ -5,6 +5,10 @@ rust = "1.99.1"
 [env]
 # Rust binaries link through zig cc, as in the stack spike (D-25NNWIRHCCKJBMSL).
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "{{config_root}}/scripts/zig-cc-linux.sh"
+# Everything the spike builds or writes sits under the host's MORK_BUILD (D-25NNWIRHCCKJBMSL).
+CHUNK_LIGHT_BUILD = "{{ env.MORK_BUILD }}/chunk-light"
+CARGO_TARGET_DIR = "{{ env.MORK_BUILD }}/chunk-light/cargo"
+ZIG_GLOBAL_CACHE_DIR = "{{ env.MORK_BUILD }}/zig-cache"
 
 [tasks.setup]
 description = "Check the pinned toolchain"
