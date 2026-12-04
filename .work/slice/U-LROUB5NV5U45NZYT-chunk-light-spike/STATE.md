@@ -27,11 +27,12 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Step 2: sokol client rendering (camera-relative chunk meshes, block and sky light, moonlit night, shadow-mapped flashlight, per-stage frame times); owner runs mise run bench on turd1
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1 (spike/chunk-light a51248a), this machine: edit remesh p50/p99 0.12/0.48 ms at 16 vs 0.74/2.7 ms at 32; light per streamed chunk 32 vs 182 us; interest pool at r=32 m 3.9 vs 5.1 MiB; relight after any single edit under 0.2 ms p99 on both; sim light_at 0.12 us, with a flashlight cone 0.83 us. Turd1 numbers pending (mise run bench writes a TSV that compares across hosts)
+- Skylight: a versioned per-column height summary, edited only by the authority and applied by replicas, about 1 B per voxel column on the wire, a 5-6 B delta per change; a roof 640 voxels above a client's 3-cubed box darkens it and its removal restores light bit for bit (tested). 11 tests incl. random edits and random streaming order equal light from scratch; test run 4.3 s, clean build 2.4 s
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -40,6 +41,7 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: chunk edge 16, once turd1 confirms; skylight as an authority-owned column height summary; vertical range -1024..1024 voxels
 
 ## Log
 - 2026-12-04 initialized
