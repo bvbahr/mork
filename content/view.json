@@ -18,8 +18,8 @@
     "travel_ms": 2500,
     "views": [
       { "name": "near", "eye_m": [2, 11, -4], "target_m": [12, 4, 6], "hold_ms": 1500 },
-      { "name": "far", "eye_m": [-60, 60, -60], "target_m": [20, 0, 20], "hold_ms": 1500 },
-      { "name": "cave", "eye_m": [-62, 6.2, -5], "target_m": [-56, 6, -5], "hold_ms": 1500 }
+      { "name": "far", "eye_m": [-20, 30, -20], "target_m": [12, 4, 12], "hold_ms": 1500 },
+      { "name": "cave", "eye_m": [4, -31.5, -16], "target_m": [12, -32, -16], "hold_ms": 1500 }
     ]
   }
 }
