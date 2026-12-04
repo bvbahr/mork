@@ -1,0 +1,35 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you place, size or free memory the core uses, on either side of the C API
+  - you add a capacity, a table or a pool to the core
+  - you handle connect, disconnect, reconnect or a server change in the client
+  - you load content or mods
+refs:
+  - capi/src/state.rs#footprint
+---
+
+# D-VJ4AJBXXRDPTBKNA The client lends the core three blocks, process, content and session, each sized exactly by its own footprint and frozen when filled
+
+## Context
+D-WAITJHUJJGGWCIPM had the client allocate one block at init, D-AHGQ7ATNXARUGNTS added a session block workers write into, D-PSG42SGCEEZ762OS froze pools sized as an estimate plus a margin after content loads, and B-ROC5CRF2MRSSRUMF found loaded content had no block; slices 3, 4 and 5 each defined a part (whole-picture review F1). Two facts were missing: sim content comes from the server (D-7RVPLTDD2HBAZ6VM), so it can change with the server, and declared capacities make every size exact, so there is nothing to estimate.
+
+## Decision
+The core works in three blocks the client lends, each with its own footprint call and frozen when the call that fills it returns.
+
+The process block lives from init to shutdown, is sized from host configuration and the mechanism's own bounds, and holds what the network, the workers and the API thread share, each worker's scratch included.
+
+The content block lives for one content identity across any number of connections, is sized by the core measuring the validated packs (base and mods), and holds everything loaded content becomes: palette, rigs and clips, rules and tunables. A load may use transient heap only if all of it is freed before the load returns. The core refuses to release a content block a session still uses.
+
+The session block lives for one connection, is sized from the server's announcement (content identity and its per-client caps), the client's view distance within the announced cap, and the held content's counts, and holds the replica's tables, chunk slots, mesh output and live actor tables, with D-AHGQ7ATNXARUGNTS's worker slots unchanged.
+
+Everything mork owns lives in one of these; the Rust heap holds only named third-party exceptions (tokio, quinn) and a load's transient heap. A size is exact from its inputs, and a capacity that depends on a measured cost is measured on the reference machine and then declared in content. The clamp survives as a check, not a sizing rule: the client holds its budget (D-CBCY4M2MH23FPM7A) over the sum of its blocks, its arenas and the UI script heap, and a session that does not fit is asked for again at a shorter view or refused with a reason, never resized.
+
+Releasing a session block is a request that never blocks, and never happens as a side effect of a call that can fail; the block is the client's again when the view shows the session released. A reconnect is a new session, which may reuse a large enough block; an announcement with the held content identity keeps the content block, a different one needs a new content block once the old one's sessions have ended.
+
+## Why
+Each block has its own lifetime and its own inputs, the machine, the server's content, the connection and the player's view, which arrive at different times; one block sized at init would need the estimate back or the whole budget reserved. Content outlives a connection, so a reconnect, the common case, keeps it, and a server change does not restart the process. The client owns the budget only if it can see every byte, and a footprint that is a layout is checked by construction where one counted beside heap use is a promise nobody checks. View distance is the one capacity a player can trade for memory, so it is a footprint input, decided before the join rather than discovered during play. Headroom in a pool that never grows is either waste or a hidden second limit. A blocking release stalls a frame, and a release inside a fallible call frees memory the core may still write.
+
+## Consequences
+The session's chunk slots grow with the cube of the view radius, so MAX_SLOTS and the mesh pages follow from the view-distance target rather than preceding it. The composer splits rigs and clips (content) from live actor tables (session). Slice 5 builds the content block and the real announcement. The server loads content through the same core calls; its own memory is B-RBNWQBNEAI6PXUJZ's. The allocation test asserts no net heap growth across each fill and none in steady play.

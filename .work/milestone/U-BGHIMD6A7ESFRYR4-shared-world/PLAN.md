@@ -50,7 +50,7 @@ Done when: scripted clients agree on every chunk hash after edits, also under lo
 ### 5. handshake — content identity and version before play [4, 11] (parallel with 4)
 The server announces build id, protocol version, content identity and pack list on join; a client refuses
 version skew with a message, and keeps a cache keyed by digest that it refetches or refuses on mismatch.
-Settles the block for loaded content (B-ROC5CRF2MRSSRUMF). Base content compiled through the declarative
+Builds the content block and its footprint (D-VJ4AJBXXRDPTBKNA). Base content compiled through the declarative
 pipeline holds every value the milestone needs: block palette, spawn kit, glowstick, the zombie's kind and its
 perception values. The announcement message lands first, so slice 4 can drop its stub.
 Done when: scenario tests cover match, skew, refetch and refusal with reasons; a new block added in content

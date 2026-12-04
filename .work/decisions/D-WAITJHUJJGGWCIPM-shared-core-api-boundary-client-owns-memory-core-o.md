@@ -17,7 +17,7 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 ## Decision
 - The C client does only what needs a GPU, an audio device, a window or a person: upload, draw, play, UI and input. Every rule, all parsing, meshing, lighting, posing, prediction, worldgen and networking live in the core.
 - The core knows nothing about graphics. It produces data in neutral layouts (vertex data, pose palettes, image bytes as the asset holds them), and the client alone chooses GPU formats, pipelines and texture compression.
-- The client owns the memory budget. It asks the core for its footprint, allocates one block, and hands it to init with the API version. A version mismatch is refused.
+- The client owns the memory budget. It lends the core a process, a content and a session block, each sized by its own footprint call (D-VJ4AJBXXRDPTBKNA), and hands the process block to init with the API version. A version mismatch is refused.
 - The interface uses opaque handles, fixed-layout plain data and explicit tagged unions. The client asks and the core never calls back. Views are borrowed and stay valid until the next pump.
 - The core aborts on panic, loudly, with as much diagnostics as possible. Expected failures are result codes.
 - The API is called from the client's main thread only. The core runs its own fixed worker pool, and calls may be parallel inside. The client keeps its own threads only for what must be in C, such as the audio callback.
@@ -31,7 +31,7 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 ## Why
 - Rules in one place: the server needs bodies, poses, light and worldgen too, so the core holds them once, and asset quirks are handled once.
 - Graphics stay out of the core because GPU formats differ per backend and change with the renderer. A core that knew them would couple game logic to the client's rendering choices.
-- One budget, owned by the client, lets one clamp to a share of system memory cover the core's pools, the client's arenas and the UI script heap.
+- One budget, owned by the client, lets one check cover the core's blocks, the client's arenas and the UI script heap.
 - No callbacks means no re-entrancy and no unwinding across the boundary. A core whose state is broken cannot be trusted, so aborting is honest, and diagnostics make it useful.
 - sokol_gfx is single-threaded and the heavy CPU work is in the core, so a single-threaded API loses nothing. Recording graphics commands from several threads is not available through sokol and would not help on Iris Xe.
 - A mutable borrow over memory another thread reads is undefined behaviour even when nothing visibly breaks; it surfaces later as a heisenbug after a compiler upgrade or a new field.

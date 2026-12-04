@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -39,6 +39,7 @@ One decision replacing the "one block" sentence and closing B-ROC5CRF2MRSSRUMF: 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- D-VJ4AJBXXRDPTBKNA recorded (Opus draft, read against the world branch and main's state.rs). Amended the sentences it replaces in D-WAITJHUJJGGWCIPM, D-PSG42SGCEEZ762OS (title too), D-AHGQ7ATNXARUGNTS and D-CBCY4M2MH23FPM7A, the composer item and the milestone plan's slice 5; B-ROC5CRF2MRSSRUMF answered by the content block and dropped. The world branch's session block fits as the session block; its follow-ups are backlog B-NM7PKKTUHM2WPBKO (heap into blocks, after merge), B-T6EVE7P5MPFQKW63, B-DELP6VLULURXXGPF, B-H7WQF7SAJOMQ55JR, B-QDNYNV6LQGXUH6S6, B-WJXZDGOVFF6R4WDU; whether session end blocks or happens inside connect is checked in the world re-review.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -47,7 +48,12 @@ One decision replacing the "one block" sentence and closing B-ROC5CRF2MRSSRUMF: 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] - [x] decision: D-VJ4AJBXXRDPTBKNA the three blocks
+- [x] backlog: six follow-ups listed in Evidence
+- [x] perf: a design task with no code; its perf consequences are B-NM7PKKTUHM2WPBKO and B-WJXZDGOVFF6R4WDU, both marked perf
+- [x] process: owner calls (budget off rob1, what a player sees when a session does not fit) go on the next drive sheet
 
 ## Log
 - 2026-12-04 initialized
 - 2026-12-04 phase initialize → execute
+- 2026-12-04 phase execute → finalize
