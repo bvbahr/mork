@@ -43,6 +43,36 @@ void camera_view_projection(const Camera *camera, float aspect, float out[16])
     multiply(projection, view, out);
 }
 
+void camera_frustum(const Camera *camera, float aspect, Frustum *out)
+{
+    float m[16];
+    camera_view_projection(camera, aspect, m);
+    /* A point is seen when each clip coordinate lies within its w: the planes are w's row plus or
+       minus each other row (Gribb and Hartmann). */
+    for (int row = 0; row < 3; row++) {
+        for (int column = 0; column < 4; column++) {
+            float w = m[column * 4 + 3], c = m[column * 4 + row];
+            out->planes[2 * row][column] = w + c;
+            out->planes[2 * row + 1][column] = w - c;
+        }
+    }
+}
+
+bool frustum_may_see(const Frustum *frustum, const float low[3], const float high[3])
+{
+    for (int plane = 0; plane < 6; plane++) {
+        const float *p = frustum->planes[plane];
+        /* The box's corner furthest along the plane's normal: if it is outside, all are. */
+        float x = p[0] >= 0 ? high[0] : low[0];
+        float y = p[1] >= 0 ? high[1] : low[1];
+        float z = p[2] >= 0 ? high[2] : low[2];
+        if (p[0] * x + p[1] * y + p[2] * z + p[3] < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void camera_path_init(CameraPath *path, const MorkViewSettings *views)
 {
     memset(path, 0, sizeof *path);

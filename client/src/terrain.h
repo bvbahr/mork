@@ -9,7 +9,8 @@
 
 /* Draws the terrain the session holds in one draw (D-ZS43UVPNS5JBWJAV). The GPU mirrors the core's
    mesh pages one to one in storage buffers, quads and headers alike, copying only the pages the
-   core says changed, and holds the list of pages to draw. The vertex shader makes each quad's six
+   core says changed, and holds the list of pages to draw: those of the live pages whose chunk the
+   camera may see, listed each frame. The vertex shader makes each quad's six
    vertices from its packed words, placed relative to the camera's chunk, so precision never falls
    off with distance from the world's origin; a page's slots past its quad count draw nothing. GL
    only for now: the shaders are GLSL 4.3, which storage buffers need. */
@@ -34,16 +35,17 @@ typedef struct TerrainRenderer {
        written to and copied from. */
     sg_buffer quads;
     sg_buffer headers;
-    sg_buffer live;
+    sg_buffer drawn;
     sg_buffer quads_staging;
     sg_buffer headers_staging;
-    sg_buffer live_staging;
+    sg_buffer drawn_staging;
     sg_view quads_view;
     sg_view headers_view;
-    sg_view live_view;
+    sg_view drawn_view;
     sg_pipeline pipeline;
-    /* The pages drawn, as last uploaded. */
-    uint32_t live_count;
+    /* The pages drawn, as last uploaded, and how many. */
+    uint32_t *drawn_pages;
+    uint32_t drawn_count;
     /* The frame's changed pages, sorted so neighbours copy as one. */
     uint32_t *changed;
     TerrainLight light;
@@ -58,10 +60,11 @@ bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkView
 void terrain_shutdown(TerrainRenderer *renderer);
 
 /* Among the frame's uploads (gpu.h), outside any pass, while a session is held: copies the pages
-   the core says changed and the list of pages to draw, and tells the core they are taken. They
-   stay drawn until the next upload, so the session may end before the draw. False, after saying
-   why on stderr, when the core refuses. */
-bool terrain_upload(TerrainRenderer *renderer, MorkCore *core);
+   the core says changed, and the list of the live pages `camera` may see in a picture `aspect`
+   times as wide as it is tall, and tells the core the pages are taken. They stay drawn until the
+   next upload, so the session may end before the draw. False, after saying why on stderr, when
+   the core refuses. */
+bool terrain_upload(TerrainRenderer *renderer, MorkCore *core, const Camera *camera, float aspect);
 
 /* Inside the world's pass: the pages last uploaded. */
 void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect);

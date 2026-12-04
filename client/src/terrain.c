@@ -46,7 +46,7 @@ static const char *const TERRAIN_VS =
     "const uint CORNERS[6] = uint[6](0u, 1u, 2u, 0u, 2u, 3u);\n"
     "layout(std430, binding = 0) readonly buffer Quads { uint quads[]; };\n"
     "layout(std430, binding = 1) readonly buffer Headers { ivec4 headers[]; };\n"
-    "layout(std430, binding = 2) readonly buffer Live { uint live[]; };\n"
+    "layout(std430, binding = 2) readonly buffer Drawn { uint drawn[]; };\n"
     "uniform mat4 view_proj;\n"
     "uniform ivec4 eye_chunk;\n"
     "uniform vec4 eye_offset;\n"
@@ -57,7 +57,7 @@ static const char *const TERRAIN_VS =
     "flat out uint v_face;\n"
     "void main() {\n"
     "  uint quad = uint(gl_VertexID) / 6u;\n"
-    "  uint page = live[quad / PAGE_QUADS];\n"
+    "  uint page = drawn[quad / PAGE_QUADS];\n"
     "  uint slot = quad % PAGE_QUADS;\n"
     "  ivec4 header = headers[page];\n"
     "  v_light = vec3(0.0);\n"
@@ -222,25 +222,26 @@ bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkView
                 (unsigned long long)limit, quad_bytes, (unsigned)page_count);
         return false;
     }
-    renderer->changed = malloc((size_t)page_count * sizeof *renderer->changed);
-    if (renderer->changed == nullptr) {
-        fprintf(stderr, "terrain: no memory for the list of changed pages\n");
+    size_t list_bytes = (size_t)page_count * sizeof(uint32_t);
+    renderer->changed = malloc(list_bytes);
+    renderer->drawn_pages = malloc(list_bytes);
+    if (renderer->changed == nullptr || renderer->drawn_pages == nullptr) {
+        fprintf(stderr, "terrain: no memory for the lists of changed and drawn pages\n");
         return false;
     }
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
-    size_t live_bytes = (size_t)page_count * sizeof(uint32_t);
     renderer->quads = make_storage(quad_bytes, "terrain quads");
     renderer->headers = make_storage(header_bytes, "terrain page headers");
-    renderer->live = make_storage(live_bytes, "terrain live pages");
+    renderer->drawn = make_storage(list_bytes, "terrain drawn pages");
     renderer->quads_staging = make_staging(quad_bytes, "terrain quads staging");
     renderer->headers_staging = make_staging(header_bytes, "terrain page headers staging");
-    renderer->live_staging = make_staging(live_bytes, "terrain live pages staging");
+    renderer->drawn_staging = make_staging(list_bytes, "terrain drawn pages staging");
     renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
-    renderer->live_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->live });
+    renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
     renderer->pipeline = make_pipeline();
-    const sg_buffer buffers[] = { renderer->quads,         renderer->headers,         renderer->live,
-                                  renderer->quads_staging, renderer->headers_staging, renderer->live_staging };
+    const sg_buffer buffers[] = { renderer->quads,         renderer->headers,         renderer->drawn,
+                                  renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
         if (sg_query_buffer_state(buffers[i]) != SG_RESOURCESTATE_VALID) {
             fprintf(stderr, "terrain: the GPU refused a buffer for %u pages\n", (unsigned)page_count);
@@ -258,6 +259,7 @@ void terrain_shutdown(TerrainRenderer *renderer)
 {
     /* sg_shutdown releases every GPU resource; nothing outlives it. */
     free(renderer->changed);
+    free(renderer->drawn_pages);
     memset(renderer, 0, sizeof *renderer);
 }
 
@@ -295,7 +297,29 @@ static void copy_staged(sg_buffer staging, sg_buffer storage, size_t offset, siz
     });
 }
 
-bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
+/* Lists in `renderer->drawn_pages` the live pages whose chunk `camera` may see; returns how many. */
+static uint32_t list_seen(TerrainRenderer *renderer, const MorkTerrain *terrain, const Camera *camera, float aspect)
+{
+    Frustum frustum;
+    camera_frustum(camera, aspect, &frustum);
+    uint32_t count = 0;
+    for (uint32_t at = 0; at < terrain->live_count; at++) {
+        uint32_t page = terrain->live[at];
+        const int32_t *chunk = &terrain->page_headers[(size_t)page * HEADER_INTS];
+        float low[3], high[3];
+        for (int axis = 0; axis < 3; axis++) {
+            low[axis] = (float)(chunk[axis] - camera->eye.chunk[axis]) * (float)MORK_CHUNK_EDGE_METRES
+                      - camera->eye.offset[axis];
+            high[axis] = low[axis] + (float)MORK_CHUNK_EDGE_METRES;
+        }
+        if (frustum_may_see(&frustum, low, high)) {
+            renderer->drawn_pages[count++] = page;
+        }
+    }
+    return count;
+}
+
+bool terrain_upload(TerrainRenderer *renderer, MorkCore *core, const Camera *camera, float aspect)
 {
     MorkTerrain terrain = {};
     MorkResult got = mork_core_terrain(core, &terrain);
@@ -315,8 +339,9 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
         memcpy(renderer->changed, terrain.dirty, (size_t)count * sizeof *renderer->changed);
         qsort(renderer->changed, count, sizeof *renderer->changed, compare_pages);
     }
-    size_t live_bytes = (size_t)terrain.live_count * sizeof(uint32_t);
-    bool live = terrain.live_changed && terrain.live_count > 0;
+    /* The camera moves every frame, so the list is made and copied every frame. */
+    renderer->drawn_count = list_seen(renderer, &terrain, camera, aspect);
+    size_t drawn_bytes = (size_t)renderer->drawn_count * sizeof(uint32_t);
     /* Every write to a staging buffer comes before its first copy in the frame. */
     for (uint32_t first = 0, end = 0; first < count; first = end) {
         end = run_end(renderer->changed, count, first);
@@ -324,8 +349,8 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
         write_staging(renderer->quads_staging, terrain.pages, page * PAGE_BYTES, pages * PAGE_BYTES);
         write_staging(renderer->headers_staging, terrain.page_headers, page * HEADER_BYTES, pages * HEADER_BYTES);
     }
-    if (live) {
-        write_staging(renderer->live_staging, terrain.live, 0, live_bytes);
+    if (drawn_bytes > 0) {
+        write_staging(renderer->drawn_staging, renderer->drawn_pages, 0, drawn_bytes);
     }
     for (uint32_t first = 0, end = 0; first < count; first = end) {
         end = run_end(renderer->changed, count, first);
@@ -333,11 +358,8 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
         copy_staged(renderer->quads_staging, renderer->quads, page * PAGE_BYTES, pages * PAGE_BYTES);
         copy_staged(renderer->headers_staging, renderer->headers, page * HEADER_BYTES, pages * HEADER_BYTES);
     }
-    if (live) {
-        copy_staged(renderer->live_staging, renderer->live, 0, live_bytes);
-    }
-    if (terrain.live_changed) {
-        renderer->live_count = terrain.live_count;
+    if (drawn_bytes > 0) {
+        copy_staged(renderer->drawn_staging, renderer->drawn, 0, drawn_bytes);
     }
     MorkResult taken = mork_core_terrain_taken(core);
     if (taken != MorkResult_Ok) {
@@ -349,7 +371,7 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
 
 void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect)
 {
-    if (renderer->live_count == 0) {
+    if (renderer->drawn_count == 0) {
         return;
     }
     TerrainPlacement placement = {
@@ -359,9 +381,9 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     camera_view_projection(camera, aspect, placement.view_proj);
     sg_apply_pipeline(renderer->pipeline);
     sg_apply_bindings(&(sg_bindings){
-        .views = { renderer->quads_view, renderer->headers_view, renderer->live_view },
+        .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view },
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));
-    sg_draw(0, (int)(renderer->live_count * MORK_PAGE_QUADS * QUAD_VERTICES), 1);
+    sg_draw(0, (int)(renderer->drawn_count *MORK_PAGE_QUADS * QUAD_VERTICES), 1);
 }

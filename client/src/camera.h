@@ -21,6 +21,17 @@ typedef struct Camera {
    wide as it is tall. */
 void camera_view_projection(const Camera *camera, float aspect, float out[16]);
 
+/* What the camera sees, out to its far plane, as six planes facing in: a point p relative to the
+   eye is inside a plane (a, b, c, d) when a*p.x + b*p.y + c*p.z + d >= 0. */
+typedef struct Frustum {
+    float planes[6][4];
+} Frustum;
+
+void camera_frustum(const Camera *camera, float aspect, Frustum *out);
+
+/* False only when no part of the box from `low` to `high`, relative to the eye, is seen. */
+bool frustum_may_see(const Frustum *frustum, const float low[3], const float high[3]);
+
 /* The camera content scripts: it holds each view in turn, then travels to the next, and stays on
    the last once it has held it. Until it is started it holds the first view. */
 typedef struct CameraPath {

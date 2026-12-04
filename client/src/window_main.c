@@ -136,7 +136,7 @@ static void draw_text(const MorkView *view)
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
     sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
                 view->world.chunks_wanted);
-    sdtx_printf("terrain    : %" PRIu32 " pages drawn\n", app.terrain.live_count);
+    sdtx_printf("terrain    : %" PRIu32 " pages drawn\n", app.terrain.drawn_count);
     sdtx_printf("actors     : %" PRIu32 "\n", app.actors.crowd.count);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
                 view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
@@ -171,6 +171,12 @@ static bool update_actors(void)
     return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &app.camera.eye);
 }
 
+/* The world target's width over its height. */
+static float world_aspect(void)
+{
+    return (float)app.target.width / (float)app.target.height;
+}
+
 /* The frame's changes to the world on the GPU, outside any pass: the terrain's while a session
    holds it, then the actors'. */
 static bool upload_world(MorkCore *core)
@@ -179,7 +185,7 @@ static bool upload_world(MorkCore *core)
     bool uploaded = true;
     if (app.visit.stage == VISIT_LISTEN) {
         CpuScope terrain = cpu_scope_begin();
-        uploaded = terrain_upload(&app.terrain, core);
+        uploaded = terrain_upload(&app.terrain, core, &app.camera, world_aspect());
         cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
     }
     actors_scene_upload(&app.actors);
@@ -190,7 +196,7 @@ static bool upload_world(MorkCore *core)
 static void draw_world(void)
 {
     const float *sky = app.settings.view.sky_colour;
-    float aspect = (float)app.target.width / (float)app.target.height;
+    float aspect = world_aspect();
     world_target_begin(&app.target, (sg_color){ sky[0], sky[1], sky[2], 1.0f });
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect);

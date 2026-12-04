@@ -85,7 +85,7 @@ const _: () = {
 
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
 /// borrowed from the session's block, the pages to copy since the client last said it had, and
-/// the pages to draw. Valid until the next pump.
+/// the live pages, of which the client draws those it sees. Valid until the next pump.
 #[repr(C)]
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
@@ -96,8 +96,6 @@ pub struct MorkTerrain {
     pub pages: *const u32,
     pub dirty: *const u32,
     pub dirty_count: u32,
-    /// Whether `live` differs from what the client last took.
-    pub live_changed: bool,
     pub live: *const u32,
     pub live_count: u32,
 }
@@ -583,8 +581,7 @@ impl CoreApi {
         }
     }
 
-    /// The chunk as held, valid until the next pump.
-    /// The mesh pages to copy and to draw, until the next pump.
+    /// The mesh pages to copy and the live ones, until the next pump.
     pub fn terrain(&mut self) -> Result<MorkTerrain, MorkResult> {
         let replica = self.replica.as_mut().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         let (page_count, (headers, pages)) = (replica.page_count(), replica.page_regions());
@@ -596,13 +593,12 @@ impl CoreApi {
             pages: pages.cast::<u32>(),
             dirty: view.dirty.as_ptr(),
             dirty_count: count(view.dirty),
-            live_changed: view.live_changed,
             live: view.live.as_ptr(),
             live_count: count(view.live),
         })
     }
 
-    /// The client has copied the pages the last `terrain` named, and drawn its live list.
+    /// The client has copied the pages the last `terrain` named.
     pub fn terrain_taken(&mut self) -> MorkResult {
         match self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             Some(replica) => {
@@ -618,6 +614,7 @@ impl CoreApi {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
     }
 
+    /// The chunk as held, valid until the next pump.
     pub fn chunk(&self, pos: ChunkPos) -> Result<ChunkView, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         replica.chunk(pos).ok_or(MorkResult::NotHeld)

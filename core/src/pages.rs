@@ -1,6 +1,6 @@
 //! The mesh pages the client draws, and the ones it has yet to copy to its GPU. The client keeps a
-//! copy of every page where the session block has it, and draws the live list in one call
-//! (D-ZS43UVPNS5JBWJAV); this is what tells it what changed since it last looked.
+//! copy of every page where the session block has it, and draws the live pages it sees in one
+//! call (D-ZS43UVPNS5JBWJAV); this is what tells it what changed since it last looked.
 //!
 //! The API thread's own: pages become live when their mesh is delivered and stop being so when
 //! it is retired, both in a pump.
@@ -24,19 +24,16 @@ pub struct PageList {
     live: Vec<u32>,
     /// Where each page is in `live`, or `NOT_LIVE`.
     live_at: Vec<u32>,
-    /// `live` changed since the client last took the view.
-    live_changed: bool,
     /// Pages whose contents the client has not copied, each once, so it never holds more than
     /// the session's pages.
     dirty: Vec<u32>,
     copy: Vec<Copying>,
 }
 
-/// What the client must do to its copy: the live list, whether it changed, and the pages to copy.
-/// Valid until the next pump.
+/// What the client must do to its copy: the live list and the pages to copy. Valid until the
+/// next pump.
 pub struct PagesView<'a> {
     pub live: &'a [u32],
-    pub live_changed: bool,
     pub dirty: &'a [u32],
 }
 
@@ -46,7 +43,6 @@ impl PageList {
         Self {
             live: Vec::with_capacity(pages as usize),
             live_at: vec![NOT_LIVE; pages as usize],
-            live_changed: false,
             dirty: Vec::with_capacity(pages as usize),
             copy: vec![Copying::Clean; pages as usize],
         }
@@ -64,7 +60,6 @@ impl PageList {
             if std::mem::replace(&mut self.copy[page as usize], Copying::Due) == Copying::Clean {
                 self.dirty.push(page);
             }
-            self.live_changed = true;
         }
     }
 
@@ -81,7 +76,6 @@ impl PageList {
             if self.copy[page as usize] == Copying::Due {
                 self.copy[page as usize] = Copying::Withdrawn;
             }
-            self.live_changed = true;
         }
     }
 
@@ -94,7 +88,7 @@ impl PageList {
             }
             due
         });
-        PagesView { live: &self.live, live_changed: self.live_changed, dirty: &self.dirty }
+        PagesView { live: &self.live, dirty: &self.dirty }
     }
 
     /// The client has copied what the last view told it to.
@@ -103,7 +97,6 @@ impl PageList {
             self.copy[page as usize] = Copying::Clean;
         }
         self.dirty.clear();
-        self.live_changed = false;
     }
 }
 
