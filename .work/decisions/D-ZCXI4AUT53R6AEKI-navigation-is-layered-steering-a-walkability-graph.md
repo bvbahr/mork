@@ -1,0 +1,30 @@
+---
+status: accepted
+date: 2026-12-04
+read_if:
+  - you touch pathfinding, flow fields, steering, bashing or sound propagation
+  - you add a body ability or body class
+refs:
+---
+
+# D-ZCXI4AUT53R6AEKI Navigation is layered: steering, a walkability graph per chunk, and a flow field per pursued player
+
+## Context
+Skelly's zombies did no route-finding: they steered toward a goal and bashed an obstacle only when there was no local way past. mork adds verticality, so local steering alone is not enough.
+
+## Decision
+- Navigation has three layers:
+  - local steering, collision, separation and bashing;
+  - a walkability graph per chunk and body class, with regions and cross-chunk portals for hierarchical search;
+  - one shared flow field per pursued player.
+- Bashing through terrain or buildings is a costed edge, bounded by depth or search radius.
+- The region graph also carries sound propagation, with portals and closures attenuating noise.
+- Navigation data is derived and server-only; it is never networked or saved. Clients interpolate actors and never predict them.
+
+## Why
+- A shared flow field per target costs players × nearby cells rather than one search per zombie, which is what makes hundreds of pursuers affordable.
+- Body abilities (climbing, jumping gaps, crawling, opening doors) are content-selected mechanisms. The initial set is small, but nothing rules any of them out later.
+
+## Consequences
+- Each body class adds one walkability graph per chunk, so classes are shared across kinds.
+- Breakable terrain makes paths run through solid volume. Bash edges must be bounded to keep flow fields surface-sparse; this is measured in the horde milestone.
