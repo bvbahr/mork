@@ -145,6 +145,11 @@ ActorsView crowd_view(const Crowd *crowd) {
     return view;
 }
 
+// The core numbers the kinds in the order they load.
+const char *crowd_kind_name(uint32_t kind) {
+    return kind < CROWD_MOB_COUNT ? mob_names[kind] : "?";
+}
+
 int crowd_first_standing(const Crowd *crowd, uint32_t kind) {
     for (int i = 0; i < crowd->count; i++) {
         const CrowdActor *actor = &crowd->actors[i];

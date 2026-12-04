@@ -196,6 +196,7 @@ bool render_init(Renderer *renderer, ActorsCore *core, int kind_count, int capac
             .data = {mesh.indices, mesh.index_count * sizeof *mesh.indices},
             .label = "mesh indices",
         });
+        renderer->vertex_counts[k] = (int)mesh.vertex_count;
         renderer->index_counts[k] = (int)mesh.index_count;
     }
     renderer->palette = sg_make_image(&(sg_image_desc){
@@ -244,6 +245,23 @@ void render_upload(Renderer *renderer, const ActorsView *view) {
     });
 }
 
+RenderLoad render_kind_mesh(const Renderer *renderer, uint32_t kind) {
+    return (RenderLoad){
+        .vertices = (uint64_t)renderer->vertex_counts[kind],
+        .triangles = (uint64_t)renderer->index_counts[kind] / 3,
+    };
+}
+
+RenderLoad render_load(const Renderer *renderer, const ActorsView *view) {
+    RenderLoad load = {0};
+    for (uint32_t k = 0; k < view->kind_count && k < (uint32_t)renderer->kind_count; k++) {
+        RenderLoad mesh = render_kind_mesh(renderer, k);
+        load.vertices += mesh.vertices * view->kinds[k].rows;
+        load.triangles += mesh.triangles * view->kinds[k].rows;
+    }
+    return load;
+}
+
 // Column-major, as GL takes them.
 static void multiply(const float a[16], const float b[16], float out[16]) {
     for (int column = 0; column < 4; column++) {
@@ -282,11 +300,9 @@ static void view_projection(const Camera *camera, float aspect, float out[16]) {
     multiply(projection, view, out);
 }
 
-void render_draw(const Renderer *renderer, const ActorsView *view, const Camera *camera, ActorsPosition ground,
-                 float aspect) {
+void render_draw_ground(const Renderer *renderer, const Camera *camera, ActorsPosition ground, float aspect) {
     float view_proj[16];
     view_projection(camera, aspect, view_proj);
-
     float below[3];
     actors_position_between(&camera->eye, &ground, below);
     GroundUniforms ground_uniforms = {.ground = {below[1], camera->eye.offset[0], camera->eye.offset[2], 0}};
@@ -295,10 +311,12 @@ void render_draw(const Renderer *renderer, const ActorsView *view, const Camera 
     sg_apply_bindings(&(sg_bindings){.vertex_buffers[0] = renderer->ground});
     sg_apply_uniforms(0, &SG_RANGE(ground_uniforms));
     sg_draw(0, 6, 1);
+}
 
+void render_draw_crowd(const Renderer *renderer, const ActorsView *view, const Camera *camera, float aspect) {
     if (view->rows == 0) return;
     ActorUniforms actor_uniforms = {0};
-    for (int i = 0; i < 16; i++) actor_uniforms.view_proj[i] = view_proj[i];
+    view_projection(camera, aspect, actor_uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
     for (uint32_t k = 0; k < view->kind_count && k < (uint32_t)renderer->kind_count; k++) {
         const ActorsKindRange *range = &view->kinds[k];

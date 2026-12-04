@@ -33,7 +33,7 @@ compile() {
 }
 [ "$client_dir/obj/sokol_impl.o" -nt "$here/client/vendor/sokol_impl.c" ] ||
     compile "$vendor_c" "$here/client/vendor/sokol_impl.c" "$client_dir/obj/sokol_impl.o"
-client_sources="main surface egl crowd director render probe gpu_timer stats shot png"
+client_sources="main surface egl crowd director render probe gpu_timer gpu_counts stats shot png"
 for name in $client_sources api_test; do
     compile "$own_c" "$here/client/$name.c" "$client_dir/obj/$name.o"
 done

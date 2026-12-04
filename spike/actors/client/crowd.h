@@ -46,6 +46,8 @@ bool crowd_pump(Crowd *crowd, float dt, ActorsPosition camera);
 
 ActorsView crowd_view(const Crowd *crowd);
 
+const char *crowd_kind_name(uint32_t kind);
+
 // The first actor of `kind` that only stands and looks, for the head-following shot.
 int crowd_first_standing(const Crowd *crowd, uint32_t kind);
 

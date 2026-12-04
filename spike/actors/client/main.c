@@ -20,6 +20,7 @@
 
 #include "crowd.h"
 #include "director.h"
+#include "gpu_counts.h"
 #include "gpu_timer.h"
 #include "probe.h"
 #include "render.h"
@@ -56,9 +57,11 @@ static struct {
     Crowd crowd;
     Renderer renderer;
     GpuTimer gpu;
+    GpuCounter counter;
     ProbeResult probe;
     char probe_line[512];
     Samples samples[MEASURES];
+    Samples counts[GPU_COUNTS]; // per frame, when the driver counts
     long frame; // frames since the probe
     uint64_t last_frame_tick;
     int shot; // next shot of the plan
@@ -100,6 +103,12 @@ static void init(void) {
     for (int m = 0; m < MEASURES; m++) {
         if (!samples_init(&app.samples[m], measures[m].measure, measures[m].unit, app.options.measure)) fail(1);
     }
+    gpu_counter_init(&app.counter);
+    static char count_measures[GPU_COUNTS][64];
+    for (int c = 0; c < GPU_COUNTS; c++) {
+        snprintf(count_measures[c], sizeof count_measures[c], "crowd draw, %s", gpu_count_name((GpuCount)c));
+        if (!samples_init(&app.counts[c], count_measures[c], "count", app.options.measure)) fail(1);
+    }
 }
 
 // Where the frames were drawn, which decides what their GPU times measure.
@@ -107,6 +116,21 @@ static const char *render_path(void) {
     if (app.options.headless) return "offscreen on a hardware GPU through headless EGL";
     if (app.options.fallback) return "window under Xvfb, the software fallback for a host with no hardware GPU";
     return "window";
+}
+
+// The crowd's geometry, which every frame submits whole: each kind's mesh, and their sum over
+// the actors.
+static void write_geometry(FILE *file) {
+    ActorsView view = crowd_view(&app.crowd);
+    RenderLoad load = render_load(&app.renderer, &view);
+    fprintf(file, "# per frame %llu vertices, %llu triangles:", (unsigned long long)load.vertices,
+            (unsigned long long)load.triangles);
+    for (uint32_t k = 0; k < view.kind_count; k++) {
+        RenderLoad mesh = render_kind_mesh(&app.renderer, k);
+        fprintf(file, "%s %u x %s of %llu vertices, %llu triangles", k ? ";" : "", view.kinds[k].rows,
+                crowd_kind_name(k), (unsigned long long)mesh.vertices, (unsigned long long)mesh.triangles);
+    }
+    fprintf(file, "\n");
 }
 
 static bool write_report(void) {
@@ -120,10 +144,16 @@ static bool write_report(void) {
     fprintf(file, "# %s\n", app.probe_line);
     fprintf(file, "# %d actors, %u draws per frame (ground and one per mob kind), %dx%d %s, %d warm-up frames\n",
             app.options.count, app.draws, surface_width(), surface_height(), render_path(), app.options.warmup);
+    write_geometry(file);
+    if (!app.counter.available) fprintf(file, "# no pipeline statistics: the driver lacks ARB_pipeline_statistics_query\n");
     stats_write_header(file);
     for (int m = 0; m < MEASURES; m++) {
         stats_write_row(file, host, &app.samples[m]);
         stats_write_row(stdout, host, &app.samples[m]);
+    }
+    for (int c = 0; c < GPU_COUNTS && app.counter.available; c++) {
+        stats_write_row(file, host, &app.counts[c]);
+        stats_write_row(stdout, host, &app.counts[c]);
     }
     fclose(file);
     printf("report: %s\n", app.options.target);
@@ -152,9 +182,15 @@ static Camera direct(const Shot **shot) {
 
 static void collect_gpu(void) {
     GpuTimes times = gpu_timer_frame(&app.gpu, app.frame);
-    if (!measuring(times.frame)) return;
-    if (times.microseconds[GPU_UPLOAD] >= 0) samples_add(&app.samples[M_UPLOAD_GPU], times.microseconds[GPU_UPLOAD]);
-    if (times.microseconds[GPU_DRAW] >= 0) samples_add(&app.samples[M_DRAW_GPU], times.microseconds[GPU_DRAW]);
+    if (measuring(times.frame)) {
+        double upload = times.microseconds[GPU_UPLOAD], draw = times.microseconds[GPU_DRAW];
+        if (upload >= 0) samples_add(&app.samples[M_UPLOAD_GPU], upload);
+        if (draw >= 0) samples_add(&app.samples[M_DRAW_GPU], draw);
+    }
+    GpuCountsOf counted = gpu_counter_frame(&app.counter, app.frame);
+    if (measuring(counted.frame)) {
+        for (int c = 0; c < GPU_COUNTS; c++) samples_add(&app.counts[c], (double)counted.counts[c]);
+    }
 }
 
 static void frame(void) {
@@ -194,7 +230,11 @@ static void frame(void) {
         .swapchain = surface_swapchain(),
     });
     gpu_timer_begin(&app.gpu, GPU_DRAW);
-    render_draw(&app.renderer, &view, &camera, app.crowd.origin, (float)surface_width() / (float)surface_height());
+    float aspect = (float)surface_width() / (float)surface_height();
+    render_draw_ground(&app.renderer, &camera, app.crowd.origin, aspect);
+    gpu_counter_begin(&app.counter);
+    render_draw_crowd(&app.renderer, &view, &camera, aspect);
+    gpu_counter_end(&app.counter);
     gpu_timer_end(&app.gpu);
     sg_end_pass();
     uint64_t t4 = stm_now();
@@ -232,11 +272,13 @@ static void frame(void) {
 static void cleanup(void) {
     if (sg_isvalid()) {
         gpu_timer_shutdown(&app.gpu);
+        gpu_counter_shutdown(&app.counter);
         render_shutdown(&app.renderer);
         sg_shutdown();
     }
     crowd_destroy(&app.crowd);
     for (int m = 0; m < MEASURES; m++) samples_free(&app.samples[m]);
+    for (int c = 0; c < GPU_COUNTS; c++) samples_free(&app.counts[c]);
 }
 
 static bool parse(int argc, char **argv, Options *options) {

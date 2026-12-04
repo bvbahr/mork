@@ -21,7 +21,7 @@ typedef struct Camera {
 typedef struct Renderer {
     sg_pipeline actor_pipeline, ground_pipeline;
     sg_buffer vertices[RENDER_MAX_KINDS], indices[RENDER_MAX_KINDS];
-    int index_counts[RENDER_MAX_KINDS];
+    int vertex_counts[RENDER_MAX_KINDS], index_counts[RENDER_MAX_KINDS];
     int kind_count;
     sg_image palette;
     sg_view palette_view;
@@ -37,8 +37,18 @@ void render_shutdown(Renderer *renderer);
 // Copies the view's palette rows and placements to the GPU, before any pass of the frame.
 void render_upload(Renderer *renderer, const ActorsView *view);
 
-// The ground at height `ground` (a point on it) and the crowd, inside the frame's pass.
-void render_draw(const Renderer *renderer, const ActorsView *view, const Camera *camera, ActorsPosition ground,
-                 float aspect);
+// The geometry render_draw_crowd submits: each kind's mesh's vertices and triangles, times its
+// actors.
+typedef struct RenderLoad {
+    uint64_t vertices, triangles;
+} RenderLoad;
+
+RenderLoad render_kind_mesh(const Renderer *renderer, uint32_t kind);
+RenderLoad render_load(const Renderer *renderer, const ActorsView *view);
+
+// Inside the frame's pass, apart so either can be measured alone: the ground at height `ground`
+// (a point on it), then the crowd.
+void render_draw_ground(const Renderer *renderer, const Camera *camera, ActorsPosition ground, float aspect);
+void render_draw_crowd(const Renderer *renderer, const ActorsView *view, const Camera *camera, float aspect);
 
 #endif
