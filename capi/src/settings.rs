@@ -155,7 +155,6 @@ impl MorkViewSettings {
             let at = |metres| MorkPosition::at_metres(metres).expect("the content check placed it in the world");
             (view.eye, view.target, view.hold_ms) = (at(point.eye_m), at(point.target_m), point.hold_ms);
         }
-        let sun_length = content.sky.sun.iter().map(|d| d * d).sum::<f32>().sqrt();
         Self {
             render_width: content.render.width,
             render_height: content.render.height,
@@ -164,7 +163,7 @@ impl MorkViewSettings {
             near_m: content.camera.near_m,
             sky_colour: srgb(content.sky.colour),
             sky_level: u32::from(content.sky.level),
-            sun_direction: content.sky.sun.map(|d| d / sun_length),
+            sun_direction: content.sky.sun_direction().expect("the content check gave the sun a direction"),
             max_light: u32::from(MAX_LIGHT),
             fog_start_m: content.fog.start_m,
             fog_end_m: content.fog.end_m,

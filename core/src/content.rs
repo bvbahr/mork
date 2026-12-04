@@ -519,6 +519,15 @@ pub struct SkyContent {
     pub sun: [f32; 3],
 }
 
+impl SkyContent {
+    /// `sun` as a unit vector; `None` when it has no length to divide by, which validation refuses.
+    #[must_use]
+    pub fn sun_direction(&self) -> Option<[f32; 3]> {
+        let length = self.sun.iter().map(|d| d * d).sum::<f32>().sqrt();
+        length.is_normal().then(|| self.sun.map(|d| d / length))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FogContent {
@@ -582,10 +591,8 @@ impl Content for ViewContent {
         if !NEAR_METRES.contains(&self.camera.near_m) {
             return Err(format!("camera.near_m {} is outside {NEAR_METRES:?}", self.camera.near_m));
         }
-        let sun = self.sky.sun;
-        // It is made a unit vector by its length, which must be one to divide by.
-        if !sun.iter().map(|d| d * d).sum::<f32>().sqrt().is_normal() {
-            return Err(format!("sky.sun {sun:?} is not a direction"));
+        if self.sky.sun_direction().is_none() {
+            return Err(format!("sky.sun {:?} is not a direction", self.sky.sun));
         }
         let light = self.light;
         if !(light.falloff > 0.0 && light.falloff <= 1.0 && (0.0..1.0).contains(&light.floor)) {
@@ -651,8 +658,11 @@ impl Content for ViewContent {
 }
 
 /// At least as steep as the steepest an aim moving straight from `from` to `to` looks up or down,
-/// in degrees: its rise at its steepest over its level reach at its shortest.
+/// in degrees: its rise at its steepest over its level reach at its shortest. An aim with no level
+/// reach along the way looks straight up or down, or, with no length, nowhere a camera can be
+/// placed to look, and counts as straight up or down.
 fn steepest_pitch_degrees(from: [f32; 3], to: [f32; 3]) -> f32 {
+    const STRAIGHT_UP_OR_DOWN_DEGREES: f32 = 90.0;
     let level = |aim: [f32; 3]| [aim[0], aim[2]];
     let ([ax, az], [bx, bz]) = (level(from), level(to));
     // The level reach nearest the eye along the way, where the aim is nearest straight up or down.
@@ -660,6 +670,9 @@ fn steepest_pitch_degrees(from: [f32; 3], to: [f32; 3]) -> f32 {
     let along = dx * dx + dz * dz;
     let t = if along > 0.0 { (-(ax * dx + az * dz) / along).clamp(0.0, 1.0) } else { 0.0 };
     let reach = (ax + t * dx).hypot(az + t * dz);
+    if reach == 0.0 {
+        return STRAIGHT_UP_OR_DOWN_DEGREES;
+    }
     let rise = from[1].abs().max(to[1].abs());
     rise.atan2(reach).to_degrees()
 }
@@ -850,6 +863,9 @@ mod tests {
             view([0.0, 10.0, 0.0], [-10.0, 0.0, 0.0])
         ]));
         assert!(turning.is_err(), "the way from one view to the other passes straight down");
+        let level_from = |eye_x: f64, target_x: f64| view([eye_x, 0.0, 0.0], [target_x, 0.0, 0.0]);
+        let reversing = views(serde_json::json!([level_from(0.0, 10.0), level_from(10.0, 0.0)]));
+        assert!(reversing.is_err(), "the way from one view to the other passes an aim of no length");
         let shipped = ViewContent::parse(&shipped).expect("the shipped view");
         let near =
             |near_m| ViewContent { camera: CameraContent { near_m, ..shipped.camera.clone() }, ..shipped.clone() };
