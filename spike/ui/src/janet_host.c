@@ -155,8 +155,9 @@ static bool read_source(void) {
     return host.source != NULL;
 }
 
-// Compiles and runs one top-level form; false when loading must end.
-static bool run_form(Janet form) {
+// Compiles and runs one top-level form; false when loading must end. An interrupt is left for the
+// caller to explain, once it knows whether the watchdog or the memory limit sent it.
+static bool run_form(Janet form, bool *interrupted) {
     JanetCompileResult compiled = janet_compile(form, host.env, janet_cstring(host.script_path));
     if (compiled.status != JANET_COMPILE_OK) {
         fail("%s:%d: %s", host.script_path, compiled.error_mapping.line, (const char *)compiled.error);
@@ -166,11 +167,9 @@ static bool run_form(Janet form) {
     fiber->env = host.env;
     Janet out;
     JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &out);
-    if (signal != JANET_SIGNAL_OK) {
-        report_raise("loading", signal, out, fiber);
-        return false;
-    }
-    return true;
+    *interrupted = signal == JANET_SIGNAL_INTERRUPT;
+    if (signal != JANET_SIGNAL_OK && !*interrupted) report_raise("loading", signal, out, fiber);
+    return signal == JANET_SIGNAL_OK;
 }
 
 // Runs the script's top level into a fresh environment, under one watchdog budget.
@@ -186,14 +185,14 @@ static bool load_script(void) {
     janet_gcroot(janet_wrap_abstract(parser));
 
     watchdog_arm(host.config.load_budget_ms);
-    bool ok = true;
+    bool ok = true, interrupted = false;
     for (const char *c = host.source; ok; c++) {
         if (*c) {
             janet_parser_consume(parser, (uint8_t)*c);
         } else {
             janet_parser_eof(parser);
         }
-        while (ok && janet_parser_has_more(parser)) ok = run_form(janet_parser_produce(parser));
+        while (ok && janet_parser_has_more(parser)) ok = run_form(janet_parser_produce(parser), &interrupted);
         if (janet_parser_status(parser) == JANET_PARSE_ERROR) {
             fail("%s: %s", host.script_path, janet_parser_error(parser));
             ok = false;
@@ -203,6 +202,7 @@ static bool load_script(void) {
     Janet nothing = janet_wrap_nil();
     if (stopped_by_limits("loading", host.config.load_budget_ms, &nothing)) return false;
     janet_gcunroot(janet_wrap_abstract(parser));
+    if (interrupted) report_raise("loading", JANET_SIGNAL_INTERRUPT, nothing, NULL);
     if (!ok) return false;
 
     Janet ui;

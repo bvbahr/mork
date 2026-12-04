@@ -87,8 +87,11 @@ static void inject_click_if_due(void) {
 
 static void draw_script_error(const char *message) {
     igSetNextWindowPos((ImVec2){10, 10}, ImGuiCond_FirstUseEver);
+    igSetNextWindowSize((ImVec2){560, 0}, ImGuiCond_FirstUseEver);
     if (igBegin("UI script error", NULL, 0)) {
+        igPushTextWrapPos(0.0f);
         igTextColored((ImVec4){1.0f, 0.35f, 0.35f, 1.0f}, "%s", message);
+        igPopTextWrapPos();
     }
     igEnd();
 }
