@@ -20,9 +20,11 @@
 // of a C function holds 20 slots, and a build keeps a few per level of a tree.
 enum { HOST_STACK_SLOTS = 4096 };
 
-// Where another thread's interrupt lands: the VM now running, none while it is replaced.
+// Where another thread's interrupt lands. Luau's own callback pointer is documented as safe to set
+// from another thread, but it is a plain write that ThreadSanitizer rightly reports, so the VM
+// keeps one permanent callback and the watchdog raises this flag for it to find.
 struct ScriptInterrupt {
-    _Atomic(lua_State *) vm;
+    atomic_bool requested;
 };
 
 // One host per thread, as the UI thread of a client runs one script.
@@ -71,8 +73,7 @@ static void *pool_allocate(void *user, void *ptr, size_t old_size, size_t new_si
 // environment. The garbage collector also calls the interrupt, in its own phases, where nothing
 // may be raised: it waits for the next safe point of the script.
 static void on_interrupt(lua_State *L, int gc) {
-    if (gc >= 0) return;
-    lua_callbacks(L)->interrupt = NULL;
+    if (gc >= 0 || !atomic_exchange(&host.interrupt.requested, false)) return;
     host.interrupt_taken = true;
     luaL_error(L, "interrupted");
 }
@@ -82,8 +83,7 @@ ScriptInterrupt *script_host_interrupt_handle(void) {
 }
 
 void script_host_interrupt(ScriptInterrupt *handle) {
-    lua_State *vm = atomic_load(&handle->vm);
-    if (vm) lua_callbacks(vm)->interrupt = on_interrupt;
+    atomic_store(&handle->requested, true);
 }
 
 // --- VM lifecycle -----------------------------------------------------------------------------
@@ -98,12 +98,11 @@ static void vm_start(void) {
     ui_L = host.L;
     luau_env_install(host.L);
     uv_bind_keys();
-    atomic_store(&host.interrupt.vm, host.L);
+    lua_callbacks(host.L)->interrupt = on_interrupt;
 }
 
 // The VM lives wholly in the pool, so a reset frees it by resetting the pool, however broken it is.
 static void vm_discard(void) {
-    atomic_store(&host.interrupt.vm, NULL);
     script_pool_reset();
     host.L = NULL;
     ui_L = NULL;
@@ -160,7 +159,7 @@ static bool call_script(const char *what, int argc) {
 // What every call into the script starts with: an interrupt meant for an earlier one, which landed
 // after it ended, is void.
 static void begin_call(void) {
-    lua_callbacks(host.L)->interrupt = NULL;
+    atomic_store(&host.interrupt.requested, false);
     host.interrupt_taken = false;
 }
 
@@ -446,7 +445,6 @@ void script_host_init(const ScriptHostConfig *config) {
 }
 
 void script_host_shutdown(void) {
-    atomic_store(&host.interrupt.vm, NULL);
     free(host.source);
     host.source = NULL;
 }

@@ -56,6 +56,11 @@ description = "Check that pausing the client from outside leaves a busy UI runni
 depends = ["build"]
 run = "scripts/pause.sh $SHOT_DIR"
 
+[tasks.analyze]
+description = "Type-check the Luau UI and bench scripts against their view model and tree types"
+env = { MORK_UI_HOST = "luau" }
+run = "scripts/analyze.sh"
+
 [tasks.reload]
 description = "Check hot reload through a runaway and a broken script"
 depends = ["build"]
