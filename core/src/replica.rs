@@ -129,6 +129,8 @@ struct Drawing {
     due: bool,
     /// The entry is in the list to be meshed.
     listed: bool,
+    /// The entry is in the list of those waiting for a column's tops.
+    awaits_columns: bool,
 }
 
 /// A chunk column's record: where its tops are found.
@@ -214,9 +216,11 @@ pub struct Replica {
     /// Column records, by their index, which is their record's.
     columns: Vec<Column>,
     column_of: HashMap<(i32, i32), u32>,
-    /// Entries that may be due a mesh, looked at by the next advance.
+    /// Entries that may be due a mesh, looked at by the next advance; each at most once.
     to_mesh: Vec<u32>,
-    /// Entries waiting for a column's tops before they can be meshed.
+    /// The entries an advance is looking at, which were `to_mesh` when it began.
+    meshing: Vec<u32>,
+    /// Entries waiting for a column's tops before they can be meshed; each at most once.
     waiting_for_columns: Vec<u32>,
     pages: PageList,
     /// Some work found no slot or queue room, and is tried again at the next pump.
@@ -262,6 +266,7 @@ impl Replica {
             columns: Vec::with_capacity(columns),
             column_of: HashMap::with_capacity(columns),
             to_mesh: Vec::with_capacity(resident_chunks),
+            meshing: Vec::with_capacity(resident_chunks),
             waiting_for_columns: Vec::with_capacity(resident_chunks),
             pages,
             deferred: false,
@@ -403,10 +408,12 @@ impl Replica {
     fn on_refused(&mut self, pos: ChunkPos, reason: Refusal) {
         let Some(index) = self.entry_of(pos) else { return };
         let entry = &mut self.entries[index];
+        entry.asked_full = false;
         if entry.refused.replace(reason).is_none() {
             self.stats.wants_refused += 1;
+            // Its neighbours waited for it to arrive; they are meshed without it now.
+            self.touch(index);
         }
-        entry.asked_full = false;
     }
 
     fn on_chunk_state(&mut self, pos: ChunkPos, state: ChunkState, parcel: Option<Parcel>) {
@@ -602,17 +609,17 @@ impl Replica {
             }
         }
         // Entries listed again while this runs wait for the next pump: a mesh slot or queue room
-        // freed by a completion is the only thing that changes their answer.
-        let mut listed = std::mem::take(&mut self.to_mesh);
-        for index in listed.drain(..) {
+        // freed by a completion is the only thing that changes their answer. The two lists trade
+        // places, each keeping the capacity it was made with.
+        std::mem::swap(&mut self.to_mesh, &mut self.meshing);
+        for at in 0..self.meshing.len() {
+            let index = self.meshing[at];
             self.entries[index as usize].drawing.listed = false;
             if let Err(NotMeshed::NoRoom) = self.mesh(index as usize) {
                 self.list(index);
             }
         }
-        // The list keeps its capacity for the next pump.
-        listed.append(&mut self.to_mesh);
-        self.to_mesh = listed;
+        self.meshing.clear();
     }
 
     /// Lists an entry to be looked at for a mesh by the next advance.
@@ -648,7 +655,9 @@ impl Replica {
             return Err(NotMeshed::Waiting);
         }
         if entry.columns.iter().any(|&column| !self.columns[column as usize].ready) {
-            self.waiting_for_columns.push(u32::try_from(index).expect("the window is small"));
+            if !std::mem::replace(&mut self.entries[index].drawing.awaits_columns, true) {
+                self.waiting_for_columns.push(u32::try_from(index).expect("the window is small"));
+            }
             return Err(NotMeshed::Waiting);
         }
         let sources = entry.neighbours.map(|n| {
@@ -683,7 +692,7 @@ impl Replica {
         }
         self.entries[index].drawing.job = None;
         if self.api.state(task) == SlotState::Ready {
-            self.pages.show(&self.api, self.api.mesh(mesh).first_page);
+            self.pages.show(self.api.page_chain(self.api.mesh(mesh).first_page));
             match self.entries[index].drawing.mesh.replace(Mesh { slot: mesh, version: job.version }) {
                 Some(old) => self.retire_mesh(old.slot),
                 None => self.stats.chunks_meshed += 1,
@@ -700,7 +709,7 @@ impl Replica {
 
     fn retire_mesh(&mut self, mesh: u32) {
         let first_page = self.api.mesh(mesh).first_page;
-        self.pages.hide(&self.api, first_page);
+        self.pages.hide(self.api.page_chain(first_page));
         self.api.free_pages(first_page);
         assert!(self.api.release(Task::Mesh(mesh)), "a mesh slot given back had its completion delivered");
         self.free_meshes.push(mesh);
@@ -711,9 +720,13 @@ impl Replica {
         self.api.delivered(task);
         if self.api.state(task) == SlotState::Ready {
             self.columns[column as usize].ready = true;
-            for index in std::mem::take(&mut self.waiting_for_columns) {
+            // Drained in place, keeping its capacity: listing an entry never adds to it.
+            for at in 0..self.waiting_for_columns.len() {
+                let index = self.waiting_for_columns[at];
+                self.entries[index as usize].drawing.awaits_columns = false;
                 self.list(index);
             }
+            self.waiting_for_columns.clear();
         }
     }
 

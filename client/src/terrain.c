@@ -304,6 +304,12 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
                 (unsigned)terrain.page_count, (unsigned)renderer->page_count);
         return false;
     }
+    /* The lists name each page at most once; more would overrun what was sized for them. */
+    if (terrain.dirty_count > renderer->page_count || terrain.live_count > renderer->page_count) {
+        fprintf(stderr, "terrain: the core lists %u changed and %u live pages, past its %u\n",
+                (unsigned)terrain.dirty_count, (unsigned)terrain.live_count, (unsigned)renderer->page_count);
+        return false;
+    }
     uint32_t count = terrain.dirty_count;
     if (count > 0) {
         memcpy(renderer->changed, terrain.dirty, (size_t)count * sizeof *renderer->changed);

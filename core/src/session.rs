@@ -685,6 +685,13 @@ impl ApiSide {
         unsafe { self.page_link(page).read() }
     }
 
+    /// The pages of a delivered mesh's chain from `first_page`, in order.
+    pub fn page_chain(&self, first_page: u32) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(Some(first_page).filter(|&page| page != NO_PAGE), |&page| {
+            Some(self.next_page(page)).filter(|&next| next != NO_PAGE)
+        })
+    }
+
     /// Gives the pages of a mesh no longer drawn back to the workers.
     pub fn free_pages(&self, first_page: u32) {
         let mut free = self.free_pages.lock().expect("a panic aborts, so the lock is never poisoned");
