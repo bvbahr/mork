@@ -34,6 +34,7 @@ Owner runs mise run frames and mise run bench on turd1 (vertex fetch check print
 - Step 2 (spike/actors 392654c): a cbindgen C API (handle-keyed table, spawn by kind and seed, locomotion, attack, flinch, head-yaw target, pump, a view valid until the next pump, neutral meshes; result codes, misuse tested from C). 300 humanoids of 3 kinds draw in 4 calls (ground plus one instanced draw per kind) from an RGBA32F palette texture, far from the origin through camera-relative placement; the f32 palette matches the f64 composer within 6e-8. Compose 300 p50 0.72-0.75 ms, palette upload CPU 0.17-0.22 ms on this loaded host; GPU numbers are software GL, turd1 frames pending. Tests 0.5 s warm; touch one .c 0.5 s, one .rs 4-6 s
 - Fixtures rebuilt from v0.16.0 by the pipeline itself (pinned tag+sha); clips picked by contract key or a group's first, as skelly-assets' viewer does; conformance max 3.0e-12; 3080 Ti headless: compose p50/p99 626/853 µs, frame 915/1429 µs, GPU draw 153 µs, palette 150 µs, probe OK.
 - turd1 Iris Xe (Mesa 25.0.7), window run: vertex-fetch probe OK (RGBA32F, 4 of 4 exact); compose 300 p50/p99 1.46/1.93 ms; GPU draw 8.75/17.5 ms; palette upload GPU 0.04 ms, CPU 0.11 ms; frame interval pinned at 16.65 ms by the compositor's vsync.
+- Crowd draw is triangle-bound: 1.47M vertices, 733k triangles per frame (2–2.8k per mob), each vertex shaded once, ~0.07 fragments per triangle; fill negligible. Review fixes landed (fixture digest, twin verification, atomic sets, exit 3 only for no hardware GPU, chunk-light's surface seam).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,6 +49,7 @@ Owner runs mise run frames and mise run bench on turd1 (vertex fetch check print
 - [ ] backlog: skelly's posedActor reads fixed walk/attack/flinch keys and throws on v0.16.0's grouped bogling clips; skelly needs the group rule when it moves to v0.16.0 (upstream ask).
 - [ ] learning: fixtures come from a build the pipeline makes from the pinned tag, never from a reference checkout's ignored build folder.
 - [ ] perf: gap: GPU draw of 300 humanoids is 8.75 ms p50 on Iris Xe (0.15 ms on 3080 Ti); cause not yet known (vertex count, per-vertex fetch, fill).
+- [ ] backlog: if turd1's headless draw is still over budget: distance LOD (2–4x fewer triangles), per-actor frustum culling, packed 12–16 byte vertices, yaw baked into bone matrices, two texels per bone.
 
 ## Log
 - 2026-12-04 initialized
