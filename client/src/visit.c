@@ -103,7 +103,8 @@ static void log_server(Visit *visit, const MorkAnnouncement *announcement)
 /* Fails the visit with the reason the player is shown: text from content, by the view's code. */
 static void declined(Visit *visit, const MorkView *view)
 {
-    if (view->announcement.pack_count > 0) {
+    /* A server that declined at the hello announced nothing; any announcement names its build. */
+    if (view->announcement.build_id[0] != '\0') {
         log_server(visit, &view->announcement);
     }
     visit_log(visit, "refused: %s", visit->refusal_texts[view->refusal].chars);

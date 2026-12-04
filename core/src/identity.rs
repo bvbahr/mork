@@ -111,10 +111,10 @@ mod tests {
     }
 
     #[test]
-    fn the_build_id_is_a_stamp_name_or_says_it_is_unknown() {
+    fn the_build_id_is_a_stamp_name_or_says_it_is_unstamped() {
         let end = BUILD_ID.iter().position(|byte| *byte == 0).expect("an id ends in a NUL");
         let text = std::str::from_utf8(&BUILD_ID[..end]).expect("the id is text");
-        assert!(text == "unknown" || text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'), "{text}");
+        assert!(text == "dev" || text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-'), "{text}");
         assert_ne!(text, "");
     }
 }

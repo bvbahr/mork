@@ -4,7 +4,8 @@
 # numbers only after `end` succeeds, and deploy fails a measurement whose logs hold no complete stamp.
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
 #   stamp.sh identity               the commit, the tree of the files as they are, a name
-#   stamp.sh name                   the name alone, which the core's build announces as its build id
+#   stamp.sh name                   the name alone, which the core's build announces as its build id;
+#                                   nothing outside a checkout
 #   stamp.sh built <file>...        the identity the build wrote beside what it built; fails unless
 #                                   every file holds the same one, so that the client and the server agree
 #   stamp.sh begin <file> <debug|release|asan> <pid> [identity file]...
@@ -201,7 +202,7 @@ command=${1:-}
 [ "$#" -gt 0 ] && shift
 case "$command" in
     identity) identity ;;
-    name) identity | awk '$1 == "name" { print $2 }' ;;
+    name) ! in_checkout || identity | awk '$1 == "name" { print $2 }' ;;
     built) built "$@" ;;
     begin) [ "$#" -ge 3 ] || usage; begin "$@" ;;
     end) [ "$#" -ge 3 ] || usage; end "$@" ;;

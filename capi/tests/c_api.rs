@@ -42,7 +42,7 @@ fn config() -> MorkConfig {
         link_latency_ms: 0,
         link_loss_permille: 0,
         link_seed: 0,
-        local: announcement(),
+        local: announcement().content,
         crash_log_path: null(),
     }
 }
@@ -398,8 +398,6 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
     assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
-    let unnamed = MorkAnnouncement { block_kinds: 0, ..announcement() };
-    assert_eq!(footprint(&MorkConfig { local: unnamed, ..config() }).err(), Some(MorkResult::BadArgument));
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }

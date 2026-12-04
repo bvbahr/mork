@@ -379,6 +379,20 @@ mod tests {
     }
 
     #[test]
+    fn refusal_texts_may_be_any_language_bounded_in_bytes() {
+        let said = |text: &str| RefusalContent {
+            protocol_version: text.to_owned(),
+            worldgen_version: "x".to_owned(),
+            structural_content: "x".to_owned(),
+            full_content: "x".to_owned(),
+        };
+        assert!(said("Der Server ist älter: 古い").validate().is_ok());
+        // 128 two-byte characters are 256 bytes, one more than the client's field holds with its NUL.
+        assert!(said(&"ä".repeat(127)).validate().is_ok());
+        assert!(said(&"ä".repeat(128)).validate().is_err());
+    }
+
+    #[test]
     fn the_shipped_content_is_valid() {
         assert!(ServerContent::load(&shipped()).is_ok());
         assert!(ClientContent::load(&shipped()).is_ok());

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
@@ -53,9 +54,8 @@ pub struct MorkConfig {
     pub link_loss_permille: u32,
     pub link_seed: u64,
     /// What the client's content makes of it, which it holds the server's announcement against.
-    /// From `MorkSettings::local`; the core puts its own protocol and worldgen versions and build
-    /// in place of whatever the record says, as they are the code's and not content.
-    pub local: MorkAnnouncement,
+    /// From `MorkSettings::local`; the versions and the build are the core's own, not content.
+    pub local: MorkContentIdentity,
     /// Where a panic's report is appended besides stderr; null for nowhere. Read once, by init.
     pub crash_log_path: *const c_char,
 }
@@ -252,9 +252,6 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
-    if !config.local.is_well_formed() {
-        return Err(MorkResult::BadArgument);
-    }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
         return Err(MorkResult::BadArgument);
     }

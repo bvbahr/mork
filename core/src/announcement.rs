@@ -24,7 +24,8 @@ pub const MORK_PACK_NAME_BYTES: usize = 33;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkAnnouncement {
-    /// The commit the announcing build was made from, NUL-padded; informational (`identity::BUILD_ID`).
+    /// The announcing build's stamp name (`identity::BUILD_ID`): its commit, marked when the tree
+    /// differed from it, NUL-padded; informational, never compared.
     pub build_id: [u8; MORK_BUILD_ID_BYTES],
     pub protocol_version: u32,
     pub worldgen_version: u32,
@@ -86,11 +87,20 @@ impl MorkAnnouncement {
         })
     }
 
-    /// `self` with what the code of this core decides put in place of what a caller says: the
-    /// versions and the build are not content, and no caller can speak for the core.
+    /// What a client of this core with content of `content` is, to hold a server against: the
+    /// versions and the build are the code's, so that no caller can speak for the core, and the
+    /// packs are the content's own business, which only the identities compare.
     #[must_use]
-    pub fn as_this_core(&self) -> Self {
-        Self { build_id: BUILD_ID, protocol_version: PROTOCOL_VERSION, worldgen_version: WORLDGEN_VERSION, ..*self }
+    pub fn of_this_core(content: MorkContentIdentity) -> Self {
+        Self {
+            build_id: BUILD_ID,
+            protocol_version: PROTOCOL_VERSION,
+            worldgen_version: WORLDGEN_VERSION,
+            block_kinds: KINDS,
+            pack_count: 0,
+            content,
+            packs: [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+        }
     }
 
     pub fn voxel_width(&self) -> Option<VoxelWidth> {

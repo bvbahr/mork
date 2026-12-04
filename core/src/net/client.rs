@@ -20,6 +20,7 @@ use super::counters::LinkCounters;
 use super::tls::{SERVER_NAME, client_config};
 use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
 use crate::announcement::MorkAnnouncement;
+use crate::identity::MorkContentIdentity;
 use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, Tag, chunk_answer_in, digests_in};
 use crate::shared::{Command, Event, Shared};
 
@@ -36,8 +37,8 @@ pub struct Link {
     pub counters: Arc<LinkCounters>,
     pub conditions: Option<LinkConditions>,
     /// What this client's content is, for the client to hold what the server announces against.
-    /// The protocol version it speaks is the core's own, not the caller's to say.
-    pub local: MorkAnnouncement,
+    /// The versions it speaks are the core's own, not the caller's to say.
+    pub local: MorkContentIdentity,
 }
 
 /// Serves commands until the runtime is dropped.
@@ -56,7 +57,7 @@ pub async fn drive(shared: &'static Shared, link: Link) {
 /// client of another version: this core can speak no version but its own.
 pub async fn hello_as_version(address: SocketAddr, protocol_version: u32) -> Result<Message, Failure> {
     let endpoint = open_endpoint(
-        &Link { counters: Arc::default(), conditions: None, local: MorkAnnouncement::default() },
+        &Link { counters: Arc::default(), conditions: None, local: MorkContentIdentity::default() },
         address,
     )?;
     let connection = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
@@ -123,7 +124,7 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
     match Message::decode(&scratch) {
         Some(Message::Announce { announcement }) => {
             shared.announce(announcement);
-            if let Some(reason) = link.local.as_this_core().disagreement(&announcement) {
+            if let Some(reason) = MorkAnnouncement::of_this_core(link.local).disagreement(&announcement) {
                 leave(&connection, &mut send, &Message::Declined { reason }, &mut scratch).await;
                 shared.emit(Event::Declined(reason)).await;
                 return Ok(());

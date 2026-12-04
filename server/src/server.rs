@@ -40,7 +40,8 @@ pub struct ServerOptions {
     /// it be drawn at random.
     pub secret_seed: u64,
     /// What the server tells every client that joins about its build and content; the world's
-    /// palette is the one it names.
+    /// palette is the one it names. The server's own is `MorkAnnouncement::of_this_build`; a test
+    /// that plays a server of another version or content changes it, and nothing else does.
     pub announcement: MorkAnnouncement,
 }
 

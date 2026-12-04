@@ -6,6 +6,7 @@ use std::path::Path;
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ClientContent, Content, ContentError, RefusalContent};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
 
@@ -70,7 +71,7 @@ pub struct MorkSettings {
     pub visit_centre: [i32; 3],
     pub visit_radius: u32,
     /// What this client is: goes into `MorkConfig::local`.
-    pub local: MorkAnnouncement,
+    pub local: MorkContentIdentity,
     /// What the player is told when a join is refused, indexed by the view's `refusal` code.
     pub refusal_texts: [MorkText; MORK_REFUSAL_TEXTS],
 }
@@ -79,11 +80,11 @@ impl MorkSettings {
     pub fn load(folder: &Path) -> Result<Self, ContentError> {
         let client = ClientContent::load(folder)?;
         let refusals = RefusalContent::load(folder)?;
-        let local = MorkAnnouncement::of_this_build(folder)?;
-        Ok(Self::from_content(client, &refusals, &local))
+        let local = MorkAnnouncement::of_this_build(folder)?.content;
+        Ok(Self::from_content(client, &refusals, local))
     }
 
-    fn from_content(content: ClientContent, refusals: &RefusalContent, local: &MorkAnnouncement) -> Self {
+    fn from_content(content: ClientContent, refusals: &RefusalContent, local: MorkContentIdentity) -> Self {
         let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];
         for refusal in JoinRefusal::all() {
             refusal_texts[MorkRefusal::from(refusal) as usize] = MorkText::of(refusals.text(refusal));
@@ -101,7 +102,7 @@ impl MorkSettings {
             visit_timeout_ms: content.visit.timeout_ms,
             visit_centre: content.visit.chunks.centre,
             visit_radius: content.visit.chunks.radius,
-            local: *local,
+            local,
             refusal_texts,
         }
     }
@@ -120,7 +121,14 @@ mod tests {
     fn the_shipped_content_becomes_settings() {
         let settings = shipped();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
-        assert!(settings.local.is_well_formed());
+        assert_ne!(settings.local, MorkContentIdentity::default());
+    }
+
+    #[test]
+    fn a_text_in_another_language_reaches_the_client_as_its_utf8_bytes() {
+        let text = MorkText::of("älter: 古い");
+        let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
+        assert_eq!(bytes, "älter: 古い".as_bytes());
     }
 
     #[test]

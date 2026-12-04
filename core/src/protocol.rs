@@ -1,7 +1,8 @@
 //! The wire protocol (D-X64KZJS6PXJEYSZI). A session is one QUIC connection:
 //!
-//! - the control stream (reliable, ordered): the client's `Hello`, `Want`s and `Bye`; the server's
-//!   `Welcome` or `Declined`, and the `ChunkState` that answers each `Want`. A join runs
+//! - the control stream (reliable, ordered): the client's `Hello`, `Join` or its own `Declined`,
+//!   `Want`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
+//!   answers each `Want`. A join runs
 //!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
 //!   client judges what the server is before it asks for a place, so a server allocates nothing
 //!   for a client that will not stay and can count why each one left;
@@ -12,7 +13,7 @@
 //! it from a digest and asks for the chunk again. A message is a tag byte and a body whose length
 //! the tag fixes, except `ChunkState`, whose payload length is in its body and bounded.
 //!
-//! The protocol version travels in `Hello` and `Welcome`, not in the TLS handshake: a peer of
+//! The protocol version travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
 //! another version is answered with `Declined`, a reason it can show, where a refused ALPN could
 //! only fail its connection attempt, which a player cannot tell from an unreachable server. The
 //! ALPN names the layout of `Hello`, `Declined` and the start of `Announce` (its build id and
@@ -75,7 +76,7 @@ impl Refusal {
 }
 
 /// Why a join is refused, by the server in a `Declined` or by the client on reading the
-/// `Welcome`. A code travels, and the words the player reads come from content
+/// `Announce`. A code travels, and the words the player reads come from content
 /// (`content::RefusalContent`): codes are appended, never renumbered, as the client compiles them in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -112,7 +113,7 @@ pub struct ChunkDigest {
     pub state: ChunkState,
 }
 
-// A `Welcome` is built once per join and the other messages are small and short-lived, so boxing
+// An `Announce` is built once per join and the other messages are small and short-lived, so boxing
 // the announcement would allocate to save a stack copy nobody makes often.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -639,6 +640,8 @@ mod tests {
     #[test]
     fn the_layout_a_peer_of_another_version_must_read_is_pinned_by_the_alpn() {
         assert_eq!(ALPN, b"mork/handshake1");
+        // The widths of the fields the announcement is made of: a change moves every byte after it.
+        assert_eq!((MORK_BUILD_ID_BYTES, MORK_PACK_NAME_BYTES, MORK_MAX_PACKS), (20, 33, 8));
         assert_eq!(Message::Hello { protocol_version: 0x0403_0201 }.encode(), [1, 1, 2, 3, 4]);
         assert_eq!(Message::Declined { reason: JoinRefusal::StructuralContent }.encode(), [10, 3]);
         let announce = announce(&announcement()).encode();
