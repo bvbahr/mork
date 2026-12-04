@@ -1,0 +1,62 @@
+[env]
+SHOT_DIR = "{{ env.MORK_BUILD }}/ui-spike/shots"
+
+[tasks.setup]
+description = "Fetch the pinned dependencies and build Janet's amalgamation"
+run = "scripts/setup.sh"
+
+[tasks.build]
+description = "Build the client; `mise run build asan|tsan` for the ASan+UBSan or TSan variant"
+run = "scripts/build.sh"
+
+[tasks.run]
+description = "Run the client in a window"
+depends = ["build"]
+run = "$MORK_BUILD/ui-spike/normal/ui-spike"
+
+[tasks.inventory]
+description = "Run the client with the HUD; I opens the inventory, 1-8 hold a hotbar item"
+depends = ["build"]
+run = "$MORK_BUILD/ui-spike/normal/ui-spike --script ui/inventory.janet --hud ui/hud.janet"
+
+[tasks.inventory-shots]
+description = "Shoot the inventory open, selected with its destinations, with a tooltip and a menu, mid-drag fitting, blocked, merging and turned, after a split, off and onto the floor, mid-move and moved, filtered by the find box, played by keyboard, and the HUD alone"
+depends = ["build"]
+run = "scripts/inventory_shots.sh $SHOT_DIR/inventory"
+
+[tasks.shot]
+description = "Render headless, click the Drop button and save a screenshot"
+depends = ["build"]
+run = "scripts/shot.sh normal $SHOT_DIR/shot.png --click drop"
+
+[tasks.test]
+description = "Build, run the whole suite and print its wall time; `mise run test asan` for ASan+UBSan"
+run = "scripts/test.sh $SHOT_DIR/test"
+
+[tasks.tsan]
+description = "Run the clicked UI and the hang scripts in the TSan build"
+run = "scripts/build.sh tsan && scripts/tsan.sh $SHOT_DIR/tsan"
+
+[tasks.adversarial]
+description = "Run every adversarial script, one per core, in the ASan+UBSan build and report how each ended"
+run = "scripts/build.sh asan && scripts/adversarial.sh $SHOT_DIR/adversarial asan"
+
+[tasks.bench]
+description = "Time the 200-item tree over 1200 frames and 5 seconds at the least"
+depends = ["build"]
+run = "scripts/shot.sh normal $SHOT_DIR/bench.png --script scripts/bench.janet --frames 1200 --seconds 5"
+
+[tasks.abandon]
+description = "Check that hung scripts past their interrupt are abandoned at most three times"
+depends = ["build"]
+run = "scripts/abandon.sh $SHOT_DIR"
+
+[tasks.pause]
+description = "Check that pausing the client from outside leaves a busy UI running"
+depends = ["build"]
+run = "scripts/pause.sh $SHOT_DIR"
+
+[tasks.reload]
+description = "Check hot reload through a runaway and a broken script"
+depends = ["build"]
+run = "scripts/reload.sh $SHOT_DIR"

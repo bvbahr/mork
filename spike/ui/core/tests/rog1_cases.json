@@ -1,0 +1,479 @@
+{
+  "about": "Shared cases for every host of the inventory grid. A grid is its rows: '.' is a free cell, a digit 1-9 is the item covering it. An op runs on it. expect.result is 'ok' (the call returned zero or more) or the name of the negative code; expect.value is the return value; expect.rows is the grid afterwards, and when it is left out the grid must be unchanged; expect.out is what an output pointer got. Transfers also have destination_rows and optional expect.destination_rows; omitted expectations mean that buffer is unchanged.",
+  "cases": [
+    {
+      "name": "centred footprint returns continuous geometry and nearest-cell ties positive",
+      "rows": ["."],
+      "op": { "kind": "centered", "center_x": 16777216, "center_y": 16777216, "fw": 2, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [0, 1, 2, 1, 0, 8388608] }
+    },
+    {
+      "name": "centred rotation keeps the same centre",
+      "rows": ["."],
+      "op": { "kind": "centered", "center_x": 16777216, "center_y": 16777216, "fw": 2, "fh": 1, "rotated": true },
+      "expect": { "result": "ok", "value": 0, "out": [1, 0, 1, 2, 8388608, 0] }
+    },
+    {
+      "name": "negative half-cell ties snap positive too",
+      "rows": ["."],
+      "op": { "kind": "centered", "fw": 1, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [0, 0, 1, 1, -8388608, -8388608] }
+    },
+    {
+      "name": "one fixed-point unit below a negative half-cell tie snaps negative",
+      "rows": ["."],
+      "op": { "kind": "centered", "center_x": -1, "center_y": -1, "fw": 1, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [-1, -1, 1, 1, -8388609, -8388609] }
+    },
+    {
+      "name": "invalid centred footprint zeroes every output",
+      "rows": ["."],
+      "op": { "kind": "centered", "fw": 0 },
+      "expect": { "result": "invalid_footprint", "out": [0, 0, 0, 0, 0, 0] }
+    },
+    {
+      "name": "extreme centred coordinate returns a code without overflow",
+      "rows": ["."],
+      "op": { "kind": "centered", "center_x": -9223372036854775808 },
+      "expect": { "result": "out_of_bounds", "out": [0, 0, 0, 0, 0, 0] }
+    },
+    {
+      "name": "pure rectangle turn shares placed-item centre rotation",
+      "rows": ["."],
+      "op": { "kind": "turn_rect", "x": 1, "y": 1, "fw": 3, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [2, 0, 1, 3] }
+    },
+    {
+      "name": "unrepresentable rectangle turn zeroes outputs",
+      "rows": ["."],
+      "op": { "kind": "turn_rect", "x": 2147483647, "fw": 3, "fh": 1 },
+      "expect": { "result": "out_of_bounds", "out": [0, 0, 0, 0] }
+    },
+    {
+      "name": "read-only move preview can overlap its own old cells",
+      "rows": ["11..", "...."],
+      "op": { "kind": "preview_move", "id": 1, "x": 1, "fw": 2, "fh": 1 },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "read-only move preview rejects changed geometry",
+      "rows": ["11..", "...."],
+      "op": { "kind": "preview_move", "id": 1, "fw": 1, "fh": 1 },
+      "expect": { "result": "invalid_footprint" }
+    },
+    {
+      "name": "read-only rotated transfer preview leaves both grids intact",
+      "rows": ["111"],
+      "destination_rows": ["..", "..", ".."],
+      "op": { "kind": "preview_transfer", "id": 1, "x": 1, "fw": 3, "fh": 1, "rotated": true },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "read-only transfer preview rejects blockers",
+      "rows": ["11"],
+      "destination_rows": [".2", ".."],
+      "op": { "kind": "preview_transfer", "id": 1, "fw": 2, "fh": 1 },
+      "expect": { "result": "blocked" }
+    },
+    {
+      "name": "quick transfer chooses the earlier rotated first fit",
+      "rows": ["11"],
+      "destination_rows": [".2..", "...."],
+      "op": { "kind": "quick_transfer", "id": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 1, "rows": [".."], "destination_rows": ["12..", "1..."] }
+    },
+    {
+      "name": "quick transfer respects rotation permission",
+      "rows": ["11"],
+      "destination_rows": [".2..", "...."],
+      "op": { "kind": "quick_transfer", "id": 1, "allow_rotation": false },
+      "expect": { "result": "ok", "value": 1, "rows": [".."], "destination_rows": [".211", "...."] }
+    },
+    {
+      "name": "quick transfer with no space changes neither grid",
+      "rows": ["11"],
+      "destination_rows": ["22", "22"],
+      "op": { "kind": "quick_transfer", "id": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "quick transfer reports a duplicate even in a full grid",
+      "rows": ["11"],
+      "destination_rows": ["221"],
+      "op": { "kind": "quick_transfer", "id": 1, "allow_rotation": true },
+      "expect": { "result": "duplicate" }
+    },
+    {
+      "name": "transfer preserves identity and clears only the source item",
+      "rows": ["11.", "..2"],
+      "destination_rows": ["...3", "....", "...."],
+      "op": { "kind": "transfer", "id": 1, "x": 1, "y": 1, "fw": 2, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "rows": ["...", "..2"], "destination_rows": ["...3", ".11.", "...."] }
+    },
+    {
+      "name": "transfer can swap the current footprint dimensions",
+      "rows": ["111", "..2"],
+      "destination_rows": ["..", "..", ".."],
+      "op": { "kind": "transfer", "id": 1, "x": 1, "y": 0, "fw": 3, "fh": 1, "rotated": true },
+      "expect": { "result": "ok", "value": 0, "rows": ["...", "..2"], "destination_rows": [".1", ".1", ".1"] }
+    },
+    {
+      "name": "transfer uses the source orientation when not rotated",
+      "rows": ["1.", "1.", "1."],
+      "destination_rows": ["..", "..", ".."],
+      "op": { "kind": "transfer", "id": 1, "x": 1, "y": 0, "fw": 1, "fh": 3 },
+      "expect": { "result": "ok", "value": 0, "rows": ["..", "..", ".."], "destination_rows": [".1", ".1", ".1"] }
+    },
+    {
+      "name": "a transfer's turned flag is against the item's footprint, not its turn in the source",
+      "rows": ["1", "1", "1"],
+      "destination_rows": ["...", "...", "..."],
+      "op": { "kind": "transfer", "id": 1, "fw": 3, "fh": 1, "rotated": true },
+      "expect": { "result": "ok", "value": 0, "rows": [".", ".", "."], "destination_rows": ["1..", "1..", "1.."] }
+    },
+    {
+      "name": "an unturned transfer lays an item turned in the source upright",
+      "rows": ["1", "1", "1"],
+      "destination_rows": ["...", "...", "..."],
+      "op": { "kind": "transfer", "id": 1, "fw": 3, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "rows": [".", ".", "."], "destination_rows": ["111", "...", "..."] }
+    },
+    {
+      "name": "a transfer of a footprint that is not the item's is refused and changes nothing",
+      "rows": ["1", "1", "1"],
+      "destination_rows": ["...", "...", "..."],
+      "op": { "kind": "transfer", "id": 1, "fw": 2, "fh": 2 },
+      "expect": { "result": "invalid_footprint" }
+    },
+    {
+      "name": "blocked transfer preserves both inventories",
+      "rows": ["11."],
+      "destination_rows": [".2.", "..."],
+      "op": { "kind": "transfer", "id": 1, "fw": 2, "fh": 1 },
+      "expect": { "result": "blocked" }
+    },
+    {
+      "name": "out of bounds transfer preserves both inventories",
+      "rows": ["11."],
+      "destination_rows": ["..."],
+      "op": { "kind": "transfer", "id": 1, "x": 2, "fw": 2, "fh": 1 },
+      "expect": { "result": "out_of_bounds" }
+    },
+    {
+      "name": "duplicate destination id refuses a transfer even elsewhere in the grid",
+      "rows": ["11."],
+      "destination_rows": ["...", "..1"],
+      "op": { "kind": "transfer", "id": 1, "fw": 2, "fh": 1 },
+      "expect": { "result": "duplicate" }
+    },
+    {
+      "name": "a missing source cannot create a destination item",
+      "rows": ["..."],
+      "destination_rows": ["..."],
+      "op": { "kind": "transfer", "id": 1 },
+      "expect": { "result": "not_found" }
+    },
+    {
+      "name": "a corrupt source cannot be transferred",
+      "rows": ["1.1"],
+      "destination_rows": ["..."],
+      "op": { "kind": "transfer", "id": 1 },
+      "expect": { "result": "corrupt" }
+    },
+    {
+      "name": "zero is not a transferable item",
+      "rows": ["..."],
+      "destination_rows": ["..."],
+      "op": { "kind": "transfer", "id": 0 },
+      "expect": { "result": "invalid_id" }
+    },
+    {
+      "name": "a footprint fits over free cells",
+      "rows": ["1..", "1..", "..."],
+      "op": { "kind": "fits", "x": 1, "y": 0, "fw": 2, "fh": 2, "rotated": false },
+      "expect": { "result": "ok", "value": 1 }
+    },
+    {
+      "name": "a footprint does not fit over another item",
+      "rows": ["1..", "1..", "..."],
+      "op": { "kind": "fits", "x": 0, "y": 1, "fw": 2, "fh": 1, "rotated": false },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "a footprint does not fit past the right edge",
+      "rows": ["...", "..."],
+      "op": { "kind": "fits", "x": 2, "y": 0, "fw": 2, "fh": 1, "rotated": false },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "a negative corner does not fit",
+      "rows": ["...", "..."],
+      "op": { "kind": "fits", "x": -1, "y": 0, "fw": 1, "fh": 1, "rotated": false },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "turned, a wide footprint fits a tall gap",
+      "rows": [".1", ".1", ".1"],
+      "op": { "kind": "fits", "x": 0, "y": 0, "fw": 3, "fh": 1, "rotated": true },
+      "expect": { "result": "ok", "value": 1 }
+    },
+    {
+      "name": "unturned, the same footprint does not fit the tall gap",
+      "rows": [".1", ".1", ".1"],
+      "op": { "kind": "fits", "x": 0, "y": 0, "fw": 3, "fh": 1, "rotated": false },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "a zero-sized footprint is refused",
+      "rows": ["..."],
+      "op": { "kind": "fits", "x": 0, "y": 0, "fw": 0, "fh": 1, "rotated": false },
+      "expect": { "result": "invalid_footprint" }
+    },
+    {
+      "name": "place writes exactly the footprint",
+      "rows": ["....", "....", "...."],
+      "op": { "kind": "place", "id": 2, "x": 1, "y": 1, "fw": 2, "fh": 2, "rotated": false },
+      "expect": { "result": "ok", "value": 0, "rows": ["....", ".22.", ".22."] }
+    },
+    {
+      "name": "place turned writes the turned footprint",
+      "rows": ["....", "....", "...."],
+      "op": { "kind": "place", "id": 3, "x": 0, "y": 0, "fw": 3, "fh": 1, "rotated": true },
+      "expect": { "result": "ok", "value": 0, "rows": ["3...", "3...", "3..."] }
+    },
+    {
+      "name": "place over another item is blocked",
+      "rows": ["11.", "11."],
+      "op": { "kind": "place", "id": 2, "x": 1, "y": 0, "fw": 2, "fh": 1, "rotated": false },
+      "expect": { "result": "blocked" }
+    },
+    {
+      "name": "place past the edge is out of bounds",
+      "rows": ["...", "..."],
+      "op": { "kind": "place", "id": 2, "x": 0, "y": 1, "fw": 1, "fh": 2, "rotated": false },
+      "expect": { "result": "out_of_bounds" }
+    },
+    {
+      "name": "place with id 0 is refused",
+      "rows": ["..."],
+      "op": { "kind": "place", "id": 0, "x": 0, "y": 0, "fw": 1, "fh": 1, "rotated": false },
+      "expect": { "result": "invalid_id" }
+    },
+    {
+      "name": "place of an id already on the grid is refused",
+      "rows": ["1..", "..."],
+      "op": { "kind": "place", "id": 1, "x": 0, "y": 1, "fw": 1, "fh": 1, "rotated": false },
+      "expect": { "result": "duplicate" }
+    },
+    {
+      "name": "take frees every cell and counts them",
+      "rows": ["122", "122", "..."],
+      "op": { "kind": "take", "id": 2 },
+      "expect": { "result": "ok", "value": 4, "rows": ["1..", "1..", "..."] }
+    },
+    {
+      "name": "take of an item that is not there",
+      "rows": ["1.."],
+      "op": { "kind": "take", "id": 5 },
+      "expect": { "result": "not_found" }
+    },
+    {
+      "name": "take of an item whose cells are not a rectangle",
+      "rows": ["11", "1."],
+      "op": { "kind": "take", "id": 1 },
+      "expect": { "result": "corrupt" }
+    },
+    {
+      "name": "move to free cells",
+      "rows": ["11.", "...", "..."],
+      "op": { "kind": "move", "id": 1, "x": 1, "y": 2, "fw": 2, "fh": 1, "rotated": false },
+      "expect": { "result": "ok", "value": 0, "rows": ["...", "...", ".11"] }
+    },
+    {
+      "name": "move may overlap the item's own old cells",
+      "rows": ["11.", "..."],
+      "op": { "kind": "move", "id": 1, "x": 1, "y": 0, "fw": 2, "fh": 1, "rotated": false },
+      "expect": { "result": "ok", "value": 0, "rows": [".11", "..."] }
+    },
+    {
+      "name": "move turned",
+      "rows": ["11.", "...", "..."],
+      "op": { "kind": "move", "id": 1, "x": 2, "y": 0, "fw": 2, "fh": 1, "rotated": true },
+      "expect": { "result": "ok", "value": 0, "rows": ["..1", "..1", "..."] }
+    },
+    {
+      "name": "move onto another item is blocked and changes nothing",
+      "rows": ["11.", "..2"],
+      "op": { "kind": "move", "id": 1, "x": 1, "y": 1, "fw": 2, "fh": 1, "rotated": false },
+      "expect": { "result": "blocked" }
+    },
+    {
+      "name": "move out of the grid is out of bounds",
+      "rows": ["11.", "..."],
+      "op": { "kind": "move", "id": 1, "x": 2, "y": 0, "fw": 2, "fh": 1, "rotated": false },
+      "expect": { "result": "out_of_bounds" }
+    },
+    {
+      "name": "move with another item's footprint is an invalid footprint",
+      "rows": ["11.", "..."],
+      "op": { "kind": "move", "id": 1, "x": 0, "y": 1, "fw": 1, "fh": 1, "rotated": false },
+      "expect": { "result": "invalid_footprint" }
+    },
+    {
+      "name": "rotate snaps a half-cell displacement toward zero",
+      "rows": [".11", "...", "..."],
+      "op": { "kind": "rotate", "id": 1 },
+      "expect": { "result": "ok", "value": 0, "rows": [".1.", ".1.", "..."] }
+    },
+    {
+      "name": "rotate preserves an exactly representable centre",
+      "rows": [".....", ".111.", ".....", ".....", "....."],
+      "op": { "kind": "rotate", "id": 1 },
+      "expect": { "result": "ok", "value": 0, "rows": ["..1..", "..1..", "..1..", ".....", "....."] }
+    },
+    {
+      "name": "rotate snaps a negative displacement toward zero",
+      "rows": ["......", "..1...", "..1...", "..1...", "..1...", "......"],
+      "op": { "kind": "rotate", "id": 1 },
+      "expect": { "result": "ok", "value": 0, "rows": ["......", "......", ".1111.", "......", "......", "......"] }
+    },
+    {
+      "name": "rotate refuses an edge rather than sliding to fit",
+      "rows": [".111.", ".....", "....."],
+      "op": { "kind": "rotate", "id": 1 },
+      "expect": { "result": "out_of_bounds" }
+    },
+    {
+      "name": "rotate checks the centre-based destination for blockers",
+      "rows": ["..2..", ".111.", "....."],
+      "op": { "kind": "rotate", "id": 1 },
+      "expect": { "result": "blocked" }
+    },
+    {
+      "name": "rotate refused where the turned item would not fit",
+      "rows": ["11", "2.", ".."],
+      "op": { "kind": "rotate", "id": 1 },
+      "expect": { "result": "blocked" }
+    },
+    {
+      "name": "rotate leaves a square item as it is",
+      "rows": ["11", "11"],
+      "op": { "kind": "rotate", "id": 1 },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "find_free takes the first spot in row-major order",
+      "rows": ["1.", "1."],
+      "op": { "kind": "find_free", "fw": 1, "fh": 2, "allow_rotation": false },
+      "expect": { "result": "ok", "value": 1, "out": [1, 0, 0] }
+    },
+    {
+      "name": "find_free turns the footprint only when allowed",
+      "rows": ["1.", "1."],
+      "op": { "kind": "find_free", "fw": 2, "fh": 1, "allow_rotation": false },
+      "expect": { "result": "ok", "value": 0 }
+    },
+    {
+      "name": "find_free turns the footprint when it must",
+      "rows": ["1.", "1."],
+      "op": { "kind": "find_free", "fw": 2, "fh": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 1, "out": [1, 0, 1] }
+    },
+    {
+      "name": "find_free prefers an earlier rotated spot over a later unrotated spot",
+      "rows": [".2..", "...."],
+      "op": { "kind": "find_free", "fw": 2, "fh": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 1, "out": [0, 0, 1] }
+    },
+    {
+      "name": "find_free prefers the footprint as given at one spot",
+      "rows": ["...", "..."],
+      "op": { "kind": "find_free", "fw": 2, "fh": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 1, "out": [0, 0, 0] }
+    },
+    {
+      "name": "find_free turned into a tall gap",
+      "rows": ["1.", "1.", "1."],
+      "op": { "kind": "find_free", "fw": 3, "fh": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 1, "out": [1, 0, 1] }
+    },
+    {
+      "name": "find_free on a full grid finds nothing",
+      "rows": ["11", "11"],
+      "op": { "kind": "find_free", "fw": 1, "fh": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 0, "out": [0, 0, 0] }
+    },
+    {
+      "name": "grow keeps the size of a grid the footprint already fits",
+      "rows": ["1.", ".."],
+      "op": { "kind": "grow", "fw": 1, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [2, 2] }
+    },
+    {
+      "name": "grow adds a row on a tie of the sides",
+      "rows": ["11", "11"],
+      "op": { "kind": "grow", "fw": 1, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [2, 3] }
+    },
+    {
+      "name": "grow adds to the shorter side: a row to a wide grid",
+      "rows": ["1111"],
+      "op": { "kind": "grow", "fw": 1, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [4, 2] }
+    },
+    {
+      "name": "grow adds to the shorter side: a column to a tall grid",
+      "rows": ["11", "11", "11"],
+      "op": { "kind": "grow", "fw": 1, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [3, 3] }
+    },
+    {
+      "name": "grow goes past the size where the footprint's side first fits only when it must",
+      "rows": ["11", "11"],
+      "op": { "kind": "grow", "fw": 3, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [3, 3] }
+    },
+    {
+      "name": "grow turns the footprint when allowed, and a turned fit needs no growth",
+      "rows": ["1.", "1."],
+      "op": { "kind": "grow", "fw": 2, "fh": 1, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 0, "out": [2, 2] }
+    },
+    {
+      "name": "grow without turning adds the row the upright footprint needs",
+      "rows": ["1.", "1."],
+      "op": { "kind": "grow", "fw": 2, "fh": 1 },
+      "expect": { "result": "ok", "value": 0, "out": [2, 3] }
+    },
+    {
+      "name": "grow of a tall footprint alternates sides until it fits",
+      "rows": ["11", "11"],
+      "op": { "kind": "grow", "fw": 1, "fh": 5, "allow_rotation": true },
+      "expect": { "result": "ok", "value": 0, "out": [4, 5] }
+    },
+    {
+      "name": "grow refuses a footprint with a side that is not positive",
+      "rows": ["11", "11"],
+      "op": { "kind": "grow", "fw": 0, "fh": 1 },
+      "expect": { "result": "invalid_footprint", "out": [0, 0] }
+    },
+    {
+      "name": "grow refuses a size past the ABI's cell count",
+      "rows": ["11", "11"],
+      "op": { "kind": "grow", "fw": 1, "fh": 2000000000 },
+      "expect": { "result": "out_of_bounds", "out": [0, 0] }
+    },
+    {
+      "name": "locate reads the item's rectangle",
+      "rows": ["...", ".22", ".22"],
+      "op": { "kind": "locate", "id": 2 },
+      "expect": { "result": "ok", "value": 0, "out": [1, 1, 2, 2] }
+    },
+    {
+      "name": "locate of an item that is not there",
+      "rows": ["..."],
+      "op": { "kind": "locate", "id": 2 },
+      "expect": { "result": "not_found", "out": [0, 0, 0, 0] }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+#!/bin/sh
+# Bound on abandoned VMs: saves a script that hangs inside one C call four times over, then the
+# real UI, each once the client's log shows it dealt with the one before. The log must show three
+# abandonments and no fourth; the shot shows the last good list, greyed out, under "UI scripts
+# are off". `abandon.sh <out dir> [variant]`
+set -eu
+. "$(dirname "$0")/env.sh"
+out=$1 variant=${2:-normal}
+render_shots "$variant" "$0" "$@"
+mkdir -p "$out"
+script="$out/abandon.janet" log="$out/abandon.log"
+# Swapped whole, so the client never loads half a file.
+swap() { cat > "$script.new" && mv "$script.new" "$script"; }
+swap < "$here/ui/main.janet"
+# shot.sh becomes the client, so this is its pid. It is asked for its shot once the last step is
+# done; the seconds only bound a run whose step never comes.
+start_logged "$log" "$here/scripts/shot.sh" "$variant" "$out/abandon.png" --script "$script" --seconds 60
+client=$!
+step() { log_wait "$log" "$1" 1 30 || echo "abandon: no \"$1\" in $log"; }
+step "panel: loaded $script"
+for round in 1 2 3; do
+    { cat "$here/scripts/adversarial/eq_dag_hang.janet"; echo "# round $round"; } | swap
+    step "abandoned its thread ($round of 3)"
+done
+# With scripts off, no thread is left to read the file, so these two go unseen: there is no
+# fourth abandonment to wait for, and no load.
+{ cat "$here/scripts/adversarial/eq_dag_hang.janet"; echo "# round 4"; } | swap
+swap < "$here/ui/main.janet"
+ask_for_shot "$client"
+wait "$client"
+if grep -q 'abandoned its thread (3 of 3)' "$log" && ! grep -q '(4 of' "$log"; then
+    echo "abandon: ok"
+else
+    echo "abandon: FAILED, see $log"
+    exit 1
+fi
