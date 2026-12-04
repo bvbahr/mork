@@ -7,4 +7,4 @@ set -eu
 report=${1:-$out/frames/frames-$(hostname)-$(date +%Y%m%dT%H%M%S).tsv}
 [ $# -gt 0 ] && shift
 mkdir -p "$(dirname "$report")"
-"$here/scripts/display.sh" "$client_dir/actors-client" "$ACTORS_FIXTURES/mobs" --frames "$report" "$@"
+"$here/scripts/display.sh" --headless "$client_dir/actors-client" "$ACTORS_FIXTURES/mobs" --frames "$report" "$@"

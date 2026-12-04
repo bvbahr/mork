@@ -9,7 +9,7 @@ CARGO_TARGET_DIR = "{{ env.MORK_BUILD }}/actors/cargo"
 ACTORS_FIXTURES = "{{ env.MORK_BUILD }}/actors/fixtures"
 
 [tasks.setup]
-description = "Fetch the pinned C dependencies (sokol)"
+description = "Fetch the pinned C dependencies (sokol, Khronos' EGL headers)"
 run = "scripts/setup.sh"
 
 [tasks.fixtures]

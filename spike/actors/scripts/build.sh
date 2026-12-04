@@ -4,7 +4,9 @@
 # warnings as errors, and zig's cache skips what has not changed.
 set -eu
 . "$(dirname "$0")/env.sh"
-[ -s "$sokol/sokol_gfx.h" ] || { echo "build: no sokol in $sokol; run \`mise run setup\`" >&2; exit 1; }
+for header in "$sokol/sokol_gfx.h" "$egl_headers/EGL/egl.h"; do
+    [ -s "$header" ] || { echo "build: no $header; run \`mise run setup\`" >&2; exit 1; }
+done
 cd "$here"
 cargo build --quiet --release --workspace
 core_lib=$CARGO_TARGET_DIR/release/libactors_core.a
@@ -17,7 +19,8 @@ cc="zig cc -target $linux_target"
 opt="-O2 -g"
 # sokol_app's X11 and GL headers are the system's; zig's own libc headers stay first.
 system="-idirafter $(pkg-config --variable=includedir gl) -DSOKOL_GLCORE -DSOKOL_NO_ENTRY"
-includes="-I$sokol -I$include_dir"
+# Khronos' EGL headers, for the headless client, which loads libEGL at run time.
+includes="-I$sokol -I$include_dir -I$egl_headers"
 # sokol_app needs POSIX declarations such as clock_gettime, which strict C17 hides.
 vendor_c="-std=gnu17 -w $opt $includes $system"
 own_c="-std=gnu17 -Wall -Wextra -Werror $opt $includes $system"
@@ -30,7 +33,7 @@ compile() {
 }
 [ "$client_dir/obj/sokol_impl.o" -nt "$here/client/vendor/sokol_impl.c" ] ||
     compile "$vendor_c" "$here/client/vendor/sokol_impl.c" "$client_dir/obj/sokol_impl.o"
-client_sources="main crowd director render probe gpu_timer stats shot png"
+client_sources="main headless crowd director render probe gpu_timer stats shot png"
 for name in $client_sources api_test; do
     compile "$own_c" "$here/client/$name.c" "$client_dir/obj/$name.o"
 done

@@ -7,7 +7,6 @@
 #include "gl_direct.h"
 #include "shot.h"
 #include "sokol_gfx.h"
-#include "sokol_glue.h"
 
 enum { TEXELS = 4 };
 
@@ -51,7 +50,7 @@ static const char *fs =
     "out vec4 frag;\n"
     "void main() { frag = vec4(v_color, 1.0); }\n";
 
-ProbeResult probe_vertex_fetch(int width, int height) {
+ProbeResult probe_vertex_fetch(sg_pass target, int width, int height) {
     ProbeResult result = {
         .format_samples = sg_query_pixelformat(SG_PIXELFORMAT_RGBA32F).sample,
         .texels = TEXELS,
@@ -89,10 +88,9 @@ ProbeResult probe_vertex_fetch(int width, int height) {
     });
     sg_pipeline pipeline = sg_make_pipeline(&(sg_pipeline_desc){.shader = shader, .label = "probe pipeline"});
 
-    sg_begin_pass(&(sg_pass){
-        .action.colors[0] = {.load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 1}},
-        .swapchain = sglue_swapchain(),
-    });
+    target.action.colors[0] =
+        (sg_color_attachment_action){.load_action = SG_LOADACTION_CLEAR, .clear_value = {0, 0, 0, 1}};
+    sg_begin_pass(&target);
     sg_apply_pipeline(pipeline);
     sg_apply_bindings(&(sg_bindings){.views[0] = view, .samplers[0] = sampler});
     sg_draw(0, 6, TEXELS);
