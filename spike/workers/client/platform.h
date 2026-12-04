@@ -1,0 +1,19 @@
+#ifndef MORK_CLIENT_PLATFORM_H
+#define MORK_CLIENT_PLATFORM_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* The client owns every byte the core uses; this is where they come from. */
+
+/* Returns a zero-filled block of `bytes`, aligned to `alignment`, or NULL. Pages are not
+   touched until used, so resident memory shows what the core really wrote. */
+void *block_alloc(size_t bytes, size_t alignment);
+void block_free(void *block, size_t bytes);
+
+void sleep_us(unsigned microseconds);
+
+/* Resident set size of this process in bytes, or 0 when unknown. */
+size_t resident_bytes(void);
+
+#endif

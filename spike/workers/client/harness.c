@@ -1,0 +1,124 @@
+#include "harness.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "platform.h"
+
+/* Under ASan the guards are poisoned too, so a stray write by the core is reported with its
+   own stack instead of being found afterwards. */
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/asan_interface.h>
+#else
+#define ASAN_POISON_MEMORY_REGION(address, bytes) ((void)(address), (void)(bytes))
+#define ASAN_UNPOISON_MEMORY_REGION(address, bytes) ((void)(address), (void)(bytes))
+#endif
+
+#define MAX_CLOSE_PUMPS 5000000
+
+static unsigned char *guard_before(const Harness *harness)
+{
+    return harness->session_allocation;
+}
+
+static unsigned char *guard_after(const Harness *harness)
+{
+    return (unsigned char *)harness->session + harness->session_bytes;
+}
+
+bool harness_start(Harness *harness, unsigned workers)
+{
+    memset(harness, 0, sizeof *harness);
+    MorkConfig config = { .api_version = MORK_API_VERSION, .worker_threads = workers };
+    MorkFootprint footprint = mork_core_footprint(&config);
+    if (footprint.bytes == 0) {
+        return false;
+    }
+    harness->process_bytes = footprint.bytes;
+    harness->process_block = block_alloc(footprint.bytes, footprint.alignment);
+    if (harness->process_block == NULL) {
+        return false;
+    }
+    harness->core = mork_core_init(harness->process_block, footprint.bytes, &config);
+    return harness->core != NULL;
+}
+
+void harness_stop(Harness *harness)
+{
+    if (harness->core != NULL) {
+        mork_core_shutdown(harness->core);
+    }
+    block_free(harness->process_block, harness->process_bytes);
+    memset(harness, 0, sizeof *harness);
+}
+
+bool harness_open(Harness *harness, MorkSessionSpec spec)
+{
+    MorkFootprint footprint = mork_core_session_footprint(harness->core, &spec);
+    if (footprint.bytes == 0) {
+        return false;
+    }
+    /* The lent part starts one guard in, which keeps its alignment as long as the guard is a
+       multiple of it. */
+    harness->session_allocation_bytes = footprint.bytes + 2 * GUARD_BYTES;
+    harness->session_allocation = block_alloc(harness->session_allocation_bytes, footprint.alignment);
+    if (harness->session_allocation == NULL) {
+        return false;
+    }
+    harness->session = (char *)harness->session_allocation + GUARD_BYTES;
+    harness->session_bytes = footprint.bytes;
+    harness->spec = spec;
+    memset(guard_before(harness), GUARD_PATTERN, GUARD_BYTES);
+    memset(guard_after(harness), GUARD_PATTERN, GUARD_BYTES);
+    ASAN_POISON_MEMORY_REGION(guard_before(harness), GUARD_BYTES);
+    ASAN_POISON_MEMORY_REGION(guard_after(harness), GUARD_BYTES);
+    return mork_core_session_begin(harness->core, harness->session, footprint.bytes, &spec) == MorkResult_Ok
+        && mork_core_freeze(harness->core) == MorkResult_Ok;
+}
+
+const MorkView *harness_pump(Harness *harness)
+{
+    mork_core_pump(harness->core);
+    return mork_core_view(harness->core);
+}
+
+/* Unpoisons the guards, since the block is about to be freed, and checks them. */
+static bool guards_intact(const Harness *harness)
+{
+    const unsigned char *before = guard_before(harness);
+    const unsigned char *after = guard_after(harness);
+    ASAN_UNPOISON_MEMORY_REGION(before, GUARD_BYTES);
+    ASAN_UNPOISON_MEMORY_REGION(after, GUARD_BYTES);
+    for (size_t i = 0; i < GUARD_BYTES; i++) {
+        if (before[i] != GUARD_PATTERN || after[i] != GUARD_PATTERN) {
+            return false;
+        }
+    }
+    return true;
+}
+
+uint64_t harness_close(Harness *harness)
+{
+    uint64_t started = mork_core_now_ns();
+    if (mork_core_disconnect(harness->core) != MorkResult_Ok) {
+        fprintf(stderr, "harness: disconnect refused\n");
+        exit(1);
+    }
+    int pumps = 0;
+    while (harness_pump(harness)->state != MorkSessionState_Closed) {
+        if (++pumps > MAX_CLOSE_PUMPS) {
+            fprintf(stderr, "harness: the session never closed\n");
+            exit(1);
+        }
+    }
+    uint64_t elapsed = mork_core_now_ns() - started;
+    if (!guards_intact(harness)) {
+        fprintf(stderr, "harness: the core wrote outside the session block\n");
+        exit(1);
+    }
+    block_free(harness->session_allocation, harness->session_allocation_bytes);
+    harness->session_allocation = NULL;
+    harness->session = NULL;
+    return elapsed;
+}

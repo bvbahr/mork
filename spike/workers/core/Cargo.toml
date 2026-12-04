@@ -1,0 +1,15 @@
+[package]
+name = "mork-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "mork_core"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# Exposes mork_core_debug_allocate to C: a positive control for the allocation counters.
+debug-api = []
+
+# No dependencies: the pattern needs only std threads, a mutex and atomics.
