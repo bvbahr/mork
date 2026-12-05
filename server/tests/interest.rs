@@ -43,8 +43,11 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
 /// Where the walk starts, a chunk above the ground of the shipped world, and how far along x it goes.
 const START: ChunkPos = ChunkPos::new(0, 1, 0);
 const WALKED_CHUNKS: i32 = 24;
-/// The pumps between the steps of the run, too few for a window to arrive in.
-const RUN_PUMPS_PER_CHUNK: u32 = 3;
+/// How far the view leaps each time in the run that follows the walk, in chunks, and how many
+/// leaps it makes: each is to a window that shares nothing with the one before, a pump after it
+/// was asked for, so chunks are let go before the server's answer for them has come.
+const LEAP: i32 = 2 * RADIUS.cast_signed() + 2;
+const LEAPS: i32 = 40;
 
 fn serialized() -> MutexGuard<'static, ()> {
     static NAMED: Once = Once::new();
@@ -174,26 +177,25 @@ fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothi
     let walk_took = started.elapsed();
     let let_go_walking = walker.client.view().world.chunks_let_go;
     // A run: the view moves on before its window arrives, so chunks are let go while they are
-    // on their way and while the workers build and mesh them.
-    for step in 1..=WALKED_CHUNKS {
-        walker.client.look_from(ChunkPos::new(START.x + WALKED_CHUNKS + step, START.y, START.z), RADIUS);
-        for _ in 0..RUN_PUMPS_PER_CHUNK {
-            walker.pump();
-        }
+    // on their way, and their answers arrive for nobody.
+    for leap in 1..=LEAPS {
+        walker.client.look_from(ChunkPos::new(START.x + WALKED_CHUNKS + leap * LEAP, START.y, START.z), RADIUS);
+        walker.pump();
     }
     let world = walker.until_the_view_is_there("the window at the end of the run");
 
     let stats = server.stats();
     let owners_after = (group_allocations(Group::Sim), group_allocations(Group::Generation));
     println!(
-        "a view of {} chunks walked {WALKED_CHUNKS} chunks in {walk_took:?} and ran {WALKED_CHUNKS} more: {} pumps made \
-         {} allocations; the most held was {:?} of {SPEC:?}; {} chunks let go ({let_go_walking} walking); the server \
-         served {} chunks and dropped {} answers; mesh jobs {}",
+        "a view of {} chunks walked {WALKED_CHUNKS} chunks in {walk_took:?} and leapt {LEAPS} times: {} pumps made \
+         {} allocations; the most held was {:?} of {SPEC:?}; {} chunks let go ({let_go_walking} walking), {} jobs \
+         orphaned; the server served {} chunks and dropped {} answers; mesh jobs {}",
         world.view_chunks,
         walker.pumps,
         walker.allocations,
         walker.most,
         world.chunks_let_go,
+        world.jobs_orphaned,
         stats.chunks_served - served_before,
         stats.answers_dropped,
         walker.client.mesh_timing(),

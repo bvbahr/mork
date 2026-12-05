@@ -74,6 +74,9 @@ pub struct MorkWorldStats {
     pub view_meshed: u32,
     /// Chunks the client has let go.
     pub chunks_let_go: u64,
+    /// Jobs whose chunk or column was let go while they were under way: work the workers were
+    /// told not to bother with, or had done already for nothing.
+    pub jobs_orphaned: u64,
     /// Edits applied to a held chunk without fetching it again.
     pub edits_applied: u64,
     /// Whole chunks asked for again: a gap in the edits, or a build that did not come out right.
@@ -950,6 +953,8 @@ impl Replica {
         };
         let entry = &mut self.tables.entries[index];
         entry.asked_full = false;
+        // A refusal the chunk had was of a want before the one this answers.
+        entry.refused = None;
         if entry.server.is_none_or(|known| state.version >= known.version) {
             entry.server = Some(state);
         }
@@ -1239,6 +1244,7 @@ impl Replica {
         let ready = self.api.state(task) == SlotState::Ready;
         if owner == NO_ENTRY {
             // The chunk was let go while it was meshed: the pages its mesh took were never drawn.
+            self.stats.jobs_orphaned += 1;
             if ready {
                 self.api.free_pages(self.api.mesh(mesh).first_page);
             }
@@ -1281,6 +1287,7 @@ impl Replica {
         let record = &mut self.tables.columns[column as usize];
         record.inflight = false;
         if record.life == Life::Dying {
+            self.stats.jobs_orphaned += 1;
             self.bury_column(column);
             return;
         }
@@ -1330,6 +1337,7 @@ impl Replica {
         }
         if owner == NO_ENTRY {
             // The chunk was let go while it was built.
+            self.stats.jobs_orphaned += 1;
             self.give_back(slot);
             return;
         }
@@ -1446,8 +1454,12 @@ mod tests {
     const VIEW_SPEC: MorkSessionSpec =
         MorkSessionSpec { resident_chunks: 30, spare_slots: 1, actors: 0, columns: 30, mesh_pages: 8 };
 
-    #[allow(unsafe_code)]
     fn replica_of(spec: &MorkSessionSpec) -> Replica {
+        replica_and_pool(spec).0
+    }
+
+    #[allow(unsafe_code)]
+    fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let announcement = MorkAnnouncement { block_kinds: 9, ..MorkAnnouncement::default() };
         let size = footprint(spec, &announcement).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
@@ -1455,10 +1467,13 @@ mod tests {
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and never freed.
         let session = unsafe { Session::init(block, size, spec, &announcement, &MorkBlockTable::default()) };
+        let session = session.expect("fits");
         // SAFETY: the one handle, and the block outlives it.
-        let api = unsafe { ApiSide::new(session.expect("fits")) };
+        let api = unsafe { ApiSide::new(session) };
         let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
-        Replica::new(shared, pool, api, 1, spec)
+        // SAFETY: the session is never freed. No worker serves it unless a test starts one.
+        pool.attach(unsafe { session.as_ref() });
+        (Replica::new(shared, pool, api, 1, spec), &*pool)
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
@@ -1716,6 +1731,17 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_ends_a_refusal_of_an_earlier_want() {
+        let mut replica = wanting();
+        replica.on_event(Event::Refused { pos: ORIGIN, reason: Refusal::TooManyFollowed });
+        assert_eq!(replica.stats().wants_refused, 1);
+        // Let go and wanted again, the server follows it: the refusal was the first want's.
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: ChunkState { version: 0, hash: 0 }, parcel: None });
+        let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        assert!(entry.refused.is_none() && entry.inflight.is_some(), "the chunk is being built");
+    }
+
+    #[test]
     fn a_view_is_walked_from_its_centre_out() {
         let mut view = View { centre: ChunkPos::new(5, 0, -5), radius: 1, chunks: 0, ring: 0, at: 0 };
         assert_eq!(view.next(), Some(view.centre));
@@ -1787,5 +1813,89 @@ mod tests {
         assert_eq!(replica.look_from(ORIGIN, 0), Ok(()));
         let mut narrow = replica_of(&MorkSessionSpec { columns: 24, ..VIEW_SPEC });
         assert_eq!(narrow.look_from(ORIGIN, 1), Err(TooWide), "the window is lit from 25 columns");
+    }
+
+    /// Advances until `done`, while a worker serves the replica's jobs.
+    fn advance_until(replica: &mut Replica, what: &str, done: impl Fn(&Replica) -> bool) {
+        let started = std::time::Instant::now();
+        while !done(replica) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "gave up waiting for {what}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            replica.advance();
+        }
+    }
+
+    #[test]
+    fn jobs_under_way_for_what_is_let_go_give_back_all_they_held() {
+        // The workers time their jobs by the core's clock, which a core starts when it is made.
+        clock::start();
+        // Pages enough for the mesh of a chunk of the ground.
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        // The chunk as the seed makes it, which is the state the server tells of one never edited.
+        let mut generated = crate::world::chunk::air();
+        crate::world::worldgen::Generator::new().generate_chunk(1, ORIGIN, &mut generated);
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        let all_free = (free(&replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
+        let free_of =
+            |replica: &Replica| (free(replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
+
+        // Let go while its first job is under way: the completion is taken only by an advance, so
+        // the job is an orphan whether or not the worker was done with it.
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        assert_eq!(replica.tables.free_slots.len(), all_free.1 - 1, "the chunk is being built");
+        replica.unwant(ORIGIN).expect("queue room");
+        advance_until(&mut replica, "the orphaned chunk job", |replica| replica.stats().jobs_orphaned == 1);
+        assert_eq!(free_of(&replica), all_free);
+
+        // Held and drawn, then let go while it is meshed again.
+        let drawn = |replica: &mut Replica| {
+            replica.want(ORIGIN).expect("room");
+            replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+            for c in 0..NEIGHBOUR_COLUMNS {
+                let [x, z] = neighbour_column_offset(c);
+                let state = ColumnState { version: 0, hash: 0 };
+                replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+            }
+            advance_until(replica, "the chunk's mesh", |replica| replica.mesh_version(ORIGIN) == Some(0));
+            assert!(replica.stats().pages_live > 0, "the ground has faces to draw");
+        };
+        let settled = |replica: &mut Replica, orphaned: u64| {
+            advance_until(replica, "the orphaned job", |replica| replica.stats().jobs_orphaned == orphaned);
+            advance_until(replica, "the records to come back", |replica| replica.dying_columns == 0);
+            assert_eq!(free_of(replica), all_free);
+            assert_eq!(replica.stats().pages_live, 0, "no page of a chunk let go is drawn");
+            assert!(replica.tables.pins.iter().all(|&pins| pins == 0) && !replica.tables.retired.contains(&true));
+            assert!(replica.tables.columns.iter().all(|column| column.life == Life::Free && column.pins == 0));
+        };
+        drawn(&mut replica);
+        let index = u32::try_from(replica.entry_of(ORIGIN).expect("wanted")).expect("small");
+        replica.tables.entries[index as usize].drawing.due = true;
+        replica.list(index);
+        replica.advance();
+        assert!(replica.tables.entries[index as usize].drawing.job.is_some(), "the chunk is being meshed again");
+        replica.unwant(ORIGIN).expect("queue room");
+        settled(&mut replica, 2);
+
+        // And while the tops of a column it is lit from are found anew.
+        drawn(&mut replica);
+        answer(&mut replica, 1, &roofed(40));
+        assert!(home(&replica).inflight, "the column's tops are being found");
+        replica.unwant(ORIGIN).expect("queue room");
+        settled(&mut replica, 3);
+
+        // And while an edit of it is built from the chunk held, which the job reads until it is done.
+        drawn(&mut replica);
+        let source = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].resident.expect("held").slot;
+        // The job is an orphan before its result is looked at, so the edit's hash is never compared.
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block: 1, hash: 0 }));
+        assert_eq!(replica.tables.pins[source as usize], 1, "the edit reads the chunk held");
+        replica.unwant(ORIGIN).expect("queue room");
+        assert!(replica.tables.retired[source as usize], "what the job reads is kept until it is done");
+        settled(&mut replica, 4);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
     }
 }

@@ -827,8 +827,8 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
 /// How far the shipped view is walked, in chunks, and the frames each chunk of the way takes: a
-/// chunk in half a second is 32 m/s, several times as fast as a player walks, so that play asks
-/// less of the stream and the workers than this does.
+/// chunk in half a second is some three times as fast as a player walks, so that play asks less
+/// of the stream and the workers than this does.
 const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
 /// No system of the main thread takes longer in a frame (D-CBCY4M2MH23FPM7A), which the pump is
