@@ -3,7 +3,6 @@
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "platform.h"
@@ -24,8 +23,7 @@ static void visit_log(Visit *visit, const char *format, ...)
 /* Sets what each attempt at the visit starts from; the log runs on across them. */
 static void begin(Visit *visit)
 {
-    visit->shell = 0;
-    visit->in_shell = 0;
+    memcpy(visit->centre, visit->settings->visit_centre, sizeof visit->centre);
     visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
     visit->connect_ns = 0;
     visit->first_chunk = false;
@@ -46,7 +44,6 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->settings = settings;
     visit->spec = settings->session;
     visit->refusal_texts = settings->refusal_texts;
-    memcpy(visit->centre, settings->visit_centre, sizeof visit->centre);
     visit->radius = settings->visit_radius;
     begin(visit);
 }
@@ -74,13 +71,6 @@ void visit_release(Visit *visit)
         report_block_freed(visit->session_bytes);
         visit->session_block = nullptr;
     }
-}
-
-/* The content check has bounded the cube by the session's resident chunks, so its count fits. */
-static uint32_t chunks_wanted(const Visit *visit)
-{
-    uint32_t edge = 2 * visit->radius + 1;
-    return edge * edge * edge;
 }
 
 const char *visit_log_line(const Visit *visit, int i)
@@ -138,41 +128,27 @@ static void declined(Visit *visit, const MorkView *view)
     fail(visit, "the server refused the join");
 }
 
-static int32_t max3(int32_t a, int32_t b, int32_t c)
+/* Tells the core where the visit looks from: it wants the chunks around there, nearest first, and
+   lets go those left behind. False, after failing the visit, when the core refuses. */
+static bool look(Visit *visit)
 {
-    int32_t ab = a > b ? a : b;
-    return ab > c ? ab : c;
-}
-
-/* Asks for the chunks not yet asked for, a shell of the cube at a time from its centre out, so the
-   nearest arrive first, until the core's queue is full; the next step asks for more. False, after
-   failing the visit, on any other refusal. */
-static bool want_more(Visit *visit)
-{
-    for (; visit->shell <= (int32_t)visit->radius; visit->shell++, visit->in_shell = 0) {
-        int32_t shell = visit->shell;
-        int32_t edge = 2 * shell + 1;
-        for (; visit->in_shell < edge * edge * edge; visit->in_shell++) {
-            int32_t i = visit->in_shell;
-            int32_t x = i % edge - shell, y = i / edge % edge - shell, z = i / (edge * edge) - shell;
-            if (max3(abs(x), abs(y), abs(z)) != shell) {
-                continue;
-            }
-            MorkResult wanted =
-                mork_core_want_chunk(visit->core, visit->centre[0] + x, visit->centre[1] + y, visit->centre[2] + z);
-            if (wanted == MorkResult_QueueFull) {
-                return true;
-            }
-            if (wanted != MorkResult_Ok) {
-                fail(visit, "the core refused a chunk");
-                return false;
-            }
-        }
+    const int32_t *centre = visit->centre;
+    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->radius) != MorkResult_Ok) {
+        fail(visit, "the core refused the view");
+        return false;
     }
     return true;
 }
 
-/* Gives the core a block for the session, and starts asking for the visit's chunks. False, after
+void visit_look_from(Visit *visit, const int32_t chunk[3])
+{
+    if (visit->stage == VISIT_LISTEN && memcmp(visit->centre, chunk, sizeof visit->centre) != 0) {
+        memcpy(visit->centre, chunk, sizeof visit->centre);
+        look(visit);
+    }
+}
+
+/* Gives the core a block for the session, and looks from the visit's centre. False, after
    failing the visit, on any refusal; a block given stays the visit's to free. */
 static bool open_session(Visit *visit, const MorkView *view)
 {
@@ -196,9 +172,9 @@ static bool open_session(Visit *visit, const MorkView *view)
     }
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
-    visit_log(visit, "holding a session of %" PRIu64 " bytes, wanting %" PRIu32 " chunks", visit->session_bytes,
-              chunks_wanted(visit));
-    return want_more(visit);
+    visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way",
+              visit->session_bytes, visit->radius);
+    return look(visit);
 }
 
 static void listen_step(Visit *visit, const MorkView *view)
@@ -215,15 +191,12 @@ static void listen_step(Visit *visit, const MorkView *view)
         fail(visit, "the server refused a chunk");
         return;
     }
-    if (!want_more(visit)) {
-        return;
-    }
     if (!visit->first_chunk && view->world.chunks_resident > 0) {
         visit->first_chunk = true;
         report_mark("connect-to-first-chunk", visit->connect_ns);
     }
-    /* Playable until slice 6 says more: every chunk the visit wants is in. */
-    if (!visit->playable && view->world.chunks_resident >= chunks_wanted(visit)) {
+    /* Playable until slice 6 says more: every chunk the view shows is in. */
+    if (!visit->playable && view->world.view_chunks > 0 && view->world.view_resident >= view->world.view_chunks) {
         visit->playable = true;
         report_mark("connect-to-playable", visit->connect_ns);
     }

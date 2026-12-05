@@ -7,7 +7,8 @@
 
 /* A visit is the whole of what this client does with a server so far: connect, hold a session's
    chunks while listening to some ticks, leave in an orderly way. Both mains drive it; call
-   visit_step after every pump. */
+   visit_step after every pump. The chunks it holds are those around where it looks from, which is
+   the content's centre until it is told otherwise. */
 
 constexpr int VISIT_LOG_LINES = 16;
 /* Wide enough for a refusal's text, which is what a player most needs to read whole. */
@@ -30,14 +31,12 @@ typedef struct Visit {
     MorkSessionSpec spec;
     /* What the player is told when the join is refused, indexed by the view's refusal code. */
     const MorkText *refusal_texts;
+    /* The chunk the visit looks from, and how many chunks each way it sees. */
     int32_t centre[3];
     uint32_t radius;
-    /* The next chunk to ask for: its shell of the cube, and its index in the cube that shell bounds. */
-    int32_t shell;
-    int32_t in_shell;
     uint64_t deadline_ms;
     /* When the client asked to connect, for the marks of its first chunk and of when it could
-       play, which is once it holds every chunk it wants. */
+       play, which is once it holds every chunk its view shows. */
     uint64_t connect_ns;
     bool first_chunk;
     bool playable;
@@ -60,6 +59,9 @@ typedef struct Visit {
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
                 const MorkSettings *settings);
 void visit_step(Visit *visit);
+/* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
+   while the visit holds no session. A refusal fails the visit. */
+void visit_look_from(Visit *visit, const int32_t chunk[3]);
 bool visit_done(const Visit *visit);
 /* A visit that ended before the server let the client in holds nothing, so it can begin again. */
 bool visit_can_retry(const Visit *visit);
