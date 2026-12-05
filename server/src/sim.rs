@@ -194,6 +194,9 @@ impl Client {
     /// walk is over the client's own columns, which the content bounds, and never over every
     /// column the edits have changed.
     fn next_column_digests(&mut self, count: usize, sky: &SkyStore, out: &mut [ColumnDigest]) -> usize {
+        if sky.is_empty() {
+            return 0;
+        }
         let mut written = 0;
         for _ in 0..self.column_len {
             if written == count {

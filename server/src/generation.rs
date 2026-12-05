@@ -145,9 +145,10 @@ fn build(generator: &mut Generator, seed: u64, answer: &mut Answer) {
             }
         }
         AnswerKind::Edited => codec::encode(&answer.blocks, &mut answer.payload),
-        AnswerKind::Refused(_) => {}
         // The sim has these in hand and delivers them where they were asked for; none is queued.
-        AnswerKind::Column | AnswerKind::ColumnRefused(_) => unreachable!("the sim builds a column's answer itself"),
+        AnswerKind::Refused(_) | AnswerKind::Column | AnswerKind::ColumnRefused(_) => {
+            unreachable!("the sim answers a refusal and a column itself")
+        }
     }
 }
 

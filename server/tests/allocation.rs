@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use mork_capi::state::MorkConnState;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::{LAMP, STONE};
+use mork_core::world::block::{AIR, LAMP, STONE};
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{Server, threads};
@@ -155,6 +155,8 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         server.edit(VoxelPos::new(3 + x, 5, 7), LAMP).expect("the edit is allowed").expect("the voxel changes");
         server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), STONE).expect("the edit is allowed");
         assert_ne!(server.column_state(ColumnPos::new(0, 0)), UNTOUCHED, "a stone above the ground moved a height");
+        // Taking it away finds the top below it again, which the sim does by reading what it holds.
+        server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), AIR).expect("the edit is allowed");
         let mut floor = i64::MAX;
         for client in &mut clients {
             walk_to(client, x);
@@ -242,6 +244,16 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
         pump(&mut client);
     }
     // The neighbours the edit's light may reach are meshed again after it.
+    for _ in 0..REMESH_PUMPS {
+        pump(&mut client);
+    }
+    // Taking the stone away lowers the height again, which is applied the same way.
+    server.edit(VoxelPos::new(21, ABOVE_GROUND + 16, 21), AIR).expect("the edit is allowed");
+    let lowered = server.column_state(column);
+    while client.column_state(column) != Some(lowered) {
+        assert!(started.elapsed() < MESHED_WITHIN, "the lowered height was not applied");
+        pump(&mut client);
+    }
     for _ in 0..REMESH_PUMPS {
         pump(&mut client);
     }
