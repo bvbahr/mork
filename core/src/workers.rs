@@ -88,6 +88,8 @@ pub struct Pool {
     latency: Histogram,
     /// How long mesh jobs ran: what a chunk costs to light and mesh.
     meshing: Histogram,
+    /// How long column jobs ran: what finding a column's tops costs, as an edit's relight begins.
+    topping: Histogram,
 }
 
 impl Default for Pool {
@@ -109,6 +111,7 @@ impl Pool {
             service: Histogram::default(),
             latency: Histogram::default(),
             meshing: Histogram::default(),
+            topping: Histogram::default(),
         }
     }
 
@@ -183,6 +186,11 @@ impl Pool {
         self.meshing.summary()
     }
 
+    /// How long column jobs ran, summed up in place.
+    pub fn topping(&self) -> MorkSummary {
+        self.topping.summary()
+    }
+
     fn next_job(&self) -> Option<Task> {
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
         loop {
@@ -248,8 +256,10 @@ fn work(pool: &Pool, inbox: &Inbox) {
         let finished = clock::now_ns();
         let took = Duration::from_nanos(finished - started);
         pool.service.record(took);
-        if matches!(work, Some(Work::Mesh)) {
-            pool.meshing.record(took);
+        match work {
+            Some(Work::Mesh) => pool.meshing.record(took),
+            Some(Work::Column) => pool.topping.record(took),
+            Some(Work::Chunk(_)) | None => {}
         }
         pool.latency.record(Duration::from_nanos(finished.saturating_sub(session.requested_ns(task))));
         // Counted first, so a client that sees the completion also sees it in the stats.

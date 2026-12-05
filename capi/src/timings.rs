@@ -57,11 +57,13 @@ pub enum MorkTiming {
     /// The UI script thread's CPU on one script frame: the script's call, its tree's build and the
     /// collection after it. The main thread records it when the frame's list arrives.
     UiScript = 16,
+    /// A worker's column job, from its start to its end: one chunk column's tops found anew.
+    ColumnJob = 17,
 }
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 17] = [
+    pub(crate) const ALL: [Self; 18] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -79,6 +81,7 @@ impl MorkTiming {
         Self::TerrainUpload,
         Self::Ui,
         Self::UiScript,
+        Self::ColumnJob,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -149,7 +152,8 @@ impl Timings {
             | MorkTiming::WorkerJob
             | MorkTiming::WorkerLatency
             | MorkTiming::ActorsPump
-            | MorkTiming::MeshJob => {
+            | MorkTiming::MeshJob
+            | MorkTiming::ColumnJob => {
                 return false;
             }
         };
@@ -175,6 +179,7 @@ impl Timings {
             MorkTiming::Ui => self.ui.summary(),
             MorkTiming::UiScript => self.ui_script.summary(),
             MorkTiming::MeshJob => pool.meshing(),
+            MorkTiming::ColumnJob => pool.topping(),
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,
         }
