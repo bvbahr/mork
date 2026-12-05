@@ -482,47 +482,95 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     assert_eq!(server.stats().sessions_ended_lost, 0);
 }
 
+/// The voxel an edit of a pass makes: a chunk of the pass's own for each, or a row of voxels that
+/// share chunks.
+type PassVoxel = fn(i32) -> VoxelPos;
+
+const EDIT_HEIGHT: i32 = 36;
+/// Far from every other scenario's chunks, so that each is untouched until a pass edits it.
+const FRESH_Z: i32 = 4096;
+
+fn in_a_fresh_chunk(n: i32) -> VoxelPos {
+    VoxelPos::new(n << 4, EDIT_HEIGHT, FRESH_Z)
+}
+
+fn in_a_row(n: i32) -> VoxelPos {
+    VoxelPos::new(n, EDIT_HEIGHT, 0)
+}
+
 /// What one edit costs the tick, with no client following: the edits are made one at a time, so
-/// the tick work above an idle tick's, spread over the edits, is the edit's own cost. The first
-/// pass has the chunks generated for it, the others find them held.
+/// the tick work above an idle tick's, spread over the edits, is the edit's own cost. It must fit
+/// the tick's budget shared among the requests a tick takes, which is how the cap is sized: an
+/// edit of a chunk never edited has the chunk generated first, and that is the worst of them.
 #[test]
-fn an_edit_costs_the_tick_a_small_part_of_its_budget() {
+fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::{AIR, STONE};
 
     const EDITS: i32 = 256;
-    const HEIGHT_VOXELS: i32 = 36;
-    const PASSES: [(&str, u16); 3] = [("first placing", STONE), ("taking away", AIR), ("placing again", STONE)];
-    const COST_LIMIT: Duration = Duration::from_millis(1);
+    const PASSES: [(&str, PassVoxel, u16); 4] = [
+        ("a fresh chunk each", in_a_fresh_chunk, STONE),
+        ("first placing in a row", in_a_row, STONE),
+        ("taking away", in_a_row, AIR),
+        ("placing again", in_a_row, STONE),
+    ];
+    let share = TICK_P99_LIMIT / support::desk_requests_per_tick();
 
     let server = start_server(TICK_HZ, None);
     // Idle ticks, for what a tick costs with no edit in it.
     std::thread::sleep(Duration::from_secs(2));
     let idle = server.stats().busy.mean();
-    let total = |server: &Server| {
+    let read = |server: &Server| {
         let busy = server.stats().busy;
-        (busy.mean() * u32::try_from(busy.count()).expect("few ticks"), busy.count())
+        (busy.total(), busy.count())
     };
-    for (pass, (what, block)) in PASSES.into_iter().enumerate() {
-        let ((before, ticks_before), started) = (total(&server), Instant::now());
-        for x in 0..EDITS {
-            server.edit(VoxelPos::new(x, HEIGHT_VOXELS, 0), block).expect("the edit is allowed");
+    for (what, voxel, block) in PASSES {
+        let ((before, ticks_before), started) = (read(&server), Instant::now());
+        for n in 0..EDITS {
+            server.edit(voxel(n), block).expect("the edit is allowed");
         }
-        let ((after, ticks_after), took) = (total(&server), started.elapsed());
+        let ((after, ticks_after), took) = (read(&server), started.elapsed());
         let ticks = u32::try_from(ticks_after - ticks_before).expect("few ticks");
         let cost = after.saturating_sub(before).saturating_sub(idle * ticks) / EDITS.unsigned_abs();
         println!(
-            "edit cost: pass {pass} ({what}): {cost:?} an edit over an idle tick's {idle:?}; {EDITS} edits in {took:?}"
+            "edit cost: {what}: {cost:?} an edit over an idle tick's {idle:?}, its share of the budget {share:?}; \
+             {EDITS} edits in {took:?}"
         );
-        assert!(cost <= COST_LIMIT, "an edit costs {cost:?}");
+        assert!(cost <= share, "an edit costs {cost:?}, more than its share {share:?}");
     }
     server.stop();
+}
+
+/// The worst tick the desk allows: as many edits as it takes, each to a chunk never edited, made
+/// together so that they share ticks.
+#[test]
+fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
+    use mork_core::world::block::STONE;
+
+    const ROUNDS: i32 = 12;
+    let at_once = i32::try_from(support::desk_requests_per_tick()).expect("a small cap");
+    let server = start_server(TICK_HZ, None);
+    for round in 0..ROUNDS {
+        std::thread::scope(|scope| {
+            for n in 0..at_once {
+                let at = in_a_fresh_chunk(round * at_once + n);
+                let server = &server;
+                scope.spawn(move || server.edit(at, STONE).expect("the edit is allowed"));
+            }
+        });
+    }
+    let stats = server.stop();
+    println!(
+        "edit cost: fresh chunks {at_once} at once: tick work {}; {} missed ticks",
+        stats.busy, stats.missed_ticks
+    );
+    assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// The skylight: a roof above what a client follows, which no chunk of it is ever sent for, darkens
 /// the client's terrain, and taking it away lights the terrain again, by the server's summaries
 /// and deltas of the column heights alone.
 mod roof {
-    use mork_core::metrics::MorkSummary;
     use mork_core::world::ColumnPos;
     use mork_core::world::block::{AIR, STONE};
     use mork_core::world::sky::UNTOUCHED;
@@ -645,19 +693,20 @@ mod roof {
         // What one edit costs the client's workers: the column's tops found anew and the chunks
         // its light reaches meshed again.
         let jobs = |client: &mut ScriptedClient| (client.column_timing(), client.mesh_timing());
-        let work_of = |summary: MorkSummary| summary.mean_us * summary.count;
         let (columns_before, meshes_before) = jobs(&mut client);
         let started = Instant::now();
         server.edit(VoxelPos::new(0, ROOF_Y, 0), STONE).expect("the edit is allowed");
         settled_light(&mut client, &server, "one voxel of roof", started);
         let (columns_after, meshes_after) = jobs(&mut client);
+        // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.
+        let (columns_made, meshes_made) = (
+            columns_after.count.saturating_sub(columns_before.count),
+            meshes_after.count.saturating_sub(meshes_before.count),
+        );
         println!(
-            "roof: one edit made {} column jobs ({} us of work) and {} mesh jobs ({} us of work); over the run a \
-             column job took {columns_after} and a mesh job {meshes_after}",
-            columns_after.count - columns_before.count,
-            work_of(columns_after) - work_of(columns_before),
-            meshes_after.count - meshes_before.count,
-            work_of(meshes_after) - work_of(meshes_before),
+            "roof: one edit made {columns_made} column jobs and {meshes_made} mesh jobs, about {} us of work; over the \
+             run a column job took {columns_after} and a mesh job {meshes_after}",
+            columns_made * columns_after.mean_us + meshes_made * meshes_after.mean_us,
         );
 
         let world = client.view().world;
