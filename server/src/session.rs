@@ -103,7 +103,8 @@ impl Ask {
     /// The ask a message makes, if it is one.
     fn of(message: &Message) -> Option<Self> {
         match *message {
-            Message::Want { pos, full } => Some(Self::Want(Want { pos, full })),
+            Message::Want { pos, full } => Some(Self::Want(Want::Chunk { pos, full })),
+            Message::WantColumn { column } => Some(Self::Want(Want::Column(column))),
             Message::Input { seq, tick, input } => Some(Self::Move(Move { seq, tick, input })),
             _ => None,
         }
@@ -187,15 +188,21 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<usize,
         let mut answer = slot.answer();
         match answer.kind {
             AnswerKind::Refused(reason) => Message::Refused { pos: answer.pos, reason },
+            AnswerKind::ColumnRefused(reason) => Message::ColumnRefused { column: answer.pos.column(), reason },
             AnswerKind::Generate { .. } | AnswerKind::Edited => Message::ChunkState {
                 pos: answer.pos,
+                state: answer.state,
+                payload: std::mem::take(&mut answer.payload),
+            },
+            AnswerKind::Column => Message::ColumnState {
+                column: answer.pos.column(),
                 state: answer.state,
                 payload: std::mem::take(&mut answer.payload),
             },
         }
     };
     let sent = session.send(&message).await;
-    if let Message::ChunkState { payload, .. } = message {
+    if let Message::ChunkState { payload, .. } | Message::ColumnState { payload, .. } = message {
         // The slot keeps the buffer it was built with.
         slot.answer().payload = payload;
     }

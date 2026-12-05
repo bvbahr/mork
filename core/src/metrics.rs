@@ -166,6 +166,12 @@ impl Distribution {
         Duration::from_micros(self.max_micros)
     }
 
+    /// Everything counted, summed: what a span of work took in all, as the difference of two reads.
+    #[must_use]
+    pub fn total(&self) -> Duration {
+        Duration::from_micros(self.total_micros)
+    }
+
     #[must_use]
     pub fn mean(&self) -> Duration {
         Duration::from_micros(self.total_micros.checked_div(self.count()).unwrap_or(0))

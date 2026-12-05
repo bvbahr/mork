@@ -2,21 +2,23 @@
 //!
 //! - the control stream (reliable, ordered): the client's `Hello`, `Join` or its own `Declined`,
 //!   `Want`s, `Input`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
-//!   answers each `Want`. A join runs
+//!   answers each `Want`, as `ColumnState` answers each `WantColumn`: the heights sky light starts
+//!   from, which a roof above everything a client holds still changes. A join runs
 //!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
 //!   client judges what the server is before it asks for a place, so a server allocates nothing
 //!   for a client that will not stay and can count why each one left; a server with no place left
 //!   answers the `Join` with `Declined` where it would have sent `Welcome`;
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Actors` snapshot per
 //!   tick of the actors near the client, an `Edit` per edit of a chunk the client wants, and
-//!   `Digests` of the chunks it wants.
+//!   `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a height in a column
+//!   it wants, and `ColumnDigests` of the columns it wants whose heights an edit has changed.
 //!
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
 //! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
 //! which says all of it again. Inputs ride the control stream: they are few and small, and one that
 //! arrived out of order or not at all would be a different walk. A message is a tag byte and a body
-//! whose length the tag fixes, except `ChunkState` and `Actors`, whose trailing length is in their
-//! bodies and bounded.
+//! whose length the tag fixes, except `ChunkState`, `ColumnState` and `Actors`, whose trailing
+//! length is in their bodies and bounded.
 //!
 //! The protocol version travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
 //! another version is answered with `Declined`, a reason it can show, where a refused ALPN could
@@ -32,10 +34,12 @@ use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MoveInput};
 use crate::world::block::BlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
-use crate::world::coords::ChunkPos;
+use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y};
+use crate::world::light::NO_TOP;
+use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -45,8 +49,14 @@ const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 4 * 3 + 8 * 2 + 1 + MORK
 /// The most digests one datagram carries, so it fits a QUIC datagram with room to spare.
 pub const MAX_DIGESTS: usize = 40;
 const CHUNK_POS_BYTES: usize = 12;
+const COLUMN_POS_BYTES: usize = 8;
 const STATE_BYTES: usize = 12;
 const DIGEST_BYTES: usize = CHUNK_POS_BYTES + STATE_BYTES;
+const COLUMN_DIGEST_BYTES: usize = COLUMN_POS_BYTES + STATE_BYTES;
+/// A column state's payload length: the heights are far fewer bytes than a chunk, so sixteen bits.
+const HEIGHTS_LEN_BYTES: usize = 2;
+const _: () = assert!(COLUMN_DIGEST_BYTES <= DIGEST_BYTES, "a datagram of column digests fits the buffer of digests");
+const _: () = assert!(MAX_HEIGHTS_BYTES <= u16::MAX as usize);
 
 /// The most bytes a datagram the server sends takes: a full `Digests`, which the tick, an edit and
 /// a full `Actors` are all smaller than, so a fixed buffer of this size holds any of them.
@@ -85,20 +95,20 @@ impl CloseCode {
     }
 }
 
-/// Why the server will not serve a chunk the client asked for. The client is told, so it can stop
-/// waiting for the chunk, and is not disconnected: a refusal is an answer, not a violation.
+/// Why the server will not serve a chunk or a column the client asked for. The client is told, so
+/// it can stop waiting for it, and is not disconnected: a refusal is an answer, not a violation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Refusal {
-    /// The chunk lies outside the world.
+    /// What was asked for lies outside the world.
     OutOfWorld = 1,
-    /// The client already follows as many chunks as the server allows one client.
-    TooManyChunks = 2,
+    /// The client already follows as many chunks, or as many columns, as the server allows one client.
+    TooManyFollowed = 2,
 }
 
 impl Refusal {
     fn from_byte(byte: u8) -> Option<Self> {
-        [Self::OutOfWorld, Self::TooManyChunks].into_iter().find(|reason| *reason as u8 == byte)
+        [Self::OutOfWorld, Self::TooManyFollowed].into_iter().find(|reason| *reason as u8 == byte)
     }
 }
 
@@ -140,6 +150,12 @@ impl JoinRefusal {
 pub struct ChunkDigest {
     pub pos: ChunkPos,
     pub state: ChunkState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ColumnDigest {
+    pub column: ColumnPos,
+    pub state: ColumnState,
 }
 
 /// One actor as the server tells it.
@@ -229,11 +245,28 @@ pub enum Message {
         pos: ChunkPos,
         reason: Refusal,
     },
+    /// Asks for the heights of a chunk column, and for their changes and digests from then on.
+    WantColumn {
+        column: ColumnPos,
+    },
+    /// The answer to a `WantColumn`: the state, and the heights the edits made unless they are the seed's.
+    ColumnState {
+        column: ColumnPos,
+        state: ColumnState,
+        payload: Vec<u8>,
+    },
+    /// The answer to a `WantColumn` the server will not serve.
+    ColumnRefused {
+        column: ColumnPos,
+        reason: Refusal,
+    },
     Tick {
         tick: u64,
     },
     Edit(EditEvent),
+    ColumnEdit(ColumnEdit),
     Digests(Vec<ChunkDigest>),
+    ColumnDigests(Vec<ColumnDigest>),
     /// The actors near the client, all of them as of `tick`: one the client knows and this does not
     /// list is gone from where it can be seen.
     Actors {
@@ -247,6 +280,14 @@ pub enum Message {
 pub struct ChunkAnswer<'a> {
     pub pos: ChunkPos,
     pub state: ChunkState,
+    pub payload: &'a [u8],
+}
+
+/// A `ColumnState` read in place.
+#[derive(Clone, Copy, Debug)]
+pub struct ColumnAnswer<'a> {
+    pub column: ColumnPos,
+    pub state: ColumnState,
     pub payload: &'a [u8],
 }
 
@@ -267,6 +308,11 @@ pub enum Tag {
     Join = 12,
     Input = 13,
     Actors = 14,
+    WantColumn = 15,
+    ColumnState = 16,
+    ColumnRefused = 17,
+    ColumnEdit = 18,
+    ColumnDigests = 19,
 }
 
 impl Tag {
@@ -286,6 +332,11 @@ impl Tag {
             Self::Join,
             Self::Input,
             Self::Actors,
+            Self::WantColumn,
+            Self::ColumnState,
+            Self::ColumnRefused,
+            Self::ColumnEdit,
+            Self::ColumnDigests,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -296,8 +347,12 @@ impl Tag {
         match self {
             Self::Bye | Self::Join => 0,
             Self::Hello => 4,
-            Self::Declined | Self::Digests => 1,
+            Self::Declined | Self::Digests | Self::ColumnDigests => 1,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
+            Self::WantColumn => COLUMN_POS_BYTES,
+            Self::ColumnRefused => COLUMN_POS_BYTES + 1,
+            Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
+            Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
             Self::Welcome => 4 + 8 + 8 + 2 + 4,
             Self::Input => 4 + 8 + 1 + 1 + 2 + 1,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
@@ -316,9 +371,18 @@ impl Tag {
                 let len = usize::try_from(u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?)).ok()?;
                 (len <= MAX_ENCODED_BYTES).then_some(len)
             }
+            Self::ColumnState => {
+                let at = Self::ColumnState.fixed_body_len() - HEIGHTS_LEN_BYTES;
+                let len = usize::from(u16::from_le_bytes(body.get(at..at + HEIGHTS_LEN_BYTES)?.try_into().ok()?));
+                (len <= MAX_HEIGHTS_BYTES).then_some(len)
+            }
             Self::Digests => {
                 let count = usize::from(*body.first()?);
                 (count <= MAX_DIGESTS).then_some(count * DIGEST_BYTES)
+            }
+            Self::ColumnDigests => {
+                let count = usize::from(*body.first()?);
+                (count <= MAX_DIGESTS).then_some(count * COLUMN_DIGEST_BYTES)
             }
             Self::Actors => {
                 let count = usize::from(*body.get(Self::Actors.fixed_body_len() - 1)?);
@@ -412,6 +476,10 @@ impl<'a> Reader<'a> {
         Some(ChunkPos::new(self.i32()?, self.i32()?, self.i32()?))
     }
 
+    fn column(&mut self) -> Option<ColumnPos> {
+        Some(ColumnPos::new(self.i32()?, self.i32()?))
+    }
+
     fn state(&mut self) -> Option<ChunkState> {
         Some(ChunkState { version: self.u32()?, hash: self.u64()? })
     }
@@ -451,9 +519,47 @@ fn put_pos(out: &mut impl BufMut, pos: ChunkPos) {
     }
 }
 
+fn put_column(out: &mut impl BufMut, column: ColumnPos) {
+    out.put_i32_le(column.x);
+    out.put_i32_le(column.z);
+}
+
 fn put_state(out: &mut impl BufMut, state: ChunkState) {
     out.put_u32_le(state.version);
     out.put_u64_le(state.hash);
+}
+
+/// Writes a `ColumnDigests` message of `digests`, which must not be more than `MAX_DIGESTS`.
+pub fn encode_column_digests(out: &mut impl BufMut, digests: &[ColumnDigest]) {
+    out.put_u8(Tag::ColumnDigests as u8);
+    out.put_u8(u8::try_from(digests.len()).expect("a datagram carries at most MAX_DIGESTS"));
+    for digest in digests {
+        put_column(out, digest.column);
+        put_state(out, digest.state);
+    }
+}
+
+/// The digests of a `ColumnDigests` message, read in place; `None` unless `bytes` is exactly one.
+pub fn column_digests_in(bytes: &[u8]) -> Option<impl Iterator<Item = ColumnDigest> + '_> {
+    let mut reader = Reader(bytes);
+    (Tag::from_byte(reader.u8()?)? == Tag::ColumnDigests).then_some(())?;
+    let count = usize::from(reader.u8()?);
+    (count <= MAX_DIGESTS && reader.0.len() == count * COLUMN_DIGEST_BYTES).then_some(())?;
+    Some((0..count).map(move |_| ColumnDigest {
+        column: reader.column().expect("the length was checked"),
+        state: reader.state().expect("the length was checked"),
+    }))
+}
+
+/// A `ColumnState` message read in place; `None` unless `bytes` is exactly one.
+pub fn column_answer_in(bytes: &[u8]) -> Option<ColumnAnswer<'_>> {
+    let mut reader = Reader(bytes);
+    (Tag::from_byte(reader.u8()?)? == Tag::ColumnState).then_some(())?;
+    let (column, state) = (reader.column()?, reader.state()?);
+    let len = usize::from(reader.u16()?);
+    (len <= MAX_HEIGHTS_BYTES).then_some(())?;
+    let payload = reader.take(len)?;
+    reader.0.is_empty().then_some(ColumnAnswer { column, state, payload })
 }
 
 /// An actor's flags byte: whether it stands on something, and above that bit its incarnation.
@@ -563,6 +669,11 @@ impl Message {
             Self::Edit(_) => Tag::Edit,
             Self::Digests(_) => Tag::Digests,
             Self::Refused { .. } => Tag::Refused,
+            Self::WantColumn { .. } => Tag::WantColumn,
+            Self::ColumnState { .. } => Tag::ColumnState,
+            Self::ColumnRefused { .. } => Tag::ColumnRefused,
+            Self::ColumnEdit(_) => Tag::ColumnEdit,
+            Self::ColumnDigests(_) => Tag::ColumnDigests,
             Self::Input { .. } => Tag::Input,
             Self::Actors { .. } => Tag::Actors,
         }
@@ -572,12 +683,31 @@ impl Message {
     pub fn encode_into(&self, out: &mut impl BufMut) {
         match self {
             Self::Digests(digests) => return encode_digests(out, digests),
+            Self::ColumnDigests(digests) => return encode_column_digests(out, digests),
             Self::Actors { header, actors } => return encode_actors(out, header, actors),
             _ => {}
         }
         out.put_u8(self.tag() as u8);
         match self {
-            Self::Bye | Self::Join | Self::Digests(_) | Self::Actors { .. } => {}
+            Self::Bye | Self::Join | Self::Digests(_) | Self::ColumnDigests(_) | Self::Actors { .. } => {}
+            Self::WantColumn { column } => put_column(out, *column),
+            Self::ColumnState { column, state, payload } => {
+                put_column(out, *column);
+                put_state(out, *state);
+                out.put_u16_le(u16::try_from(payload.len()).expect("heights are fewer bytes than a word counts"));
+                out.put_slice(payload);
+            }
+            Self::ColumnRefused { column, reason } => {
+                put_column(out, *column);
+                out.put_u8(*reason as u8);
+            }
+            Self::ColumnEdit(edit) => {
+                put_column(out, edit.column);
+                out.put_u32_le(edit.version);
+                out.put_u8(edit.index);
+                out.put_i16_le(i16::try_from(edit.top).expect("a height is inside the world"));
+                out.put_u64_le(edit.hash);
+            }
             Self::Input { seq, tick, input } => {
                 out.put_u32_le(*seq);
                 out.put_u64_le(*tick);
@@ -695,6 +825,34 @@ impl Message {
                 }
                 Self::Digests(digests)
             }
+            Tag::WantColumn => Self::WantColumn { column: reader.column()? },
+            Tag::ColumnState => {
+                let (column, state) = (reader.column()?, reader.state()?);
+                let len = usize::from(reader.u16()?);
+                (tag.trailing_len(fixed)? == len).then_some(())?;
+                Self::ColumnState { column, state, payload: reader.take(len)?.to_vec() }
+            }
+            Tag::ColumnRefused => {
+                Self::ColumnRefused { column: reader.column()?, reason: Refusal::from_byte(reader.u8()?)? }
+            }
+            Tag::ColumnEdit => Self::ColumnEdit(ColumnEdit {
+                column: reader.column()?,
+                version: reader.u32()?,
+                index: reader.u8()?,
+                top: Some(i32::from(reader.i16()?)).filter(|top| (NO_TOP..MAX_Y).contains(top))?,
+                hash: reader.u64()?,
+            }),
+            Tag::ColumnDigests => {
+                let count = usize::from(reader.u8()?);
+                if count > MAX_DIGESTS {
+                    return None;
+                }
+                let mut digests = Vec::with_capacity(count);
+                for _ in 0..count {
+                    digests.push(ColumnDigest { column: reader.column()?, state: reader.state()? });
+                }
+                Self::ColumnDigests(digests)
+            }
         };
         reader.0.is_empty().then_some(message)
     }
@@ -771,12 +929,50 @@ mod tests {
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
             Message::Refused { pos: pos(), reason: Refusal::OutOfWorld },
-            Message::Refused { pos: pos(), reason: Refusal::TooManyChunks },
+            Message::Refused { pos: pos(), reason: Refusal::TooManyFollowed },
             Message::Tick { tick: 7 },
             Message::Edit(EditEvent { pos: pos(), version: 9, index: 4095, block: 3, hash: 5 }),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::Digests(Vec::new()),
+            Message::WantColumn { column: column() },
+            Message::ColumnState { column: column(), state, payload: vec![0; MAX_HEIGHTS_BYTES] },
+            Message::ColumnState { column: column(), state, payload: Vec::new() },
+            Message::ColumnRefused { column: column(), reason: Refusal::TooManyFollowed },
+            Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
+            Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
+            Message::ColumnDigests(Vec::new()),
         ]
+    }
+
+    fn column() -> ColumnPos {
+        ColumnPos::new(-3, i32::MAX)
+    }
+
+    #[test]
+    fn column_messages_read_in_place_and_refuse_what_is_malformed() {
+        let state = ChunkState { version: 4, hash: 9 };
+        let digests = vec![ColumnDigest { column: column(), state }; 3];
+        let bytes = Message::ColumnDigests(digests.clone()).encode();
+        assert_eq!(column_digests_in(&bytes).expect("a digests message").collect::<Vec<_>>(), digests);
+        assert!(column_digests_in(&bytes[..bytes.len() - 1]).is_none());
+        assert!(column_digests_in(&Message::Digests(Vec::new()).encode()).is_none());
+
+        let bytes = Message::ColumnState { column: column(), state, payload: vec![5, 6] }.encode();
+        let answer = column_answer_in(&bytes).expect("an answer");
+        assert_eq!((answer.column, answer.state, answer.payload), (column(), state, [5, 6].as_slice()));
+        assert!(column_answer_in(&bytes[..bytes.len() - 1]).is_none());
+
+        let mut long = bytes;
+        let at = 1 + Tag::ColumnState.fixed_body_len() - HEIGHTS_LEN_BYTES;
+        long[at..at + HEIGHTS_LEN_BYTES].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(Tag::ColumnState.trailing_len(&long[1..]), None);
+        assert!(column_answer_in(&long).is_none());
+
+        let mut edit =
+            Message::ColumnEdit(ColumnEdit { column: column(), version: 1, index: 0, top: 0, hash: 0 }).encode();
+        let top = 1 + COLUMN_POS_BYTES + 4 + 1;
+        edit[top..top + 2].copy_from_slice(&i16::MAX.to_le_bytes());
+        assert_eq!(Message::decode(&edit), None, "a height above the world");
     }
 
     #[test]

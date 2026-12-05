@@ -7,19 +7,22 @@ use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::world::block::BlockId;
+use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
     Edit { at: VoxelPos, block: BlockId },
     EditedState { pos: ChunkPos },
+    ColumnState { column: ColumnPos },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reply {
     Edit(Result<Option<EditEvent>, EditError>),
     EditedState(Option<ChunkState>),
+    ColumnState(ColumnState),
 }
 
 struct Inner {
@@ -84,7 +87,7 @@ impl Desk {
     pub(crate) fn edit(&self, at: VoxelPos, block: BlockId) -> Result<Option<EditEvent>, EditError> {
         match self.call(Request::Edit { at, block }) {
             Reply::Edit(result) => result,
-            Reply::EditedState(_) => unreachable!("the sim answers an edit with an edit's reply"),
+            _ => unreachable!("the sim answers an edit with an edit's reply"),
         }
     }
 
@@ -92,7 +95,15 @@ impl Desk {
     pub(crate) fn edited_state(&self, pos: ChunkPos) -> Option<ChunkState> {
         match self.call(Request::EditedState { pos }) {
             Reply::EditedState(state) => state,
-            Reply::Edit(_) => unreachable!("the sim answers a read with a read's reply"),
+            _ => unreachable!("the sim answers a read with a read's reply"),
+        }
+    }
+
+    /// The state of the column's heights, as of the sim's next tick.
+    pub(crate) fn column_state(&self, column: ColumnPos) -> ColumnState {
+        match self.call(Request::ColumnState { column }) {
+            Reply::ColumnState(state) => state,
+            _ => unreachable!("the sim answers a read with a read's reply"),
         }
     }
 

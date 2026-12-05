@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use mork_capi::state::MorkConnState;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::LAMP;
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::world::block::{AIR, LAMP, STONE};
+use mork_core::world::sky::UNTOUCHED;
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{Server, threads};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups, thread_allocations,
@@ -30,14 +31,25 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
-/// Long enough for the transport's buffers to reach the size steady play keeps them at.
-const WARM_UP: Duration = Duration::from_secs(1);
+/// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 1` places along x.
+/// It holds those chunks, and the columns they and the ring around them are lit from.
+const _: () = assert!(
+    (SPANS + 1) * 4 <= SPEC.resident_chunks && (SPANS + 3) * 4 <= SPEC.columns,
+    "the walk's session holds what the walk asks for"
+);
+/// Long enough for the transport's buffers to reach the size steady play keeps them at, and for
+/// the control stream's queue of messages to have taken the blocks a walk's wants fill: tokio
+/// allocates a block of 32 slots whenever the tail of the channel, which holds at most 64
+/// messages, moves into a new one, and a walk sends a want for each chunk and each column it reaches.
+const WARM_UP: Duration = Duration::from_secs(4);
 /// Each of the spans whose network heaps are compared. A leak of one allocation a tick raises the
 /// floor in every span; a buffer that grows once, as an amortised one may, raises it in one only,
 /// and is not a leak. So the heap counts as growing when its floor rises across all of them.
 const SPAN: Duration = Duration::from_secs(1);
-const SPANS: usize = 3;
+const SPANS: u32 = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
+/// A height, in voxels, in the second chunk up, above the terrain of the places the walk edits.
+const ABOVE_GROUND: i32 = 30;
 /// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
 /// its neighbours.
 const MESHED_EDGE: i32 = 3;
@@ -137,8 +149,14 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         // Both clients keep walking: each span asks for the next column, which the generation
         // threads build and the sim sends, while the ticks go on.
         let x = i32::try_from(span).expect("a few spans") + 1;
-        // The operator edits a chunk both clients follow; the sim applies it and tells them.
+        // The operator edits a chunk both clients follow; the sim applies it and tells them. A
+        // stone high above the ground also raises a height, so that the column's change, its
+        // digest and its heights' encoding are made too.
         server.edit(VoxelPos::new(3 + x, 5, 7), LAMP).expect("the edit is allowed").expect("the voxel changes");
+        server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), STONE).expect("the edit is allowed");
+        assert_ne!(server.column_state(ColumnPos::new(0, 0)), UNTOUCHED, "a stone above the ground moved a height");
+        // Taking it away finds the top below it again, which the sim does by reading what it holds.
+        server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), AIR).expect("the edit is allowed");
         let mut floor = i64::MAX;
         for client in &mut clients {
             walk_to(client, x);
@@ -215,7 +233,27 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
         assert!(started.elapsed() < MESHED_WITHIN, "the edit was not meshed");
         pump(&mut client);
     }
+    // A stone above the ground raises a height, which the client applies and lights its chunks
+    // from anew: the column's change is applied, and found by a worker, and the chunks remeshed.
+    let column = ColumnPos::new(1, 1);
+    server.edit(VoxelPos::new(21, ABOVE_GROUND + 16, 21), STONE).expect("the edit is allowed");
+    let raised = server.column_state(column);
+    assert_ne!(raised, UNTOUCHED, "a stone above the ground moved a height");
+    while client.column_state(column) != Some(raised) {
+        assert!(started.elapsed() < MESHED_WITHIN, "the raised height was not applied");
+        pump(&mut client);
+    }
     // The neighbours the edit's light may reach are meshed again after it.
+    for _ in 0..REMESH_PUMPS {
+        pump(&mut client);
+    }
+    // Taking the stone away lowers the height again, which is applied the same way.
+    server.edit(VoxelPos::new(21, ABOVE_GROUND + 16, 21), AIR).expect("the edit is allowed");
+    let lowered = server.column_state(column);
+    while client.column_state(column) != Some(lowered) {
+        assert!(started.elapsed() < MESHED_WITHIN, "the lowered height was not applied");
+        pump(&mut client);
+    }
     for _ in 0..REMESH_PUMPS {
         pump(&mut client);
     }

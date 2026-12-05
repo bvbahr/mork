@@ -34,6 +34,37 @@ pub struct ChunkPos {
     pub z: i32,
 }
 
+/// A chunk column: the chunks that share an `x` and a `z`, whose voxel columns have one summary of
+/// their heights (`sky`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ColumnPos {
+    pub x: i32,
+    pub z: i32,
+}
+
+impl ColumnPos {
+    pub const fn new(x: i32, z: i32) -> Self {
+        Self { x, z }
+    }
+
+    /// Whether the column is one a chunk of the world is lit from: a chunk is lit from the columns
+    /// around its own, so the ring just outside the chunks the world spans counts too.
+    pub const fn in_world(self) -> bool {
+        self.x.unsigned_abs() <= MAX_CHUNK_XZ + 1 && self.z.unsigned_abs() <= MAX_CHUNK_XZ + 1
+    }
+
+    /// The column as a table key: the positions tables are keyed by are chunks'.
+    pub const fn key(self) -> ChunkPos {
+        ChunkPos::new(self.x, 0, self.z)
+    }
+
+    /// The world `x` and `z` of the voxel column at `index` among the column's `AREA`.
+    pub const fn voxel_column(self, index: usize) -> (i32, i32) {
+        let (x, _, z) = local_xyz(index);
+        ((self.x << SHIFT) + x as i32, (self.z << SHIFT) + z as i32)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VoxelPos {
     pub x: i32,
@@ -50,6 +81,10 @@ impl ChunkPos {
     pub const fn voxel(self, index: usize) -> VoxelPos {
         let (x, y, z) = local_xyz(index);
         VoxelPos { x: (self.x << SHIFT) + x as i32, y: (self.y << SHIFT) + y as i32, z: (self.z << SHIFT) + z as i32 }
+    }
+
+    pub const fn column(self) -> ColumnPos {
+        ColumnPos::new(self.x, self.z)
     }
 
     /// Whether the chunk lies inside the world: within its vertical range, and within the span
@@ -70,6 +105,11 @@ impl VoxelPos {
     pub const fn chunk(self) -> ChunkPos {
         // An arithmetic shift floors, so negative coordinates land in the right chunk.
         ChunkPos::new(self.x >> SHIFT, self.y >> SHIFT, self.z >> SHIFT)
+    }
+
+    /// The index of the voxel's column among its chunk column's `AREA`.
+    pub const fn column_index(self) -> usize {
+        column_index((self.x & MASK) as usize, (self.z & MASK) as usize)
     }
 
     /// The voxel's index inside its chunk.

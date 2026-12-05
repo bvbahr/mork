@@ -21,7 +21,10 @@ use super::tls::{SERVER_NAME, client_config};
 use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::identity::MorkContentIdentity;
-use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, Tag, actors_in, chunk_answer_in, digests_in};
+use crate::protocol::{
+    CloseCode, Message, PROTOCOL_VERSION, Tag, actors_in, chunk_answer_in, column_answer_in, column_digests_in,
+    digests_in,
+};
 use crate::shared::{Command, Event, Shared};
 
 /// How long a goodbye may take to be acknowledged before the client leaves anyway.
@@ -100,7 +103,7 @@ impl Answers {
         }
         self.events.close();
         while let Ok(event) = self.events.try_recv() {
-            if let Event::ChunkState { parcel: Some(parcel), .. } = event {
+            if let Some(parcel) = event.parcel() {
                 shared.inbox.free(parcel.buffer);
             }
         }
@@ -213,8 +216,21 @@ async fn read_answers(
                 };
                 slot.send(Event::ChunkState { pos: answer.pos, state: answer.state, parcel });
             }
+            Some(Tag::ColumnState) => {
+                let answer = column_answer_in(&frame).ok_or_else(protocol)?;
+                let parcel = if answer.payload.is_empty() {
+                    None
+                } else {
+                    Some(shared.park(answer.payload).await.ok_or_else(protocol)?)
+                };
+                slot.send(Event::ColumnState { column: answer.column, state: answer.state, parcel });
+            }
             Some(Tag::Refused) => match Message::decode(&frame) {
                 Some(Message::Refused { pos, reason }) => slot.send(Event::Refused { pos, reason }),
+                _ => return Err(protocol()),
+            },
+            Some(Tag::ColumnRefused) => match Message::decode(&frame) {
+                Some(Message::ColumnRefused { column, reason }) => slot.send(Event::ColumnRefused { column, reason }),
                 _ => return Err(protocol()),
             },
             _ => return Err(protocol()),
@@ -228,6 +244,11 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
         Some(Tag::Digests) => {
             for digest in digests_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
                 shared.emit(Event::Digest { pos: digest.pos, state: digest.state }).await;
+            }
+        }
+        Some(Tag::ColumnDigests) => {
+            for digest in column_digests_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
+                shared.emit(Event::ColumnDigest { column: digest.column, state: digest.state }).await;
             }
         }
         Some(Tag::Actors) => {
@@ -245,6 +266,7 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
         _ => match Message::decode(bytes) {
             Some(Message::Tick { tick }) => shared.record_tick(tick),
             Some(Message::Edit(edit)) => shared.emit(Event::Edit(edit)).await,
+            Some(Message::ColumnEdit(edit)) => shared.emit(Event::ColumnEdit(edit)).await,
             _ => return Err(Failure(MorkFailure::Protocol)),
         },
     }
@@ -292,6 +314,9 @@ async fn serve(
                 }
                 Command::Want { pos, full } => {
                     write_message(send, &Message::Want { pos, full }, scratch).await?;
+                }
+                Command::WantColumn(column) => {
+                    write_message(send, &Message::WantColumn { column }, scratch).await?;
                 }
                 Command::Input { seq, tick, input } => {
                     write_message(send, &Message::Input { seq, tick, input }, scratch).await?;

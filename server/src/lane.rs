@@ -10,22 +10,23 @@ use mork_core::content::ServerCapacityContent;
 use mork_core::movement::MoveInput;
 use mork_core::net::server::{Ticker, Traffic};
 use mork_core::protocol::{
-    ActorWire, ActorsHeader, ChunkDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors, encode_digests,
+    ActorWire, ActorsHeader, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors,
+    encode_column_digests, encode_digests,
 };
 use mork_core::ring::Spsc;
-use mork_core::world::ChunkPos;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::store::ChunkState;
+use mork_core::world::{ChunkPos, ColumnPos};
 use tokio::sync::Notify;
 
 /// What a client asks of the sim, as a fixed record: the network task decodes the control stream
 /// into these and the sim applies them at a tick boundary, in the order the client made them,
 /// which is the order of its ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Want {
-    pub(crate) pos: ChunkPos,
-    pub(crate) full: bool,
+pub(crate) enum Want {
+    Chunk { pos: ChunkPos, full: bool },
+    Column(ColumnPos),
 }
 
 /// What a client's player wants for a tick, as the client stamped it. The sim takes these from a
@@ -66,6 +67,11 @@ impl Datagram {
     /// A `Digests` message of at most `MAX_DIGESTS` digests.
     pub(crate) fn of_digests(digests: &[ChunkDigest]) -> Self {
         Self::encoded(|out| encode_digests(out, digests))
+    }
+
+    /// A `ColumnDigests` message of at most `MAX_DIGESTS` digests.
+    pub(crate) fn of_column_digests(digests: &[ColumnDigest]) -> Self {
+        Self::encoded(|out| encode_column_digests(out, digests))
     }
 
     /// An `Actors` message of at most `MAX_ACTORS` actors.
@@ -130,10 +136,15 @@ pub(crate) enum AnswerKind {
     Edited,
     /// The want was refused; nothing to build, and it is delivered at once.
     Refused(Refusal),
+    /// A column's heights, already encoded by the sim, which holds them: delivered at once.
+    Column,
+    /// The want of a column was refused.
+    ColumnRefused(Refusal),
 }
 
 /// The contents of an answer slot: the chunk's blocks, built in place, and its encoding.
 pub(crate) struct Answer {
+    /// What the answer is of; for a column's, the chunk at the column's key.
     pub(crate) pos: ChunkPos,
     pub(crate) kind: AnswerKind,
     pub(crate) state: ChunkState,

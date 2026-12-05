@@ -14,11 +14,14 @@ use std::time::{Duration, Instant};
 
 use mork_core::content::ServerContent;
 use mork_core::movement::step;
-use mork_core::protocol::{ActorsHeader, ChunkDigest, MAX_DIGESTS, Message, Refusal};
-use mork_core::world::ChunkPos;
-use mork_core::world::store::{ChunkState, ChunkStore, EditEvent};
+use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal};
+use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::codec::MAX_ENCODED_BYTES;
+use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
+use mork_core::world::store::{ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::Generator;
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{Actor, ActorTable, Interest, spawn_state};
 use crate::block::Shared;
@@ -99,6 +102,13 @@ struct Client {
     index: PosTable<u32>,
     /// Where the next digests start, so every subscription gets its turn.
     cursor: usize,
+    /// The columns whose heights it follows, the first `column_len` of the slice, in the order it asked.
+    columns: Box<[ColumnPos]>,
+    column_len: usize,
+    /// Where each followed column is in `columns`.
+    column_index: PosTable<u32>,
+    /// Where the next column digests start among the columns an edit changed the heights of.
+    column_cursor: usize,
     /// A want taken from the ring that no answer slot was free for yet.
     held: Option<Want>,
     /// The actor the client plays, while it holds the seat and the actor is in the world.
@@ -106,25 +116,47 @@ struct Client {
     pilot: Pilot,
 }
 
+/// How many chunks and columns one client may follow at most.
+#[derive(Clone, Copy)]
+struct Follows {
+    chunks: usize,
+    columns: usize,
+}
+
+impl Follows {
+    fn of(content: &ServerContent) -> Self {
+        Self {
+            chunks: content.world.max_subscriptions() as usize,
+            columns: content.world.max_column_subscriptions() as usize,
+        }
+    }
+}
+
 impl Client {
-    fn new(most_subscriptions: usize, input_room: usize) -> Self {
+    fn new(most: Follows, input_room: usize) -> Self {
         Self {
             seat: Seat::Vacant,
             actor: None,
             pilot: Pilot::new(input_room),
-            subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most_subscriptions]
+            subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
             len: 0,
-            index: PosTable::new(most_subscriptions),
+            index: PosTable::new(most.chunks),
             cursor: 0,
+            columns: vec![ColumnPos::new(0, 0); most.columns].into_boxed_slice(),
+            column_len: 0,
+            column_index: PosTable::new(most.columns),
+            column_cursor: 0,
             held: None,
         }
     }
 
-    const fn bytes(most_subscriptions: usize, input_room: usize) -> usize {
+    const fn bytes(most: Follows, input_room: usize) -> usize {
         size_of::<Self>()
-            + most_subscriptions * size_of::<Subscription>()
-            + PosTable::<u32>::bytes(most_subscriptions)
+            + most.chunks * size_of::<Subscription>()
+            + PosTable::<u32>::bytes(most.chunks)
+            + most.columns * size_of::<ColumnPos>()
+            + PosTable::<u32>::bytes(most.columns)
             + Pilot::bytes(input_room)
     }
 
@@ -135,7 +167,50 @@ impl Client {
         self.len = 0;
         self.index.clear();
         self.cursor = 0;
+        self.column_len = 0;
+        self.column_index.clear();
+        self.column_cursor = 0;
         self.held = None;
+    }
+
+    /// Follows the heights of `column`, or says why not, as `follow` does for a chunk.
+    fn follow_column(&mut self, column: ColumnPos) -> Result<(), Refusal> {
+        if !column.in_world() {
+            return Err(Refusal::OutOfWorld);
+        }
+        if self.column_index.get(column.key()).is_some() {
+            return Ok(());
+        }
+        let at = u32::try_from(self.column_len).map_err(|_| Refusal::TooManyFollowed)?;
+        let place = self.columns.get_mut(self.column_len).ok_or(Refusal::TooManyFollowed)?;
+        self.column_index.insert(column.key(), at).map_err(|_| Refusal::TooManyFollowed)?;
+        *place = column;
+        self.column_len += 1;
+        Ok(())
+    }
+
+    /// Writes the digests due this tick, at most `count`, into `out`, and returns how many: of the
+    /// columns this client follows, those an edit changed the heights of, each in its turn. The
+    /// walk is over the client's own columns, which the content bounds, and never over every
+    /// column the edits have changed.
+    fn next_column_digests(&mut self, count: usize, sky: &SkyStore, out: &mut [ColumnDigest]) -> usize {
+        if sky.is_empty() {
+            return 0;
+        }
+        let mut written = 0;
+        for _ in 0..self.column_len {
+            if written == count {
+                break;
+            }
+            let column = self.columns[self.column_cursor];
+            self.column_cursor = (self.column_cursor + 1) % self.column_len;
+            let state = sky.state(column);
+            if state != UNTOUCHED {
+                out[written] = ColumnDigest { column, state };
+                written += 1;
+            }
+        }
+        written
     }
 
     /// Follows `pos`, or says why not: it is not in the world, or the client follows as many
@@ -147,9 +222,9 @@ impl Client {
         if self.index.get(pos).is_some() {
             return Ok(());
         }
-        let at = u32::try_from(self.len).map_err(|_| Refusal::TooManyChunks)?;
-        let place = self.subscriptions.get_mut(self.len).ok_or(Refusal::TooManyChunks)?;
-        self.index.insert(pos, at).map_err(|_| Refusal::TooManyChunks)?;
+        let at = u32::try_from(self.len).map_err(|_| Refusal::TooManyFollowed)?;
+        let place = self.subscriptions.get_mut(self.len).ok_or(Refusal::TooManyFollowed)?;
+        self.index.insert(pos, at).map_err(|_| Refusal::TooManyFollowed)?;
         *place = Subscription { pos, base_hash: None };
         self.len += 1;
         Ok(())
@@ -181,10 +256,13 @@ impl Client {
 
 pub(crate) struct Sim {
     store: ChunkStore,
+    /// The heights sky light starts from, which the edits of `store` change.
+    sky: SkyStore,
     generator: Generator,
     clients: Box<[Client]>,
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
+    column_digests: [ColumnDigest; MAX_DIGESTS],
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
     actors: ActorTable,
@@ -203,16 +281,21 @@ fn input_room(content: &ServerContent) -> usize {
     content.players.input_lead_ticks as usize + 2
 }
 
+const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's heights");
+
 impl Sim {
-    pub(crate) fn new(content: &ServerContent) -> Self {
-        let most = content.world.max_subscriptions() as usize;
+    pub(crate) fn new(content: &ServerContent, blocks: MorkBlockTable) -> Self {
+        let most = Follows::of(content);
         let input_room = input_room(content);
+        let world = &content.world;
         Self {
-            store: ChunkStore::new(content.world.terrain_seed, content.world.max_edited_chunks as usize),
+            store: ChunkStore::new(world.terrain_seed, world.max_edited_chunks as usize),
+            sky: SkyStore::new(world.terrain_seed, blocks, world.max_edited_chunks as usize),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
+            column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
             dispatched: 0,
             actors: ActorTable::new(content.capacity.actors as usize),
             residency: Residency::new(
@@ -231,9 +314,9 @@ impl Sim {
     /// The heap a sim made for `content` holds, besides the struct itself, which lives in the
     /// block's owner.
     pub(crate) fn heap_bytes(content: &ServerContent) -> usize {
-        let input_room = input_room(content);
-        content.capacity.players as usize * Client::bytes(content.world.max_subscriptions() as usize, input_room)
+        content.capacity.players as usize * Client::bytes(Follows::of(content), input_room(content))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
+            + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
             + ActorTable::bytes(content.capacity.actors as usize)
             + Residency::bytes(
@@ -260,8 +343,9 @@ impl Sim {
         }
     }
 
-    /// One tick: the world's changes, then what each client asked, the actors' steps, and what
-    /// each client is told. Clients go in an order that rotates a place each tick.
+    /// One tick: the operator's requests, the joins, what each client asked, the chunks held
+    /// around the players, the players' steps, and then what each client is told. Clients go in
+    /// an order that rotates a place each tick, so that none is always last.
     fn run_tick(&mut self, shared: &Shared, tick: u64) {
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
@@ -282,20 +366,43 @@ impl Sim {
     }
 
     fn take_operator_requests(&mut self, shared: &Shared) {
-        while let Some((id, request)) = shared.desk.take() {
+        let most = shared.options.content.world.desk_requests_per_tick as usize;
+        for _ in 0..most {
+            let Some((id, request)) = shared.desk.take() else { break };
             let reply = match request {
-                Request::Edit { at, block } => {
-                    let edit = self.store.edit(at, block, &mut self.generator);
-                    if let Ok(Some(event)) = edit {
-                        shared.stats.edit_applied();
-                        self.residency.edited(event.pos, usize::from(event.index), event.block);
-                        self.announce_edit(event, shared);
-                    }
-                    Reply::Edit(edit)
-                }
+                Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
                 Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
+                Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
             };
             shared.desk.reply(id, reply);
+        }
+    }
+
+    /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
+    /// heights of its column.
+    fn edit(&mut self, at: VoxelPos, block: BlockId, shared: &Shared) -> Result<Option<EditEvent>, EditError> {
+        // What the voxel was is the block table's to compare, and only a voxel of the world has one.
+        let before = at.chunk().in_world().then(|| self.store.block(at));
+        let edit = self.store.edit(at, block, &mut self.generator);
+        if let (Ok(Some(event)), Some(before)) = (edit, before) {
+            shared.stats.edit_applied();
+            self.residency.edited(event.pos, usize::from(event.index), event.block);
+            self.announce_edit(event, shared);
+            if let Some(change) = self.sky.edit(at, before, block, &self.store) {
+                self.announce_column_edit(change, shared);
+            }
+        }
+        edit
+    }
+
+    /// Tells every client that follows the heights of the column that one changed.
+    fn announce_column_edit(&self, change: ColumnEdit, shared: &Shared) {
+        let datagram = Datagram::of(&Message::ColumnEdit(change));
+        for (client, lane) in self.clients.iter().zip(&shared.lanes) {
+            let follows = client.column_index.get(change.column.key()).is_some();
+            if client.seat == Seat::Occupied && follows && send(lane, shared, &datagram) {
+                lane.wake.notify_one();
+            }
         }
     }
 
@@ -432,7 +539,10 @@ impl Sim {
                 self.clients[seat].held = Some(want);
                 break;
             };
-            self.dispatch(seat, lane, answer, want, shared);
+            match want {
+                Want::Chunk { pos, full } => self.dispatch(seat, lane, answer, pos, full, shared),
+                Want::Column(column) => self.dispatch_column(seat, lane, answer, column),
+            }
         }
         if popped {
             lane.room.notify_one();
@@ -441,8 +551,7 @@ impl Sim {
 
     /// Follows the chunk and starts its answer in the slot: built by a generation thread, or
     /// delivered at once when the want is refused.
-    fn dispatch(&mut self, seat: usize, lane: &Lane, at: usize, want: Want, shared: &Shared) {
-        let Want { pos, full } = want;
+    fn dispatch(&mut self, seat: usize, lane: &Lane, at: usize, pos: ChunkPos, full: bool, shared: &Shared) {
         let slot = &lane.answers[at];
         self.dispatched += 1;
         slot.set_order(self.dispatched);
@@ -468,6 +577,30 @@ impl Sim {
             lane: lane_at.expect("a seat number fits"),
             answer: answer_at.expect("an answer slot number fits"),
         });
+    }
+
+    /// Follows the column and answers in the slot at once with its heights as the sim holds them,
+    /// or with the refusal: the sim has them in hand, so no thread need build the answer.
+    fn dispatch_column(&mut self, seat: usize, lane: &Lane, at: usize, column: ColumnPos) {
+        let slot = &lane.answers[at];
+        self.dispatched += 1;
+        slot.set_order(self.dispatched);
+        {
+            let mut answer = slot.answer();
+            answer.pos = column.key();
+            answer.payload.clear();
+            if let Err(reason) = self.clients[seat].follow_column(column) {
+                answer.kind = AnswerKind::ColumnRefused(reason);
+            } else {
+                answer.kind = AnswerKind::Column;
+                answer.state = self.sky.state(column);
+                if let Some(heights) = self.sky.heights(column) {
+                    encode_heights(heights, &mut answer.payload);
+                }
+            }
+        }
+        slot.pass_to(Phase::Deliver);
+        lane.wake.notify_one();
     }
 
     /// Hands the client's player the inputs it sent, to apply when their tick comes. One that
@@ -517,6 +650,11 @@ impl Sim {
         let count = client.next_digests(per_tick, &self.store, &mut self.digests);
         if count > 0 {
             queued |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
+        }
+        let per_tick = shared.options.content.world.column_digests_per_tick as usize;
+        let count = client.next_column_digests(per_tick, &self.sky, &mut self.column_digests);
+        if count > 0 {
+            queued |= send(lane, shared, &Datagram::of_column_digests(&self.column_digests[..count]));
         }
         if queued {
             lane.wake.notify_one();

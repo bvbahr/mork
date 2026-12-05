@@ -106,6 +106,11 @@ impl ChunkStore {
         self.edited(pos).map(|chunk| ChunkState { version: chunk.version, hash: chunk.hash })
     }
 
+    /// The block at `at` as the world has it now, edits included.
+    pub fn block(&self, at: VoxelPos) -> BlockId {
+        self.edited(at.chunk()).map_or_else(|| block_at(self.terrain_seed, at), |chunk| chunk.blocks[at.index()])
+    }
+
     /// Copies the edited chunk `pos` into `out`, and says which state that is: the copy a worker
     /// encodes while the sim goes on editing the chunk.
     pub fn copy_edited(&self, pos: ChunkPos, out: &mut Blocks) -> Option<ChunkState> {

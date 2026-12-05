@@ -22,10 +22,12 @@ use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
-use mork_core::session::MorkSessionSpec;
-use mork_core::world::ChunkPos;
+use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
 use mork_core::world::hash::chunk_hash;
+use mork_core::world::light::sky;
+use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
+use mork_core::world::{ChunkPos, ColumnPos};
 use mork_server::{Server, ServerOptions};
 
 /// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
@@ -223,9 +225,44 @@ impl ScriptedClient {
         terrain.live_count
     }
 
+    /// The state the client holds a column's heights in, once the server has answered for them.
+    pub fn column_state(&mut self, column: ColumnPos) -> Option<ColumnState> {
+        self.core().column_state(column)
+    }
+
+    /// The sky light the client would draw: the sum of the sky levels at every corner of its live
+    /// quads, and how many quads there are.
+    pub fn sky_light(&mut self) -> (u64, usize) {
+        let terrain = self.core().terrain().expect("a session is held");
+        assert_eq!(self.core().terrain_taken(), MorkResult::Ok);
+        let (mut sum, mut quads) = (0, 0);
+        for at in 0..terrain.live_count as usize {
+            // SAFETY: the pointers are valid until the next pump, which this does not make, and
+            // the lists and regions are as long as the terrain says.
+            let (header, words) = unsafe {
+                let page = *terrain.live.add(at) as usize;
+                (
+                    std::slice::from_raw_parts(terrain.page_headers.add(4 * page), 4),
+                    std::slice::from_raw_parts(terrain.pages.add(3 * PAGE_QUADS * page), 3 * PAGE_QUADS),
+                )
+            };
+            let count = usize::try_from(header[3]).expect("a count");
+            quads += count;
+            for quad in words.as_chunks::<3>().0.iter().take(count) {
+                sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
+            }
+        }
+        (sum, quads)
+    }
+
     /// How long the workers' mesh jobs took.
     pub fn mesh_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::MeshJob as u32).expect("a timing the core keeps")
+    }
+
+    /// How long the workers' column jobs took.
+    pub fn column_timing(&mut self) -> MorkSummary {
+        self.core().timing_summary(MorkTiming::ColumnJob as u32).expect("a timing the core keeps")
     }
 
     pub fn worker_timings(&mut self) -> (Distribution, Distribution) {
@@ -278,6 +315,11 @@ impl Drop for ScriptedClient {
 /// The secret seed the scenarios' servers run on; no scenario depends on its value.
 const TEST_SECRET_SEED: u64 = 0x5eed;
 
+/// How many of the operators' requests the shipped content has a server take in a tick.
+pub fn desk_requests_per_tick() -> u32 {
+    ServerContent::load(&content_folder()).expect("the shipped content loads").world.desk_requests_per_tick
+}
+
 /// A server on a free local port with the given tick rate and link conditions.
 pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
     start_server_with(tick_hz, link, |content| content)
@@ -305,6 +347,7 @@ fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announc
     let options = ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
+        blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
         movement: movement(),
         player_kind: ActorsContent::load(&content_folder()).expect("the shipped actors load").player_kind(),
         link,

@@ -109,7 +109,7 @@ impl Block {
         let content = &options.content;
         Self {
             shared: Arc::new(Shared::new(options)),
-            sim: Sim::new(content),
+            sim: Sim::new(content, options.blocks),
             generators: (0..content.world.generation_threads).map(|_| Generator::new()).collect(),
         }
     }
@@ -130,7 +130,7 @@ pub(crate) fn shipped_options(change: impl FnOnce(&mut ServerContent)) -> Server
     use std::path::Path;
 
     use mork_core::announcement::MorkAnnouncement;
-    use mork_core::content::{Content, MovementContent};
+    use mork_core::content::{BlocksContent, Content, MovementContent};
 
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
     let mut content = ServerContent::load(&folder).expect("the shipped content loads");
@@ -138,6 +138,7 @@ pub(crate) fn shipped_options(change: impl FnOnce(&mut ServerContent)) -> Server
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
+        blocks: BlocksContent::load(&folder).expect("the shipped blocks load").table(),
         movement: MovementContent::load(&folder).expect("the shipped movement loads"),
         player_kind: 0,
         link: None,

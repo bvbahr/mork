@@ -24,13 +24,14 @@ use crate::content::MAX_SLOTS;
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram, MorkSummary};
-use crate::session::{JobKind, NO_SLOT, Outcome, PAGE_QUADS, Session, Task, WorkerSide};
+use crate::session::{ColumnMode, JobKind, NO_SLOT, Outcome, PAGE_QUADS, Session, Task, TopsChanged, WorkerSide};
 use crate::world::chunk::{Blocks, air};
 use crate::world::codec;
 use crate::world::coords::VOLUME;
 use crate::world::hash::chunk_hash;
-use crate::world::light::LightVolume;
+use crate::world::light::{ColumnTops, LightVolume};
 use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
+use crate::world::sky::{Heights, SEEDED};
 use crate::world::worldgen::Generator;
 
 /// The most tasks a session has at once: one per chunk slot, mesh slot and column record, each of
@@ -87,6 +88,8 @@ pub struct Pool {
     latency: Histogram,
     /// How long mesh jobs ran: what a chunk costs to light and mesh.
     meshing: Histogram,
+    /// How long column jobs ran: what finding a column's tops costs, as an edit's relight begins.
+    topping: Histogram,
 }
 
 impl Default for Pool {
@@ -108,6 +111,7 @@ impl Pool {
             service: Histogram::default(),
             latency: Histogram::default(),
             meshing: Histogram::default(),
+            topping: Histogram::default(),
         }
     }
 
@@ -182,6 +186,11 @@ impl Pool {
         self.meshing.summary()
     }
 
+    /// How long column jobs ran, summed up in place.
+    pub fn topping(&self) -> MorkSummary {
+        self.topping.summary()
+    }
+
     fn next_job(&self) -> Option<Task> {
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
         loop {
@@ -247,8 +256,10 @@ fn work(pool: &Pool, inbox: &Inbox) {
         let finished = clock::now_ns();
         let took = Duration::from_nanos(finished - started);
         pool.service.record(took);
-        if matches!(work, Some(Work::Mesh)) {
-            pool.meshing.record(took);
+        match work {
+            Some(Work::Mesh) => pool.meshing.record(took),
+            Some(Work::Column) => pool.topping.record(took),
+            Some(Work::Chunk(_)) | None => {}
         }
         pool.latency.record(Duration::from_nanos(finished.saturating_sub(session.requested_ns(task))));
         // Counted first, so a client that sees the completion also sees it in the stats.
@@ -317,10 +328,32 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
 
 fn find_tops(side: &WorkerSide, session: &Session, column: u32, scratch: &mut Scratch) -> Outcome {
     let job = session.column_job(column);
-    let tops = scratch.generator.column_tops(job.seed, job.x, job.z, session.table(), &mut scratch.blocks);
-    // SAFETY: the record is Writing and this worker's alone.
-    *unsafe { side.tops_mut(column) } = tops;
+    // SAFETY: the record is Writing and this worker's alone, and its job's heights were written
+    // when it was requested.
+    let (held, heights) = unsafe { (side.tops_mut(column), side.column_input(column)) };
+    let found = match job.mode {
+        ColumnMode::Edit => *held,
+        ColumnMode::Fresh | ColumnMode::Reseed => {
+            scratch.generator.column_tops(job.seed, job.x, job.z, session.table(), &mut scratch.blocks)
+        }
+    };
+    side.set_changed(column, lay_heights(held, &found, heights, job.mode == ColumnMode::Fresh));
     Outcome::Built
+}
+
+/// Sets `held` to the heights where there are any and to the `found` tops where there are not,
+/// and says which heights the tops moved among. A column with no tops held, a `fresh` one, has
+/// none to compare: light may change at any height.
+fn lay_heights(held: &mut ColumnTops, found: &ColumnTops, heights: &Heights, fresh: bool) -> TopsChanged {
+    let mut changed = if fresh { TopsChanged::EVERYTHING } else { TopsChanged::NONE };
+    for ((top, &found), &height) in held.iter_mut().zip(found).zip(heights) {
+        let new = if height == SEEDED { found } else { height };
+        if !fresh && *top != new {
+            changed.moved(*top, new);
+        }
+        *top = new;
+    }
+    changed
 }
 
 fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
@@ -347,3 +380,59 @@ pub fn spawn(index: u32, pool: &'static Pool, inbox: &'static Inbox) -> JoinHand
 }
 
 const _: () = assert!(VOLUME <= u16::MAX as usize + 1, "an edit's voxel index fits a u16");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::coords::AREA;
+    use crate::world::light::NO_TOP;
+
+    const SEED_TOP: i32 = 20;
+
+    fn seeded() -> ColumnTops {
+        [SEED_TOP; AREA]
+    }
+
+    fn heights_with(set: &[(usize, i32)]) -> Heights {
+        let mut heights = [SEEDED; AREA];
+        for &(index, top) in set {
+            heights[index] = top;
+        }
+        heights
+    }
+
+    #[test]
+    fn tops_that_did_not_move_report_nothing() {
+        let mut held = seeded();
+        let changed = lay_heights(&mut held, &seeded(), &[SEEDED; AREA], false);
+        assert!(changed.is_none());
+        assert_eq!(held, seeded());
+    }
+
+    #[test]
+    fn the_range_spans_where_each_moved_top_was_and_came_to_be() {
+        let mut held = seeded();
+        // One top raised to 50, one lowered to -10, one set to what it already was.
+        let heights = heights_with(&[(3, 50), (9, -10), (12, SEED_TOP)]);
+        let changed = lay_heights(&mut held, &seeded(), &heights, false);
+        assert_eq!(changed, TopsChanged { lowest: -10, highest: 50 });
+        assert_eq!((held[3], held[9], held[12], held[0]), (50, -10, SEED_TOP, SEED_TOP));
+    }
+
+    #[test]
+    fn a_height_taken_away_returns_the_top_to_the_seeds() {
+        let mut held = seeded();
+        held[4] = 60;
+        let changed = lay_heights(&mut held, &seeded(), &[SEEDED; AREA], false);
+        assert_eq!(changed, TopsChanged { lowest: SEED_TOP, highest: 60 });
+        assert_eq!(held[4], SEED_TOP);
+    }
+
+    #[test]
+    fn a_column_with_no_tops_held_changes_at_every_height() {
+        let mut held = [NO_TOP; AREA];
+        let changed = lay_heights(&mut held, &seeded(), &heights_with(&[(1, 7)]), true);
+        assert_eq!(changed, TopsChanged::EVERYTHING);
+        assert_eq!((held[1], held[0]), (7, SEED_TOP));
+    }
+}

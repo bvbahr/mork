@@ -12,10 +12,11 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{MovementContent, ServerContent};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::{LinkConditions, LinkCounters};
-use mork_core::world::block::BlockId;
+use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
 use mork_core::world::worldgen::Generator;
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::block::{Block, Shared};
@@ -33,6 +34,9 @@ const STOP_PATIENCE: Duration = Duration::from_secs(2);
 pub struct ServerOptions {
     pub listen: SocketAddr,
     pub content: ServerContent,
+    /// What light passes: the server keeps the heights sky light starts from, and a block's
+    /// opacity decides them. It is the clients' blocks content, which both read alike.
+    pub blocks: MorkBlockTable,
     /// How actors walk, which the clients that predict their own player share.
     pub movement: MovementContent,
     /// The actors content's number of the kind players are drawn as.
@@ -119,6 +123,11 @@ impl Server {
             .desk
             .edited_state(pos)
             .unwrap_or_else(|| generated_state(self.shared.options.content.world.terrain_seed, pos))
+    }
+
+    /// The state the server holds a column's heights in: untouched while no edit has changed one.
+    pub fn column_state(&self, column: ColumnPos) -> ColumnState {
+        self.shared.desk.column_state(column)
     }
 
     /// Makes Ctrl-C stop the server.

@@ -20,6 +20,8 @@
     "view_vertical_m": 48,
     "generation_threads": 2,
     "digests_per_tick": 8,
+    "column_digests_per_tick": 2,
+    "desk_requests_per_tick": 24,
     "stream_kbit_per_s": 8000,
     "sim_horizontal_m": 16,
     "sim_vertical_m": 16,

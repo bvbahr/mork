@@ -17,8 +17,9 @@ use crate::movement::MoveInput;
 use crate::net::MorkFailure;
 use crate::protocol::{ActorWire, ActorsHeader, JoinRefusal, Refusal};
 use crate::ring::Ring;
-use crate::world::ChunkPos;
+use crate::world::sky::{ColumnEdit, ColumnState};
 use crate::world::store::{ChunkState, EditEvent};
+use crate::world::{ChunkPos, ColumnPos};
 
 /// API thread to runtime.
 #[derive(Clone, Copy)]
@@ -30,6 +31,8 @@ pub enum Command {
         pos: ChunkPos,
         full: bool,
     },
+    /// Ask the server for a chunk column's heights, and their changes from then on.
+    WantColumn(ColumnPos),
     /// Tell the server what the player wants for a tick.
     Input {
         seq: u32,
@@ -80,6 +83,32 @@ pub enum Event {
         pos: ChunkPos,
         reason: Refusal,
     },
+    /// The server's answer to a `WantColumn`: the column's state, and its heights when an edit
+    /// has changed any.
+    ColumnState {
+        column: ColumnPos,
+        state: ColumnState,
+        parcel: Option<Parcel>,
+    },
+    ColumnEdit(ColumnEdit),
+    ColumnDigest {
+        column: ColumnPos,
+        state: ColumnState,
+    },
+    ColumnRefused {
+        column: ColumnPos,
+        reason: Refusal,
+    },
+}
+
+impl Event {
+    /// The inbox buffer the event holds, which whoever takes the event must free or hand on.
+    pub fn parcel(&self) -> Option<Parcel> {
+        match self {
+            Self::ChunkState { parcel, .. } | Self::ColumnState { parcel, .. } => *parcel,
+            _ => None,
+        }
+    }
 }
 
 /// Room for a burst of wants and of events between two pumps. A want that finds the ring full is
