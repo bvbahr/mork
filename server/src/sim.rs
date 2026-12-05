@@ -95,14 +95,14 @@ enum Seat {
 /// What the sim knows of one seat's client.
 struct Client {
     seat: Seat,
-    /// The chunks it follows, the first `len` of the slice, in the order it asked.
+    /// The chunks it follows, the first `len` of the slice, in no order.
     subscriptions: Box<[Subscription]>,
     len: usize,
     /// Where each followed chunk is in `subscriptions`.
     index: PosTable<u32>,
     /// Where the next digests start, so every subscription gets its turn.
     cursor: usize,
-    /// The columns whose heights it follows, the first `column_len` of the slice, in the order it asked.
+    /// The columns whose heights it follows, the first `column_len` of the slice, in no order.
     columns: Box<[ColumnPos]>,
     column_len: usize,
     /// Where each followed column is in `columns`.
@@ -111,6 +111,9 @@ struct Client {
     column_cursor: usize,
     /// A want taken from the ring that no answer slot was free for yet.
     held: Option<Want>,
+    /// What each of the lane's answer slots is answering, while it is not the sim's to fill: the
+    /// sim's own note of it, since the slot's contents are another thread's to read by then.
+    answering: Box<[Option<Want>]>,
     /// The actor the client plays, while it holds the seat and the actor is in the world.
     actor: Option<u16>,
     pilot: Pilot,
@@ -121,6 +124,8 @@ struct Client {
 struct Follows {
     chunks: usize,
     columns: usize,
+    /// The answer slots of the client's lane.
+    answers: usize,
 }
 
 impl Follows {
@@ -128,6 +133,7 @@ impl Follows {
         Self {
             chunks: content.world.max_subscriptions() as usize,
             columns: content.world.max_column_subscriptions() as usize,
+            answers: content.capacity.answers_in_flight as usize,
         }
     }
 }
@@ -148,6 +154,7 @@ impl Client {
             column_index: PosTable::new(most.columns),
             column_cursor: 0,
             held: None,
+            answering: vec![None; most.answers].into_boxed_slice(),
         }
     }
 
@@ -157,6 +164,7 @@ impl Client {
             + PosTable::<u32>::bytes(most.chunks)
             + most.columns * size_of::<ColumnPos>()
             + PosTable::<u32>::bytes(most.columns)
+            + most.answers * size_of::<Option<Want>>()
             + Pilot::bytes(input_room)
     }
 
@@ -171,6 +179,38 @@ impl Client {
         self.column_index.clear();
         self.column_cursor = 0;
         self.held = None;
+        self.answering.fill(None);
+    }
+
+    /// Stops following the heights of `column`, as `unfollow` does for a chunk.
+    fn unfollow_column(&mut self, column: ColumnPos) {
+        let Some(at) = self.column_index.get(column.key()) else { return };
+        self.column_index.remove(column.key());
+        self.column_len -= 1;
+        let last = self.columns[self.column_len];
+        if at as usize != self.column_len {
+            self.columns[at as usize] = last;
+            self.column_index.insert(last.key(), at).expect("the column moved was in the table already");
+        }
+        if self.column_cursor >= self.column_len {
+            self.column_cursor = 0;
+        }
+    }
+
+    /// Stops following `pos`: the last chunk followed takes its place, so the ones followed stay
+    /// the first `len` and the digests' turn goes on over them.
+    fn unfollow(&mut self, pos: ChunkPos) {
+        let Some(at) = self.index.get(pos) else { return };
+        self.index.remove(pos);
+        self.len -= 1;
+        let last = self.subscriptions[self.len];
+        if at as usize != self.len {
+            self.subscriptions[at as usize] = last;
+            self.index.insert(last.pos, at).expect("the chunk moved was in the table already");
+        }
+        if self.cursor >= self.len {
+            self.cursor = 0;
+        }
     }
 
     /// Follows the heights of `column`, or says why not, as `follow` does for a chunk.
@@ -478,6 +518,8 @@ impl Sim {
         let overruns = self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
         shared.stats.load_overruns(overruns);
         shared.stats.residency_settled(self.residency.is_settled());
+        let followed = |of: fn(&Client) -> usize| self.clients.iter().map(of).sum::<usize>() as u64;
+        shared.stats.followed(followed(|client| client.len), followed(|client| client.column_len));
     }
 
     /// Applies the inputs due at this tick to the client's player and steps it, where the chunks
@@ -501,7 +543,8 @@ impl Sim {
     /// the chunks.
     fn reclaim(&mut self, seat: usize, lane: &Lane) {
         for slot in lane.answers.iter().filter(|slot| slot.phase() == Phase::Done) {
-            {
+            // An answer the client let go of may never have been built, and says nothing.
+            if !slot.is_dropped() {
                 let answer = slot.answer();
                 if matches!(answer.kind, AnswerKind::Generate { .. }) {
                     self.clients[seat].learn_base_hash(answer.pos, answer.state.hash);
@@ -509,17 +552,37 @@ impl Sim {
             }
             slot.pass_to(Phase::Free);
         }
+        for (slot, answering) in lane.answers.iter().zip(&mut self.clients[seat].answering) {
+            if slot.phase() == Phase::Free {
+                *answering = None;
+            }
+        }
     }
 
-    /// A slot to answer a want in, taking back the delivered ones if none is free.
-    fn free_answer(&mut self, seat: usize, lane: &Lane) -> Option<usize> {
-        lane.free_answer().or_else(|| {
+    /// Drops, where they are, the answers on their way to the client that `is_of` what it let go,
+    /// so the stream's pace is spent on what is still wanted.
+    fn drop_answers(&self, seat: usize, lane: &Lane, is_of: impl Fn(Want) -> bool) {
+        for (slot, answering) in lane.answers.iter().zip(&self.clients[seat].answering) {
+            if answering.is_some_and(&is_of) {
+                slot.set_dropped(true);
+            }
+        }
+    }
+
+    /// A slot to put the answer to `want` in, noted as answering it, taking back the delivered
+    /// ones if none is free; `None` when all are in flight.
+    fn claim_answer(&mut self, seat: usize, lane: &Lane, want: Want) -> Option<usize> {
+        let at = lane.free_answer().or_else(|| {
             self.reclaim(seat, lane);
             lane.free_answer()
-        })
+        })?;
+        self.clients[seat].answering[at] = Some(want);
+        lane.answers[at].set_dropped(false);
+        Some(at)
     }
 
-    /// Applies what the client asked since the last tick, in the order it asked. A want with no
+    /// Applies what the client asked since the last tick, in the order it asked. What it lets go
+    /// needs no answer, and is followed no longer from here. A want with no
     /// answer slot to put its answer in waits for the next tick, and the ring behind it fills:
     /// the network task then stops reading the client's control stream.
     fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
@@ -535,13 +598,29 @@ impl Sim {
                     None => break,
                 },
             };
-            let Some(answer) = self.free_answer(seat, lane) else {
-                self.clients[seat].held = Some(want);
-                break;
-            };
             match want {
-                Want::Chunk { pos, full } => self.dispatch(seat, lane, answer, pos, full, shared),
-                Want::Column(column) => self.dispatch_column(seat, lane, answer, column),
+                Want::NoChunk(gone) => {
+                    self.clients[seat].unfollow(gone);
+                    self.drop_answers(seat, lane, |of| matches!(of, Want::Chunk { pos, .. } if pos == gone));
+                }
+                Want::NoColumn(gone) => {
+                    self.clients[seat].unfollow_column(gone);
+                    self.drop_answers(seat, lane, |of| of == Want::Column(gone));
+                }
+                Want::Chunk { pos, full } => {
+                    let Some(answer) = self.claim_answer(seat, lane, want) else {
+                        self.clients[seat].held = Some(want);
+                        break;
+                    };
+                    self.dispatch(seat, lane, answer, pos, full, shared);
+                }
+                Want::Column(column) => {
+                    let Some(answer) = self.claim_answer(seat, lane, want) else {
+                        self.clients[seat].held = Some(want);
+                        break;
+                    };
+                    self.dispatch_column(seat, lane, answer, column);
+                }
             }
         }
         if popped {
@@ -798,6 +877,55 @@ mod tests {
         assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
         assert_eq!(late_stats.steps_held, early_stats.steps_held);
         assert_eq!(late, early, "tick for tick");
+    }
+
+    #[test]
+    fn what_a_client_lets_go_is_followed_no_longer_and_its_answer_is_dropped_where_it_is() {
+        let options = shipped_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        sim.clients[0].seat = Seat::Occupied;
+        let lane = &shared.lanes[0];
+        let (kept, gone) = (ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0));
+        let asks = [
+            Want::Chunk { pos: kept, full: false },
+            Want::Chunk { pos: gone, full: false },
+            Want::Column(kept.column()),
+            Want::Column(gone.column()),
+        ];
+        for want in asks {
+            assert!(lane.inputs.push(want));
+        }
+        sim.run_tick(&shared, 1);
+        assert_eq!((sim.clients[0].len, sim.clients[0].column_len), (2, 2));
+        let slot_of =
+            |sim: &Sim, want| sim.clients[0].answering.iter().position(|of| *of == Some(want)).expect("noted");
+        let (kept_slot, gone_slot) = (slot_of(&sim, asks[0]), slot_of(&sim, asks[1]));
+
+        // The chunk and its column are let go while the chunk's answer waits to be built.
+        assert!(lane.inputs.push(Want::NoChunk(gone)) && lane.inputs.push(Want::NoColumn(gone.column())));
+        sim.run_tick(&shared, 2);
+        assert_eq!(
+            sim.clients[0].subscriptions[..sim.clients[0].len].iter().map(|s| s.pos).collect::<Vec<_>>(),
+            [kept]
+        );
+        assert_eq!(sim.clients[0].columns[..sim.clients[0].column_len], [kept.column()]);
+        assert!(lane.answers[gone_slot].is_dropped() && !lane.answers[kept_slot].is_dropped());
+        assert_eq!(lane.answers[gone_slot].phase(), Phase::Queued, "the slot is its builder's still");
+
+        // Wanted again before the dropped answer has left: a new answer, and the old one stays dropped.
+        assert!(lane.inputs.push(asks[1]));
+        sim.run_tick(&shared, 3);
+        let answering = sim.clients[0].answering.iter().zip(&lane.answers).filter(|(of, _)| **of == Some(asks[1]));
+        assert_eq!(answering.map(|(_, slot)| slot.is_dropped()).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(sim.clients[0].len, 2);
+
+        // The dropped slot comes back unbuilt and is the sim's again, with nothing learnt from it.
+        lane.answers[gone_slot].pass_to(Phase::Done);
+        sim.run_tick(&shared, 4);
+        assert_eq!(lane.answers[gone_slot].phase(), Phase::Free);
+        assert_eq!(sim.clients[0].answering[gone_slot], None);
+        let followed = &sim.clients[0].subscriptions[..2];
+        assert!(followed.iter().all(|subscription| subscription.base_hash.is_none()));
     }
 
     #[test]

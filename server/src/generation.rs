@@ -119,8 +119,11 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
             Job::Answer { lane, answer } => {
                 let lane = &shared.lanes[lane as usize];
                 let slot = &lane.answers[answer as usize];
-                build(&mut generator, seed, &mut slot.answer());
-                shared.stats.record_work(started.elapsed());
+                // One the client let go of while it waited is passed on unbuilt.
+                if !slot.is_dropped() {
+                    build(&mut generator, seed, &mut slot.answer());
+                    shared.stats.record_work(started.elapsed());
+                }
                 // On to the wire at once; the sim learns what it needs when the slot comes back to it.
                 slot.pass_to(Phase::Deliver);
                 lane.wake.notify_one();

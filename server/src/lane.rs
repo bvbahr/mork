@@ -25,8 +25,15 @@ use tokio::sync::Notify;
 /// which is the order of its ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Want {
-    Chunk { pos: ChunkPos, full: bool },
+    Chunk {
+        pos: ChunkPos,
+        full: bool,
+    },
     Column(ColumnPos),
+    /// The client has let the chunk go.
+    NoChunk(ChunkPos),
+    /// The client has let the column's heights go.
+    NoColumn(ColumnPos),
 }
 
 /// What a client's player wants for a tick, as the client stamped it. The sim takes these from a
@@ -159,6 +166,10 @@ pub(crate) struct AnswerSlot {
     /// When the sim dispatched it, so that of the answers ready to send the earliest asked goes
     /// first; one still being built is overtaken.
     order: AtomicU64,
+    /// The client let go of what the answer is of while it was on its way: whoever holds the slot
+    /// next passes it on without doing its part, so the paced stream carries only what is wanted.
+    /// Set by the sim, which reads it again only once the slot is its own.
+    dropped: AtomicBool,
     data: Mutex<Answer>,
 }
 
@@ -167,6 +178,7 @@ impl AnswerSlot {
         Self {
             handoff: Handoff::new(),
             order: AtomicU64::new(0),
+            dropped: AtomicBool::new(false),
             data: Mutex::new(Answer {
                 pos: ChunkPos::new(0, 0, 0),
                 kind: AnswerKind::Edited,
@@ -191,6 +203,15 @@ impl AnswerSlot {
 
     pub(crate) fn set_order(&self, order: u64) {
         self.order.store(order, Release);
+    }
+
+    /// Sim side: the answer is no longer wanted, or, for a slot it fills anew, is wanted again.
+    pub(crate) fn set_dropped(&self, dropped: bool) {
+        self.dropped.store(dropped, Release);
+    }
+
+    pub(crate) fn is_dropped(&self) -> bool {
+        self.dropped.load(Acquire)
     }
 
     pub(crate) fn answer(&self) -> MutexGuard<'_, Answer> {
