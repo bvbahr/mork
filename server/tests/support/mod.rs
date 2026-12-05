@@ -83,6 +83,22 @@ pub struct ScriptedClient {
     last_input_tick: u64,
 }
 
+/// The view the shipped client opens a session with: the session's spec, the chunk it looks from
+/// first, and how many chunks each way it sees.
+pub fn shipped_view() -> (MorkSessionSpec, ChunkPos, u32) {
+    let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
+    let (world, chunks) = (client.world, client.visit.chunks);
+    let spec = MorkSessionSpec {
+        resident_chunks: world.resident_chunks,
+        spare_slots: world.spare_slots,
+        actors: 0,
+        columns: world.columns,
+        mesh_pages: world.mesh_pages,
+    };
+    let [x, y, z] = chunks.centre;
+    (spec, ChunkPos::new(x, y, z), chunks.radius)
+}
+
 /// What the shipped content announces: what a scripted client is, and what a scripted server says.
 pub fn shipped_announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(&content_folder()).expect("the shipped content announces")
@@ -269,6 +285,16 @@ impl ScriptedClient {
             }
         }
         (sum, quads)
+    }
+
+    /// The bytes of the block lent for the world's session.
+    pub fn session_bytes(&self) -> usize {
+        self.session_block.as_ref().map_or(0, |lent| lent.layout.size())
+    }
+
+    /// How long the client's pumps took on the thread that calls them.
+    pub fn pump_timing(&mut self) -> MorkSummary {
+        self.core().timing_summary(MorkTiming::Pump as u32).expect("a timing the core keeps")
     }
 
     /// How long the workers' mesh jobs took.
