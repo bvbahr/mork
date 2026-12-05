@@ -52,6 +52,8 @@ pub struct ServerStats {
     /// Chunk states answered on control streams, and the bytes of them.
     pub chunks_served: u64,
     pub chunk_bytes_served: u64,
+    /// Answers never sent because the client let the chunk or the column go before they left.
+    pub answers_dropped: u64,
     /// Edits that changed a voxel.
     pub edits_applied: u64,
     /// Control messages held back because the client's input ring was full: the client was
@@ -66,6 +68,9 @@ pub struct ServerStats {
     pub load_overruns: u64,
     /// Every chunk around every player that the sim wants held is held, as of the last tick.
     pub residency_settled: bool,
+    /// The chunks, and the columns, the clients follow between them, as of the last tick.
+    pub chunks_followed: u64,
+    pub columns_followed: u64,
     /// Inputs the sim refused: stamped past the content's lead window, or with no room to wait in.
     pub inputs_refused: u64,
     /// Datagrams dropped because the client's outbox was full, which the digests make good.
@@ -103,6 +108,8 @@ pub(crate) struct Counters {
     steps_held: AtomicU64,
     load_overruns: AtomicU64,
     residency_settled: AtomicBool,
+    chunks_followed: AtomicU64,
+    columns_followed: AtomicU64,
     inputs_refused: AtomicU64,
     datagrams_dropped: AtomicU64,
     seats_held: AtomicU64,
@@ -112,6 +119,7 @@ pub(crate) struct Counters {
     sessions_ended_lost: AtomicU64,
     chunks_served: AtomicU64,
     chunk_bytes_served: AtomicU64,
+    answers_dropped: AtomicU64,
     edits_applied: AtomicU64,
     ended_connections: AtomicU64,
     ended_sent_bytes: AtomicU64,
@@ -134,6 +142,8 @@ impl Default for Counters {
             steps_held: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
             residency_settled: AtomicBool::default(),
+            chunks_followed: AtomicU64::default(),
+            columns_followed: AtomicU64::default(),
             inputs_refused: AtomicU64::default(),
             datagrams_dropped: AtomicU64::default(),
             seats_held: AtomicU64::default(),
@@ -143,6 +153,7 @@ impl Default for Counters {
             sessions_ended_lost: AtomicU64::default(),
             chunks_served: AtomicU64::default(),
             chunk_bytes_served: AtomicU64::default(),
+            answers_dropped: AtomicU64::default(),
             edits_applied: AtomicU64::default(),
             ended_connections: AtomicU64::default(),
             ended_sent_bytes: AtomicU64::default(),
@@ -185,6 +196,11 @@ impl Counters {
         self.residency_settled.store(settled, Relaxed);
     }
 
+    pub(crate) fn followed(&self, chunks: u64, columns: u64) {
+        self.chunks_followed.store(chunks, Relaxed);
+        self.columns_followed.store(columns, Relaxed);
+    }
+
     pub(crate) fn input_refused(&self) {
         self.inputs_refused.fetch_add(1, Relaxed);
     }
@@ -204,6 +220,10 @@ impl Counters {
     pub(crate) fn chunk_served(&self, bytes: u64) {
         self.chunks_served.fetch_add(1, Relaxed);
         self.chunk_bytes_served.fetch_add(bytes, Relaxed);
+    }
+
+    pub(crate) fn answer_dropped(&self) {
+        self.answers_dropped.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn edit_applied(&self) {
@@ -246,6 +266,8 @@ impl Counters {
             steps_held: self.steps_held.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
             residency_settled: self.residency_settled.load(Relaxed),
+            chunks_followed: self.chunks_followed.load(Relaxed),
+            columns_followed: self.columns_followed.load(Relaxed),
             inputs_refused: self.inputs_refused.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
             seats_held: self.seats_held.load(Relaxed),
@@ -255,6 +277,7 @@ impl Counters {
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
             chunks_served: self.chunks_served.load(Relaxed),
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
+            answers_dropped: self.answers_dropped.load(Relaxed),
             edits_applied: self.edits_applied.load(Relaxed),
             link,
             uptime: self.started.elapsed(),
@@ -297,8 +320,13 @@ impl std::fmt::Display for ServerStats {
         )?;
         writeln!(
             f,
-            "world: chunks served {} ({} bytes), edits applied {}",
-            self.chunks_served, self.chunk_bytes_served, self.edits_applied
+            "world: chunks served {} ({} bytes), answers dropped {}, edits applied {}, followed {} chunks {} columns",
+            self.chunks_served,
+            self.chunk_bytes_served,
+            self.answers_dropped,
+            self.edits_applied,
+            self.chunks_followed,
+            self.columns_followed
         )?;
         writeln!(
             f,

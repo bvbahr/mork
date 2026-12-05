@@ -241,7 +241,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
         let side = unsafe { session.worker_side() };
         let started = clock::now_ns();
         side.mark_writing(task);
-        let (work, outcome) = if side.is_cancelled() {
+        let (work, outcome) = if side.is_cancelled(task) {
             (None, Outcome::Cancelled)
         } else {
             match task {

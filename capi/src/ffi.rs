@@ -729,6 +729,34 @@ pub unsafe extern "C" fn mork_core_want_chunk(core: *mut MorkCore, x: i32, y: i3
     unsafe { enter(core, |api| api.want_chunk(ChunkPos::new(x, y, z))) }
 }
 
+/// Lets the chunk at chunk coordinates (x, y, z) go: the session's room for it is free for another,
+/// and the server tells no more of it. A chunk not wanted is let go already.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the chunk is still held"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_unwant_chunk(core: *mut MorkCore, x: i32, y: i32, z: i32) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.unwant_chunk(ChunkPos::new(x, y, z))) }
+}
+
+/// Says where the client looks from, the chunk at chunk coordinates (x, y, z), and that it sees
+/// `radius` chunks each way. The chunks the session holds follow from then on, a part of the way
+/// each pump: the nearest that are missing are asked for first, and when the session has no room
+/// for one, the chunk farthest outside the view is let go. The view's world stats say how much of
+/// it is held. A client that looks from somewhere leaves `mork_core_want_chunk` and
+/// `mork_core_unwant_chunk` alone. `MorkResult_NoRoom` when the session was sized for less.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the view was not taken"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_look_from(core: *mut MorkCore, x: i32, y: i32, z: i32, radius: u32) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.look_from(ChunkPos::new(x, y, z), radius)) }
+}
+
 /// Tells the server what the player wants for server tick `tick`: `forward` and `strafe` from -127
 /// to 127 along and across the facing `yaw`, in 65536ths of a turn, and a jump if `jump` is not 0.
 /// A positive `strafe` is to the player's left, a negative one to its right; a quarter turn of

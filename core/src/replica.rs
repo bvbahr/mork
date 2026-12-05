@@ -16,19 +16,28 @@
 //! changed in them, a range of heights, says which held chunks are lit differently and so due a
 //! new mesh: a roof above everything the client holds darkens what lies below it.
 //!
-//! Everything here runs on the API thread. The tables are sized when a session begins, which is
-//! loading, not play: playing allocates nothing.
+//! The client holds a window of the world and no more: a chunk it lets go gives its slot, its mesh
+//! pages and its part in the columns back, and the server is told, so that it follows the chunk no
+//! longer (B-A5F2GN3MT54BPDXG). A job under way for something let go is an orphan: it is told not
+//! to bother, and its completion only gives back what it held. The window follows where the
+//! client looks from: the chunks around that are wanted nearest first, and when there is no room
+//! for one, the chunk farthest outside the window is let go. Room beyond the window is therefore
+//! chunks kept behind, which a client that turns back finds still held.
+//!
+//! Everything here runs on the API thread. The tables are laid in the session block when a
+//! session begins (D-VJ4AJBXXRDPTBKNA), which is loading, not play: playing allocates nothing.
 
-use std::collections::HashMap;
-
+use crate::actors::arena::{Arena, Full};
 use crate::clock;
 use crate::inbox::Parcel;
 use crate::pages::{PageList, PagesView};
 use crate::protocol::Refusal;
 use crate::session::{
-    ApiSide, ColumnJob, ColumnMode, Job, JobKind, MeshJob, NO_SLOT, PageHeader, SlotState, Task, TopsChanged,
+    ApiSide, ColumnJob, ColumnMode, Job, JobKind, MeshJob, MorkSessionSpec, NO_SLOT, PageHeader, SlotState, Task,
+    TopsChanged,
 };
 use crate::shared::{Command, Event, Shared};
+use crate::stack::Stack;
 use crate::workers::Pool;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
@@ -37,23 +46,37 @@ use crate::world::light::{
 use crate::world::mesh::Quad;
 use crate::world::sky::{ColumnEdit, ColumnState, Heights, SEEDED, decode_heights, heights_hash};
 use crate::world::store::{ChunkState, EditEvent};
+use crate::world::table::{self, PosTable};
 use crate::world::{ChunkPos, ColumnPos, VoxelWidth};
 
 /// Completions taken per pump: bounded synchronous work.
 const COMPLETIONS_PER_PUMP: usize = 64;
+/// Chunks wanted or let go per pump as the window follows the view, for the same reason.
+const VIEW_CHANGES_PER_PUMP: usize = 32;
 const NO_ENTRY: u32 = u32::MAX;
 /// Edits of one chunk that may wait for the job in front of them. A chunk edited more often than
 /// that between two jobs is fetched whole, which is the repair for any other gap too.
 const QUEUED_EDITS: usize = 4;
 
-/// What the replica has done, cumulative over the session.
+/// What the replica holds now, and what it has done, cumulative over the session.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkWorldStats {
-    /// Chunks the client has asked for.
+    /// Chunks the client wants now.
     pub chunks_wanted: u32,
     /// Chunks whose current state the client holds.
     pub chunks_resident: u32,
+    /// Chunks of the world within the view the client looks from, how many of them it holds, and
+    /// how many it has a mesh of as it holds them: all equal once what the view shows is there
+    /// to draw. Zero while it looks from nowhere.
+    pub view_chunks: u32,
+    pub view_resident: u32,
+    pub view_meshed: u32,
+    /// Chunks the client has let go.
+    pub chunks_let_go: u64,
+    /// Jobs whose chunk or column was let go while they were under way: work the workers were
+    /// told not to bother with, or had done already for nothing.
+    pub jobs_orphaned: u64,
     /// Edits applied to a held chunk without fetching it again.
     pub edits_applied: u64,
     /// Whole chunks asked for again: a gap in the edits, or a build that did not come out right.
@@ -66,7 +89,7 @@ pub struct MorkWorldStats {
     pub chunks_meshed: u32,
     /// Mesh pages drawn.
     pub pages_live: u32,
-    /// Chunk columns whose heights the client holds as the server told them.
+    /// Chunk columns whose heights the client holds now as the server told them.
     pub columns_held: u32,
     /// Changes of a height applied to a held column without fetching it again.
     pub column_edits_applied: u64,
@@ -128,6 +151,8 @@ struct Resident {
 
 #[derive(Clone, Copy)]
 struct Inflight {
+    /// The slot the job builds in.
+    slot: u32,
     target: ChunkState,
 }
 
@@ -139,7 +164,7 @@ struct Mesh {
 }
 
 /// Where a chunk's mesh stands.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Drawing {
     /// The mesh drawn of it.
     mesh: Option<Mesh>,
@@ -166,9 +191,27 @@ enum Fetch {
     Refused,
 }
 
+/// Where a column record is in its life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Life {
+    /// No column's: free to be one's.
+    Free,
+    /// Chunks the client wants are lit from the column.
+    Wanted,
+    /// No chunk is lit from it any more, and the server has yet to be told: until it is, the
+    /// column is followed as before, and a chunk that wants it again finds it as it is.
+    Leaving,
+    /// The server was told. The record is free once no job reads or writes its tops.
+    Dying,
+}
+
 /// A chunk column's record: its heights as the server has them, and where its tops are found.
+#[derive(Clone, Copy)]
 struct Column {
     pos: ColumnPos,
+    life: Life,
+    /// How many of the chunks wanted are lit from the column.
+    wanted_by: u16,
     /// The newest state the server has told this client of.
     server: Option<ColumnState>,
     /// The state of the heights the client holds; `None` until the server's answer is taken.
@@ -185,9 +228,14 @@ struct Column {
 }
 
 impl Column {
-    fn new(pos: ColumnPos) -> Self {
+    const FREE: Self = Self { life: Life::Free, wanted_by: 0, ..Self::new(ColumnPos::new(0, 0)) };
+
+    /// The record of a column a first chunk wants.
+    const fn new(pos: ColumnPos) -> Self {
         Self {
             pos,
+            life: Life::Wanted,
+            wanted_by: 1,
             server: None,
             held: None,
             fetch: Fetch::Idle,
@@ -225,6 +273,7 @@ impl Column {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Entry {
     pos: ChunkPos,
     /// The newest state the server has told this client of.
@@ -250,6 +299,31 @@ struct Entry {
 }
 
 impl Entry {
+    /// An entry that is no chunk's, which the tables' `places` say of it. What says which lists the entry is in stays as it was: the
+    /// lists hold the entry, whichever chunk's it is.
+    const fn vacant(drawing: Drawing) -> Self {
+        Self {
+            pos: ChunkPos::new(0, 0, 0),
+            server: None,
+            resident: None,
+            inflight: None,
+            parcel: None,
+            needs_full: false,
+            asked_full: false,
+            queued: EditQueue { edits: [None; QUEUED_EDITS], len: 0 },
+            refused: None,
+            neighbours: [NO_ENTRY; NEIGHBOURS],
+            columns: [NO_ENTRY; NEIGHBOUR_COLUMNS],
+            drawing: Drawing {
+                mesh: None,
+                job: None,
+                due: false,
+                listed: drawing.listed,
+                awaits_columns: drawing.awaits_columns,
+            },
+        }
+    }
+
     /// The version the chunk will be at once everything under way, waiting or queued is done.
     fn head(&self) -> Option<u32> {
         self.queued
@@ -272,10 +346,134 @@ pub struct ChunkView {
 pub enum WantError {
     /// The chunk lies outside the world.
     OutOfWorld,
-    /// The window already holds as many chunks as the session was sized for.
+    /// The session has no room for the chunk, or for the columns it is lit from.
     Full,
     /// The runtime's queue is full; pump and try again.
     QueueFull,
+}
+
+/// The view asked for is more than the session was sized to hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooWide;
+
+/// Where the client looks from and how far, and how far the window has come in following it.
+#[derive(Clone, Copy)]
+struct View {
+    centre: ChunkPos,
+    /// How many chunks each way from the centre's the window reaches.
+    radius: i32,
+    /// The chunks of the window that lie in the world.
+    chunks: u32,
+    /// The next chunk of the window to look at: its ring around the centre, and its place in the
+    /// cube that ring bounds.
+    ring: i32,
+    at: i32,
+}
+
+impl View {
+    /// How many chunks `pos` is from the centre, the way the window's reach is counted.
+    fn distance(&self, pos: ChunkPos) -> i32 {
+        let ChunkPos { x, y, z } = self.centre;
+        (pos.x - x).abs().max((pos.y - y).abs()).max((pos.z - z).abs())
+    }
+
+    fn holds(&self, pos: ChunkPos) -> bool {
+        self.distance(pos) <= self.radius
+    }
+
+    /// The window's chunks from where the walk of them stands, nearest ring first; it ends when
+    /// the window has been walked whole.
+    fn next(&mut self) -> Option<ChunkPos> {
+        while self.ring <= self.radius {
+            let edge = 2 * self.ring + 1;
+            while self.at < edge * edge * edge {
+                let at = self.at;
+                self.at += 1;
+                let (x, y, z) = (at % edge - self.ring, at / edge % edge - self.ring, at / (edge * edge) - self.ring);
+                if x.abs().max(y.abs()).max(z.abs()) == self.ring {
+                    return Some(ChunkPos::new(self.centre.x + x, self.centre.y + y, self.centre.z + z));
+                }
+            }
+            (self.ring, self.at) = (self.ring + 1, 0);
+        }
+        None
+    }
+
+    /// Makes the chunk `next` gave last the one it gives again.
+    fn back(&mut self) {
+        self.at -= 1;
+    }
+}
+
+type Index<'a> = PosTable<u32, &'a mut [table::Entry<u32>]>;
+
+/// The replica's tables, laid in the session block: `bytes` measures them with the code that
+/// lays them, so the block's footprint is theirs by construction.
+pub struct Tables<'a> {
+    entries: &'a mut [Entry],
+    /// The chunk each entry is of, while it is one's: what a walk over every chunk wanted reads,
+    /// which the entries themselves are too large to be read through for.
+    places: &'a mut [Option<ChunkPos>],
+    free_entries: Stack<'a, u32>,
+    by_pos: Index<'a>,
+    /// The entry each slot belongs to, while it does; `NO_ENTRY` for a slot whose job is an orphan.
+    owner: &'a mut [u32],
+    free_slots: Stack<'a, u32>,
+    /// How many jobs read each chunk slot.
+    pins: &'a mut [u16],
+    /// Chunk slots whose chunk was replaced or let go while pinned, given back when the last pin goes.
+    retired: &'a mut [bool],
+    /// The entry each mesh slot is of, while it is; `NO_ENTRY` for one whose job is an orphan.
+    mesh_owner: &'a mut [u32],
+    free_meshes: Stack<'a, u32>,
+    columns: &'a mut [Column],
+    free_columns: Stack<'a, u32>,
+    /// The record of each column that is wanted or leaving, by the column's key.
+    column_of: Index<'a>,
+    /// The heights the server's edits made of each column's tops, by the column's record; the
+    /// copy that is the replica's own, which a job is given a copy of when it is requested.
+    heights: &'a mut [Heights],
+    /// Entries that may be due a mesh, looked at by the next advance; each at most once.
+    to_mesh: Stack<'a, u32>,
+    /// The entries an advance is looking at, which were `to_mesh` when it began.
+    meshing: Stack<'a, u32>,
+    /// Entries waiting for a column's tops before they can be meshed; each at most once.
+    waiting_for_columns: Stack<'a, u32>,
+    pages: PageList<'a>,
+}
+
+impl<'a> Tables<'a> {
+    fn lay(arena: &Arena<'a>, spec: &MorkSessionSpec) -> Result<Self, Full> {
+        let (slots, chunks, columns) =
+            (spec.slots().ok_or(Full)? as usize, spec.resident_chunks as usize, spec.columns as usize);
+        // The lowest number is on top of each, so records are taken from the lowest up.
+        let numbers = |count: usize| (0..u32::try_from(count).expect("the spec's counts are u32")).rev();
+        Ok(Self {
+            entries: arena.slice(chunks, Entry::vacant(Drawing::default()))?,
+            places: arena.slice(chunks, None)?,
+            free_entries: Stack::of(arena, numbers(chunks), 0)?,
+            by_pos: PosTable::in_arena(arena, chunks)?,
+            owner: arena.slice(slots, NO_ENTRY)?,
+            free_slots: Stack::of(arena, numbers(slots), 0)?,
+            pins: arena.slice(slots, 0)?,
+            retired: arena.slice(slots, false)?,
+            mesh_owner: arena.slice(slots, NO_ENTRY)?,
+            free_meshes: Stack::of(arena, numbers(slots), 0)?,
+            columns: arena.slice(columns, Column::FREE)?,
+            free_columns: Stack::of(arena, numbers(columns), 0)?,
+            column_of: PosTable::in_arena(arena, columns)?,
+            heights: arena.slice(columns, [SEEDED; AREA])?,
+            to_mesh: Stack::new(arena, chunks, 0)?,
+            meshing: Stack::new(arena, chunks, 0)?,
+            waiting_for_columns: Stack::new(arena, chunks, 0)?,
+            pages: PageList::new(arena, spec.mesh_pages)?,
+        })
+    }
+
+    /// The bytes the tables of a session of `spec` take; `None` for a spec that cannot work.
+    pub fn bytes(spec: &MorkSessionSpec) -> Option<usize> {
+        Arena::measure(|arena| Tables::lay(arena, spec).map(drop)).ok()
+    }
 }
 
 pub struct Replica {
@@ -283,32 +481,11 @@ pub struct Replica {
     pool: &'static Pool,
     api: ApiSide,
     terrain_seed: u64,
-    capacity: usize,
-    entries: Vec<Entry>,
-    by_pos: HashMap<ChunkPos, usize>,
-    /// The entry each slot belongs to, while it does.
-    owner: Vec<u32>,
-    free_slots: Vec<u32>,
-    /// How many mesh jobs read each chunk slot.
-    pins: Vec<u16>,
-    /// Chunk slots whose chunk was replaced while pinned, given back when the last pin goes.
-    retired: Vec<bool>,
-    /// The entry each mesh slot is of, while it is.
-    mesh_owner: Vec<u32>,
-    free_meshes: Vec<u32>,
-    /// Column records, by their index, which is their record's.
-    columns: Vec<Column>,
-    column_of: HashMap<ColumnPos, u32>,
-    /// The heights the server's edits made of each column's tops, by the column's index; the
-    /// copy that is the replica's own, which a job is given a copy of when it is requested.
-    heights: Vec<Heights>,
-    /// Entries that may be due a mesh, looked at by the next advance; each at most once.
-    to_mesh: Vec<u32>,
-    /// The entries an advance is looking at, which were `to_mesh` when it began.
-    meshing: Vec<u32>,
-    /// Entries waiting for a column's tops before they can be meshed; each at most once.
-    waiting_for_columns: Vec<u32>,
-    pages: PageList,
+    tables: Tables<'static>,
+    /// Where the client looks from, once it has said.
+    view: Option<View>,
+    /// Column records the server was told are let go, which jobs still read or write.
+    dying_columns: usize,
     /// Some work found no slot or queue room, and is tried again at the next pump.
     deferred: bool,
     /// The session is being given back: its jobs are cancelled and nothing new starts.
@@ -325,37 +502,23 @@ enum NotMeshed {
 }
 
 impl Replica {
+    /// The replica of the session `api` is the handle of, which was set up for `spec`.
     pub fn new(
         shared: &'static Shared,
         pool: &'static Pool,
         api: ApiSide,
         terrain_seed: u64,
-        resident_chunks: usize,
+        spec: &MorkSessionSpec,
     ) -> Self {
-        let slot_count = api.slot_count();
-        let columns = api.column_count() as usize;
-        let pages = PageList::new(api.page_count());
+        let tables = Tables::lay(&api.tables_arena(), spec).expect("the session's layout measured the tables");
         Self {
             shared,
             pool,
             api,
             terrain_seed,
-            capacity: resident_chunks,
-            entries: Vec::with_capacity(resident_chunks),
-            by_pos: HashMap::with_capacity(resident_chunks),
-            owner: vec![NO_ENTRY; slot_count as usize],
-            free_slots: (0..slot_count).rev().collect(),
-            pins: vec![0; slot_count as usize],
-            retired: vec![false; slot_count as usize],
-            mesh_owner: vec![NO_ENTRY; slot_count as usize],
-            free_meshes: (0..slot_count).rev().collect(),
-            columns: Vec::with_capacity(columns),
-            column_of: HashMap::with_capacity(columns),
-            heights: vec![[SEEDED; AREA]; columns],
-            to_mesh: Vec::with_capacity(resident_chunks),
-            meshing: Vec::with_capacity(resident_chunks),
-            waiting_for_columns: Vec::with_capacity(resident_chunks),
-            pages,
+            tables,
+            view: None,
+            dying_columns: 0,
             deferred: false,
             ending: false,
             stats: MorkWorldStats::default(),
@@ -363,78 +526,235 @@ impl Replica {
     }
 
     pub fn stats(&self) -> MorkWorldStats {
-        MorkWorldStats { pages_live: u32::try_from(self.pages.live_count()).expect("pages are u32"), ..self.stats }
+        let mut stats = MorkWorldStats {
+            pages_live: u32::try_from(self.tables.pages.live_count()).expect("pages are u32"),
+            ..self.stats
+        };
+        if let Some(view) = self.view {
+            stats.view_chunks = view.chunks;
+            let places = self.tables.places.iter().zip(self.tables.entries.iter());
+            for (_, entry) in places.filter(|(place, _)| place.is_some_and(|pos| view.holds(pos))) {
+                let Some(held) = entry.resident else { continue };
+                stats.view_resident += 1;
+                stats.view_meshed +=
+                    u32::from(entry.drawing.mesh.is_some_and(|mesh| mesh.version == held.state.version));
+            }
+        }
+        stats
     }
 
+    /// Asks for the chunk and its edits from now on. A chunk already wanted is wanted still.
     pub fn want(&mut self, pos: ChunkPos) -> Result<(), WantError> {
         if !pos.in_world() {
             return Err(WantError::OutOfWorld);
         }
-        if self.by_pos.contains_key(&pos) {
+        if self.entry_of(pos).is_some() {
             return Ok(());
         }
         let column_at = |c: usize| {
             let [dx, dz] = neighbour_column_offset(c);
             ColumnPos::new(pos.x + dx, pos.z + dz)
         };
-        let new_columns = (0..NEIGHBOUR_COLUMNS).filter(|&c| !self.column_of.contains_key(&column_at(c))).count();
-        if self.entries.len() == self.capacity || self.columns.len() + new_columns > self.api.column_count() as usize {
+        let new_columns =
+            (0..NEIGHBOUR_COLUMNS).filter(|&c| self.tables.column_of.get(column_at(c).key()).is_none()).count();
+        if self.tables.free_entries.is_empty() || new_columns > self.tables.free_columns.len() {
             return Err(WantError::Full);
         }
         if !self.shared.send_command(Command::Want { pos, full: false }) {
             return Err(WantError::QueueFull);
         }
-        let index = u32::try_from(self.entries.len()).expect("the window is small");
+        let index = self.tables.free_entries.pop().expect("an entry was seen to be free");
         let mut neighbours = [NO_ENTRY; NEIGHBOURS];
         for (n, slot) in neighbours.iter_mut().enumerate() {
             let [dx, dy, dz] = neighbour_offset(n);
-            if let Some(&other) = self.by_pos.get(&ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)) {
+            if let Some(other) = self.tables.by_pos.get(ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)) {
                 // The neighbour at the opposite offset of the other is this one.
-                self.entries[other].neighbours[NEIGHBOURS - 1 - n] = index;
-                *slot = u32::try_from(other).expect("the window is small");
+                self.tables.entries[other as usize].neighbours[NEIGHBOURS - 1 - n] = index;
+                *slot = other;
             }
         }
         neighbours[neighbour(0, 0, 0)] = index;
         let columns = std::array::from_fn(|c| self.column(column_at(c)));
-        self.by_pos.insert(pos, index as usize);
-        self.entries.push(Entry {
-            pos,
-            server: None,
-            resident: None,
-            inflight: None,
-            parcel: None,
-            needs_full: false,
-            asked_full: false,
-            queued: EditQueue::default(),
-            refused: None,
-            neighbours,
-            columns,
-            drawing: Drawing::default(),
-        });
+        self.tables.by_pos.insert(pos, index).expect("the index has room for every entry");
+        self.tables.places[index as usize] = Some(pos);
+        let entry = &mut self.tables.entries[index as usize];
+        *entry = Entry { pos, neighbours, columns, ..Entry::vacant(entry.drawing) };
         self.stats.chunks_wanted += 1;
         Ok(())
     }
 
+    /// Lets the chunk go: what the session held for it is free for another, and the server is
+    /// told to follow it no longer. A chunk not wanted is let go already.
+    pub fn unwant(&mut self, pos: ChunkPos) -> Result<(), WantError> {
+        let Some(index) = self.entry_of(pos) else { return Ok(()) };
+        if !self.shared.send_command(Command::Unwant(pos)) {
+            return Err(WantError::QueueFull);
+        }
+        self.tables.by_pos.remove(pos);
+        self.tables.places[index] = None;
+        let entry = &mut self.tables.entries[index];
+        let entry = std::mem::replace(entry, Entry::vacant(entry.drawing));
+        if let Some((parcel, _)) = entry.parcel {
+            self.shared.inbox.free(parcel.buffer);
+        }
+        // A job under way is an orphan from here: its completion gives back what it holds.
+        if let Some(job) = entry.inflight {
+            self.tables.owner[job.slot as usize] = NO_ENTRY;
+            self.api.cancel(Task::Chunk(job.slot));
+        }
+        if let Some(mesh) = entry.drawing.job {
+            self.tables.mesh_owner[mesh as usize] = NO_ENTRY;
+            self.api.cancel(Task::Mesh(mesh));
+        }
+        if let Some(held) = entry.resident {
+            self.retire(held.slot);
+            self.stats.chunks_resident -= 1;
+        }
+        if let Some(mesh) = entry.drawing.mesh {
+            self.retire_mesh(mesh.slot);
+            self.stats.chunks_meshed -= 1;
+        }
+        let own = u32::try_from(index).expect("the window is small");
+        for (n, other) in
+            entry.neighbours.into_iter().enumerate().filter(|&(_, other)| other != NO_ENTRY && other != own)
+        {
+            let neighbour = &mut self.tables.entries[other as usize];
+            neighbour.neighbours[NEIGHBOURS - 1 - n] = NO_ENTRY;
+            // A neighbour drawn keeps the mesh it has, which was made of more than is held now. One
+            // that waited for this chunk to arrive waits no longer.
+            if neighbour.drawing.due {
+                self.list(other);
+            }
+        }
+        for column in entry.columns {
+            let record = &mut self.tables.columns[column as usize];
+            record.wanted_by -= 1;
+            if record.wanted_by == 0 {
+                record.life = Life::Leaving;
+                self.leave_column(column);
+            }
+        }
+        self.tables.free_entries.push(own);
+        self.stats.chunks_wanted -= 1;
+        self.stats.chunks_let_go += 1;
+        Ok(())
+    }
+
+    /// Says where the client looks from, and how many chunks each way it sees: the window follows,
+    /// a bounded part of the way each pump. A client that looks from somewhere leaves wanting and
+    /// letting go to the replica.
+    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) -> Result<(), TooWide> {
+        let edge = 2 * u64::from(radius) + 1;
+        let fits =
+            edge.pow(3) <= self.tables.entries.len() as u64 && (edge + 2).pow(2) <= self.tables.columns.len() as u64;
+        let radius = i32::try_from(radius).ok().filter(|_| fits).ok_or(TooWide)?;
+        if self.view.is_some_and(|view| view.centre == centre && view.radius == radius) {
+            return Ok(());
+        }
+        let mut view = View { centre, radius, chunks: 0, ring: 0, at: 0 };
+        let mut walk = view;
+        view.chunks = u32::try_from(std::iter::from_fn(|| walk.next()).filter(|pos| pos.in_world()).count())
+            .expect("the window fits the entries");
+        self.view = Some(view);
+        Ok(())
+    }
+
+    /// Takes the window a bounded step towards the view: wants the nearest chunks of it not yet
+    /// wanted, and makes room for them by letting go the chunk farthest outside it.
+    fn follow_view(&mut self) {
+        let Some(mut view) = self.view else { return };
+        let mut changes = 0;
+        while changes < VIEW_CHANGES_PER_PUMP {
+            let Some(pos) = view.next() else { break };
+            if !pos.in_world() || self.entry_of(pos).is_some() {
+                continue;
+            }
+            match self.want(pos) {
+                Ok(()) => changes += 1,
+                Err(WantError::Full) => {
+                    view.back();
+                    // Records on their way to being free make the room without another chunk let go.
+                    let room_is_coming = !self.tables.free_entries.is_empty()
+                        && self.tables.free_columns.len() + self.dying_columns >= NEIGHBOUR_COLUMNS;
+                    if room_is_coming || !self.let_go_farthest(&view) {
+                        break;
+                    }
+                    changes += 1;
+                }
+                Err(WantError::QueueFull | WantError::OutOfWorld) => {
+                    view.back();
+                    break;
+                }
+            }
+        }
+        self.view = Some(view);
+    }
+
+    /// Lets go the wanted chunk farthest outside the view's window; false when there is none, or
+    /// the server cannot be told yet.
+    fn let_go_farthest(&mut self, view: &View) -> bool {
+        let outside = self.tables.places.iter().flatten().filter(|&&pos| !view.holds(pos));
+        let Some(&farthest) = outside.max_by_key(|&&pos| view.distance(pos)) else { return false };
+        self.unwant(farthest).is_ok()
+    }
+
     /// The record of the chunk column at `pos`, made and its heights asked for if it is new.
     fn column(&mut self, pos: ColumnPos) -> u32 {
-        if let Some(&column) = self.column_of.get(&pos) {
+        if let Some(column) = self.tables.column_of.get(pos.key()) {
+            let record = &mut self.tables.columns[column as usize];
+            record.wanted_by += 1;
+            record.life = Life::Wanted;
             return column;
         }
-        let column = u32::try_from(self.columns.len()).expect("columns are u32");
-        self.columns.push(Column::new(pos));
-        self.column_of.insert(pos, column);
+        let column = self.tables.free_columns.pop().expect("the chunk's new columns were seen to have records");
+        self.tables.columns[column as usize] = Column::new(pos);
+        self.tables.heights[column as usize] = [SEEDED; AREA];
+        self.tables.column_of.insert(pos.key(), column).expect("the index has room for every record");
         self.reconcile_column(column as usize);
         column
     }
 
+    /// Tells the server that a column no chunk is lit from is let go, and gives its record up
+    /// once nothing reads or writes its tops. A server that cannot be told yet is told at a later pump.
+    fn leave_column(&mut self, column: u32) {
+        let record = &mut self.tables.columns[column as usize];
+        if record.life != Life::Leaving {
+            return;
+        }
+        if !self.shared.send_command(Command::UnwantColumn(record.pos)) {
+            self.deferred = true;
+            return;
+        }
+        record.life = Life::Dying;
+        self.dying_columns += 1;
+        if record.held.is_some() {
+            self.stats.columns_held -= 1;
+        }
+        if record.inflight {
+            self.api.cancel(Task::Column(column));
+        }
+        self.tables.column_of.remove(record.pos.key());
+        self.bury_column(column);
+    }
+
+    /// Frees the record of a column let go, if no job reads or writes its tops any more.
+    fn bury_column(&mut self, column: u32) {
+        let record = &mut self.tables.columns[column as usize];
+        if record.life == Life::Dying && !record.inflight && record.pins == 0 {
+            record.life = Life::Free;
+            self.dying_columns -= 1;
+            self.tables.free_columns.push(column);
+        }
+    }
+
     /// Asks the server for the column again, or for the first time, when it is not as the server has it.
     fn reconcile_column(&mut self, index: usize) {
-        let column = &self.columns[index];
+        let column = &self.tables.columns[index];
         if column.fetch != Fetch::Idle || !column.is_behind() {
             return;
         }
         if self.shared.send_command(Command::WantColumn(column.pos)) {
-            let column = &mut self.columns[index];
+            let column = &mut self.tables.columns[index];
             column.fetch = Fetch::Asked;
             if column.held.is_some() {
                 self.stats.column_refetches += 1;
@@ -446,14 +766,18 @@ impl Replica {
 
     /// Starts finding the column's tops anew, if the heights changed and nothing reads or writes them.
     fn retop(&mut self, index: usize) {
-        let column = &self.columns[index];
-        let Some(pending) = column.pending.filter(|_| !column.inflight && column.pins == 0) else { return };
+        let column = &self.tables.columns[index];
+        let followed = matches!(column.life, Life::Wanted | Life::Leaving);
+        let Some(pending) = column.pending.filter(|_| followed && !column.inflight && column.pins == 0) else {
+            return;
+        };
         let mode = if column.topped { pending } else { ColumnMode::Fresh };
         let job = ColumnJob { seed: self.terrain_seed, x: column.pos.x, z: column.pos.z, mode };
         let record = u32::try_from(index).expect("columns are u32");
         let task = Task::Column(record);
-        if self.api.request_column(record, &job, &self.heights[index], clock::now_ns()) && self.pool.submit(task) {
-            let column = &mut self.columns[index];
+        if self.api.request_column(record, &job, &self.tables.heights[index], clock::now_ns()) && self.pool.submit(task)
+        {
+            let column = &mut self.tables.columns[index];
             (column.pending, column.inflight) = (None, true);
         } else {
             self.api.unrequest(task);
@@ -463,21 +787,21 @@ impl Replica {
 
     /// The state of the column's heights as held, once the server's answer for them is taken.
     pub fn column_state(&self, pos: ColumnPos) -> Option<ColumnState> {
-        self.columns[self.column_index(pos)?].held
+        self.tables.columns[self.column_index(pos)?].held
     }
 
     /// The version of the chunk the mesh drawn of it is of, if one is.
     pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
-        self.entries[*self.by_pos.get(&pos)?].drawing.mesh.map(|mesh| mesh.version)
+        self.tables.entries[self.entry_of(pos)?].drawing.mesh.map(|mesh| mesh.version)
     }
 
     /// What the client must do to its copy of the mesh pages, until it says it has.
     pub fn pages(&mut self) -> PagesView<'_> {
-        self.pages.view()
+        self.tables.pages.view()
     }
 
     pub fn pages_taken(&mut self) {
-        self.pages.taken();
+        self.tables.pages.taken();
     }
 
     pub fn page_count(&self) -> u32 {
@@ -494,7 +818,7 @@ impl Replica {
         if self.ending {
             return None;
         }
-        let resident = self.entries[*self.by_pos.get(&pos)?].resident?;
+        let resident = self.tables.entries[self.entry_of(pos)?].resident?;
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot), width: self.api.width() })
     }
 
@@ -525,17 +849,17 @@ impl Replica {
     }
 
     fn column_index(&self, pos: ColumnPos) -> Option<usize> {
-        self.column_of.get(&pos).map(|&column| column as usize)
+        self.tables.column_of.get(pos.key()).map(|column| column as usize)
     }
 
     fn on_column_refused(&mut self, pos: ColumnPos) {
         let Some(index) = self.column_index(pos) else { return };
-        let column = &mut self.columns[index];
+        let column = &mut self.tables.columns[index];
         if std::mem::replace(&mut column.fetch, Fetch::Refused) != Fetch::Refused {
             self.stats.columns_refused += 1;
             // What the server will not say is taken as open sky: the seed's tops could be darker than
             // the sim's where edits lowered them, and a client never draws darker than the sim.
-            self.heights[index] = [NO_TOP; AREA];
+            self.tables.heights[index] = [NO_TOP; AREA];
             column.heights_changed(ColumnMode::Reseed);
             self.retop(index);
         }
@@ -548,7 +872,7 @@ impl Replica {
         let decoded =
             parcel.map_or(Ok(()), |parcel| self.shared.inbox.consume(parcel, |bytes| decode_heights(bytes, &mut sent)));
         let Some(index) = self.column_index(pos) else { return };
-        let column = &mut self.columns[index];
+        let column = &mut self.tables.columns[index];
         let genuine = decoded.is_ok() && (state.version == 0 || heights_hash(&sent) == state.hash);
         column.fetch = if genuine { Fetch::Idle } else { Fetch::Failed };
         if genuine && column.server.is_none_or(|known| state.version >= known.version) {
@@ -560,7 +884,7 @@ impl Replica {
             if column.held.replace(state).is_none() {
                 self.stats.columns_held += 1;
             }
-            self.heights[index] = sent;
+            self.tables.heights[index] = sent;
             column.heights_changed(ColumnMode::Reseed);
             self.retop(index);
         }
@@ -571,13 +895,13 @@ impl Replica {
     /// server's state turns into a fetch of the column.
     fn on_column_edit(&mut self, edit: &ColumnEdit) {
         let Some(index) = self.column_index(edit.column) else { return };
-        let column = &mut self.columns[index];
+        let column = &mut self.tables.columns[index];
         let target = ColumnState { version: edit.version, hash: edit.hash };
         if column.server.is_none_or(|known| target.version > known.version) {
             column.server = Some(target);
         }
         if column.held.is_some_and(|held| held.version + 1 == edit.version) {
-            let heights = &mut self.heights[index];
+            let heights = &mut self.tables.heights[index];
             let before = std::mem::replace(&mut heights[usize::from(edit.index)], edit.top);
             if heights_hash(heights) == edit.hash {
                 column.held = Some(target);
@@ -593,7 +917,7 @@ impl Replica {
 
     fn on_column_digest(&mut self, pos: ColumnPos, state: ColumnState) {
         let Some(index) = self.column_index(pos) else { return };
-        let column = &mut self.columns[index];
+        let column = &mut self.tables.columns[index];
         if column.fetch == Fetch::Failed {
             column.fetch = Fetch::Idle;
         }
@@ -606,12 +930,12 @@ impl Replica {
     }
 
     fn entry_of(&self, pos: ChunkPos) -> Option<usize> {
-        self.by_pos.get(&pos).copied()
+        self.tables.by_pos.get(pos).map(|index| index as usize)
     }
 
     fn on_refused(&mut self, pos: ChunkPos, reason: Refusal) {
         let Some(index) = self.entry_of(pos) else { return };
-        let entry = &mut self.entries[index];
+        let entry = &mut self.tables.entries[index];
         entry.asked_full = false;
         if entry.refused.replace(reason).is_none() {
             self.stats.wants_refused += 1;
@@ -627,8 +951,10 @@ impl Replica {
             }
             return;
         };
-        let entry = &mut self.entries[index];
+        let entry = &mut self.tables.entries[index];
         entry.asked_full = false;
+        // A refusal the chunk had was of a want before the one this answers.
+        entry.refused = None;
         if entry.server.is_none_or(|known| state.version >= known.version) {
             entry.server = Some(state);
         }
@@ -648,7 +974,7 @@ impl Replica {
     /// built when that is done; any other is a gap, which the server's state turns into a refetch.
     fn on_edit(&mut self, edit: &EditEvent) {
         let Some(index) = self.entry_of(edit.pos) else { return };
-        let entry = &mut self.entries[index];
+        let entry = &mut self.tables.entries[index];
         let target = ChunkState { version: edit.version, hash: edit.hash };
         // A digest may have told of this version before its edit arrived; the edit still applies.
         let unseen = entry.server.is_none_or(|known| known.version <= edit.version);
@@ -665,7 +991,7 @@ impl Replica {
 
     fn on_digest(&mut self, pos: ChunkPos, state: ChunkState) {
         let Some(index) = self.entry_of(pos) else { return };
-        let entry = &mut self.entries[index];
+        let entry = &mut self.tables.entries[index];
         if entry.server.is_none_or(|known| state.version > known.version) {
             entry.server = Some(state);
         }
@@ -682,14 +1008,14 @@ impl Replica {
 
     /// Does the next thing a chunk needs to be what the server says, if it is idle.
     fn reconcile(&mut self, index: usize) {
-        let entry = &self.entries[index];
+        let entry = &self.tables.entries[index];
         if entry.inflight.is_some() || entry.refused.is_some() {
             return;
         }
         if entry.parcel.is_none() && self.start_queued_edit(index) {
             return;
         }
-        let entry = &self.entries[index];
+        let entry = &self.tables.entries[index];
         if let Some((parcel, state)) = entry.parcel {
             let job = Job {
                 kind: JobKind::Install,
@@ -703,13 +1029,13 @@ impl Replica {
                 edit_block: 0,
             };
             if self.request(index, &job) {
-                self.entries[index].parcel = None;
+                self.tables.entries[index].parcel = None;
             }
             return;
         }
         let Some(server) = entry.server else { return };
         if entry.resident.is_some_and(|held| held.state == server) {
-            self.entries[index].needs_full = false;
+            self.tables.entries[index].needs_full = false;
             return;
         }
         if server.version == 0 && !entry.needs_full {
@@ -733,7 +1059,7 @@ impl Replica {
     /// Builds the first queued edit from the chunk as held; true when that is under way, or the
     /// queue still waits for a slot.
     fn start_queued_edit(&mut self, index: usize) -> bool {
-        let entry = &mut self.entries[index];
+        let entry = &mut self.tables.entries[index];
         let Some(held) = entry.resident else {
             entry.queued.clear();
             return false;
@@ -757,15 +1083,15 @@ impl Replica {
             edit_block: edit.block,
         };
         if self.request(index, &job) {
-            self.entries[index].queued.pop_first();
+            self.tables.entries[index].queued.pop_first();
         }
         true
     }
 
     fn ask_full(&mut self, index: usize) {
-        let pos = self.entries[index].pos;
+        let pos = self.tables.entries[index].pos;
         if self.shared.send_command(Command::Want { pos, full: true }) {
-            self.entries[index].asked_full = true;
+            self.tables.entries[index].asked_full = true;
             self.stats.refetches += 1;
         } else {
             self.deferred = true;
@@ -775,19 +1101,23 @@ impl Replica {
     /// Gives `job` a free slot and a worker; false, with the work marked to be tried again, when
     /// there is no slot or the queue is full.
     fn request(&mut self, index: usize, job: &Job) -> bool {
-        let Some(slot) = self.free_slots.pop() else {
+        let Some(slot) = self.tables.free_slots.pop() else {
             self.deferred = true;
             return false;
         };
         if !self.api.request_chunk(slot, job, clock::now_ns()) || !self.pool.submit(Task::Chunk(slot)) {
             self.api.unrequest(Task::Chunk(slot));
-            self.free_slots.push(slot);
+            self.tables.free_slots.push(slot);
             self.deferred = true;
             return false;
         }
-        self.owner[slot as usize] = u32::try_from(index).expect("the window is small");
-        self.entries[index].inflight =
-            Some(Inflight { target: ChunkState { version: job.version, hash: job.expected_hash } });
+        if job.kind == JobKind::Edit {
+            // The job reads the chunk it edits, which may be let go before it is done.
+            self.tables.pins[job.source as usize] += 1;
+        }
+        self.tables.owner[slot as usize] = u32::try_from(index).expect("the window is small");
+        self.tables.entries[index].inflight =
+            Some(Inflight { slot, target: ChunkState { version: job.version, hash: job.expected_hash } });
         true
     }
 
@@ -803,40 +1133,49 @@ impl Replica {
             }
         }
         if std::mem::take(&mut self.deferred) {
-            for column in 0..self.columns.len() {
-                self.reconcile_column(column);
-                self.retop(column);
+            for column in 0..self.tables.columns.len() {
+                match self.tables.columns[column].life {
+                    Life::Wanted => {
+                        self.reconcile_column(column);
+                        self.retop(column);
+                    }
+                    Life::Leaving => self.leave_column(u32::try_from(column).expect("columns are u32")),
+                    Life::Dying | Life::Free => {}
+                }
             }
-            for index in 0..self.entries.len() {
-                self.reconcile(index);
+            for index in 0..self.tables.entries.len() {
+                if self.tables.places[index].is_some() {
+                    self.reconcile(index);
+                }
             }
         }
+        self.follow_view();
         // Entries listed again while this runs wait for the next pump: a mesh slot or queue room
         // freed by a completion is the only thing that changes their answer. The two lists trade
         // places, each keeping the capacity it was made with.
-        std::mem::swap(&mut self.to_mesh, &mut self.meshing);
-        for at in 0..self.meshing.len() {
-            let index = self.meshing[at];
-            self.entries[index as usize].drawing.listed = false;
+        std::mem::swap(&mut self.tables.to_mesh, &mut self.tables.meshing);
+        for at in 0..self.tables.meshing.len() {
+            let index = self.tables.meshing.as_slice()[at];
+            self.tables.entries[index as usize].drawing.listed = false;
             if let Err(NotMeshed::NoRoom) = self.mesh(index as usize) {
                 self.list(index);
             }
         }
-        self.meshing.clear();
+        self.tables.meshing.clear();
     }
 
     /// Lists an entry to be looked at for a mesh by the next advance.
     fn list(&mut self, index: u32) {
-        if !std::mem::replace(&mut self.entries[index as usize].drawing.listed, true) {
-            self.to_mesh.push(index);
+        if !std::mem::replace(&mut self.tables.entries[index as usize].drawing.listed, true) {
+            self.tables.to_mesh.push(index);
         }
     }
 
     /// The chunk at `index` changed: it and each neighbour held next to it are due a new mesh.
     fn touch(&mut self, index: usize) {
-        for neighbour in self.entries[index].neighbours {
+        for neighbour in self.tables.entries[index].neighbours {
             if neighbour != NO_ENTRY {
-                self.entries[neighbour as usize].drawing.due = true;
+                self.tables.entries[neighbour as usize].drawing.due = true;
                 self.list(neighbour);
             }
         }
@@ -844,43 +1183,46 @@ impl Replica {
 
     /// Meshes the chunk if it is due one and all it is lit from is there.
     fn mesh(&mut self, index: usize) -> Result<(), NotMeshed> {
-        let entry = &self.entries[index];
+        let entry = &self.tables.entries[index];
         let Some(held) = entry.resident.filter(|_| entry.drawing.due && entry.drawing.job.is_none()) else {
             return Err(NotMeshed::Waiting);
         };
         let arriving = entry.neighbours.iter().any(|&n| {
             n != NO_ENTRY && {
-                let neighbour = &self.entries[n as usize];
+                let neighbour = &self.tables.entries[n as usize];
                 neighbour.resident.is_none() && neighbour.refused.is_none()
             }
         });
         if arriving {
             return Err(NotMeshed::Waiting);
         }
-        if entry.columns.iter().any(|&column| !self.columns[column as usize].is_lit()) {
-            if !std::mem::replace(&mut self.entries[index].drawing.awaits_columns, true) {
-                self.waiting_for_columns.push(u32::try_from(index).expect("the window is small"));
+        if entry.columns.iter().any(|&column| !self.tables.columns[column as usize].is_lit()) {
+            if !std::mem::replace(&mut self.tables.entries[index].drawing.awaits_columns, true) {
+                self.tables.waiting_for_columns.push(u32::try_from(index).expect("the window is small"));
             }
             return Err(NotMeshed::Waiting);
         }
         let sources = entry.neighbours.map(|n| {
-            (n != NO_ENTRY).then(|| self.entries[n as usize].resident).flatten().map_or(NO_SLOT, |held| held.slot)
+            (n != NO_ENTRY)
+                .then(|| self.tables.entries[n as usize].resident)
+                .flatten()
+                .map_or(NO_SLOT, |held| held.slot)
         });
         let job = MeshJob { pos: entry.pos, version: held.state.version, sources, columns: entry.columns };
-        let Some(mesh) = self.free_meshes.pop() else { return Err(NotMeshed::NoRoom) };
+        let Some(mesh) = self.tables.free_meshes.pop() else { return Err(NotMeshed::NoRoom) };
         if !self.api.request_mesh(mesh, &job, clock::now_ns()) || !self.pool.submit(Task::Mesh(mesh)) {
             self.api.unrequest(Task::Mesh(mesh));
-            self.free_meshes.push(mesh);
+            self.tables.free_meshes.push(mesh);
             return Err(NotMeshed::NoRoom);
         }
         for source in sources.into_iter().filter(|&source| source != NO_SLOT) {
-            self.pins[source as usize] += 1;
+            self.tables.pins[source as usize] += 1;
         }
         for column in job.columns {
-            self.columns[column as usize].pins += 1;
+            self.tables.columns[column as usize].pins += 1;
         }
-        self.mesh_owner[mesh as usize] = u32::try_from(index).expect("the window is small");
-        let drawing = &mut self.entries[index].drawing;
+        self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the window is small");
+        let drawing = &mut self.tables.entries[index].drawing;
         (drawing.job, drawing.due) = (Some(mesh), false);
         Ok(())
     }
@@ -888,42 +1230,52 @@ impl Replica {
     fn complete_mesh(&mut self, mesh: u32) {
         let task = Task::Mesh(mesh);
         self.api.delivered(task);
-        let index = std::mem::replace(&mut self.mesh_owner[mesh as usize], NO_ENTRY) as usize;
+        let owner = std::mem::replace(&mut self.tables.mesh_owner[mesh as usize], NO_ENTRY);
         let job = self.api.mesh_job(mesh);
         for source in job.sources.into_iter().filter(|&source| source != NO_SLOT) {
-            self.pins[source as usize] -= 1;
-            if self.pins[source as usize] == 0 && std::mem::take(&mut self.retired[source as usize]) {
-                self.give_back(source);
-            }
+            self.unpin(source);
         }
         for column in job.columns {
-            self.columns[column as usize].pins -= 1;
-            // The heights may have changed while the tops were being read.
+            self.tables.columns[column as usize].pins -= 1;
+            // The heights may have changed while the tops were being read, or the column been let go.
             self.retop(column as usize);
+            self.bury_column(column);
         }
-        self.entries[index].drawing.job = None;
-        if self.api.state(task) == SlotState::Ready {
-            self.pages.show(self.api.page_chain(self.api.mesh(mesh).first_page));
-            match self.entries[index].drawing.mesh.replace(Mesh { slot: mesh, version: job.version }) {
+        let ready = self.api.state(task) == SlotState::Ready;
+        if owner == NO_ENTRY {
+            // The chunk was let go while it was meshed: the pages its mesh took were never drawn.
+            self.stats.jobs_orphaned += 1;
+            if ready {
+                self.api.free_pages(self.api.mesh(mesh).first_page);
+            }
+            assert!(self.api.release(task), "a mesh slot given back had its completion delivered");
+            self.tables.free_meshes.push(mesh);
+            return;
+        }
+        let index = owner as usize;
+        self.tables.entries[index].drawing.job = None;
+        if ready {
+            self.tables.pages.show(self.api.page_chain(self.api.mesh(mesh).first_page));
+            match self.tables.entries[index].drawing.mesh.replace(Mesh { slot: mesh, version: job.version }) {
                 Some(old) => self.retire_mesh(old.slot),
                 None => self.stats.chunks_meshed += 1,
             }
         } else {
             // Out of pages, which the workers count: the chunk keeps what it had until it changes.
             assert!(self.api.release(task), "a mesh slot given back had its completion delivered");
-            self.free_meshes.push(mesh);
+            self.tables.free_meshes.push(mesh);
         }
-        if self.entries[index].drawing.due {
+        if self.tables.entries[index].drawing.due {
             self.list(u32::try_from(index).expect("the window is small"));
         }
     }
 
     fn retire_mesh(&mut self, mesh: u32) {
         let first_page = self.api.mesh(mesh).first_page;
-        self.pages.hide(self.api.page_chain(first_page));
+        self.tables.pages.hide(self.api.page_chain(first_page));
         self.api.free_pages(first_page);
         assert!(self.api.release(Task::Mesh(mesh)), "a mesh slot given back had its completion delivered");
-        self.free_meshes.push(mesh);
+        self.tables.free_meshes.push(mesh);
     }
 
     fn complete_column(&mut self, column: u32) {
@@ -932,8 +1284,13 @@ impl Replica {
         let ready = self.api.state(task) == SlotState::Ready;
         let changed = self.api.column_changed(column);
         assert!(self.api.release(task), "a column record given back had its completion delivered");
-        let record = &mut self.columns[column as usize];
+        let record = &mut self.tables.columns[column as usize];
         record.inflight = false;
+        if record.life == Life::Dying {
+            self.stats.jobs_orphaned += 1;
+            self.bury_column(column);
+            return;
+        }
         if !ready {
             // Cancelled with the session: nothing more is found.
             return;
@@ -941,12 +1298,12 @@ impl Replica {
         record.topped = true;
         self.relight(column, changed);
         // Drained in place, keeping its capacity: listing an entry never adds to it.
-        for at in 0..self.waiting_for_columns.len() {
-            let index = self.waiting_for_columns[at];
-            self.entries[index as usize].drawing.awaits_columns = false;
+        for at in 0..self.tables.waiting_for_columns.len() {
+            let index = self.tables.waiting_for_columns.as_slice()[at];
+            self.tables.entries[index as usize].drawing.awaits_columns = false;
             self.list(index);
         }
-        self.waiting_for_columns.clear();
+        self.tables.waiting_for_columns.clear();
         // More may have changed while the job ran.
         self.retop(column as usize);
     }
@@ -959,11 +1316,11 @@ impl Replica {
         }
         let reach = i32::from(MAX_LIGHT);
         let (low, high) = (changed.lowest.saturating_sub(reach), changed.highest.saturating_add(reach));
-        for index in 0..self.entries.len() {
-            let entry = &self.entries[index];
+        for index in 0..self.tables.entries.len() {
+            let entry = &self.tables.entries[index];
             let (bottom, top) = (entry.pos.y << SHIFT, (entry.pos.y << SHIFT) + ((1 << SHIFT) - 1));
             if entry.resident.is_some() && entry.columns.contains(&column) && top >= low && bottom <= high {
-                self.entries[index].drawing.due = true;
+                self.tables.entries[index].drawing.due = true;
                 self.list(u32::try_from(index).expect("the window is small"));
             }
         }
@@ -971,15 +1328,24 @@ impl Replica {
 
     fn complete(&mut self, slot: u32) {
         self.api.delivered(Task::Chunk(slot));
-        let index = self.owner[slot as usize] as usize;
+        let owner = self.tables.owner[slot as usize];
         let job = self.api.job(slot);
-        if job.kind == JobKind::Install {
-            self.shared.inbox.free(job.source);
+        match job.kind {
+            JobKind::Install => self.shared.inbox.free(job.source),
+            JobKind::Edit => self.unpin(job.source),
+            JobKind::Generate => {}
         }
-        let inflight = self.entries[index].inflight.take().expect("a finished slot belonged to a job in flight");
+        if owner == NO_ENTRY {
+            // The chunk was let go while it was built.
+            self.stats.jobs_orphaned += 1;
+            self.give_back(slot);
+            return;
+        }
+        let index = owner as usize;
+        let inflight = self.tables.entries[index].inflight.take().expect("a finished slot belonged to a job in flight");
         match self.api.state(Task::Chunk(slot)) {
             SlotState::Ready => {
-                match self.entries[index].resident.replace(Resident { slot, state: inflight.target }) {
+                match self.tables.entries[index].resident.replace(Resident { slot, state: inflight.target }) {
                     Some(old) => self.retire(old.slot),
                     None => self.stats.chunks_resident += 1,
                 }
@@ -990,7 +1356,7 @@ impl Replica {
             }
             outcome => {
                 self.give_back(slot);
-                let entry = &mut self.entries[index];
+                let entry = &mut self.tables.entries[index];
                 entry.queued.clear();
                 if outcome != SlotState::Cancelled {
                     entry.needs_full = true;
@@ -1005,19 +1371,27 @@ impl Replica {
         self.reconcile(index);
     }
 
-    /// Gives back the slot of a chunk replaced, once no mesh job reads it.
+    /// A job that read the slot is done with it.
+    fn unpin(&mut self, slot: u32) {
+        self.tables.pins[slot as usize] -= 1;
+        if self.tables.pins[slot as usize] == 0 && std::mem::take(&mut self.tables.retired[slot as usize]) {
+            self.give_back(slot);
+        }
+    }
+
+    /// Gives back the slot of a chunk replaced or let go, once no job reads it.
     fn retire(&mut self, slot: u32) {
-        if self.pins[slot as usize] == 0 {
+        if self.tables.pins[slot as usize] == 0 {
             self.give_back(slot);
         } else {
-            self.retired[slot as usize] = true;
+            self.tables.retired[slot as usize] = true;
         }
     }
 
     fn give_back(&mut self, slot: u32) {
         assert!(self.api.release(Task::Chunk(slot)), "a slot given back had its completion delivered");
-        self.owner[slot as usize] = NO_ENTRY;
-        self.free_slots.push(slot);
+        self.tables.owner[slot as usize] = NO_ENTRY;
+        self.tables.free_slots.push(slot);
     }
 
     /// Stops the session's work, without waiting for it: the workers cancel what they hold within
@@ -1039,7 +1413,7 @@ impl Replica {
         if !self.pool.is_quiet() {
             return false;
         }
-        for entry in &mut self.entries {
+        for entry in self.tables.entries.iter_mut() {
             if let Some((parcel, _)) = entry.parcel.take() {
                 self.shared.inbox.free(parcel.buffer);
             }
@@ -1072,19 +1446,34 @@ mod tests {
 
     /// A replica over a session of its own and no workers: what it asks for it is not given, so
     /// each test says what the server answered. The block and the shared state live for the process.
-    #[allow(unsafe_code)]
     fn replica() -> Replica {
+        replica_of(&SPEC)
+    }
+
+    /// Room for a window that reaches one chunk each way, with three chunks kept behind it.
+    const VIEW_SPEC: MorkSessionSpec =
+        MorkSessionSpec { resident_chunks: 30, spare_slots: 1, actors: 0, columns: 30, mesh_pages: 8 };
+
+    fn replica_of(spec: &MorkSessionSpec) -> Replica {
+        replica_and_pool(spec).0
+    }
+
+    #[allow(unsafe_code)]
+    fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let announcement = MorkAnnouncement { block_kinds: 9, ..MorkAnnouncement::default() };
-        let size = footprint(&SPEC, &announcement).expect("accepted");
+        let size = footprint(spec, &announcement).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and never freed.
-        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &MorkBlockTable::default()) };
+        let session = unsafe { Session::init(block, size, spec, &announcement, &MorkBlockTable::default()) };
+        let session = session.expect("fits");
         // SAFETY: the one handle, and the block outlives it.
-        let api = unsafe { ApiSide::new(session.expect("fits")) };
+        let api = unsafe { ApiSide::new(session) };
         let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
-        Replica::new(shared, pool, api, 1, SPEC.resident_chunks as usize)
+        // SAFETY: the session is never freed. No worker serves it unless a test starts one.
+        pool.attach(unsafe { session.as_ref() });
+        (Replica::new(shared, pool, api, 1, spec), &*pool)
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
@@ -1118,18 +1507,19 @@ mod tests {
     }
 
     fn home(replica: &Replica) -> &Column {
-        &replica.columns[replica.column_index(HOME).expect("wanted")]
+        &replica.tables.columns[replica.column_index(HOME).expect("wanted")]
     }
 
     fn home_height(replica: &Replica) -> i32 {
-        replica.heights[replica.column_index(HOME).expect("wanted")][5]
+        replica.tables.heights[replica.column_index(HOME).expect("wanted")][5]
     }
 
     #[test]
     fn a_column_is_asked_for_once_it_is_wanted() {
         let replica = wanting();
-        assert_eq!(replica.columns.len(), NEIGHBOUR_COLUMNS);
-        assert!(replica.columns.iter().all(|column| column.fetch == Fetch::Asked));
+        let wanted: Vec<_> = replica.tables.columns.iter().filter(|column| column.life == Life::Wanted).collect();
+        assert_eq!(wanted.len(), NEIGHBOUR_COLUMNS);
+        assert!(wanted.iter().all(|column| column.fetch == Fetch::Asked));
     }
 
     #[test]
@@ -1226,13 +1616,14 @@ mod tests {
             let pos = ChunkPos::new(x, y, z);
             replica.want(pos).expect("room");
             let index = replica.entry_of(pos).expect("wanted");
-            replica.entries[index].resident = Some(Resident { slot: 0, state: ChunkState { version: 0, hash: 0 } });
-            replica.entries[index].drawing.due = false;
+            replica.tables.entries[index].resident =
+                Some(Resident { slot: 0, state: ChunkState { version: 0, hash: 0 } });
+            replica.tables.entries[index].drawing.due = false;
         }
     }
 
     fn due(replica: &Replica) -> Vec<ChunkPos> {
-        let mut due: Vec<_> = replica.entries.iter().filter(|e| e.drawing.due).map(|e| e.pos).collect();
+        let mut due: Vec<_> = replica.tables.entries.iter().filter(|e| e.drawing.due).map(|e| e.pos).collect();
         due.sort();
         due
     }
@@ -1242,7 +1633,7 @@ mod tests {
         let mut replica = replica();
         hold(&mut replica, 0, 0, &[-1, 0, 1, 2, 3, 4]);
         hold(&mut replica, 5, 5, &[2]);
-        let column = replica.column_of[&HOME];
+        let column = replica.tables.column_of.get(HOME.key()).expect("wanted");
         // A top at voxel 40 lights what lies within 15 voxels of it: voxels 25 to 55, which is chunks 1 to 3.
         replica.relight(column, TopsChanged { lowest: 40, highest: 40 });
         let expected: Vec<_> = (1..=3).map(|y| ChunkPos::new(0, y, 0)).collect();
@@ -1256,7 +1647,7 @@ mod tests {
         for (x, z) in [(0, 0), (1, 0), (-1, -1), (2, 0), (0, 2)] {
             hold(&mut replica, x, z, &[2]);
         }
-        let column = replica.column_of[&HOME];
+        let column = replica.tables.column_of.get(HOME.key()).expect("wanted");
         replica.relight(column, TopsChanged { lowest: 40, highest: 40 });
         assert_eq!(due(&replica), [ChunkPos::new(-1, 2, -1), ChunkPos::new(0, 2, 0), ChunkPos::new(1, 2, 0)]);
     }
@@ -1265,7 +1656,7 @@ mod tests {
     fn a_range_of_moved_tops_reaches_as_far_either_way_as_light_floods() {
         let mut replica = replica();
         hold(&mut replica, 0, 0, &[-2, -1, 0, 1, 2, 3, 4, 5]);
-        let column = replica.column_of[&HOME];
+        let column = replica.tables.column_of.get(HOME.key()).expect("wanted");
         // Voxels 15 to 48 moved: light from them reaches voxels 0 to 63, which is chunks 0 to 3.
         replica.relight(column, TopsChanged { lowest: 15, highest: 48 });
         let expected: Vec<_> = (0..=3).map(|y| ChunkPos::new(0, y, 0)).collect();
@@ -1276,8 +1667,235 @@ mod tests {
     fn tops_that_did_not_move_remesh_nothing() {
         let mut replica = replica();
         hold(&mut replica, 0, 0, &[0, 1, 2]);
-        let column = replica.column_of[&HOME];
+        let column = replica.tables.column_of.get(HOME.key()).expect("wanted");
         replica.relight(column, TopsChanged::NONE);
         assert_eq!(due(&replica), []);
+    }
+
+    const ORIGIN: ChunkPos = ChunkPos::new(0, 0, 0);
+
+    fn free(replica: &Replica) -> (usize, usize) {
+        (replica.tables.free_entries.len(), replica.tables.free_columns.len())
+    }
+
+    #[test]
+    fn a_chunk_let_go_gives_its_entry_and_its_columns_back() {
+        let mut replica = replica();
+        let before = free(&replica);
+        replica.want(ORIGIN).expect("room");
+        replica.want(ChunkPos::new(1, 0, 0)).expect("room");
+        replica.unwant(ChunkPos::new(1, 0, 0)).expect("queue room");
+        assert_eq!(free(&replica), (before.0 - 1, before.1 - NEIGHBOUR_COLUMNS), "the columns of the origin stay");
+        assert_eq!(replica.tables.entries[0].neighbours.iter().filter(|&&n| n != NO_ENTRY).count(), 1, "its own");
+        replica.unwant(ORIGIN).expect("queue room");
+        replica.unwant(ORIGIN).expect("a chunk not wanted is let go already");
+        assert_eq!(free(&replica), before);
+        assert_eq!((replica.stats().chunks_wanted, replica.stats().chunks_let_go), (0, 2));
+        assert_eq!(replica.dying_columns, 0, "no job held a record back");
+    }
+
+    #[test]
+    fn a_column_let_go_takes_its_answer_no_more_and_its_record_starts_anew() {
+        let mut replica = wanting();
+        answer(&mut replica, 1, &roofed(40));
+        assert_eq!(replica.stats().columns_held, 1);
+        replica.unwant(ORIGIN).expect("queue room");
+        assert_eq!(replica.stats().columns_held, 0);
+        answer(&mut replica, 2, &roofed(60));
+        assert_eq!(replica.column_state(HOME), None, "an answer for a column let go is nobody's");
+        replica.want(ORIGIN).expect("room");
+        assert_eq!((home(&replica).held, home(&replica).fetch), (None, Fetch::Asked));
+        assert_eq!(home_height(&replica), SEEDED, "what the record held before is not this column's");
+    }
+
+    #[test]
+    fn a_chunk_that_waited_for_one_let_go_is_looked_at_again() {
+        let mut replica = replica();
+        hold(&mut replica, 0, 0, &[0]);
+        replica.tables.entries[0].drawing.due = true;
+        replica.want(ChunkPos::new(1, 0, 0)).expect("room");
+        assert!(matches!(replica.mesh(0), Err(NotMeshed::Waiting)), "its neighbour is on its way");
+        replica.unwant(ChunkPos::new(1, 0, 0)).expect("queue room");
+        assert_eq!(replica.tables.to_mesh.as_slice(), [0]);
+    }
+
+    #[test]
+    fn an_entry_taken_again_while_listed_is_not_listed_twice() {
+        let mut replica = replica();
+        replica.want(ORIGIN).expect("room");
+        replica.list(0);
+        replica.unwant(ORIGIN).expect("queue room");
+        replica.want(ORIGIN).expect("room");
+        replica.list(0);
+        assert_eq!(replica.tables.to_mesh.as_slice(), [0], "the lists have room for each entry once");
+    }
+
+    #[test]
+    fn an_answer_ends_a_refusal_of_an_earlier_want() {
+        let mut replica = wanting();
+        replica.on_event(Event::Refused { pos: ORIGIN, reason: Refusal::TooManyFollowed });
+        assert_eq!(replica.stats().wants_refused, 1);
+        // Let go and wanted again, the server follows it: the refusal was the first want's.
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: ChunkState { version: 0, hash: 0 }, parcel: None });
+        let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        assert!(entry.refused.is_none() && entry.inflight.is_some(), "the chunk is being built");
+    }
+
+    #[test]
+    fn a_view_is_walked_from_its_centre_out() {
+        let mut view = View { centre: ChunkPos::new(5, 0, -5), radius: 1, chunks: 0, ring: 0, at: 0 };
+        assert_eq!(view.next(), Some(view.centre));
+        let first = view.next();
+        view.back();
+        assert_eq!(view.next(), first, "the chunk gone back to is given again");
+        let ring: Vec<_> = first.into_iter().chain(std::iter::from_fn(|| view.next())).collect();
+        assert_eq!(ring.len(), 26);
+        assert!(ring.iter().all(|&pos| view.distance(pos) == 1));
+        assert_eq!(view.next(), None, "the walk stays ended");
+    }
+
+    fn wanted(replica: &Replica) -> Vec<ChunkPos> {
+        let mut wanted: Vec<_> = replica.tables.places.iter().flatten().copied().collect();
+        wanted.sort();
+        wanted
+    }
+
+    fn cube(centre: ChunkPos, radius: i32) -> Vec<ChunkPos> {
+        let reach = -radius..=radius;
+        let mut cube: Vec<_> = reach
+            .clone()
+            .flat_map(|x| reach.clone().flat_map(move |y| (-radius..=radius).map(move |z| (x, y, z))))
+            .map(|(x, y, z)| ChunkPos::new(centre.x + x, centre.y + y, centre.z + z))
+            .collect();
+        cube.sort();
+        cube
+    }
+
+    #[test]
+    fn the_window_follows_the_view_and_lets_go_the_farthest_when_it_is_out_of_room() {
+        let mut replica = replica_of(&VIEW_SPEC);
+        replica.look_from(ORIGIN, 1).expect("the view fits");
+        replica.advance();
+        assert_eq!(wanted(&replica), cube(ORIGIN, 1));
+        assert_eq!(replica.stats().view_chunks, 27);
+
+        // A step along x: nine chunks come into the window, and three entries are free for them.
+        let stepped = ChunkPos::new(1, 0, 0);
+        replica.look_from(stepped, 1).expect("the view fits");
+        replica.advance();
+        let held = wanted(&replica);
+        assert!(cube(stepped, 1).iter().all(|pos| held.contains(pos)), "the window is wanted whole");
+        assert_eq!(held.len(), VIEW_SPEC.resident_chunks as usize, "what room there is beyond it is chunks kept");
+        assert_eq!(replica.stats().chunks_let_go, 6);
+        assert!(held.iter().all(|pos| (-1..=2).contains(&pos.x)));
+
+        // Back again: the chunks kept are still there, and only what the room needs is let go.
+        replica.look_from(ORIGIN, 1).expect("the view fits");
+        replica.advance();
+        assert!(cube(ORIGIN, 1).iter().all(|pos| wanted(&replica).contains(pos)));
+        assert_eq!(replica.stats().chunks_let_go, 12);
+    }
+
+    #[test]
+    fn a_view_at_the_worlds_floor_wants_only_what_is_in_the_world() {
+        let mut replica = replica_of(&VIEW_SPEC);
+        replica
+            .look_from(crate::world::VoxelPos::new(0, crate::world::coords::MIN_Y, 0).chunk(), 1)
+            .expect("the view fits");
+        replica.advance();
+        assert_eq!((replica.stats().view_chunks, replica.stats().chunks_wanted), (18, 18));
+    }
+
+    #[test]
+    fn a_view_wider_than_the_session_is_refused() {
+        let mut replica = replica();
+        assert_eq!(replica.look_from(ORIGIN, 1), Err(TooWide), "27 chunks do not fit 12");
+        assert_eq!(replica.look_from(ORIGIN, 0), Ok(()));
+        let mut narrow = replica_of(&MorkSessionSpec { columns: 24, ..VIEW_SPEC });
+        assert_eq!(narrow.look_from(ORIGIN, 1), Err(TooWide), "the window is lit from 25 columns");
+    }
+
+    /// Advances until `done`, while a worker serves the replica's jobs.
+    fn advance_until(replica: &mut Replica, what: &str, done: impl Fn(&Replica) -> bool) {
+        let started = std::time::Instant::now();
+        while !done(replica) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "gave up waiting for {what}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            replica.advance();
+        }
+    }
+
+    #[test]
+    fn jobs_under_way_for_what_is_let_go_give_back_all_they_held() {
+        // The workers time their jobs by the core's clock, which a core starts when it is made.
+        clock::start();
+        // Pages enough for the mesh of a chunk of the ground.
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        // The chunk as the seed makes it, which is the state the server tells of one never edited.
+        let mut generated = crate::world::chunk::air();
+        crate::world::worldgen::Generator::new().generate_chunk(1, ORIGIN, &mut generated);
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        let all_free = (free(&replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
+        let free_of =
+            |replica: &Replica| (free(replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
+
+        // Let go while its first job is under way: the completion is taken only by an advance, so
+        // the job is an orphan whether or not the worker was done with it.
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        assert_eq!(replica.tables.free_slots.len(), all_free.1 - 1, "the chunk is being built");
+        replica.unwant(ORIGIN).expect("queue room");
+        advance_until(&mut replica, "the orphaned chunk job", |replica| replica.stats().jobs_orphaned == 1);
+        assert_eq!(free_of(&replica), all_free);
+
+        // Held and drawn, then let go while it is meshed again.
+        let drawn = |replica: &mut Replica| {
+            replica.want(ORIGIN).expect("room");
+            replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+            for c in 0..NEIGHBOUR_COLUMNS {
+                let [x, z] = neighbour_column_offset(c);
+                let state = ColumnState { version: 0, hash: 0 };
+                replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+            }
+            advance_until(replica, "the chunk's mesh", |replica| replica.mesh_version(ORIGIN) == Some(0));
+            assert!(replica.stats().pages_live > 0, "the ground has faces to draw");
+        };
+        let settled = |replica: &mut Replica, orphaned: u64| {
+            advance_until(replica, "the orphaned job", |replica| replica.stats().jobs_orphaned == orphaned);
+            advance_until(replica, "the records to come back", |replica| replica.dying_columns == 0);
+            assert_eq!(free_of(replica), all_free);
+            assert_eq!(replica.stats().pages_live, 0, "no page of a chunk let go is drawn");
+            assert!(replica.tables.pins.iter().all(|&pins| pins == 0) && !replica.tables.retired.contains(&true));
+            assert!(replica.tables.columns.iter().all(|column| column.life == Life::Free && column.pins == 0));
+        };
+        drawn(&mut replica);
+        let index = u32::try_from(replica.entry_of(ORIGIN).expect("wanted")).expect("small");
+        replica.tables.entries[index as usize].drawing.due = true;
+        replica.list(index);
+        replica.advance();
+        assert!(replica.tables.entries[index as usize].drawing.job.is_some(), "the chunk is being meshed again");
+        replica.unwant(ORIGIN).expect("queue room");
+        settled(&mut replica, 2);
+
+        // And while the tops of a column it is lit from are found anew.
+        drawn(&mut replica);
+        answer(&mut replica, 1, &roofed(40));
+        assert!(home(&replica).inflight, "the column's tops are being found");
+        replica.unwant(ORIGIN).expect("queue room");
+        settled(&mut replica, 3);
+
+        // And while an edit of it is built from the chunk held, which the job reads until it is done.
+        drawn(&mut replica);
+        let source = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].resident.expect("held").slot;
+        // The job is an orphan before its result is looked at, so the edit's hash is never compared.
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block: 1, hash: 0 }));
+        assert_eq!(replica.tables.pins[source as usize], 1, "the edit reads the chunk held");
+        replica.unwant(ORIGIN).expect("queue room");
+        assert!(replica.tables.retired[source as usize], "what the job reads is kept until it is done");
+        settled(&mut replica, 4);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
     }
 }

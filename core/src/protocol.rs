@@ -1,9 +1,11 @@
 //! The wire protocol (D-X64KZJS6PXJEYSZI). A session is one QUIC connection:
 //!
 //! - the control stream (reliable, ordered): the client's `Hello`, `Join` or its own `Declined`,
-//!   `Want`s, `Input`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
+//!   `Want`s and `Unwant`s, `Input`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
 //!   answers each `Want`, as `ColumnState` answers each `WantColumn`: the heights sky light starts
-//!   from, which a roof above everything a client holds still changes. A join runs
+//!   from, which a roof above everything a client holds still changes. An `Unwant` or an
+//!   `UnwantColumn` ends what a want began and has no answer: the stream is ordered, so a want
+//!   that follows it begins anew. A join runs
 //!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
 //!   client judges what the server is before it asks for a place, so a server allocates nothing
 //!   for a client that will not stay and can count why each one left; a server with no place left
@@ -39,7 +41,7 @@ use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -249,6 +251,15 @@ pub enum Message {
     WantColumn {
         column: ColumnPos,
     },
+    /// Ends a `Want`: the client has let the chunk go, and hears no more of it. An answer the
+    /// server had not sent yet may still come, or not.
+    Unwant {
+        pos: ChunkPos,
+    },
+    /// Ends a `WantColumn`, as `Unwant` ends a `Want`.
+    UnwantColumn {
+        column: ColumnPos,
+    },
     /// The answer to a `WantColumn`: the state, and the heights the edits made unless they are the seed's.
     ColumnState {
         column: ColumnPos,
@@ -313,6 +324,8 @@ pub enum Tag {
     ColumnRefused = 17,
     ColumnEdit = 18,
     ColumnDigests = 19,
+    Unwant = 20,
+    UnwantColumn = 21,
 }
 
 impl Tag {
@@ -337,6 +350,8 @@ impl Tag {
             Self::ColumnRefused,
             Self::ColumnEdit,
             Self::ColumnDigests,
+            Self::Unwant,
+            Self::UnwantColumn,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -349,7 +364,8 @@ impl Tag {
             Self::Hello => 4,
             Self::Declined | Self::Digests | Self::ColumnDigests => 1,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
-            Self::WantColumn => COLUMN_POS_BYTES,
+            Self::Unwant => CHUNK_POS_BYTES,
+            Self::WantColumn | Self::UnwantColumn => COLUMN_POS_BYTES,
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
@@ -670,6 +686,8 @@ impl Message {
             Self::Digests(_) => Tag::Digests,
             Self::Refused { .. } => Tag::Refused,
             Self::WantColumn { .. } => Tag::WantColumn,
+            Self::Unwant { .. } => Tag::Unwant,
+            Self::UnwantColumn { .. } => Tag::UnwantColumn,
             Self::ColumnState { .. } => Tag::ColumnState,
             Self::ColumnRefused { .. } => Tag::ColumnRefused,
             Self::ColumnEdit(_) => Tag::ColumnEdit,
@@ -690,7 +708,8 @@ impl Message {
         out.put_u8(self.tag() as u8);
         match self {
             Self::Bye | Self::Join | Self::Digests(_) | Self::ColumnDigests(_) | Self::Actors { .. } => {}
-            Self::WantColumn { column } => put_column(out, *column),
+            Self::WantColumn { column } | Self::UnwantColumn { column } => put_column(out, *column),
+            Self::Unwant { pos } => put_pos(out, *pos),
             Self::ColumnState { column, state, payload } => {
                 put_column(out, *column);
                 put_state(out, *state);
@@ -826,6 +845,8 @@ impl Message {
                 Self::Digests(digests)
             }
             Tag::WantColumn => Self::WantColumn { column: reader.column()? },
+            Tag::Unwant => Self::Unwant { pos: reader.pos()? },
+            Tag::UnwantColumn => Self::UnwantColumn { column: reader.column()? },
             Tag::ColumnState => {
                 let (column, state) = (reader.column()?, reader.state()?);
                 let len = usize::from(reader.u16()?);
@@ -935,6 +956,8 @@ mod tests {
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::Digests(Vec::new()),
             Message::WantColumn { column: column() },
+            Message::Unwant { pos: pos() },
+            Message::UnwantColumn { column: column() },
             Message::ColumnState { column: column(), state, payload: vec![0; MAX_HEIGHTS_BYTES] },
             Message::ColumnState { column: column(), state, payload: Vec::new() },
             Message::ColumnRefused { column: column(), reason: Refusal::TooManyFollowed },

@@ -671,7 +671,8 @@ pub struct VisitContent {
     pub chunks: VisitChunksContent,
 }
 
-/// The chunks a visit holds: a cube of them around a centre, in chunk coordinates.
+/// The chunks a visit sees: a cube of them around the chunk it looks from, which is `centre`, in
+/// chunk coordinates, until its camera is elsewhere.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VisitChunksContent {

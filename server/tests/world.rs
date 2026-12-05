@@ -13,6 +13,7 @@ use mork_capi::state::MorkConnState;
 use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
+use mork_core::replica::{MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::block::LAMP;
@@ -821,4 +822,100 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     assert_eq!(stats.missed_ticks, 0);
     assert_eq!(stats.inputs_refused, 0);
     assert_eq!(held_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
+}
+
+/// A frame of the client at 60 Hz: one pump each.
+const FRAME: Duration = Duration::from_micros(16_667);
+/// How far the shipped view is walked, in chunks, and the frames each chunk of the way takes: a
+/// chunk in half a second is some three times as fast as a player walks, so that play asks less
+/// of the stream and the workers than this does.
+const WALKED_CHUNKS: i32 = 6;
+const FRAMES_PER_CHUNK: u32 = 30;
+/// No system of the main thread takes longer in a frame (D-CBCY4M2MH23FPM7A), which the pump is
+/// held to here whole; an unoptimised build is held to a frame.
+const PUMP_P99_LIMIT: Duration =
+    if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
+
+/// The view the shipped client has, walked in a straight line: the chunks of each step arrive
+/// while the client draws, the pump that takes them stays within a system's share of the frame,
+/// the stream within its burst and the server's tick within its budget.
+#[test]
+fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
+    let (spec, start, radius) = support::shipped_view();
+    let server = start_server(TICK_HZ, None);
+    let mut client = ScriptedClient::start(None);
+    client.connect(server.local_addr());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.begin_world(&spec);
+    client.look_from(start, radius);
+    let filled =
+        client.pump_until("the first view", |view| view.world.view_chunks > 0 && is_drawn(&view.world)).as_secs_f64();
+    let first = client.view().world;
+    let fill = (client.pump_timing(), server.stats().busy);
+
+    let mut peak_kbit = 0;
+    let mut last = (Instant::now(), server.stats().connections);
+    let mut missing_at_step = Vec::new();
+    let mut frame = |client: &mut ScriptedClient| {
+        let world = client.view().world;
+        if last.0.elapsed() >= SAMPLE_EVERY {
+            let now = server.stats().connections;
+            for (before, after) in last.1.iter().zip(&now) {
+                peak_kbit = peak_kbit.max(after.sent_kbit_per_s_since(before));
+            }
+            last = (Instant::now(), now);
+        }
+        std::thread::sleep(FRAME);
+        world
+    };
+    let walk_started = Instant::now();
+    for step in 1..=WALKED_CHUNKS {
+        client.look_from(ChunkPos::new(start.x + step, start.y, start.z), radius);
+        let mut world = first;
+        for _ in 0..FRAMES_PER_CHUNK {
+            world = frame(&mut client);
+        }
+        missing_at_step.push(world.view_chunks - world.view_meshed);
+    }
+    let mut frames_behind = 0_u32;
+    while !is_drawn(&frame(&mut client)) {
+        frames_behind += 1;
+        assert!(walk_started.elapsed() < STEP_LIMIT, "the view did not arrive after the walk");
+    }
+
+    let world = client.view().world;
+    let (pump, mesh, column) = (client.pump_timing(), client.mesh_timing(), client.column_timing());
+    let stats = server.stop();
+    println!(
+        "walk: a view of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for \
+         (pump {}; tick work {}); then walked {WALKED_CHUNKS} chunks at {FRAMES_PER_CHUNK} frames each: chunks of \
+         the view not drawn when each step ended {missing_at_step:?}, all drawn {frames_behind} frames after the \
+         last; {} chunks let go, {} wanted and {} columns held at the end; pump {pump}; mesh jobs {mesh}; column \
+         jobs {column}; peak {peak_kbit} kbit/s; tick work {}; off-tick work {}; answers dropped {}",
+        first.view_chunks,
+        client.session_bytes(),
+        Tables::bytes(&spec).expect("the spec is accepted"),
+        fill.0,
+        fill.1,
+        world.chunks_let_go,
+        world.chunks_wanted,
+        world.columns_held,
+        stats.busy,
+        stats.world_work,
+        stats.answers_dropped,
+    );
+    assert_eq!(world.wants_refused, 0, "the server follows what the shipped view wants");
+    assert!(world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns);
+    assert!(world.chunks_let_go > 0, "the walk left chunks behind");
+    let pump_p99 = Duration::from_micros(pump.p99_high_us);
+    assert!(pump_p99 <= PUMP_P99_LIMIT, "the pump's p99 is {pump_p99:?}: {pump}");
+    let tick_p99 = stats.busy.percentile(0.99);
+    assert!(tick_p99 <= TICK_P99_LIMIT, "tick p99 is {tick_p99:?}: {}", stats.busy);
+    assert!(peak_kbit <= BURST_KBIT_LIMIT, "streamed at {peak_kbit} kbit/s");
+    assert_eq!(stats.missed_ticks, 0);
+}
+
+/// Whether the client has a mesh, as it holds it, of every chunk its view shows.
+fn is_drawn(world: &MorkWorldStats) -> bool {
+    world.view_meshed == world.view_chunks
 }

@@ -105,6 +105,8 @@ impl Ask {
         match *message {
             Message::Want { pos, full } => Some(Self::Want(Want::Chunk { pos, full })),
             Message::WantColumn { column } => Some(Self::Want(Want::Column(column))),
+            Message::Unwant { pos } => Some(Self::Want(Want::NoChunk(pos))),
+            Message::UnwantColumn { column } => Some(Self::Want(Want::NoColumn(column))),
             Message::Input { seq, tick, input } => Some(Self::Move(Move { seq, tick, input })),
             _ => None,
         }
@@ -150,11 +152,14 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
                 pacer.observe(session.traffic().sent_bytes);
             }
             if pacer.due() <= Instant::now() {
-                let Ok(sent) = deliver(session, lane, at).await else {
-                    return SessionEnd::Lost;
-                };
-                shared.stats.chunk_served(sent as u64);
-                pacer.charge(Instant::now(), sent as u64);
+                match deliver(session, lane, at).await {
+                    Ok(Some(sent)) => {
+                        shared.stats.chunk_served(sent as u64);
+                        pacer.charge(Instant::now(), sent as u64);
+                    }
+                    Ok(None) => shared.stats.answer_dropped(),
+                    Err(_) => return SessionEnd::Lost,
+                }
                 continue;
             }
             due = Some(pacer.due());
@@ -181,9 +186,13 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
 }
 
 /// Sends the answer in slot `at` on the control stream, gives the slot back to the sim, and
-/// returns how many bytes it took.
-async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<usize, Failure> {
+/// returns how many bytes it took; `None` for an answer the client let go of, which is not sent.
+async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<Option<usize>, Failure> {
     let slot = &lane.answers[at];
+    if slot.is_dropped() {
+        slot.pass_to(Phase::Done);
+        return Ok(None);
+    }
     let message = {
         let mut answer = slot.answer();
         match answer.kind {
@@ -207,5 +216,5 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<usize,
         slot.answer().payload = payload;
     }
     slot.pass_to(Phase::Done);
-    sent
+    sent.map(Some)
 }

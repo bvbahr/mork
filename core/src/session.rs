@@ -9,12 +9,14 @@
 //! - the mesh pages: a `[i32; 4]` header each (the chunk's position and how many of the page's
 //!   quads are its), a link each to the next page of the same mesh, the free page stack, and the
 //!   pages' quads, `PAGE_QUADS` each. The client mirrors headers and quads on the GPU one to one,
-//!   so a page is drawn from where it is (B-O4KTBHGBSXQ62DL2).
+//!   so a page is drawn from where it is (B-O4KTBHGBSXQ62DL2);
+//! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
 //! - A task's record (a chunk slot, a column record or a mesh slot) is the API thread's while
 //!   Free or delivered, and one worker's from Queued until it publishes a terminal state with a
-//!   release store.
+//!   release store. The API thread may say meanwhile that it no longer wants the task done,
+//!   which a worker that has not begun it heeds.
 //! - Its output (a payload, the tops, the pages a mesh took) is plain memory: a worker writes it
 //!   before that store; the client reads it only after the pump that delivered the completion,
 //!   which took it from the completion queue's lock.
@@ -36,8 +38,10 @@ use std::sync::atomic::{
     Ordering::{Acquire, Relaxed, Release},
 };
 
+use crate::actors::arena::Arena;
 use crate::announcement::MorkAnnouncement;
 use crate::content::MAX_SLOTS;
+use crate::replica::Tables;
 use crate::world::block::{BlockId, MorkBlockTable};
 use crate::world::light::{ColumnTops, NEIGHBOUR_COLUMNS, NEIGHBOURS};
 use crate::world::mesh::Quad;
@@ -303,6 +307,9 @@ struct Ticket {
     state: AtomicU32,
     handoff: AtomicU32,
     requested_ns: AtomicU64,
+    /// Raised by the API thread when what the task is for was let go: a worker that has not
+    /// begun it finishes it as cancelled.
+    cancel: AtomicU32,
 }
 
 /// Two cache lines per slot, so neighbouring slots' state never share a line.
@@ -383,6 +390,8 @@ struct Layout {
     page_links_offset: usize,
     free_pages_offset: usize,
     pages_offset: usize,
+    tables_offset: usize,
+    tables_bytes: usize,
     total: usize,
 }
 
@@ -396,6 +405,7 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         start
     };
     let payload_stride = width.chunk_bytes().next_multiple_of(BLOCK_ALIGNMENT);
+    let tables_bytes = Tables::bytes(spec)?;
     Some(Layout {
         slots_offset: region(slots * size_of::<SlotHeader>()),
         payloads_offset: region(slots * payload_stride),
@@ -408,6 +418,8 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         page_links_offset: region(pages * size_of::<u32>()),
         free_pages_offset: region(pages * size_of::<u32>()),
         pages_offset: region(pages * PAGE_QUADS * size_of::<Quad>()),
+        tables_offset: region(tables_bytes),
+        tables_bytes,
         total: at,
     })
 }
@@ -647,6 +659,7 @@ impl ApiSide {
             return false;
         }
         write();
+        ticket.cancel.store(0, Relaxed);
         ticket.requested_ns.store(now_ns, Relaxed);
         ticket.handoff.store(Handoff::Requested as u32, Relaxed);
         // The queue's lock orders the fields for the worker; the release makes the state what a
@@ -712,6 +725,22 @@ impl ApiSide {
     /// Cancels every task in flight, for the end of the session.
     pub fn cancel_all(&self) {
         self.cancel_all.store(1, Release);
+    }
+
+    /// Says the task need not be done: what it was for was let go. Its completion still comes,
+    /// as cancelled if no worker had begun it.
+    pub fn cancel(&self, task: Task) {
+        self.ticket(task).cancel.store(1, Release);
+    }
+
+    /// An arena over the region of the replica's tables, for the one replica of the session to
+    /// lay them in.
+    pub fn tables_arena(&self) -> Arena<'static> {
+        // SAFETY: init reserved the region inside the block, at the block alignment; `new`
+        // promised the block outlives the handle, which is the only one, and whoever holds the
+        // tables holds the handle with them.
+        unsafe { Arena::fill(self.base.add(self.layout.tables_offset), self.layout.tables_bytes) }
+            .expect("the region is aligned as every region is")
     }
 
     /// Marks the task's completion as taken from the queue: from here its result may be read.
@@ -797,8 +826,9 @@ pub struct WorkerSide<'s> {
 }
 
 impl WorkerSide<'_> {
-    pub fn is_cancelled(&self) -> bool {
-        self.session.cancel_all.load(Acquire) != 0
+    /// Whether the task need not be done: the session is ending, or what it was for was let go.
+    pub fn is_cancelled(&self, task: Task) -> bool {
+        self.session.cancel_all.load(Acquire) != 0 || self.session.ticket(task).cancel.load(Acquire) != 0
     }
 
     pub fn mark_writing(&self, task: Task) {

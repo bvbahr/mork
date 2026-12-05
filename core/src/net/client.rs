@@ -318,6 +318,12 @@ async fn serve(
                 Command::WantColumn(column) => {
                     write_message(send, &Message::WantColumn { column }, scratch).await?;
                 }
+                Command::Unwant(pos) => {
+                    write_message(send, &Message::Unwant { pos }, scratch).await?;
+                }
+                Command::UnwantColumn(column) => {
+                    write_message(send, &Message::UnwantColumn { column }, scratch).await?;
+                }
                 Command::Input { seq, tick, input } => {
                     write_message(send, &Message::Input { seq, tick, input }, scratch).await?;
                 }

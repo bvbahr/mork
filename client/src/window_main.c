@@ -376,6 +376,9 @@ static void frame(void)
         app.core_refused = true;
         sapp_request_quit();
     }
+    if (app.world) {
+        visit_look_from(&app.visit, app.camera.eye.chunk);
+    }
     if (!update_actors()) {
         app.actors_failed = true;
         sapp_request_quit();
