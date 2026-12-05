@@ -1,0 +1,25 @@
+---
+status: accepted
+date: 2026-12-05
+read_if:
+  - you change which chunks a client wants, lets go or keeps
+  - you add a client call that asks for or drops chunks one by one
+  - you size a session's chunks, columns or mesh pages against the view
+refs:
+  - core/src/replica.rs#Replica
+  - capi/src/ffi.rs#mork_core_look_from
+---
+
+# D-KFVSEX4SLQPSYIIH The client says where it looks from; the core decides which chunks to hold
+
+## Context
+Until the interest slice the C client asked for a fixed cube of chunks one by one and never let any go, so the session held whatever had been asked for. A view that follows the camera needs an order for what to ask for first and a rule for what to give up when the session is full, and both depend on tables only the core has: which chunks are held, which jobs are under way, which columns light which chunks.
+
+## Decision
+The client states a chunk it looks from and how many chunks each way it sees. The core owns the rest: each pump it asks for the nearest chunks of that window that are missing, a bounded number, and when the session has no room for one it lets go the wanted chunk farthest outside the window. Room the session has beyond the window is therefore chunks kept behind. A chunk let go gives its entry, slots, mesh pages and its share of the columns back, and the server is told so it follows the chunk no longer. The calls that want or let go a single chunk stay, for tests and tools.
+
+## Why
+The order and the eviction are one mechanism over state the client cannot see, so splitting them across the C API would have the client mirror the core's tables and drift from them. Farthest-outside-first keeps what a player who turns back would want and needs no tuning value. Bounding the changes per pump keeps the pump within a system's share of the frame (D-CBCY4M2MH23FPM7A). Keeping everything in tables laid in the session block keeps play free of allocation (D-VJ4AJBXXRDPTBKNA).
+
+## Consequences
+A session's room beyond its window is its hysteresis: with none, a step back fetches again what the step forward let go. The window is a cube in chunks around one chunk, so a vertical step swaps a whole slab; a shape that follows the view's 128 m by 48 m is the fit slice's to give. Jobs for a chunk let go are orphans whose completions only return what they held, which every new kind of job must also do.
