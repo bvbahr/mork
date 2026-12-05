@@ -1,21 +1,31 @@
 //! A table from chunk positions to small values, of a capacity fixed when it is made: the server's
-//! per-client subscriptions and its edited chunks are looked up by position in tables that must
-//! never grow (D-PSG42SGCEEZ762OS). Open addressing at no more than half full, so a lookup is a
+//! per-client subscriptions and its edited chunks, and the client's chunks and columns, are looked
+//! up by position in tables that must never grow (D-PSG42SGCEEZ762OS). The server's own their
+//! memory; the client's are laid in the block it lends (D-VJ4AJBXXRDPTBKNA). Open addressing at no more than half full, so a lookup is a
 //! probe or two, and a removal that moves the entries behind it back, so no tombstones. The hash is fixed, so a table
 //! behaves the same in every run (D-276Z5EFVMZJ73CIW).
 
+use std::marker::PhantomData;
+use std::ops::DerefMut;
+
 use super::coords::ChunkPos;
+use crate::actors::arena::{Arena, Full};
 
 /// The table is full: its capacity is a refusal, never growth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableFull;
 
-type Entry<V> = Option<(ChunkPos, V)>;
+pub type Entry<V> = Option<(ChunkPos, V)>;
 
-pub struct PosTable<V: Copy> {
-    entries: Box<[Entry<V>]>,
+/// `S` is where the entries are: a box of the table's own, unless it says otherwise.
+/// No part of the C API, and the header's generator is told so, which cannot read the default.
+///
+/// cbindgen:ignore
+pub struct PosTable<V: Copy, S = Box<[Entry<V>]>> {
+    entries: S,
     capacity: usize,
     len: usize,
+    values: PhantomData<V>,
 }
 
 /// The slot count that keeps a table of `capacity` entries at most half full.
@@ -35,14 +45,24 @@ fn hash(pos: ChunkPos) -> usize {
 impl<V: Copy> PosTable<V> {
     /// A table that holds `capacity` entries, allocated now.
     pub fn new(capacity: usize) -> Self {
-        Self { entries: vec![None; slots_for(capacity)].into_boxed_slice(), capacity, len: 0 }
+        let entries = vec![None; slots_for(capacity)].into_boxed_slice();
+        Self { entries, capacity, len: 0, values: PhantomData }
     }
 
     /// The bytes a table of `capacity` entries allocates.
     pub const fn bytes(capacity: usize) -> usize {
         slots_for(capacity) * size_of::<Entry<V>>()
     }
+}
 
+impl<'a, V: Copy> PosTable<V, &'a mut [Entry<V>]> {
+    /// A table that holds `capacity` entries, laid in the arena's block.
+    pub fn in_arena(arena: &Arena<'a>, capacity: usize) -> Result<Self, Full> {
+        Ok(Self { entries: arena.slice(slots_for(capacity), None)?, capacity, len: 0, values: PhantomData })
+    }
+}
+
+impl<V: Copy, S: DerefMut<Target = [Entry<V>]>> PosTable<V, S> {
     pub fn len(&self) -> usize {
         self.len
     }

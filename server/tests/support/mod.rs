@@ -205,6 +205,22 @@ impl ScriptedClient {
         }
     }
 
+    /// Lets a chunk go, pumping while the core's queue is full.
+    pub fn unwant(&mut self, pos: ChunkPos) {
+        loop {
+            match self.core().unwant_chunk(pos) {
+                MorkResult::Ok => return,
+                MorkResult::QueueFull => self.core().pump(),
+                other => panic!("the core refused to let a chunk go: {other:?}"),
+            }
+        }
+    }
+
+    /// Says where the client looks from and how far.
+    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) {
+        assert_eq!(self.core().look_from(centre, radius), MorkResult::Ok, "the view fits the session");
+    }
+
     /// The chunk as the client holds it: its state, and the hash of the voxels it really holds.
     pub fn held(&mut self, pos: ChunkPos) -> Option<(ChunkState, u64)> {
         let view = self.core().chunk(pos).ok()?;

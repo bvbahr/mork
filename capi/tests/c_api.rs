@@ -21,8 +21,9 @@ use mork_capi::{
     mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_chunk, mork_core_connect, mork_core_content_footprint,
     mork_core_content_load, mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_init,
-    mork_core_load_ui, mork_core_pump, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
-    mork_core_shutdown, mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_session_begin, mork_core_session_end,
+    mork_core_session_footprint, mork_core_shutdown, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
+    mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -267,7 +268,7 @@ fn the_session_footprint_writes_on_success_only() {
 }
 
 /// A call of the session API from where it must be refused, as `(what, result)`.
-fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 4] {
+fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 6] {
     let spec = SPEC;
     let mut chunk = MorkChunk { version: 0, hash: 0, voxel_bytes: 0, voxels: null() };
     // SAFETY: the handle is refused or live; the pointers are valid or null as each call allows.
@@ -276,6 +277,8 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
             ("begin", mork_core_session_begin(core, block.cast(), len, &raw const spec)),
             ("end", mork_core_session_end(core)),
             ("want", mork_core_want_chunk(core, 0, 0, 0)),
+            ("unwant", mork_core_unwant_chunk(core, 0, 0, 0)),
+            ("look", mork_core_look_from(core, 0, 0, 0, 0)),
             ("chunk", mork_core_chunk(core, 0, 0, 0, &raw mut chunk)),
         ]
     }
@@ -366,6 +369,14 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     };
     assert_eq!(want(0, 1 << 20, 0), MorkResult::BadArgument, "outside the world");
     assert_eq!(want(0, 0, 0), MorkResult::Ok);
+    let look = |radius| {
+        // SAFETY: the handle is live.
+        unsafe { mork_core_look_from(core, 0, 0, 0, radius) }
+    };
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_unwant_chunk(core, 0, 0, 1) }, MorkResult::Ok, "not wanted is let go already");
+    assert_eq!(look(1 << 20), MorkResult::NoRoom, "wider than the session was sized for");
+    assert_eq!(look(0), MorkResult::Ok);
     let mut chunk = MorkChunk { version: 7, hash: 7, voxel_bytes: 7, voxels: null() };
     assert_eq!(chunk_at(&raw mut chunk), MorkResult::NotHeld);
     assert_eq!((chunk.version, chunk.hash, chunk.voxel_bytes), (7, 7, 7), "a refusal writes nothing");

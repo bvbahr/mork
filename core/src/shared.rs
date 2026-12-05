@@ -33,6 +33,10 @@ pub enum Command {
     },
     /// Ask the server for a chunk column's heights, and their changes from then on.
     WantColumn(ColumnPos),
+    /// Tell the server a chunk is let go.
+    Unwant(ChunkPos),
+    /// Tell the server a chunk column's heights are let go.
+    UnwantColumn(ColumnPos),
     /// Tell the server what the player wants for a tick.
     Input {
         seq: u32,

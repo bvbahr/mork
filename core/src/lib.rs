@@ -20,5 +20,6 @@ pub mod replica;
 pub mod ring;
 pub mod session;
 pub mod shared;
+pub mod stack;
 pub mod workers;
 pub mod world;
