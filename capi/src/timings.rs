@@ -209,6 +209,7 @@ mod tests {
             MorkTiming::WorkerLatency,
             MorkTiming::ActorsPump,
             MorkTiming::MeshJob,
+            MorkTiming::ColumnJob,
         ];
         for timing in MorkTiming::ALL {
             let recorded = timings.record_clients(timing, Duration::from_micros(5));
