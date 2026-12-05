@@ -260,6 +260,11 @@ impl ScriptedClient {
         self.core().timing_summary(MorkTiming::MeshJob as u32).expect("a timing the core keeps")
     }
 
+    /// How long the workers' column jobs took.
+    pub fn column_timing(&mut self) -> MorkSummary {
+        self.core().timing_summary(MorkTiming::ColumnJob as u32).expect("a timing the core keeps")
+    }
+
     pub fn worker_timings(&mut self) -> (Distribution, Distribution) {
         self.core().worker_timings()
     }

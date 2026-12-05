@@ -482,10 +482,47 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     assert_eq!(server.stats().sessions_ended_lost, 0);
 }
 
+/// What one edit costs the tick, with no client following: the edits are made one at a time, so
+/// the tick work above an idle tick's, spread over the edits, is the edit's own cost. The first
+/// pass has the chunks generated for it, the others find them held.
+#[test]
+fn an_edit_costs_the_tick_a_small_part_of_its_budget() {
+    use mork_core::world::block::{AIR, STONE};
+
+    const EDITS: i32 = 256;
+    const HEIGHT_VOXELS: i32 = 36;
+    const PASSES: [(&str, u16); 3] = [("first placing", STONE), ("taking away", AIR), ("placing again", STONE)];
+    const COST_LIMIT: Duration = Duration::from_millis(1);
+
+    let server = start_server(TICK_HZ, None);
+    // Idle ticks, for what a tick costs with no edit in it.
+    std::thread::sleep(Duration::from_secs(2));
+    let idle = server.stats().busy.mean();
+    let total = |server: &Server| {
+        let busy = server.stats().busy;
+        (busy.mean() * u32::try_from(busy.count()).expect("few ticks"), busy.count())
+    };
+    for (pass, (what, block)) in PASSES.into_iter().enumerate() {
+        let ((before, ticks_before), started) = (total(&server), Instant::now());
+        for x in 0..EDITS {
+            server.edit(VoxelPos::new(x, HEIGHT_VOXELS, 0), block).expect("the edit is allowed");
+        }
+        let ((after, ticks_after), took) = (total(&server), started.elapsed());
+        let ticks = u32::try_from(ticks_after - ticks_before).expect("few ticks");
+        let cost = after.saturating_sub(before).saturating_sub(idle * ticks) / EDITS.unsigned_abs();
+        println!(
+            "edit cost: pass {pass} ({what}): {cost:?} an edit over an idle tick's {idle:?}; {EDITS} edits in {took:?}"
+        );
+        assert!(cost <= COST_LIMIT, "an edit costs {cost:?}");
+    }
+    server.stop();
+}
+
 /// The skylight: a roof above what a client follows, which no chunk of it is ever sent for, darkens
 /// the client's terrain, and taking it away lights the terrain again, by the server's summaries
 /// and deltas of the column heights alone.
 mod roof {
+    use mork_core::metrics::MorkSummary;
     use mork_core::world::ColumnPos;
     use mork_core::world::block::{AIR, STONE};
     use mork_core::world::sky::UNTOUCHED;
@@ -604,6 +641,24 @@ mod roof {
         lay_roof(&server, AIR);
         let (reopened, _) = settled_light(&mut client, &server, "the sky open again", started);
         assert_eq!(reopened, open, "taking the roof away lights the surface as it was");
+
+        // What one edit costs the client's workers: the column's tops found anew and the chunks
+        // its light reaches meshed again.
+        let jobs = |client: &mut ScriptedClient| (client.column_timing(), client.mesh_timing());
+        let work_of = |summary: MorkSummary| summary.mean_us * summary.count;
+        let (columns_before, meshes_before) = jobs(&mut client);
+        let started = Instant::now();
+        server.edit(VoxelPos::new(0, ROOF_Y, 0), STONE).expect("the edit is allowed");
+        settled_light(&mut client, &server, "one voxel of roof", started);
+        let (columns_after, meshes_after) = jobs(&mut client);
+        println!(
+            "roof: one edit made {} column jobs ({} us of work) and {} mesh jobs ({} us of work); over the run a \
+             column job took {columns_after} and a mesh job {meshes_after}",
+            columns_after.count - columns_before.count,
+            work_of(columns_after) - work_of(columns_before),
+            meshes_after.count - meshes_before.count,
+            work_of(meshes_after) - work_of(meshes_before),
+        );
 
         let world = client.view().world;
         println!(
