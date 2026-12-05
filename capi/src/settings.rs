@@ -96,8 +96,9 @@ pub struct MorkSettings {
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
     pub visit_ticks: u32,
     pub visit_timeout_ms: u32,
-    /// The cube of chunks a visit holds: its centre, in chunk coordinates, and the chunks on each
-    /// side of it. The content check has made sure it fits the session and the world.
+    /// The cube of chunks a visit sees: the chunk it looks from first, in chunk coordinates, and
+    /// the chunks on each side of the one it looks from. The content check has made sure it fits
+    /// the session and, around the first, the world.
     pub visit_centre: [i32; 3],
     pub visit_radius: u32,
     /// What this client is: goes into `MorkConfig::local`.
