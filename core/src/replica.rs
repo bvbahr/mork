@@ -159,6 +159,9 @@ enum Fetch {
     Idle,
     /// A `WantColumn` has been sent and not answered.
     Asked,
+    /// The answer did not come out as the state it named: the next digest of the column says to ask
+    /// again, so a server at fault is not asked in a tight loop.
+    Failed,
     /// The server will not serve this column; its tops are the seed's.
     Refused,
 }
@@ -546,8 +549,8 @@ impl Replica {
             parcel.map_or(Ok(()), |parcel| self.shared.inbox.consume(parcel, |bytes| decode_heights(bytes, &mut sent)));
         let Some(index) = self.column_index(pos) else { return };
         let column = &mut self.columns[index];
-        column.fetch = Fetch::Idle;
         let genuine = decoded.is_ok() && (state.version == 0 || heights_hash(&sent) == state.hash);
+        column.fetch = if genuine { Fetch::Idle } else { Fetch::Failed };
         if genuine && column.server.is_none_or(|known| state.version >= known.version) {
             column.server = Some(state);
         }
@@ -561,7 +564,6 @@ impl Replica {
             column.heights_changed(ColumnMode::Reseed);
             self.retop(index);
         }
-        // A broken answer leaves the column as far behind as it was, so it is asked for again at once.
         self.reconcile_column(index);
     }
 
@@ -592,6 +594,9 @@ impl Replica {
     fn on_column_digest(&mut self, pos: ColumnPos, state: ColumnState) {
         let Some(index) = self.column_index(pos) else { return };
         let column = &mut self.columns[index];
+        if column.fetch == Fetch::Failed {
+            column.fetch = Fetch::Idle;
+        }
         let same_version_apart =
             column.held.is_some_and(|held| held.version == state.version && held.hash != state.hash);
         if column.server.is_none_or(|known| state.version > known.version) || same_version_apart {
@@ -1062,7 +1067,7 @@ mod tests {
     use std::alloc::{Layout, alloc_zeroed};
 
     const SPEC: MorkSessionSpec =
-        MorkSessionSpec { resident_chunks: 12, spare_slots: 1, actors: 0, columns: 18, mesh_pages: 8 };
+        MorkSessionSpec { resident_chunks: 12, spare_slots: 1, actors: 0, columns: 40, mesh_pages: 8 };
     const HOME: ColumnPos = ColumnPos::new(0, 0);
 
     /// A replica over a session of its own and no workers: what it asks for it is not given, so
@@ -1182,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_that_is_not_the_state_it_names_is_not_taken_and_is_asked_for_again() {
+    fn an_answer_that_is_not_the_state_it_names_is_not_taken_and_waits_for_the_next_digest() {
         let mut replica = wanting();
         let mut bytes = Vec::new();
         encode_heights(&roofed(40), &mut bytes);
@@ -1190,6 +1195,8 @@ mod tests {
         let state = ColumnState { version: 1, hash: 0 };
         replica.on_event(Event::ColumnState { column: HOME, state, parcel: Some(parcel) });
         assert_eq!(replica.column_state(HOME), None);
+        assert_eq!(home(&replica).fetch, Fetch::Failed, "a server at fault is not asked in a tight loop");
+        replica.on_event(Event::ColumnDigest { column: HOME, state: state_of(1, &roofed(40)) });
         assert_eq!(home(&replica).fetch, Fetch::Asked);
     }
 
@@ -1240,6 +1247,18 @@ mod tests {
         replica.relight(column, TopsChanged { lowest: 40, highest: 40 });
         let expected: Vec<_> = (1..=3).map(|y| ChunkPos::new(0, y, 0)).collect();
         assert_eq!(due(&replica), expected);
+    }
+
+    #[test]
+    fn the_chunks_of_the_columns_around_are_meshed_again_and_those_further_away_are_not() {
+        let mut replica = replica();
+        // Chunks read the tops of their own column and the eight around it.
+        for (x, z) in [(0, 0), (1, 0), (-1, -1), (2, 0), (0, 2)] {
+            hold(&mut replica, x, z, &[2]);
+        }
+        let column = replica.column_of[&HOME];
+        replica.relight(column, TopsChanged { lowest: 40, highest: 40 });
+        assert_eq!(due(&replica), [ChunkPos::new(-1, 2, -1), ChunkPos::new(0, 2, 0), ChunkPos::new(1, 2, 0)]);
     }
 
     #[test]
