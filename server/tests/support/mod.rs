@@ -23,7 +23,7 @@ use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
 use mork_core::replica::MorkViewShape;
-use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
+use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
@@ -272,7 +272,7 @@ impl ScriptedClient {
                     std::slice::from_raw_parts(terrain.pages.add(3 * PAGE_QUADS * page), 3 * PAGE_QUADS),
                 )
             };
-            let count = usize::try_from(header[3]).expect("a count");
+            let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
             quads += count;
             for quad in words.as_chunks::<3>().0.iter().take(count) {
                 sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();

@@ -24,7 +24,9 @@ use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
 use mork_core::replica::{ChunkView, MorkViewShape, MorkWorldStats, Replica, TooWide, WantError};
-use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
+use mork_core::session::{
+    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
+};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::MorkBlockTable;
@@ -38,7 +40,7 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 12;
+pub const MORK_API_VERSION: u32 = 13;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 256;
@@ -75,10 +77,15 @@ pub struct MorkConfig {
     pub blocks: MorkBlockTable,
 }
 
-/// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
-/// voxels and in metres, which place a quad's chunk-local corners: named again here as literals
-/// because the header takes constants from this crate alone.
+/// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
+/// facings and the facings each run has a bit for (`session::page_header`), the words of one quad
+/// (`world::mesh::Quad`), and a chunk's edge in voxels and in metres, which place a quad's
+/// chunk-local corners: named again here as literals because the header takes constants from this
+/// crate alone.
 pub const MORK_PAGE_QUADS: usize = 64;
+pub const MORK_RUN_QUADS: usize = 16;
+pub const MORK_PAGE_COUNT_BITS: u32 = 7;
+pub const MORK_FACES: u32 = 6;
 pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
@@ -88,6 +95,9 @@ pub const MORK_YAW_STEPS: u32 = 65536;
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
+    assert!(MORK_RUN_QUADS == RUN_QUADS);
+    assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
+    assert!(MORK_FACES as usize == FACES);
     assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
     assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
@@ -100,7 +110,7 @@ const _: () = {
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
     pub page_count: u32,
-    /// A page's chunk position and its quad count, four `i32` a page.
+    /// A page's chunk position, and its quad count with its runs' facings above it, four `i32` a page.
     pub page_headers: *const i32,
     /// Each page's quads, `MORK_PAGE_QUADS` of `MORK_QUAD_WORDS` words each.
     pub pages: *const u32,

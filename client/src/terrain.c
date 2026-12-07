@@ -26,9 +26,11 @@ static uint64_t storage_block_limit(void)
 #endif
 
 constexpr size_t PAGE_BYTES = (size_t)MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof(uint32_t);
-/* A page's header: its chunk's position and its quad count. */
+constexpr uint32_t PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS;
+/* A page's header: its chunk's position, and its quad count with its runs' facings above it. */
 constexpr size_t HEADER_INTS = 4;
 constexpr size_t HEADER_BYTES = HEADER_INTS * sizeof(int32_t);
+constexpr uint32_t FACINGS_MASK = (1u << MORK_FACES) - 1;
 /* A quad is an instance of a strip of two triangles: the instance names the quad and the vertex its
    corner, so the vertex stage runs once a corner. What terrain costs the GPU is how often that
    stage runs (L-GD2FKL5WRNUN7H5R). */
@@ -41,6 +43,9 @@ constexpr int QUAD_VERTICES = 4;
 static const char *const TERRAIN_VS =
     "#version 430\n"
     "const uint PAGE_QUADS = " GLSL_VALUE(MORK_PAGE_QUADS) "u;\n"
+    "const uint RUN_QUADS = " GLSL_VALUE(MORK_RUN_QUADS) "u;\n"
+    "const uint PAGE_RUNS = PAGE_QUADS / RUN_QUADS;\n"
+    "const uint COUNT_MASK = (1u << " GLSL_VALUE(MORK_PAGE_COUNT_BITS) ") - 1u;\n"
     "const uint QUAD_WORDS = " GLSL_VALUE(MORK_QUAD_WORDS) "u;\n"
     "const float CHUNK_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ");\n"
     "const float VOXEL_METRES = CHUNK_METRES / float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
@@ -60,15 +65,16 @@ static const char *const TERRAIN_VS =
     "flat out uint v_face;\n"
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
-    "  uint page = drawn[quad / PAGE_QUADS];\n"
-    "  uint slot = quad % PAGE_QUADS;\n"
+    "  uint run = drawn[quad / RUN_QUADS];\n"
+    "  uint page = run / PAGE_RUNS;\n"
+    "  uint slot = run % PAGE_RUNS * RUN_QUADS + quad % RUN_QUADS;\n"
     "  ivec4 header = headers[page];\n"
     "  v_light = vec3(0.0);\n"
     "  v_seen = vec3(0.0);\n"
     "  v_block = 0u;\n"
     "  v_face = 0u;\n"
     /* Past the page's quads: every vertex of the quad lands on one point, so nothing is drawn. */
-    "  if (slot >= uint(header.w)) {\n"
+    "  if (slot >= (uint(header.w) & COUNT_MASK)) {\n"
     "    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
     "    return;\n"
     "  }\n"
@@ -229,22 +235,23 @@ bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkView
         return false;
     }
     size_t list_bytes = (size_t)page_count * sizeof(uint32_t);
+    size_t drawn_bytes = list_bytes * PAGE_RUNS;
     renderer->changed = malloc(list_bytes);
-    renderer->drawn_pages = malloc(list_bytes);
+    renderer->drawn_runs = malloc(drawn_bytes);
     renderer->live_pages = malloc(list_bytes);
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
     renderer->page_headers = malloc(header_bytes);
-    if (renderer->changed == nullptr || renderer->drawn_pages == nullptr || renderer->live_pages == nullptr
+    if (renderer->changed == nullptr || renderer->drawn_runs == nullptr || renderer->live_pages == nullptr
         || renderer->page_headers == nullptr) {
         fprintf(stderr, "terrain: no memory for the lists of pages and their headers\n");
         return false;
     }
     renderer->quads = make_storage(quad_bytes, "terrain quads");
     renderer->headers = make_storage(header_bytes, "terrain page headers");
-    renderer->drawn = make_storage(list_bytes, "terrain drawn pages");
+    renderer->drawn = make_storage(drawn_bytes, "terrain drawn runs");
     renderer->quads_staging = make_staging(quad_bytes, "terrain quads staging");
     renderer->headers_staging = make_staging(header_bytes, "terrain page headers staging");
-    renderer->drawn_staging = make_staging(list_bytes, "terrain drawn pages staging");
+    renderer->drawn_staging = make_staging(drawn_bytes, "terrain drawn runs staging");
     renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
@@ -268,7 +275,7 @@ void terrain_shutdown(TerrainRenderer *renderer)
 {
     /* sg_shutdown releases every GPU resource; nothing outlives it. */
     free(renderer->changed);
-    free(renderer->drawn_pages);
+    free(renderer->drawn_runs);
     free(renderer->live_pages);
     free(renderer->page_headers);
     memset(renderer, 0, sizeof *renderer);
@@ -308,7 +315,20 @@ static void copy_staged(sg_buffer staging, sg_buffer storage, size_t offset, siz
     });
 }
 
-/* Lists in `renderer->drawn_pages` the live pages whose chunk `camera` may see; returns how many. */
+/* The facings, as bits by face, of the faces in a box from `low` to `high` around the eye that may
+   point at it: a face is seen only from in front of it, and the box holds every face's plane. */
+static uint32_t facing_eye(const float low[3], const float high[3])
+{
+    uint32_t facings = 0;
+    for (int axis = 0; axis < 3; axis++) {
+        facings |= (high[axis] >= 0 ? 1u : 0u) << (2 * axis);
+        facings |= (low[axis] <= 0 ? 1u : 0u) << (2 * axis + 1);
+    }
+    return facings;
+}
+
+/* Lists in `renderer->drawn_runs` the runs of the live pages whose chunk `camera` may see and that
+   hold a face that may point at it; returns how many. */
 static uint32_t list_seen(TerrainRenderer *renderer, const Camera *camera, float aspect)
 {
     Frustum frustum;
@@ -316,15 +336,22 @@ static uint32_t list_seen(TerrainRenderer *renderer, const Camera *camera, float
     uint32_t count = 0;
     for (uint32_t at = 0; at < renderer->live_count; at++) {
         uint32_t page = renderer->live_pages[at];
-        const int32_t *chunk = &renderer->page_headers[(size_t)page * HEADER_INTS];
+        const int32_t *header = &renderer->page_headers[(size_t)page * HEADER_INTS];
         float low[3], high[3];
         for (int axis = 0; axis < 3; axis++) {
-            low[axis] = (float)(chunk[axis] - camera->eye.chunk[axis]) * (float)MORK_CHUNK_EDGE_METRES
+            low[axis] = (float)(header[axis] - camera->eye.chunk[axis]) * (float)MORK_CHUNK_EDGE_METRES
                       - camera->eye.offset[axis];
             high[axis] = low[axis] + (float)MORK_CHUNK_EDGE_METRES;
         }
-        if (frustum_may_see(&frustum, low, high)) {
-            renderer->drawn_pages[count++] = page;
+        if (!frustum_may_see(&frustum, low, high)) {
+            continue;
+        }
+        uint32_t facing = facing_eye(low, high);
+        uint32_t facings = (uint32_t)header[3] >> MORK_PAGE_COUNT_BITS;
+        for (uint32_t run = 0; run < PAGE_RUNS; run++) {
+            if ((facings >> (run * MORK_FACES) & FACINGS_MASK & facing) != 0) {
+                renderer->drawn_runs[count++] = page * PAGE_RUNS + run;
+            }
         }
     }
     return count;
@@ -385,7 +412,7 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
     renderer->culled_aspect = aspect;
     size_t drawn_bytes = (size_t)renderer->drawn_count * sizeof(uint32_t);
     if (drawn_bytes > 0) {
-        write_staging(renderer->drawn_staging, renderer->drawn_pages, 0, drawn_bytes);
+        write_staging(renderer->drawn_staging, renderer->drawn_runs, 0, drawn_bytes);
         copy_staged(renderer->drawn_staging, renderer->drawn, 0, drawn_bytes);
     }
 }
@@ -411,5 +438,5 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));
-    sg_draw(0, QUAD_VERTICES, (int)(renderer->drawn_count * MORK_PAGE_QUADS));
+    sg_draw(0, QUAD_VERTICES, (int)(renderer->drawn_count * MORK_RUN_QUADS));
 }

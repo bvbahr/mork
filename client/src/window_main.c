@@ -151,7 +151,7 @@ static void draw_text(const MorkView *view)
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
     sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
                 view->world.chunks_wanted);
-    sdtx_printf("terrain    : %" PRIu32 " pages drawn\n", app.terrain.drawn_count);
+    sdtx_printf("terrain    : %" PRIu32 " runs drawn\n", app.terrain.drawn_count);
     sdtx_printf("actors     : %" PRIu32 "\n", app.actors.crowd.count);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
                 view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
@@ -282,8 +282,8 @@ static bool save_view_shot(int32_t view)
         fprintf(stderr, "the shot of view %s failed\n", app.settings.view.views[view].name);
         return false;
     }
-    printf("shot: view %s, %" PRIu32 " pages drawn, session %s\n", app.settings.view.views[view].name,
-           app.terrain.drawn_count, app.visit.stage == VISIT_LISTEN ? "held" : "ended");
+    printf("shot: view %s, %" PRIu32 " runs of %d quads drawn, session %s\n", app.settings.view.views[view].name,
+           app.terrain.drawn_count, MORK_RUN_QUADS, app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     return true;
 }
 
