@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+/// How finely tokio's timer wakes a sleeping task: a limit of the runtime.
+const TIMER_GRAIN: Duration = Duration::from_millis(1);
+
 pub(crate) struct Pacer {
     kbit_per_s: u64,
     /// When the next answer may go out.
@@ -26,6 +29,13 @@ impl Pacer {
 
     pub(crate) fn due(&self) -> Instant {
         self.due
+    }
+
+    /// Whether the next answer may go out at `now`. One due within the timer's grain goes now: a
+    /// sleep for it would last the whole grain, which would cap the answers at one a grain however
+    /// small they are, and charging from when it was due keeps the rate on average.
+    pub(crate) fn is_due(&self, now: Instant) -> bool {
+        self.due <= now + TIMER_GRAIN
     }
 
     fn time_of(&self, bytes: u64) -> Duration {
@@ -76,6 +86,16 @@ mod tests {
         let later = start + Duration::from_secs(1);
         pacer.charge(later, 1000);
         assert_eq!(pacer.due(), later + Duration::from_millis(1));
+    }
+
+    #[test]
+    fn answers_smaller_than_the_timers_grain_go_out_together_and_keep_the_rate() {
+        let start = Instant::now();
+        let mut pacer = Pacer::new(8000, start);
+        // A hundred bytes take a tenth of a millisecond: ten go out before a sleep is worth it.
+        let sent = std::iter::from_fn(|| pacer.is_due(start).then(|| pacer.charge(start, 100))).take(100).count();
+        assert_eq!(sent, 11, "the answers due within the grain, and the one due now");
+        assert_eq!(pacer.due(), start + Duration::from_micros(1100), "each is still charged its time");
     }
 
     #[test]
