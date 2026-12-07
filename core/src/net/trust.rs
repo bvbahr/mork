@@ -405,11 +405,12 @@ mod tests {
     fn a_key_is_its_owners_alone() {
         use std::os::unix::fs::PermissionsExt;
         let scratch = Scratch::new("mode");
-        let path = scratch.path().join(PLAYER_KEY);
+        let folder = scratch.path().join("player");
+        let path = folder.join(PLAYER_KEY);
         Credential::load_or_create(&path).expect("a key is made");
         let mode = |path: &Path| fs::metadata(path).expect("it exists").permissions().mode() & 0o777;
         assert_eq!(mode(&path), 0o600);
-        assert_eq!(mode(scratch.path()), 0o700);
+        assert_eq!(mode(&folder), 0o700);
     }
 
     #[cfg(unix)]
