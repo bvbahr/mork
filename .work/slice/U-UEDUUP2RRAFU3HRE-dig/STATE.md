@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-PAUSED by the owner on 2026-12-07 (no new tasks). task/input-stream (f4b529d, worktree .claude/worktrees/agent-af831c847d0678be1) is reviewed, merge as is; the four should-fixes in review4-input-stream.md are worth a short turn on the branch first (reset stream ends the session, hostile-stream tests, pump the dig test's clients current then re-measure on rob1, warm up inputs in the allocation test). Then suite on the merged result, merge, push; the owner plays two-player on the LAN (criterion 4). rob1 is on the performance governor since about 16:10; budgets are judged on powersave.
+Pause lifted 2026-12-07 (drive). A worker is doing the four should-fixes on task/input-stream (reset ends the session, hostile-stream tests, pump the dig test's clients current then re-measure, warm up inputs in the allocation test), merging main and measuring on rob1 (powersave). Then suite, merge, push; the owner plays two-player on the LAN (criterion 4).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

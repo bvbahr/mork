@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-PAUSED by the owner on 2026-12-07 (no new tasks). Branch slice/fit at 313d5e8, worktree .claude/worktrees/agent-a6f05051b4c581bff, clean; its worker has reported and is done. Next: repeat the synced frame, dig and world runs on rob1 once it is back on powersave (the pump's 3 ms and the eight-join tick at 8.06-8.09 ms of 8 are open until then); merge main again (only .work changed since); a short Fable re-check of 12a2917..313d5e8 including the merge; suite on the merged result; merge; push. task/input-stream will take protocol 11 and conflicts with fit in session.rs, lane.rs, state.rs and the allocation test: merge whichever is ready first and send the other back to merge main. The owner looks at the far-terrain shots under /opt/coding/share/mork/fit/. Review: /opt/coding/share/mork/fit/review-findings.md.
+Pause lifted 2026-12-07 (drive). A worker is merging main, repeating frame, dig and world runs on rob1 on powersave, and retaking the far-terrain shots; then a Fable re-check, suite, merge, push. Measurements now run on rob1 itself (this host) with MORK_DEPLOY_HOST=localhost; review files and shots from /opt/coding/share are lost with the old host.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

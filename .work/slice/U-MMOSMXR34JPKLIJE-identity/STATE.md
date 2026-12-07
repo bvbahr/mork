@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Merged and pushed (780be59). PAUSED by the owner on 2026-12-07 (no new tasks). Open: the owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-identity.ask.json (full table, key folder, changed key, old character; each built the recommended way behind one seam); the re-check's four should-fixes, harvested as backlog lines here, go into one follow-up task. Then finalize.
+Pause lifted 2026-12-07 (drive). Merged and pushed (780be59). The old host's sheet is lost; its four calls (full-table, key-folder, changed-key, old-character) are rebuilt on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-identity-content.ask.json. Next: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA), then apply the owner's answers and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
