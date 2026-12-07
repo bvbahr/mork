@@ -64,7 +64,8 @@ server_start() {
 }
 
 # server_data <log>: the folder the server logging to <log> keeps its key in, beside the log, so that
-# a run writes nothing outside its own folder. A client folder named by player_folder likewise.
+# a run writes nothing outside its own folder. A client folder named by player_folder likewise. Every
+# folder a run keeps keys in ends in -data or -player, which deploy.sh leaves on the machine.
 server_data() { echo "${1%.log}-data"; }
 player_folder() { echo "${1%.log}-player"; }
 

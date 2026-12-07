@@ -27,7 +27,7 @@ trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
 
 # Each client plays a player of its own, who trusts each new server it meets: a second session of
 # one player would take over the first, not stand beside it.
-player() { echo "$run_dir/player-$1"; }
+player() { echo "$run_dir/$1-player"; }
 
 # logged_key <log>: the key the server logging to <log> said it holds, in the one text form the
 # client shows a key in too.
