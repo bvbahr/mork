@@ -100,7 +100,7 @@ frames_run() {
     rm -rf -- "$frames_views"
     mkdir -p "$frames_views"
     frames_status=0
-    window_client "$frames_client_log" "$frames_guard" --ticks "$frames_ticks" --shot "$run_dir/$frames_name.png" \
+    window_client "$frames_client_log" "$frames_guard" --ui-clicks trust --ticks "$frames_ticks" --shot "$run_dir/$frames_name.png" \
         --view-shots "$frames_views" "$@" "$address" || frames_status=$?
     if [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2

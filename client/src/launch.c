@@ -78,6 +78,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->content_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--identity") == 0) {
+            if ((options->identity_dir = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--assets") == 0) {
             if ((options->assets_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
@@ -101,6 +105,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
         } else if (strcmp(argv[i], "--ui-clicks") == 0) {
             if ((options->ui_clicks = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--ui-shots") == 0) {
+            if ((options->ui_shots_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
         } else if (strcmp(argv[i], "--ui-hold") == 0) {
@@ -133,11 +141,18 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         }
     }
     if (options->address == nullptr) {
-        fprintf(stderr, "usage: %s [--content DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
-                        "[--loss-permille N] [--seed N] [--shot PATH] [--view-shots DIR] [--ui-clicks VERB,...] [--ui-hold FRAMES] [--crash-test] "
+        fprintf(stderr, "usage: %s [--content DIR] [--identity DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--view-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] [--crash-test] "
                         "[--actors N] ADDRESS\n",
                 argv[0]);
         return false;
+    }
+    if (options->identity_dir == nullptr) {
+        if (!player_folder(options->default_identity_dir, sizeof options->default_identity_dir)) {
+            fprintf(stderr, "the system names no folder for the player's key: give one with --identity\n");
+            return false;
+        }
+        options->identity_dir = options->default_identity_dir;
     }
     return true;
 }
@@ -175,6 +190,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .link_seed = options->seed,
         .local = settings->local,
         .crash_log_path = options->crash_log,
+        .identity_dir = options->identity_dir,
         .remote_blend_per_second = settings->remote_blend_per_second,
         .remote_carry_ms = settings->remote_carry_ms,
         .blocks = settings->blocks,
@@ -191,6 +207,11 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         return false;
     }
     MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core);
+    if (started == MorkResult_NoIdentity) {
+        fprintf(stderr, "the player's key in %s cannot be read or made\n", options->identity_dir);
+        host_close(host);
+        return false;
+    }
     if (started != MorkResult_Ok) {
         fprintf(stderr, "the core did not start (result %u)\n", (unsigned)started);
         host_close(host);

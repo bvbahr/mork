@@ -6,8 +6,10 @@
 -- script that reads the view model or builds a node otherwise.
 
 -- Where the visit stands: still joining, turned away by the server, ended for another reason, or
--- in the world, where this screen shows nothing.
-export type Stage = "connecting" | "refused" | "failed" | "playing"
+-- in the world, where this screen shows nothing. On a server new to the player, they are asked
+-- whether to trust its key ("trust"); a server whose key is not the one they trusted at its address
+-- is refused ("changed"), as is one they would not trust ("untrusted").
+export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "playing"
 export type Refusal = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
 
 export type ViewModel = {
@@ -17,10 +19,14 @@ export type ViewModel = {
     -- Which refusal, and the words the content has for it, when the server turned the player away.
     refusal: Refusal?,
     reason: string?,
+    -- The server's key at the stages about it, in hex, and the one the player trusted at its
+    -- address when that changed.
+    key: string?,
+    pinned: string?,
     revision: number,
 }
 
-export type Intent = {verb: "retry"} | {verb: "quit"}
+export type Intent = {verb: "retry"} | {verb: "quit"} | {verb: "trust"} | {verb: "leave"}
 
 -- A point of the screen, from 0 to 1 across and down.
 export type Anchor = {number}

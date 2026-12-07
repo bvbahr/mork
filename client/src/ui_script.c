@@ -203,6 +203,12 @@ static void push_view(UiScript *script, const UiViewModel *view)
             set_string(L, "refusal", UI_REFUSAL_NAMES[view->refusal]);
             set_string(L, "reason", view->reason);
         }
+        if (view->key[0] != '\0') {
+            set_string(L, "key", view->key);
+        }
+        if (view->pinned[0] != '\0') {
+            set_string(L, "pinned", view->pinned);
+        }
         lua_pushnumber(L, (double)view->revision);
         lua_setfield(L, -2, "revision");
         lua_setreadonly(L, -1, 1);

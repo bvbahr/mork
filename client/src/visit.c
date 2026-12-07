@@ -32,10 +32,11 @@ static void begin(Visit *visit)
     visit->ok = true;
     visit->joined = false;
     visit->refusal = MorkRefusal_None;
+    visit->trust = (MorkTrust){};
 }
 
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings)
+                const MorkSettings *settings, bool asks_trust)
 {
     memset(visit, 0, sizeof *visit);
     visit->core = core;
@@ -44,8 +45,23 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->settings = settings;
     visit->spec = settings->session;
     visit->refusal_texts = settings->refusal_texts;
+    visit->asks_trust = asks_trust;
     visit->radius = settings->visit_radius;
     begin(visit);
+}
+
+/* A key's fingerprint as the logs give it, and as the player's known servers file and the server's
+   own log do: lowercase hex, whole. */
+constexpr int KEY_TEXT_BYTES = 2 * MORK_FINGERPRINT_BYTES + 1;
+
+static void key_text(const uint8_t key[MORK_FINGERPRINT_BYTES], char out[KEY_TEXT_BYTES])
+{
+    static const char DIGITS[] = "0123456789abcdef";
+    for (int i = 0; i < MORK_FINGERPRINT_BYTES; i++) {
+        out[2 * i] = DIGITS[key[i] >> 4];
+        out[2 * i + 1] = DIGITS[key[i] & 0xf];
+    }
+    out[2 * MORK_FINGERPRINT_BYTES] = '\0';
 }
 
 bool visit_done(const Visit *visit)
@@ -126,6 +142,55 @@ static void declined(Visit *visit, const MorkView *view)
     visit->refusal = view->refusal;
     visit_log(visit, "refused: %s", visit->refusal_texts[view->refusal].chars);
     fail(visit, "the server refused the join");
+}
+
+void visit_trust(Visit *visit, bool trusted)
+{
+    if (visit->stage != VISIT_TRUST) {
+        return;
+    }
+    if (mork_core_trust(visit->core, trusted) != MorkResult_Ok) {
+        fail(visit, "the core refused the answer about the server's key");
+        return;
+    }
+    visit_log(visit, trusted ? "trusting the server's key" : "not trusting the server's key");
+    visit->connect_ns += now_ns() - visit->asked_ns;
+    /* The time limit is for the waits on the server, which begin again. */
+    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    visit->stage = VISIT_JOIN;
+}
+
+/* The server's key is new to the player: they are asked, or, when nobody is there to ask, it is
+   trusted on first use. */
+static void asked(Visit *visit, const MorkView *view)
+{
+    char offered[KEY_TEXT_BYTES];
+    key_text(view->trust.offered, offered);
+    visit_log(visit, "the server's key is new to this player: %s", offered);
+    visit->trust = view->trust;
+    visit->asked_ns = now_ns();
+    visit->stage = VISIT_TRUST;
+    if (!visit->asks_trust) {
+        visit_trust(visit, true);
+    }
+}
+
+/* Fails the visit for a key the player does not trust: one they would not, or one other than the
+   key they trusted at that address, which is never asked about. */
+static void untrusted(Visit *visit, const MorkView *view)
+{
+    visit->trust = view->trust;
+    char offered[KEY_TEXT_BYTES];
+    key_text(view->trust.offered, offered);
+    if (view->trust.verdict == MorkTrustVerdict_Changed) {
+        char pinned[KEY_TEXT_BYTES];
+        key_text(view->trust.pinned, pinned);
+        visit_log(visit, "the server's key changed: it offers %s, the player trusted %s", offered, pinned);
+        fail(visit, "the server's key changed");
+    } else {
+        visit_log(visit, "the player did not trust the key %s", offered);
+        fail(visit, "the server is not trusted");
+    }
 }
 
 /* Tells the core where the visit looks from: it wants the chunks around there, nearest first, and
@@ -221,7 +286,7 @@ void visit_step(Visit *visit)
         }
         return;
     }
-    if (visit->stage != VISIT_DONE && now_ms() > visit->deadline_ms) {
+    if (visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST && now_ms() > visit->deadline_ms) {
         fail(visit, "timed out");
         return;
     }
@@ -229,7 +294,8 @@ void visit_step(Visit *visit)
     case VISIT_CONNECT:
         /* A retry after a join that timed out finds the core still at that join, which a server
            may never answer: it gives it up, and connects once the core has let it go. */
-        if (view->state == MorkConnState_Connecting || view->state == MorkConnState_Connected) {
+        if (view->state == MorkConnState_Connecting || view->state == MorkConnState_Trusting
+            || view->state == MorkConnState_Connected) {
             if (mork_core_disconnect(visit->core) != MorkResult_Ok) {
                 fail(visit, "could not end the join that timed out");
             }
@@ -258,11 +324,18 @@ void visit_step(Visit *visit)
             if (open_session(visit, view)) {
                 visit->stage = VISIT_LISTEN;
             }
+        } else if (view->state == MorkConnState_Trusting) {
+            asked(visit, view);
+        } else if (view->state == MorkConnState_Untrusted) {
+            untrusted(visit, view);
         } else if (view->state == MorkConnState_Declined) {
             declined(visit, view);
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "could not join");
         }
+        break;
+    case VISIT_TRUST:
+        /* The player's answer moves the visit on. */
         break;
     case VISIT_LISTEN:
         listen_step(visit, view);

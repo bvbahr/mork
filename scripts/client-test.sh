@@ -1,9 +1,9 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# Five scenarios: a clean visit, a visit over a slow and lossy link, a join the client refuses, and
-# two abrupt ends that the server must count as lost sessions and survive, by serving one more
-# visit: a deliberate crash, which must also leave a crash log, and a SIGKILL. Windows runs under
-# wine, which is opt-in (MORK_WINE=1 for the suite).
+# Six scenarios: a clean visit, a visit over a slow and lossy link, a join the server refuses, a
+# server whose key changed, which the client refuses, and two abrupt ends that the server must count
+# as lost sessions and survive, by serving one more visit: a deliberate crash, which must also leave
+# a crash log, and a SIGKILL. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
@@ -25,14 +25,21 @@ killed_pid=""
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
       [ -z "$killed_pid" ] || kill "$killed_pid" 2> /dev/null || true' EXIT
 
-# start_server <name> [sessions [content folder]]: serves that many sessions (one by default), then
-# exits, on the shipped content unless a folder says otherwise. Sets server_pid, server_log and
-# server_addr.
+# Each client plays a player of its own, who trusts each new server it meets: a second session of
+# one player would take over the first, not stand beside it.
+player() { echo "$run_dir/player-$1"; }
+
+# start_server <name> [sessions [content folder [address]]]: serves that many sessions (one by
+# default), then exits, on the shipped content unless a folder says otherwise, on a free local port
+# unless an address says otherwise. Each name is a server with a key of its own. Sets server_pid,
+# server_log and server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
     server_log_fresh "$server_log"
+    server_key=$(server_data "$server_log")
     # shellcheck disable=SC2086 # the runner is a command or empty
-    timeout 60 $runner "$server" --listen 127.0.0.1:0 --sessions "${2:-1}" --content "${3:-content}" > "$server_log" 2>&1 &
+    timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-content}" \
+        --data "$server_key" > "$server_log" 2>&1 &
     server_pid=$!
     server_addr=$(server_log_address "$server_log") && return 0
     echo "server $1 did not start; log:" >&2
@@ -53,7 +60,7 @@ run_client() {
     name=$1
     shift
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" "$@" "$server_addr" > "$run_dir/client-$name.log" 2>&1 \
+    timeout 60 $runner "$client" --identity "$(player "$name")" "$@" "$server_addr" > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
         || { echo "FAIL: client $name did not report OK" >&2; return 1; }
@@ -78,7 +85,7 @@ skewed_content "$skewed"
 start_server refused 1 "$skewed"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
+timeout 60 $runner "$client" --identity "$(player refused)" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
 status=$?
 set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a refused join ended with status $status, not 1" >&2; exit 1; }
@@ -91,6 +98,26 @@ tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^server: build .*, packs .
     || { echo "FAIL: the client did not say which server refused it:" >&2; exit 1; }
 echo "ok: refused join"
 
+# Another server on the address of one the player trusted, with a key of its own: the client must
+# refuse it before joining, and tell the player both keys. Nothing asks them, so it ends at once.
+start_server trusted
+run_client trusted --ticks 10
+stop_server 1 1 0 0
+start_server changed 1 content "$server_addr"
+set +e
+# shellcheck disable=SC2086
+timeout 60 $runner "$client" --identity "$(player trusted)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
+status=$?
+set -e
+kill "$server_pid"
+wait "$server_pid" 2> /dev/null || true
+[ "$status" -eq 1 ] || { echo "FAIL: a changed key ended with status $status, not 1" >&2; exit 1; }
+tr -d '\r' < "$run_dir/client-changed.log" | grep -q "the server's key changed: it offers [0-9a-f]*, the player trusted [0-9a-f]*" \
+    || { echo "FAIL: the client did not refuse the changed key:" >&2; cat "$run_dir/client-changed.log" >&2; exit 1; }
+! tr -d '\r' < "$run_dir/client-changed.log" | grep -q '^joined' \
+    || { echo "FAIL: the client joined a server whose key changed" >&2; exit 1; }
+echo "ok: changed key refused"
+
 # Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two
 # sessions lost, not fail, and still serve. Its content notices a silent session in seconds, not
 # the shipped content's, so that the suite does not wait for it.
@@ -100,7 +127,7 @@ start_server abrupt 3 scripts/test-content
 # The crash must end the process abnormally and leave a record.
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
+timeout 60 $runner "$client" --identity "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
 status=$?
 set -e
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
@@ -110,7 +137,7 @@ echo "ok: crash log"
 # A client that never says goodbye and never gets to write a report.
 killed_log=$run_dir/client-killed.log
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
+timeout 60 $runner "$client" --identity "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
 killed_pid=$!
 for _ in $(seq 100); do
     tr -d '\r' < "$killed_log" | grep -q '^joined' && break

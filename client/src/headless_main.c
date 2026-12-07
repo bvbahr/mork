@@ -29,7 +29,9 @@ int main(int argc, char **argv)
         return 1;
     }
     Visit visit;
-    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings);
+    /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
+       StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
+    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
     bool pumped = true;
     while (!visit_done(&visit)) {
         MorkResult result = mork_core_pump(host.core);
