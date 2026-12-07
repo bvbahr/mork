@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use mork_core::build::{Build, judge};
 use mork_core::content::ServerContent;
 use mork_core::movement::{ActorState, step};
-use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal};
+use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
 use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
@@ -548,11 +548,13 @@ impl Sim {
             return;
         }
         let due = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
-        // Judged from where the actor stands as the tick the input applies at begins, which is
-        // where its client aimed from when the input came in time and the actors frame of the
-        // tick it heard last reached it; a late input, or a lost frame, aims from elsewhere.
+        // Judged from where the actors frame tells the actor stands as the tick the input applies
+        // at begins, which is where its client aimed from when the input came in time and the
+        // frame of the tick it heard last reached it; a late input, or a lost frame, aims from
+        // elsewhere.
         if let Some(build) = due.build {
-            self.build(&state, build, shared);
+            let told = ActorState { position: told_position(&state.position), ..state };
+            self.build(&told, build, shared);
         }
         let stepped = step(&shared.options.movement, self.step_seconds, &state, due.intent, &self.residency);
         if let Some(actor) = self.actors.get_mut(id) {
@@ -825,7 +827,7 @@ mod tests {
     use std::sync::atomic::Ordering::Relaxed;
 
     use mork_core::actors::position::MorkPosition;
-    use mork_core::build::{Denied, Look, eyes};
+    use mork_core::build::{Denied, Look, aim_from, eyes};
     use mork_core::movement::MoveInput;
     use mork_core::net::MorkLinkStats;
     use mork_core::world::block::{AIR, BRICK, STONE, is_solid};
@@ -1089,6 +1091,41 @@ mod tests {
         builders.run(Some(builders.breaking(wall)));
         builders.run(Some(builders.placing(wall, behind)));
         assert_eq!((builders.applied(), builders.stats().builds_ignored()), ((1, 1), 2));
+    }
+
+    #[test]
+    fn a_break_aimed_from_where_the_actors_frame_told_the_player_it_stands_is_allowed() {
+        let mut builders = Builders::landed(1);
+        // A flat floor under the bottom of the player's chunk, and air above it as far as it reaches.
+        let chunk = builders.first().position.chunk;
+        let corner = ChunkPos::new(chunk[0], chunk[1], chunk[2]).voxel(0);
+        for (along, up, across) in
+            (-10..=10).flat_map(|a| (-1..=5).flat_map(move |u| (-10..=10).map(move |c| (a, u, c))))
+        {
+            let at = VoxelPos::new(corner.x + along, corner.y + up, corner.z + across);
+            builders.sim.edit(at, if up < 0 { STONE } else { AIR }, &builders.shared).expect("an edit");
+        }
+        // Off the 1/8192 m grid the frame tells positions on; the first aims, from where it was told,
+        // across a voxel edge that its exact position aims to the other side of.
+        let offsets = [[0.044_194_162, 0.0, 0.366_873_03], [2.705_173, 0.0, 5.123_456_7], [6.250_049, 0.0, 1.414_3]];
+        let looks = [[-12186, -19794, -23095], [9000, -20000, 3000], [-15000, -18000, 14000], [100, -30000, -9000]];
+        let mut sent = 0;
+        for offset in offsets {
+            for parts in looks {
+                let exact = MorkPosition { chunk, offset };
+                let id = builders.actors[0];
+                builders.sim.actors.get_mut(id).expect("the actor stays").state.position = exact;
+                let look = Look::new(parts).expect("a direction");
+                let residency = &builders.sim.residency;
+                let told = told_position(&exact);
+                let aimed = aim_from(&builders.shared.options.movement, &told, look, |at| residency.block(at));
+                let aimed = aimed.expect("the floor is in reach");
+                builders.run(Some(aimed.breaking()));
+                sent += 1;
+                assert_eq!(builders.applied(), (sent, 0), "from {offset:?} along {parts:?}");
+                builders.set(aimed.hit, STONE);
+            }
+        }
     }
 
     #[test]

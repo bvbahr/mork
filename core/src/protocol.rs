@@ -486,7 +486,7 @@ impl<'a> Reader<'a> {
         let chunk = [self.i32()?, self.i32()?, self.i32()?];
         let mut offset = [0.0; 3];
         for value in &mut offset {
-            *value = f32::from(self.u16()?) / OFFSET_STEPS_PER_METRE;
+            *value = offset_of_steps(self.u16()?);
         }
         let mut velocity = [0.0; 3];
         for value in &mut velocity {
@@ -630,10 +630,23 @@ const INCARNATION_SHIFT: u32 = 1;
 /// How many incarnations of an id the wire tells apart.
 pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
 
-/// A value in steps, rounded to the nearest and held to what the field can say.
+/// An offset in steps, rounded to the nearest and held to what the field can say.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to the field first
-fn to_steps_u16(metres: f32) -> u16 {
+fn to_offset_steps(metres: f32) -> u16 {
     (metres * OFFSET_STEPS_PER_METRE).round().clamp(0.0, f32::from(u16::MAX)) as u16
+}
+
+fn offset_of_steps(steps: u16) -> f32 {
+    f32::from(steps) / OFFSET_STEPS_PER_METRE
+}
+
+/// Where an `Actors` message tells a client an actor at `position` is: its offset in whole steps.
+/// A client aims from where it is told its player stands, so the server judges its builds from there.
+pub fn told_position(position: &MorkPosition) -> MorkPosition {
+    MorkPosition {
+        chunk: position.chunk,
+        offset: position.offset.map(|offset| offset_of_steps(to_offset_steps(offset))),
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)] // clamped to the field first
@@ -651,7 +664,7 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
         ChunkPos::new(actor.state.position.chunk[0], actor.state.position.chunk[1], actor.state.position.chunk[2]),
     );
     for offset in actor.state.position.offset {
-        out.put_u16_le(to_steps_u16(offset));
+        out.put_u16_le(to_offset_steps(offset));
     }
     for velocity in actor.state.velocity {
         out.put_i16_le(to_steps_i16(velocity));
@@ -1151,6 +1164,19 @@ mod tests {
         assert!((state.velocity[0] - 3.3).abs() < 1.0 / 256.0);
         assert!(state.position.is_valid(), "the top of a chunk rounds down into it");
         assert_eq!(state.velocity[1..], [127.996_09, -128.0], "a speed no actor has is held to the field");
+    }
+
+    #[test]
+    fn a_client_hears_an_actor_at_its_told_position_to_the_bit() {
+        for offset in [[0.044_194_162, 0.0, 0.366_873_03], [1.234_567, 7.999_9, 8.0 - 1e-6], [3.0, 0.5, 0.000_06]] {
+            let mut one = actor(0);
+            one.state.position.offset = offset;
+            let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode();
+            let heard = actors_in(&bytes).expect("one").1.next().expect("an actor").state.position;
+            let told = told_position(&one.state.position);
+            assert_eq!(heard.offset.map(f32::to_bits), told.offset.map(f32::to_bits), "{offset:?}");
+            assert_eq!(heard.chunk, told.chunk);
+        }
     }
 
     #[test]
