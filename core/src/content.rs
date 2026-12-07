@@ -247,10 +247,10 @@ pub const MAX_SPEED_METRES: f32 = 64.0;
 pub const MAX_BODY_METRES: f32 = 4.0;
 
 /// The farthest above its feet an actor may reach, its eyes' height and its reach together, in
-/// metres: what it builds on lies in the chunks held around it, its own and the one beside it,
-/// however high in its chunk it stands, which is where the sim reads what is there.
-#[allow(clippy::cast_precision_loss)] // 8
-pub const MAX_REACH_METRES: f32 = CHUNK_EDGE_METRES as f32;
+/// metres: what it builds on, and every voxel its line of sight crosses, lies in the chunks a step
+/// holds around its own, however it stands in its own, which is where the sim reads what is there.
+#[allow(clippy::cast_precision_loss)] // 1 and 8
+pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
 
 /// `movement.json`: how an actor walks. `PeerShared`, because the client steps its own player with
 /// the same function the server does, to predict it, and a client whose values differed would
@@ -761,19 +761,18 @@ pub struct ControlsContent {
     /// How long a held turn key takes to turn the player once around, in milliseconds.
     pub full_turn_ms: u32,
     /// The block the player places, by its name among the world's.
-    #[serde(deserialize_with = "placeable_block")]
+    #[serde(deserialize_with = "block_named")]
     pub place_block: BlockId,
 }
 
-/// A block by its name, which is a solid one's: placing what is not solid is breaking.
-fn placeable_block<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BlockId, D::Error> {
+/// A block by its name among the world's.
+fn block_named<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BlockId, D::Error> {
     let name = String::deserialize(deserializer)?;
     NAMES
         .iter()
         .position(|known| *known == name)
         .and_then(|id| BlockId::try_from(id).ok())
-        .filter(|id| is_solid(*id))
-        .ok_or_else(|| serde::de::Error::custom(format!("block {name} is not one a player places")))
+        .ok_or_else(|| serde::de::Error::custom(format!("no block is named {name}")))
 }
 
 /// The quickest and the slowest a full turn may take, in milliseconds.
@@ -808,6 +807,10 @@ impl Content for ClientContent {
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
+        if !is_solid(self.controls.place_block) {
+            let name = NAMES[usize::from(self.controls.place_block)];
+            return Err(format!("controls.place_block {name} fills no voxel, so placing it would place nothing"));
+        }
         between("world.mesh_pages", self.world.mesh_pages, 1, MAX_MESH_PAGES)?;
         // The cube's columns and the ring around it, which its edge chunks are lit from.
         let columns = (2 * u64::from(self.visit.chunks.radius) + 3).checked_pow(2);
@@ -873,6 +876,17 @@ pub struct ViewContent {
     /// Each block's colour, sRGB, keyed by its name; every block but air, which is not drawn.
     pub blocks: BTreeMap<String, [u8; 3]>,
     pub camera: CameraContent,
+    pub crosshair: CrosshairContent,
+}
+
+/// The mark at the middle of the picture, where the player's eyes aim.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CrosshairContent {
+    /// sRGB, while a block is in reach.
+    pub aimed: [u8; 3],
+    /// sRGB, while none is.
+    pub unaimed: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -1638,11 +1652,23 @@ mod tests {
     fn the_block_a_player_places_is_one_of_the_worlds_and_not_air() {
         let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads");
         assert_eq!(NAMES[usize::from(shipped.controls.place_block)], "brick");
-        let placing = |name: &str| {
-            serde_json::from_str::<ControlsContent>(&format!(r#"{{"full_turn_ms": 2850, "place_block": "{name}"}}"#))
+        let placing = |name: &str| -> Result<(), serde_json::Error> {
+            ClientContent {
+                controls: ControlsContent {
+                    place_block: serde_json::from_str::<ControlsContent>(&format!(
+                        r#"{{"full_turn_ms": 2850, "place_block": "{name}"}}"#
+                    ))?
+                    .place_block,
+                    ..shipped.controls
+                },
+                ..shipped
+            }
+            .validate()
+            .map_err(serde::de::Error::custom)
         };
-        assert_eq!(placing("lamp").expect("a block").place_block, crate::world::block::LAMP);
-        assert!(placing("air").is_err() && placing("gold").is_err());
+        assert!(placing("lamp").is_ok());
+        assert!(placing("air").is_err(), "placing air would place nothing");
+        assert!(placing("gold").is_err(), "the world has no gold");
     }
 
     #[test]

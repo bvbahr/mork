@@ -180,8 +180,8 @@ static void draw_crosshair(void)
 {
     sdtx_origin(0.0f, 0.0f);
     sdtx_pos(sapp_widthf() * TEXT_SCALE / GLYPH / 2 - 0.5f, sapp_heightf() * TEXT_SCALE / GLYPH / 2 - 0.5f);
-    uint8_t shade = app.dig.aim.hits ? 255 : 150;
-    sdtx_color3b(shade, shade, shade);
+    const float *colour = app.dig.aim.hits ? app.settings.view.crosshair_aimed : app.settings.view.crosshair_unaimed;
+    sdtx_color3f(colour[0], colour[1], colour[2]);
     sdtx_putc('+');
 }
 

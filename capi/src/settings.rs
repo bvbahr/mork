@@ -159,6 +159,9 @@ pub struct MorkViewSettings {
     pub travel_ms: u32,
     pub view_count: u32,
     pub views: [MorkViewPoint; MORK_MAX_VIEWS],
+    /// The mark where the eyes aim, while a block is in reach and while none is.
+    pub crosshair_aimed: [f32; 3],
+    pub crosshair_unaimed: [f32; 3],
 }
 
 fn srgb(colour: [u8; 3]) -> [f32; 3] {
@@ -209,6 +212,8 @@ impl MorkViewSettings {
             travel_ms: content.camera.travel_ms,
             view_count: u32::try_from(content.camera.views.len()).expect("the content check bounded the views"),
             views,
+            crosshair_aimed: srgb(content.crosshair.aimed),
+            crosshair_unaimed: srgb(content.crosshair.unaimed),
         }
     }
 }
