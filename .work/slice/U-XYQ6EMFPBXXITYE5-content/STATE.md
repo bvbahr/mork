@@ -42,7 +42,7 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-Sheet rebuilt after a Fable review (owner calls: body keyed when, kind numbers, brick's pack, pack names): /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-identity-content.ask.json. Agent work before review: test set must not lean on shipped actors.json and movement.json (mork.test says it depends on no pack); measure content load time alone; the Windows build runs on CI's windows job; prefix BlockId in the C header; kind 0 spawns to player_kind; find the mesh job's 8 % on rob1 or backlog it as perf. Merges last, after fit.
+Owner's calls applied (Harvest, Log). Open on the owner: the numbering rule (sorted or authored), /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-followups.ask.json. Agent work: key the body per kind in each kind's entry; brick to a new mork.building-blocks; mork.deadvox.worldgen to mork.deadvox.site-generation; test set must not lean on shipped actors.json and movement.json; measure content load time alone; Windows build on CI's windows job; prefix BlockId in the C header; kind 0 spawns to player_kind; the mesh job's 8 % on rob1 found or backlogged as perf. Merges last, after fit; the numbering answer may change its scope.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,9 +59,12 @@ Sheet rebuilt after a Fable review (owner calls: body keyed when, kind numbers, 
 - [ ] perf: no budget moved; frame, terrain GPU and memory match main within noise; mesh job p50 about 8 % higher on rob1, cause not found. Candidates: bundle.sh prints its folder on stdout, so every step inside it sends its own output to stderr; a core constant used in a struct crossing the C API must be MORK_-prefixed and re-declared in capi with an assertion.
 - [ ] backlog: the branch still spawns kind 0 in tests and defaults (server/src/sim.rs:920, :996, server/src/actors.rs:88, :148, server/src/block.rs:158), now bogling; go through player_kind (Fable sheet review)
 - [ ] decision: confirm roles.walls, a positional list in peer-shared worldgen content, as the exception D-4E4CXEBLW34HYYGO allows against D-KXNRJ3JUHPPXMNEZ's wording
+- [ ] decision: (owner, sheet 2026-12-07-identity-content) the body (movement, size, eye, reach) is keyed per actor kind now, in each kind's entry; pre-pre-alpha needs no save compatibility
+- [ ] decision: (owner) packs follow skelly's partition: brick moves to a new mork.building-blocks; mork.deadvox.worldgen becomes mork.deadvox.site-generation
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 design pass and an Opus review of its calls done; the review corrected facts, moved the unread values to slices 10 and 12, and added the schema-conventions and test-content calls; notes for the slice: pin worldgen by block name, a declared maximum of block kinds, integers past 2^53 as strings, rsjsonnet 0.5.1 or go-jsonnet as the evaluator, the 5c cache key (structural identity or digest) is open
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 owner answered the content sheet: every call as recommended; decisions D-KXNRJ3JUHPPXMNEZ, D-4E4CXEBLW34HYYGO, D-4YGMDV6C6WHJW46H, D-4LRBHAGACUTIZZP6; no base:zombie, names derive from skelly's mod partitioning
+- 2026-12-07 owner answered 2026-12-07-identity-content: key the body per kind now (in the kind's entry), follow skelly (brick to mork.building-blocks, worldgen to site-generation; no save compatibility needed pre-pre-alpha); questioned the sorted numbering rule, preferring authored numbers: follow-up sheet

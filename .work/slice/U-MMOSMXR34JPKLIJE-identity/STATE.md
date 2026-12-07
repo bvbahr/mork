@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Sheet rebuilt after a Fable review, now six identity calls (full table and its way out, key folder, changed key, recovery, privacy, takeover): /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-identity-content.ask.json. Agent work: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA). Then apply the answers and finalize.
+Owner's calls applied (Harvest). Open on the owner: character capacity, /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-followups.ask.json. Agent work: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA) plus 'forget this server' on the known-servers screen and the capacity answer. Then record the decisions and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -79,7 +79,15 @@ Sheet rebuilt after a Fable review, now six identity calls (full table and its w
 - [ ] backlog: a replaced session's screen shows the generic connection-ended text; only the log says why
 - [ ] backlog: 11b must add the live session's ticks when it flushes a character's play time
 - [ ] perf: join, landing, memory and connect-to-playable unchanged on a quiet rob1; a character costs 96 B; not done: one client's handshake alone; gaps: seat size 2.86 MB, strangers' welcome 60 to 155 ms after dig, launch-to-first-frame 4.3 s of 3 from before
+- [ ] decision: (owner, sheet 2026-12-07-identity-content) the full-table replacement rule stands; slice 11b adds a way out of a table full of kept characters
+- [ ] backlog: slice 11b releases kept characters from a full table (longest-idle kept character goes, or an operator drop), so honest use cannot lock a server (owner, sheet 2026-12-07-identity-content)
+- [ ] decision: (owner) the player's key and known_servers stay in the data folder
+- [ ] decision: (owner) a changed server key is still refused; the known-servers screen gains a deliberate 'forget this server', after which the player is asked afresh; goes into the identity follow-up task
+- [ ] decision: (owner) no recovery of a lost key's character: D-PGXHPDFUMPM7NPDX stands
+- [ ] decision: (owner) one key for all servers; D-PGXHPDFUMPM7NPDX records the correlation consequence
+- [ ] decision: (owner) the newest session of a player takes over
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
+- 2026-12-07 owner answered 2026-12-07-identity-content: full table as built with a way out in 11b (asked why capacity is not larger), data folder, forget-this-server on the known-servers screen, no recovery, one key, newest wins
