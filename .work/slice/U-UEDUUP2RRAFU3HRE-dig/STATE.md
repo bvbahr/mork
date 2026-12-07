@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Merged. Task branch task/input-stream (Opus worker, own worktree): inputs on their own stream, builds judged from the position the client was told (0.013 % of honest builds denied today), Replica::block and placeable cleanups. Review, merge, then the owner plays two-player on the LAN (criterion 4; /opt/coding/share/mork/dig/play-two-players.md), which gates the close. The fit and identity branches must merge main (conflicts listed in /opt/coding/share/mork/fit/review-findings.md).
+The task/input-stream worker merges main (identity took protocol 10 too) and reruns; then a Fable review of the branch, suite on the merged result, merge, push, and the owner plays two-player on the LAN (criterion 4, /opt/coding/share/mork/dig/play-two-players.md), which gates the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,6 +44,8 @@ Merged. Task branch task/input-stream (Opus worker, own worktree): inputs on the
 - rob1 at be3f999: 8 players building every tick apply 1097 of 1216 (934 of 1298 before), Occupied 0 (95), Unseen 66 (151), tick p99 1.03 ms of 8, 145 kbit/s of 256; frame while building GPU p99 6.85 ms of 14, frame CPU p99 2.59 ms of 8, tick busy p99 0.28 ms; an edit shows in the replica in one frame (p99 17.4 ms), not 5-6 ticks
 - Open: single-player frame run applies 13 of 20; the denials are inputs waiting up to about 1.2 s behind chunk requests on the shared control stream while the view streams in (67 late inputs in one burst)
 - Third check (Fable) of 505f88d..be3f999: merge as is, no must-fix; merged to main as 083385a, suite on the merged result 100 s of 120 s
+- task/input-stream at 9f10cbc (5 commits): suite 104 s of 120 s, check 11 s; inputs travel on their own one-way stream: input-to-applied p99 while a view streams in fell from 2.40 s to 34 ms locally and on rob1, across chunk borders from 103.5 to 37.5 ms, inputs late 95 to 0; rob1 single-player frame-while-building applies 15 of 15 and 13 of 13 (10 of 20 before); builds are judged from the position the client was told; logs named input-stream under /opt/coding/share/mork/dig/
+- Unexplained on rob1: 8 players building every tick, Unseen 78-80 of about 1400 against 31 in the one before run (locally unchanged at 31-34; earlier rob1 runs 66-158); input-to-applied p99 there is about 565 ms before and after
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -75,6 +77,11 @@ Merged. Task branch task/input-stream (Opus worker, own worktree): inputs on the
 - [ ] backlog: a C-side test of dig_rest; the client has no C harness for dig
 - [ ] perf: tick budgets hold on rob1 with one ray walk a build; edit-shown measured; not done: input latency during streaming; gap: the frame run's client CPU timings doubled against the earlier run, apparently machine state, to re-measure
 - [ ] decision: D-NQZOY45L24TQMRQ7 gains a sentence: inputs travel on their own stream so held wants never delay them
+- [ ] learning: rob1 runs the powersave governor at 800 MHz idle, and client CPU timings there are about double the older runs (frame p50 1.47 ms against 0.64) since before c89cb26; compare runs only at the same governor
+- [ ] backlog: (perf) the real client reports input-to-applied latency in its own stats, not only the scripted one
+- [ ] backlog: (perf) the control reader's channel carries 328-byte items in 10.5 KB blocks; box or split the large variants
+- [ ] backlog: (perf) 8 players building every tick: input-to-applied p99 is about 565 ms and the Unseen count spreads 31-158 on rob1; cause not found
+- [ ] backlog: a placing in a sliver at the edge of the player's own box is still denied Occupied, since the server judges bodies from exact positions
 
 ## Log
 - 2026-12-07 initialized
