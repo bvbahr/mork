@@ -824,6 +824,49 @@ pub struct ControlsContent {
 const MIN_FULL_TURN_MS: u32 = 100;
 const MAX_FULL_TURN_MS: u32 = 60_000;
 
+/// How much of each kind of work the client's core does in one pump, on the thread that draws:
+/// each bound keeps a pump within its share of a frame (D-CBCY4M2MH23FPM7A), and what is past it
+/// waits for the next pump.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkPumpLimits {
+    /// Events of the session's stream taken.
+    pub events: u32,
+    /// Jobs the workers finished, taken.
+    pub completions: u32,
+    /// Chunks wanted or let go as the window follows the view.
+    pub view_changes: u32,
+    /// Chunks of the window looked at, whether wanted then or found held: once the view moves,
+    /// the walk from its centre finds most of the window held before it finds what is new.
+    pub view_looks: u32,
+    /// Chunks held looked at again once the view has moved, for the level each is meshed at and
+    /// for what the view is said to hold.
+    pub held_looks: u32,
+    /// Chunks looked at for a mesh.
+    pub mesh_looks: u32,
+    /// Chunks and columns whose work found no room or no pages before, tried again.
+    pub retries: u32,
+}
+
+/// The most chunks a pump may let go, which it picks from all those held in one look: they are
+/// kept in order on the stack while it does.
+pub const MAX_VIEW_CHANGES_PER_PUMP: u32 = 1024;
+/// The most of any other kind of work a pump may do, past which a pump is a frame.
+const MAX_PUMP_WORK: u32 = 1 << 16;
+
+/// Whether the pump's limits are within what content allows, for the core to hold what a client
+/// hands it to the same bounds as the content it came from. Each must let a pump do some work.
+pub fn check_pump_limits(limits: &MorkPumpLimits) -> Result<(), String> {
+    within("pump.events", limits.events, MAX_PUMP_WORK)?;
+    within("pump.completions", limits.completions, MAX_PUMP_WORK)?;
+    within("pump.view_changes", limits.view_changes, MAX_VIEW_CHANGES_PER_PUMP)?;
+    within("pump.view_looks", limits.view_looks, MAX_PUMP_WORK)?;
+    within("pump.held_looks", limits.held_looks, MAX_PUMP_WORK)?;
+    within("pump.mesh_looks", limits.mesh_looks, MAX_PUMP_WORK)?;
+    within("pump.retries", limits.retries, MAX_PUMP_WORK)
+}
+
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -837,6 +880,7 @@ pub struct ClientContent {
     pub visit: VisitContent,
     pub world: ClientWorldContent,
     pub controls: ControlsContent,
+    pub pump: MorkPumpLimits,
 }
 
 impl Content for ClientContent {
@@ -865,6 +909,7 @@ impl Content for ClientContent {
         between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
+        check_pump_limits(&self.pump)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
@@ -1327,13 +1372,19 @@ impl Content for UiContent {
 /// What the core's own tests read of the shipped content.
 #[cfg(test)]
 pub(crate) mod tests_support {
-    use super::{BlocksContent, Content};
+    use super::{BlocksContent, ClientContent, Content, MorkPumpLimits};
     use crate::world::block::MorkBlockTable;
 
+    fn folder() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")
+    }
+
     pub fn shipped_blocks() -> MorkBlockTable {
-        BlocksContent::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
-            .expect("the shipped blocks load")
-            .table()
+        BlocksContent::load(&folder()).expect("the shipped blocks load").table()
+    }
+
+    pub fn shipped_pump() -> MorkPumpLimits {
+        ClientContent::load(&folder()).expect("the shipped client content loads").pump
     }
 }
 
@@ -1678,7 +1729,9 @@ mod tests {
                            "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250,
                            "mesh_pages_per_column": [4, 2, 1]}},
-                "controls": {{"full_turn_ms": 2850}}}}"#
+                "controls": {{"full_turn_ms": 2850}},
+                "pump": {{"events": 1, "completions": 1, "view_changes": 1, "view_looks": 1, "held_looks": 1,
+                          "mesh_looks": 1, "retries": 1}}}}"#
         ))
     }
 
@@ -1742,5 +1795,15 @@ mod tests {
         assert!(client(1280, MAX_SLOTS - 75).is_ok(), "5 by 5 by 3 chunks kept");
         assert!(client(1280, MAX_SLOTS - 74).is_err(), "more slots than a session holds");
         assert!(client(1280, 0).is_err(), "an edit needs a spare slot to be built in");
+    }
+
+    #[test]
+    fn a_pump_does_some_of_each_work_and_no_more_than_it_can() {
+        let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads").pump;
+        assert!(check_pump_limits(&shipped).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { mesh_looks: 0, ..shipped }).is_err(), "nothing would be meshed");
+        assert!(check_pump_limits(&MorkPumpLimits { view_changes: MAX_VIEW_CHANGES_PER_PUMP, ..shipped }).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { view_changes: MAX_VIEW_CHANGES_PER_PUMP + 1, ..shipped }).is_err());
+        assert!(check_pump_limits(&MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..shipped }).is_err());
     }
 }

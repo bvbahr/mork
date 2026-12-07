@@ -7,8 +7,8 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent, UiContent,
-    UiLookContent, ViewContent,
+    BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MorkPumpLimits, MovementContent,
+    RefusalContent, UiContent, UiLookContent, ViewContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
@@ -111,6 +111,8 @@ pub struct MorkSettings {
     /// What each block is to light: goes into `MorkConfig::blocks`.
     pub blocks: MorkBlockTable,
     pub view: MorkViewSettings,
+    /// How much of each kind of work a pump does: goes into `MorkConfig::pump`.
+    pub pump: MorkPumpLimits,
 }
 
 /// A view the scripted camera holds.
@@ -255,6 +257,7 @@ impl MorkSettings {
             refusal_texts,
             blocks,
             view: MorkViewSettings::from_content(view),
+            pump: content.pump,
         }
     }
 }

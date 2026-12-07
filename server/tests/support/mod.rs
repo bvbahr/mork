@@ -119,6 +119,7 @@ impl ScriptedClient {
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+            pump: client.pump,
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkPumpLimits, check_pump_limits, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -41,9 +41,6 @@ use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
 pub const MORK_API_VERSION: u32 = 13;
-
-/// Events handled per pump: bounded synchronous work.
-const EVENTS_PER_PUMP: usize = 256;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -75,6 +72,8 @@ pub struct MorkConfig {
     /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
     /// covers it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
+    /// How much of each kind of work a pump does; from `MorkSettings::pump`.
+    pub pump: MorkPumpLimits,
 }
 
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
@@ -341,6 +340,7 @@ pub struct CoreApi {
     input_seq: u32,
     timings: &'static Timings,
     blocks: MorkBlockTable,
+    pump: MorkPumpLimits,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -351,7 +351,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    if config.blocks.fault().is_some() {
+    if config.blocks.fault().is_some() || check_pump_limits(&config.pump).is_err() {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -429,6 +429,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             input_seq: 0,
             timings,
             blocks: config.blocks,
+            pump: config.pump,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions), local: config.local }));
@@ -581,7 +582,7 @@ impl CoreApi {
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
-        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec));
+        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement) };
         self.view.session = MorkSessionState::Open;
@@ -776,7 +777,7 @@ impl CoreApi {
 
     fn pump_untimed(&mut self) {
         self.view.pumps += 1;
-        for _ in 0..EVENTS_PER_PUMP {
+        for _ in 0..self.pump.events {
             let Some(event) = self.shared.poll_event() else {
                 break;
             };

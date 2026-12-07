@@ -28,7 +28,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, Content, MAX_DRAWN_ACTORS};
+use mork_core::content::{BlocksContent, ClientContent, Content, MAX_DRAWN_ACTORS};
 use mork_core::net::server::Listener;
 use mork_core::protocol::Message;
 use mork_core::replica::MorkViewShape;
@@ -60,6 +60,7 @@ fn config() -> MorkConfig {
         remote_blend_per_second: 12,
         remote_carry_ms: 250,
         blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+        pump: ClientContent::load(&content_folder()).expect("the shipped content loads").pump,
     }
 }
 

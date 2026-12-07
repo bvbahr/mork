@@ -178,6 +178,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .remote_blend_per_second = settings->remote_blend_per_second,
         .remote_carry_ms = settings->remote_carry_ms,
         .blocks = settings->blocks,
+        .pump = settings->pump,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);

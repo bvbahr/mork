@@ -12,5 +12,14 @@
     "remote_carry_ms": 250,
     "mesh_pages_per_column": [72, 21, 13]
   },
-  "controls": { "full_turn_ms": 2850 }
+  "controls": { "full_turn_ms": 2850 },
+  "pump": {
+    "events": 256,
+    "completions": 256,
+    "view_changes": 128,
+    "view_looks": 4096,
+    "held_looks": 4096,
+    "mesh_looks": 512,
+    "retries": 256
+  }
 }
