@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-An Opus worker fixes the review in the fit worktree: the 7 ms terrain budget stands with 48/96 m, met by drawing less (page face masks first, occlusion culling B-32BZUWP7VQ3M5PNZ if the margin is under 15 %); pump work bounded and limits in content; retry on mesh-page exhaustion; level hysteresis; pacer charge; small answer records; suite headroom. Then rob1 runs and shots, a short re-check, merge after dig (conflicts listed in the review), suite, push. The owner looks at the far-terrain shots.
+The worker merges main (dig and identity) into slice/fit, proves an edit remeshes right at coarse levels, reruns suite and rob1 (the walk test's 3.2 ms pump to explain); then a short Fable re-check of 12a2917..tip, suite on the merged result, merge, push. The owner looks at the far-terrain shots under /opt/coding/share/mork/fit/.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -36,6 +36,8 @@ An Opus worker fixes the review in the fit worktree: the 7 ms terrain budget sta
 - rob1 world run (load 0.56): 15 of 15 pass; straight walk pump p99/max 0.74/1.2 ms, view centre set in 0.54 ms at most, peak send 3.8 Mbit/s of 8; 8 walking players tick p99 0.53 ms of 8 and 76 kbit/s of 256 to the busiest; 0 allocations in 1724 pumps (local); server block 62 MB for 8 players (32 before)
 - Shots near, far, horizon, cave at the tip and for coarse levels from 32/64 m against 48/96 m under /opt/coding/share/mork/fit/; with 32/64 m the cave view's terrain max is 6.9 ms and the session block 92 MB, coarse blocks show on hills about 40 m away
 - Review (Fable) at 12a2917: seams watertight, figures match the logs; two must-fixes (terrain GPU 8.4-9.0 ms of 7 in the cave view is the steady state there; pump max 3093 us after the per-pump limits were raised fourfold) and six should-fixes; /opt/coding/share/mork/fit/review-findings.md
+- Review fixes, slice/fit at fa00297 (12 commits on 12a2917): suite 96 s of 120 s, check 6 s; all 12 findings addressed (the allocation test's growth not explained, it now measures after a warm-up)
+- rob1 at fa00297: terrain GPU p99 5.0 ms of 7 in every view (8.3-9.0 before) from a page face mask, no occlusion culling needed; pump p99/max 1.26/2.88 ms synced and 0.86/2.81 unsynced of 3; connect-to-playable 3.18 s of 5; server block 34.3 MB for 8 players (62.0); client session block 112 MB (98); eight simultaneous joins tick p99 5.4 ms of 8 (wall time with eight in-process clients, 0.8-15 ms locally, asserted only as no missed ticks); walk test's worst pump 3.24 ms with another lane's client running; shots at fa00297 match 12a2917
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -52,6 +54,15 @@ An Opus worker fixes the review in the fit worktree: the 7 ms terrain budget sta
 - [ ] perf: join, pump, walk, frame CPU, memory and bandwidth measured on a quiet rob1 and within budget; terrain GPU is over its 7 ms share in the cave view (8.4-9.0 ms) and is the owner's call; not done: the level-tinted debug shots; gaps: the session-open stall, the server's per-seat memory
 - [ ] backlog: coarse cells hide opaque faces behind glass-only cells and drop or inflate lamps and windows; matters once glass is translucent
 - [ ] learning: terrain GPU time on rob1 is about 1.0 ms plus 1.17 us a page drawn, so the budget is a page count
+- [ ] decision: answer slots and chunk buffers are separate pools (capacity.chunk_answers_in_flight, 32 shipped, at most answers_in_flight); pump limits live in client content
+- [ ] decision: terrain is drawn as runs of 16 quads with a face mask, skipping runs whose faces point away from the eye
+- [ ] learning: a wall-time tick percentile over a few dozen ticks in a test that runs its own clients mostly measures the scheduler
+- [ ] learning: a linear free-slot scan done twice a claim cost about 400 us on the busiest tick
+- [ ] backlog: (perf) record the server's tick busy as thread CPU time beside wall time; the owner decides which one the budget reads
+- [ ] backlog: (perf) farthest_outside scans every place when the window is full; free_answer and next_deliverable are linear scans
+- [ ] backlog: the look_from ring reset starves outer chunks while the centre keeps changing
+- [ ] backlog: the allocation test's 21 KB first-span growth and its 128-byte allocation are unexplained
+- [ ] backlog: the kept ring beyond the view is horizontal only, because of MAX_SLOTS
 
 ## Log
 - 2026-12-07 initialized
