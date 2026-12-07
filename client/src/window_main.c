@@ -53,6 +53,12 @@ static const char *state_name(MorkConnState state)
         return "failed";
     case MorkConnState_Declined:
         return "declined";
+    case MorkConnState_Trusting:
+        return "trusting";
+    case MorkConnState_Untrusted:
+        return "untrusted";
+    case MorkConnState_Replaced:
+        return "replaced";
     }
     return "unknown";
 }
@@ -142,7 +148,7 @@ static void init(void)
     /* The session's table holds the crowd and the other players. */
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
-               &app.settings);
+               &app.settings, true);
 }
 
 static void draw_text(const MorkView *view)
@@ -335,6 +341,21 @@ static bool save_view_shot(int32_t view)
     return true;
 }
 
+/* Saves the UI's screen as the command line's click presses one of its buttons, named for the stage
+   it shows: the frame the click lands on is one its window has stood still for. */
+static bool save_ui_shot(void)
+{
+    const char *stage = UI_STAGE_NAMES[app.ui.model.stage];
+    char path[SHOT_PATH_CAPACITY];
+    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.ui_shots_dir, stage);
+    if (written < 0 || (size_t)written >= sizeof path || !shot_save(path, sapp_width(), sapp_height())) {
+        fprintf(stderr, "the shot of the UI at %s failed\n", stage);
+        return false;
+    }
+    printf("shot: ui %s\n", stage);
+    return true;
+}
+
 /* Whether the client has shown all it was asked to: the visit, and every view when their shots are
    wanted and the visit came to them. */
 static bool shown(void)
@@ -356,6 +377,12 @@ static void act(UiIntent intent)
     case UI_INTENT_QUIT:
         printf("ui: the player quit\n");
         sapp_request_quit();
+        break;
+    case UI_INTENT_TRUST:
+        visit_trust(&app.visit, true);
+        break;
+    case UI_INTENT_LEAVE:
+        visit_trust(&app.visit, false);
         break;
     case UI_INTENT_NONE:
         break;
@@ -474,6 +501,10 @@ static void frame(void)
         app.shot_failed = true;
         sapp_request_quit();
     }
+    if (app.ui.pressing && app.options.ui_shots_dir != nullptr && !save_ui_shot()) {
+        app.shot_failed = true;
+        sapp_request_quit();
+    }
     if (shown() && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
         if (!shot_save(app.options.shot_path, sapp_width(), sapp_height())) {
             app.shot_failed = true;
@@ -506,7 +537,7 @@ static void cleanup(void)
     sdtx_shutdown();
     sg_shutdown();
     /* The exit status tells scripts whether the visit held, even though sokol owns main. */
-    if (app.options.shot_path != nullptr && failed) {
+    if ((app.options.shot_path != nullptr && failed) || app.shot_failed) {
         exit(1);
     }
 }

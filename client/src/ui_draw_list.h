@@ -48,9 +48,11 @@ typedef enum : uint8_t {
     UI_INTENT_NONE,
     UI_INTENT_RETRY, /* join the server again */
     UI_INTENT_QUIT,
+    UI_INTENT_TRUST, /* trust the server's key, and join */
+    UI_INTENT_LEAVE, /* do not trust it */
 } UiIntent;
 
-constexpr int UI_INTENTS = UI_INTENT_QUIT + 1;
+constexpr int UI_INTENTS = UI_INTENT_LEAVE + 1;
 /* The verb that names each intent; nullptr for UI_INTENT_NONE. Defined with the tree's build,
    which reads them. */
 extern const char *const UI_INTENT_VERBS[UI_INTENTS];

@@ -18,6 +18,7 @@ use tokio::time::timeout;
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::{SERVER_NAME, client_config};
+use super::trust::{Credential, Fingerprint, Judgement, Offer, Pins, Verdict};
 use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::identity::MorkContentIdentity;
@@ -42,6 +43,10 @@ pub struct Link {
     /// What this client's content is, for the client to hold what the server announces against.
     /// The versions it speaks are the core's own, not the caller's to say.
     pub local: MorkContentIdentity,
+    /// The player's key, which every server is shown.
+    pub player: Arc<Credential>,
+    /// The servers the player trusts.
+    pub pins: Arc<Pins>,
 }
 
 /// Serves commands until the runtime is dropped.
@@ -57,10 +62,18 @@ pub async fn drive(shared: &'static Shared, link: Link) {
 }
 
 /// What a server answers to a hello that claims `protocol_version`, for a test to stand in for a
-/// client of another version: this core can speak no version but its own.
+/// client of another version: this core can speak no version but its own. It trusts any server,
+/// as a player of its own with no pins, so no shipped build has it.
+#[cfg(feature = "test-peers")]
 pub async fn hello_as_version(address: SocketAddr, protocol_version: u32) -> Result<Message, Failure> {
     let endpoint = open_endpoint(
-        &Link { counters: Arc::default(), conditions: None, local: MorkContentIdentity::default() },
+        &Link {
+            counters: Arc::default(),
+            conditions: None,
+            local: MorkContentIdentity::default(),
+            player: Arc::new(Credential::generate()),
+            pins: Arc::new(Pins::at(std::path::PathBuf::new())),
+        },
         address,
     )?;
     let connection = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
@@ -77,7 +90,7 @@ fn open_endpoint(link: &Link, address: SocketAddr) -> Result<Endpoint, Failure> 
     let unspecified: SocketAddr = if address.is_ipv4() { ([0, 0, 0, 0], 0).into() } else { ([0u16; 8], 0).into() };
     let mut endpoint = socket::open(unspecified, None, link.conditions, link.counters.clone())
         .map_err(|_| Failure(MorkFailure::Connect))?;
-    endpoint.set_default_client_config(client_config());
+    endpoint.set_default_client_config(client_config(&link.player));
     Ok(endpoint)
 }
 
@@ -118,18 +131,53 @@ struct Joined {
     scratch: Vec<u8>,
 }
 
+/// How far a join got.
+enum Joining {
+    Welcomed(Joined),
+    /// The join is over, and the event that says why is out: either side declined, or the server's
+    /// key is not the one pinned to its address.
+    Over,
+    /// The server proved a key no pin names; the client left before saying anything, and the
+    /// player is to be asked.
+    Unknown(Fingerprint),
+}
+
 async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
-    // A server may never answer a join; the client may give it up meanwhile, which drops the join
-    // and its connection. No command but that one is taken while joining.
-    let joined = select! {
-        biased;
-        joined = join(shared, link, address) => joined?,
-        () = disconnect_asked(shared) => {
-            shared.emit(Event::Closed).await;
-            return Ok(());
+    let joined = loop {
+        // A server may never answer a join; the client may give it up meanwhile, which drops the
+        // join and its connection. No command but that one is taken while joining.
+        let joining = select! {
+            biased;
+            joining = join(shared, link, address) => joining?,
+            () = disconnect_asked(shared) => {
+                shared.emit(Event::Closed).await;
+                return Ok(());
+            }
+        };
+        match joining {
+            Joining::Welcomed(joined) => break joined,
+            Joining::Over => return Ok(()),
+            // The player may take as long as they like to answer, so no connection is held
+            // meanwhile: a key trusted is pinned, and the join begins again, where the server
+            // must prove that same key.
+            Joining::Unknown(offered) => {
+                shared.offer(Offer { offered, pinned: None });
+                shared.emit(Event::Trust(Verdict::Asked)).await;
+                match trust_answered(shared).await {
+                    Some(true) => link.pins.pin(address, offered).map_err(|_| Failure(MorkFailure::Pins))?,
+                    Some(false) => {
+                        shared.emit(Event::Trust(Verdict::Refused)).await;
+                        return Ok(());
+                    }
+                    None => {
+                        shared.emit(Event::Closed).await;
+                        return Ok(());
+                    }
+                }
+            }
         }
     };
-    let Some(Joined { connection, mut send, recv, mut scratch }) = joined else { return Ok(()) };
+    let Joined { connection, mut send, recv, mut scratch } = joined;
     let mut answers = Answers::start(shared, recv);
     let outcome = serve(shared, &connection, &mut send, &mut answers, &mut scratch).await;
     answers.end(shared);
@@ -140,14 +188,41 @@ async fn disconnect_asked(shared: &Shared) {
     while !matches!(shared.next_command().await, Command::Disconnect) {}
 }
 
-/// Says hello and joins; `None` once the server or this client declined, which it has said.
-async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<Option<Joined>, Failure> {
+/// Whether the player trusts the server they were asked about; `None` when they gave the join up.
+async fn trust_answered(shared: &Shared) -> Option<bool> {
+    loop {
+        match shared.next_command().await {
+            Command::Trust(trusted) => return Some(trusted),
+            Command::Disconnect => return None,
+            _ => {}
+        }
+    }
+}
+
+/// Connects, judges the key the server proved it holds against the player's pins, and only then
+/// says hello and joins.
+async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<Joining, Failure> {
     let endpoint = open_endpoint(link, address)?;
     let connection = endpoint
         .connect(address, SERVER_NAME)
         .map_err(|_| Failure(MorkFailure::Connect))?
         .await
         .map_err(|_| Failure(MorkFailure::Connect))?;
+    // The client's verifier takes no server without a key it can fingerprint.
+    let offered = Fingerprint::of_peer(&connection).ok_or(Failure(MorkFailure::Protocol))?;
+    match link.pins.judge(address, offered).map_err(|_| Failure(MorkFailure::Pins))? {
+        Judgement::Pinned => {}
+        Judgement::Unknown => {
+            close(&connection, CloseCode::Done);
+            return Ok(Joining::Unknown(offered));
+        }
+        Judgement::Changed { pinned } => {
+            close(&connection, CloseCode::Done);
+            shared.offer(Offer { offered, pinned: Some(pinned) });
+            shared.emit(Event::Trust(Verdict::Changed)).await;
+            return Ok(Joining::Over);
+        }
+    }
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut scratch = Vec::new();
     // What a previous join announced is not what this server is.
@@ -161,13 +236,13 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
             if let Some(reason) = MorkAnnouncement::of_this_core(link.local).disagreement(&announcement) {
                 leave(&connection, &mut send, &Message::Declined { reason }, &mut scratch).await;
                 shared.emit(Event::Declined(reason)).await;
-                return Ok(None);
+                return Ok(Joining::Over);
             }
         }
         Some(Message::Declined { reason }) => {
             close(&connection, CloseCode::Done);
             shared.emit(Event::Declined(reason)).await;
-            return Ok(None);
+            return Ok(Joining::Over);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     }
@@ -181,12 +256,12 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
         Some(Message::Declined { reason }) => {
             close(&connection, CloseCode::Done);
             shared.emit(Event::Declined(reason)).await;
-            return Ok(None);
+            return Ok(Joining::Over);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     };
     shared.emit(connected).await;
-    Ok(Some(Joined { connection, send, recv, scratch }))
+    Ok(Joining::Welcomed(Joined { connection, send, recv, scratch }))
 }
 
 /// Turns the server's answers on the control stream into events until the stream ends.
@@ -291,7 +366,11 @@ async fn serve(
                             shared.emit(Event::Closed).await;
                             Ok(())
                         }
-                        _ => Err(Failure(MorkFailure::Protocol)),
+                        Some(CloseCode::Replaced) => {
+                            shared.emit(Event::Replaced).await;
+                            Ok(())
+                        }
+                        Some(CloseCode::Violation) | None => Err(Failure(MorkFailure::Protocol)),
                     };
                 }
                 Err(_) => return Err(Failure(MorkFailure::Transport)),
@@ -327,7 +406,7 @@ async fn serve(
                 Command::Input { seq, tick, input, build } => {
                     write_message(send, &Message::Input { seq, tick, input, build }, scratch).await?;
                 }
-                Command::Connect(_) => {}
+                Command::Connect(_) | Command::Trust(_) => {}
             }
         }
     }

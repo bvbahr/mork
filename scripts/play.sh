@@ -19,7 +19,7 @@ if [ -n "$shot" ]; then
     mkdir -p "$(dirname "$shot")"
     client_log=$run_dir/play-client.log
     status=0
-    window_client "$client_log" 60 --shot "$shot" "$address" || status=$?
+    window_client "$client_log" 60 --ui-clicks trust --shot "$shot" "$address" || status=$?
     cat "$client_log"
     # A failed client exits here, and the trap stops the server it leaves behind.
     [ "$status" -eq 0 ] || exit "$status"
@@ -30,6 +30,7 @@ if [ -n "$shot" ]; then
     cat "$stamp"
     echo "shot saved to $shot"
 else
-    "$(variant_dir linux)/client-window" --assets "$assets_dir" "$address"
+    # The player keeps their key and the servers they trusted from one play to the next.
+    "$(variant_dir linux)/client-window" --assets "$assets_dir" --identity "$run_dir/play-player" "$address"
     wait "$server_pid"
 fi

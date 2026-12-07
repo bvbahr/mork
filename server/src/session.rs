@@ -3,13 +3,16 @@
 //! sends what the sim left in the outbox, and delivers chunk answers paced to the content's stream
 //! rate. It holds no world state, and nothing is allocated for a client before its join is answered.
 
+use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
-use mork_core::net::server::{Pending, Session, SessionEnd};
+use mork_core::net::server::{Closer, Pending, Session, SessionEnd};
+use mork_core::net::trust::Fingerprint;
 use mork_core::net::{Failure, MorkFailure};
 use mork_core::protocol::{JoinRefusal, Message};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::block::Shared;
 use crate::gate::Outcome;
@@ -33,18 +36,8 @@ pub(crate) async fn serve_session(pending: Pending, shared: Arc<Shared>) {
         Ok(Joined::Admitted { seat, tick, actor }) => {
             let lane = &shared.lanes[seat];
             lane.attach(session.ticker());
-            let content = &shared.options.content;
-            let welcome = session.welcome(
-                content.tick_hz,
-                tick,
-                content.world.terrain_seed,
-                actor,
-                content.players.input_lead_ticks,
-            );
-            let end = match welcome.await {
-                Ok(()) => serve(&mut session, &shared, lane).await,
-                Err(_) => SessionEnd::Lost,
-            };
+            let closer = session.closer();
+            let end = until_superseded(play(&mut session, &shared, lane, tick, actor), lane, &closer).await;
             // The seat is the sim's to free: it is told the client is gone, out of the ring, which
             // may hold asks that no slot is left to answer.
             lane.leave();
@@ -76,20 +69,56 @@ async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure>
         Message::Declined { reason } => return Ok(Joined::Declined(reason)),
         _ => return Err(Failure(MorkFailure::Protocol)),
     }
-    let outcome = {
-        let _place = shared.joining.acquire().await.expect("the semaphore is never closed");
-        // A place is held per gate, and a gate is let go when its join's answer is read; only a
-        // join dropped mid-wait, at shutdown, could keep one.
-        let gate = shared.gates.iter().find(|gate| gate.claim()).expect("a place is held for each gate");
-        gate.answer().await
-    };
-    match outcome {
-        Outcome::Admitted { seat, tick, actor } => Ok(Joined::Admitted { seat, tick, actor }),
-        Outcome::Full => {
+    match seat_asked(session.player(), shared).await {
+        Some(Outcome::Admitted { seat, tick, actor }) => Ok(Joined::Admitted { seat, tick, actor }),
+        // A join the sim did not take in time is told what a full server says: there is no place
+        // for the player now, and there may be later.
+        Some(Outcome::Full) | None => {
             session.decline(JoinRefusal::ServerFull).await;
             Ok(Joined::Declined(JoinRefusal::ServerFull))
         }
     }
+}
+
+/// Asks the sim for a seat for `player`, and waits for its answer no longer than the content's
+/// join patience: a join that never got a gate, or whose gate the sim did not take in time, is
+/// given up, so that no join holds a gate, a place for one, or its client, for longer.
+async fn seat_asked(player: Fingerprint, shared: &Shared) -> Option<Outcome> {
+    let deadline = Instant::now() + Duration::from_millis(u64::from(shared.options.content.join_patience_ms));
+    let _place = timeout_at(deadline, shared.joining.acquire()).await.ok()?.expect("the semaphore is never closed");
+    // A place is held per gate, and a gate is let go when its join's answer is read or the join
+    // is given up.
+    let gate = shared.gates.iter().find(|gate| gate.claim(player)).expect("a place is held for each gate");
+    if let Ok(outcome) = timeout_at(deadline, gate.answer()).await {
+        return Some(outcome);
+    }
+    if gate.withdraw() { None } else { Some(gate.answer().await) }
+}
+
+/// Welcomes the client to its seat, then serves it until it leaves.
+async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, actor: u16) -> SessionEnd {
+    let content = &shared.options.content;
+    let welcome =
+        session.welcome(content.tick_hz, tick, content.world.terrain_seed, actor, content.players.input_lead_ticks);
+    match welcome.await {
+        Ok(()) => serve(session, shared, lane).await,
+        Err(_) => SessionEnd::Lost,
+    }
+}
+
+/// Plays the session out, unless the sim supersedes it for a later join of the same player. Then
+/// the connection is closed here, on the network side, rather than waiting for the session to
+/// notice: one blocked on a client that gives the stream no room would never look, and the join
+/// that waits for the character would wait with it. What the session waits on then fails at once.
+async fn until_superseded(playing: impl Future<Output = SessionEnd>, lane: &Lane, closer: &Closer) -> SessionEnd {
+    let mut playing = pin!(playing);
+    tokio::select! {
+        end = &mut playing => return end,
+        () = lane.superseded() => {}
+    }
+    closer.close(SessionEnd::Replaced);
+    playing.await;
+    SessionEnd::Replaced
 }
 
 /// What the client asked of the sim, for the ring that carries it.

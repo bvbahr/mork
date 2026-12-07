@@ -2,26 +2,21 @@
 //! refusal reaches the client through its view as a code, never as a connect failure, and the
 //! client can join again afterwards.
 
-mod support;
-
+use crate::support::{
+    ScriptedClient, shipped_announcement, start_server, start_server_announcing, start_server_with, wait_for,
+};
 use mork_capi::state::{MorkConnState, MorkRefusal};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::identity::BUILD_ID;
 use mork_core::net::client;
 use mork_core::protocol::{JoinRefusal, Message};
 use mork_core::session::MorkSessionSpec;
-use support::{
-    ScriptedClient, shipped_announcement, start_server, start_server_announcing, start_server_with, wait_for,
-};
 
 const TICK_HZ: u32 = 50;
 
 /// Joins `server` as `client` and waits for the answer, whichever it is.
 fn join(client: &mut ScriptedClient, server: &mork_server::Server) -> MorkConnState {
-    client.connect(server.local_addr());
-    client.pump_until("the answer to the hello", |view| {
-        matches!(view.state, MorkConnState::Connected | MorkConnState::Declined)
-    });
+    client.join(server.local_addr());
     client.view().state
 }
 

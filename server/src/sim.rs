@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use mork_core::build::{Build, judge};
 use mork_core::content::ServerContent;
 use mork_core::movement::{ActorState, step};
+use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal};
 use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
@@ -27,7 +28,9 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{Actor, ActorTable, Interest, spawn_state};
 use crate::block::Shared;
+use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{Reply, Request};
+use crate::gate::Gate;
 use crate::generation::Job;
 use crate::lane::{AnswerKind, Datagram, Lane, Phase, Want};
 use crate::pilot::{Pilot, Received};
@@ -118,6 +121,8 @@ struct Client {
     answering: Box<[Option<Want>]>,
     /// The actor the client plays, while it holds the seat and the actor is in the world.
     actor: Option<u16>,
+    /// The character the actor is, held until the seat is free.
+    character: Option<CharacterId>,
     pilot: Pilot,
 }
 
@@ -145,6 +150,7 @@ impl Client {
         Self {
             seat: Seat::Vacant,
             actor: None,
+            character: None,
             pilot: Pilot::new(input_room),
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
@@ -173,6 +179,7 @@ impl Client {
     fn vacate(&mut self) {
         self.seat = Seat::Vacant;
         self.actor = None;
+        self.character = None;
         self.pilot.reset();
         self.len = 0;
         self.index.clear();
@@ -308,6 +315,7 @@ pub(crate) struct Sim {
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
     actors: ActorTable,
+    characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
     /// What a client's actors are selected into.
@@ -340,6 +348,10 @@ impl Sim {
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
             dispatched: 0,
             actors: ActorTable::new(content.capacity.actors as usize),
+            characters: Characters::new(
+                content.capacity.characters as usize,
+                content.players.keep_character_after_ticks(content.tick_hz),
+            ),
             residency: Residency::new(
                 resident_places(content),
                 content.capacity.players as usize,
@@ -361,6 +373,7 @@ impl Sim {
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
             + ActorTable::bytes(content.capacity.actors as usize)
+            + Characters::bytes(content.capacity.characters as usize)
             + Residency::bytes(
                 resident_places(content),
                 content.capacity.players as usize,
@@ -467,33 +480,62 @@ impl Sim {
         }
     }
 
-    /// Answers every join waiting at a gate: a seat and an actor, or a refusal when there is no
-    /// seat or no place in the actor table. A client admitted hears every tick after the one
-    /// before this, so its first tick is this one.
+    /// Answers every join waiting at a gate.
     fn admit_joins(&mut self, shared: &Shared, tick: u64) {
-        let options = &shared.options;
         let gates = shared.gates.len();
         let first = usize::try_from(tick % gates as u64).expect("a gate count fits");
         for turn in 0..gates {
             let gate = &shared.gates[(first + turn) % gates];
-            if !gate.is_knocking() {
-                continue;
-            }
-            let admitted = self.clients.iter().position(|client| client.seat == Seat::Vacant).and_then(|seat| {
-                let state = spawn_state(&options.content.players, seat, options.content.world.terrain_seed);
-                let actor = self.actors.spawn(Actor { kind: options.player_kind, state })?;
-                Some((seat, actor))
-            });
-            match admitted {
-                Some((seat, actor)) => {
-                    self.clients[seat].seat = Seat::Occupied;
-                    self.clients[seat].actor = Some(actor);
-                    shared.stats.seat_taken();
-                    gate.admit(seat, tick - 1, actor);
-                }
-                None => gate.refuse(),
+            if let Some(player) = gate.take() {
+                self.admit(gate, player, shared, tick);
             }
         }
+    }
+
+    /// Answers a join with a seat and an actor, which is the player's character where it was
+    /// left, or a new one above the seat's spawn; or refuses it when there is no seat, no place
+    /// in the actor table, or none the table of characters gives a new one. A player whose
+    /// character an earlier session still plays waits at the gate while that session is ended:
+    /// the one who joins last is the one at the keyboard. A client admitted hears every tick after the one before this,
+    /// so its first tick is this one.
+    fn admit(&mut self, gate: &Gate, player: Fingerprint, shared: &Shared, tick: u64) {
+        let options = &shared.options;
+        let character = self.characters.find(player);
+        if let Some(playing) = character.and_then(|id| self.characters.seat(id)) {
+            shared.lanes[playing].supersede();
+            return gate.put_back();
+        }
+        let Some(seat) = self.clients.iter().position(|client| client.seat == Seat::Vacant) else {
+            return gate.refuse();
+        };
+        let state = match character {
+            Some(id) => self.characters.get(id).state(),
+            None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
+        };
+        let Some(actor) = self.actors.spawn(Actor { kind: options.player_kind, state }) else {
+            return gate.refuse();
+        };
+        let character = match character {
+            Some(id) => id,
+            None => match self.characters.create(player, &state) {
+                Some(Placed::Added(id)) => id,
+                Some(Placed::Replaced(id)) => {
+                    shared.stats.character_replaced();
+                    id
+                }
+                None => {
+                    self.actors.despawn(actor);
+                    return gate.refuse();
+                }
+            },
+        };
+        self.characters.take_up(character, seat, tick);
+        let client = &mut self.clients[seat];
+        client.seat = Seat::Occupied;
+        client.actor = Some(actor);
+        client.character = Some(character);
+        shared.stats.seat_taken();
+        gate.admit(seat, tick - 1, actor);
     }
 
     /// Takes what the client asked since the last tick: the chunks it wants answered, and the
@@ -503,12 +545,15 @@ impl Sim {
         if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
             self.clients[seat].seat = Seat::Leaving;
             if let Some(actor) = self.clients[seat].actor.take() {
+                if let (Some(character), Some(left)) = (self.clients[seat].character, self.actors.get(actor)) {
+                    self.characters.keep(character, &left.state);
+                }
                 self.actors.despawn(actor);
             }
         }
         match self.clients[seat].seat {
             Seat::Vacant => {}
-            Seat::Leaving => self.release(seat, lane, shared),
+            Seat::Leaving => self.release(seat, lane, shared, tick),
             Seat::Occupied => {
                 self.reclaim(seat, lane);
                 self.apply_wants(seat, lane, shared);
@@ -778,7 +823,7 @@ impl Sim {
 
     /// Frees the seat once no generation thread holds one of its answers: what is left in the
     /// seat's queues belongs to a client that is gone, and is dropped, whatever is in the ring.
-    fn release(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
+    fn release(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
         let mut building = false;
         for slot in &lane.answers {
             match slot.phase() {
@@ -794,6 +839,9 @@ impl Sim {
         while lane.inputs.pop().is_some() {}
         while lane.moves.pop().is_some() {}
         lane.forget_leaving();
+        if let Some(character) = self.clients[seat].character {
+            self.characters.let_go(character, tick);
+        }
         self.clients[seat].vacate();
         shared.stats.seat_freed();
     }

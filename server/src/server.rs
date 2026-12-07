@@ -11,6 +11,7 @@ use std::time::Duration;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{MovementContent, ServerContent};
 use mork_core::net::server::{Listener, Traffic};
+use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::sky::ColumnState;
@@ -71,7 +72,8 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(options: ServerOptions) -> io::Result<Self> {
+    /// Starts the server, which proves to every client that it holds the key of `identity`.
+    pub fn start(options: ServerOptions, identity: &Credential) -> io::Result<Self> {
         options
             .movement
             .check_for_tick(options.content.tick_hz)
@@ -86,6 +88,7 @@ impl Server {
             let _entered = runtime.enter();
             Listener::bind(
                 options.listen,
+                identity,
                 options.link,
                 Duration::from_millis(u64::from(options.content.idle_timeout_ms)),
             )?

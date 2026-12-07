@@ -49,10 +49,11 @@ world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 # a hung run cannot hold the machine. The server is stopped when the script exits.
 server_start() {
     server_log_fresh "$1"
+    server_start_data=$(server_data "$1")
     if [ -n "${2:-}" ]; then
-        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
+        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --data "$server_start_data" > "$1" 2>&1 &
     else
-        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 > "$1" 2>&1 &
+        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --data "$server_start_data" > "$1" 2>&1 &
     fi
     server_pid=$!
     trap 'kill "$server_pid" 2> /dev/null || true' EXIT
@@ -61,6 +62,12 @@ server_start() {
     cat "$1" >&2
     exit 1
 }
+
+# server_data <log>: the folder the server logging to <log> keeps its key in, beside the log, so that
+# a run writes nothing outside its own folder. A client folder named by player_folder likewise. Every
+# folder a run keeps keys in ends in -data or -player, which deploy.sh leaves on the machine.
+server_data() { echo "${1%.log}-data"; }
+player_folder() { echo "${1%.log}-player"; }
 
 # server_log_fresh <log>: empties the log a server is about to be started on. The background server
 # truncates it only once it runs, so until then a log left by an earlier run would name that run's
@@ -116,13 +123,18 @@ skewed_content() {
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
 # two apart, and returns the client's status. Its own names start window_, as the scripts that
-# source this file have theirs.
+# source this file have theirs. It plays a player new to every server, who is asked whether to trust
+# its key: the arguments answer with --ui-clicks.
 window_client() {
     window_log=$1 window_seconds=$2
     shift 2
     window_binary=$(variant_dir linux)/client-window
+    # The player is made afresh, as one who trusted a server an earlier run left on the same port
+    # would not be asked.
+    window_player=$(player_folder "$window_log")
+    rm -rf -- "$window_player"
     # The actors it draws are loaded from the unpacked packs.
-    set -- --assets "$assets_dir" "$@"
+    set -- --assets "$assets_dir" --identity "$window_player" "$@"
     if [ -n "${MORK_DISPLAY:-}" ]; then
         # A screen that has gone to sleep holds presentation to about once a second, so its frames
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.

@@ -75,6 +75,33 @@ bool is_directory(const char *path)
 #endif
 }
 
+/* `base` and the game's folder in it, into `out`; false when `base` is unset or relative, or the
+   whole does not fit. */
+static bool folder_in(char *out, size_t capacity, const char *base, const char *beneath)
+{
+    if (base == nullptr || base[0] == '\0') {
+        return false;
+    }
+#ifndef _WIN32
+    /* The XDG rule: a relative path in the variables is to be ignored. */
+    if (base[0] != '/') {
+        return false;
+    }
+#endif
+    int written = snprintf(out, capacity, "%s%s", base, beneath);
+    return written > 0 && (size_t)written < capacity;
+}
+
+bool player_folder(char *out, size_t capacity)
+{
+#ifdef _WIN32
+    return folder_in(out, capacity, getenv("APPDATA"), "\\mork");
+#else
+    return folder_in(out, capacity, getenv("XDG_DATA_HOME"), "/mork")
+        || folder_in(out, capacity, getenv("HOME"), "/.local/share/mork");
+#endif
+}
+
 void sleep_ms(unsigned milliseconds)
 {
 #ifdef _WIN32

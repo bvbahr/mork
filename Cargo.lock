@@ -334,6 +334,7 @@ name = "mork-capi"
 version = "0.0.0"
 dependencies = [
  "mork-core",
+ "mork-test-support",
  "tokio",
 ]
 
@@ -345,6 +346,7 @@ dependencies = [
  "mork-test-support",
  "quinn",
  "rcgen",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

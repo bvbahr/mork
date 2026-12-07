@@ -13,10 +13,14 @@
 constexpr int VISIT_LOG_LINES = 16;
 /* Wide enough for a refusal's text, which is what a player most needs to read whole. */
 constexpr int VISIT_LOG_WIDTH = 280;
+/* Room for a path in the player's folder, wherever --identity puts it. */
+constexpr int VISIT_PATH_BYTES = 1024;
 
 typedef enum {
     VISIT_CONNECT,
     VISIT_JOIN,
+    /* The server's key is new to the player, who is asked whether to trust it. */
+    VISIT_TRUST,
     VISIT_LISTEN,
     VISIT_LEAVE,
     VISIT_DONE
@@ -31,6 +35,9 @@ typedef struct Visit {
     MorkSessionSpec spec;
     /* What the player is told when the join is refused, indexed by the view's refusal code. */
     const MorkText *refusal_texts;
+    /* Whether a server new to the player waits for the player's answer (visit_trust), or is
+       trusted on first use without a question, as a client nobody watches must. */
+    bool asks_trust;
     /* The chunk the visit looks from, and how many chunks each way it sees. */
     int32_t centre[3];
     uint32_t radius;
@@ -38,6 +45,9 @@ typedef struct Visit {
     /* When the client asked to connect, for the marks of its first chunk and of when it could
        play, which is once it holds every chunk its view shows. */
     uint64_t connect_ns;
+    /* When the player was asked whether to trust the server: the time they take to answer is
+       theirs, not the join's, so the marks leave it out. */
+    uint64_t asked_ns;
     bool first_chunk;
     bool playable;
     /* The session's block, while the client has given it to the core or not yet freed it. */
@@ -49,16 +59,27 @@ typedef struct Visit {
     bool joined;
     /* Why the server turned the join away; MorkRefusal_None when it did not. */
     MorkRefusal refusal;
+    /* The server's key while the player is asked about it, or why it was not trusted; its verdict
+       is MorkTrustVerdict_None otherwise. */
+    MorkTrust trust;
+    /* Why the join failed without the server's word; MorkFailure_None when it did not. */
+    MorkFailure failure;
+    /* The player's known servers file, which the player mends by hand; empty if its path is too
+       long to hold. */
+    char known_servers[VISIT_PATH_BYTES];
     int log_count;
     char log[VISIT_LOG_LINES][VISIT_LOG_WIDTH];
 } Visit;
 
 /* The visit takes the session spec, the chunks and the time limit from `settings`, and gives up
    and fails once that limit, and the time the ticks it listens to take, have passed since it
-   began. */
+   began; the time the player takes to answer whether they trust the server is not counted. */
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings);
+                const MorkSettings *settings, bool asks_trust);
 void visit_step(Visit *visit);
+/* The player's answer to whether they trust the server's key: the join goes on, or ends refused.
+   Nothing unless the visit is at VISIT_TRUST. */
+void visit_trust(Visit *visit, bool trusted);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
    while the visit holds no session. A refusal fails the visit. */
 void visit_look_from(Visit *visit, const int32_t chunk[3]);
