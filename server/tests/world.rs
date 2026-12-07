@@ -7,6 +7,7 @@
 mod support;
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
@@ -918,6 +919,60 @@ fn eight_players_opening_their_views_at_once_keep_the_tick_rate() {
         "joins: {PLAYERS} views of {view_chunks} chunks opened at once, all drawn {took:.2?} after; tick work {} \
          against a budget of {TICK_P99_LIMIT:?}; answers dropped {}",
         stats.busy, stats.answers_dropped
+    );
+    assert_eq!(stats.missed_ticks, 0);
+}
+
+/// Enters the server at `address` as `joining`, opens the shipped view and pumps it, and `idle`,
+/// until the view is drawn: says how long that took from the start of the join.
+fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [ScriptedClient]) -> Duration {
+    let (spec, start, shape) = support::shipped_view();
+    let started = Instant::now();
+    joining.enter(address);
+    joining.begin_world(&spec);
+    joining.look_from(start, shape);
+    loop {
+        assert!(started.elapsed() < STEP_LIMIT, "the view did not open");
+        let world = joining.view().world;
+        if world.view_chunks > 0 && is_drawn(&world) {
+            return started.elapsed();
+        }
+        for player in &mut *idle {
+            player.view();
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A player who joins a server where seven players are seated, their views open and drawn, opens
+/// the shipped view as one who joins it alone does: the answers a tick may start are shared among
+/// the clients that want them, not among those that hold a seat. The times are reported, not
+/// held to a ratio: the seven still mesh and pump in this process.
+#[test]
+fn a_join_among_seven_idle_players_opens_its_view_as_a_lone_join_does() {
+    let server = start_server(TICK_HZ, None);
+    let alone = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut []);
+    server.stop();
+
+    let server = start_server(TICK_HZ, None);
+    let (spec, start, shape) = support::shipped_view_with(|client| {
+        (client.world.view.horizontal_m, client.world.view.vertical_m) = (40, 24);
+    });
+    let mut idle: Vec<ScriptedClient> = (0..7).map(|_| ScriptedClient::start(None)).collect();
+    for player in &mut idle {
+        player.enter(server.local_addr());
+        player.begin_world(&spec);
+        player.look_from(start, shape);
+        player.pump_until("its view", |view| view.world.view_chunks > 0 && is_drawn(&view.world));
+    }
+    let ticks_before = server.stats().ticks;
+    let among = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut idle);
+    let stats = server.stop();
+    println!(
+        "join among idle: the shipped view drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
+         seven idle players began, over {} ticks; tick work {} against a budget of {TICK_P99_LIMIT:?}",
+        stats.ticks - ticks_before,
+        stats.busy
     );
     assert_eq!(stats.missed_ticks, 0);
 }
