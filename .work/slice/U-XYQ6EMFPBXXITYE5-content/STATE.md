@@ -42,3 +42,4 @@ Held for the owner's calls on /opt/coding/share/mork/drive-calls/2026-12-07-cont
 
 ## Log
 - 2026-12-07 initialized
+- 2026-12-07 design pass and an Opus review of its calls done; the review corrected facts, moved the unread values to slices 10 and 12, and added the schema-conventions and test-content calls; notes for the slice: pin worldgen by block name, a declared maximum of block kinds, integers past 2^53 as strings, rsjsonnet 0.5.1 or go-jsonnet as the evaluator, the 5c cache key (structural identity or digest) is open
