@@ -86,3 +86,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: parallel raised to 3 by the owner; green-ci's review fixes started
 - 2026-12-07 drive: owner: the default C client stays lean on sokol; richer clients come later on the C API (D-3HPAQES75JLJC2T7)
 - 2026-12-07 drive: merged task/green-ci (e5508b8); identity follow-ups done, in review; sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json for the forget flow, suite budget and terrain frame bound
+- 2026-12-07 drive: main green at e5508b8; started slice/content (merge main, then the owner's calls)
