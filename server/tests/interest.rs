@@ -29,18 +29,19 @@ const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 const STEP_LIMIT: Duration = Duration::from_secs(30);
 
 /// How many chunks each way the walked view reaches, and the chunks and columns of its window.
-const RADIUS: u32 = 2;
+const RADIUS: u32 = 3;
 const WINDOW_CHUNKS: u32 = (2 * RADIUS + 1).pow(3);
 const WINDOW_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
-/// Meshed at every level, so that each step meshes chunks again at the level they come to.
-const VIEW: MorkViewShape = MorkViewShape { coarse_beyond: [0, 1], ..MorkViewShape::cube(RADIUS) };
+/// Meshed at every level, each over a share of the view like the shipped view's, so that each step
+/// meshes chunks again at the level they come to, and keeps others at theirs across a border.
+const VIEW: MorkViewShape = MorkViewShape { coarse_beyond: [1, 2], ..MorkViewShape::cube(RADIUS) };
 /// The walk's session: the window, a slab of chunks kept behind it, and the columns of both.
 const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: WINDOW_CHUNKS + (2 * RADIUS + 1).pow(2),
     spare_slots: 16,
     actors: 0,
     columns: WINDOW_COLUMNS + 2 * (2 * RADIUS + 3),
-    mesh_pages: 2048,
+    mesh_pages: 1024,
 };
 /// Where the walk starts, a chunk above the ground of the shipped world, and how far along x it goes.
 const START: ChunkPos = ChunkPos::new(0, 1, 0);
