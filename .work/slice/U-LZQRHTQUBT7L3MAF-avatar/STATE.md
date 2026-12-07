@@ -36,7 +36,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 
 
 ## Next
-Queued for the next free worker slot (owner, 2026-12-07): an Opus design pass first (how states reach clients, which skelly clips exist for each state, the first-person body and camera, what to request from skelly-assets), then build. Builds on slice/content's per-kind model and body, so the build merges after content. Owner: full body in first person from the start; third-person view not asked for, out unless the owner wants it.
+Design pass running (Opus designer): clips per state, how states reach clients, playback in the composer, the first-person full body and camera, C API, budgets, tasks. Then the owner's calls on a sheet, then build; the build merges after content.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
