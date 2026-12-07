@@ -689,10 +689,12 @@ impl Sim {
     /// Applies what the client asked since the last tick, in the order it asked. What it lets go
     /// needs no answer, and is followed no longer from here. A want with no
     /// answer slot to put its answer in waits for the next tick, and the ring behind it fills:
-    /// the network task then stops reading the client's control stream.
+    /// the network task then stops reading the client's control stream. So do the wants behind
+    /// the tick's last answer started, which content caps (`world.answers_per_tick`).
     fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
         let mut popped = false;
-        loop {
+        let mut starts = shared.options.content.world.answers_per_tick;
+        while starts > 0 {
             let want = match self.clients[seat].held.take() {
                 Some(want) => want,
                 None => match lane.inputs.pop() {
@@ -719,6 +721,7 @@ impl Sim {
                         break;
                     };
                     self.dispatch(seat, lane, answer, pos, full, shared);
+                    starts -= 1;
                 }
                 Want::Column(column) => {
                     let Some(answer) = self.claim_answer(seat, lane, want, false) else {
@@ -726,6 +729,7 @@ impl Sim {
                         break;
                     };
                     self.dispatch_column(seat, lane, answer, column);
+                    starts -= 1;
                 }
             }
         }
@@ -1213,6 +1217,41 @@ mod tests {
         assert_eq!(sim.clients[0].answering[gone_slot], None);
         let followed = &sim.clients[0].subscriptions[..2];
         assert!(followed.iter().all(|subscription| subscription.base_hash.is_none()));
+    }
+
+    /// Eight players who open their views together each start no more answers a tick than content
+    /// allows, chunks and columns alike, and the rest are started at the ticks after, in order.
+    #[test]
+    fn a_tick_starts_no_more_answers_for_a_client_than_content_allows() {
+        const PER_TICK: u32 = 5;
+        let options = shipped_options(|content| content.world.answers_per_tick = PER_TICK);
+        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let wants: Vec<Want> = (0..12)
+            .map(|x| {
+                let pos = ChunkPos::new(x, 0, 0);
+                if x % 3 == 0 { Want::Column(pos.column()) } else { Want::Chunk { pos, full: false } }
+            })
+            .collect();
+        for seat in 0..sim.clients.len() {
+            sim.clients[seat].seat = Seat::Occupied;
+            for &want in &wants {
+                assert!(shared.lanes[seat].inputs.push(want));
+            }
+        }
+        let started =
+            |sim: &Sim, seat: usize| sim.clients[seat].answering.iter().flatten().copied().collect::<Vec<_>>();
+        let (per_tick, mut tick) = (PER_TICK as usize, 0);
+        while started(&sim, 0).len() < wants.len() {
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            let most = wants.len().min(per_tick * usize::try_from(tick).expect("few"));
+            for seat in 0..sim.clients.len() {
+                let mut answering = started(&sim, seat);
+                answering.sort_by_key(|want| wants.iter().position(|of| of == want));
+                assert_eq!(answering, wants[..most], "seat {seat} at tick {tick}");
+            }
+        }
+        assert_eq!(tick, wants.len().div_ceil(per_tick) as u64);
     }
 
     #[test]

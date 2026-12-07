@@ -493,6 +493,10 @@ pub struct ServerWorldContent {
     /// The most requests the sim takes from the operator's desk in one tick, so that a flood of
     /// edits makes the desk wait and never the tick overrun.
     pub desk_requests_per_tick: u32,
+    /// The most answers the sim starts for one client in a tick. A client may have many more in
+    /// flight, so that a view fills fast, but players who open their views together would
+    /// otherwise start all of theirs in one tick, which the tick's budget does not hold.
+    pub answers_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
     /// How far around each player the sim holds the world resident for collision, in metres: whole
@@ -687,6 +691,7 @@ impl Content for ServerContent {
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.column_digests_per_tick", world.column_digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.desk_requests_per_tick", world.desk_requests_per_tick, MAX_QUEUE_DEPTH)?;
+        within("world.answers_per_tick", world.answers_per_tick, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
         between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_VIEW_METRES)?;
         between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_VIEW_METRES)?;
@@ -1657,7 +1662,7 @@ mod tests {
             r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
                 "view_vertical_m": 0,
                 "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
-                "desk_requests_per_tick": 4, "stream_kbit_per_s": {kbit},
+                "desk_requests_per_tick": 4, "answers_per_tick": 16, "stream_kbit_per_s": {kbit},
                 "sim_horizontal_m": 8, "sim_vertical_m": 16, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest_horizontal_m": 64, "interest_vertical_m": 16}}"#
         )
@@ -1779,6 +1784,8 @@ mod tests {
         assert!(!with("column_digests_per_tick", MAX_DIGESTS_PER_TICK + 1));
         assert!(with("desk_requests_per_tick", 1) && !with("desk_requests_per_tick", 0));
         assert!(!with("desk_requests_per_tick", MAX_QUEUE_DEPTH + 1));
+        assert!(with("answers_per_tick", 1) && !with("answers_per_tick", 0));
+        assert!(!with("answers_per_tick", MAX_QUEUE_DEPTH + 1));
     }
 
     #[test]
