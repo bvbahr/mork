@@ -309,7 +309,7 @@ impl From<Option<Aim>> for MorkAim {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkPlayer {
-    /// The server tick the state is as of; 0 before the server has said anything.
+    /// The server tick the state is as of; 0 before the server has said where the player is.
     pub tick: u64,
     pub position: MorkPosition,
     /// Metres a second.
@@ -390,6 +390,9 @@ pub struct CoreApi {
     actors: Actors,
     /// The sequence number of the last input sent, which the server applies in order.
     input_seq: u32,
+    /// The tick of the actors frame being heard, which the player's state is as of once the
+    /// frame's own actor has come too.
+    frame_tick: u64,
     timings: &'static Timings,
     blocks: MorkBlockTable,
     movement: MovementContent,
@@ -479,6 +482,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             view: MorkView::idle(0),
             actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
             input_seq: 0,
+            frame_tick: 0,
             timings,
             blocks: config.blocks,
             movement: config.movement,
@@ -877,6 +881,7 @@ impl CoreApi {
                 self.view.input_lead_ticks = input_lead_ticks;
                 self.view.player = MorkPlayer::default();
                 self.input_seq = 0;
+                self.frame_tick = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
                 if self.view.state != MorkConnState::Closing {
@@ -889,7 +894,7 @@ impl CoreApi {
                 self.view.state = MorkConnState::Declined;
             }
             Event::ActorsFrame { header, count } => {
-                self.view.player.tick = header.tick;
+                self.frame_tick = header.tick;
                 self.view.player.applied_seq = header.applied_seq;
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
@@ -899,8 +904,8 @@ impl CoreApi {
                 let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
                 if let Some(own) = self.actors.on_actor(&wire, own) {
                     let player = &mut self.view.player;
-                    (player.position, player.velocity, player.grounded, player.yaw) =
-                        (own.position, own.velocity, own.grounded, own.yaw);
+                    (player.tick, player.position, player.velocity, player.grounded, player.yaw) =
+                        (self.frame_tick, own.position, own.velocity, own.grounded, own.yaw);
                     player.heading_radians = heading_radians(own.yaw);
                 }
             }
