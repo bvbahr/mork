@@ -11,12 +11,11 @@ use serde::{Deserialize, Deserializer};
 
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
-use crate::build::placeable;
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
 use crate::session::MAX_MESH_PAGES;
 use crate::world::ChunkPos;
-use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES};
+use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES, placeable};
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use crate::world::light::MAX_LIGHT;
 

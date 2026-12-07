@@ -7,7 +7,7 @@
 use crate::actors::position::MorkPosition;
 use crate::content::MovementContent;
 use crate::movement::ActorState;
-use crate::world::block::{AIR, BlockId, KINDS, is_solid};
+use crate::world::block::{AIR, BlockId, is_solid, placeable};
 use crate::world::coords::{VOXEL_METRES, VoxelPos};
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
@@ -119,11 +119,6 @@ impl Denied {
     pub const fn index(self) -> usize {
         self as usize
     }
-}
-
-/// Whether an actor may place `block`: one the world has, that fills its voxel.
-pub fn placeable(block: BlockId) -> bool {
-    u32::from(block) < KINDS && is_solid(block)
 }
 
 /// From `feet` to the middle of the voxel, in metres.
@@ -274,7 +269,7 @@ mod tests {
 
     use super::*;
     use crate::content::Content;
-    use crate::world::block::{BRICK, STONE};
+    use crate::world::block::{BRICK, KINDS, STONE};
 
     fn movement() -> MovementContent {
         let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
