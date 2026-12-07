@@ -2,7 +2,7 @@
 {
   actors: {
     player: {
-      model: 'shambler',
+      model: 'skelly.bestiary/shambler',
       body: {
         walk_speed: 5.0,
         ground_acceleration: 40.0,

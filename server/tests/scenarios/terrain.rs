@@ -11,7 +11,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::{ChunkPos, VoxelPos};
 
 const TICK_HZ: u32 = 30;
-/// The chunk at the surface where the shipped content's visit starts, and every chunk around it.
+/// The chunk at the surface where the content's visit starts, and every chunk around it.
 const CENTRE: ChunkPos = ChunkPos::new(0, 0, 0);
 const RADIUS: i32 = 1;
 const SPEC: MorkSessionSpec =

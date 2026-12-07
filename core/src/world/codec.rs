@@ -2,7 +2,7 @@
 //! little-endian `u16`, or runs of equal blocks as (block, count) pairs, whichever is smaller. The
 //! store and the save hold the chunk whole; the encoding is a choice of each message.
 
-use super::block::BlockId;
+use super::block::MorkBlockId;
 use super::chunk::Blocks;
 use super::coords::VOLUME;
 
@@ -37,7 +37,7 @@ pub fn encode(blocks: &Blocks, out: &mut Vec<u8>) {
     }
 }
 
-fn runs(blocks: &Blocks) -> impl Iterator<Item = (BlockId, u16)> + '_ {
+fn runs(blocks: &Blocks) -> impl Iterator<Item = (MorkBlockId, u16)> + '_ {
     let mut at = 0;
     std::iter::from_fn(move || {
         let block = *blocks.get(at)?;
@@ -51,18 +51,18 @@ fn runs(blocks: &Blocks) -> impl Iterator<Item = (BlockId, u16)> + '_ {
 /// Reads an encoded chunk into `out`, refusing anything that is not exactly one chunk of known blocks.
 pub fn decode(bytes: &[u8], kinds: u32, out: &mut Blocks) -> Result<(), CodecError> {
     let (&format, body) = bytes.split_first().ok_or(CodecError::Malformed)?;
-    let known = |block: BlockId| if u32::from(block) < kinds { Ok(block) } else { Err(CodecError::UnknownBlock) };
+    let known = |block: MorkBlockId| if u32::from(block) < kinds { Ok(block) } else { Err(CodecError::UnknownBlock) };
     match format {
         RAW if body.len() == VOLUME * 2 => {
             for (block, pair) in out.iter_mut().zip(body.as_chunks::<2>().0) {
-                *block = known(BlockId::from_le_bytes(*pair))?;
+                *block = known(MorkBlockId::from_le_bytes(*pair))?;
             }
             Ok(())
         }
         RUNS if body.len() % RUN_BYTES == 0 => {
             let mut at = 0usize;
             for run in body.as_chunks::<RUN_BYTES>().0 {
-                let block = known(BlockId::from_le_bytes([run[0], run[1]]))?;
+                let block = known(MorkBlockId::from_le_bytes([run[0], run[1]]))?;
                 let count = usize::from(u16::from_le_bytes([run[2], run[3]]));
                 let end = at.checked_add(count).filter(|&end| end <= VOLUME).ok_or(CodecError::Malformed)?;
                 out[at..end].fill(block);
@@ -97,7 +97,7 @@ mod tests {
     fn a_noisy_chunk_falls_back_to_raw_and_never_exceeds_the_maximum() {
         let mut blocks = air();
         for (i, block) in blocks.iter_mut().enumerate() {
-            *block = (i % 7) as BlockId;
+            *block = (i % 7) as MorkBlockId;
         }
         assert_eq!(round_trip(&blocks), MAX_ENCODED_BYTES);
     }

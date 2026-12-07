@@ -18,7 +18,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
 use mork_core::movement::Solids;
-use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::table::PosTable;
@@ -320,7 +320,7 @@ impl Residency {
 
     /// Applies an edit the store made to a chunk that is held, so that what actors collide with is
     /// what clients are told.
-    pub(crate) fn edited(&mut self, pos: ChunkPos, index: usize, block: BlockId) {
+    pub(crate) fn edited(&mut self, pos: ChunkPos, index: usize, block: MorkBlockId) {
         if let Some(at) = self.index.get(pos) {
             self.places[at as usize].blocks[index] = block;
         }
@@ -337,7 +337,7 @@ impl Residency {
     }
 
     /// The block at `at`, where its chunk is held.
-    pub(crate) fn block(&self, at: VoxelPos) -> Option<BlockId> {
+    pub(crate) fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
         self.held_chunk(at.chunk()).map(|blocks| blocks[at.index()])
     }
 

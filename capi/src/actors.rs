@@ -39,7 +39,7 @@ const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_
 /// The kinds' files, as the content names them under the unpacked assets.
 fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
     let actors = ActorsContent::load(content_dir).map_err(|error| error.to_string())?;
-    Ok(actors.models().map(|model| KindFiles::in_pack(assets_dir, &actors.pack, model)).collect())
+    Ok(actors.models().map(|model| KindFiles::in_pack(assets_dir, &model.pack, &model.name)).collect())
 }
 
 /// The bytes the content block must have for the content and assets as they are now.

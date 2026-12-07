@@ -17,8 +17,6 @@ local packs = [
   'blocks.json': pack.merged(packs, 'blocks'),
   'worldgen.json': siteGeneration.worldgen,
   'actors.json': {
-    // The skelly-assets pack the kinds' models are unpacked from.
-    pack: 'skelly.bestiary',
     kinds: pack.merged(packs, 'actors'),
     player: ids.body + ':player',
   },

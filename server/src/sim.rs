@@ -13,11 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
-use mork_core::content::{BodyContent, ServerContent};
+use mork_core::content::{MorkBody, ServerContent};
 use mork_core::movement::{ActorState, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
-use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
@@ -439,7 +439,7 @@ impl Sim {
     /// heights of its column. The first edit of a chunk the sim holds copies it rather than
     /// generate it, so that only the desk's edits, which it caps, generate on the tick
     /// (D-6SOY4R5SXJMLFWWL): a player builds only in a held chunk.
-    fn edit(&mut self, at: VoxelPos, block: BlockId, shared: &Shared) -> Result<Option<EditEvent>, EditError> {
+    fn edit(&mut self, at: VoxelPos, block: MorkBlockId, shared: &Shared) -> Result<Option<EditEvent>, EditError> {
         // What the voxel was is the block table's to compare, and only a voxel of the world has one.
         let before = at.chunk().in_world().then(|| self.store.block(at));
         let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
@@ -515,7 +515,7 @@ impl Sim {
             Some(id) => self.characters.get(id).state(),
             None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
         };
-        let Some(actor) = self.actors.spawn(Actor { kind: options.player_kind, state }) else {
+        let Some(actor) = self.actors.spawn(Actor { kind: options.bodies.player_kind(), state }) else {
             return gate.refuse();
         };
         let character = match character {
@@ -613,7 +613,7 @@ impl Sim {
 
     /// Makes of the world what `actor`, of `body`, builds, where the rules every actor builds by
     /// allow it and the store has room; what changes nothing is counted, by its reason.
-    fn build(&mut self, body: &BodyContent, actor: &ActorState, build: Build, shared: &Shared) {
+    fn build(&mut self, body: &MorkBody, actor: &ActorState, build: Build, shared: &Shared) {
         let options = &shared.options;
         let standing = self.actors.iter().map(|(_, _, other)| {
             let body = options.bodies.of(other.kind).expect("an actor is only spawned of a kind the content has");
@@ -891,16 +891,10 @@ mod tests {
     use super::*;
     use crate::block::{Block, test_block as block, test_options, test_world};
     use crate::lane::Move;
-    use crate::server::ServerOptions;
     use crate::stats::ServerStats;
 
-    fn is_solid(id: BlockId) -> bool {
+    fn is_solid(id: MorkBlockId) -> bool {
         test_world().table().solid(id)
-    }
-
-    /// The body every player is of.
-    fn player_body(options: &ServerOptions) -> &BodyContent {
-        options.bodies.of(options.player_kind).expect("the player's kind is one of the content's")
     }
 
     const PERIOD: Duration = Duration::from_millis(10);
@@ -929,7 +923,8 @@ mod tests {
         let Block { shared, mut sim, .. } = Block::allocate(&options);
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
-        let actor = sim.actors.spawn(Actor { kind: options.player_kind, state: spawn_state(players, 0, seed) });
+        let actor =
+            sim.actors.spawn(Actor { kind: options.bodies.player_kind(), state: spawn_state(players, 0, seed) });
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
@@ -1006,7 +1001,7 @@ mod tests {
             let actors = (0..seats)
                 .map(|seat| {
                     let state = spawn_state(players, seat, seed);
-                    let actor = sim.actors.spawn(Actor { kind: options.player_kind, state }).expect("room");
+                    let actor = sim.actors.spawn(Actor { kind: options.bodies.player_kind(), state }).expect("room");
                     (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
                     actor
                 })
@@ -1054,7 +1049,7 @@ mod tests {
         /// The look from the first player's eyes toward the point `towards` of the way from the
         /// middle of `from` to the middle of `to`.
         fn toward(&self, from: VoxelPos, to: VoxelPos, towards: f32) -> Look {
-            let eye = eyes(player_body(&self.shared.options), &self.first().position).expect("in the world");
+            let eye = eyes(self.shared.options.bodies.player(), &self.first().position).expect("in the world");
             let centre = |at: VoxelPos| MorkPosition::of_voxel_centre([at.x, at.y, at.z]);
             let point = centre(from).moved(centre(from).to(&centre(to)).map(|part| part * towards)).expect("near");
             Look::along(eye.to(&point)).expect("a direction")
@@ -1071,7 +1066,7 @@ mod tests {
         }
 
         /// Sets the voxel as the operator would.
-        fn set(&mut self, at: VoxelPos, block: BlockId) {
+        fn set(&mut self, at: VoxelPos, block: MorkBlockId) {
             assert!(self.sim.edit(at, block, &self.shared).expect("an edit of the world").is_some());
         }
 
@@ -1189,7 +1184,7 @@ mod tests {
                 let residency = &builders.sim.residency;
                 let told = told_position(&exact);
                 let options = &builders.shared.options;
-                let aimed = aim_from(player_body(options), &options.blocks, &told, look, |at| residency.block(at));
+                let aimed = aim_from(options.bodies.player(), &options.blocks, &told, look, |at| residency.block(at));
                 let aimed = aimed.expect("the floor is in reach");
                 builders.run(Some(aimed.breaking()));
                 sent += 1;

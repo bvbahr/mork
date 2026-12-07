@@ -6,14 +6,14 @@
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
-use mork_core::world::block::BlockId;
+use mork_core::world::block::MorkBlockId;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
-    Edit { at: VoxelPos, block: BlockId },
+    Edit { at: VoxelPos, block: MorkBlockId },
     EditedState { pos: ChunkPos },
     ColumnState { column: ColumnPos },
 }
@@ -84,7 +84,7 @@ impl Desk {
     }
 
     /// Sets a voxel at the sim's next tick.
-    pub(crate) fn edit(&self, at: VoxelPos, block: BlockId) -> Result<Option<EditEvent>, EditError> {
+    pub(crate) fn edit(&self, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {
         match self.call(Request::Edit { at, block }) {
             Reply::Edit(result) => result,
             _ => unreachable!("the sim answers an edit with an edit's reply"),

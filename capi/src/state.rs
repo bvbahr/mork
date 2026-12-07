@@ -17,7 +17,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{BodyContent, MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkBody, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -29,7 +29,7 @@ use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError}
 use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
@@ -76,14 +76,15 @@ pub struct MorkConfig {
     /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
     pub remote_blend_per_second: u32,
     pub remote_carry_ms: u32,
-    /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
-    /// covers it, so it is the table of every world this client joins.
+    /// What each block id is (whether it stops light and actors, the light it makes) and how many
+    /// ids the palette has, from `MorkSettings::blocks`; the content identity in `local` covers
+    /// it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
     /// What the world's generator places, from `MorkSettings::worldgen`; covered by `local` too.
     pub worldgen: MorkWorldgen,
     /// How the player's body moves and where its eyes are, from `MorkSettings::body`; the content
     /// identity covers it, as the server judges builds by the same.
-    pub body: BodyContent,
+    pub body: MorkBody,
 }
 
 /// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
@@ -330,7 +331,7 @@ impl From<ChunkView> for MorkChunk {
 pub struct MorkBuild {
     pub at: [i32; 3],
     /// The block to place, a solid one the world has; unread when breaking.
-    pub block: BlockId,
+    pub block: MorkBlockId,
     /// 1 to place `block` in the voxel, 0 to break what is there.
     pub place: u8,
     pub look: [i16; 3],
@@ -475,7 +476,7 @@ pub struct CoreApi {
     blocks: MorkBlockTable,
     worldgen: MorkWorldgen,
     /// The player's body, which the player aims with.
-    body: BodyContent,
+    body: MorkBody,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
 }

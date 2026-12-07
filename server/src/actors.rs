@@ -11,7 +11,7 @@ use mork_core::world::worldgen::surface_height;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Actor {
-    /// Which of the actors content's kinds it is drawn as.
+    /// Its kind's number in the actors content: the body it moves by and the model it is drawn as.
     pub(crate) kind: u8,
     pub(crate) state: ActorState,
 }
@@ -147,7 +147,10 @@ mod tests {
     /// A player `x` m along from the origin.
     fn walker(x: f32) -> Actor {
         let position = MorkPosition { chunk: [0; 3], offset: [x, 0.0, 0.0] };
-        Actor { kind: test_options(|_| {}).player_kind, state: ActorState { position, ..ActorState::default() } }
+        Actor {
+            kind: test_options(|_| {}).bodies.player_kind(),
+            state: ActorState { position, ..ActorState::default() },
+        }
     }
 
     #[test]

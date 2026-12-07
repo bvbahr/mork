@@ -9,7 +9,7 @@
 
 use serde::Deserialize;
 
-use super::block::{AIR, BlockId, MorkBlockTable};
+use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
 use super::light::{ColumnTops, NO_TOP};
@@ -34,18 +34,19 @@ pub const MORK_MAX_WALLS: usize = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkWorldgen {
     /// The top voxel of open ground.
-    pub surface: BlockId,
+    pub surface: MorkBlockId,
     /// The ground under the surface, `subsoil_depth` deep.
-    pub subsoil: BlockId,
+    pub subsoil: MorkBlockId,
     /// The ground below the subsoil.
-    pub rock: BlockId,
+    pub rock: MorkBlockId,
     /// A building's foundation and the slab of each storey.
-    pub slab: BlockId,
-    pub window: BlockId,
+    pub slab: MorkBlockId,
+    /// The windows in a building's walls, a band of them on each storey.
+    pub window: MorkBlockId,
     /// Hangs from some storeys' ceilings.
-    pub lamp: BlockId,
+    pub lamp: MorkBlockId,
     /// What a building's walls may be built of; each building's plot picks one.
-    pub walls: [BlockId; MORK_MAX_WALLS],
+    pub walls: [MorkBlockId; MORK_MAX_WALLS],
     /// How many of `walls` are blocks, from 1.
     pub wall_kinds: u32,
     pub shape: MorkShape,
@@ -60,6 +61,7 @@ pub struct MorkShape {
     pub overhang: i32,
     /// Caves start this far below the surface, so the ground keeps a skin.
     pub cave_skin: i32,
+    /// How deep the subsoil goes under the surface voxel.
     pub subsoil_depth: i32,
     /// The least gap between a building and the edge of its plot.
     pub plot_margin: i32,
@@ -263,7 +265,7 @@ pub struct Building {
     /// The roof slab's y.
     pub roof: i32,
     pub storeys: i32,
-    wall: BlockId,
+    wall: MorkBlockId,
     plot_hash: u64,
 }
 
@@ -274,7 +276,7 @@ impl Building {
 
     /// The block this building puts at `v`, or `None` where it leaves the terrain alone. Assumes
     /// `v` is inside the footprint.
-    fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<BlockId> {
+    fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
         let &MorkWorldgen { slab, window, lamp, shape: MorkShape { storey, foundation, .. }, .. } = worldgen;
         if v.y < self.base - foundation || v.y > self.roof {
             return None;
@@ -348,7 +350,7 @@ fn terrain(
     surface: i32,
     overhang: impl FnOnce() -> u32,
     caves: impl FnOnce() -> (u32, u32, u32),
-) -> BlockId {
+) -> MorkBlockId {
     let &MorkWorldgen {
         surface: top,
         subsoil,
@@ -379,7 +381,7 @@ fn terrain(
 }
 
 /// The generated block at `v`: the definition every other path must agree with.
-pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> BlockId {
+pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId {
     if let Some(block) = building_at(worldgen, seed, v.x, v.z).and_then(|b| b.block(worldgen, seed, v)) {
         return block;
     }

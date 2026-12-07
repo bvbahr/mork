@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use mork_content::{compile, validate, write};
+use mork_content::{compile_searching, validate, write};
 
-/// The repository's `content` folder.
+/// The repository's `content` folder, which a test's set imports from as its library path, so that
+/// no path of the host's is written into Jsonnet source.
 fn content() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
 }
@@ -16,13 +17,12 @@ fn content() -> PathBuf {
 pub fn overlaid(into: &Path, name: &str, changes: &str) -> Result<PathBuf, String> {
     let set = into.join(format!("{name}.jsonnet"));
     let source = format!(
-        "local overlay = import '{overlay}';\nlocal test = import '{test}';\noverlay.change(test, {changes})",
-        overlay = content().join("lib/overlay.libsonnet").display(),
-        test = content().join("sets/test.jsonnet").display(),
+        "local overlay = import 'lib/overlay.libsonnet';\nlocal test = import 'sets/test.jsonnet';\n\
+         overlay.change(test, {changes})"
     );
     std::fs::write(&set, source).map_err(|error| error.to_string())?;
     let folder = into.join(name);
-    write(&compile(&set)?, &folder)?;
+    write(&compile_searching(&set, &[&content()])?, &folder)?;
     validate(&folder)?;
     Ok(folder)
 }

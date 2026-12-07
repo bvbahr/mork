@@ -27,8 +27,12 @@ export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's pose
  */
 const contentDir = required('MORK_CONTENT', 'the compiled shipped content');
 const content = JSON.parse(fs.readFileSync(path.join(contentDir, 'actors.json'), 'utf8'));
-export const PACK = content.pack;
-export const KINDS = Object.keys(content.kinds).sort().map((key) => content.kinds[key].model);
+const models = Object.keys(content.kinds).sort().map((key) => content.kinds[key].model.split('/'));
+// The mob build makes one pack, so every kind's model must come from it.
+const packs = [...new Set(models.map(([pack]) => pack))];
+if (packs.length !== 1) throw new Error(`the kinds' models come from the packs ${packs.join(', ')}, not one`);
+export const [PACK] = packs;
+export const KINDS = models.map(([, name]) => name);
 
 /** The commits reference.pin names, by repository: { tag, commit } for each. */
 export const PINNED = (() => {

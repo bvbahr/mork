@@ -4,10 +4,13 @@
 
 use super::light::MAX_LIGHT;
 
-pub type BlockId = u16;
+/// A block as the world holds it: an index into the palette (`MorkBlockTable::blocks`) and the
+/// client's block colours (`MorkViewSettings::block_colours`), below the palette's `kinds`; 0 is
+/// air.
+pub type MorkBlockId = u16;
 
 /// Empty space: what light and sight pass through and nothing stands on.
-pub const AIR: BlockId = 0;
+pub const AIR: MorkBlockId = 0;
 
 /// The most block ids a palette holds, air among them: a client draws each with a colour of its
 /// own, which the terrain shader holds an array of.
@@ -43,27 +46,27 @@ impl Default for MorkBlockTable {
 }
 
 impl MorkBlockTable {
-    pub fn opaque(&self, id: BlockId) -> bool {
+    pub fn opaque(&self, id: MorkBlockId) -> bool {
         self.blocks[usize::from(id)].opaque
     }
 
-    pub fn emission(&self, id: BlockId) -> u8 {
+    pub fn emission(&self, id: MorkBlockId) -> u8 {
         self.blocks[usize::from(id)].emission
     }
 
     /// Whether the block stops an actor; an id past the palette is no block and stops nothing.
-    pub fn solid(&self, id: BlockId) -> bool {
+    pub fn solid(&self, id: MorkBlockId) -> bool {
         self.knows(id) && self.blocks[usize::from(id)].solid
     }
 
     /// Whether `id` is one of the palette's blocks, air included.
-    pub fn knows(&self, id: BlockId) -> bool {
+    pub fn knows(&self, id: MorkBlockId) -> bool {
         u32::from(id) < self.kinds
     }
 
     /// Whether a player may place the block: one of the palette's, and one that is something to
     /// stand on and rest others against, which air is not.
-    pub fn placeable(&self, id: BlockId) -> bool {
+    pub fn placeable(&self, id: MorkBlockId) -> bool {
         id != AIR && self.solid(id)
     }
 

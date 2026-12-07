@@ -29,7 +29,7 @@ const F32_TOLERANCE: f64 = 1e-6;
 fn files() -> Vec<KindFiles> {
     let content = mork_test_support::content::compiled("base");
     let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
-    actors.models().map(|model| KindFiles::flat(&fixtures::mobs(), model)).collect()
+    actors.models().map(|model| KindFiles::flat(&fixtures::mobs(), &model.name)).collect()
 }
 
 const FAR: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };

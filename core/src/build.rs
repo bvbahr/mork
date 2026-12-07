@@ -5,9 +5,9 @@
 //! predict what the server will make of an action with the code that decides it (slice 9).
 
 use crate::actors::position::MorkPosition;
-use crate::content::BodyContent;
+use crate::content::MorkBody;
 use crate::movement::ActorState;
-use crate::world::block::{AIR, BlockId, MorkBlockTable};
+use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
 use crate::world::coords::{VOXEL_METRES, VoxelPos};
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
@@ -59,7 +59,7 @@ pub enum Build {
     /// Takes away the block at `at`.
     Break { at: VoxelPos, look: Look },
     /// Puts `block` at `at`, where there is none.
-    Place { at: VoxelPos, block: BlockId, look: Look },
+    Place { at: VoxelPos, block: MorkBlockId, look: Look },
 }
 
 impl Build {
@@ -127,14 +127,14 @@ fn to_centre(feet: &MorkPosition, at: VoxelPos) -> [f32; 3] {
 }
 
 /// Whether the nearest point of the voxel is within the reach of the eyes of an actor of `body`.
-pub fn reaches(body: &BodyContent, actor: &ActorState, at: VoxelPos) -> bool {
+pub fn reaches(body: &MorkBody, actor: &ActorState, at: VoxelPos) -> bool {
     let [x, y, z] = to_centre(&actor.position, at);
     let gap = [x, y - body.eye_height, z].map(|centre| (centre.abs() - HALF_VOXEL).max(0.0));
     gap.iter().map(|gap| gap * gap).sum::<f32>() <= body.reach * body.reach
 }
 
 /// Whether the box of an actor of `body` whose feet are at `feet` and the voxel share any room.
-pub fn stands_in(body: &BodyContent, feet: &MorkPosition, at: VoxelPos) -> bool {
+pub fn stands_in(body: &MorkBody, feet: &MorkPosition, at: VoxelPos) -> bool {
     let [x, y, z] = to_centre(feet, at);
     let across = body.radius + HALF_VOXEL;
     x.abs() < across && z.abs() < across && y + HALF_VOXEL > 0.0 && y - HALF_VOXEL < body.height
@@ -142,20 +142,20 @@ pub fn stands_in(body: &BodyContent, feet: &MorkPosition, at: VoxelPos) -> bool 
 
 /// Where the eyes of an actor of `body` whose feet are at `feet` are; `None` past the world's last
 /// chunk.
-pub fn eyes(body: &BodyContent, feet: &MorkPosition) -> Option<MorkPosition> {
+pub fn eyes(body: &MorkBody, feet: &MorkPosition) -> Option<MorkPosition> {
     feet.moved([0.0, body.eye_height, 0.0])
 }
 
-/// What an actor of `body` whose feet are at `feet` aims at, looking along `look` from its eyes as far as it
-/// reaches, in a world whose voxels `block` reads and `table` says what they are: the aim a client
-/// builds by and the server judges a build by. It offers no voxel to place in where the actor
-/// stands, which the rules refuse a block.
+/// What an actor of `body` whose feet are at `feet` aims at, looking along `look` from its eyes as
+/// far as it reaches, in a world whose voxels `block` reads and `table` says what they are: the
+/// aim a client builds by and the server judges a build by. It offers no voxel to place in where
+/// the actor stands, which the rules refuse a block.
 pub fn aim_from(
-    body: &BodyContent,
+    body: &MorkBody,
     table: &MorkBlockTable,
     feet: &MorkPosition,
     look: Look,
-    block: impl Fn(VoxelPos) -> Option<BlockId>,
+    block: impl Fn(VoxelPos) -> Option<MorkBlockId>,
 ) -> Option<Aim> {
     let aimed = aim(&eyes(body, feet)?, look, body.reach, table, block)?;
     Some(Aim { before: aimed.before.filter(|&at| !stands_in(body, feet, at)), ..aimed })
@@ -167,17 +167,17 @@ const SIDES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 
 /// The block `actor`'s `build` leaves in its voxel, `actor` being of `body`, or why it changes
 /// nothing, in a world whose voxels `block` reads, `None` for one that is not held, and `table`
 /// says what they are, and where the `actors` stand, each with its body, the actor itself among
-/// them. Every rule of building is here. What is
-/// in the voxel is judged first, and then whether the actor's aim along the build's look meets it,
-/// which is the one walk of the world, and which decides alone whether the actor reaches it.
+/// them. Every rule of building is here. What is in the voxel is judged first, and then whether the
+/// actor's aim along the build's look meets it, which is the one walk of the world, and which
+/// decides alone whether the actor reaches it.
 pub fn judge<'a>(
-    body: &BodyContent,
+    body: &MorkBody,
     table: &MorkBlockTable,
     build: Build,
     actor: &ActorState,
-    block: impl Fn(VoxelPos) -> Option<BlockId>,
-    mut actors: impl Iterator<Item = (&'a BodyContent, &'a ActorState)>,
-) -> Result<BlockId, Denied> {
+    block: impl Fn(VoxelPos) -> Option<MorkBlockId>,
+    mut actors: impl Iterator<Item = (&'a MorkBody, &'a ActorState)>,
+) -> Result<MorkBlockId, Denied> {
     let at = build.at();
     // A voxel past the actor's reach is out of it, whatever else would be said of it.
     let unless_too_far = |reason| if reaches(body, actor, at) { reason } else { Denied::OutOfReach };
@@ -228,7 +228,7 @@ impl Aim {
     }
 
     /// The build that places `block` against what is aimed at, where there is room for it.
-    pub fn placing(&self, block: BlockId) -> Option<Build> {
+    pub fn placing(&self, block: MorkBlockId) -> Option<Build> {
         self.before.map(|at| Build::Place { at, block, look: self.look })
     }
 }
@@ -241,7 +241,7 @@ pub fn aim(
     look: Look,
     reach: f32,
     table: &MorkBlockTable,
-    block: impl Fn(VoxelPos) -> Option<BlockId>,
+    block: impl Fn(VoxelPos) -> Option<MorkBlockId>,
 ) -> Option<Aim> {
     let direction = look.direction();
     let length = direction.iter().map(|part| part * part).sum::<f32>().sqrt();
@@ -286,17 +286,17 @@ mod tests {
         test_world().table()
     }
 
-    fn brick() -> BlockId {
+    fn brick() -> MorkBlockId {
         test_block("brick")
     }
 
     /// The test pack's player, reaching 4 m.
-    fn body() -> BodyContent {
-        BodyContent { reach: 4.0, ..test_body() }
+    fn body() -> MorkBody {
+        MorkBody { reach: 4.0, ..test_body() }
     }
 
     /// The test pack's crawler, shorter than the player.
-    fn crawler() -> BodyContent {
+    fn crawler() -> MorkBody {
         test_actors().kinds["mork.test:crawler"].body
     }
 
@@ -307,7 +307,7 @@ mod tests {
     }
 
     /// A world that is air but for the voxels named.
-    fn world(solid: &[[i32; 3]]) -> impl Fn(VoxelPos) -> Option<BlockId> {
+    fn world(solid: &[[i32; 3]]) -> impl Fn(VoxelPos) -> Option<MorkBlockId> {
         move |at| Some(if solid.contains(&[at.x, at.y, at.z]) { test_block("stone") } else { AIR })
     }
 
@@ -345,7 +345,7 @@ mod tests {
 
     /// What the actor standing at the origin makes of `build` in a world of air but for `solid`,
     /// with the `others` standing where they do, each of its body.
-    fn judged(build: Build, solid: &[[i32; 3]], others: &[(BodyContent, ActorState)]) -> Result<BlockId, Denied> {
+    fn judged(build: Build, solid: &[[i32; 3]], others: &[(MorkBody, ActorState)]) -> Result<MorkBlockId, Denied> {
         let (body, actor) = (body(), standing_at([0, 0, 0]));
         let standing = std::iter::once((&body, &actor)).chain(others.iter().map(|(body, state)| (body, state)));
         judge(&body, &table(), build, &actor, world(solid), standing)
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(unheld, Err(Denied::NotHeld));
         let far = judge(&body, &table(), breaking([0, 3, 40]), &actor, |_| None, std::iter::once((&body, &actor)));
         assert_eq!(far, Err(Denied::OutOfReach), "held or not, a voxel past the reach is out of it");
-        let past = BlockId::try_from(table().kinds).expect("few kinds");
+        let past = MorkBlockId::try_from(table().kinds).expect("few kinds");
         for block in [AIR, test_block("mist"), past] {
             let place = Build::Place { at: voxel(ahead), block, look: placing(ahead, wall).look() };
             assert_eq!(judged(place, &[wall], &[]), Err(Denied::Unplaceable), "block {block}");

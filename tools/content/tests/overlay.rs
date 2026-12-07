@@ -2,20 +2,20 @@
 
 use std::path::Path;
 
-use mork_content::{Files, compile};
+use mork_content::{Files, compile_searching};
 use mork_test_support::Scratch;
 
-/// Compiles a set laying `changes` over `{a: {b: 1}, c: [1]}` with the repository's overlay.
+/// Compiles a set laying `changes` over `{a: {b: 1}, c: [1]}` with the repository's overlay, which
+/// it imports from the content folder as its library path.
 fn overlaid(changes: &str) -> Result<Files, String> {
-    let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/lib/overlay.libsonnet");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
     let scratch = Scratch::new("overlay");
     let set = scratch.path().join("set.jsonnet");
     let source = format!(
-        "local overlay = import '{}'; {{ 'f.json': overlay.change({{ a: {{ b: 1 }}, c: [1] }}, {changes}) }}",
-        lib.display()
+        "local overlay = import 'lib/overlay.libsonnet'; {{ 'f.json': overlay.change({{ a: {{ b: 1 }}, c: [1] }}, {changes}) }}"
     );
     std::fs::write(&set, source).expect("the set is written");
-    compile(&set)
+    compile_searching(&set, &[&content])
 }
 
 fn parsed(files: &Files) -> serde_json::Value {

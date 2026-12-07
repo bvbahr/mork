@@ -83,7 +83,6 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
         blocks: world.table(),
         worldgen: world.worldgen,
         bodies: actors.bodies(),
-        player_kind: actors.player_kind(),
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,
         secret_seed,

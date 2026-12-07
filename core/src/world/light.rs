@@ -8,7 +8,7 @@
 //! neighbours came. A `LightVolume` lights one chunk's neighbourhood, and is the sim's light model:
 //! the mesh and the server's perception read the same values.
 
-use super::block::{AIR, BlockId, MorkBlockTable};
+use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::coords::{AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VoxelPos, column_index, local_xyz};
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
@@ -81,7 +81,7 @@ pub const fn volume_index(x: usize, y: usize, z: usize) -> usize {
 /// allocates nothing.
 pub struct LightVolume {
     centre: ChunkPos,
-    ids: Vec<BlockId>,
+    ids: Vec<MorkBlockId>,
     opaque: Vec<bool>,
     light: Vec<Light>,
     /// Column tops by `x + SIDE * z`.
@@ -142,7 +142,7 @@ impl LightVolume {
     }
 
     /// Lays neighbour `n`'s blocks in, in voxel order.
-    pub fn lay(&mut self, n: usize, blocks: impl Iterator<Item = BlockId>, table: &MorkBlockTable) {
+    pub fn lay(&mut self, n: usize, blocks: impl Iterator<Item = MorkBlockId>, table: &MorkBlockTable) {
         let [dx, dy, dz] = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
         for (i, id) in blocks.take(VOLUME).enumerate() {
             let (x, y, z) = local_xyz(i);
@@ -157,7 +157,7 @@ impl LightVolume {
         (self.centre.y - 1) << SHIFT
     }
 
-    pub fn id(&self, v: usize) -> BlockId {
+    pub fn id(&self, v: usize) -> MorkBlockId {
         self.ids[v]
     }
 

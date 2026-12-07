@@ -32,8 +32,3 @@ prefix_with_name = true
 include = ["MorkTiming"]
 # The core's own, which cbindgen sees through parse_deps, though no C signature names it.
 exclude = ["TopsChanged"]
-
-# Types the core keeps its Rust names for, given the header's prefix.
-[export.rename]
-"BodyContent" = "MorkBody"
-"BlockId" = "MorkBlockId"

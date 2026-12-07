@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use super::{Content, PeerShared, entry_key};
 use crate::identity::{Identified, IdentityHasher};
-use crate::world::block::{AIR, BlockId, MORK_BLOCK_KINDS, MorkBlock, MorkBlockTable};
+use crate::world::block::{AIR, MORK_BLOCK_KINDS, MorkBlock, MorkBlockId, MorkBlockTable};
 
 /// `blocks.json`: the blocks a world is made of, keyed `pack:name`. A block's id is its rank among
 /// the keys plus one (D-KXNRJ3JUHPPXMNEZ), so adding one is a content change alone. Peer-shared:
@@ -33,9 +33,9 @@ impl BlocksContent {
     }
 
     /// The id of the block named `name`, if there is one.
-    pub fn id(&self, name: &str) -> Option<BlockId> {
+    pub fn id(&self, name: &str) -> Option<MorkBlockId> {
         let rank = self.blocks.keys().position(|known| known == name)?;
-        BlockId::try_from(rank + 1).ok()
+        MorkBlockId::try_from(rank + 1).ok()
     }
 
     /// The palette by id; validation has held it to `MORK_BLOCK_KINDS`.

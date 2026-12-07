@@ -42,7 +42,7 @@ use crate::session::{
 use crate::shared::{Command, Event, Shared};
 use crate::stack::Stack;
 use crate::workers::Pool;
-use crate::world::block::BlockId;
+use crate::world::block::MorkBlockId;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
@@ -844,7 +844,7 @@ impl Replica {
     /// The block at `at` in the world as the server last said, which what the player aims at reads,
     /// as the server judges by it: the newest edit heard of the voxel ahead of the chunk held, which
     /// has it only once a job builds it in. `None` where the client holds no chunk.
-    pub fn block(&self, at: VoxelPos) -> Option<BlockId> {
+    pub fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
         if self.ending {
             return None;
         }
@@ -855,7 +855,7 @@ impl Replica {
     /// The block the newest edit heard of the voxel at `at` makes it, while that edit waits for
     /// the job that builds it into the chunk held or is in it. `None` where no edit of the voxel is
     /// on its way.
-    fn heard(&self, at: VoxelPos) -> Option<BlockId> {
+    fn heard(&self, at: VoxelPos) -> Option<MorkBlockId> {
         let entry = &self.tables.entries[self.entry_of(at.chunk())?];
         let held = entry.resident.map(|held| held.state.version);
         let index = u16::try_from(at.index()).expect("a voxel index fits an edit's");

@@ -21,14 +21,14 @@ use mork_capi::state::{
 use mork_capi::timings::MorkTiming;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{ActorsContent, BodyContent, ClientContent, Content, ServerContent, WorldContent};
+use mork_core::content::{ActorsContent, ClientContent, Content, MorkBody, ServerContent, WorldContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
-use mork_core::world::block::BlockId;
+use mork_core::world::block::MorkBlockId;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
@@ -48,42 +48,42 @@ fn crash_log_path() -> PathBuf {
     std::env::temp_dir().join(format!("scenario-crash-{}.log", std::process::id()))
 }
 
-/// The content the scenarios run on: the checkout's, unless the run says where it lives, as a
-/// binary built on one machine and run on another does.
+/// The content the scenarios run on: the checkout's test set (D-4YGMDV6C6WHJW46H), unless the run
+/// says which, as `scripts/world.sh` has its budgets measured on the shipped content.
 fn content_folder() -> PathBuf {
-    std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("base"), PathBuf::from)
+    std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("test"), PathBuf::from)
 }
 
 /// The actors of the content the scenarios run on.
 fn actors() -> &'static ActorsContent {
     static ACTORS: std::sync::OnceLock<ActorsContent> = std::sync::OnceLock::new();
-    ACTORS.get_or_init(|| ActorsContent::load(&content_folder()).expect("the shipped actors load"))
+    ACTORS.get_or_init(|| ActorsContent::load(&content_folder()).expect("the content's actors load"))
 }
 
 /// The body of the scenarios' players, from the content they run on.
-pub fn player_body() -> BodyContent {
+pub fn player_body() -> MorkBody {
     actors().player_body()
 }
 
 /// The world of the content the scenarios run on.
 pub fn world() -> &'static WorldContent {
     static WORLD: std::sync::OnceLock<WorldContent> = std::sync::OnceLock::new();
-    WORLD.get_or_init(|| WorldContent::load(&content_folder()).expect("the shipped world loads"))
+    WORLD.get_or_init(|| WorldContent::load(&content_folder()).expect("the content's world loads"))
 }
 
 /// The block the content the scenarios run on has a player place.
-pub fn placed_block() -> BlockId {
-    let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
-    client.place_block(&world().blocks).expect("the shipped client places a block of the world")
+pub fn placed_block() -> MorkBlockId {
+    let client = ClientContent::load(&content_folder()).expect("the client content loads");
+    client.place_block(&world().blocks).expect("the client places a block of the world")
 }
 
 /// A block that gives light, and one that is solid and dark, of whatever world the scenarios run
-/// on: the generator's own, so that no scenario names a block of the shipped content.
-pub fn lamp() -> BlockId {
+/// on: the generator's own, so that no scenario names a block of the content.
+pub fn lamp() -> MorkBlockId {
     world().worldgen.lamp
 }
 
-pub fn rock() -> BlockId {
+pub fn rock() -> MorkBlockId {
     world().worldgen.rock
 }
 
@@ -148,10 +148,10 @@ pub struct ScriptedClient {
     applied_after: Vec<Duration>,
 }
 
-/// The view the shipped client opens a session with: the session's spec, the chunk it looks from
+/// The view the content's client opens a session with: the session's spec, the chunk it looks from
 /// first, and how many chunks each way it sees.
-pub fn shipped_view() -> (MorkSessionSpec, ChunkPos, u32) {
-    let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
+pub fn client_view() -> (MorkSessionSpec, ChunkPos, u32) {
+    let client = ClientContent::load(&content_folder()).expect("the client content loads");
     let (world, chunks) = (client.world, client.visit.chunks);
     let spec = MorkSessionSpec {
         resident_chunks: world.resident_chunks,
@@ -164,13 +164,13 @@ pub fn shipped_view() -> (MorkSessionSpec, ChunkPos, u32) {
     (spec, ChunkPos::new(x, y, z), chunks.radius)
 }
 
-/// What the shipped content announces: what a scripted client is, and what a scripted server says.
-pub fn shipped_announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(&content_folder()).expect("the shipped content announces")
+/// What the content announces: what a scripted client is, and what a scripted server says.
+pub fn content_announcement() -> MorkAnnouncement {
+    MorkAnnouncement::of_this_build(&content_folder()).expect("the content announces")
 }
 
 impl ScriptedClient {
-    /// A client of a new player with the shipped content, which it holds the server against.
+    /// A client of a new player with the content, which it holds the server against.
     pub fn start(link: Option<LinkConditions>) -> Self {
         Self::start_as(&Player::new(), link)
     }
@@ -183,7 +183,7 @@ impl ScriptedClient {
         // a test binary run directly, as `scripts/world.sh` runs the world's, ends at its first panic.
         panic_hook::install();
         panic_hook::set_crash_log(crash_log_path());
-        let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
+        let client = ClientContent::load(&content_folder()).expect("the client content loads");
         let identity = player.folder();
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
@@ -193,7 +193,7 @@ impl ScriptedClient {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
             link_seed: link.map_or(0, |link| link.seed),
-            local: shipped_announcement().content,
+            local: content_announcement().content,
             crash_log_path: std::ptr::null(),
             identity_dir: identity.as_ptr(),
             remote_blend_per_second: client.world.remote_blend_per_second,
@@ -571,13 +571,13 @@ impl std::fmt::Display for Latency {
 /// The secret seed the scenarios' servers run on; no scenario depends on its value.
 const TEST_SECRET_SEED: u64 = 0x5eed;
 
-pub fn shipped_server_content() -> ServerContent {
-    ServerContent::load(&content_folder()).expect("the shipped content loads")
+pub fn server_content() -> ServerContent {
+    ServerContent::load(&content_folder()).expect("the server content loads")
 }
 
-/// How many of the operators' requests the shipped content has a server take in a tick.
+/// How many of the operators' requests the content has a server take in a tick.
 pub fn desk_requests_per_tick() -> u32 {
-    shipped_server_content().world.desk_requests_per_tick
+    server_content().world.desk_requests_per_tick
 }
 
 /// A server on a free local port with the given tick rate and link conditions.
@@ -585,29 +585,29 @@ pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
     start_server_with(tick_hz, link, |content| content)
 }
 
-/// The same, with the shipped content changed by `change` for what the scenario is about.
+/// The same, with the content changed by `change` for what the scenario is about.
 pub fn start_server_with(
     tick_hz: u32,
     link: Option<LinkConditions>,
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
-    let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
-    let content = change(ServerContent { tick_hz, ..shipped });
-    start_server_on(content, link, &shipped_announcement(), &Credential::generate(), ANY_PORT)
+    let content = ServerContent::load(&content_folder()).expect("the server content loads");
+    let content = change(ServerContent { tick_hz, ..content });
+    start_server_on(content, link, &content_announcement(), &Credential::generate(), ANY_PORT)
 }
 
-/// A server on the shipped content that announces `announcement` instead of what it is, to be
+/// A server on the content that announces `announcement` instead of what it is, to be
 /// joined by clients it does not agree with.
 pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
-    let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
-    start_server_on(shipped, None, announcement, &Credential::generate(), ANY_PORT)
+    let content = ServerContent::load(&content_folder()).expect("the server content loads");
+    start_server_on(content, None, announcement, &Credential::generate(), ANY_PORT)
 }
 
 /// A server that proves it holds `identity`'s key, at `listen`: a server started again where it
 /// was, with the key it kept or with another.
 pub fn start_server_keyed(tick_hz: u32, identity: &Credential, listen: SocketAddr) -> Server {
-    let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
-    start_server_on(ServerContent { tick_hz, ..shipped }, None, &shipped_announcement(), identity, listen)
+    let content = ServerContent::load(&content_folder()).expect("the server content loads");
+    start_server_on(ServerContent { tick_hz, ..content }, None, &content_announcement(), identity, listen)
 }
 
 /// A free local port, for a server whose clients need not find it at an address they know.
@@ -627,7 +627,6 @@ fn start_server_on(
         blocks: world().table(),
         worldgen: world().worldgen,
         bodies: actors().bodies(),
-        player_kind: actors().player_kind(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

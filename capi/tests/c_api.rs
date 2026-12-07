@@ -29,7 +29,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, BodyContent, ClientContent, Content, MAX_DRAWN_ACTORS, WorldContent};
+use mork_core::content::{ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkBody, WorldContent};
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
@@ -676,7 +676,7 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
     assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
-    let reaching = |reach| MorkConfig { body: BodyContent { reach, ..config().body }, ..config() };
+    let reaching = |reach| MorkConfig { body: MorkBody { reach, ..config().body }, ..config() };
     assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the body is checked");
     assert_eq!(footprint(&reaching(1e6)).err(), Some(MorkResult::BadArgument), "past the chunks around a player");
     // SAFETY: null is allowed for both.

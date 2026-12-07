@@ -21,8 +21,18 @@ pub type Files = BTreeMap<String, String>;
 /// Evaluates the set at `set` into its files. The evaluator prints its own errors, with their place
 /// in the source.
 pub fn compile(set: &Path) -> Result<Files, String> {
+    compile_searching(set, &[])
+}
+
+/// `compile`, with an import the set's own folder lacks looked for in `folders` too, in order, as
+/// Jsonnet's library path: a set written elsewhere names the repository's files without a path of
+/// the host's in its source.
+pub fn compile_searching(set: &Path, folders: &[&Path]) -> Result<Files, String> {
     let arena = rsjsonnet_lang::arena::Arena::new();
     let mut session = rsjsonnet_front::Session::new(&arena);
+    for folder in folders {
+        session.add_search_path(folder.to_path_buf());
+    }
     let failed = || format!("{} does not evaluate", set.display());
     let thunk = session.load_real_file(set).ok_or_else(failed)?;
     let value = session.eval_value(&thunk).ok_or_else(failed)?;
@@ -76,7 +86,15 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     RefusalContent::load(folder).map_err(text)?;
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     let actors = ActorsContent::load(folder).map_err(text)?;
-    AssetsContent::load(folder).map_err(text)?;
+    let assets = AssetsContent::load(folder).map_err(text)?;
+    if let Some(model) = actors.models().find(|model| !assets.packs.contains(&model.pack)) {
+        return Err(format!(
+            "{}: model {}/{} is of a pack the assets do not name",
+            folder.display(),
+            model.pack,
+            model.name
+        ));
+    }
     let world = WorldContent::load(folder).map_err(text)?;
     client.place_block(&world.blocks).map_err(|why| format!("{}: {why}", folder.display()))?;
     actors.bodies().check_for_tick(server.tick_hz).map_err(|why| format!("{}: {why}", folder.display()))?;

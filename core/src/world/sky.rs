@@ -9,7 +9,7 @@
 //! and its hash covers the whole record, so a client that applied a change can tell whether it
 //! holds the same column.
 
-use super::block::{BlockId, MorkBlockTable};
+use super::block::{MorkBlockId, MorkBlockTable};
 use super::coords::{AREA, ChunkPos, ColumnPos, MAX_Y, MIN_Y, SHIFT, VoxelPos};
 use super::hash::{OFFSET_BASIS, fnv1a_step};
 use super::light::NO_TOP;
@@ -181,7 +181,7 @@ impl SkyStore {
     /// Tells the store a voxel of `world` was set from `old` to `new`, and returns the height
     /// change that made, if it made one. Only a change of what stops light can: a block placed
     /// above the top raises it, and the top removed lowers it to the next one down.
-    pub fn edit(&mut self, at: VoxelPos, old: BlockId, new: BlockId, world: &ChunkStore) -> Option<ColumnEdit> {
+    pub fn edit(&mut self, at: VoxelPos, old: MorkBlockId, new: MorkBlockId, world: &ChunkStore) -> Option<ColumnEdit> {
         let opaque = self.table.opaque(new);
         if self.table.opaque(old) == opaque {
             return None;
@@ -310,7 +310,7 @@ mod tests {
             }
         }
 
-        fn set(&mut self, at: VoxelPos, block: BlockId) -> Option<ColumnEdit> {
+        fn set(&mut self, at: VoxelPos, block: MorkBlockId) -> Option<ColumnEdit> {
             let old = self.world.block(at);
             let generator = &mut self.generator;
             let unedited = |blocks: &mut _| generator.generate_chunk(&worldgen(), SEED, at.chunk(), blocks);

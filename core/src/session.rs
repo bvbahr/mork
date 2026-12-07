@@ -42,7 +42,7 @@ use crate::actors::arena::Arena;
 use crate::announcement::MorkAnnouncement;
 use crate::content::MAX_SLOTS;
 use crate::replica::Tables;
-use crate::world::block::{BlockId, MorkBlockTable};
+use crate::world::block::{MorkBlockId, MorkBlockTable};
 use crate::world::light::{ColumnTops, NEIGHBOUR_COLUMNS, NEIGHBOURS};
 use crate::world::mesh::Quad;
 use crate::world::sky::Heights;
@@ -168,7 +168,7 @@ pub struct Job {
     /// `Install`: how many bytes of the inbox buffer are the chunk.
     pub input_len: u32,
     pub edit_index: u16,
-    pub edit_block: BlockId,
+    pub edit_block: MorkBlockId,
 }
 
 /// What a worker is asked to light and mesh in a mesh slot: a chunk, from its neighbourhood.
@@ -785,7 +785,7 @@ impl ApiSide {
     }
 
     /// The block of the voxel at `index` of the slot's chunk; `None` while the slot holds none.
-    pub fn chunk_block(&self, slot: u32, index: usize) -> Option<BlockId> {
+    pub fn chunk_block(&self, slot: u32, index: usize) -> Option<MorkBlockId> {
         let ticket = self.ticket(Task::Chunk(slot));
         let holds = ticket.handoff.load(Relaxed) == Handoff::Delivered as u32
             && self.state(Task::Chunk(slot)) == SlotState::Ready;

@@ -23,6 +23,8 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("walk_speed", "{ 'actors.json': { kinds: { 'mork.test:player': { body: { walk_speed: 6.0 } } } } }"),
         ("eye_height", "{ 'actors.json': { kinds: { 'mork.test:crawler': { body: { eye_height: 0.7 } } } } }"),
         ("player", "{ 'actors.json': { player: 'mork.test:crawler' } }"),
+        // A kind's model is its look (D-4LRBHAGACUTIZZP6).
+        ("model", "{ 'actors.json': { kinds: { 'mork.test:player': { model: 'skelly.bestiary/bogling' } } } }"),
         ("emission", "{ 'blocks.json': { 'mork.test:lamp': { emission: 13 } } }"),
         ("solid", "{ 'blocks.json': { 'mork.test:glass': { solid: false } } }"),
         ("colour", "{ 'blocks.json': { 'mork.test:stone': { colour: [1, 2, 3] } } }"),
@@ -51,12 +53,11 @@ fn a_structural_change_moves_the_structural_identity() {
         ),
         ("shape", "{ 'worldgen.json': { shape: { storey: 9 } } }"),
         ("role", "{ 'worldgen.json': { roles: { surface: 'mork.test:stone' } } }"),
-        // A kind first by name renumbers every kind after it; a model is what a kind is drawn as.
+        // A kind first by name renumbers every kind after it.
         (
             "added kind",
             "{ 'actors.json': { kinds: { 'mork.a:first': overlay.new(test['actors.json'].kinds['mork.test:player']) } } }",
         ),
-        ("model", "{ 'actors.json': { kinds: { 'mork.test:player': { model: 'bogling' } } } }"),
         ("packs", "{ 'assets.json': { packs: ['skelly.bestiary', 'more'] } }"),
     ];
     for (name, changes) in structural {

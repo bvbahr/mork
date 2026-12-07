@@ -3,7 +3,7 @@ use serde::Deserialize;
 use super::{BlocksContent, Content, Local, MAX_THREADS, between, entry_key, within};
 use crate::session::MAX_MESH_PAGES;
 use crate::world::ChunkPos;
-use crate::world::block::BlockId;
+use crate::world::block::MorkBlockId;
 
 /// The core's workers: past this a single queue stops serving them better (B-JYU2O6CFKXEM5CLF).
 pub const MAX_WORKER_THREADS: u32 = 8;
@@ -185,7 +185,7 @@ impl Content for ClientContent {
 impl ClientContent {
     /// The id of the block the player places among `blocks`, which the client's content is
     /// checked against when both are loaded: a block it names must be one a player can place.
-    pub fn place_block(&self, blocks: &BlocksContent) -> Result<BlockId, String> {
+    pub fn place_block(&self, blocks: &BlocksContent) -> Result<MorkBlockId, String> {
         let name = &self.controls.place_block;
         blocks
             .id(name)

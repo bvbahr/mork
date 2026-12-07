@@ -1,7 +1,8 @@
-// The test pack's world and actors under the shipped local files: a product of its own, not an
-// overlay of the shipped one, since it shares none of its blocks or kinds.
+// What tests of mechanisms run on (D-4YGMDV6C6WHJW46H): the test pack's world and actors with the
+// files every set has, and none of the product's packs, as it shares none of their blocks or kinds.
 local ids = import '../packs.libsonnet';
+local overlay = import '../lib/overlay.libsonnet';
 
-(import 'base.jsonnet') + (import '../packs/mork.test.libsonnet') + {
-  'client.json'+: { controls+: { place_block: ids.test + ':brick' } },
-}
+overlay.change((import '../packs/mork.test.libsonnet') + (import 'common.libsonnet'), {
+  'client.json': { controls: { place_block: ids.test + ':brick' } },
+})

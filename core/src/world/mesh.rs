@@ -9,7 +9,7 @@
 //! it, which is where the sim reads the face's light, and so is any blend of the corners: a face
 //! is never drawn darker than the sim (D-DN5S2O3ILYK6OQWP).
 
-use super::block::{AIR, BlockId};
+use super::block::{AIR, MorkBlockId};
 use super::coords::{EDGE, VOLUME, local_xyz};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 
@@ -38,7 +38,7 @@ pub struct Corner {
 }
 
 impl Quad {
-    fn new(origin: [usize; 3], face: usize, (w, h): (usize, usize), block: BlockId, corners: [Corner; 4]) -> Self {
+    fn new(origin: [usize; 3], face: usize, (w, h): (usize, usize), block: MorkBlockId, corners: [Corner; 4]) -> Self {
         let position = origin[0] | origin[1] << 5 | origin[2] << 10;
         let shape = face << 15 | (w - 1) << 18 | (h - 1) << 22;
         let ao = corners.iter().enumerate().fold(0, |ao, (k, c)| ao | u32::from(c.ao) << (2 * k));
@@ -59,8 +59,8 @@ impl Quad {
         ((self.0[0] >> 18 & 15) as usize + 1, (self.0[0] >> 22 & 15) as usize + 1)
     }
 
-    pub fn block(self) -> BlockId {
-        (self.0[1] & 0xffff) as BlockId
+    pub fn block(self) -> MorkBlockId {
+        (self.0[1] & 0xffff) as MorkBlockId
     }
 
     pub fn corner(self, k: usize) -> Corner {
@@ -196,7 +196,7 @@ impl Mesher {
                 o[axis] = layer + usize::from(positive);
                 o[ua] = u;
                 o[va] = v;
-                out.push(Quad::new(o, face, (w, h), (key >> 16) as BlockId, [corner; 4]));
+                out.push(Quad::new(o, face, (w, h), (key >> 16) as MorkBlockId, [corner; 4]));
                 u += w;
             }
         }

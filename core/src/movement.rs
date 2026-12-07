@@ -9,7 +9,7 @@
 //! makes walls slide and keeps a fall from tunnelling through a thin floor at any speed.
 
 use crate::actors::position::MorkPosition;
-use crate::content::BodyContent;
+use crate::content::MorkBody;
 use crate::world::coords::{EDGE, VOXEL_METRES};
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
@@ -187,7 +187,7 @@ fn approach(value: f32, target: f32, by: f32) -> f32 {
 }
 
 /// The horizontal velocity an input asks for, in metres a second.
-fn wanted_velocity(body: &BodyContent, input: MoveInput) -> [f32; 2] {
+fn wanted_velocity(body: &MorkBody, input: MoveInput) -> [f32; 2] {
     let (forward, strafe) = (f32::from(input.forward) / 127.0, f32::from(input.strafe) / 127.0);
     let strength = forward.hypot(strafe).max(1.0);
     let (sin, cos) = heading_radians(input.yaw).sin_cos();
@@ -199,7 +199,7 @@ fn wanted_velocity(body: &BodyContent, input: MoveInput) -> [f32; 2] {
 /// describes. An actor that cannot be placed (a position outside the world's numbers) stays where
 /// it is.
 #[must_use]
-pub fn step<S: Solids>(body: &BodyContent, dt: f32, state: &ActorState, input: MoveInput, solids: &S) -> ActorState {
+pub fn step<S: Solids>(body: &MorkBody, dt: f32, state: &ActorState, input: MoveInput, solids: &S) -> ActorState {
     let chunk = state.position.chunk;
     let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
     let placed = Body { solids, origin: chunk.map(|c| c.wrapping_mul(edge)), radius: body.radius, height: body.height };
@@ -257,7 +257,7 @@ mod tests {
         Scene { solid: vec![([-64, -64, -64], [64, 7, 64])] }
     }
 
-    fn body() -> BodyContent {
+    fn body() -> MorkBody {
         crate::content::tests_support::test_body()
     }
 

@@ -118,8 +118,8 @@ fn entry_key(what: &str, key: &str) -> Result<(), String> {
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
 
-    use super::{ActorsContent, BodyContent, Content, WorldContent};
-    use crate::world::block::{BlockId, MorkBlockTable};
+    use super::{ActorsContent, Content, MorkBody, WorldContent};
+    use crate::world::block::{MorkBlockId, MorkBlockTable};
 
     pub fn shipped() -> std::path::PathBuf {
         mork_test_support::content::compiled("base")
@@ -140,12 +140,12 @@ pub(crate) mod tests_support {
     }
 
     /// The body of the test pack's player.
-    pub fn test_body() -> BodyContent {
+    pub fn test_body() -> MorkBody {
         test_actors().player_body()
     }
 
     /// The test pack's block `name`.
-    pub fn test_block(name: &str) -> BlockId {
+    pub fn test_block(name: &str) -> MorkBlockId {
         test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
     }
 
@@ -189,13 +189,13 @@ mod tests {
         let body = test_body();
         assert!(body.check_for_tick(30).is_ok());
         assert!(body.check_for_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
-        let towering = BodyContent { height: 3.0, ..body };
+        let towering = MorkBody { height: 3.0, ..body };
         assert!(towering.validate().is_ok());
-        assert!(BodyContent { step_height: 2.0, ..body }.validate().is_err(), "a step is below the knees");
-        assert!(BodyContent { walk_speed: 0.0, ..body }.validate().is_err());
-        assert!(BodyContent { reach: 6.0, ..body }.validate().is_ok());
-        assert!(BodyContent { reach: 7.0, ..body }.validate().is_err(), "past the chunks held around it");
-        assert!(BodyContent { reach: 0.0, ..body }.validate().is_err());
+        assert!(MorkBody { step_height: 2.0, ..body }.validate().is_err(), "a step is below the knees");
+        assert!(MorkBody { walk_speed: 0.0, ..body }.validate().is_err());
+        assert!(MorkBody { reach: 6.0, ..body }.validate().is_ok());
+        assert!(MorkBody { reach: 7.0, ..body }.validate().is_err(), "past the chunks held around it");
+        assert!(MorkBody { reach: 0.0, ..body }.validate().is_err());
     }
 
     #[test]

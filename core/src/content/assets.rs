@@ -44,7 +44,7 @@ impl Content for AssetsContent {
 impl Identified for AssetsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { packs, release: _, models: _ } = self;
-        // The names stand in for what the packs hold until slice 5b hashes the contents: a world
+        // The names stand in for what the packs hold until slice 5c hashes the contents: a world
         // made with other packs is another world, and a name is all that can say so before then.
         into.texts(packs.iter().map(String::as_str));
     }

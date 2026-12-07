@@ -1,12 +1,2 @@
-// The shipped content: each field is a file of the compiled folder, a string written as it is and
-// anything else as JSON.
-(import '../packs/mork.deadvox.libsonnet') + {
-  'server.json': import '../local/server.libsonnet',
-  'client.json': import '../local/client.libsonnet',
-  'view.json': import '../local/view.libsonnet',
-  'refusals.json': import '../local/refusals.libsonnet',
-  'ui.json': import '../local/ui.libsonnet',
-  'ui/base.luau': importstr '../ui/base.luau',
-  'ui/types.luau': importstr '../ui/types.luau',
-  'assets.json': import '../shared/assets.libsonnet',
-}
+// The shipped content: the product's packs and the files every set has.
+(import '../packs/mork.deadvox.libsonnet') + (import 'common.libsonnet')

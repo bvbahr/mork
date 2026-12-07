@@ -43,15 +43,14 @@ local body = {
     shape: { overhang: 32, cave_skin: 8, subsoil_depth: 3, plot_margin: 8, storey: 8, foundation: 6 },
   },
   'actors.json': {
-    pack: 'skelly.bestiary',
     kinds: pack.keyed(ids.test, {
       // Numbered before the player's kind, so that nothing takes a player to be kind 0; small and
       // slow, so that nothing takes every actor to have the player's body.
       crawler: {
-        model: 'bogling',
+        model: 'skelly.bestiary/bogling',
         body: body { walk_speed: 2.0, step_height: 0.3, radius: 0.4, height: 0.8, eye_height: 0.6, reach: 1.0 },
       },
-      player: { model: 'shambler', body: body },
+      player: { model: 'skelly.bestiary/shambler', body: body },
     }),
     player: test('player'),
   },

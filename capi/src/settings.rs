@@ -7,13 +7,13 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, BlocksContent, BodyContent, ClientContent, Content, ContentError, MS_PER_SECOND, RefusalContent,
+    ActorsContent, BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MorkBody, RefusalContent,
     UiContent, UiLookContent, ViewContent, WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::light::MAX_LIGHT;
 use mork_core::world::worldgen::MorkWorldgen;
 
@@ -97,9 +97,9 @@ pub struct MorkSettings {
     /// Its fields keep the names of the body in `actors.json`, which the content is read from and
     /// a modder edits, so their units are in their docs rather than in a suffix: `eye_height` and
     /// `reach` are metres.
-    pub body: BodyContent,
+    pub body: MorkBody,
     /// The block the player places.
-    pub place_block: BlockId,
+    pub place_block: MorkBlockId,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -114,7 +114,8 @@ pub struct MorkSettings {
     pub local: MorkContentIdentity,
     /// What the player is told when a join is refused, indexed by the view's `refusal` code.
     pub refusal_texts: [MorkText; MORK_REFUSAL_TEXTS],
-    /// What each block is to light: goes into `MorkConfig::blocks`.
+    /// What each block id is (whether it stops light and actors, the light it makes) and how many
+    /// ids the palette has: goes into `MorkConfig::blocks`.
     pub blocks: MorkBlockTable,
     /// What the world's generator places: goes into `MorkConfig::worldgen`.
     pub worldgen: MorkWorldgen,
@@ -243,9 +244,9 @@ impl MorkSettings {
         content: &ClientContent,
         refusals: &RefusalContent,
         local: MorkContentIdentity,
-        body: BodyContent,
+        body: MorkBody,
         world: &WorldContent,
-        place_block: BlockId,
+        place_block: MorkBlockId,
         view: &ViewContent,
     ) -> Self {
         let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];

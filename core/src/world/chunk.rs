@@ -2,10 +2,10 @@
 //! as one block id per voxel; a slot stores one byte per voxel when the announced block kinds fit
 //! a byte and two otherwise, so the session block is as small as the content allows.
 
-use super::block::BlockId;
+use super::block::MorkBlockId;
 use super::coords::VOLUME;
 
-pub type Blocks = [BlockId; VOLUME];
+pub type Blocks = [MorkBlockId; VOLUME];
 
 /// A chunk of air, on the heap: a chunk is too large to pass around by value.
 pub fn air() -> Box<Blocks> {
@@ -22,7 +22,7 @@ pub enum VoxelWidth {
 
 impl VoxelWidth {
     /// The narrowest width that holds ids `0..kinds`, or `None` when `kinds` is zero or beyond
-    /// what a `BlockId` can name.
+    /// what a `MorkBlockId` can name.
     pub fn for_kinds(kinds: u32) -> Option<Self> {
         match kinds {
             1..=0x100 => Some(Self::One),
@@ -58,20 +58,20 @@ impl VoxelWidth {
     }
 
     /// The block a slot's voxel holds.
-    fn read(self, voxel: &[u8]) -> BlockId {
+    fn read(self, voxel: &[u8]) -> MorkBlockId {
         match self {
-            Self::One => BlockId::from(voxel[0]),
-            Self::Two => BlockId::from_le_bytes([voxel[0], voxel[1]]),
+            Self::One => MorkBlockId::from(voxel[0]),
+            Self::Two => MorkBlockId::from_le_bytes([voxel[0], voxel[1]]),
         }
     }
 
     /// The blocks a slot holds, in voxel order. `bytes` holds `chunk_bytes()`.
-    pub fn blocks(self, bytes: &[u8]) -> impl Iterator<Item = BlockId> + '_ {
+    pub fn blocks(self, bytes: &[u8]) -> impl Iterator<Item = MorkBlockId> + '_ {
         bytes.chunks_exact(self.bytes()).map(move |voxel| self.read(voxel))
     }
 
     /// The block of the voxel at `index` of a slot. `bytes` holds `chunk_bytes()`.
-    pub fn block(self, bytes: &[u8], index: usize) -> BlockId {
+    pub fn block(self, bytes: &[u8], index: usize) -> MorkBlockId {
         self.read(&bytes[index * self.bytes()..])
     }
 
@@ -100,7 +100,7 @@ mod tests {
     fn a_stored_chunk_reads_back_at_both_widths() {
         let mut blocks = air();
         for (i, block) in blocks.iter_mut().enumerate() {
-            *block = (i % 200) as BlockId;
+            *block = (i % 200) as MorkBlockId;
         }
         for width in [VoxelWidth::One, VoxelWidth::Two] {
             let mut bytes = vec![0; width.chunk_bytes()];

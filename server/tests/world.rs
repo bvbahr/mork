@@ -879,7 +879,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
 
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
-/// How far the shipped view is walked, in chunks, and the frames each chunk of the way takes: a
+/// How far the client's view is walked, in chunks, and the frames each chunk of the way takes: a
 /// chunk in half a second is some three times as fast as a player walks, so that play asks less
 /// of the stream and the workers than this does.
 const WALKED_CHUNKS: i32 = 6;
@@ -889,12 +889,13 @@ const FRAMES_PER_CHUNK: u32 = 30;
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 
-/// The view the shipped client has, walked in a straight line: the chunks of each step arrive
+/// The view the content's client has, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
-/// the stream within its burst and the server's tick within its budget.
+/// the stream within its burst and the server's tick within its budget. `scripts/world.sh` runs it
+/// on the shipped content, where the budgets are measured.
 #[test]
-fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
-    let (spec, start, radius) = support::shipped_view();
+fn the_client_view_walked_in_a_straight_line_holds_the_budgets() {
+    let (spec, start, radius) = support::client_view();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
@@ -964,7 +965,7 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
         stats.inputs_late,
         stats.inputs_refused,
     );
-    assert_eq!(world.wants_refused, 0, "the server follows what the shipped view wants");
+    assert_eq!(world.wants_refused, 0, "the server follows what the client's view wants");
     assert!(world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns);
     assert!(world.chunks_let_go > 0, "the walk left chunks behind");
     let pump_p99 = Duration::from_micros(pump.p99_high_us);
@@ -1019,17 +1020,17 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
     Joined { welcomed: welcomed.into_iter().flatten().collect(), landed: landed.into_iter().flatten().collect() }
 }
 
-/// The block's bytes for the shipped content with `more` added to its capacities for players, the
+/// The block's bytes for the content with `more` added to its capacities for players, the
 /// actors they play and the characters kept for them.
 fn block_with(more_seats: u32, more_characters: u32) -> usize {
-    let mut content = support::shipped_server_content();
+    let mut content = support::server_content();
     content.capacity.players += more_seats;
     content.capacity.actors += more_seats;
     content.capacity.characters += more_characters;
     mork_server::block_bytes(&content)
 }
 
-/// What a join costs the shipped server's players: as strangers, who are asked about its key and
+/// What a join costs the server's players: as strangers, who are asked about its key and
 /// connect again once they trust it, and as players it knows, who come back to their characters.
 /// The server's memory for them is in its block, sized from its capacities, which is reported
 /// beside it per seat and per character kept.

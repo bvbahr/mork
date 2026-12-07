@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use super::block::BlockId;
+use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::coords::{ChunkPos, VOLUME, VoxelPos};
 use super::hash::chunk_hash;
@@ -28,7 +28,7 @@ pub struct EditEvent {
     pub pos: ChunkPos,
     pub version: u32,
     pub index: u16,
-    pub block: BlockId,
+    pub block: MorkBlockId,
     pub hash: u64,
 }
 
@@ -117,7 +117,7 @@ impl ChunkStore {
     }
 
     /// The block at `at` as the world has it now, edits included.
-    pub fn block(&self, at: VoxelPos) -> BlockId {
+    pub fn block(&self, at: VoxelPos) -> MorkBlockId {
         self.edited(at.chunk())
             .map_or_else(|| block_at(&self.worldgen, self.terrain_seed, at), |chunk| chunk.blocks[at.index()])
     }
@@ -137,7 +137,7 @@ impl ChunkStore {
     pub fn edit(
         &mut self,
         at: VoxelPos,
-        block: BlockId,
+        block: MorkBlockId,
         unedited: impl FnOnce(&mut Blocks),
     ) -> Result<Option<EditEvent>, EditError> {
         let pos = at.chunk();
@@ -198,12 +198,12 @@ mod tests {
     }
 
     /// A block that differs from what the seed makes at `at`.
-    fn changing(at: VoxelPos) -> BlockId {
+    fn changing(at: VoxelPos) -> MorkBlockId {
         let stone = test_block("stone");
         if block_at(&worldgen(), SEED, at) == stone { AIR } else { stone }
     }
 
-    fn edit(store: &mut ChunkStore, at: VoxelPos, block: BlockId) -> Result<Option<EditEvent>, EditError> {
+    fn edit(store: &mut ChunkStore, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {
         store.edit(at, block, |blocks| Generator::new().generate_chunk(&worldgen(), SEED, at.chunk(), blocks))
     }
 
@@ -280,7 +280,10 @@ mod tests {
         let top = VoxelPos::new(0, super::super::coords::MAX_Y, 0);
         assert_eq!(edit(&mut store, top, test_block("stone")), Err(EditError::OutOfWorld));
         let origin = VoxelPos::new(0, 0, 0);
-        assert_eq!(edit(&mut store, origin, BlockId::try_from(kinds()).expect("small")), Err(EditError::UnknownBlock));
+        assert_eq!(
+            edit(&mut store, origin, MorkBlockId::try_from(kinds()).expect("small")),
+            Err(EditError::UnknownBlock)
+        );
         let at = |x| VoxelPos::new(x * 16, 0, 0);
         assert!(edit(&mut store, at(0), changing(at(0))).is_ok());
         assert_eq!(edit(&mut store, at(1), changing(at(1))), Err(EditError::StoreFull));

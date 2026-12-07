@@ -4,7 +4,7 @@ use crate::identity::IdentityHasher;
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// How many chunks each way from its own an actor's step reads: its box and the step it takes are
-/// less than a chunk, which `BodyContent::check_for_tick` holds the content to.
+/// less than a chunk, which `MorkBody::check_for_tick` holds the content to.
 pub const STEP_REACH_CHUNKS: i32 = 1;
 
 /// The fastest any actor may move, in metres a second: past it a tick's step could leave the
@@ -22,16 +22,15 @@ pub const MAX_BODY_METRES: f32 = 4.0;
 #[allow(clippy::cast_precision_loss)] // 1 and 8
 pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
 
-/// An actor kind's body (`KindContent::body`): how it walks, its size, its eyes and its reach.
-/// Shared with the peers like the rest of the kind, because the client steps its own player with
-/// the same function the server does, to predict it, and aims with the reach the server judges by:
-/// a client whose values differed would predict a world the server does not make. Every value is
-/// tunable and none is structural. Plain data, so that the client hands the core the player's body
-/// its settings were loaded with.
+/// An actor kind's body: how it walks, its size, its eyes and its reach, in metres and seconds.
+/// The client hands the core its player's (`MorkSettings::body` into `MorkConfig::body`), which
+/// steps the player as the server does and aims with the reach the server judges by, so the body
+/// is part of the content both peers share: a client whose values differed would predict a world
+/// the server does not make. Every value is tuning, which the full content digest covers.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct BodyContent {
+pub struct MorkBody {
     /// Top speed on foot, in metres a second.
     pub walk_speed: f32,
     /// How fast the speed on the ground approaches the wanted one, in metres a second each second.
@@ -50,10 +49,8 @@ pub struct BodyContent {
     pub radius: f32,
     /// The height of an actor's box, in metres.
     pub height: f32,
-    /// How high above its feet the player's eyes are, in metres: a view looks out from there.
-    /// Shared with the server like the rest of the body, though only the client draws from it: the
-    /// eyes are body geometry, the dig reach of 6c measures from them on the server, and the
-    /// prediction of slice 8 needs one body on both sides.
+    /// How high above its feet an actor's eyes are, in metres: the player's view looks out from
+    /// there, and the reach is measured from there, on the server as on the client.
     pub eye_height: f32,
     /// How far from its eyes an actor breaks and places blocks, in metres. Shared, because the
     /// client aims with the reach the server judges by.
@@ -74,7 +71,7 @@ fn ranged(name: &str, value: f32, least: f32, most: f32) -> Result<(), String> {
     if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
 }
 
-impl BodyContent {
+impl MorkBody {
     /// Whether the actors can be held to the chunks around them at `tick_hz`: what an actor moves
     /// in a tick, and its box, must fit the chunk it is in and the one beside it.
     pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {

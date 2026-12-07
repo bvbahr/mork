@@ -136,7 +136,7 @@ pub(crate) fn test_world() -> &'static mork_core::content::WorldContent {
 
 /// The test pack's block `name`.
 #[cfg(test)]
-pub(crate) fn test_block(name: &str) -> mork_core::world::block::BlockId {
+pub(crate) fn test_block(name: &str) -> mork_core::world::block::MorkBlockId {
     test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
 }
 
@@ -156,7 +156,6 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOpt
         blocks: test_world().table(),
         worldgen: test_world().worldgen,
         bodies: actors.bodies(),
-        player_kind: actors.player_kind(),
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,

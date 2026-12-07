@@ -2,19 +2,17 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{BodyContent, Content, PeerShared, entry_key};
+use super::{Content, MorkBody, PeerShared, entry_key};
 use crate::identity::{Identified, IdentityHasher};
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
 pub const MAX_ACTOR_KINDS: usize = 64;
 
 /// `actors.json`: the actor kinds, keyed `pack:name` and numbered by their rank among the keys
-/// (D-KXNRJ3JUHPPXMNEZ), each with its own body and drawn as a model of one skelly-assets pack.
+/// (D-KXNRJ3JUHPPXMNEZ), each with its own body and drawn as a model of a skelly-assets pack.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ActorsContent {
-    /// The unpacked pack the kinds' models are read from.
-    pub pack: String,
     pub kinds: BTreeMap<String, KindContent>,
     /// The kind every player is, one of `kinds` (D-PEN2IMC2LDAPWBO2: a player is an actor like any
     /// other, so it has a kind like any other).
@@ -24,27 +22,62 @@ pub struct ActorsContent {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct KindContent {
-    /// The model's name in the pack.
-    pub model: String,
+    /// What the kind is drawn as.
+    pub model: KindModel,
     /// How an actor of the kind moves, how large it is, and where it sees and reaches from.
-    pub body: BodyContent,
+    pub body: MorkBody,
 }
 
-/// Each kind's body by the kind's number, as plain data that a server's options hold.
+/// A model of an unpacked skelly-assets pack, written `pack/name` in content: each part one plain
+/// file name, so that a content value never reaches outside the asset folder.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
+pub struct KindModel {
+    /// The pack the model is unpacked from, one of the assets' packs.
+    pub pack: String,
+    /// The model's name in the pack.
+    pub name: String,
+}
+
+impl TryFrom<String> for KindModel {
+    type Error = String;
+
+    fn try_from(model: String) -> Result<Self, String> {
+        let (pack, name) = model.split_once('/').ok_or_else(|| format!("model {model:?} is not pack/name"))?;
+        file_name("model pack", pack)?;
+        file_name("model", name)?;
+        Ok(Self { pack: pack.to_owned(), name: name.to_owned() })
+    }
+}
+
+/// Each kind's body by the kind's number, and which kind the players are, as plain data that a
+/// server's options hold. Made only from validated content, so the players' kind is one of the
+/// kinds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BodyTable {
     kinds: usize,
-    bodies: [BodyContent; MAX_ACTOR_KINDS],
+    player: u8,
+    bodies: [MorkBody; MAX_ACTOR_KINDS],
 }
 
 impl BodyTable {
     /// The body of the kind numbered `kind`; `None` for a number no kind has.
-    pub fn of(&self, kind: u8) -> Option<&BodyContent> {
+    pub fn of(&self, kind: u8) -> Option<&MorkBody> {
         self.bodies[..self.kinds].get(usize::from(kind))
     }
 
+    /// The number of the kind every player is.
+    pub fn player_kind(&self) -> u8 {
+        self.player
+    }
+
+    /// The body of the players' kind.
+    pub fn player(&self) -> &MorkBody {
+        &self.bodies[usize::from(self.player)]
+    }
+
     /// Whether every kind's actors can be held to the chunks around them at `tick_hz`
-    /// (`BodyContent::check_for_tick`); the first that cannot is named by its number.
+    /// (`MorkBody::check_for_tick`); the first that cannot is named by its number.
     pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {
         self.bodies[..self.kinds].iter().enumerate().try_for_each(|(kind, body)| {
             body.check_for_tick(tick_hz).map_err(|why| format!("actor kind {kind}: {why}"))
@@ -54,8 +87,8 @@ impl BodyTable {
 
 impl ActorsContent {
     /// Each kind's model, in the order the kinds are numbered.
-    pub fn models(&self) -> impl Iterator<Item = &str> {
-        self.kinds.values().map(|kind| kind.model.as_str())
+    pub fn models(&self) -> impl Iterator<Item = &KindModel> {
+        self.kinds.values().map(|kind| &kind.model)
     }
 
     /// The number of the player's kind.
@@ -65,18 +98,17 @@ impl ActorsContent {
     }
 
     /// The body of the player's kind.
-    pub fn player_body(&self) -> BodyContent {
+    pub fn player_body(&self) -> MorkBody {
         self.kinds[&self.player].body
     }
 
-    /// Each kind's body by its number.
+    /// Each kind's body by its number, and the player's kind.
     pub fn bodies(&self) -> BodyTable {
-        let first = self.kinds.values().next().expect("validation found a kind").body;
-        let mut table = BodyTable { kinds: self.kinds.len(), bodies: [first; MAX_ACTOR_KINDS] };
-        for (slot, kind) in table.bodies.iter_mut().zip(self.kinds.values()) {
+        let mut bodies = [self.player_body(); MAX_ACTOR_KINDS];
+        for (slot, kind) in bodies.iter_mut().zip(self.kinds.values()) {
             *slot = kind.body;
         }
-        table
+        BodyTable { kinds: self.kinds.len(), player: self.player_kind(), bodies }
     }
 }
 
@@ -95,13 +127,11 @@ impl Content for ActorsContent {
     type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
-        file_name("pack", &self.pack)?;
         if !(1..=MAX_ACTOR_KINDS).contains(&self.kinds.len()) {
             return Err(format!("{} kinds is outside 1..={MAX_ACTOR_KINDS}", self.kinds.len()));
         }
         for (key, kind) in &self.kinds {
             entry_key("actor kind", key)?;
-            file_name("model", &kind.model)?;
             kind.body.validate().map_err(|why| format!("actor kind {key}: {why}"))?;
         }
         if self.kinds.contains_key(&self.player) {
@@ -114,22 +144,19 @@ impl Content for ActorsContent {
 
 impl Identified for ActorsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { pack, kinds, player: _ } = self;
-        // A kind is told by its number, which its key gives, and drawn as its model; the pack's
-        // name stands in for its contents as the assets' do.
-        into.text(pack);
-        for (key, kind) in kinds {
-            let KindContent { model, body: _ } = kind;
-            into.text(key);
-            into.text(model);
-        }
+        let Self { kinds, player: _ } = self;
+        // A kind is told by its number, which its key gives. What it is drawn as is its look, which
+        // is tuning (D-4LRBHAGACUTIZZP6), as its body is.
+        into.texts(kinds.keys().map(String::as_str));
     }
 
     fn feed_tunable(&self, into: &mut IdentityHasher) {
-        let Self { pack: _, kinds, player } = self;
+        let Self { kinds, player } = self;
         into.text(player);
         for kind in kinds.values() {
-            let KindContent { model: _, body } = kind;
+            let KindContent { model: KindModel { pack, name }, body } = kind;
+            into.text(pack);
+            into.text(name);
             body.feed_tunable(into);
         }
     }
@@ -148,9 +175,9 @@ mod tests {
         })
     }
 
-    /// Actors of the asset pack `pack` whose player is `t:player`, of the kinds `(key, model)`,
-    /// each walking as fast as its place in the list, plus one.
-    fn actors(pack: &str, kinds: &[(&str, &str)]) -> Result<ActorsContent, String> {
+    /// Actors whose player is `t:player`, of the kinds `(key, model)`, each walking as fast as its
+    /// place in the list, plus one.
+    fn actors(kinds: &[(&str, &str)]) -> Result<ActorsContent, String> {
         let mut speed = 0.0;
         let kinds: serde_json::Map<_, _> = kinds
             .iter()
@@ -159,36 +186,39 @@ mod tests {
                 ((*key).to_owned(), serde_json::json!({"model": model, "body": body(speed)}))
             })
             .collect();
-        ActorsContent::parse(&serde_json::json!({"pack": pack, "kinds": kinds, "player": "t:player"}).to_string())
+        ActorsContent::parse(&serde_json::json!({"kinds": kinds, "player": "t:player"}).to_string())
     }
 
     #[test]
-    fn actor_kinds_are_keyed_with_plain_model_names_and_numbered_by_key() {
-        let both = [("t:player", "shambler"), ("a:gore_horn", "gore_horn-2")];
-        let parsed = actors("skelly.bestiary", &both).expect("keyed kinds with plain models");
-        assert_eq!((parsed.player_kind(), parsed.models().collect::<Vec<_>>()), (1, vec!["gore_horn-2", "shambler"]));
-        assert!(actors("skelly.bestiary", &[("t:bogling", "bogling")]).is_err(), "the player is a kind");
-        assert!(actors("skelly.bestiary", &[]).is_err());
-        assert!(actors("../elsewhere", &[("t:player", "shambler")]).is_err());
-        assert!(actors("skelly.bestiary", &[("t:player", "a/b")]).is_err());
-        assert!(actors("skelly.bestiary", &[("t:player", "..")]).is_err());
-        let bare = [("t:player", "shambler"), ("bogling", "bogling")];
-        assert!(actors("skelly.bestiary", &bare).is_err(), "a key names its pack");
+    fn actor_kinds_are_keyed_with_models_of_a_pack_and_numbered_by_key() {
+        let both = [("t:player", "skelly.bestiary/shambler"), ("a:gore_horn", "other.pack/gore_horn-2")];
+        let parsed = actors(&both).expect("keyed kinds with plain models");
+        let models: Vec<_> = parsed.models().map(|model| (model.pack.as_str(), model.name.as_str())).collect();
+        assert_eq!(parsed.player_kind(), 1);
+        assert_eq!(models, [("other.pack", "gore_horn-2"), ("skelly.bestiary", "shambler")]);
+        assert!(actors(&[("t:bogling", "p/bogling")]).is_err(), "the player is a kind");
+        assert!(actors(&[]).is_err());
+        for model in ["shambler", "../elsewhere/shambler", "p/a/b", "p/..", "/shambler", "p/"] {
+            assert!(actors(&[("t:player", model)]).is_err(), "{model} is no pack/name of plain names");
+        }
+        let bare = [("t:player", "p/shambler"), ("bogling", "p/bogling")];
+        assert!(actors(&bare).is_err(), "a key names its pack");
         let keys: Vec<_> = (0..MAX_ACTOR_KINDS).map(|n| format!("t:k{n}")).collect();
-        let many: Vec<_> = keys.iter().map(|key| (key.as_str(), "x")).chain([("t:player", "x")]).collect();
-        assert!(actors("skelly.bestiary", &many).is_err());
+        let many: Vec<_> = keys.iter().map(|key| (key.as_str(), "p/x")).chain([("t:player", "p/x")]).collect();
+        assert!(actors(&many).is_err());
     }
 
     #[test]
     fn each_kind_has_a_body_of_its_own_by_its_number() {
-        let both = [("t:player", "shambler"), ("a:gore_horn", "gore_horn")];
-        let parsed = actors("skelly.bestiary", &both).expect("two kinds");
+        let both = [("t:player", "p/shambler"), ("a:gore_horn", "p/gore_horn")];
+        let parsed = actors(&both).expect("two kinds");
         let bodies = parsed.bodies();
         let speed = |kind| bodies.of(kind).map(|body| body.walk_speed);
         assert_eq!((speed(0), speed(1), speed(2)), (Some(2.0), Some(1.0), None), "numbered by key, not by place");
+        assert_eq!((bodies.player_kind(), bodies.player().walk_speed), (1, 1.0), "the table knows the player's");
         assert_eq!(parsed.player_body().walk_speed, 1.0);
-        let still = serde_json::json!({"model": "m", "body": body(0.0)});
-        let still = serde_json::json!({"pack": "p", "player": "t:player", "kinds": {"t:player": still}});
+        let still = serde_json::json!({"model": "p/m", "body": body(0.0)});
+        let still = serde_json::json!({"player": "t:player", "kinds": {"t:player": still}});
         assert!(ActorsContent::parse(&still.to_string()).is_err(), "a body is held to the bounds of one");
     }
 }
