@@ -190,27 +190,34 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<Option
         slot.pass_to(Phase::Done);
         return Ok(None);
     }
-    let message = {
+    // The buffers go out with the message and come back to where they were lent from, keeping
+    // their capacity.
+    let (message, chunk) = {
         let mut answer = slot.answer();
-        match answer.kind {
+        let message = match answer.kind {
             AnswerKind::Refused(reason) => Message::Refused { pos: answer.pos, reason },
             AnswerKind::ColumnRefused(reason) => Message::ColumnRefused { column: answer.pos.column(), reason },
-            AnswerKind::Generate { .. } | AnswerKind::Edited => Message::ChunkState {
+            AnswerKind::Generate { full: false } => {
+                Message::ChunkState { pos: answer.pos, state: answer.state, payload: Vec::new() }
+            }
+            AnswerKind::Generate { full: true } | AnswerKind::Edited => Message::ChunkState {
                 pos: answer.pos,
                 state: answer.state,
-                payload: std::mem::take(&mut answer.payload),
+                payload: std::mem::take(&mut lane.chunk(answer.chunk.expect("it carries blocks")).encoded),
             },
             AnswerKind::Column => Message::ColumnState {
                 column: answer.pos.column(),
                 state: answer.state,
-                payload: std::mem::take(&mut answer.payload),
+                payload: std::mem::take(&mut answer.heights),
             },
-        }
+        };
+        (message, answer.chunk)
     };
     let sent = session.send(&message).await;
-    if let Message::ChunkState { payload, .. } | Message::ColumnState { payload, .. } = message {
-        // The slot keeps the buffer it was built with.
-        slot.answer().payload = payload;
+    match (message, chunk) {
+        (Message::ChunkState { payload, .. }, Some(chunk)) => lane.chunk(chunk).encoded = payload,
+        (Message::ColumnState { payload, .. }, _) => slot.answer().heights = payload,
+        _ => {}
     }
     slot.pass_to(Phase::Done);
     sent.map(Some)

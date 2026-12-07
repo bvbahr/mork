@@ -1,6 +1,7 @@
 //! The generation pool: a fixed set of threads that build the chunk answers the sim dispatches,
 //! each into the answer slot its job names (the pattern of the core's workers). A thread
-//! generates, hashes and encodes in place and hands the slot to the client's network task; it
+//! generates and hashes in its own chunk, encodes into the chunk buffer an answer that carries
+//! blocks has borrowed, and hands the slot to the client's network task; it
 //! never touches the sim's state. The sim does not wait for an answer; it waits for a load, at
 //! the tick the load is due, if the thread has not built it by then (`residency`).
 
@@ -8,13 +9,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
+use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::store::ChunkState;
 use mork_core::world::worldgen::Generator;
 
 use crate::block::Shared;
-use crate::lane::{Answer, AnswerKind, Phase};
+use crate::lane::{Answer, AnswerKind, Lane, Phase};
 
 /// A slot to build.
 #[derive(Clone, Copy)]
@@ -110,8 +112,26 @@ impl Jobs {
     }
 }
 
-/// A generation thread's whole life: `generator` was made with the block.
-pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
+/// What a generation thread works with, made with the block: its generator, and the chunk it
+/// generates in to hash, which most answers carry only the hash of.
+pub(crate) struct Workshop {
+    generator: Generator,
+    blocks: Box<Blocks>,
+}
+
+impl Workshop {
+    pub(crate) fn new() -> Self {
+        Self { generator: Generator::new(), blocks: air() }
+    }
+
+    /// The heap a workshop holds besides itself.
+    pub(crate) const fn heap_bytes() -> usize {
+        Generator::heap_bytes() + size_of::<Blocks>()
+    }
+}
+
+/// A generation thread's whole life.
+pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
     let seed = shared.options.content.world.terrain_seed;
     while let Some(job) = shared.jobs.next(shared) {
         let started = Instant::now();
@@ -121,7 +141,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
                 let slot = &lane.answers[answer as usize];
                 // One the client let go of while it waited is passed on unbuilt.
                 if !slot.is_dropped() {
-                    build(&mut generator, seed, &mut slot.answer());
+                    build(&mut workshop, seed, &mut slot.answer(), lane);
                     shared.stats.record_work(started.elapsed());
                 }
                 // On to the wire at once; the sim learns what it needs when the slot comes back to it.
@@ -129,25 +149,30 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
                 lane.wake.notify_one();
             }
             Job::Load { slot } => {
-                shared.loads.build(slot as usize, &mut generator, seed);
+                shared.loads.build(slot as usize, &mut workshop.generator, seed);
                 shared.stats.record_work(started.elapsed());
             }
         }
     }
 }
 
-/// Makes the answer's blocks, state and encoding, as its kind says.
-fn build(generator: &mut Generator, seed: u64, answer: &mut Answer) {
-    answer.payload.clear();
+/// Makes the answer's state, and the encoding of the blocks it carries, as its kind says.
+fn build(workshop: &mut Workshop, seed: u64, answer: &mut Answer, lane: &Lane) {
     match answer.kind {
         AnswerKind::Generate { full } => {
-            generator.generate_chunk(seed, answer.pos, &mut answer.blocks);
-            answer.state = ChunkState { version: 0, hash: chunk_hash(answer.blocks.iter().copied()) };
+            workshop.generator.generate_chunk(seed, answer.pos, &mut workshop.blocks);
+            answer.state = ChunkState { version: 0, hash: chunk_hash(workshop.blocks.iter().copied()) };
             if full {
-                codec::encode(&answer.blocks, &mut answer.payload);
+                let mut chunk = lane.chunk(answer.chunk.expect("an answer that carries blocks has a buffer"));
+                chunk.encoded.clear();
+                codec::encode(&workshop.blocks, &mut chunk.encoded);
             }
         }
-        AnswerKind::Edited => codec::encode(&answer.blocks, &mut answer.payload),
+        AnswerKind::Edited => {
+            let chunk = &mut *lane.chunk(answer.chunk.expect("an answer that carries blocks has a buffer"));
+            chunk.encoded.clear();
+            codec::encode(&chunk.blocks, &mut chunk.encoded);
+        }
         // The sim has these in hand and delivers them where they were asked for; none is queued.
         AnswerKind::Refused(_) | AnswerKind::Column | AnswerKind::ColumnRefused(_) => {
             unreachable!("the sim answers a refusal and a column itself")

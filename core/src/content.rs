@@ -551,6 +551,10 @@ pub struct ServerCapacityContent {
     /// Chunk answers one client may have generated or waiting on the wire at once, which ties
     /// generation to the client's link.
     pub answers_in_flight: u32,
+    /// Of those, the answers that may carry a chunk's blocks at once: edited chunks, and chunks
+    /// asked for whole. Each holds a chunk and its encoding while it is built and sent, and most
+    /// answers carry only a chunk's state.
+    pub chunk_answers_in_flight: u32,
     /// Chunks the sim's pool may have waiting for a generation thread at once, so that a player
     /// who walks into new ground never makes the tick generate.
     pub loads_in_flight: u32,
@@ -614,6 +618,8 @@ impl Content for ServerContent {
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
         between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
+        // Each is lent to one answer in flight.
+        within("capacity.chunk_answers_in_flight", capacity.chunk_answers_in_flight, capacity.answers_in_flight)?;
         within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_LOADS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
@@ -1571,7 +1577,7 @@ mod tests {
     }
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
-        "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
+        "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
 
     const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4}"#;
 
@@ -1603,6 +1609,9 @@ mod tests {
         assert!(checked("outbox", 4) && !checked("outbox", 3), "a tick sends three datagrams and an edit one");
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
+        assert!(!checked("answers_in_flight", 1), "fewer answers than may carry blocks");
+        assert!(checked("chunk_answers_in_flight", 4) && !checked("chunk_answers_in_flight", 5));
+        assert!(!checked("chunk_answers_in_flight", 0));
         assert!(checked("loads_in_flight", 1) && !checked("loads_in_flight", 0));
         assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
     }

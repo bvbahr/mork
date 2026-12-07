@@ -27,7 +27,7 @@ use crate::actors::{Actor, ActorTable, Interest, spawn_state};
 use crate::block::Shared;
 use crate::desk::{Reply, Request};
 use crate::generation::Job;
-use crate::lane::{AnswerKind, Datagram, Lane, Phase, Want};
+use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::pilot::{Pilot, Received};
 use crate::residency::Residency;
 
@@ -114,6 +114,8 @@ struct Client {
     /// What each of the lane's answer slots is answering, while it is not the sim's to fill: the
     /// sim's own note of it, since the slot's contents are another thread's to read by then.
     answering: Box<[Option<Want>]>,
+    /// The lane's chunk buffers no answer has borrowed.
+    free_chunk_buffers: Vec<u32>,
     /// The actor the client plays, while it holds the seat and the actor is in the world.
     actor: Option<u16>,
     pilot: Pilot,
@@ -126,6 +128,8 @@ struct Follows {
     columns: usize,
     /// The answer slots of the client's lane.
     answers: usize,
+    /// The chunk buffers of the client's lane.
+    chunk_buffers: usize,
 }
 
 impl Follows {
@@ -134,6 +138,7 @@ impl Follows {
             chunks: content.world.max_subscriptions() as usize,
             columns: content.world.max_column_subscriptions() as usize,
             answers: content.capacity.answers_in_flight as usize,
+            chunk_buffers: content.capacity.chunk_answers_in_flight as usize,
         }
     }
 }
@@ -155,6 +160,9 @@ impl Client {
             column_cursor: 0,
             held: None,
             answering: vec![None; most.answers].into_boxed_slice(),
+            free_chunk_buffers: (0..most.chunk_buffers)
+                .map(|at| u32::try_from(at).expect("a chunk buffer number fits"))
+                .collect(),
         }
     }
 
@@ -165,6 +173,7 @@ impl Client {
             + most.columns * size_of::<ColumnPos>()
             + PosTable::<u32>::bytes(most.columns)
             + most.answers * size_of::<Option<Want>>()
+            + most.chunk_buffers * size_of::<u32>()
             + Pilot::bytes(input_room)
     }
 
@@ -180,6 +189,14 @@ impl Client {
         self.column_cursor = 0;
         self.held = None;
         self.answering.fill(None);
+    }
+
+    /// Frees a slot that is done with, giving back the chunk buffer its answer borrowed.
+    fn free_answer(&mut self, slot: &AnswerSlot) {
+        if let Some(chunk) = slot.answer().chunk.take() {
+            self.free_chunk_buffers.push(chunk);
+        }
+        slot.pass_to(Phase::Free);
     }
 
     /// Stops following the heights of `column`, as `unfollow` does for a chunk.
@@ -550,7 +567,7 @@ impl Sim {
                     self.clients[seat].learn_base_hash(answer.pos, answer.state.hash);
                 }
             }
-            slot.pass_to(Phase::Free);
+            self.clients[seat].free_answer(slot);
         }
         for (slot, answering) in lane.answers.iter().zip(&mut self.clients[seat].answering) {
             if slot.phase() == Phase::Free {
@@ -569,15 +586,20 @@ impl Sim {
         }
     }
 
-    /// A slot to put the answer to `want` in, noted as answering it, taking back the delivered
-    /// ones if none is free; `None` when all are in flight.
-    fn claim_answer(&mut self, seat: usize, lane: &Lane, want: Want) -> Option<usize> {
-        let at = lane.free_answer().or_else(|| {
+    /// A slot to put the answer to `want` in, noted as answering it, with a chunk buffer lent to
+    /// it if the answer `carries_blocks`; the delivered ones are taken back if none is free.
+    /// `None` when all are in flight.
+    fn claim_answer(&mut self, seat: usize, lane: &Lane, want: Want, carries_blocks: bool) -> Option<usize> {
+        if lane.free_answer().is_none() || (carries_blocks && self.clients[seat].free_chunk_buffers.is_empty()) {
             self.reclaim(seat, lane);
-            lane.free_answer()
-        })?;
-        self.clients[seat].answering[at] = Some(want);
-        lane.answers[at].set_dropped(false);
+        }
+        let at = lane.free_answer()?;
+        let client = &mut self.clients[seat];
+        let chunk = if carries_blocks { Some(client.free_chunk_buffers.pop()?) } else { None };
+        client.answering[at] = Some(want);
+        let slot = &lane.answers[at];
+        slot.set_dropped(false);
+        slot.answer().chunk = chunk;
         Some(at)
     }
 
@@ -608,14 +630,15 @@ impl Sim {
                     self.drop_answers(seat, lane, |of| of == Want::Column(gone));
                 }
                 Want::Chunk { pos, full } => {
-                    let Some(answer) = self.claim_answer(seat, lane, want) else {
+                    let carries_blocks = full || self.store.edited_state(pos).is_some();
+                    let Some(answer) = self.claim_answer(seat, lane, want, carries_blocks) else {
                         self.clients[seat].held = Some(want);
                         break;
                     };
                     self.dispatch(seat, lane, answer, pos, full, shared);
                 }
                 Want::Column(column) => {
-                    let Some(answer) = self.claim_answer(seat, lane, want) else {
+                    let Some(answer) = self.claim_answer(seat, lane, want, false) else {
                         self.clients[seat].held = Some(want);
                         break;
                     };
@@ -643,7 +666,9 @@ impl Sim {
             lane.wake.notify_one();
             return;
         }
-        if let Some(state) = self.store.copy_edited(pos, &mut answer.blocks) {
+        // An edited chunk was lent a buffer to copy it into.
+        let edited = answer.chunk.and_then(|chunk| self.store.copy_edited(pos, &mut lane.chunk(chunk).blocks));
+        if let Some(state) = edited {
             answer.kind = AnswerKind::Edited;
             answer.state = state;
         } else {
@@ -667,14 +692,14 @@ impl Sim {
         {
             let mut answer = slot.answer();
             answer.pos = column.key();
-            answer.payload.clear();
+            answer.heights.clear();
             if let Err(reason) = self.clients[seat].follow_column(column) {
                 answer.kind = AnswerKind::ColumnRefused(reason);
             } else {
                 answer.kind = AnswerKind::Column;
                 answer.state = self.sky.state(column);
                 if let Some(heights) = self.sky.heights(column) {
-                    encode_heights(heights, &mut answer.payload);
+                    encode_heights(heights, &mut answer.heights);
                 }
             }
         }
@@ -747,7 +772,7 @@ impl Sim {
         for slot in &lane.answers {
             match slot.phase() {
                 Phase::Queued => building = true,
-                Phase::Deliver | Phase::Done => slot.pass_to(Phase::Free),
+                Phase::Deliver | Phase::Done => self.clients[seat].free_answer(slot),
                 Phase::Free => {}
             }
         }

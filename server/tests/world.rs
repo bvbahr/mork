@@ -270,7 +270,7 @@ fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
 fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still_served() {
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.input_ring = 1;
-        content.capacity.answers_in_flight = 2;
+        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (2, 2);
         content
     });
     let mut client = ScriptedClient::start(None);
@@ -295,7 +295,7 @@ fn edit_window(server: &Server) {
 fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pace() {
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.input_ring = 2;
-        content.capacity.answers_in_flight = 2;
+        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (2, 2);
         content.world.stream_kbit_per_s = 300;
         content
     });
@@ -308,6 +308,22 @@ fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pa
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
+/// Answers that carry blocks wait for a chunk buffer while the others go on without one: a
+/// window of edited chunks is still served whole through a single buffer.
+#[test]
+fn edited_chunks_are_served_through_fewer_buffers_than_answers() {
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.chunk_answers_in_flight = 1;
+        content
+    });
+    edit_window(&server);
+    let mut client = ScriptedClient::start(None);
+
+    join_and_stream(&mut client, &server);
+
+    assert_eq!(client.view().world.wants_refused, 0);
+}
+
 /// A client that leaves while its asks wait in a full ring, and its answers wait on a slow wire,
 /// gives its seat up all the same.
 #[test]
@@ -315,7 +331,7 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.players = 1;
         content.capacity.input_ring = 1;
-        content.capacity.answers_in_flight = 1;
+        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (1, 1);
         content.world.stream_kbit_per_s = 50;
         content
     });

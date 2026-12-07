@@ -9,6 +9,7 @@
     "input_ring": 256,
     "outbox": 64,
     "answers_in_flight": 256,
+    "chunk_answers_in_flight": 32,
     "loads_in_flight": 16,
     "operator_requests": 32,
     "actors": 16
