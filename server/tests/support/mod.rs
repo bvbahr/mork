@@ -6,6 +6,7 @@
 #![allow(unsafe_code, dead_code)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -88,6 +89,11 @@ pub struct ScriptedClient {
     session_block: Option<Lent>,
     content_block: Option<Lent>,
     last_input_tick: u64,
+    /// The inputs sent that the server has not yet said it applied, with when each was sent.
+    unapplied: VecDeque<(u32, Instant)>,
+    /// How long each input took from being sent to the server saying it applied it, as seen at
+    /// the pump that heard it.
+    applied_after: Vec<Duration>,
 }
 
 /// The view the shipped client opens a session with: the session's spec, the chunk it looks from
@@ -139,7 +145,15 @@ impl ScriptedClient {
         // SAFETY: the block is as large and aligned as the footprint says and outlives the core;
         // `Drop` shuts the core down before freeing it. The config holds no string.
         let core = unsafe { state::init(block.at.as_ptr(), block.layout.size(), &config) }.expect("the core starts");
-        Self { core, block, session_block: None, content_block: None, last_input_tick: 0 }
+        Self {
+            core,
+            block,
+            session_block: None,
+            content_block: None,
+            last_input_tick: 0,
+            unapplied: VecDeque::new(),
+            applied_after: Vec::new(),
+        }
     }
 
     /// Lends the core a block for the world's chunks, sized for the spec and the server's announcement.
@@ -216,7 +230,10 @@ impl ScriptedClient {
     fn send(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> u32 {
         loop {
             match self.core().send_input(tick, input, build) {
-                Ok(seq) => return seq,
+                Ok(seq) => {
+                    self.unapplied.push_back((seq, Instant::now()));
+                    return seq;
+                }
                 Err(MorkResult::QueueFull) => self.core().pump(),
                 Err(other) => panic!("the core refused an input: {other:?}"),
             }
@@ -359,7 +376,23 @@ impl ScriptedClient {
 
     pub fn view(&mut self) -> &MorkView {
         self.core().pump();
+        let applied = self.core().view().player.applied_seq;
+        while let Some((_, sent)) = self.unapplied.pop_front_if(|(seq, _)| *seq <= applied) {
+            self.applied_after.push(sent.elapsed());
+        }
         self.core().view()
+    }
+
+    /// How long the inputs the server has applied since the last call took to apply, from being
+    /// sent to the pump that heard so.
+    pub fn take_input_latency(&mut self) -> Vec<Duration> {
+        std::mem::take(&mut self.applied_after)
+    }
+
+    /// `pump_until`, saying at every tick that the player stands still, as a player's client does
+    /// whatever else it is doing.
+    pub fn stand_until(&mut self, what: &str, done: impl Fn(&MorkView) -> bool) -> Duration {
+        self.pump_doing(what, |client| client.walk_once_a_tick(MoveInput::default()), done)
     }
 
     pub fn connect(&mut self, address: SocketAddr) {
@@ -372,8 +405,14 @@ impl ScriptedClient {
 
     /// Pumps until `done` holds of the view, and returns how long that took.
     pub fn pump_until(&mut self, what: &str, done: impl Fn(&MorkView) -> bool) -> Duration {
+        self.pump_doing(what, |_| {}, done)
+    }
+
+    /// `pump_until`, doing `each` before every pump.
+    fn pump_doing(&mut self, what: &str, mut each: impl FnMut(&mut Self), done: impl Fn(&MorkView) -> bool) -> Duration {
         let started = Instant::now();
         loop {
+            each(self);
             let view = self.view();
             assert!(
                 view.state != MorkConnState::Failed,
@@ -392,6 +431,33 @@ impl ScriptedClient {
 impl Drop for ScriptedClient {
     fn drop(&mut self) {
         self.core().shutdown();
+    }
+}
+
+/// How long a run of inputs took to apply, from being sent to the pump that heard so.
+pub struct Latency {
+    count: usize,
+    p50: Duration,
+    p99: Duration,
+    max: Duration,
+}
+
+impl Latency {
+    pub fn of(mut times: Vec<Duration>) -> Self {
+        times.sort_unstable();
+        let at = |share: f64| {
+            // A share of a short list's length, rounded down to an index in it.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+            let index = ((times.len() as f64 - 1.0) * share).floor() as usize;
+            times.get(index).copied().unwrap_or_default()
+        };
+        Self { count: times.len(), p50: at(0.5), p99: at(0.99), max: times.last().copied().unwrap_or_default() }
+    }
+}
+
+impl std::fmt::Display for Latency {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} inputs: p50 {:?} p99 {:?} max {:?}", self.count, self.p50, self.p99, self.max)
     }
 }
 

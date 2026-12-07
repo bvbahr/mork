@@ -372,6 +372,7 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick busy: {}", self.busy)?;
         writeln!(f, "generation work: {}", self.world_work)?;
         writeln!(f, "pressure: input pushbacks {} datagrams dropped {}", self.input_pushbacks, self.datagrams_dropped)?;
+        writeln!(f, "inputs: late {} refused {}", self.inputs_late, self.inputs_refused)?;
         writeln!(
             f,
             "sessions: started {} clean {} declined {} lost {}",
