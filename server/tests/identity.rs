@@ -143,23 +143,35 @@ fn a_player_whose_client_stopped_reading_takes_their_character_over_and_stranger
 }
 
 #[test]
-fn a_server_full_of_characters_takes_back_only_the_players_it_has() {
+fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of_one_who_stayed() {
+    const KEEP_AFTER_S: u32 = 1;
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.players = 1;
         content.capacity.characters = 1;
+        content.players.keep_character_after_s = KEEP_AFTER_S;
         content
     });
-    let mut known = ScriptedClient::start(None);
-    known.enter(server.local_addr());
-    leave(&mut known);
+    let address = server.local_addr();
+    let mut passing = ScriptedClient::start(None);
+    passing.enter(address);
+    leave(&mut passing);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+
+    let mut staying = ScriptedClient::start(None);
+    staying.enter(address);
+    assert_eq!(server.stats().characters_replaced, 1, "the character of the one who came and went was not replaced");
+    landed(&mut staying);
+    hold(&mut staying, STILL, u64::from(KEEP_AFTER_S * TICK_HZ) * 3 / 2);
+    leave(&mut staying);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
 
     let mut stranger = ScriptedClient::start(None);
-    stranger.join(server.local_addr());
+    stranger.join(address);
     assert_eq!(stranger.view().state, MorkConnState::Declined);
     assert_eq!(stranger.view().refusal, MorkRefusal::ServerFull);
 
-    known.enter(server.local_addr());
+    staying.enter(address);
+    assert_eq!(server.stats().characters_replaced, 1);
     server.stop();
 }
 

@@ -26,7 +26,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{Actor, ActorTable, Interest, spawn_state};
 use crate::block::Shared;
-use crate::characters::{CharacterId, Characters};
+use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{Reply, Request};
 use crate::gate::Gate;
 use crate::generation::Job;
@@ -346,7 +346,10 @@ impl Sim {
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
             dispatched: 0,
             actors: ActorTable::new(content.capacity.actors as usize),
-            characters: Characters::new(content.capacity.characters as usize),
+            characters: Characters::new(
+                content.capacity.characters as usize,
+                content.players.keep_character_after_ticks(content.tick_hz),
+            ),
             residency: Residency::new(
                 resident_places(content),
                 content.capacity.players as usize,
@@ -480,9 +483,9 @@ impl Sim {
 
     /// Answers a join with a seat and an actor, which is the player's character where it was
     /// left, or a new one above the seat's spawn; or refuses it when there is no seat, no place
-    /// in the actor table, or none for a new character. A player whose character an earlier
-    /// session still plays waits at the gate while that session is ended: the one who joins last
-    /// is the one at the keyboard. A client admitted hears every tick after the one before this,
+    /// in the actor table, or none the table of characters gives a new one. A player whose
+    /// character an earlier session still plays waits at the gate while that session is ended:
+    /// the one who joins last is the one at the keyboard. A client admitted hears every tick after the one before this,
     /// so its first tick is this one.
     fn admit(&mut self, gate: &Gate, player: Fingerprint, shared: &Shared, tick: u64) {
         let options = &shared.options;
@@ -501,11 +504,21 @@ impl Sim {
         let Some(actor) = self.actors.spawn(Actor { kind: options.player_kind, state }) else {
             return gate.refuse();
         };
-        let Some(character) = character.or_else(|| self.characters.create(player, &state)) else {
-            self.actors.despawn(actor);
-            return gate.refuse();
+        let character = match character {
+            Some(id) => id,
+            None => match self.characters.create(player, &state) {
+                Some(Placed::Added(id)) => id,
+                Some(Placed::Replaced(id)) => {
+                    shared.stats.character_replaced();
+                    id
+                }
+                None => {
+                    self.actors.despawn(actor);
+                    return gate.refuse();
+                }
+            },
         };
-        self.characters.take_up(character, seat);
+        self.characters.take_up(character, seat, tick);
         let client = &mut self.clients[seat];
         client.seat = Seat::Occupied;
         client.actor = Some(actor);
@@ -529,7 +542,7 @@ impl Sim {
         }
         match self.clients[seat].seat {
             Seat::Vacant => {}
-            Seat::Leaving => self.release(seat, lane, shared),
+            Seat::Leaving => self.release(seat, lane, shared, tick),
             Seat::Occupied => {
                 self.reclaim(seat, lane);
                 self.apply_wants(seat, lane, shared);
@@ -774,7 +787,7 @@ impl Sim {
 
     /// Frees the seat once no generation thread holds one of its answers: what is left in the
     /// seat's queues belongs to a client that is gone, and is dropped, whatever is in the ring.
-    fn release(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
+    fn release(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
         let mut building = false;
         for slot in &lane.answers {
             match slot.phase() {
@@ -791,7 +804,7 @@ impl Sim {
         while lane.moves.pop().is_some() {}
         lane.forget_leaving();
         if let Some(character) = self.clients[seat].character {
-            self.characters.let_go(character);
+            self.characters.let_go(character, tick);
         }
         self.clients[seat].vacate();
         shared.stats.seat_freed();
