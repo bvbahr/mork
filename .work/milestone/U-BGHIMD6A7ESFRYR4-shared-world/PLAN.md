@@ -57,9 +57,10 @@ Done when: scenario tests cover match, each skew and refusal with reasons.
 
 ### 5b. content — the pipeline and base content [11] (after 5a)
 Builds the content block and its footprint (D-VJ4AJBXXRDPTBKNA). Base content compiled through the declarative
-pipeline holds every value the milestone needs: block palette, worldgen's shape numbers (D-QM2KRIGLVLWDQP7E),
-spawn kit, glowstick, the zombie's kind and its perception values. Block ids, worldgen's reference to blocks and
-where the pipeline runs are decided at its start (review F6).
+pipeline (D-4YGMDV6C6WHJW46H) holds the block palette (D-KXNRJ3JUHPPXMNEZ, D-4LRBHAGACUTIZZP6), worldgen's role
+table and shape numbers (D-QM2KRIGLVLWDQP7E, D-4E4CXEBLW34HYYGO) and the actor kinds. The spawn kit and the
+glowstick enter content in slice 10 and the zombie's perception values in slice 12, each with its reader (owner,
+2026-12-07).
 Done when: a new block added in content needs no code change; tuning a value keeps the structural identity.
 
 ### 5c. cache — content cache and pack fetch [4] (after 5b)

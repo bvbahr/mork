@@ -1,0 +1,25 @@
+---
+status: accepted
+date: 2026-12-07
+read_if:
+  - you change how content is authored, compiled, loaded or shipped
+  - you write a test or a measured run that needs other content than the shipped
+  - you put a large integer in content
+refs:
+  - content
+  - scripts
+---
+
+# D-4YGMDV6C6WHJW46H Content is compiled from Jsonnet at build time, and both peers read only compiled JSON
+
+## Context
+Content was hand-written JSON, with test content as whole-file copies held from drifting by tests and variants derived by a node script. The plan left where the pipeline runs to the owner at slice 5b's start (review F6); the owner chose on the 2026-12-07 content sheet.
+
+## Decision
+A repo tool compiles Jsonnet to JSON at build time and validates it through the core's types. Server and client read only compiled JSON; generated JSON is never committed. Content in the repo that differs from the shipped (test content, measured-run variants) is a Jsonnet overlay stating only what it changes, refused if it names a key the base lacks. Tests of mechanisms run on a small test pack in the repo; only tests about the shipped content read the base pack.
+
+## Why
+One path makes one artefact, the same a server sends a client (D-7RVPLTDD2HBAZ6VM), and no evaluator ships in the client. Identities are hashed from typed values, so they do not depend on the evaluator. Evaluating in the core or on the server would make a second way to produce the same content. The test pack keeps tuning from moving pinned tests and gives public CI content to run on when the base content stays private (B-6K6IQMTBLIKOY6JC).
+
+## Consequences
+Jsonnet numbers are doubles, so an integer past 2^53 is carried as a string or refused. A mod's distributable form is compiled JSON stating only its changes, which the core applies. Something compiles content before the tests run.
