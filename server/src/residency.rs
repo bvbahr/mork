@@ -326,11 +326,19 @@ impl Residency {
         around(centre, (STEP_REACH, STEP_REACH)).all(|pos| !pos.in_world() || self.index.get(pos).is_some())
     }
 
+    fn held_chunk(&self, pos: ChunkPos) -> Option<&Blocks> {
+        let held = pos.in_world().then(|| self.index.get(pos)).flatten()?;
+        Some(&self.places[held as usize].blocks)
+    }
+
     /// The block at `at`, where its chunk is held.
     pub(crate) fn block(&self, at: VoxelPos) -> Option<BlockId> {
-        let chunk = at.chunk();
-        let held = chunk.in_world().then(|| self.index.get(chunk)).flatten()?;
-        Some(self.places[held as usize].blocks[at.index()])
+        self.held_chunk(at.chunk()).map(|blocks| blocks[at.index()])
+    }
+
+    /// Copies the chunk `pos` into `out` where it is held, and says whether it was.
+    pub(crate) fn copy(&self, pos: ChunkPos, out: &mut Blocks) -> bool {
+        self.held_chunk(pos).map(|blocks| out.copy_from_slice(blocks)).is_some()
     }
 
     /// Whether every chunk wanted around the players is held, with none on its way.
@@ -357,6 +365,7 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use mork_core::world::store::generated_chunk;
     use mork_core::world::worldgen::block_at;
 
     const SEED: u64 = 7;
@@ -539,6 +548,17 @@ mod tests {
     }
 
     #[test]
+    fn a_held_chunk_copies_out_as_the_seed_makes_it_and_one_not_held_does_not() {
+        let mut rig = Rig::new(27, 1, 8);
+        rig.residency.centre(0, Some(centre()));
+        rig.ticks_until_held_around(centre());
+        let mut copy = air();
+        assert!(rig.residency.copy(centre(), &mut copy));
+        assert_eq!(*copy, *generated_chunk(SEED, centre()));
+        assert!(!rig.residency.copy(ChunkPos::new(40, 1, 40), &mut copy));
+    }
+
+    #[test]
     fn an_edit_reaches_the_copy_held() {
         let mut rig = Rig::new(27, 1, 8);
         rig.residency.centre(0, Some(centre()));
@@ -556,8 +576,9 @@ mod tests {
         rig.residency.centre(0, Some(centre()));
         rig.tick();
         let at = centre().voxel(100);
-        let mut generator = Generator::new();
-        rig.store.edit(at, mork_core::world::block::STONE, &mut generator).expect("the edit is allowed");
+        let generator = &mut rig.generator;
+        let unedited = |blocks: &mut _| generator.generate_chunk(SEED, centre(), blocks);
+        rig.store.edit(at, mork_core::world::block::STONE, unedited).expect("the edit is allowed");
         rig.ticks_until_held_around(centre());
         assert!(rig.residency.solid([at.x, at.y, at.z]));
     }

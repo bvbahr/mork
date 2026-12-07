@@ -306,7 +306,9 @@ mod tests {
 
         fn set(&mut self, at: VoxelPos, block: BlockId) -> Option<ColumnEdit> {
             let old = self.world.block(at);
-            self.world.edit(at, block, &mut self.generator).expect("the edit is allowed")?;
+            let generator = &mut self.generator;
+            let unedited = |blocks: &mut _| generator.generate_chunk(SEED, at.chunk(), blocks);
+            self.world.edit(at, block, unedited).expect("the edit is allowed")?;
             self.sky.edit(at, old, block, &self.world)
         }
 

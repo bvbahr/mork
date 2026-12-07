@@ -17,6 +17,7 @@ use mork_core::content::ServerContent;
 use mork_core::movement::{ActorState, step};
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal};
 use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::store::{ChunkState, ChunkStore, EditError, EditEvent};
@@ -420,11 +421,19 @@ impl Sim {
     }
 
     /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
-    /// heights of its column.
+    /// heights of its column. The first edit of a chunk the sim holds copies it rather than
+    /// generate it, so that only the desk's edits, which it caps, generate on the tick
+    /// (D-6SOY4R5SXJMLFWWL): a player builds only in a held chunk.
     fn edit(&mut self, at: VoxelPos, block: BlockId, shared: &Shared) -> Result<Option<EditEvent>, EditError> {
         // What the voxel was is the block table's to compare, and only a voxel of the world has one.
         let before = at.chunk().in_world().then(|| self.store.block(at));
-        let edit = self.store.edit(at, block, &mut self.generator);
+        let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
+        let unedited = |blocks: &mut Blocks| {
+            if !residency.copy(at.chunk(), blocks) {
+                generator.generate_chunk(seed, at.chunk(), blocks);
+            }
+        };
+        let edit = self.store.edit(at, block, unedited);
         if let (Ok(Some(event)), Some(before)) = (edit, before) {
             shared.stats.edit_applied();
             self.residency.edited(event.pos, usize::from(event.index), event.block);
