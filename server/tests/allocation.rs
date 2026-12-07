@@ -31,10 +31,10 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
-/// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 1` places along x.
-/// It holds those chunks, and the columns they and the ring around them are lit from.
+/// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
+/// x. It holds those chunks, and the columns they and the ring around them are lit from.
 const _: () = assert!(
-    (SPANS + 1) * 4 <= SPEC.resident_chunks && (SPANS + 3) * 4 <= SPEC.columns,
+    (SPANS + 2) * 4 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
 /// Long enough for the transport's buffers to reach the size steady play keeps them at, and for
@@ -42,9 +42,11 @@ const _: () = assert!(
 /// allocates a block of 32 slots whenever the tail of the channel, which holds at most 64
 /// messages, moves into a new one, and a walk sends a want for each chunk and each column it reaches.
 const WARM_UP: Duration = Duration::from_secs(4);
-/// Each of the spans whose network heaps are compared. A leak of one allocation a tick raises the
-/// floor in every span; a buffer that grows once, as an amortised one may, raises it in one only,
-/// and is not a leak. So the heap counts as growing when its floor rises across all of them.
+/// Each of the spans whose network heaps are compared, after one span of play that is not: the
+/// first walk into new columns grows the runtime's buffers to what walking keeps them at. A leak
+/// of one allocation a tick raises the floor in every span; a buffer that grows once, as an
+/// amortised one may, raises it in one only, and is not a leak. So the heap counts as growing when
+/// its floor rises across all of them.
 const SPAN: Duration = Duration::from_secs(1);
 const SPANS: u32 = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
@@ -103,6 +105,33 @@ fn keep_walking(client: &mut ScriptedClient) {
     client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
 }
 
+/// A span of steady play: both clients walk on to the column at `x`, which the generation threads
+/// build and the sim sends, while the ticks go on. Says the least the network runtime held in it.
+fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
+    // The operator edits a chunk both clients follow; the sim applies it and tells them. A stone
+    // high above the ground also raises a height, so that the column's change, its digest and its
+    // heights' encoding are made too.
+    server.edit(VoxelPos::new(3 + x, 5, 7), LAMP).expect("the edit is allowed").expect("the voxel changes");
+    server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), STONE).expect("the edit is allowed");
+    assert_ne!(server.column_state(ColumnPos::new(0, 0)), UNTOUCHED, "a stone above the ground moved a height");
+    // Taking it away finds the top below it again, which the sim does by reading what it holds.
+    server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), AIR).expect("the edit is allowed");
+    let mut floor = i64::MAX;
+    for client in &mut *clients {
+        walk_to(client, x);
+        floor = floor.min(group_live_bytes(Group::Network));
+    }
+    let until = Instant::now() + SPAN;
+    while Instant::now() < until {
+        for client in &mut *clients {
+            keep_walking(client);
+        }
+        floor = floor.min(group_live_bytes(Group::Network));
+        std::thread::sleep(PUMP_INTERVAL);
+    }
+    floor
+}
+
 fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
     let until = Instant::now() + span;
     while Instant::now() < until {
@@ -139,39 +168,14 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     let server = start_server(TICK_HZ, None);
     let mut clients = vec![join(&server), join(&server)];
     pump_for(&mut clients, WARM_UP);
+    let warmed_up = play_span(&server, &mut clients, 1);
 
     let ticks_before = server.stats().ticks;
     let before = owned_threads_allocations();
     let network_before = group_allocations(Group::Network);
-    let mut network_floors = Vec::new();
     let started_at: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
-    for span in 0..SPANS {
-        // Both clients keep walking: each span asks for the next column, which the generation
-        // threads build and the sim sends, while the ticks go on.
-        let x = i32::try_from(span).expect("a few spans") + 1;
-        // The operator edits a chunk both clients follow; the sim applies it and tells them. A
-        // stone high above the ground also raises a height, so that the column's change, its
-        // digest and its heights' encoding are made too.
-        server.edit(VoxelPos::new(3 + x, 5, 7), LAMP).expect("the edit is allowed").expect("the voxel changes");
-        server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), STONE).expect("the edit is allowed");
-        assert_ne!(server.column_state(ColumnPos::new(0, 0)), UNTOUCHED, "a stone above the ground moved a height");
-        // Taking it away finds the top below it again, which the sim does by reading what it holds.
-        server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), AIR).expect("the edit is allowed");
-        let mut floor = i64::MAX;
-        for client in &mut clients {
-            walk_to(client, x);
-            floor = floor.min(group_live_bytes(Group::Network));
-        }
-        let until = Instant::now() + SPAN;
-        while Instant::now() < until {
-            for client in &mut clients {
-                keep_walking(client);
-            }
-            floor = floor.min(group_live_bytes(Group::Network));
-            std::thread::sleep(PUMP_INTERVAL);
-        }
-        network_floors.push(floor);
-    }
+    let spans = 2..=i32::try_from(SPANS).expect("a few spans") + 1;
+    let network_floors: Vec<_> = spans.map(|x| play_span(&server, &mut clients, x)).collect();
     let (sim, generation) = {
         let after = owned_threads_allocations();
         (after.0 - before.0, after.1 - before.1)
@@ -179,7 +183,8 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     let ticks = server.stats().ticks - ticks_before;
     println!(
         "steady play: {ticks} ticks with two clients walking; the sim made {sim} allocations, the generation \
-         threads {generation}; the network runtime's live bytes held at {network_floors:?}"
+         threads {generation}; the network runtime's live bytes held at {network_floors:?}, after {warmed_up} in \
+         the first span"
     );
     assert!(ticks > 0, "the server did not tick");
     for (client, from) in clients.iter_mut().zip(&started_at) {
