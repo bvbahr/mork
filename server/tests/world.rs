@@ -848,8 +848,13 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
     client.begin_world(&spec);
     client.look_from(start, shape);
-    let filled =
-        client.pump_until("the first view", |view| view.world.view_chunks > 0 && is_drawn(&view.world)).as_secs_f64();
+    let near = client
+        .pump_until("the near view", |view| {
+            view.world.near_chunks > 0 && view.world.near_meshed == view.world.near_chunks
+        })
+        .as_secs_f64();
+    let filled = near
+        + client.pump_until("the first view", |view| view.world.view_chunks > 0 && is_drawn(&view.world)).as_secs_f64();
     let first = client.view().world;
     let fill = (client.pump_timing(), server.stats().busy);
 
@@ -887,14 +892,15 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     let (pump, mesh, column) = (client.pump_timing(), client.mesh_timing(), client.column_timing());
     let stats = server.stop();
     println!(
-        "walk: a view of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for \
-         (pump {}; tick work {}); then walked {WALKED_CHUNKS} chunks at {FRAMES_PER_CHUNK} frames each: chunks of \
+        "walk: a view of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for, \
+         its {} near chunks {near:.2} s after (pump {}; tick work {}); then walked {WALKED_CHUNKS} chunks at {FRAMES_PER_CHUNK} frames each: chunks of \
          the view not drawn when each step ended {missing_at_step:?}, all drawn {frames_behind} frames after the \
          last; {} chunks let go, {} wanted and {} columns held at the end; pump {pump}; mesh jobs {mesh}; column \
          jobs {column}; peak {peak_kbit} kbit/s; tick work {}; off-tick work {}; answers dropped {}",
         first.view_chunks,
         client.session_bytes(),
         Tables::bytes(&spec).expect("the spec is accepted"),
+        first.near_chunks,
         fill.0,
         fill.1,
         world.chunks_let_go,

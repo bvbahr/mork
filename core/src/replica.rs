@@ -72,6 +72,11 @@ pub struct MorkWorldStats {
     pub view_chunks: u32,
     pub view_resident: u32,
     pub view_meshed: u32,
+    /// The same for the chunks of the view meshed voxel by voxel, the nearest: the ground a player
+    /// stands, walks and digs on, before the distance around it.
+    pub near_chunks: u32,
+    pub near_resident: u32,
+    pub near_meshed: u32,
     /// Chunks the client has let go.
     pub chunks_let_go: u64,
     /// Jobs whose chunk or column was let go while they were under way: work the workers were
@@ -397,8 +402,9 @@ struct View {
     horizontal: i32,
     vertical: i32,
     coarse_beyond: [u32; COARSE_LEVELS],
-    /// The chunks of the window that lie in the world.
+    /// The chunks of the window that lie in the world, and those of them meshed voxel by voxel.
     chunks: u32,
+    near: u32,
     /// The next chunk of the window to look at: its ring around the centre, and its place in the
     /// part of the window that ring bounds.
     ring: i32,
@@ -575,13 +581,16 @@ impl Replica {
             ..self.stats
         };
         if let Some(view) = self.view {
-            stats.view_chunks = view.chunks;
-            let places = self.tables.places.iter().zip(self.tables.entries.iter());
-            for (_, entry) in places.filter(|(place, _)| place.is_some_and(|pos| view.holds(pos))) {
-                let Some(held) = entry.resident else { continue };
+            (stats.view_chunks, stats.near_chunks) = (view.chunks, view.near);
+            for (pos, entry) in self.tables.places.iter().zip(self.tables.entries.iter()) {
+                let (Some(pos), Some(held)) = (pos.filter(|&pos| view.holds(pos)), entry.resident) else { continue };
+                let meshed = u32::from(entry.drawing.mesh.is_some_and(|mesh| mesh.version == held.state.version));
                 stats.view_resident += 1;
-                stats.view_meshed +=
-                    u32::from(entry.drawing.mesh.is_some_and(|mesh| mesh.version == held.state.version));
+                stats.view_meshed += meshed;
+                if view.level(pos) == 0 {
+                    stats.near_resident += 1;
+                    stats.near_meshed += meshed;
+                }
             }
         }
         stats
@@ -700,10 +709,12 @@ impl Replica {
         }) {
             return Ok(());
         }
-        let mut view = View { centre, horizontal, vertical, coarse_beyond, chunks: 0, ring: 0, at: 0 };
+        let mut view = View { centre, horizontal, vertical, coarse_beyond, chunks: 0, near: 0, ring: 0, at: 0 };
         let mut walk = view;
-        view.chunks = u32::try_from(std::iter::from_fn(|| walk.next()).filter(|pos| pos.in_world()).count())
-            .expect("the window fits the entries");
+        for pos in std::iter::from_fn(|| walk.next()).filter(|pos| pos.in_world()) {
+            view.chunks += 1;
+            view.near += u32::from(view.level(pos) == 0);
+        }
         self.view = Some(view);
         self.relevel(&view);
         Ok(())
@@ -1827,6 +1838,7 @@ mod tests {
             vertical: shape.vertical.cast_signed(),
             coarse_beyond: shape.coarse_beyond,
             chunks: 0,
+            near: 0,
             ring: 0,
             at: 0,
         }
@@ -1921,6 +1933,16 @@ mod tests {
             .expect("the view fits");
         replica.advance();
         assert_eq!((replica.stats().view_chunks, replica.stats().chunks_wanted), (18, 18));
+    }
+
+    #[test]
+    fn the_near_view_is_the_part_of_the_view_meshed_voxel_by_voxel() {
+        let mut replica = replica_of(&VIEW_SPEC);
+        let shape = MorkViewShape { coarse_beyond: [0, 1], ..MorkViewShape::cube(1) };
+        replica.look_from(ORIGIN, shape).expect("the view fits");
+        assert_eq!((replica.stats().view_chunks, replica.stats().near_chunks), (27, 1));
+        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
+        assert_eq!(replica.stats().near_chunks, 27, "a view that names no distance is near throughout");
     }
 
     #[test]
