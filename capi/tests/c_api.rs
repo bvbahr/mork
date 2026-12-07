@@ -29,7 +29,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ClientContent, Content, MAX_DRAWN_ACTORS, MovementContent, WorldContent};
+use mork_core::content::{ActorsContent, BodyContent, ClientContent, Content, MAX_DRAWN_ACTORS, WorldContent};
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
@@ -48,13 +48,14 @@ fn text_of(text: &[c_char]) -> String {
     unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().expect("the core writes UTF-8").to_string()
 }
 
-/// What the shipped content announces: what this client is, and what the stub server says.
+/// What the test content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(&content_folder()).expect("the shipped content announces")
+    MorkAnnouncement::of_this_build(&content_folder()).expect("the test content announces")
 }
 
+/// The test pack under the shipped local files, which the core's mechanisms are tested on.
 fn content_folder() -> std::path::PathBuf {
-    mork_test_support::content::compiled("base")
+    mork_test_support::content::compiled("test")
 }
 
 /// The player of the tests that join no server: a key in the target's temporary folder, made by
@@ -96,12 +97,12 @@ fn config() -> MorkConfig {
         remote_carry_ms: 250,
         blocks: world().table(),
         worldgen: world().worldgen,
-        movement: MovementContent::load(&content_folder()).expect("the shipped content loads"),
+        body: ActorsContent::load(&content_folder()).expect("the test pack's actors load").player_body(),
     }
 }
 
 fn world() -> WorldContent {
-    WorldContent::load(&content_folder()).expect("the shipped world loads")
+    WorldContent::load(&content_folder()).expect("the test world loads")
 }
 
 /// A zeroed block the size and alignment the core asks for.
@@ -613,8 +614,8 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no player placed");
 
     let place = |block, place| MorkBuild { at: [1, 2, 3], block, place, look: [0, -1, 0] };
-    let client = ClientContent::load(&content_folder()).expect("the shipped content loads");
-    let placed = client.place_block(&world().blocks).expect("the shipped client places a block of the world");
+    let client = ClientContent::load(&content_folder()).expect("the test content loads");
+    let placed = client.place_block(&world().blocks).expect("the test client places a block of the world");
     for (what, build) in [
         ("a block the world has not", place(u16::MAX, 1)),
         ("air placed", place(0, 1)),
@@ -675,8 +676,8 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
     assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
-    let reaching = |reach| MorkConfig { movement: MovementContent { reach, ..config().movement }, ..config() };
-    assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "movement content is checked");
+    let reaching = |reach| MorkConfig { body: BodyContent { reach, ..config().body }, ..config() };
+    assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the body is checked");
     assert_eq!(footprint(&reaching(1e6)).err(), Some(MorkResult::BadArgument), "past the chunks around a player");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
@@ -802,7 +803,8 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let mut kinds = 0;
     // SAFETY: the handle is live and `kinds` valid for a write.
     assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::Ok);
-    assert_eq!(kinds, 3);
+    let actors = ActorsContent::load(&content_folder()).expect("the test pack's actors load");
+    assert_eq!(kinds as usize, actors.kinds.len());
     let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_actor_mesh(core, 0, &raw mut mesh) }, MorkResult::Ok);
@@ -845,8 +847,8 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let (result, first) = spawn(1);
     assert_eq!(result, MorkResult::Ok);
     assert_eq!(spawn(kinds).0, MorkResult::BadArgument, "an unknown kind");
-    assert_eq!(spawn(2).0, MorkResult::Ok);
-    assert_eq!(spawn(0).0, MorkResult::NoRoom);
+    assert_eq!(spawn(0).0, MorkResult::Ok);
+    assert_eq!(spawn(1).0, MorkResult::NoRoom);
     // SAFETY: the handle is live; the camera is a reference or null.
     unsafe {
         assert_eq!(mork_core_actor_set_locomotion(core, first, 1.0, 0.5, 1), MorkResult::Ok);
@@ -862,7 +864,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(unsafe { mork_core_actors_view(core, view.as_mut_ptr()) }, MorkResult::Ok);
     // SAFETY: written on Ok.
     let view = unsafe { view.assume_init() };
-    assert_eq!((view.rows, view.kind_count, view.pumps), (2, 3, 1));
+    assert_eq!((view.rows, view.kind_count, view.pumps), (2, kinds, 1));
     // SAFETY: the view's arrays hold `rows` entries until the next actor call.
     let placement = unsafe { *view.placements };
     assert!(placement.offset.iter().all(|metres| metres.abs() < 1.0), "placed at the camera: {placement:?}");

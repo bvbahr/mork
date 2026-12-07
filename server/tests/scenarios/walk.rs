@@ -73,7 +73,7 @@ fn a_player_falls_to_the_ground_walks_and_is_stopped_by_a_wall() {
     assert_eq!(start.velocity[1], 0.0, "a player on the ground has no vertical speed");
 
     // A wall across the way ahead, a voxel thick, from below the feet to above the head.
-    let radius = f64::from(support::movement().radius);
+    let radius = f64::from(support::player_body().radius);
     let [vx, vy, vz] = voxel_of(&start.position);
     let wall_z = vz + 8;
     // An edit is answered once the sim has applied it, so the wall stands when the loop ends.
@@ -124,7 +124,7 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
     let player = client.player();
     let (from, to) = (metres(&start.position), metres(&player.position));
     let (face, far_end) = (f64::from(face) * voxel(), f64::from(face + LEDGE_DEPTH) * voxel());
-    assert!(to[2] > face + f64::from(support::movement().radius), "the player is at z {} short of the ledge", to[2]);
+    assert!(to[2] > face + f64::from(support::player_body().radius), "the player is at z {} short of the ledge", to[2]);
     assert!(to[2] < far_end, "the player walked off the ledge's far end, at z {}", to[2]);
     assert!(
         (to[1] - from[1] - voxel()).abs() < 1e-3,

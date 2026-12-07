@@ -144,18 +144,19 @@ pub(crate) fn test_block(name: &str) -> mork_core::world::block::BlockId {
 #[cfg(test)]
 pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
     use mork_core::announcement::MorkAnnouncement;
-    use mork_core::content::{Content, MovementContent};
+    use mork_core::content::{ActorsContent, Content};
 
     let folder = mork_test_support::content::compiled("test");
     let mut content = ServerContent::load(&folder).expect("the test content loads");
     change(&mut content);
+    let actors = ActorsContent::load(&folder).expect("the test pack's actors load");
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
         blocks: test_world().table(),
         worldgen: test_world().worldgen,
-        movement: MovementContent::load(&folder).expect("the test movement loads"),
-        player_kind: 0,
+        bodies: actors.bodies(),
+        player_kind: actors.player_kind(),
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,

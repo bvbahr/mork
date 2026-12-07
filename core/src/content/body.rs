@@ -1,11 +1,10 @@
 use serde::Deserialize;
 
-use super::{Content, PeerShared};
-use crate::identity::{Identified, IdentityHasher};
+use crate::identity::IdentityHasher;
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// How many chunks each way from its own an actor's step reads: its box and the step it takes are
-/// less than a chunk, which `MovementContent::check_for_tick` holds the content to.
+/// less than a chunk, which `BodyContent::check_for_tick` holds the content to.
 pub const STEP_REACH_CHUNKS: i32 = 1;
 
 /// The fastest any actor may move, in metres a second: past it a tick's step could leave the
@@ -23,14 +22,16 @@ pub const MAX_BODY_METRES: f32 = 4.0;
 #[allow(clippy::cast_precision_loss)] // 1 and 8
 pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
 
-/// `movement.json`: how an actor walks. `PeerShared`, because the client steps its own player with
-/// the same function the server does, to predict it, and a client whose values differed would
-/// predict a world the server does not make. Every value is tunable and none is structural.
-/// Plain data, so that the client hands the core the values its settings were loaded with.
+/// An actor kind's body (`KindContent::body`): how it walks, its size, its eyes and its reach.
+/// Shared with the peers like the rest of the kind, because the client steps its own player with
+/// the same function the server does, to predict it, and aims with the reach the server judges by:
+/// a client whose values differed would predict a world the server does not make. Every value is
+/// tunable and none is structural. Plain data, so that the client hands the core the player's body
+/// its settings were loaded with.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct MovementContent {
+pub struct BodyContent {
     /// Top speed on foot, in metres a second.
     pub walk_speed: f32,
     /// How fast the speed on the ground approaches the wanted one, in metres a second each second.
@@ -73,7 +74,7 @@ fn ranged(name: &str, value: f32, least: f32, most: f32) -> Result<(), String> {
     if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
 }
 
-impl MovementContent {
+impl BodyContent {
     /// Whether the actors can be held to the chunks around them at `tick_hz`: what an actor moves
     /// in a tick, and its box, must fit the chunk it is in and the one beside it.
     pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {
@@ -88,13 +89,9 @@ impl MovementContent {
         }
         Ok(())
     }
-}
 
-impl Content for MovementContent {
-    const FILE: &'static str = "movement.json";
-    type Scope = PeerShared;
-
-    fn validate(&self) -> Result<(), String> {
+    /// Fails with the reason when a value is outside what the code can run.
+    pub fn validate(&self) -> Result<(), String> {
         ranged("walk_speed", self.walk_speed, LEAST_RATE, MAX_SPEED_METRES)?;
         ranged("ground_acceleration", self.ground_acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?;
         ranged("air_acceleration", self.air_acceleration, 0.0, MAX_ACCELERATION_METRES)?;
@@ -107,26 +104,11 @@ impl Content for MovementContent {
         ranged("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
         ranged("step_height", self.step_height, 0.0, self.height / 2.0)
     }
-}
 
-impl Identified for MovementContent {
-    fn feed_structural(&self, _into: &mut IdentityHasher) {
-        let Self {
-            walk_speed: _,
-            ground_acceleration: _,
-            air_acceleration: _,
-            gravity: _,
-            jump_speed: _,
-            terminal_speed: _,
-            step_height: _,
-            radius: _,
-            height: _,
-            eye_height: _,
-            reach: _,
-        } = self;
-    }
-
-    fn feed_tunable(&self, into: &mut IdentityHasher) {
+    /// Feeds every value, each a tunable, into the identities of the actors content that holds the
+    /// body. Destructured without `..`, as `identity::Identified` asks, so that a field added does
+    /// not compile until it is fed.
+    pub fn feed_tunable(&self, into: &mut IdentityHasher) {
         let Self {
             walk_speed,
             ground_acceleration,

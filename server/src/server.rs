@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MovementContent, ServerContent};
+use mork_core::content::{BodyTable, ServerContent};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
@@ -41,9 +41,10 @@ pub struct ServerOptions {
     pub blocks: MorkBlockTable,
     /// What the terrain is generated from, besides its seed.
     pub worldgen: MorkWorldgen,
-    /// How actors walk, which the clients that predict their own player share.
-    pub movement: MovementContent,
-    /// The actors content's number of the kind players are drawn as.
+    /// Each actor kind's body, by which its actors move and build; the clients that predict and
+    /// aim for their own player share the player's.
+    pub bodies: BodyTable,
+    /// The actors content's number of the kind every player is.
     pub player_kind: u8,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
@@ -78,7 +79,7 @@ impl Server {
     /// Starts the server, which proves to every client that it holds the key of `identity`.
     pub fn start(options: ServerOptions, identity: &Credential) -> io::Result<Self> {
         options
-            .movement
+            .bodies
             .check_for_tick(options.content.tick_hz)
             .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
         let Block { shared, sim, generators } = Block::allocate(&options);

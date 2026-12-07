@@ -1,7 +1,38 @@
-// The monsters, each drawn as a model of the asset pack the actors name.
+// The monsters, each drawn as a model of the asset pack the actors name, with a body of the size
+// its model is drawn at and the speed its model's run is drawn for.
 {
   actors: {
-    bogling: { model: 'bogling' },
-    gorehorn: { model: 'gorehorn' },
+    bogling: {
+      model: 'bogling',
+      body: {
+        walk_speed: 2.8,
+        ground_acceleration: 30.0,
+        air_acceleration: 4.0,
+        gravity: 24.0,
+        jump_speed: 6.0,
+        terminal_speed: 50.0,
+        step_height: 0.6,
+        radius: 0.35,
+        height: 1.8,
+        eye_height: 1.6,
+        reach: 1.5,
+      },
+    },
+    gorehorn: {
+      model: 'gorehorn',
+      body: {
+        walk_speed: 1.4,
+        ground_acceleration: 20.0,
+        air_acceleration: 2.0,
+        gravity: 24.0,
+        jump_speed: 4.0,
+        terminal_speed: 50.0,
+        step_height: 0.6,
+        radius: 0.5,
+        height: 2.2,
+        eye_height: 1.95,
+        reach: 2.0,
+      },
+    },
   },
 }

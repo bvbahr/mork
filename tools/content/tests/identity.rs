@@ -1,0 +1,65 @@
+//! Which change of content moves which identity (D-2SMYAVH65PNJUJ37, D-4LRBHAGACUTIZZP6): tuning a
+//! value keeps the structural identity, by which saves and caches are kept, and changes the full
+//! digest, which the handshake compares; a change of what stored data or generation depends on
+//! moves the structural identity. Each change is an overlay of the test set stating only itself.
+
+mod support;
+
+use mork_core::announcement::MorkAnnouncement;
+use mork_core::identity::MorkContentIdentity;
+use mork_test_support::Scratch;
+
+/// The identities of the test set with `changes` laid over it.
+fn identities(scratch: &Scratch, name: &str, changes: &str) -> MorkContentIdentity {
+    let folder = support::overlaid(scratch.path(), name, changes).unwrap_or_else(|why| panic!("{name}: {why}"));
+    MorkAnnouncement::of_this_build(&folder).unwrap_or_else(|why| panic!("{name}: {why}")).content
+}
+
+#[test]
+fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
+    let scratch = Scratch::new("identity-tuned");
+    let base = identities(&scratch, "base", "{}");
+    let tuned = [
+        ("walk_speed", "{ 'actors.json': { kinds: { 'mork.test:player': { body: { walk_speed: 6.0 } } } } }"),
+        ("eye_height", "{ 'actors.json': { kinds: { 'mork.test:crawler': { body: { eye_height: 0.7 } } } } }"),
+        ("player", "{ 'actors.json': { player: 'mork.test:crawler' } }"),
+        ("emission", "{ 'blocks.json': { 'mork.test:lamp': { emission: 13 } } }"),
+        ("solid", "{ 'blocks.json': { 'mork.test:glass': { solid: false } } }"),
+        ("colour", "{ 'blocks.json': { 'mork.test:stone': { colour: [1, 2, 3] } } }"),
+        ("release", "{ 'assets.json': { release: 'v9' } }"),
+    ];
+    for (name, changes) in tuned {
+        let identities = identities(&scratch, name, changes);
+        assert_eq!(identities.structural, base.structural, "{name} is tuning");
+        assert_ne!(identities.full, base.full, "{name} is content a peer shares");
+    }
+    let local = identities(&scratch, "local", "{ 'server.json': { idle_timeout_ms: 2000 } }");
+    assert_eq!(local, base, "a server's own settings are no peer's concern");
+}
+
+#[test]
+fn a_structural_change_moves_the_structural_identity() {
+    let scratch = Scratch::new("identity-structural");
+    let base = identities(&scratch, "base", "{}");
+    let structural = [
+        // Where sky light starts, which a saved column's heights follow.
+        ("opaque", "{ 'blocks.json': { 'mork.test:lamp': { opaque: true, emission: 0 } } }"),
+        // A block first by name renumbers every block after it.
+        (
+            "added block",
+            "{ 'blocks.json': { 'mork.a:first': overlay.new({ opaque: true, emission: 0, solid: true, colour: [1, 2, 3] }) } }",
+        ),
+        ("shape", "{ 'worldgen.json': { shape: { storey: 9 } } }"),
+        ("role", "{ 'worldgen.json': { roles: { surface: 'mork.test:stone' } } }"),
+        // A kind first by name renumbers every kind after it; a model is what a kind is drawn as.
+        (
+            "added kind",
+            "{ 'actors.json': { kinds: { 'mork.a:first': overlay.new(test['actors.json'].kinds['mork.test:player']) } } }",
+        ),
+        ("model", "{ 'actors.json': { kinds: { 'mork.test:player': { model: 'bogling' } } } }"),
+        ("packs", "{ 'assets.json': { packs: ['skelly.bestiary', 'more'] } }"),
+    ];
+    for (name, changes) in structural {
+        assert_ne!(identities(&scratch, name, changes).structural, base.structural, "{name} is structural");
+    }
+}

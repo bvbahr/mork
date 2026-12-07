@@ -21,7 +21,7 @@ use mork_capi::state::{
 use mork_capi::timings::MorkTiming;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{ActorsContent, ClientContent, Content, MovementContent, ServerContent, WorldContent};
+use mork_core::content::{ActorsContent, BodyContent, ClientContent, Content, ServerContent, WorldContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -54,9 +54,15 @@ fn content_folder() -> PathBuf {
     std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("base"), PathBuf::from)
 }
 
-/// How the scenarios' actors move, from the content they run on.
-pub fn movement() -> MovementContent {
-    MovementContent::load(&content_folder()).expect("the shipped movement loads")
+/// The actors of the content the scenarios run on.
+fn actors() -> &'static ActorsContent {
+    static ACTORS: std::sync::OnceLock<ActorsContent> = std::sync::OnceLock::new();
+    ACTORS.get_or_init(|| ActorsContent::load(&content_folder()).expect("the shipped actors load"))
+}
+
+/// The body of the scenarios' players, from the content they run on.
+pub fn player_body() -> BodyContent {
+    actors().player_body()
 }
 
 /// The world of the content the scenarios run on.
@@ -194,7 +200,7 @@ impl ScriptedClient {
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: world().table(),
             worldgen: world().worldgen,
-            movement: movement(),
+            body: player_body(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
@@ -620,8 +626,8 @@ fn start_server_on(
         content,
         blocks: world().table(),
         worldgen: world().worldgen,
-        movement: movement(),
-        player_kind: ActorsContent::load(&content_folder()).expect("the shipped actors load").player_kind(),
+        bodies: actors().bodies(),
+        player_kind: actors().player_kind(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

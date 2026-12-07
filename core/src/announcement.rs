@@ -5,9 +5,7 @@
 
 use std::path::Path;
 
-use crate::content::{
-    ActorsContent, AssetsContent, BlocksContent, Content, ContentError, MovementContent, WorldgenContent,
-};
+use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError, WorldgenContent};
 use crate::identity::{
     BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity, STRUCTURAL_SCHEMA,
 };
@@ -67,7 +65,6 @@ impl MorkAnnouncement {
     pub fn of_this_build(folder: &Path) -> Result<Self, ContentError> {
         let assets = AssetsContent::load(folder)?;
         let actors = ActorsContent::load(folder)?;
-        let movement = MovementContent::load(folder)?;
         let blocks = BlocksContent::load(folder)?;
         let worldgen = WorldgenContent::load(folder)?;
         let mut structural = IdentityHasher::new();
@@ -76,14 +73,12 @@ impl MorkAnnouncement {
         worldgen.feed_structural(&mut structural);
         assets.feed_structural(&mut structural);
         actors.feed_structural(&mut structural);
-        movement.feed_structural(&mut structural);
         // The full digest continues from the structural one, so it covers everything it does.
         let mut full = structural;
         blocks.feed_tunable(&mut full);
         worldgen.feed_tunable(&mut full);
         assets.feed_tunable(&mut full);
         actors.feed_tunable(&mut full);
-        movement.feed_tunable(&mut full);
         let mut packs = [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS];
         for (field, name) in packs.iter_mut().zip(&assets.packs) {
             field[..name.len()].copy_from_slice(name.as_bytes());
@@ -201,87 +196,6 @@ mod tests {
             theirs.content.structural += 1;
         };
         assert_eq!(skewed(everything), Some(JoinRefusal::ProtocolVersion));
-    }
-
-    #[test]
-    fn tuning_keeps_the_structural_identity_and_a_change_of_structure_moves_it() {
-        /// A scratch folder that goes when the test ends, by a panic too.
-        struct Scratch(std::path::PathBuf);
-        impl Drop for Scratch {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-
-        let shipped_folder = crate::content::tests_support::shipped();
-        let shipped = shipped();
-        let scratch = Scratch(std::env::temp_dir().join(format!("mork-announcement-{}", std::process::id())));
-        let folder = &scratch.0;
-        std::fs::create_dir_all(folder).expect("a scratch folder");
-        for file in [ActorsContent::FILE, MovementContent::FILE, BlocksContent::FILE, WorldgenContent::FILE] {
-            std::fs::copy(shipped_folder.join(file), folder.join(file)).expect("the shipped file");
-        }
-        let announce = |file: &str, text: &str| {
-            std::fs::write(folder.join(file), text).expect("the scratch file");
-            MorkAnnouncement::of_this_build(folder).expect("the content announces")
-        };
-        let assets = |text| announce(AssetsContent::FILE, text);
-        let retuned = assets(r#"{"release": "v9", "packs": ["skelly.bestiary"], "models": ["shambler"]}"#);
-        assert_eq!(retuned.content.structural, shipped.content.structural);
-        assert_ne!(retuned.content.full, shipped.content.full);
-        let extended =
-            assets(r#"{"release": "v0.16.0", "packs": ["skelly.bestiary", "more"], "models": ["shambler"]}"#);
-        assert_ne!(extended.content.structural, shipped.content.structural);
-        assert!(extended.pack_names().eq(["skelly.bestiary", "more"]));
-
-        let movement = std::fs::read_to_string(shipped_folder.join(MovementContent::FILE)).expect("shipped movement");
-        let faster = announce(MovementContent::FILE, &movement.replace("\"walk_speed\": 5.0", "\"walk_speed\": 6.0"));
-        assert_ne!(faster.content.full, shipped.content.full, "a peer that predicts with a speed must share it");
-
-        assets(&std::fs::read_to_string(shipped_folder.join(AssetsContent::FILE)).expect("the shipped assets"));
-        let shipped_json = |file: &str| -> serde_json::Value {
-            serde_json::from_str(&std::fs::read_to_string(shipped_folder.join(file)).expect("read"))
-                .expect("the shipped file is JSON")
-        };
-        let actors = ActorsContent::load(&shipped_folder).expect("the shipped actors load");
-        // A kind first by key renumbers every kind after it; a model is what a kind is drawn as.
-        let mut renumbered = shipped_json(ActorsContent::FILE);
-        renumbered["kinds"]["a.first:kind"] = serde_json::json!({"model": "shambler"});
-        let mut redrawn = shipped_json(ActorsContent::FILE);
-        redrawn["kinds"][&actors.player]["model"] = "bogling".into();
-        for changed in [renumbered, redrawn] {
-            let changed = announce(ActorsContent::FILE, &changed.to_string());
-            assert_ne!(changed.content.structural, shipped.content.structural);
-        }
-        announce(ActorsContent::FILE, &shipped_json(ActorsContent::FILE).to_string());
-        let blocks = shipped_json(BlocksContent::FILE);
-        let (lamp, _) = blocks.as_object().expect("keyed").iter().find(|(_, b)| b["emission"] != 0).expect("a lamp");
-        // Tuning (D-4LRBHAGACUTIZZP6): what a block emits, whether it stops an actor, its colour.
-        for (field, value) in
-            [("emission", 13.into()), ("solid", false.into()), ("colour", serde_json::json!([1, 2, 3]))]
-        {
-            let mut tuned = blocks.clone();
-            tuned[lamp][field] = value;
-            let tuned = announce(BlocksContent::FILE, &tuned.to_string());
-            assert_eq!(tuned.content.structural, shipped.content.structural, "{field} is tuning");
-            assert_ne!(tuned.content.full, shipped.content.full, "{field} is content a peer shares");
-        }
-        let mut shaded = blocks.clone();
-        shaded[lamp]["opaque"] = true.into();
-        shaded[lamp]["emission"] = 0.into();
-        let shaded = announce(BlocksContent::FILE, &shaded.to_string());
-        assert_ne!(shaded.content.structural, shipped.content.structural, "where sky light starts is structural");
-        let mut added = blocks.clone();
-        added["mork.test:marble"] = blocks[lamp].clone();
-        let added = announce(BlocksContent::FILE, &added.to_string());
-        assert_ne!(added.content.structural, shipped.content.structural, "a new block renumbers the palette");
-        assert_eq!(added.block_kinds, shipped.block_kinds + 1);
-
-        announce(BlocksContent::FILE, &blocks.to_string());
-        let mut worldgen = shipped_json(WorldgenContent::FILE);
-        worldgen["shape"]["storey"] = 9.into();
-        let taller = announce(WorldgenContent::FILE, &worldgen.to_string());
-        assert_ne!(taller.content.structural, shipped.content.structural, "terrain is structural");
     }
 
     #[test]

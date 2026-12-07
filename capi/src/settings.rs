@@ -7,8 +7,8 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent, UiContent,
-    UiLookContent, ViewContent, WorldContent,
+    ActorsContent, BlocksContent, BodyContent, ClientContent, Content, ContentError, MS_PER_SECOND, RefusalContent,
+    UiContent, UiLookContent, ViewContent, WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
@@ -92,11 +92,12 @@ pub struct MorkSettings {
     pub remote_carry_ms: u32,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
-    /// How an actor walks, and where its eyes are, which the view looks out from: goes into
-    /// `MorkConfig`, for the core to aim from the player's eyes as the server judges. Its fields
-    /// keep the names of `movement.json`, which the content is read from and a modder edits, so
-    /// their units are in their docs rather than in a suffix: `eye_height` and `reach` are metres.
-    pub movement: MovementContent,
+    /// The player's body: how it walks, and where its eyes are, which the view looks out from.
+    /// Goes into `MorkConfig`, for the core to aim from the player's eyes as the server judges.
+    /// Its fields keep the names of the body in `actors.json`, which the content is read from and
+    /// a modder edits, so their units are in their docs rather than in a suffix: `eye_height` and
+    /// `reach` are metres.
+    pub body: BodyContent,
     /// The block the player places.
     pub place_block: u16,
     pub window_width: u32,
@@ -229,20 +230,20 @@ impl MorkSettings {
         let client = ClientContent::load(folder)?;
         let refusals = RefusalContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
-        let movement = MovementContent::load(folder)?;
+        let body = ActorsContent::load(folder)?.player_body();
         let world = WorldContent::load(folder)?;
         let place_block = client.place_block(&world.blocks).map_err(|error| {
             ContentError::Invalid(format!("{}: {error}", folder.join(ClientContent::FILE).display()))
         })?;
         let view = ViewContent::load(folder)?;
-        Ok(Self::from_content(&client, &refusals, local, &movement, &world, place_block, &view))
+        Ok(Self::from_content(&client, &refusals, local, body, &world, place_block, &view))
     }
 
     fn from_content(
         content: &ClientContent,
         refusals: &RefusalContent,
         local: MorkContentIdentity,
-        movement: &MovementContent,
+        body: BodyContent,
         world: &WorldContent,
         place_block: BlockId,
         view: &ViewContent,
@@ -267,7 +268,7 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
-            movement: *movement,
+            body,
             place_block,
             window_width: content.window.width,
             window_height: content.window.height,

@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 mod actors;
 mod assets;
 mod blocks;
+mod body;
 mod client;
-mod movement;
 mod refusals;
 mod server;
 mod ui;
@@ -21,8 +21,8 @@ mod worldgen;
 pub use actors::*;
 pub use assets::*;
 pub use blocks::*;
+pub use body::*;
 pub use client::*;
-pub use movement::*;
 pub use refusals::*;
 pub use server::*;
 pub use ui::*;
@@ -113,12 +113,12 @@ fn entry_key(what: &str, key: &str) -> Result<(), String> {
     }
 }
 
-/// What the core's own tests read of the shipped content.
+/// What the core's own tests read of the shipped content and of the test pack.
 #[cfg(test)]
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
 
-    use super::WorldContent;
+    use super::{ActorsContent, BodyContent, Content, WorldContent};
     use crate::world::block::{BlockId, MorkBlockTable};
 
     pub fn shipped() -> std::path::PathBuf {
@@ -132,6 +132,16 @@ pub(crate) mod tests_support {
         WORLD.get_or_init(|| {
             WorldContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's world loads")
         })
+    }
+
+    /// The test pack's actors.
+    pub fn test_actors() -> ActorsContent {
+        ActorsContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's actors load")
+    }
+
+    /// The body of the test pack's player.
+    pub fn test_body() -> BodyContent {
+        test_actors().player_body()
     }
 
     /// The test pack's block `name`.
@@ -150,7 +160,7 @@ pub(crate) mod tests_support {
 
 #[cfg(test)]
 mod tests {
-    use super::tests_support::shipped;
+    use super::tests_support::{shipped, test_body};
     use super::*;
 
     #[test]
@@ -167,19 +177,25 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_movement_fits_the_chunks_held_around_an_actor() {
+    fn every_shipped_body_fits_the_chunks_held_around_an_actor() {
         let shipped = shipped();
-        let movement = MovementContent::load(&shipped).expect("the shipped movement loads");
+        let bodies = ActorsContent::load(&shipped).expect("the shipped actors load").bodies();
         let server = ServerContent::load(&shipped).expect("the shipped server content loads");
-        assert!(movement.check_for_tick(server.tick_hz).is_ok());
-        assert!(movement.check_for_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
-        let towering = MovementContent { height: 3.0, ..movement };
+        assert!(bodies.check_for_tick(server.tick_hz).is_ok());
+    }
+
+    #[test]
+    fn a_body_is_held_to_the_chunks_around_it_and_to_one_that_can_move() {
+        let body = test_body();
+        assert!(body.check_for_tick(30).is_ok());
+        assert!(body.check_for_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
+        let towering = BodyContent { height: 3.0, ..body };
         assert!(towering.validate().is_ok());
-        assert!(MovementContent { step_height: 2.0, ..movement }.validate().is_err(), "a step is below the knees");
-        assert!(MovementContent { walk_speed: 0.0, ..movement }.validate().is_err());
-        assert!(MovementContent { reach: 6.0, ..movement }.validate().is_ok());
-        assert!(MovementContent { reach: 7.0, ..movement }.validate().is_err(), "past the chunks held around it");
-        assert!(MovementContent { reach: 0.0, ..movement }.validate().is_err());
+        assert!(BodyContent { step_height: 2.0, ..body }.validate().is_err(), "a step is below the knees");
+        assert!(BodyContent { walk_speed: 0.0, ..body }.validate().is_err());
+        assert!(BodyContent { reach: 6.0, ..body }.validate().is_ok());
+        assert!(BodyContent { reach: 7.0, ..body }.validate().is_err(), "past the chunks held around it");
+        assert!(BodyContent { reach: 0.0, ..body }.validate().is_err());
     }
 
     #[test]

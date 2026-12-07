@@ -17,7 +17,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{Content, MAX_THREADS, MAX_WORKER_THREADS, MovementContent, check_remote_easing};
+use mork_core::content::{BodyContent, MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -81,9 +81,9 @@ pub struct MorkConfig {
     pub blocks: MorkBlockTable,
     /// What the world's generator places, from `MorkSettings::worldgen`; covered by `local` too.
     pub worldgen: MorkWorldgen,
-    /// How the player's body moves and where its eyes are, from `MorkSettings::movement`; the
-    /// content identity covers it, as the server judges builds by the same.
-    pub movement: MovementContent,
+    /// How the player's body moves and where its eyes are, from `MorkSettings::body`; the content
+    /// identity covers it, as the server judges builds by the same.
+    pub body: BodyContent,
 }
 
 /// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
@@ -474,7 +474,8 @@ pub struct CoreApi {
     timings: &'static Timings,
     blocks: MorkBlockTable,
     worldgen: MorkWorldgen,
-    movement: MovementContent,
+    /// The player's body, which the player aims with.
+    body: BodyContent,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
 }
@@ -488,7 +489,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
     let world_fault = config.blocks.fault().is_some() || config.worldgen.fault(&config.blocks).is_some();
-    if world_fault || config.movement.validate().is_err() {
+    if world_fault || config.body.validate().is_err() {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -586,7 +587,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             timings,
             blocks: config.blocks,
             worldgen: config.worldgen,
-            movement: config.movement,
+            body: config.body,
             pins: Some(pins.clone()),
         };
         addr_of_mut!((*at).api).write(api);
@@ -848,7 +849,7 @@ impl CoreApi {
         if self.view.player.tick == 0 {
             return Err(MorkResult::BadState);
         }
-        Ok(build::aim_from(&self.movement, &self.blocks, &self.view.player.position, look, |at| replica.block(at)))
+        Ok(build::aim_from(&self.body, &self.blocks, &self.view.player.position, look, |at| replica.block(at)))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.

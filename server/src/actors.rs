@@ -142,10 +142,12 @@ mod tests {
     use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
     use super::*;
+    use crate::block::test_options;
 
+    /// A player `x` m along from the origin.
     fn walker(x: f32) -> Actor {
         let position = MorkPosition { chunk: [0; 3], offset: [x, 0.0, 0.0] };
-        Actor { kind: 0, state: ActorState { position, ..ActorState::default() } }
+        Actor { kind: test_options(|_| {}).player_kind, state: ActorState { position, ..ActorState::default() } }
     }
 
     #[test]
