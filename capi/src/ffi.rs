@@ -103,9 +103,10 @@ unsafe fn enter(core: *mut MorkCore, call: impl FnOnce(&mut CoreApi) -> MorkResu
     unsafe { live_core(core) }.map_or_else(|refusal| refusal, |core| call(unsafe { CoreApi::of(core) }))
 }
 
-/// Reads the client's content from `content_dir` into `out`. On `MorkResult_BadContent`, `why`
-/// (when not null) holds the reason as a NUL-terminated string, cut short to `why_len` bytes at a
-/// character boundary. `out` is written only on `MorkResult_Ok`.
+/// Reads the client's content from `content_dir` into `out`, which is written only on
+/// `MorkResult_Ok`. `why` (when not null) is written on every return, as a NUL-terminated string
+/// cut short to `why_len` bytes at a character boundary: the reason on `MorkResult_BadContent`,
+/// empty otherwise.
 ///
 /// # Safety
 /// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write, and
@@ -119,6 +120,8 @@ pub unsafe extern "C" fn mork_core_load_settings(
     why_len: usize,
 ) -> MorkResult {
     panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
     // SAFETY: the caller promises a null or NUL-terminated string.
     let Some(folder) = (unsafe { path_arg(content_dir) }) else {
         return MorkResult::BadArgument;
@@ -137,8 +140,9 @@ pub unsafe extern "C" fn mork_core_load_settings(
 
 /// Reads the UI mod from `content_dir`: its settings into `out`, and its script's text into
 /// `script`, which must hold `MORK_UI_SCRIPT_BYTES`; `out->script_bytes` says how much of it the
-/// text takes, with no NUL after it. On `MorkResult_BadContent`, `why` holds the reason as
-/// `mork_core_load_settings` writes it. `out` and `script` are written only on `MorkResult_Ok`.
+/// text takes, with no NUL after it. `why` is written as `mork_core_load_settings` writes it: the
+/// reason on `MorkResult_BadContent`, empty otherwise. `out` and `script` are written only on
+/// `MorkResult_Ok`.
 ///
 /// # Safety
 /// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write,
@@ -155,6 +159,8 @@ pub unsafe extern "C" fn mork_core_load_ui(
     why_len: usize,
 ) -> MorkResult {
     panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
     // SAFETY: the caller promises a null or NUL-terminated string.
     let Some(folder) = (unsafe { path_arg(content_dir) }) else {
         return MorkResult::BadArgument;
@@ -191,7 +197,8 @@ unsafe fn path_arg<'a>(text: *const c_char) -> Option<&'a Path> {
 }
 
 /// Writes `text` to `why` (when not null) as a NUL-terminated string, cut short to `why_len`
-/// bytes at a character boundary.
+/// bytes at a character boundary. Each call that takes a `why` writes it on every return, empty
+/// first, so that a caller never reads bytes the core left unwritten.
 ///
 /// # Safety
 /// `why` must be null or valid for writes of `why_len` bytes.
@@ -230,12 +237,14 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// Initialises the core inside the client's block, starts its runtime and stores its handle in
 /// `out`, which is written only on `MorkResult_Ok`. One core lives per process: a second init
 /// before the first is shut down is `MorkResult_AlreadyLive`. The calling thread becomes the only
-/// one that may call the API.
+/// one that may call the API. `why` is written as `mork_core_load_settings` writes it: on
+/// `MorkResult_NoIdentity`, what the player is to be told of their key (which file, what is wrong
+/// with it, and what they can do), empty otherwise.
 ///
 /// # Safety
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
 /// be null or valid, with a null or NUL-terminated `crash_log_path` and `identity_dir`; `out` null
-/// or valid for a write.
+/// or valid for a write; `why` null or valid for writes of `why_len` bytes.
 #[must_use = "a refusal means there is no core and `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_init(
@@ -243,8 +252,12 @@ pub unsafe extern "C" fn mork_core_init(
     len: usize,
     config: *const MorkConfig,
     out: *mut *mut MorkCore,
+    why: *mut c_char,
+    why_len: usize,
 ) -> MorkResult {
     panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
     // SAFETY: the caller guarantees validity.
     let Some(config) = (unsafe { config.as_ref() }) else {
         return MorkResult::BadArgument;
@@ -264,13 +277,20 @@ pub unsafe extern "C" fn mork_core_init(
     }
     // SAFETY: the caller guarantees the block.
     let started = unsafe { state::init(block.as_ptr().cast(), len, config) };
-    if started.is_ok() {
-        OWNS_CORE.set(true);
-    } else {
-        LIVE.store(null_mut(), Release);
-    }
+    let started = match started {
+        Ok(core) => {
+            OWNS_CORE.set(true);
+            Ok(core.as_ptr())
+        }
+        Err(refusal) => {
+            LIVE.store(null_mut(), Release);
+            // SAFETY: from the caller.
+            unsafe { explain(why, why_len, &refusal.why) };
+            Err(refusal.result)
+        }
+    };
     // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, started.map(NonNull::as_ptr)) }
+    unsafe { deliver(out, started) }
 }
 
 /// Starts connecting to `address`, "ip:port". Progress shows in the view after pumps.
@@ -307,8 +327,42 @@ pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: bool) -> 
     unsafe { enter(core, |api| api.trust(trusted)) }
 }
 
+/// Starts forgetting the key the player trusted at `address`, "ip:port", so that the next join
+/// there asks them whether to trust the key the server offers, as on first use. It is for a player
+/// who has heard from the server's operator that its key changed: a changed key is refused, never
+/// asked about. The known servers file is read and written on the core's runtime, never on the
+/// calling thread: the view is `MorkConnState_Forgetting`, and after pumps `MorkConnState_Forgotten`,
+/// or `MorkConnState_Failed` with `MorkFailure_Pins` when the file could not be read or written,
+/// which then is left as it was. An address with no key pinned has none to forget, and ends
+/// `Forgotten` too.
+///
+/// Only between joins: in the states `mork_core_connect` takes (`Idle`, `Closed`, `Failed`,
+/// `Declined`, `Untrusted`, `Replaced`, `Forgotten`) with no session's block in the core's hands;
+/// otherwise `MorkResult_BadState`, so no join is ever in flight while the file changes.
+/// `MorkResult_BadArgument` when `address` is null or not "ip:port"; `MorkResult_QueueFull` when
+/// the runtime's queue is full, to pump and retry.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `address` must be null or a
+/// NUL-terminated string.
+#[must_use = "a refusal means nothing is being forgotten"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_forget_server(core: *mut MorkCore, address: *const c_char) -> MorkResult {
+    panic_hook::install();
+    if address.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises a NUL-terminated string.
+    let text = unsafe { CStr::from_ptr(address) };
+    let Some(address) = text.to_str().ok().and_then(|text| SocketAddr::from_str(text).ok()) else {
+        return MorkResult::BadArgument;
+    };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.forget_server(address)) }
+}
+
 /// Writes the path of the player's known servers file to `out`, NUL-terminated: the file the player
-/// is to mend by hand when it is damaged (`MorkFailure_Pins`) or holds a key they no longer trust.
+/// is to mend by hand when it is damaged (`MorkFailure_Pins`).
 /// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` too small.
 ///
 /// # Safety
@@ -407,8 +461,8 @@ pub unsafe extern "C" fn mork_core_session_footprint(
 }
 
 /// What the content block must be like for the content in `content_dir` and the unpacked assets in
-/// `assets_dir`, stored in `out` on `MorkResult_Ok`. On `MorkResult_BadContent`, `why` holds the
-/// reason as `mork_core_load_settings` writes it.
+/// `assets_dir`, stored in `out` on `MorkResult_Ok`. `why` is written as `mork_core_load_settings`
+/// writes it: the reason on `MorkResult_BadContent`, empty otherwise.
 ///
 /// # Safety
 /// `content_dir` and `assets_dir` must be null or NUL-terminated strings; `out` null or valid for
@@ -423,6 +477,8 @@ pub unsafe extern "C" fn mork_core_content_footprint(
     why_len: usize,
 ) -> MorkResult {
     panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
     // SAFETY: the caller promises null or NUL-terminated strings.
     let (Some(content_dir), Some(assets_dir)) = (unsafe { path_arg(content_dir) }, unsafe { path_arg(assets_dir) })
     else {
@@ -443,7 +499,8 @@ pub unsafe extern "C" fn mork_core_content_footprint(
 /// Loads the actor kinds the content names from the unpacked assets into `block`, sized by
 /// `mork_core_content_footprint`. The block stays the core's until `mork_core_content_release`
 /// succeeds or `mork_core_shutdown` returns. A second load before a release is
-/// `MorkResult_BadState`; on `MorkResult_BadContent` and the others, `why` holds the reason.
+/// `MorkResult_BadState`. `why` is written as `mork_core_load_settings` writes it: the reason when
+/// the content could not be loaded, empty otherwise.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `block` valid for `len` bytes; the
@@ -460,6 +517,8 @@ pub unsafe extern "C" fn mork_core_content_load(
     why_len: usize,
 ) -> MorkResult {
     panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
     // SAFETY: the caller promises null or NUL-terminated strings.
     let (Some(content_dir), Some(assets_dir)) = (unsafe { path_arg(content_dir) }, unsafe { path_arg(assets_dir) })
     else {

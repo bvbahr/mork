@@ -40,7 +40,7 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 11;
+pub const MORK_API_VERSION: u32 = 12;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -163,6 +163,20 @@ pub enum MorkResult {
     NoIdentity = 14,
 }
 
+/// A refusal, and what the player is told of it where the code alone would not say enough to act
+/// on: empty otherwise.
+#[derive(Debug)]
+pub struct Refusal {
+    pub result: MorkResult,
+    pub why: String,
+}
+
+impl From<MorkResult> for Refusal {
+    fn from(result: MorkResult) -> Self {
+        Self { result, why: String::new() }
+    }
+}
+
 /// Why a join was refused, as the core's `JoinRefusal` with a value for "not refused", so that a
 /// view can hold it always. The codes are the wire's, and index the client's refusal texts.
 #[repr(u32)]
@@ -213,6 +227,8 @@ pub enum MorkConnState {
     Closing = 3,
     /// The session ended in an orderly way.
     Closed = 4,
+    /// A join or a session, or a forget asked between sessions, ended badly: the view's `failure`
+    /// says how. The client may connect, or forget, again.
     Failed = 5,
     /// The join was refused: the view's `refusal` says why, and its `announcement` is what the
     /// server announced when it got that far. Nothing is wrong, and the client may connect again.
@@ -226,6 +242,13 @@ pub enum MorkConnState {
     /// The server ended the session because the player joined it again from another client, which
     /// plays their character now. The client may connect again, and take it back.
     Replaced = 9,
+    /// The key pinned to the address `mork_core_forget_server` named is being forgotten. It ends
+    /// `Forgotten`, or `Failed` with `MorkFailure_Pins` when the known servers file could not be
+    /// read or written, which is then left as it was.
+    Forgetting = 10,
+    /// The key pinned to the address is forgotten: the next join there asks the player whether to
+    /// trust the key the server offers, as on first use. The client may connect again.
+    Forgotten = 11,
 }
 
 /// What the view's `trust` is about.
@@ -403,6 +426,7 @@ pub struct MorkPlayer {
 #[repr(C)]
 pub struct MorkView {
     pub state: MorkConnState,
+    /// How what the view's state names ended badly; `None` unless the state is `Failed`.
     pub failure: MorkFailure,
     /// The server's tick rate, from its welcome; 0 before.
     pub server_tick_hz: u32,
@@ -511,18 +535,20 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
     text.to_str().ok().map(PathBuf::from)
 }
 
-/// The player's key and pins, from the folder the config names.
+/// The player's key and pins, from the folder the config names. A key that cannot be used is
+/// refused with the reason, which names the file and says what the player can do about it.
 ///
 /// # Safety
 /// `config.identity_dir` must be null or a NUL-terminated string.
-unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), MorkResult> {
+unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), Refusal> {
     if config.identity_dir.is_null() {
-        return Err(MorkResult::BadArgument);
+        return Err(MorkResult::BadArgument.into());
     }
     // SAFETY: non-null, and the caller promises a NUL-terminated string.
     let text = unsafe { CStr::from_ptr(config.identity_dir) };
     let folder = PathBuf::from(text.to_str().map_err(|_| MorkResult::BadArgument)?);
-    let player = Credential::load_or_create(&folder.join(PLAYER_KEY)).map_err(|_| MorkResult::NoIdentity)?;
+    let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
+        .map_err(|error| Refusal { result: MorkResult::NoIdentity, why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
 }
 
@@ -532,12 +558,12 @@ unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), MorkResult
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
 /// returned core is shut down; `config.identity_dir` must be null or a NUL-terminated string.
-pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, MorkResult> {
+pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, Refusal> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
     let core = NonNull::new(block).ok_or(MorkResult::BadBlock)?.cast::<MorkCore>();
     if len < needed || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
-        return Err(MorkResult::BadBlock);
+        return Err(MorkResult::BadBlock.into());
     }
     // SAFETY: the caller guarantees the config's string.
     let (player, pins) = unsafe { identity(config) }?;
@@ -888,11 +914,13 @@ impl CoreApi {
         self.pool.timings()
     }
 
-    pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
-        // A session is released by the client's own request, never as a side effect of a call that
-        // can fail: the client ends it and waits for `Absent` before it connects again.
-        if self.runtime.is_none()
-            || !matches!(
+    /// Whether no join, session or forgetting is under way, so that the runtime takes the next
+    /// command that starts one. A session is released by the client's own request, never as a side
+    /// effect of a call that can fail: the client ends it and waits for `Absent` before it connects
+    /// again.
+    fn between_sessions(&self) -> bool {
+        self.runtime.is_some()
+            && matches!(
                 self.view.state,
                 MorkConnState::Idle
                     | MorkConnState::Closed
@@ -900,9 +928,13 @@ impl CoreApi {
                     | MorkConnState::Declined
                     | MorkConnState::Untrusted
                     | MorkConnState::Replaced
+                    | MorkConnState::Forgotten
             )
-            || self.view.session != MorkSessionState::Absent
-        {
+            && self.view.session == MorkSessionState::Absent
+    }
+
+    pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
+        if !self.between_sessions() {
             return MorkResult::BadState;
         }
         // Before the command, so a tick of the new session can never be wiped by it.
@@ -950,6 +982,22 @@ impl CoreApi {
     /// once the core is shut down.
     pub fn known_servers(&self) -> Option<&std::path::Path> {
         self.pins.as_deref().map(Pins::path)
+    }
+
+    /// Asks the runtime to forget the key pinned to `address`, so that the next join there asks the
+    /// player afresh, as on first use: the view is `Forgetting`, then `Forgotten`, or `Failed` with
+    /// `MorkFailure::Pins`. An address with no key pinned has nothing to forget, which is no
+    /// failure. Only between sessions, as a join, which judges the server by the pins, is.
+    pub fn forget_server(&mut self, address: SocketAddr) -> MorkResult {
+        if !self.between_sessions() {
+            return MorkResult::BadState;
+        }
+        if !self.shared.send_command(Command::Forget(address)) {
+            return MorkResult::QueueFull;
+        }
+        // The session before is over: its server, refusal and key are no longer the view's.
+        self.view = MorkView { state: MorkConnState::Forgetting, ..MorkView::idle(self.view.pumps) };
+        MorkResult::Ok
     }
 
     /// Counts a duration the client measured, for the timing whose code it names. Only the
@@ -1043,6 +1091,7 @@ impl CoreApi {
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
             Event::Replaced => self.view.state = MorkConnState::Replaced,
+            Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
                 self.view.failure = failure;
                 self.view.state = MorkConnState::Failed;

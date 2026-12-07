@@ -59,6 +59,10 @@ static const char *state_name(MorkConnState state)
         return "untrusted";
     case MorkConnState_Replaced:
         return "replaced";
+    case MorkConnState_Forgetting:
+        return "forgetting";
+    case MorkConnState_Forgotten:
+        return "forgotten";
     }
     return "unknown";
 }
@@ -384,6 +388,15 @@ static void act(UiIntent intent)
     case UI_INTENT_LEAVE:
         visit_trust(&app.visit, false);
         break;
+    case UI_INTENT_KNOWN_SERVER:
+        ui_window_show_known_server(&app.ui, true);
+        break;
+    case UI_INTENT_FORGET:
+        visit_forget(&app.visit);
+        break;
+    case UI_INTENT_BACK:
+        ui_window_show_known_server(&app.ui, false);
+        break;
     case UI_INTENT_NONE:
         break;
     }
@@ -544,6 +557,10 @@ static void cleanup(void)
 
 sapp_desc sokol_main(int argc, char *argv[])
 {
+    if (!utf8_arguments(&argc, &argv)) {
+        fprintf(stderr, "the arguments are not text\n");
+        exit(2);
+    }
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }

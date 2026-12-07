@@ -33,6 +33,7 @@ static void begin(Visit *visit)
     visit->joined = false;
     visit->refusal = MorkRefusal_None;
     visit->trust = (MorkTrust){};
+    visit->forgotten = false;
     visit->failure = MorkFailure_None;
 }
 
@@ -179,6 +180,49 @@ static void untrusted(Visit *visit, const MorkView *view)
     }
 }
 
+bool visit_can_forget(const Visit *visit)
+{
+    return visit_can_retry(visit) && visit->trust.verdict == MorkTrustVerdict_Changed && !visit->forgotten;
+}
+
+void visit_forget(Visit *visit)
+{
+    if (!visit_can_forget(visit)) {
+        return;
+    }
+    if (mork_core_forget_server(visit->core, visit->address) != MorkResult_Ok) {
+        fail(visit, "the core refused to forget the key trusted at the address");
+        return;
+    }
+    visit_log(visit, "forgetting the key trusted at %s", visit->address);
+    /* The file is the player's, and another program may hold it: forgetting is waited for no
+       longer than a server is. */
+    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    visit->stage = VISIT_FORGET;
+}
+
+/* Fails the visit for a key not forgotten, as the known servers file could not be read or
+   written, or not `in_time`: the player is to mend it. */
+static void unforgotten(Visit *visit, const char *in_time)
+{
+    visit->failure = MorkFailure_Pins;
+    visit_log(visit, "could not forget the key trusted at %s: %s could not be read or written%s", visit->address,
+              visit->known_servers, in_time);
+    fail(visit, "the key trusted at the address is not forgotten");
+}
+
+/* The core forgot the key, or could not: the visit is done again either way. */
+static void forget_step(Visit *visit, const MorkView *view)
+{
+    if (view->state == MorkConnState_Forgotten) {
+        visit->forgotten = true;
+        visit_log(visit, "forgot the key trusted at %s: the next join asks afresh", visit->address);
+        visit->stage = VISIT_DONE;
+    } else if (view->state == MorkConnState_Failed) {
+        unforgotten(visit, "");
+    }
+}
+
 /* Tells the core where the visit looks from: it wants the chunks around there, nearest first, and
    lets go those left behind. False, after failing the visit, when the core refuses. */
 static bool look(Visit *visit)
@@ -276,14 +320,21 @@ void visit_step(Visit *visit)
         }
         return;
     }
+    /* The time limit is for the waits on the server and on the player's files: the player answers
+       in their own time. */
     if (visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST && now_ms() > visit->deadline_ms) {
-        fail(visit, "timed out");
+        if (visit->stage == VISIT_FORGET) {
+            unforgotten(visit, " in time");
+        } else {
+            fail(visit, "timed out");
+        }
         return;
     }
     switch (visit->stage) {
     case VISIT_CONNECT:
         /* A retry after a join that timed out finds the core still at that join, which a server
-           may never answer: it gives it up, and connects once the core has let it go. */
+           may never answer: it gives it up, and connects once the core has let it go. One after a
+           forget that timed out waits until the core is done with the file. */
         if (view->state == MorkConnState_Connecting || view->state == MorkConnState_Trusting
             || view->state == MorkConnState_Connected) {
             if (mork_core_disconnect(visit->core) != MorkResult_Ok) {
@@ -291,7 +342,7 @@ void visit_step(Visit *visit)
             }
             return;
         }
-        if (view->state == MorkConnState_Closing) {
+        if (view->state == MorkConnState_Closing || view->state == MorkConnState_Forgetting) {
             return;
         }
         visit->connect_ns = now_ns();
@@ -344,6 +395,9 @@ void visit_step(Visit *visit)
         } else if (view->state == MorkConnState_Replaced) {
             fail(visit, "the player joined this server again from another client while this one left");
         }
+        break;
+    case VISIT_FORGET:
+        forget_step(visit, view);
         break;
     case VISIT_DONE:
         break;

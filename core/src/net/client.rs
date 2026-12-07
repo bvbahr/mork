@@ -50,16 +50,26 @@ pub struct Link {
     pub pins: Arc<Pins>,
 }
 
-/// Serves commands until the runtime is dropped.
+/// Serves commands until the runtime is dropped. The pins are read and written here, between
+/// sessions or within one, never on the API thread.
 pub async fn drive(shared: &'static Shared, link: Link) {
     loop {
-        let Command::Connect(address) = shared.next_command().await else {
-            continue;
+        let outcome = match shared.next_command().await {
+            Command::Connect(address) => session(shared, &link, address).await,
+            Command::Forget(address) => forget(shared, &link, address).await,
+            _ => continue,
         };
-        if let Err(Failure(failure)) = session(shared, &link, address).await {
+        if let Err(Failure(failure)) = outcome {
             shared.emit(Event::Failed(failure)).await;
         }
     }
+}
+
+/// Forgets the key pinned to `address`, so that the next join there asks the player afresh.
+async fn forget(shared: &Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
+    link.pins.forget(address).map_err(|_| Failure(MorkFailure::Pins))?;
+    shared.emit(Event::Forgotten).await;
+    Ok(())
 }
 
 /// What a server answers to a hello that claims `protocol_version`, for a test to stand in for a
@@ -413,7 +423,7 @@ async fn serve(
                 Command::Input { seq, tick, input, build } => {
                     write_message(inputs, &Message::Input { seq, tick, input, build }, scratch).await?;
                 }
-                Command::Connect(_) | Command::Trust(_) => {}
+                Command::Connect(_) | Command::Trust(_) | Command::Forget(_) => {}
             }
         }
     }

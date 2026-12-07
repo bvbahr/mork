@@ -320,7 +320,7 @@ static bool quoted_after(const char *line, const char *marker, char *out, size_t
    call: the VM runs a fast call only in an environment marked safe, which the script's is not. */
 static void test_builtins(const char *builtins_path)
 {
-    FILE *file = fopen(builtins_path, "r");
+    FILE *file = open_file(builtins_path, "r");
     if (!check(file != nullptr, "Luau's built-ins at %s can be read", builtins_path)) {
         return;
     }
@@ -434,7 +434,7 @@ static void test_types(const char *content_dir)
     char path[LINE_BYTES];
     snprintf(path, sizeof path, "%s/ui/types.luau", content_dir);
     static char types[64 * 1024];
-    FILE *file = fopen(path, "rb");
+    FILE *file = open_file(path, "rb");
     size_t bytes = file != nullptr ? fread(types, 1, sizeof types - 1, file) : 0;
     if (file != nullptr) {
         fclose(file);
@@ -515,29 +515,37 @@ static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revis
     if (stage == UI_STAGE_TRUST || stage == UI_STAGE_CHANGED || stage == UI_STAGE_UNTRUSTED) {
         snprintf(view.key, sizeof view.key, "%s", OFFERED_KEY);
     }
-    if (stage == UI_STAGE_CHANGED) {
+    /* The key the player trusted is shown until they forget it. */
+    if (stage == UI_STAGE_CHANGED || stage == UI_STAGE_KNOWN_SERVER) {
         snprintf(view.pinned, sizeof view.pinned, "%s", PINNED_KEY);
     }
-    if (stage == UI_STAGE_CHANGED || stage == UI_STAGE_KNOWN_SERVERS) {
+    if (stage == UI_STAGE_KNOWN_SERVERS_UNUSABLE) {
         snprintf(view.known_servers, sizeof view.known_servers, "%s", "/home/player/.local/share/mork/known_servers");
     }
     return view;
 }
 
-/* A screen that asks the player to choose: its text, and the two buttons, which click to their
-   intents. */
-static void check_choice(const UiViewModel *view, const char *text, UiIntent first, UiIntent second)
+/* A screen that asks the player to choose: its text, and its buttons, which are those of
+   `intents` and click to them. */
+static void check_buttons(const UiViewModel *view, const char *text, const UiIntent *intents, uint32_t count)
 {
     const char *stage = UI_STAGE_NAMES[view->stage];
     check(rig_frame(view), "the shipped mod draws %s: %s", stage, ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, text), "%s says \"%s\"", stage, text);
-    check(count_ops(&rig_list, UI_DRAW_BUTTON) == 2, "%s has two buttons", stage);
+    check(count_ops(&rig_list, UI_DRAW_BUTTON) == count, "%s has %u buttons", stage, count);
     UiHostView drawn = { .list = &rig_list, .error = "" };
     check(imgui_frame(&drawn).interactive, "%s takes the player's input", stage);
-    check(imgui_click(&drawn, first) == first, "%s's %s, clicked, asks for it", stage, UI_INTENT_VERBS[first]);
-    check(imgui_click(&drawn, second) == second, "%s's %s, clicked, asks for it", stage, UI_INTENT_VERBS[second]);
+    for (uint32_t i = 0; i < count; i++) {
+        check(imgui_click(&drawn, intents[i]) == intents[i], "%s's %s, clicked, asks for it", stage,
+              UI_INTENT_VERBS[intents[i]]);
+    }
     drawn.disabled = true;
-    check(imgui_click(&drawn, first) == UI_INTENT_NONE, "%s greyed out asks for nothing", stage);
+    check(imgui_click(&drawn, intents[0]) == UI_INTENT_NONE, "%s greyed out asks for nothing", stage);
+}
+
+static void check_choice(const UiViewModel *view, const char *text, UiIntent first, UiIntent second)
+{
+    check_buttons(view, text, (const UiIntent[]){ first, second }, 2);
 }
 
 /* A screen that ended the join, which offers to try again or quit. */
@@ -570,13 +578,28 @@ static void test_shipped_mod(void)
     view = stage_view(UI_STAGE_TRUST, MorkRefusal_None, revision++);
     check_choice(&view, view.key, UI_INTENT_TRUST, UI_INTENT_LEAVE);
     check(holds(&rig_list, UI_DRAW_TEXT, view.address), "trust names the server");
+    /* A changed key is refused, never accepted from its screen: the most it offers is the known
+       server, where the key trusted can be forgotten. */
     view = stage_view(UI_STAGE_CHANGED, MorkRefusal_None, revision++);
-    check_ended(&view, view.pinned);
+    check_buttons(&view, view.pinned, (const UiIntent[]){ UI_INTENT_RETRY, UI_INTENT_QUIT, UI_INTENT_KNOWN_SERVER }, 3);
     check(holds(&rig_list, UI_DRAW_TEXT, view.key), "changed shows the key offered beside the one trusted");
-    check(holds(&rig_list, UI_DRAW_TEXT, view.known_servers), "changed names the file to mend");
+    view = stage_view(UI_STAGE_KNOWN_SERVER, MorkRefusal_None, revision++);
+    check_choice(&view, view.pinned, UI_INTENT_FORGET, UI_INTENT_BACK);
+    check(holds(&rig_list, UI_DRAW_TEXT, view.address), "the known server names the server");
+    check(!holds(&rig_list, UI_DRAW_TEXT, OFFERED_KEY), "the known server shows no key to accept");
+    /* Forgetting is waited out, with nothing to press meanwhile. */
+    view = stage_view(UI_STAGE_FORGETTING, MorkRefusal_None, revision++);
+    check(rig_frame(&view), "the shipped mod draws forgetting: %s", ui_script_error(&rig));
+    check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
+          "forgetting names the server and has no button");
+    check(!imgui_frame(&drawn).interactive, "forgetting leaves the player's input to the game");
+    /* Once forgotten, the key is gone, and the player tries again to be asked afresh. */
+    view = stage_view(UI_STAGE_FORGOTTEN, MorkRefusal_None, revision++);
+    check_ended(&view, view.address);
+    check(!holds(&rig_list, UI_DRAW_TEXT, PINNED_KEY), "a forgotten key is not shown");
     view = stage_view(UI_STAGE_UNTRUSTED, MorkRefusal_None, revision++);
     check_ended(&view, view.address);
-    view = stage_view(UI_STAGE_KNOWN_SERVERS, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_KNOWN_SERVERS_UNUSABLE, MorkRefusal_None, revision++);
     check_ended(&view, view.known_servers);
 
     view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
@@ -618,7 +641,7 @@ typedef struct Case {
 
 static bool read_case(const char *path, Case *out)
 {
-    FILE *file = fopen(path, "rb");
+    FILE *file = open_file(path, "rb");
     if (!check(file != nullptr, "the case %s can be read", path)) {
         return false;
     }
@@ -805,6 +828,10 @@ static void test_no_allocation_after_start(void)
 
 int main(int argc, char **argv)
 {
+    if (!utf8_arguments(&argc, &argv)) {
+        fprintf(stderr, "the arguments are not text\n");
+        return 2;
+    }
     if (argc < 3) {
         fprintf(stderr, "usage: %s <content dir> <Luau's Compiler/src/Builtins.cpp> <case.luau>...\n", argv[0]);
         return 2;

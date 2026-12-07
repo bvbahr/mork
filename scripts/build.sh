@@ -60,11 +60,11 @@ case "$variant" in
         cflags=$opt
         vendor_sanitize=""
         # What Rust's std and the sockets need from Windows, from `rustc --print native-static-libs`.
-        # psapi for the client's resident memory.
-        ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind -lpsapi"
+        # psapi for the client's resident memory, shell32 for its arguments as UTF-8.
+        ldflags="-lws2_32 -luserenv -lbcrypt -lntdll -lunwind -lpsapi -lshell32"
         # Console subsystem with main(): the client prints to a terminal too.
         window_cflags="-DSOKOL_D3D11 -DSOKOL_WIN32_FORCE_MAIN"
-        window_ldflags="-lgdi32 -lole32 -luser32 -lshell32 -ld3d11 -ldxgi -ldxguid"
+        window_ldflags="-lgdi32 -lole32 -luser32 -ld3d11 -ldxgi -ldxguid"
         exe_suffix=.exe
         ;;
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;

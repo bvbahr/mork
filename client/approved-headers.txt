@@ -21,6 +21,8 @@ windows.h
 process.h
 malloc.h
 psapi.h
+# The Windows arguments as UTF-8 (platform.c).
+shellapi.h
 GL/gl.h
 d3d11.h
 dxgi.h

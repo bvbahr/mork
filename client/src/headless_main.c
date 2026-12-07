@@ -14,6 +14,10 @@ constexpr unsigned PUMP_INTERVAL_MS = 1;
 
 int main(int argc, char **argv)
 {
+    if (!utf8_arguments(&argc, &argv)) {
+        fprintf(stderr, "the arguments are not text\n");
+        return 2;
+    }
     Options options;
     if (!options_parse(&options, argc, argv, nullptr)) {
         return 2;

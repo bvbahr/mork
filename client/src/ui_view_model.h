@@ -17,11 +17,16 @@ typedef enum : uint8_t {
     UI_STAGE_TRUST,      /* the server's `key` is new to the player, who is asked whether to trust it */
     UI_STAGE_CHANGED,    /* the server offered `key`, not the `pinned` one the player trusted, and was refused */
     UI_STAGE_UNTRUSTED,  /* the player would not trust the server's `key` */
+    /* what the player's known servers say of the server whose key changed: the `pinned` key they
+       trust at its address, which they may forget */
+    UI_STAGE_KNOWN_SERVER,
+    UI_STAGE_FORGETTING, /* that key is being forgotten */
+    UI_STAGE_FORGOTTEN,  /* the player forgot that key: the next join asks them afresh */
     /* the player's `known_servers` file could not be read or written, so no server could be judged */
-    UI_STAGE_KNOWN_SERVERS,
+    UI_STAGE_KNOWN_SERVERS_UNUSABLE,
 } UiStage;
 
-constexpr int UI_STAGES = UI_STAGE_KNOWN_SERVERS + 1;
+constexpr int UI_STAGES = UI_STAGE_KNOWN_SERVERS_UNUSABLE + 1;
 constexpr int UI_ADDRESS_BYTES = 64;
 
 typedef struct UiViewModel {
@@ -33,10 +38,10 @@ typedef struct UiViewModel {
     /* What the player is told of the refusal: content's text for it. */
     char reason[MORK_REFUSAL_TEXT_BYTES];
     /* The server's key, at the stages about it, and the key the player trusted at its address,
-       when it changed; empty otherwise. Each is the core's text of the key. */
+       when it changed, until they forget it; empty otherwise. Each is the core's text of the key. */
     char key[MORK_KEY_TEXT_BYTES];
     char pinned[MORK_KEY_TEXT_BYTES];
-    /* The player's known servers file, at the stages that ask them to mend it; empty otherwise. */
+    /* The player's known servers file, at the stage that asks them to mend it; empty otherwise. */
     char known_servers[VISIT_PATH_BYTES];
 } UiViewModel;
 

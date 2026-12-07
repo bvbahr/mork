@@ -25,6 +25,9 @@ typedef struct UiWindow {
     MorkUiLook look;
     bool imgui;
     UiViewModel model;
+    /* Whether the player asked to see the known server: what their known servers say of the server
+       whose key changed, in place of the screen that told them so. */
+    bool known_server_shown;
     /* The last frame's: where its buttons were, whether the player's input is the UI's, the
        revision of the view model its list showed, and whether the script was stopped. */
     UiRendered rendered;
@@ -55,6 +58,9 @@ bool ui_window_event(UiWindow *ui, const sapp_event *event);
    the player asked for. Counts the main thread's CPU on it, and the script's on each frame it
    finished, in `core`'s timings. */
 UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit);
+/* Shows the known server in place of the screen of its changed key, or that screen again. */
+void ui_window_show_known_server(UiWindow *ui, bool shown);
+
 /* Draws the UI, inside the pass to the window. */
 void ui_window_draw(const UiWindow *ui);
 

@@ -23,7 +23,7 @@ fn close(connection: &Connection, code: CloseCode) {
     connection.close(VarInt::from_u32(code as u32), &[]);
 }
 
-/// Why a session ended badly.
+/// Why a session, or a forget between sessions, ended badly.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MorkFailure {
@@ -34,7 +34,8 @@ pub enum MorkFailure {
     Protocol = 2,
     /// The connection broke after it was up.
     Transport = 3,
-    /// The servers the player trusts could not be read or written, so no server could be judged.
+    /// The servers the player trusts could not be read or written: no server could be judged, or
+    /// the key asked to be forgotten is still trusted.
     Pins = 4,
 }
 

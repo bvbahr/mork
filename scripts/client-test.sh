@@ -1,7 +1,9 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# Six scenarios: a clean visit, a visit over a slow and lossy link, a join the server refuses, a
-# server whose key changed, which the client refuses, and two abrupt ends that the server must count
+# The scenarios, each for a player whose folder is named in more than ASCII: a clean visit, a visit
+# over a slow and lossy link, on Windows one whose APPDATA is named so, a join the server refuses, a
+# server whose key changed, which the client refuses, a player whose key others may read, who is
+# told how to mend it (not on Windows), and two abrupt ends that the server must count
 # as lost sessions and survive, by serving one more visit: a deliberate crash, which must also leave
 # a crash log, and a SIGKILL. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
 set -eu
@@ -26,8 +28,10 @@ trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
       [ -z "$killed_pid" ] || kill "$killed_pid" 2> /dev/null || true' EXIT
 
 # Each client plays a player of its own, who trusts each new server it meets: a second session of
-# one player would take over the first, not stand beside it.
-player() { echo "$run_dir/$1-player"; }
+# one player would take over the first, not stand beside it. Their folders are named in more than
+# ASCII, given on the command line: the client takes its arguments as UTF-8, as the core takes every
+# path, and every visit keeps its player's files where it was told to.
+player() { echo "$run_dir/spieler-äö-日本/$1-player"; }
 
 # logged_key <log>: the key the server logging to <log> said it holds, in the one text form the
 # client shows a key in too.
@@ -79,11 +83,31 @@ visit() {
 }
 
 visit clean --ticks 10
+[ -s "$(player clean)/player.key" ] || { echo "FAIL: no key in $(player clean)" >&2; exit 1; }
 # The clean visit's player trusted that server: the changed-key scenario below comes back to its address.
 trusted_addr=$server_addr
 trusted_key=$(logged_key "$server_log")
 [ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
+
+# With no --identity, a Windows client keeps its player's files under APPDATA, which a user name
+# outside the code page leaves unreadable to the ANSI calls. Wine sets APPDATA itself, so cmd sets
+# it again for the client it starts. Wine reads the command line in the locale's encoding, which is
+# pinned to UTF-8 so the name arrives whole whatever the host's is.
+if [ "$variant" = windows ]; then
+    appdata=$run_dir/benutzer-äö-日本
+    mkdir -p "$appdata"
+    start_server appdata
+    timeout 60 env LC_ALL=C.UTF-8 MORK_PLAIN_UDP=1 wine cmd /c \
+        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --ticks 10 $server_addr" \
+        > "$run_dir/client-appdata.log" 2>&1 \
+        || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
+    tr -d '\r' < "$run_dir/client-appdata.log" | grep -q '^visit-result OK' \
+        || { echo "FAIL: client appdata did not report OK:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
+    stop_server 1 1 0 0
+    [ -s "$appdata/mork/player.key" ] || { echo "FAIL: no key under the APPDATA $appdata" >&2; exit 1; }
+    echo "ok: APPDATA named in more than ASCII"
+fi
 
 # A server whose content packs differ from the client's refuses the join, and the player is told
 # why in the words of the client's content, not that the connection failed. The server counts the
@@ -124,6 +148,24 @@ tr -d '\r' < "$run_dir/client-changed.log" | grep -qF "$told" \
 ! tr -d '\r' < "$run_dir/client-changed.log" | grep -q '^joined' \
     || { echo "FAIL: the client joined a server whose key changed" >&2; exit 1; }
 echo "ok: changed key refused"
+
+# A player whose key others may read is told which file it is and how to make it theirs alone, and
+# joins nothing. Windows keeps no Unix modes: a key there has its folder's permissions.
+if [ "$variant" != windows ]; then
+    exposed=$(player exposed)
+    mkdir -p "$exposed"
+    cp "$(player clean)/player.key" "$exposed/player.key"
+    chmod 644 "$exposed/player.key"
+    set +e
+    timeout 60 "$client" --identity "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
+    status=$?
+    set -e
+    [ "$status" -ne 0 ] || { echo "FAIL: a client with an exposed key ended well" >&2; exit 1; }
+    grep -qF "the player's key cannot be used: the key file $exposed/player.key may be read by others than its owner; make it the owner's alone (chmod 600 $exposed/player.key)" \
+        "$run_dir/client-exposed.log" \
+        || { echo "FAIL: the player was not told how to mend an exposed key:" >&2; cat "$run_dir/client-exposed.log" >&2; exit 1; }
+    echo "ok: exposed key named"
+fi
 
 # Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two
 # sessions lost, not fail, and still serve. Its content notices a silent session in seconds, not

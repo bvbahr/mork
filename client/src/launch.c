@@ -14,6 +14,9 @@
 /* Where `mork-assets unpack` is asked to put the packs beside a bundled client. */
 #define DEFAULT_ASSETS_DIR "assets"
 constexpr size_t REASON_CAPACITY = 256;
+/* Why the player's key cannot be used, which may name its path twice: in words, and in the command
+   that mends it. */
+constexpr size_t KEY_REASON_BYTES = 2 * PLAYER_FOLDER_BYTES + REASON_CAPACITY;
 
 static bool parse_number(const char *text, uint64_t *out)
 {
@@ -216,9 +219,11 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         fprintf(stderr, "no memory for the core's block\n");
         return false;
     }
-    MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core);
+    char why[KEY_REASON_BYTES] = "";
+    MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core, why, sizeof why);
     if (started == MorkResult_NoIdentity) {
-        fprintf(stderr, "the player's key in %s cannot be read or made\n", options->identity_dir);
+        /* The core's words name the file, say what is wrong with it and what the player can do. */
+        fprintf(stderr, "the player's key cannot be used: %s\n", why);
         host_close(host);
         return false;
     }
