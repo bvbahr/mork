@@ -9,6 +9,9 @@ zig = "0.17.1"
 # bare binary named after the distro, which newer mise keeps as its name, so `bin` names it.
 "github:mozilla/cbindgen" = { version = "0.29.4", asset_pattern = "cbindgen-ubuntu22.04", bin = "cbindgen" }
 
+# Runs the Rust tests, each in a process of its own (.config/nextest.toml).
+cargo-nextest = "0.9.152"
+
 # Runs skelly-assets' and skelly's own JavaScript, which the actor fixtures are generated from
 # (scripts/fixtures.sh); npm comes with it.
 node = "26.12.1"

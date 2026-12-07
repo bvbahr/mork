@@ -10,7 +10,7 @@ cd "$here"
 
 prepare "actor fixtures" scripts/fixtures.sh
 prepare "unpack assets" cargo run --quiet --release -p mork-assets -- unpack "$assets_dir"
-prepare "build rust tests" cargo test --workspace --quiet --no-run
+prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || prepare "build windows" scripts/build.sh windows
@@ -19,8 +19,8 @@ prepare "build ui analyzer" scripts/ui-analyze.sh build
 step "stamp enforcement" scripts/stamp-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 mkdir -p "$run_dir"
-scripts/stamp.sh begin "$run_dir/rust-tests.stamp" debug $$
-step "rust tests" cargo test --workspace --quiet
+scripts/stamp.sh begin "$run_dir/rust-tests.stamp" test $$
+step "rust tests" cargo nextest run --workspace --cargo-quiet
 scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
 step "client linux" scripts/client-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
