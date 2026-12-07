@@ -36,11 +36,11 @@ CI on main failed on 2026-12-05 (run 47456174038) and 2026-12-07 (run 4785978509
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Fable review of main...3503d05 running; then merge, push, and check main's CI is green (criterion 4).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- task/green-ci at 3503d05 (pushed, no PR). Causes: mork-server built unoptimised in debug (an edit to a fresh chunk 2.2 ms of a 1.39 ms share locally, 0.52 optimised; roof tick p99 34 of 33 ms), the roof test timed its settle from before laying the roof (about 6 s of its 20 s) and judged settling by stillness without an expected light, and the deliberate panic-hook abort killed the whole test binary. dacb26b: mork-server opt-level 2 in dev (assertions and overflow checks stay); 16fc591: roof::settled_light takes the expected light, limit counted from the settle's start, timeout reports what was drawn; 3503d05: Rust tests under cargo-nextest, one process a test (.config/nextest.toml, scripts/test.sh, mise pin). CI dispatches 47923363540, 47925027750, 47926492483 at 3503d05: green, 332/332 Rust tests each, suite 115/111/118 s of 120. Throwaway proof 47923447039 at 1eddc92: 334 run, 2 deliberate failures named (one FAIL, one SIGABRT through the hook), the rest pass; branch deleted. terrain::an_edit_is_drawn_within_a_few_frames_of_its_arrival passed in all four runs, unchanged.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,6 +49,13 @@ CI on main failed on 2026-12-05 (run 47456174038) and 2026-12-07 (run 4785978509
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the suite runs Rust tests under nextest, one process a test, so the deliberate abort costs one test, not the binary
+- [ ] decision: amend D-UMDLUXUBCEDIXSMV: mork-server is optimised in dev like the core, since its tests measure the game's timing
+- [ ] learning: the roof test's limit included laying the roof, paced by the desk, and judged settling by stillness with no expected light
+- [ ] learning: nextest does not run doctests; there are none today, a later one would be skipped silently
+- [ ] backlog: the suite takes 111-118 s of its 120 s budget on CI; raise it deliberately, tune test-threads, or trim the slowest tests
+- [ ] backlog: terrain::an_edit_is_drawn_within_a_few_frames_of_its_arrival bounds client workers' wall time at 4 frames with one to spare on a 2-core runner; move the frame bound to the rob1 measurement or keep it as a CI design budget
+- [ ] perf: nothing changed at run time; the test build compiles the server optimised (slower build, outside the budget); gap: the suite's 120 s budget headroom, backlogged
 
 ## Log
 - 2026-12-07 initialized
