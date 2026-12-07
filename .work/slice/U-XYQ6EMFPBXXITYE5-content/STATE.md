@@ -1,5 +1,6 @@
 ---
 phase: initialize
+awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -26,8 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Held for the owner's calls on /opt/coding/share/mork/drive-calls/2026-12-07-content.ask.json (block ids, worldgen's block references, where the pipeline runs, and six smaller calls). The design pass recommends sorted namespaced names, a worldgen role table and a build-time compile; once answered, record the decisions and start the implementation, whose first step is splitting core/src/content.rs with no behaviour change.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
