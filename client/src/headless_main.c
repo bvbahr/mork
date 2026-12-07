@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "crash_log.h"
 #include "launch.h"
 #include "mork_core.h"
 #include "platform.h"
@@ -22,6 +23,7 @@ int main(int argc, char **argv)
     if (!options_parse(&options, argc, argv, nullptr)) {
         return 2;
     }
+    crash_log_install(options.crash_log);
     MorkSettings settings = {};
     if (!settings_load(&options, &settings)) {
         return 1;
@@ -29,7 +31,9 @@ int main(int argc, char **argv)
     /* It draws nothing, so it loads no actor kinds and its session holds no actors. */
     settings.session.actors = 0;
     Host host;
-    if (!host_open(&host, &options, &settings)) {
+    /* Nobody watches it: stderr has said why. */
+    HostRefusal refusal;
+    if (!host_open(&host, &options, &settings, &refusal)) {
         return 1;
     }
     Visit visit;

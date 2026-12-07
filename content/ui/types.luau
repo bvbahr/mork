@@ -12,8 +12,9 @@
 -- player may turn to what their known servers say of the server ("known-server"), and forget the
 -- key they trusted there ("forgetting", then "forgotten"), so that the next join asks them afresh. No server can be
 -- judged while the player's known servers file cannot be read or written ("known-servers-unusable"),
--- and no key forgotten.
-export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "playing"
+-- and no key forgotten. Before any of it, the game may not start: for the player's key, which
+-- cannot be used ("key-unusable"), or for another reason ("not-started").
+export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "key-unusable" | "not-started" | "playing"
 export type Refusal = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
 
 export type ViewModel = {
@@ -30,6 +31,10 @@ export type ViewModel = {
     pinned: string?,
     -- Where the player's known servers file is, at the stage that asks them to mend it by hand.
     knownServers: string?,
+    -- Why the game did not start, in the core's words, which say what the player can do, and the
+    -- player's folder, when it is their key that cannot be used.
+    startReason: string?,
+    playerFolder: string?,
     revision: number,
 }
 

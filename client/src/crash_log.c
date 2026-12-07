@@ -108,6 +108,9 @@ static void on_abort(int signal_number)
 
 void crash_log_install(const char *path)
 {
+    if (path == nullptr) {
+        return;
+    }
     remember_path(path);
     SetUnhandledExceptionFilter(on_exception);
     signal(SIGABRT, on_abort);
@@ -151,6 +154,9 @@ static char handler_stack[HANDLER_STACK_BYTES];
 
 void crash_log_install(const char *path)
 {
+    if (path == nullptr) {
+        return;
+    }
     remember_path(path);
 
     /* The first backtrace call may load libgcc, which a handler must not do; do it now, once. */

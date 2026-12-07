@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "launch.h"
 #include "mork_core.h"
 #include "visit.h"
 
@@ -24,9 +25,12 @@ typedef enum : uint8_t {
     UI_STAGE_FORGOTTEN,  /* the player forgot that key: the next join asks them afresh */
     /* the player's `known_servers` file could not be read or written, so no server could be judged */
     UI_STAGE_KNOWN_SERVERS_UNUSABLE,
+    /* the game did not start, as the key in the `player_folder` cannot be used, for `start_reason` */
+    UI_STAGE_KEY_UNUSABLE,
+    UI_STAGE_NOT_STARTED, /* the game did not start, for `start_reason` */
 } UiStage;
 
-constexpr int UI_STAGES = UI_STAGE_KNOWN_SERVERS_UNUSABLE + 1;
+constexpr int UI_STAGES = UI_STAGE_NOT_STARTED + 1;
 constexpr int UI_ADDRESS_BYTES = 64;
 
 typedef struct UiViewModel {
@@ -43,6 +47,10 @@ typedef struct UiViewModel {
     char pinned[MORK_KEY_TEXT_BYTES];
     /* The player's known servers file, at the stage that asks them to mend it; empty otherwise. */
     char known_servers[VISIT_PATH_BYTES];
+    /* Why the game did not start, at the stages that say so, and the player's folder, when it is
+       their key that cannot be used; empty otherwise. */
+    char start_reason[HOST_REASON_BYTES];
+    char player_folder[PLAYER_FOLDER_BYTES];
 } UiViewModel;
 
 /* The names a script reads them by. */

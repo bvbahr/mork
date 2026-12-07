@@ -28,6 +28,11 @@ typedef struct UiWindow {
     /* Whether the player asked to see the known server: what their known servers say of the server
        whose key changed, in place of the screen that told them so. */
     bool known_server_shown;
+    /* Why the core did not start, which is shown in place of any visit, and the player's folder,
+       once ui_window_show_unstarted says so. */
+    bool unstarted;
+    HostRefusal refusal;
+    const char *player_folder;
     /* The last frame's: where its buttons were, whether the player's input is the UI's, the
        revision of the view model its list showed, and whether the script was stopped. */
     UiRendered rendered;
@@ -46,9 +51,14 @@ typedef struct UiWindow {
     float aim[2];
 } UiWindow;
 
-/* Loads the UI mod from the content and starts it; after sokol_gfx is set up. False, after saying
-   why on stderr, when the mod cannot run. */
+/* Loads the UI mod from the content and starts it; after sokol_gfx is set up, and before the core,
+   so that it can say why the core did not start. False, after saying why on stderr, when the mod
+   cannot run. */
 bool ui_window_open(UiWindow *ui, const Options *options);
+
+/* Shows why the core did not start, for good, in place of any visit: the player can only quit.
+   `player_folder` is the one whose key the core was given, and must outlive the window. */
+void ui_window_show_unstarted(UiWindow *ui, const HostRefusal *refusal, const char *player_folder);
 
 /* Gives the UI the player's input while it shows a button the player can press; true when it took
    `event`, which the rest of the client then leaves alone. */
@@ -56,7 +66,8 @@ bool ui_window_event(UiWindow *ui, const sapp_event *event);
 
 /* Shows the visit, lays out this frame's UI and readies it to draw, outside any pass; returns what
    the player asked for. Counts the main thread's CPU on it, and the script's on each frame it
-   finished, in `core`'s timings. */
+   finished, in `core`'s timings. Once the window shows why the core did not start, `core` and
+   `visit` are nullptr. */
 UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit);
 /* Shows the known server in place of the screen of its changed key, or that screen again. */
 void ui_window_show_known_server(UiWindow *ui, bool shown);

@@ -522,6 +522,14 @@ static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revis
     if (stage == UI_STAGE_KNOWN_SERVERS_UNUSABLE) {
         snprintf(view.known_servers, sizeof view.known_servers, "%s", "/home/player/.local/share/mork/known_servers");
     }
+    if (stage == UI_STAGE_KEY_UNUSABLE) {
+        snprintf(view.start_reason, sizeof view.start_reason, "%s",
+                 "the key file /home/player/.local/share/mork/player.key may be read by others than its owner");
+        snprintf(view.player_folder, sizeof view.player_folder, "%s", "/home/player/.local/share/mork");
+    }
+    if (stage == UI_STAGE_NOT_STARTED) {
+        snprintf(view.start_reason, sizeof view.start_reason, "%s", "no memory for the core's block");
+    }
     return view;
 }
 
@@ -601,6 +609,13 @@ static void test_shipped_mod(void)
     check_ended(&view, view.address);
     view = stage_view(UI_STAGE_KNOWN_SERVERS_UNUSABLE, MorkRefusal_None, revision++);
     check_ended(&view, view.known_servers);
+    /* A game that did not start says why, and offers only to quit: there is nothing to try again
+       until the player has mended it. */
+    view = stage_view(UI_STAGE_KEY_UNUSABLE, MorkRefusal_None, revision++);
+    check_buttons(&view, view.player_folder, (const UiIntent[]){ UI_INTENT_QUIT }, 1);
+    check(holds(&rig_list, UI_DRAW_TEXT, view.start_reason), "key-unusable gives the core's reason");
+    view = stage_view(UI_STAGE_NOT_STARTED, MorkRefusal_None, revision++);
+    check_buttons(&view, view.start_reason, (const UiIntent[]){ UI_INTENT_QUIT }, 1);
 
     view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");

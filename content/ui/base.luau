@@ -1,6 +1,7 @@
 --!strict
--- The base UI: what the player sees while the game joins a server, and why a join ended. Its words
--- and layout are this mod's to change; the reason a server gives is the content's (refusals.json).
+-- The base UI: what the player sees while the game joins a server, why a join ended, and why the
+-- game did not start, when it did not. Its words and layout are this mod's to change; the reason a
+-- server gives is the content's (refusals.json), and why the game did not start is the core's.
 
 local types = require("@mork/types")
 type Node = types.Node
@@ -43,6 +44,11 @@ local FORGOTTEN = "You trust no key at this address now. When you try again, the
 local UNUSABLE = "The game could not read or write the file of the servers you trust, so it "
     .. "cannot tell this server from one posing as it."
 local UNUSABLE_ADVICE = "Repair the file, or remove it to trust each server afresh, then try again:"
+-- The game did not start: it says why, which is the player's to mend before they start it again.
+local NOT_STARTED = "The game did not start"
+local KEY_UNUSABLE = "The game cannot use your key, which is who you are to every server:"
+local PLAYER_FOLDER = "Your key and the servers you trust are kept in:"
+local START_AGAIN = "Mend it, then start the game again."
 -- The window: in the middle of the screen, a fixed width so long reasons wrap, within the window's
 -- padding on either side.
 local WIDTH = 520
@@ -120,6 +126,15 @@ local function ui(vm: ViewModel): types.Screen
         return titled(KNOWN_SERVER, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
     elseif vm.stage == "known-servers-unusable" then
         return ended({server, text(UNUSABLE), text(UNUSABLE_ADVICE), text(vm.knownServers or "")})
+    elseif vm.stage == "key-unusable" then
+        return titled(NOT_STARTED, {
+            text(KEY_UNUSABLE), text(vm.startReason or ""),
+            SPACE, text(PLAYER_FOLDER), text(vm.playerFolder or ""),
+            SPACE, text(START_AGAIN),
+            SPACE, QUIT_BUTTON,
+        })
+    elseif vm.stage == "not-started" then
+        return titled(NOT_STARTED, {text(vm.startReason or ""), SPACE, QUIT_BUTTON})
     end
     return false
 end
