@@ -8,7 +8,19 @@ fail-fast = false
 # What needs reading: the tests that fail or run slow, and the summary.
 status-level = "slow"
 final-status-level = "slow"
-# A test is slow past a period and is ended after a few: each step of a scenario gives up on its
-# own well within one, so a test still running then is stuck where nothing gives up, and ending it
-# names it instead of leaving it to the job's timeout.
-slow-timeout = { period = "30s", terminate-after = 4 }
+# A test is slow past a period, longer than the longest test takes, and is ended after two: each
+# step of a scenario gives up on its own well within one, so a test still running then is stuck
+# where nothing gives up, and ending it names it instead of leaving it to the job's timeout.
+slow-timeout = { period = "60s", terminate-after = 2 }
+
+# The world scenarios hold most of the run's test time, and the roof's are the longest of them,
+# paced by the desk's requests a tick. Started first, they run beside the short tests rather than
+# after them, which would leave the run waiting on them alone at its end. The first override that
+# matches a test sets its priority.
+[[profile.default.overrides]]
+filter = "binary(world) & test(/^roof::/)"
+priority = 20
+
+[[profile.default.overrides]]
+filter = "binary(world)"
+priority = 10
