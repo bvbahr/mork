@@ -42,7 +42,7 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-Start the implementation when a worker slot is free and dig has merged: read skelly's mod partitioning and propose pack and kind names, then the split of core/src/content.rs with no behaviour change.
+An Opus worker is on branch slice/content in its own worktree, following this unit's plan: first the names proposal from skelly's mod partitioning (to /opt/coding/share/mork/content/names-proposal.md, which the lead puts to the owner), then the pure split of core/src/content.rs, then the rest. Fit and task/input-stream are open and touch mesh.rs, terrain.c and placeable.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

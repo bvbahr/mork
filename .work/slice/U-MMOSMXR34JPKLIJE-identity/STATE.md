@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-A short Fable re-check of 4926774..19fa120 is running; then suite on the merged result, merge, push, and the two-player instructions gain the trust prompt and key folders. The owner's sheet 2026-12-07-identity.ask.json is open.
+Merged and pushed. Open: the owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-identity.ask.json (full table, key folder, changed key, old character), each answer one seam; four should-fixes from the re-check are harvested as backlog and go into one follow-up task when a slot frees. Then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,6 +39,7 @@ A short Fable re-check of 4926774..19fa120 is running; then suite on the merged 
 - Review fixes, slice/identity at afb177c (12 commits on 4926774): suite 102 s of 120 s at load 4.7 (110 s before), check 6 s; a replaced session is closed from the network side with its own close code and every join waits at most join_patience_ms (5000); a character is kept for good after players.keep_character_after_s (600) of play, so the flood costs about 5.3 hours of all 8 seats instead of 8.6 s; handshake key proofs tested; resumption off; pins and keys safe across processes; one text form of a key; a known-servers screen; shots retaken plus known-servers.png
 - rob1 at afb177c (quiet): 8 strangers welcomed 59.5 ms and landed 2.195 s, 8 known 34.5 ms, server block 32.44 MB, seat 2.86 MB, character 96 B, tick p99 in the join test 944 us (825 before, 68 ticks, one run), connect-to-playable 2.63 s; log rob1-world-afb177c.log
 - Main (with dig) merged into slice/identity as 19fa120: API 11, protocol 10; suite 100 s of 120 s, check 6 s; rob1 world run 3 passes 19 of 19 (strangers welcomed 155 ms, landed 2.26 s; known 34 ms; 8 players building tick p99 696 us); run 1 failed a_tick_full_of_edits_to_fresh_chunks_holds_the_budget at 8.13 ms of 8 over 40 ticks, a path identity does not touch
+- Re-check (Fable) of 4926774..19fa120: merge as is; probe at the tip: stalled first session, second welcomed in 72 ms and a stranger in 15 ms; 300 fresh keys then a new player welcomed in 34 ms; posing client, no certificate and posing server refused; the two key-proof tests fail when the signature check is removed. Merged to main as 780be59, suite on the merged result 100 s of 120 s
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -71,6 +72,13 @@ A short Fable re-check of 4926774..19fa120 is running; then suite on the merged 
 - [ ] backlog: looking up a seated character is a linear scan repeated every tick while a takeover waits
 - [ ] backlog: (perf) a_tick_full_of_edits_to_fresh_chunks_holds_the_budget sits near its 8 ms limit on rob1 (2.5-8.1 ms over 40 ticks)
 - [ ] backlog: (perf) 8 strangers' welcome on rob1 went from 60 ms to 121-155 ms after merging dig; cause not found
+- [ ] backlog: a join can outwait join_patience_ms when its gate is being answered as the patience runs out (session.rs:95, gate.rs:93-97); loop in seat_asked and correct withdraw's comment
+- [ ] backlog: the loose-permissions advice never reaches the player: KeyError collapses into NoIdentity (capi/src/state.rs:525, launch.c:220)
+- [ ] backlog: key creation fails on filesystems without Unix modes or hard links (trust.rs:197, :252); make the key under the pins lock and say when a folder cannot keep a key private
+- [ ] backlog: Windows users with a non-ASCII name cannot start: getenv(APPDATA) is not UTF-8 (platform.c:98)
+- [ ] backlog: a replaced session's screen shows the generic connection-ended text; only the log says why
+- [ ] backlog: 11b must add the live session's ticks when it flushes a character's play time
+- [ ] perf: join, landing, memory and connect-to-playable unchanged on a quiet rob1; a character costs 96 B; not done: one client's handshake alone; gaps: seat size 2.86 MB, strangers' welcome 60 to 155 ms after dig, launch-to-first-frame 4.3 s of 3 from before
 
 ## Log
 - 2026-12-07 initialized
