@@ -1,7 +1,7 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
    actors, seen from the camera content scripts until the player takes the keys and walks, then
-   from the player's eyes. One core pump per frame. With --shot PATH it saves
-   a screenshot once the visit is done, then quits. */
+   from the player's eyes, which break and place the block they look at. One core pump per frame.
+   With --shot PATH it saves a screenshot once the visit is done, then quits. */
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -9,6 +9,7 @@
 
 #include "actors_scene.h"
 #include "camera.h"
+#include "dig.h"
 #include "gpu.h"
 #include "launch.h"
 #include "mork_core.h"
@@ -30,6 +31,8 @@
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
 constexpr int FRAMES_AFTER_DONE = 5;
 constexpr float TEXT_SCALE = 0.67f;
+/* The edge of a character of the text, in the units of its canvas. */
+constexpr float GLYPH = 8.0f;
 constexpr size_t SHOT_PATH_CAPACITY = 1024;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
@@ -70,6 +73,7 @@ static struct {
     Camera camera;
     ActorsScene actors;
     Walk walk;
+    Dig dig;
     bool world_failed;
     bool actors_failed;
     UiWindow ui;
@@ -134,6 +138,7 @@ static void init(void)
         return;
     }
     app.walk.turn_rate = app.settings.turn_rate;
+    dig_script(&app.dig, &app.walk, app.options.break_every, app.options.place_every);
     /* The session's table holds the crowd and the other players. */
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
@@ -164,6 +169,22 @@ static void draw_text(const MorkView *view)
     }
 }
 
+/* Whether the player is in the world the session holds, to walk and to build in. */
+static bool playing(const MorkView *view)
+{
+    return app.visit.stage == VISIT_LISTEN && view->player.tick > 0;
+}
+
+/* The mark at the middle of the picture, where the eyes aim: bright while a block is in reach. */
+static void draw_crosshair(void)
+{
+    sdtx_origin(0.0f, 0.0f);
+    sdtx_pos(sapp_widthf() * TEXT_SCALE / GLYPH / 2 - 0.5f, sapp_heightf() * TEXT_SCALE / GLYPH / 2 - 0.5f);
+    uint8_t shade = app.dig.aim.hits ? 255 : 150;
+    sdtx_color3b(shade, shade, shade);
+    sdtx_putc('+');
+}
+
 /* The camera in the player's eyes once the player has taken the keys, which keep it there; until
    then where its path is: it holds the first view until every chunk is in, then flies. Sets
    `*ended` to the view whose hold ends with this frame, or to -1. The lens is the path's, set
@@ -172,7 +193,8 @@ static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
     if (app.walking && view->player.tick > 0) {
-        return camera_on_player(&app.camera, &view->player, app.settings.eye_height_m);
+        return camera_on_player(&app.camera, &view->player, app.settings.eye_height_m,
+                                walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
     if (app.visit.playable && !app.path.started) {
@@ -199,6 +221,7 @@ static const struct {
     { SAPP_KEYCODE_W, WALK_FORWARD },      { SAPP_KEYCODE_S, WALK_BACK },
     { SAPP_KEYCODE_A, WALK_LEFT },         { SAPP_KEYCODE_D, WALK_RIGHT },
     { SAPP_KEYCODE_LEFT, WALK_TURN_LEFT }, { SAPP_KEYCODE_RIGHT, WALK_TURN_RIGHT },
+    { SAPP_KEYCODE_UP, WALK_LOOK_UP },     { SAPP_KEYCODE_DOWN, WALK_LOOK_DOWN },
     { SAPP_KEYCODE_SPACE, WALK_JUMP },
 };
 
@@ -214,6 +237,31 @@ static void walk_event(const sapp_event *event)
             app.walking = app.walking || down;
         }
     }
+}
+
+/* The mouse breaks and places at what the eyes aim at, once the player sees through them. */
+static void dig_event(const sapp_event *event)
+{
+    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !app.walking) {
+        return;
+    }
+    if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
+        dig_want(&app.dig, DIG_BREAK);
+    } else if (event->mouse_button == SAPP_MOUSEBUTTON_RIGHT) {
+        dig_want(&app.dig, DIG_PLACE);
+    }
+}
+
+/* The player's part of the frame: the build it asked for, then the input that carries it. */
+static bool play_step(MorkCore *core, const MorkView *view)
+{
+    if (!playing(view)) {
+        app.dig.aim = (MorkAim){};
+    } else if (!dig_step(&app.dig, &app.walk, core, view, &app.settings)) {
+        fprintf(stderr, "the core refused the player's aim\n");
+        return false;
+    }
+    return walk_step(&app.walk, core, view, (float)sapp_frame_duration());
 }
 
 /* The world target's width over its height. */
@@ -326,6 +374,7 @@ static void event(const sapp_event *event)
         return;
     }
     walk_event(event);
+    dig_event(event);
 }
 
 static void frame(void)
@@ -359,7 +408,7 @@ static void frame(void)
     CpuScope visit = cpu_scope_begin();
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
-    if (!walk_step(&app.walk, core, view, (float)sapp_frame_duration())) {
+    if (!play_step(core, view)) {
         app.core_refused = true;
         sapp_request_quit();
         return;
@@ -411,6 +460,9 @@ static void frame(void)
         world_target_blit(&app.target, sapp_width(), sapp_height());
     }
     draw_text(view);
+    if (app.walking && playing(view)) {
+        draw_crosshair();
+    }
     sdtx_draw();
     ui_window_draw(&app.ui);
     sg_end_pass();
@@ -442,6 +494,7 @@ static void cleanup(void)
     if (app.host.core != nullptr) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+        printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
     }
     /* Only once the core is down are the blocks it held the client's again. */
     if (host_close(&app.host)) {

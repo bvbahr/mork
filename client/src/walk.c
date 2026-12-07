@@ -4,10 +4,29 @@
 #include <stdio.h>
 
 constexpr int8_t FULL = 127;
+constexpr float RADIANS_PER_TURN = 6.2831853f;
+/* Short of straight up or down, where the view would have no way up left. */
+constexpr float PITCH_LIMIT_TURNS = 0.24f;
 
 void walk_key(Walk *walk, WalkKey key, bool down)
 {
     walk->held[key] = down;
+}
+
+void walk_look(Walk *walk, float turns)
+{
+    walk->pitch_turns = fminf(fmaxf(turns, -PITCH_LIMIT_TURNS), PITCH_LIMIT_TURNS);
+}
+
+float walk_pitch_radians(const Walk *walk)
+{
+    return walk->pitch_turns * RADIANS_PER_TURN;
+}
+
+void walk_build(Walk *walk, const MorkBuild *build)
+{
+    walk->build = *build;
+    walk->building = true;
 }
 
 static int8_t axis(bool positive, bool negative)
@@ -15,12 +34,19 @@ static int8_t axis(bool positive, bool negative)
     return (int8_t)((positive ? FULL : 0) - (negative ? FULL : 0));
 }
 
+/* How far the keys held move a view in `dt` seconds, in turns: +1 for `more`, -1 for `less`. */
+static float turned(const Walk *walk, WalkKey more, WalkKey less, float dt)
+{
+    return walk->turn_rate * dt * (float)((int)walk->held[more] - (int)walk->held[less]);
+}
+
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
 {
     /* Looking along +z, +x is on the left: the facing turns from +z toward +x, so turning right is
        the way it decreases. */
-    walk->turns += walk->turn_rate * dt * (float)((int)walk->held[WALK_TURN_LEFT] - (int)walk->held[WALK_TURN_RIGHT]);
+    walk->turns += turned(walk, WALK_TURN_LEFT, WALK_TURN_RIGHT, dt);
     walk->turns -= floorf(walk->turns);
+    walk_look(walk, walk->pitch_turns + turned(walk, WALK_LOOK_UP, WALK_LOOK_DOWN, dt));
     /* A server that has not said where the player is has not put it in the world. */
     if (view->state != MorkConnState_Connected || view->player.tick == 0) {
         return true;
@@ -34,12 +60,19 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     uint32_t seq = 0;
     MorkResult sent = mork_core_send_input(core, tick, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK]),
                                            axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT]), yaw,
-                                           walk->held[WALK_JUMP] ? 1 : 0, &seq);
-    /* A full queue is the link's backlog: the input is skipped and the next tick's goes. */
-    if (sent != MorkResult_Ok && sent != MorkResult_QueueFull) {
+                                           walk->held[WALK_JUMP] ? 1 : 0, walk->building ? &walk->build : nullptr,
+                                           &seq);
+    /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the
+       build this one would have carried. */
+    if (sent == MorkResult_QueueFull) {
+        walk->sent_for = tick;
+        return true;
+    }
+    if (sent != MorkResult_Ok) {
         fprintf(stderr, "walk: the core refused an input (result %u)\n", (unsigned)sent);
         return false;
     }
     walk->sent_for = tick;
+    walk->building = false;
     return true;
 }
