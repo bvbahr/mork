@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Owner's calls applied (Harvest). Open on the owner: character capacity, /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-followups.ask.json. Agent work: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA) plus 'forget this server' on the known-servers screen and the capacity answer. Then record the decisions and finalize.
+Owner's calls all applied (Harvest). Agent work: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA) plus 'forget this server' on the known-servers screen. Then record the decisions and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -86,6 +86,7 @@ Owner's calls applied (Harvest). Open on the owner: character capacity, /home/ag
 - [ ] decision: (owner) no recovery of a lost key's character: D-PGXHPDFUMPM7NPDX stands
 - [ ] decision: (owner) one key for all servers; D-PGXHPDFUMPM7NPDX records the correlation consequence
 - [ ] decision: (owner) the newest session of a player takes over
+- [ ] decision: (owner, follow-up sheet) character capacity stays 256 for LAN play, revisited with 11b; a character's lookup index waits with it
 
 ## Log
 - 2026-12-07 initialized

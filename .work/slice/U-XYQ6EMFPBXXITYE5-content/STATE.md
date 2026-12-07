@@ -42,7 +42,7 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-Owner's calls applied (Harvest, Log). Open on the owner: the numbering rule (sorted or authored), /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-followups.ask.json. Agent work: key the body per kind in each kind's entry; brick to a new mork.building-blocks; mork.deadvox.worldgen to mork.deadvox.site-generation; test set must not lean on shipped actors.json and movement.json; measure content load time alone; Windows build on CI's windows job; prefix BlockId in the C header; kind 0 spawns to player_kind; the mesh job's 8 % on rob1 found or backlogged as perf. Merges last, after fit; the numbering answer may change its scope.
+Owner's calls all applied (Harvest, Log). Agent work: key the body per kind in each kind's entry; brick to a new mork.building-blocks; mork.deadvox.worldgen to mork.deadvox.site-generation; test set must not lean on shipped actors.json and movement.json; measure content load time alone; Windows build on CI's windows job; prefix BlockId in the C header; kind 0 spawns to player_kind; the mesh job's 8 % on rob1 found or backlogged as perf. Then a Fable review; merges last, after fit.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -61,6 +61,7 @@ Owner's calls applied (Harvest, Log). Open on the owner: the numbering rule (sor
 - [ ] decision: confirm roles.walls, a positional list in peer-shared worldgen content, as the exception D-4E4CXEBLW34HYYGO allows against D-KXNRJ3JUHPPXMNEZ's wording
 - [ ] decision: (owner, sheet 2026-12-07-identity-content) the body (movement, size, eye, reach) is keyed per actor kind now, in each kind's entry; pre-pre-alpha needs no save compatibility
 - [ ] decision: (owner) packs follow skelly's partition: brick moves to a new mork.building-blocks; mork.deadvox.worldgen becomes mork.deadvox.site-generation
+- [ ] decision: (owner, follow-up sheet, after weighing authored numbers) numbering stays sorted by name, D-KXNRJ3JUHPPXMNEZ stands
 
 ## Log
 - 2026-12-07 initialized
