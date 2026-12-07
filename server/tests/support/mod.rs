@@ -87,7 +87,13 @@ pub struct ScriptedClient {
 /// The view the shipped client opens a session with: the session's spec, the chunk it looks from
 /// first, and how far from there it sees.
 pub fn shipped_view() -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
-    let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
+    shipped_view_with(|_| {})
+}
+
+/// The shipped client's view as `change` leaves its content.
+pub fn shipped_view_with(change: impl FnOnce(&mut ClientContent)) -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
+    let mut client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
+    change(&mut client);
     let spec = MorkSessionSpec { actors: 0, ..client.world.session() };
     let [x, y, z] = client.visit.centre;
     (spec, ChunkPos::new(x, y, z), client.world.view.shape())

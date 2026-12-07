@@ -824,6 +824,48 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     assert_eq!(held_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
 }
 
+/// Eight players open their views at once, each asking for more chunks and columns than the
+/// answers it may have in flight: the ticks that dispatch the answers of all eight hold the budget.
+#[test]
+fn eight_players_opening_their_views_at_once_hold_the_tick_budget() {
+    const PLAYERS: usize = 8;
+    // The shipped view's levels and kept ring over a view small enough for eight clients in one
+    // process, which still asks for several times the answers each may have in flight.
+    let (spec, start, shape) = support::shipped_view_with(|client| {
+        (client.world.view.horizontal_m, client.world.view.vertical_m) = (40, 24);
+    });
+    let server = start_server(TICK_HZ, None);
+    let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
+    for player in &mut players {
+        player.connect(server.local_addr());
+        player.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        player.begin_world(&spec);
+    }
+    let started = Instant::now();
+    for player in &mut players {
+        player.look_from(start, shape);
+    }
+    let mut opened = vec![false; PLAYERS];
+    while opened.contains(&false) {
+        assert!(started.elapsed() < STEP_LIMIT, "the views did not open");
+        for (player, opened) in players.iter_mut().zip(&mut opened) {
+            let world = player.view().world;
+            *opened |= world.view_chunks > 0 && is_drawn(&world);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let took = started.elapsed();
+    let view_chunks = players[0].view().world.view_chunks;
+    let stats = server.stop();
+    println!(
+        "joins: {PLAYERS} views of {view_chunks} chunks opened at once, all drawn {took:.2?} after; tick work {}; \
+         answers dropped {}",
+        stats.busy, stats.answers_dropped
+    );
+    assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+    assert_eq!(stats.missed_ticks, 0);
+}
+
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
 /// How far the shipped view is walked, in chunks, and the frames each chunk of the way takes: a
