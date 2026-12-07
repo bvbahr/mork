@@ -28,7 +28,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Queued for the next free slot: the identity worker fixes S1-S4 and the nits from the re-check, then CI, merge; then harvest and finalize, then slice/identity.
+Identity worker fixing the re-check's S1-S4 and nits after merging main (the C API test lock is gone); then CI, merge, harvest, finalize, then slice/identity. Lead: amend D-4SQBHPR4NLSROU5T for why written on every return.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
