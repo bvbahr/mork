@@ -26,11 +26,15 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Opus review of slice/dig running; then fix its findings, run the suite on the merged result, merge and push. Criterion 4 (the owner and a second player on the LAN) gates the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch slice/dig at 44c4a44 (4 commits): suite 94 s of 120 s, check 14 s of 60 s; logs and shots under /opt/coding/share/mork/dig/
+- Criterion 1 (rob1-world.log, release on rob1): 3 players clean and lossy, 22 of 22 builds applied, every client's chunk hashes agree, 22 chunks and columns refetched under loss; 8 players building every tick for 8 s, 1214 applied and 196 ignored, tick work p99 1.1 ms, no missed tick
+- Criterion 2: second-client-before.png, second-client-dug.png, second-client-built.png from a second window client watching a scripted first (llvmpipe, loopback); mouse controls not tried by a person
+- Criterion 3 (rob1-dig.log against rob1-frame.log, Radeon, stamped at 44c4a44): client CPU p99 1.17 ms of 8, largest system p99 0.49 ms of 3, GPU p99 6.4 ms of 14, server tick busy p99 1.17 ms and max 4.9 ms of 8; only 17 edits in 24 s, and rob1 was busy with other work
+- Criterion 4 is the owner's: two-player LAN session, commands in the worker's report
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,6 +43,16 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: the actors' view rows are grouped by kind and include remote players, so a client system never assumes its own actors come first (crowd.c glanced at other players)
+- [ ] learning: this host's mise config has no MORK_DEPLOY_HOST, so mise run deploy exits 2 until it is set
+- [ ] backlog: mouse look; looking is arrow keys only
+- [ ] backlog: highlight the aimed block
+- [ ] backlog: a build on a refused input is counted only as inputs_refused
+- [ ] backlog: the window client ends after visit.ticks unless --ticks is given; play should be open-ended
+- [ ] backlog: commit a two-client scenario script
+- [ ] backlog: (perf) a denser scripted build pattern in dig.sh to stress remesh and upload; B-F6MSKIKCY23PY5YI stays the tick's largest single cost at 5.0 ms
+- [ ] process: the suite hides the dig lines of passing tests, so scenario numbers show only in the rob1 world log
+- [ ] perf: tick and frame measured while editing; sim thread allocation-free with builds; one build per player per tick. Not done: prediction (slice 9). Gaps: first edit in an ungenerated chunk generates on the sim thread (B-F6MSKIKCY23PY5YI); dig.sh's load is light
 
 ## Log
 - 2026-12-07 initialized
