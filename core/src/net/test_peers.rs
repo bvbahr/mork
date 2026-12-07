@@ -35,6 +35,13 @@ impl Stalled {
     pub fn holds_the_server_back(&self) -> bool {
         self.connection.stats().frame_rx.stream_data_blocked > 0
     }
+
+    /// Opens the input stream and writes on it what is no input: a breach that ends the session
+    /// while the server's answers still wait on the control stream.
+    pub async fn breach_the_input_stream(&self) -> Result<(), Failure> {
+        let mut inputs = self.connection.open_uni().await?;
+        write_message(&mut inputs, &Message::Bye, &mut Vec::new()).await.map(drop)
+    }
 }
 
 /// Joins the server at `address` as `player`, asks for every chunk of `wants` whole, and never

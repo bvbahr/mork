@@ -238,8 +238,6 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<Option
         slot.pass_to(Phase::Done);
         return Ok(None);
     }
-    // The buffers go out with the message and come back to where they were lent from, keeping
-    // their capacity.
     let (message, chunk) = {
         let mut answer = slot.answer();
         let message = match answer.kind {
@@ -261,12 +259,34 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<Option
         };
         (message, answer.chunk)
     };
-    let sent = session.send(&message).await;
-    match (message, chunk) {
-        (Message::ChunkState { payload, .. }, Some(chunk)) => lane.chunk(chunk).encoded = payload,
-        (Message::ColumnState { payload, .. }, _) => slot.answer().heights = payload,
-        _ => {}
-    }
+    let lent = Lent { lane, at, chunk, message };
+    let sent = session.send(&lent.message).await;
+    drop(lent);
     slot.pass_to(Phase::Done);
     sent.map(Some)
+}
+
+/// An answer's message on its way to the client, with the buffer lent to it from its slot or its
+/// chunk buffer. However the message is done with, sent or dropped with a session that ends while
+/// the send waits, the buffer goes back to where it was lent from, keeping its capacity: the
+/// next answer there is built without allocating.
+struct Lent<'a> {
+    lane: &'a Lane,
+    at: usize,
+    chunk: Option<u32>,
+    message: Message,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        match (&mut self.message, self.chunk) {
+            (Message::ChunkState { payload, .. }, Some(chunk)) => {
+                self.lane.chunk(chunk).encoded = std::mem::take(payload);
+            }
+            (Message::ColumnState { payload, .. }, _) => {
+                self.lane.answers[self.at].answer().heights = std::mem::take(payload);
+            }
+            _ => {}
+        }
+    }
 }

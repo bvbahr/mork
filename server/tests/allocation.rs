@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
 use mork_core::movement::MoveInput;
+use mork_core::net::test_peers::join_and_stall;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{AIR, LAMP, STONE};
 use mork_core::world::sky::UNTOUCHED;
@@ -20,7 +21,7 @@ use mork_server::{Server, threads};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups, thread_allocations,
 };
-use support::{ScriptedClient, start_server, wait_for};
+use support::{Player, ScriptedClient, start_server, start_server_with, wait_for};
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
@@ -32,9 +33,10 @@ const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
 /// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
-/// x. It holds those chunks, and the columns they and the ring around them are lit from.
+/// x, and in each span for the two chunks the player stands in and on. It holds those chunks, and
+/// the columns they and the ring around them are lit from.
 const _: () = assert!(
-    (SPANS + 2) * 4 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
+    (SPANS + 2) * 4 + (SPANS + 1) * 2 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
 /// Long enough for the transport's buffers to reach the size steady play keeps them at.
@@ -108,6 +110,21 @@ fn walk_to(client: &mut ScriptedClient, x: i32) {
     client.pump_until("the column", |view| view.world.chunks_resident as usize == held + column(x).len());
 }
 
+/// Asks for the chunk the player stands in and the one below it, if the client does not hold them,
+/// wherever its walk took it, and pumps until they are held: the ground it aims at is in them.
+fn hold_around_player(client: &mut ScriptedClient) {
+    let [x, y, z] = client.player().position.chunk;
+    let held = client.view().world.chunks_resident;
+    let mut asked = 0;
+    for pos in [ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)] {
+        if client.held(pos).is_none() {
+            client.want(pos);
+            asked += 1;
+        }
+    }
+    client.pump_until("the chunks around the player", |view| view.world.chunks_resident == held + asked);
+}
+
 /// Plays a tick as a client does: one input for each tick heard, walking ahead and turning, so that
 /// the player crosses into chunks the sim has yet to hold.
 fn keep_walking(client: &mut ScriptedClient) {
@@ -135,6 +152,7 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
     // Each player breaks the ground it stands on and places a block against the ground it looks
     // at, which the sim judges and applies as it does the operator's.
     for client in &mut *clients {
+        hold_around_player(client);
         if let Some(ground) = client.aim(STRAIGHT_DOWN) {
             client.build(ground.breaking());
         }
@@ -219,7 +237,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     stand_for(&mut clients, WARM_UP);
     let warmed_up = play_span(&server, &mut clients, 1);
 
-    let ticks_before = server.stats().ticks;
+    let stats_before = server.stats();
     let before = owned_threads_allocations();
     let network_before = group_allocations(Group::Network);
     let started_at: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
@@ -229,20 +247,21 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         let after = owned_threads_allocations();
         (after.0 - before.0, after.1 - before.1)
     };
-    let ticks = server.stats().ticks - ticks_before;
+    let stats = server.stats();
+    let ticks = stats.ticks - stats_before.ticks;
     println!(
         "steady play: {ticks} ticks with two clients walking; the sim made {sim} allocations, the generation \
          threads {generation}; the network runtime's live bytes held at {network_floors:?}, after {warmed_up} in \
          the first span"
     );
     assert!(ticks > 0, "the server did not tick");
-    let stats = server.stats();
+    let (breaks, placings) =
+        (stats.breaks_applied - stats_before.breaks_applied, stats.placings_applied - stats_before.placings_applied);
     assert!(
-        stats.breaks_applied > 0 && stats.placings_applied > 0,
-        "the players did not both break and place: {} breaks and {} placings applied, {} builds ignored",
-        stats.breaks_applied,
-        stats.placings_applied,
-        stats.builds_ignored()
+        breaks > 0 && placings > 0,
+        "the players did not both break and place in the counted spans: {breaks} breaks and {placings} placings \
+         applied, {} builds ignored",
+        stats.builds_ignored() - stats_before.builds_ignored()
     );
     for (client, from) in clients.iter_mut().zip(&started_at) {
         let [dx, _, dz] = from.to(&client.player().position);
@@ -349,4 +368,36 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     );
     assert_eq!(after, before, "a seat's leave or join allocated on a thread that owns the world");
     assert_eq!(server.stats().connections.len(), 2);
+}
+
+/// A stream window that takes the welcome but no chunk's answer after it.
+const STALLED_WINDOW: u32 = 600;
+
+/// A session that ends while an answer is on its way, its client having broken the protocol on
+/// its input stream while its control stream gave the answer no room, gives the answer's buffer
+/// back: the next client in the seat is answered in it, without allocating.
+#[test]
+fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_the_next() {
+    let _one = serialized();
+    // One seat and one buffer for answers that carry blocks: the one the stalled answer was in.
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        (content.capacity.players, content.capacity.chunk_answers_in_flight) = (1, 1);
+        content
+    });
+    let address = server.local_addr();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime for the raw clients");
+    let wants = || (0..4).map(|x| ChunkPos::new(x, 0, 0));
+    let stalled = runtime.block_on(join_and_stall(address, &Player::new().key(), STALLED_WINDOW, wants()));
+    let stalled = stalled.expect("joined");
+    wait_for("the answer to be held up", || stalled.holds_the_server_back(), |held| *held);
+    runtime.block_on(stalled.breach_the_input_stream()).expect("breached");
+    wait_for("the seat to be free", || server.stats(), |stats| stats.sessions_ended_lost == 1 && stats.seats_held == 0);
+
+    let before = owned_threads_allocations();
+    let wanted = server.stats().chunks_served + wants().count() as u64;
+    let next = runtime.block_on(join_and_stall(address, &Player::new().key(), u32::MAX >> 2, wants()));
+    let _next = next.expect("joined");
+    wait_for("the next client's answers", || server.stats().chunks_served, |&now| now == wanted);
+    let after = owned_threads_allocations();
+    assert_eq!(after, before, "the next client's answers were built in a buffer that had lost its room");
 }

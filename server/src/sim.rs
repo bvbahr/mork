@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
-use mork_core::content::ServerContent;
+use mork_core::content::{MAX_PLAYERS, ServerContent};
 use mork_core::movement::{ActorState, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
@@ -95,6 +95,15 @@ enum Seat {
     Occupied,
     /// The client is gone; the seat is free once the generation threads have let go of its answers.
     Leaving,
+}
+
+/// What came of taking a client's wants in a tick.
+#[derive(Clone, Copy)]
+struct Starts {
+    /// The answers started.
+    started: u32,
+    /// Whether a want was left for want of the tick's answers, not for want of an answer slot.
+    wanting: bool,
 }
 
 /// What the sim knows of one seat's client.
@@ -424,22 +433,7 @@ impl Sim {
         let seats = self.clients.len();
         let first = usize::try_from(tick % seats as u64).expect("a seat count fits");
         let order = |turn: usize| (first + turn) % seats;
-        // The answers the tick may start are shared among the clients that hold a seat, in this
-        // tick's order: what one leaves of its share goes to the ones after it.
-        let mut answers = shared.options.content.world.answers_per_tick;
-        let occupied = self.clients.iter().filter(|client| client.seat == Seat::Occupied).count();
-        let mut sharing = u32::try_from(occupied).expect("a seat count fits");
-        for turn in 0..seats {
-            let seat = order(turn);
-            let share = if self.clients[seat].seat == Seat::Occupied {
-                let share = answers.div_ceil(sharing);
-                sharing -= 1;
-                share
-            } else {
-                0
-            };
-            answers -= self.take_asks(seat, shared, tick, share);
-        }
+        self.take_all_asks(shared, tick, order);
         self.keep_residency(tick, shared);
         for turn in 0..seats {
             self.step_player(order(turn), shared, tick);
@@ -568,10 +562,43 @@ impl Sim {
         gate.admit(seat, tick - 1, actor);
     }
 
-    /// Takes what the client asked since the last tick: the chunks it wants answered, and the
-    /// inputs its player is to apply.
-    /// Takes what the client asked, starting at most `answers` answers; says how many it started.
-    fn take_asks(&mut self, seat: usize, shared: &Shared, tick: u64, answers: u32) -> u32 {
+    /// Takes what every client asked, in the tick's `order`, sharing the answers the tick may
+    /// start (`world.answers_per_tick`) among the clients that want them: each seated client may
+    /// start an equal part, and what those that wanted less left is shared, in the same order,
+    /// among those that wanted more.
+    fn take_all_asks(&mut self, shared: &Shared, tick: u64, order: impl Fn(usize) -> usize) {
+        const _: () = assert!(MAX_PLAYERS <= u64::BITS, "a seat is a bit of the wanting set");
+        let seats = self.clients.len();
+        let budget = shared.options.content.world.answers_per_tick;
+        let seated = self.clients.iter().filter(|client| client.seat == Seat::Occupied).count();
+        // Content holds the budget to at least a seat's worth, so every seated client's part is one or more.
+        let part = budget / u32::try_from(seated.max(1)).expect("a seat count fits");
+        let (mut left, mut wanting) = (budget, 0_u64);
+        for turn in 0..seats {
+            let seat = order(turn);
+            let starts = self.take_asks(seat, shared, tick, part);
+            left -= starts.started;
+            if starts.wanting {
+                wanting |= 1 << seat;
+            }
+        }
+        for turn in 0..seats {
+            let seat = order(turn);
+            if left == 0 || wanting == 0 {
+                break;
+            }
+            if wanting & 1 << seat == 0 {
+                continue;
+            }
+            let share = left.div_ceil(wanting.count_ones());
+            left -= self.apply_wants(seat, &shared.lanes[seat], shared, share).started;
+            wanting &= !(1 << seat);
+        }
+    }
+
+    /// Takes what the client asked since the last tick: the chunks it wants answered, starting at
+    /// most `answers` answers, and the inputs its player is to apply.
+    fn take_asks(&mut self, seat: usize, shared: &Shared, tick: u64, answers: u32) -> Starts {
         let lane = &shared.lanes[seat];
         if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
             self.clients[seat].seat = Seat::Leaving;
@@ -582,11 +609,12 @@ impl Sim {
                 self.actors.despawn(actor);
             }
         }
+        let none = Starts { started: 0, wanting: false };
         match self.clients[seat].seat {
-            Seat::Vacant => 0,
+            Seat::Vacant => none,
             Seat::Leaving => {
                 self.release(seat, lane, shared, tick);
-                0
+                none
             }
             Seat::Occupied => {
                 self.reclaim(seat, lane);
@@ -706,15 +734,15 @@ impl Sim {
         Some(at)
     }
 
-    /// Applies what the client asked since the last tick, in the order it asked. What it lets go
-    /// needs no answer, and is followed no longer from here. A want with no
-    /// answer slot to put its answer in waits for the next tick, and the ring behind it fills:
-    /// the network task then stops reading the client's control stream. So do the wants behind
-    /// the last of the `answers` it may start this tick. Says how many it started.
-    fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared, answers: u32) -> u32 {
+    /// Applies what the client asked since the last tick, in the order it asked, starting at most
+    /// `answers` answers. What it lets go needs no answer, and is followed no longer from here,
+    /// whatever is left of `answers`. A want with no answer slot to put its answer in, or none of
+    /// `answers` left, is held for later, and the ring behind it fills: the network task then
+    /// stops reading the client's control stream.
+    fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared, answers: u32) -> Starts {
         let mut popped = false;
-        let mut starts = answers;
-        while starts > 0 {
+        let mut starts = Starts { started: 0, wanting: false };
+        loop {
             let want = match self.clients[seat].held.take() {
                 Some(want) => want,
                 None => match lane.wants.pop() {
@@ -734,6 +762,11 @@ impl Sim {
                     self.clients[seat].unfollow_column(gone);
                     self.drop_answers(seat, lane, |of| of == Want::Column(gone));
                 }
+                Want::Chunk { .. } | Want::Column(_) if starts.started == answers => {
+                    self.clients[seat].held = Some(want);
+                    starts.wanting = true;
+                    break;
+                }
                 Want::Chunk { pos, full } => {
                     let carries_blocks = full || self.store.edited_state(pos).is_some();
                     let Some(answer) = self.claim_answer(seat, lane, want, carries_blocks) else {
@@ -741,7 +774,7 @@ impl Sim {
                         break;
                     };
                     self.dispatch(seat, lane, answer, pos, full, shared);
-                    starts -= 1;
+                    starts.started += 1;
                 }
                 Want::Column(column) => {
                     let Some(answer) = self.claim_answer(seat, lane, want, false) else {
@@ -749,14 +782,14 @@ impl Sim {
                         break;
                     };
                     self.dispatch_column(seat, lane, answer, column);
-                    starts -= 1;
+                    starts.started += 1;
                 }
             }
         }
         if popped {
             lane.want_room.notify_one();
         }
-        answers - starts
+        starts
     }
 
     /// Follows the chunk and starts its answer in the slot: built by a generation thread, or
@@ -1275,28 +1308,33 @@ mod tests {
         assert!(followed.iter().all(|subscription| subscription.base_hash.is_none()));
     }
 
-    /// The answers a tick may start, chunks and columns alike, when `seats` clients each ask for
-    /// the same twelve at once: what each had started after each tick, until all are, every
-    /// client's being the first of what it asked for, in order.
-    fn started_per_tick(seats: usize, per_tick: u32) -> Vec<Vec<usize>> {
-        let options = shipped_options(|content| content.world.answers_per_tick = per_tick);
+    /// The answers ticks start, chunks and columns alike, when the clients seated at the first
+    /// seats ask at once for as many as `asks` says each, the tick starting at most `budget`:
+    /// what each client started at each tick, until all are. Holds every tick to the budget's
+    /// rule: no more than the budget, all of it while there are wants for it, and to every client
+    /// that wants more, at least an equal part of it with the others that want; and every
+    /// client's answers to the first of what it asked for, in order.
+    fn started_per_tick(budget: u32, asks: &[usize]) -> Vec<Vec<usize>> {
+        let options = shipped_options(|content| content.world.answers_per_tick = budget);
         let Block { shared, mut sim, .. } = Block::allocate(&options);
-        let wants: Vec<Want> = (0..12)
+        let most = asks.iter().copied().max().unwrap_or(0);
+        let wants: Vec<Want> = (0..most)
             .map(|x| {
-                let pos = ChunkPos::new(x, 0, 0);
+                let pos = ChunkPos::new(i32::try_from(x).expect("a few"), 0, 0);
                 if x % 3 == 0 { Want::Column(pos.column()) } else { Want::Chunk { pos, full: false } }
             })
             .collect();
-        for seat in 0..seats {
+        for (seat, &asked) in asks.iter().enumerate() {
             sim.clients[seat].seat = Seat::Occupied;
-            for &want in &wants {
+            for &want in &wants[..asked] {
                 assert!(shared.lanes[seat].wants.push(want));
             }
         }
-        let mut ticks = Vec::new();
+        let budget = budget as usize;
+        let (mut ticks, mut before) = (Vec::new(), vec![0; asks.len()]);
         for tick in 1.. {
             sim.run_tick(&shared, tick);
-            let started: Vec<usize> = (0..seats)
+            let started: Vec<usize> = (0..asks.len())
                 .map(|seat| {
                     let mut answering: Vec<_> = sim.clients[seat].answering.iter().flatten().copied().collect();
                     answering.sort_by_key(|want| wants.iter().position(|of| of == want));
@@ -1304,29 +1342,42 @@ mod tests {
                     answering.len()
                 })
                 .collect();
-            let done = started.iter().all(|&started| started == wants.len());
-            ticks.push(started);
-            if done {
+            let wanted: Vec<usize> = asks.iter().zip(&before).map(|(asked, then)| asked - then).collect();
+            let this_tick: Vec<usize> = started.iter().zip(&before).map(|(now, then)| now - then).collect();
+            let asking = wanted.iter().filter(|&&wanted| wanted > 0).count();
+            let total: usize = this_tick.iter().sum();
+            assert_eq!(total, budget.min(wanted.iter().sum()), "at tick {tick}: {this_tick:?} of {wanted:?}");
+            for (seat, (&got, &wanted)) in this_tick.iter().zip(&wanted).enumerate() {
+                let least = if wanted == 0 { 0 } else { wanted.min(budget / asking) };
+                assert!(got >= least, "seat {seat} started {got} of {wanted} at tick {tick}: {this_tick:?}");
+            }
+            ticks.push(this_tick);
+            if started == asks {
                 break;
             }
+            before = started;
         }
         ticks
     }
 
-    /// Eight players who open their views together share the answers a tick may start, and the
-    /// rest are started at the ticks after; a lone player has them all.
+    /// The answers a tick may start are shared among the clients that want them: an equal part to
+    /// each seated client, and what one leaves to those that want more. Eight players who open
+    /// their views together start them over a few ticks; a lone player, or one joining among
+    /// idle ones, may start the whole budget.
     #[test]
-    fn a_tick_starts_no_more_answers_than_content_allows_shared_among_the_clients() {
-        const PER_TICK: u32 = 20;
-        let eight = started_per_tick(8, PER_TICK);
-        let mut before = vec![0; 8];
-        for started in &eight {
-            let this_tick: usize = started.iter().zip(&before).map(|(now, then)| now - then).sum();
-            assert!(this_tick <= PER_TICK as usize, "{this_tick} answers started in one tick: {eight:?}");
-            assert!(this_tick > 0, "a tick started none while clients waited: {eight:?}");
-            before.clone_from(started);
-        }
-        assert_eq!(started_per_tick(1, PER_TICK), [[12]], "a lone player is not held to a share");
+    fn a_tick_starts_no_more_answers_than_content_allows_shared_among_the_clients_that_want_them() {
+        const BUDGET: u32 = 20;
+        assert_eq!(started_per_tick(BUDGET, &[12; 8]).len(), 5, "eight times twelve, twenty a tick");
+        assert_eq!(started_per_tick(BUDGET, &[12]), [[12]], "a lone player is not held to a share");
+        assert_eq!(started_per_tick(BUDGET, &[40])[..2], [[20], [20]], "nor is the budget its to exceed");
+        // One wants less than its part of five; the others share what it leaves.
+        assert_eq!(started_per_tick(BUDGET, &[1, 12, 12, 12])[0].iter().sum::<usize>(), 20);
+        // Two of the eight seats taken, then one of the two wanting nothing.
+        assert_eq!(started_per_tick(BUDGET, &[40, 40])[0], [10, 10]);
+        assert_eq!(started_per_tick(BUDGET, &[40, 0])[0], [20, 0]);
+        // A join among seven seated and idle.
+        let joining = started_per_tick(BUDGET, &[0, 0, 0, 40, 0, 0, 0, 0]);
+        assert_eq!(joining.iter().map(|tick| tick[3]).collect::<Vec<_>>(), [20, 20]);
     }
 
     #[test]
