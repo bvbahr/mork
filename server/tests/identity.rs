@@ -5,6 +5,8 @@
 
 mod support;
 
+use std::ffi::c_char;
+
 use mork_capi::state::{MorkConnState, MorkPlayer, MorkRefusal, MorkTrustVerdict};
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
@@ -35,6 +37,11 @@ fn hold(client: &mut ScriptedClient, input: MoveInput, ticks: u64) {
         client.pump_until("the next tick", |view| view.last_server_tick > heard);
         client.walk(input);
     }
+}
+
+/// A key as the view carries its text.
+fn shown(text: &[c_char]) -> String {
+    text.iter().take_while(|char| **char != 0).map(|char| char::from(char.to_ne_bytes()[0])).collect()
 }
 
 fn landed(client: &mut ScriptedClient) -> MorkPlayer {
@@ -185,8 +192,9 @@ fn a_new_server_is_asked_about_once_and_then_joined_on_its_pin() {
     assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting);
     let trust = client.view().trust;
     assert_eq!(trust.verdict, MorkTrustVerdict::Asked);
-    assert_eq!(trust.offered, key.fingerprint().0, "the player is shown the key the server proved it holds");
-    assert_eq!(trust.pinned, [0; 32], "a new server has no pin");
+    // The text the server's operator reads in its log, where `main` prints the key's `Display`.
+    assert_eq!(shown(&trust.offered), key.fingerprint().to_string(), "the player is shown the key the server proved");
+    assert_eq!(shown(&trust.pinned), "", "a new server has no pin");
     assert_eq!(server.stats().sessions_started, 0, "nothing is said to a server the player has not trusted");
 
     client.trust(true);
@@ -218,7 +226,8 @@ fn a_server_the_player_does_not_trust_is_never_joined_and_is_asked_about_again()
     let stats = server.stats();
     assert_eq!((stats.sessions_started, stats.seats_held), (0, 0), "the server never heard from the player");
     let pins = client.player_folder().pins();
-    assert_eq!(pins.judge(address, Fingerprint(offered)).expect("the pins read"), Judgement::Unknown);
+    let offered = Fingerprint::parse(&shown(&offered)).expect("the key's text reads back");
+    assert_eq!(pins.judge(address, offered).expect("the pins read"), Judgement::Unknown);
 
     assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting, "a refusal is not remembered");
     client.disconnect();
@@ -253,8 +262,8 @@ fn a_server_that_comes_back_with_another_key_is_refused_without_a_question() {
         );
         let trust = client.view().trust;
         assert_eq!(trust.verdict, MorkTrustVerdict::Changed);
-        assert_eq!(trust.offered, other.fingerprint().0, "the player is shown the key now offered");
-        assert_eq!(trust.pinned, kept.fingerprint().0, "and the one they trusted");
+        assert_eq!(shown(&trust.offered), other.fingerprint().to_string(), "the player is shown the key now offered");
+        assert_eq!(shown(&trust.pinned), kept.fingerprint().to_string(), "and the one they trusted");
     }
     assert_eq!(server.stats().sessions_started, 0, "nothing is said to a server whose key changed");
     let pins = player.pins();

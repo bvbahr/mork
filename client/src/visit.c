@@ -50,20 +50,6 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     begin(visit);
 }
 
-/* A key's fingerprint as the logs give it, and as the player's known servers file and the server's
-   own log do: lowercase hex, whole. */
-constexpr int KEY_TEXT_BYTES = 2 * MORK_FINGERPRINT_BYTES + 1;
-
-static void key_text(const uint8_t key[MORK_FINGERPRINT_BYTES], char out[KEY_TEXT_BYTES])
-{
-    static const char DIGITS[] = "0123456789abcdef";
-    for (int i = 0; i < MORK_FINGERPRINT_BYTES; i++) {
-        out[2 * i] = DIGITS[key[i] >> 4];
-        out[2 * i + 1] = DIGITS[key[i] & 0xf];
-    }
-    out[2 * MORK_FINGERPRINT_BYTES] = '\0';
-}
-
 bool visit_done(const Visit *visit)
 {
     return visit->stage == VISIT_DONE;
@@ -164,9 +150,7 @@ void visit_trust(Visit *visit, bool trusted)
    trusted on first use. */
 static void asked(Visit *visit, const MorkView *view)
 {
-    char offered[KEY_TEXT_BYTES];
-    key_text(view->trust.offered, offered);
-    visit_log(visit, "the server's key is new to this player: %s", offered);
+    visit_log(visit, "the server's key is new to this player: %s", view->trust.offered);
     visit->trust = view->trust;
     visit->asked_ns = now_ns();
     visit->stage = VISIT_TRUST;
@@ -180,15 +164,12 @@ static void asked(Visit *visit, const MorkView *view)
 static void untrusted(Visit *visit, const MorkView *view)
 {
     visit->trust = view->trust;
-    char offered[KEY_TEXT_BYTES];
-    key_text(view->trust.offered, offered);
     if (view->trust.verdict == MorkTrustVerdict_Changed) {
-        char pinned[KEY_TEXT_BYTES];
-        key_text(view->trust.pinned, pinned);
-        visit_log(visit, "the server's key changed: it offers %s, the player trusted %s", offered, pinned);
+        visit_log(visit, "the server's key changed: it offers %s, the player trusted %s", view->trust.offered,
+                  view->trust.pinned);
         fail(visit, "the server's key changed");
     } else {
-        visit_log(visit, "the player did not trust the key %s", offered);
+        visit_log(visit, "the player did not trust the key %s", view->trust.offered);
         fail(visit, "the server is not trusted");
     }
 }

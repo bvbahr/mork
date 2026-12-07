@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
-use std::ffi::{CStr, CString, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
@@ -38,6 +38,12 @@ use tokio::runtime::{Builder, Runtime};
 
 /// What an out-param holds before a call, to see whether the call wrote it.
 const SENTINEL: usize = 0x05e4_71e1;
+
+/// A key's text as the view carries it, NUL-terminated.
+fn key_text(text: &[c_char]) -> String {
+    // SAFETY: the core always ends a key's text with a NUL inside its array.
+    unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().expect("a key's text is ASCII").to_string()
+}
 
 /// What the shipped content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
@@ -255,7 +261,7 @@ impl StubServer {
         pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
         // SAFETY: the live core's view, read at once.
         let trust = unsafe { &*mork_core_view(core) }.trust;
-        assert_eq!((trust.verdict, trust.offered), (MorkTrustVerdict::Asked, self.key.0));
+        assert_eq!((trust.verdict, key_text(&trust.offered)), (MorkTrustVerdict::Asked, self.key.to_string()));
         // SAFETY: a live handle.
         assert_eq!(unsafe { mork_core_trust(core, true) }, MorkResult::Ok);
         pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
@@ -515,7 +521,10 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     assert_eq!(trust(false), MorkResult::Ok);
     assert_eq!(trust(false), MorkResult::BadState, "a question is answered once");
     pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
-    assert_eq!((view().trust.verdict, view().trust.offered), (MorkTrustVerdict::Refused, server.key.0));
+    assert_eq!(
+        (view().trust.verdict, key_text(&view().trust.offered)),
+        (MorkTrustVerdict::Refused, server.key.to_string())
+    );
     let pins = std::path::Path::new(player.dir.to_str().expect("text")).join(KNOWN_SERVERS);
     assert!(!pins.exists(), "a key refused is not pinned");
 
@@ -525,7 +534,10 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     assert_eq!(connect(), MorkResult::Ok, "an untrusted server may be tried again");
     pump_until(core, "the changed key", |view| view.state == MorkConnState::Untrusted);
     let told = view().trust;
-    assert_eq!((told.verdict, told.offered, told.pinned), (MorkTrustVerdict::Changed, server.key.0, [7; 32]));
+    assert_eq!(
+        (told.verdict, key_text(&told.offered), key_text(&told.pinned)),
+        (MorkTrustVerdict::Changed, server.key.to_string(), Fingerprint([7; 32]).to_string())
+    );
     assert_eq!(trust(true), MorkResult::BadState, "a changed key is refused, not asked about");
 
     std::fs::remove_file(&pins).expect("the pin is forgotten");

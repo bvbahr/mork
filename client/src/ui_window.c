@@ -227,10 +227,10 @@ static void observe(UiWindow *ui, const Visit *visit)
         snprintf(now.reason, sizeof now.reason, "%s", visit->refusal_texts[visit->refusal].chars);
     }
     if (now.stage == UI_STAGE_TRUST || now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_UNTRUSTED) {
-        ui_key_text(visit->trust.offered, now.key);
+        snprintf(now.key, sizeof now.key, "%s", visit->trust.offered);
     }
     if (now.stage == UI_STAGE_CHANGED) {
-        ui_key_text(visit->trust.pinned, now.pinned);
+        snprintf(now.pinned, sizeof now.pinned, "%s", visit->trust.pinned);
     }
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;

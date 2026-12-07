@@ -21,7 +21,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
-use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
+use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
 use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError};
@@ -237,25 +237,25 @@ pub enum MorkTrustVerdict {
     Refused = 3,
 }
 
-/// A server's key as the view shows it: the SHA-256 of its public key, as are the pins.
-pub const MORK_FINGERPRINT_BYTES: usize = 32;
+/// A key's text and its NUL. The text is the core's one form of a key, which the server's log and
+/// the player's known servers file show too, so the player compares them as they stand.
+pub const MORK_KEY_TEXT_BYTES: usize = 72;
 
-/// The keys of the last trust verdict; zeroed when there is none, and `pinned` zeroed unless the
-/// verdict is `Changed`.
+const _: () = assert!(MORK_KEY_TEXT_BYTES == KEY_TEXT_LEN + 1);
+
+/// The keys of the last trust verdict, as text; empty when there is none, and `pinned` empty
+/// unless the verdict is `Changed`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MorkTrust {
     pub verdict: MorkTrustVerdict,
-    pub offered: [u8; MORK_FINGERPRINT_BYTES],
-    pub pinned: [u8; MORK_FINGERPRINT_BYTES],
+    pub offered: [c_char; MORK_KEY_TEXT_BYTES],
+    pub pinned: [c_char; MORK_KEY_TEXT_BYTES],
 }
 
 impl MorkTrust {
-    const NONE: Self = Self {
-        verdict: MorkTrustVerdict::None,
-        offered: [0; MORK_FINGERPRINT_BYTES],
-        pinned: [0; MORK_FINGERPRINT_BYTES],
-    };
+    const NONE: Self =
+        Self { verdict: MorkTrustVerdict::None, offered: [0; MORK_KEY_TEXT_BYTES], pinned: [0; MORK_KEY_TEXT_BYTES] };
 
     fn of(verdict: Verdict, offer: Offer) -> Self {
         Self {
@@ -264,13 +264,22 @@ impl MorkTrust {
                 Verdict::Changed => MorkTrustVerdict::Changed,
                 Verdict::Refused => MorkTrustVerdict::Refused,
             },
-            offered: offer.offered.0,
-            pinned: offer.pinned.unwrap_or_default().0,
+            offered: key_text(Some(offer.offered)),
+            pinned: key_text(offer.pinned),
         }
     }
 }
 
-const _: () = assert!(MORK_FINGERPRINT_BYTES == size_of::<Fingerprint>());
+/// The key's text and its NUL; all NUL for none.
+fn key_text(key: Option<Fingerprint>) -> [c_char; MORK_KEY_TEXT_BYTES] {
+    let mut chars = [0; MORK_KEY_TEXT_BYTES];
+    if let Some(key) = key {
+        for (char, byte) in chars.iter_mut().zip(key.text()) {
+            *char = c_char::from_ne_bytes([byte]);
+        }
+    }
+    chars
+}
 
 /// Whether the client's session block is in the core's hands.
 #[repr(u32)]

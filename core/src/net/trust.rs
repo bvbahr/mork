@@ -44,22 +44,56 @@ impl Fingerprint {
         Self::of_certificate(chain.first()?)
     }
 
-    fn parse(hex: &str) -> Option<Self> {
-        if hex.len() != 64 || !hex.is_ascii() {
-            return None;
+    /// The one text form of a key, wherever a player or an operator reads it or a file keeps it,
+    /// so that two are compared as they stand: lowercase hex, in groups of `KEY_GROUP_BYTES` with
+    /// a space between, which are compared a group at a time.
+    #[must_use]
+    pub fn text(&self) -> [u8; KEY_TEXT_LEN] {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut text = [b' '; KEY_TEXT_LEN];
+        for (group, bytes) in self.0.chunks(KEY_GROUP_BYTES).enumerate() {
+            let at = group * (KEY_GROUP_DIGITS + 1);
+            for (digits, byte) in text[at..at + KEY_GROUP_DIGITS].chunks_mut(2).zip(bytes) {
+                digits[0] = DIGITS[usize::from(byte >> 4)];
+                digits[1] = DIGITS[usize::from(byte & 0xf)];
+            }
         }
+        text
+    }
+
+    /// A key from its text form, and from no other.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let digit = |digit: u8| match digit {
+            b'0'..=b'9' => Some(digit - b'0'),
+            b'a'..=b'f' => Some(digit - b'a' + 10),
+            _ => None,
+        };
+        let mut groups = text.split(' ');
         let mut bytes = [0; 32];
-        for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
-            *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+        for chunk in bytes.chunks_mut(KEY_GROUP_BYTES) {
+            let group = groups.next()?.as_bytes();
+            if group.len() != KEY_GROUP_DIGITS {
+                return None;
+            }
+            for (byte, pair) in chunk.iter_mut().zip(group.chunks(2)) {
+                *byte = digit(pair[0])? << 4 | digit(pair[1])?;
+            }
         }
-        Some(Self(bytes))
+        groups.next().is_none().then_some(Self(bytes))
     }
 }
 
-/// Lowercase hex, as the pins file holds it.
+/// How many bytes of a key each group of its text shows.
+const KEY_GROUP_BYTES: usize = 4;
+const KEY_GROUP_DIGITS: usize = 2 * KEY_GROUP_BYTES;
+/// The length of a key's text form.
+pub const KEY_TEXT_LEN: usize = size_of::<Fingerprint>() / KEY_GROUP_BYTES * (KEY_GROUP_DIGITS + 1) - 1;
+
+/// The key's text form.
 impl fmt::Display for Fingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+        f.write_str(std::str::from_utf8(&self.text()).expect("a key's text is ASCII"))
     }
 }
 
@@ -455,6 +489,21 @@ mod tests {
         pins.pin(here, two).expect("pinned again");
         assert_eq!(pins.judge(here, two).expect("read"), Judgement::Pinned);
         assert_eq!(pins.judge(there, two).expect("read"), Judgement::Pinned);
+    }
+
+    #[test]
+    fn a_key_reads_back_from_its_text_and_from_nothing_else() {
+        let key = Fingerprint(std::array::from_fn(|at| u8::try_from(at * 8).expect("small")));
+        let text = key.to_string();
+        assert_eq!(text.len(), KEY_TEXT_LEN);
+        assert_eq!(&text[..18], "00081018 20283038 ");
+        assert_eq!(Fingerprint::parse(&text), Some(key));
+        let not = |text: &str| assert_eq!(Fingerprint::parse(text), None, "{text:?} read as a key");
+        not(&text.replace(' ', ""));
+        not(&text.to_uppercase());
+        not(&text.replacen("00", "+0", 1));
+        not(&format!("{text} "));
+        not(&text[..KEY_TEXT_LEN - 9]);
     }
 
     #[test]

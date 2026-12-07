@@ -20,20 +20,6 @@ const char *const UI_REFUSAL_NAMES[MORK_REFUSAL_TEXTS] = {
     [MorkRefusal_ServerFull] = "server-full",
 };
 
-void ui_key_text(const uint8_t key[MORK_FINGERPRINT_BYTES], char out[UI_KEY_BYTES])
-{
-    static const char DIGITS[] = "0123456789abcdef";
-    char *at = out;
-    for (int i = 0; i < MORK_FINGERPRINT_BYTES; i++) {
-        if (i > 0 && i % UI_KEY_GROUP_BYTES == 0) {
-            *at++ = ' ';
-        }
-        *at++ = DIGITS[key[i] >> 4];
-        *at++ = DIGITS[key[i] & 0xf];
-    }
-    *at = '\0';
-}
-
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b)
 {
     return a->stage == b->stage && a->refusal == b->refusal && strcmp(a->address, b->address) == 0

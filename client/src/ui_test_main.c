@@ -501,6 +501,11 @@ static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
 
 /* --- the shipped mod ------------------------------------------------------------------------- */
 
+/* Keys in the core's text form, which the mod shows as it is given. */
+static const char OFFERED_KEY[] = "0ffe4ed0 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
+static const char PINNED_KEY[] = "000919ed 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
+static_assert(sizeof OFFERED_KEY == MORK_KEY_TEXT_BYTES && sizeof PINNED_KEY == MORK_KEY_TEXT_BYTES);
+
 static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revision)
 {
     UiViewModel view = { .revision = revision, .stage = stage, .refusal = refusal, .address = "203.0.113.7:4000" };
@@ -508,10 +513,10 @@ static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revis
         snprintf(view.reason, sizeof view.reason, "the reason for %s", UI_REFUSAL_NAMES[refusal]);
     }
     if (stage == UI_STAGE_TRUST || stage == UI_STAGE_CHANGED || stage == UI_STAGE_UNTRUSTED) {
-        ui_key_text((const uint8_t[MORK_FINGERPRINT_BYTES]){ 0x0f, 0xfe, 0x4e, 0xd0 }, view.key);
+        snprintf(view.key, sizeof view.key, "%s", OFFERED_KEY);
     }
     if (stage == UI_STAGE_CHANGED) {
-        ui_key_text((const uint8_t[MORK_FINGERPRINT_BYTES]){ 0x00, 0x09, 0x19, 0xed }, view.pinned);
+        snprintf(view.pinned, sizeof view.pinned, "%s", PINNED_KEY);
     }
     return view;
 }
@@ -560,7 +565,6 @@ static void test_shipped_mod(void)
     check_ended(&view, "ended");
 
     view = stage_view(UI_STAGE_TRUST, MorkRefusal_None, revision++);
-    check(strncmp(view.key, "0ffe4ed0 00000000 ", 18) == 0, "a key reads in groups of eight digits");
     check_choice(&view, view.key, UI_INTENT_TRUST, UI_INTENT_LEAVE);
     check(holds(&rig_list, UI_DRAW_TEXT, view.address), "trust names the server");
     view = stage_view(UI_STAGE_CHANGED, MorkRefusal_None, revision++);

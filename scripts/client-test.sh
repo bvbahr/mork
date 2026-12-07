@@ -29,6 +29,10 @@ trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
 # one player would take over the first, not stand beside it.
 player() { echo "$run_dir/player-$1"; }
 
+# logged_key <log>: the key the server logging to <log> said it holds, in the one text form the
+# client shows a key in too.
+logged_key() { tr -d '\r' < "$1" | sed -n 's/^key //p'; }
+
 # start_server <name> [sessions [content folder [address]]]: serves that many sessions (one by
 # default), then exits, on the shipped content unless a folder says otherwise, on a free local port
 # unless an address says otherwise. Each name is a server with a key of its own. Sets server_pid,
@@ -75,6 +79,10 @@ visit() {
 }
 
 visit clean --ticks 10
+# The clean visit's player trusted that server: the changed-key scenario below comes back to its address.
+trusted_addr=$server_addr
+trusted_key=$(logged_key "$server_log")
+[ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
 # A server whose content packs differ from the client's refuses the join, and the player is told
@@ -99,21 +107,20 @@ tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^server: build .*, packs .
 echo "ok: refused join"
 
 # Another server on the address of one the player trusted, with a key of its own: the client must
-# refuse it before joining, and tell the player both keys. Nothing asks them, so it ends at once.
-start_server trusted
-run_client trusted --ticks 10
-stop_server 1 1 0 0
-start_server changed 1 content "$server_addr"
+# refuse it before joining, and tell the player both keys, in the very text each server's log gives
+# its own. Nothing asks them, so it ends at once.
+start_server changed 1 content "$trusted_addr"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --identity "$(player trusted)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
+timeout 60 $runner "$client" --identity "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
 status=$?
 set -e
 kill "$server_pid"
 wait "$server_pid" 2> /dev/null || true
 [ "$status" -eq 1 ] || { echo "FAIL: a changed key ended with status $status, not 1" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-changed.log" | grep -q "the server's key changed: it offers [0-9a-f]*, the player trusted [0-9a-f]*" \
-    || { echo "FAIL: the client did not refuse the changed key:" >&2; cat "$run_dir/client-changed.log" >&2; exit 1; }
+told="the server's key changed: it offers $(logged_key "$server_log"), the player trusted $trusted_key"
+tr -d '\r' < "$run_dir/client-changed.log" | grep -qF "$told" \
+    || { echo "FAIL: the client did not refuse the changed key with both servers' keys as they log them:" >&2; cat "$run_dir/client-changed.log" >&2; exit 1; }
 ! tr -d '\r' < "$run_dir/client-changed.log" | grep -q '^joined' \
     || { echo "FAIL: the client joined a server whose key changed" >&2; exit 1; }
 echo "ok: changed key refused"

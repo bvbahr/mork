@@ -19,8 +19,8 @@ export type ViewModel = {
     -- Which refusal, and the words the content has for it, when the server turned the player away.
     refusal: Refusal?,
     reason: string?,
-    -- The server's key at the stages about it, in hex, and the one the player trusted at its
-    -- address when that changed.
+    -- The server's key at the stages about it, and the one the player trusted at its address when
+    -- that changed, in the text the server's log and the known servers file give them too.
     key: string?,
     pinned: string?,
     revision: number,
