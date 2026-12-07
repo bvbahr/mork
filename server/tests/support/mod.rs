@@ -23,7 +23,7 @@ use mork_core::content::{ActorsContent, BlocksContent, ClientContent, Content, M
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
-use mork_core::net::trust::{Credential, KNOWN_SERVERS, Pins};
+use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
 use mork_core::world::hash::chunk_hash;
@@ -87,6 +87,11 @@ pub struct Player(Rc<Scratch>);
 impl Player {
     pub fn new() -> Self {
         Self(Rc::new(Scratch::new("scenario-player")))
+    }
+
+    /// The player's key, as their client keeps it, for a client other than the core's to play as them.
+    pub fn key(&self) -> Credential {
+        Credential::load_or_create(&self.0.path().join(PLAYER_KEY)).expect("the player's key loads")
     }
 
     /// The servers the player trusts, as the core keeps them.

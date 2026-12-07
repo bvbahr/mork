@@ -54,6 +54,8 @@ static const char *state_name(MorkConnState state)
         return "trusting";
     case MorkConnState_Untrusted:
         return "untrusted";
+    case MorkConnState_Replaced:
+        return "replaced";
     }
     return "unknown";
 }

@@ -845,6 +845,7 @@ impl Replica {
             | Event::Declined(_)
             | Event::Trust(_)
             | Event::Closed
+            | Event::Replaced
             | Event::Failed(_) => {}
         }
     }

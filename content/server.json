@@ -3,6 +3,7 @@
   "port": 7777,
   "threads": 2,
   "idle_timeout_ms": 10000,
+  "join_patience_ms": 5000,
   "capacity": {
     "players": 8,
     "pending_joins": 8,

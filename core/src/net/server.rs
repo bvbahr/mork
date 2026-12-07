@@ -253,13 +253,36 @@ impl Session {
         close(&self.connection, CloseCode::Violation);
     }
 
-    /// Closes the connection, saying whether the session ended in an orderly way.
+    /// Closes the connection, saying how the session ended.
     pub fn end(&self, end: SessionEnd) {
-        let code = match end {
-            SessionEnd::Clean | SessionEnd::Declined(_) | SessionEnd::Replaced => CloseCode::Done,
-            SessionEnd::Lost => CloseCode::Violation,
-        };
-        close(&self.connection, code);
+        close(&self.connection, end.code());
+    }
+
+    /// What closes the connection from outside the task that serves the session.
+    pub fn closer(&self) -> Closer {
+        Closer(self.connection.clone())
+    }
+}
+
+impl SessionEnd {
+    fn code(self) -> CloseCode {
+        match self {
+            Self::Clean | Self::Declined(_) => CloseCode::Done,
+            Self::Lost => CloseCode::Violation,
+            Self::Replaced => CloseCode::Replaced,
+        }
+    }
+}
+
+/// Closes a session's connection from outside the task that serves it, which needs nothing of
+/// that task: whatever it waits on the connection for fails at once, a write the peer gives no
+/// room for among them.
+#[derive(Clone)]
+pub struct Closer(Connection);
+
+impl Closer {
+    pub fn close(&self, end: SessionEnd) {
+        close(&self.0, end.code());
     }
 }
 

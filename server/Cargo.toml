@@ -13,6 +13,8 @@ bytes = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
 
 [dev-dependencies]
+# The clients that misbehave, which the scenarios hold the server against.
+mork-core = { path = "../core", features = ["test-peers"] }
 # The scenario tests drive the client's core through the same calls the C client makes.
 mork-capi = { path = "../capi" }
 # The counting allocator the allocation tests install, and the folders the scenarios' players

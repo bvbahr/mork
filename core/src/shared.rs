@@ -75,6 +75,8 @@ pub enum Event {
     Trust(Verdict),
     /// The session ended in an orderly way, by either side.
     Closed,
+    /// The server ended the session for a later join of the same player, from another client.
+    Replaced,
     Failed(MorkFailure),
     /// The server's answer to a `Want`: the chunk's state, and the whole chunk when it sent one.
     ChunkState {

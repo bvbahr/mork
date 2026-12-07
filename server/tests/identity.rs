@@ -8,7 +8,10 @@ mod support;
 use mork_capi::state::{MorkConnState, MorkPlayer, MorkRefusal, MorkTrustVerdict};
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
+use mork_core::net::test_peers::join_and_stall;
 use mork_core::net::trust::{Credential, Fingerprint, Judgement};
+use mork_core::protocol::CloseCode;
+use mork_core::world::ChunkPos;
 use mork_core::world::coords::CHUNK_EDGE_METRES;
 use support::{ANY_PORT, Player, ScriptedClient, start_server, start_server_keyed, start_server_with, wait_for};
 
@@ -101,12 +104,41 @@ fn a_player_who_joins_from_a_second_client_takes_their_character_over() {
 
     let mut second = ScriptedClient::start_as(&first.player_folder(), None);
     second.enter(server.local_addr());
-    first.pump_until("the first session to be ended", |view| view.state == MorkConnState::Closed);
+    first.pump_until("the first session to be told it was replaced", |view| view.state == MorkConnState::Replaced);
     let taken = landed(&mut second);
     assert!(distance(&taken.position, &left.position) < 1e-3, "the character was not taken over where it stood");
 
     let stats = wait_for("the first session to be counted", || server.stats(), |stats| stats.sessions_replaced == 1);
     assert_eq!((stats.seats_held, stats.sessions_ended_lost), (1, 0), "one character, played once");
+    server.stop();
+}
+
+/// A stream window smaller than any chunk's answer, so that the first one the server sends backs up.
+const STALLED_WINDOW: u32 = 600;
+
+#[test]
+fn a_player_whose_client_stopped_reading_takes_their_character_over_and_strangers_still_join() {
+    let server = start_server(TICK_HZ, None);
+    let address = server.local_addr();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime for the stalled clients");
+    let stall = |player: &Player| {
+        let wants = (0..8).flat_map(|x| (0..8).map(move |y| ChunkPos::new(x, y, 0)));
+        let stalled = runtime.block_on(join_and_stall(address, &player.key(), STALLED_WINDOW, wants)).expect("joined");
+        wait_for("the server to be held back", || stalled.holds_the_server_back(), |held| *held);
+        stalled
+    };
+    let player = Player::new();
+    let stalled = stall(&player);
+    let other = stall(&Player::new());
+
+    // Taken over within the join's patience, or it would have been refused.
+    ScriptedClient::start_as(&player, None).enter(address);
+    wait_for("the stalled session to be closed", || stalled.closed_with(), Option::is_some);
+    assert_eq!(stalled.closed_with(), Some(CloseCode::Replaced), "the stalled client was not told why");
+
+    ScriptedClient::start(None).enter(address);
+    assert_eq!(other.closed_with(), None, "a stranger joined only once no session was stalled");
+    assert_eq!(server.stats().sessions_replaced, 1);
     server.stop();
 }
 

@@ -6,6 +6,8 @@ pub mod conditioner;
 pub mod counters;
 pub mod server;
 mod socket;
+#[cfg(feature = "test-peers")]
+pub mod test_peers;
 mod tls;
 pub mod trust;
 

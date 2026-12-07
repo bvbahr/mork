@@ -2,6 +2,7 @@
 //! each with one writer at a time (D-NQZOY45L24TQMRQ7). Nothing here allocates after `new`, and
 //! neither side ever waits for the other: a full queue is a policy, never a block.
 
+use std::pin::pin;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
@@ -235,9 +236,10 @@ pub(crate) struct Lane {
     /// The client is gone: set by its network task once it has let go of the lane, and read by
     /// the sim first, ahead of the ring, which may be full of asks no one will ever answer.
     left: AtomicBool,
-    /// The seat's player has joined again: set by the sim, which wakes the network task to end
+    /// The seat's player has joined again: set by the sim, which wakes the network side to end
     /// the session, so that the character is free for the join that waits for it.
     superseded: AtomicBool,
+    superseding: Notify,
     /// The seat's client's connection while it holds the seat, for the stats to read what it has carried.
     ticker: Mutex<Option<Ticker>>,
 }
@@ -253,6 +255,7 @@ impl Lane {
             room: Notify::new(),
             left: AtomicBool::new(false),
             superseded: AtomicBool::new(false),
+            superseding: Notify::new(),
             ticker: Mutex::new(None),
         }
     }
@@ -296,13 +299,27 @@ impl Lane {
     /// Sim side: asks the seat's session to end, for a later one of the same player.
     pub(crate) fn supersede(&self) {
         if !self.superseded.swap(true, AcqRel) {
-            self.wake.notify_one();
+            // Only a waiter is woken: a permit stored for nobody would end the seat's next session.
+            self.superseding.notify_waiters();
         }
     }
 
-    /// Network side: whether the session is to end for a later one of the same player.
-    pub(crate) fn is_superseded(&self) -> bool {
+    fn is_superseded(&self) -> bool {
         self.superseded.load(Acquire)
+    }
+
+    /// Network side: waits until the session is to end for a later one of the same player.
+    pub(crate) async fn superseded(&self) {
+        loop {
+            let woken = self.superseding.notified();
+            let mut woken = pin!(woken);
+            // Waiting before the flag is read, so that a supersede between the two is not missed.
+            woken.as_mut().enable();
+            if self.is_superseded() {
+                return;
+            }
+            woken.await;
+        }
     }
 
     /// What the seat's client's connection has carried, while it holds the seat.

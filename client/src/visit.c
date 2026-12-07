@@ -252,6 +252,10 @@ static void listen_step(Visit *visit, const MorkView *view)
         fail(visit, "the server ended the session early");
         return;
     }
+    if (view->state == MorkConnState_Replaced) {
+        fail(visit, "the player joined this server again from another client, which plays on");
+        return;
+    }
     if (view->world.wants_refused > 0) {
         fail(visit, "the server refused a chunk");
         return;
@@ -346,6 +350,8 @@ void visit_step(Visit *visit)
             finish(visit, view);
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "the connection failed while leaving");
+        } else if (view->state == MorkConnState_Replaced) {
+            fail(visit, "the player joined this server again from another client while this one left");
         }
         break;
     case VISIT_DONE:

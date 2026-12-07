@@ -41,6 +41,13 @@ pub const MIN_IDLE_TIMEOUT_MS: u32 = 2000;
 /// player's slot: ten minutes is already generous.
 pub const MAX_IDLE_TIMEOUT_MS: u32 = 600_000;
 
+/// A join waits for the sim's next tick, and the slowest tick the content allows is a second
+/// apart, so a shorter patience could give up a join the sim was about to take.
+pub const MIN_JOIN_PATIENCE_MS: u32 = 1000;
+
+/// A join waiting longer than this holds its gate and its client past any use: a player has long
+/// since given up on it.
+pub const MAX_JOIN_PATIENCE_MS: u32 = 60_000;
 /// The largest window edge, in pixels, that a graphics API takes.
 pub const MAX_WINDOW_EDGE: u32 = 16384;
 
@@ -585,6 +592,10 @@ pub struct ServerContent {
     /// How long a session may be silent before the server counts it lost. Live clients are never
     /// silent, as they acknowledge every tick, so this is how fast a vanished one is noticed.
     pub idle_timeout_ms: u32,
+    /// How long a join may wait for its seat, from asking for one to the sim's answer: past it the
+    /// join is refused as one to a full server, so that a sim that cannot answer, or a takeover
+    /// that does not end, holds no gate and no client for longer.
+    pub join_patience_ms: u32,
     pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,
     pub players: ServerPlayersContent,
@@ -598,6 +609,7 @@ impl Content for ServerContent {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
         within("threads", self.threads, MAX_THREADS)?;
         between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)?;
+        between("join_patience_ms", self.join_patience_ms, MIN_JOIN_PATIENCE_MS, MAX_JOIN_PATIENCE_MS)?;
         let capacity = &self.capacity;
         within("capacity.players", capacity.players, MAX_PLAYERS)?;
         within("capacity.pending_joins", capacity.pending_joins, MAX_PLAYERS)?;
@@ -1465,7 +1477,7 @@ mod tests {
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {capacity}, {world}, {PLAYERS}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, {capacity}, {world}, {PLAYERS}}}"#
         ))
     }
 
@@ -1590,12 +1602,25 @@ mod tests {
     }
 
     #[test]
+    fn a_join_waits_a_bounded_while() {
+        let parses = |patience_ms: u32| {
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}}}"#,
+                world(1, 1, 1, 1)
+            );
+            ServerContent::parse(&json).is_ok()
+        };
+        assert!(parses(MIN_JOIN_PATIENCE_MS) && parses(MAX_JOIN_PATIENCE_MS));
+        assert!(!parses(MIN_JOIN_PATIENCE_MS - 1) && !parses(MAX_JOIN_PATIENCE_MS + 1));
+    }
+
+    #[test]
     fn every_seats_spawn_column_is_within_the_span_of_the_world() {
         let spawning = |spacing: i32| {
             let players =
                 PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()

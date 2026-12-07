@@ -219,6 +219,9 @@ pub enum MorkConnState {
     /// The join ended because the server's key is not trusted: the view's `trust` says why. The
     /// client may connect again.
     Untrusted = 8,
+    /// The server ended the session because the player joined it again from another client, which
+    /// plays their character now. The client may connect again, and take it back.
+    Replaced = 9,
 }
 
 /// What the view's `trust` is about.
@@ -807,6 +810,7 @@ impl CoreApi {
                     | MorkConnState::Failed
                     | MorkConnState::Declined
                     | MorkConnState::Untrusted
+                    | MorkConnState::Replaced
             )
             || self.view.session != MorkSessionState::Absent
         {
@@ -942,6 +946,7 @@ impl CoreApi {
                 }
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
+            Event::Replaced => self.view.state = MorkConnState::Replaced,
             Event::Failed(failure) => {
                 self.view.failure = failure;
                 self.view.state = MorkConnState::Failed;

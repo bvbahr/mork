@@ -365,7 +365,11 @@ async fn serve(
                             shared.emit(Event::Closed).await;
                             Ok(())
                         }
-                        _ => Err(Failure(MorkFailure::Protocol)),
+                        Some(CloseCode::Replaced) => {
+                            shared.emit(Event::Replaced).await;
+                            Ok(())
+                        }
+                        Some(CloseCode::Violation) | None => Err(Failure(MorkFailure::Protocol)),
                     };
                 }
                 Err(_) => return Err(Failure(MorkFailure::Transport)),

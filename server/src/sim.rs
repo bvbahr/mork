@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use mork_core::content::ServerContent;
 use mork_core::movement::step;
+use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal};
 use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::codec::MAX_ENCODED_BYTES;
@@ -471,8 +472,8 @@ impl Sim {
         let first = usize::try_from(tick % gates as u64).expect("a gate count fits");
         for turn in 0..gates {
             let gate = &shared.gates[(first + turn) % gates];
-            if gate.is_knocking() {
-                self.admit(gate, shared, tick);
+            if let Some(player) = gate.take() {
+                self.admit(gate, player, shared, tick);
             }
         }
     }
@@ -483,13 +484,12 @@ impl Sim {
     /// session still plays waits at the gate while that session is ended: the one who joins last
     /// is the one at the keyboard. A client admitted hears every tick after the one before this,
     /// so its first tick is this one.
-    fn admit(&mut self, gate: &Gate, shared: &Shared, tick: u64) {
+    fn admit(&mut self, gate: &Gate, player: Fingerprint, shared: &Shared, tick: u64) {
         let options = &shared.options;
-        let player = gate.player();
         let character = self.characters.find(player);
         if let Some(playing) = character.and_then(|id| self.characters.seat(id)) {
             shared.lanes[playing].supersede();
-            return;
+            return gate.put_back();
         }
         let Some(seat) = self.clients.iter().position(|client| client.seat == Seat::Vacant) else {
             return gate.refuse();
