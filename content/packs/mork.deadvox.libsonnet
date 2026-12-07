@@ -5,16 +5,17 @@ local pack = import '../lib/pack.libsonnet';
 local body = import 'mork.body.libsonnet';
 local packs = [
   [ids.naturalWorld, import 'mork.natural-world.libsonnet'],
+  [ids.buildingBlocks, import 'mork.building-blocks.libsonnet'],
   [ids.manufacturedBlocks, import 'mork.manufactured-blocks.libsonnet'],
   [ids.structures, import 'mork.structures.libsonnet'],
-  [ids.deadvoxWorldgen, import 'mork.deadvox.worldgen.libsonnet'],
+  [ids.deadvoxSiteGeneration, import 'mork.deadvox.site-generation.libsonnet'],
   [ids.body, body],
   [ids.bestiary, import 'mork.bestiary.libsonnet'],
 ];
 
 {
   'blocks.json': pack.merged(packs, 'blocks'),
-  'worldgen.json': (import 'mork.deadvox.worldgen.libsonnet').worldgen,
+  'worldgen.json': (import 'mork.deadvox.site-generation.libsonnet').worldgen,
   'actors.json': {
     // The skelly-assets pack the kinds' models are unpacked from.
     pack: 'skelly.bestiary',

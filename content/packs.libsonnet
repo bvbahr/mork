@@ -2,9 +2,10 @@
 // (D-KXNRJ3JUHPPXMNEZ), and renaming a pack renumbers what it holds.
 {
   naturalWorld: 'mork.natural-world',
+  buildingBlocks: 'mork.building-blocks',
   manufacturedBlocks: 'mork.manufactured-blocks',
   structures: 'mork.structures',
-  deadvoxWorldgen: 'mork.deadvox.worldgen',
+  deadvoxSiteGeneration: 'mork.deadvox.site-generation',
   body: 'mork.body',
   bestiary: 'mork.bestiary',
   test: 'mork.test',
