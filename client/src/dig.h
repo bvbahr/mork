@@ -41,4 +41,8 @@ void dig_want(Dig *dig, DigAct act);
    when the core refuses. */
 bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkSettings *settings);
 
+/* The step while the player is not in the world: it aims at nothing, and what it asked for then
+   is dropped, so that a click made before it stands somewhere breaks nothing once it does. */
+void dig_rest(Dig *dig);
+
 #endif

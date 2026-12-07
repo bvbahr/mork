@@ -57,3 +57,9 @@ bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const 
     dig->asked++;
     return true;
 }
+
+void dig_rest(Dig *dig)
+{
+    dig->aim = (MorkAim){};
+    dig->wanted = DIG_NOTHING;
+}

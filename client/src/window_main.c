@@ -256,7 +256,7 @@ static void dig_event(const sapp_event *event)
 static bool play_step(MorkCore *core, const MorkView *view)
 {
     if (!playing(view)) {
-        app.dig.aim = (MorkAim){};
+        dig_rest(&app.dig);
     } else if (!dig_step(&app.dig, &app.walk, core, view, &app.settings)) {
         fprintf(stderr, "the core refused the player's aim\n");
         return false;
