@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: initialize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
@@ -36,10 +37,11 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 
 
 ## Next
-Design pass running (Opus designer): clips per state, how states reach clients, playback in the composer, the first-person full body and camera, C API, budgets, tasks. Then the owner's calls on a sheet, then build; the build merges after content.
+Owner's calls on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/avatar/avatar.ask.json: eye height, the skelly-assets clip request and interims, pitch and action on the wire with the datagram ceiling from the transport, walk speed against the run, a default outfit. Then a Fable review of DESIGN.md, then the build tasks (doll-load, doll-mesh, locomotion, actions-and-look, first-person, measure); the build merges after content. To agree with content: a kind's model names the skelly-assets manifest id (mob or doll), not one pack per actors file.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Design pass (Opus, 2026-12-08): DESIGN.md. The player doll is five part models on a 50-bone rig with its own clips (doll.locomotion, doll.melee), not a mob: the core gains a rig reader, a doll assembler and a doll figure. Clips exist for idle, walk, run, jab; jump/fall/land/place missing. Locomotion derived per client from replicated state; pitch and action added to the wire (+3 B an actor). First person: the camera at the gameplay eye, the own body shifted so its eye sits on it, head and neck hidden by a per-row region mask. Estimates: 0.2 ms pump for 9 dolls, about 1 ms GPU.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
