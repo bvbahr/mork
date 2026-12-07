@@ -6,9 +6,9 @@
   "capacity": {
     "players": 8,
     "pending_joins": 8,
-    "input_ring": 64,
+    "input_ring": 256,
     "outbox": 64,
-    "answers_in_flight": 32,
+    "answers_in_flight": 256,
     "loads_in_flight": 16,
     "operator_requests": 32,
     "actors": 16
