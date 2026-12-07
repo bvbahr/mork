@@ -774,6 +774,19 @@ impl ApiSide {
         self.payload(slot).cast_const()
     }
 
+    /// The block of the voxel at `index` of the slot's chunk; `None` while the slot holds none.
+    pub fn chunk_block(&self, slot: u32, index: usize) -> Option<BlockId> {
+        let ticket = self.ticket(Task::Chunk(slot));
+        let holds = ticket.handoff.load(Relaxed) == Handoff::Delivered as u32
+            && self.state(Task::Chunk(slot)) == SlotState::Ready;
+        holds.then(|| {
+            // SAFETY: a delivered Ready slot's payload is a whole chunk at the session's width, which
+            // no worker writes until this side releases the slot.
+            let bytes = unsafe { std::slice::from_raw_parts(self.payload(slot), self.width.chunk_bytes()) };
+            self.width.block(bytes, index)
+        })
+    }
+
     /// The mesh a delivered Ready mesh slot holds.
     pub fn mesh(&self, mesh: u32) -> MeshOutput {
         let header = self.mesh_header(mesh);

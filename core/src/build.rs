@@ -7,7 +7,7 @@
 use crate::actors::position::MorkPosition;
 use crate::content::MovementContent;
 use crate::movement::ActorState;
-use crate::world::block::{AIR, BlockId, KINDS, is_solid};
+use crate::world::block::{AIR, BlockId, is_solid, placeable};
 use crate::world::coords::{VOXEL_METRES, VoxelPos};
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
@@ -17,9 +17,10 @@ const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
 const LOOK_SCALE: f32 = i16::MAX as f32;
 
 /// The way an actor looks as it aims, in whole numbers, as a build carries it. The client aims
-/// along the look it sends and the server judges along the look it receives, so the two walk one
-/// ray to the bit: what is made of the parts is only arithmetic IEEE rounds exactly, which no
-/// platform's trigonometry enters.
+/// along the look it sends and the server judges along the look it receives, each from where the
+/// actors frame told the client the actor stands (`protocol::told_position`), so that from one
+/// position the two walk one ray to the bit: what is made of the parts is only arithmetic IEEE
+/// rounds exactly, which no platform's trigonometry enters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look([i16; 3]);
 
@@ -118,11 +119,6 @@ impl Denied {
     pub const fn index(self) -> usize {
         self as usize
     }
-}
-
-/// Whether an actor may place `block`: one the world has, that fills its voxel.
-pub fn placeable(block: BlockId) -> bool {
-    u32::from(block) < KINDS && is_solid(block)
 }
 
 /// From `feet` to the middle of the voxel, in metres.
@@ -273,7 +269,7 @@ mod tests {
 
     use super::*;
     use crate::content::Content;
-    use crate::world::block::{BRICK, STONE};
+    use crate::world::block::{BRICK, KINDS, STONE};
 
     fn movement() -> MovementContent {
         let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");

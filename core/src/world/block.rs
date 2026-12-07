@@ -24,6 +24,11 @@ pub const fn is_solid(block: BlockId) -> bool {
 /// The number of block ids worldgen and edits may use.
 pub const KINDS: u32 = 9;
 
+/// Whether an actor may place `block`: one the world has, that fills its voxel.
+pub fn placeable(block: BlockId) -> bool {
+    u32::from(block) < KINDS && is_solid(block)
+}
+
 /// `KINDS`, by the name the C API's header gives it.
 pub const MORK_BLOCK_KINDS: usize = KINDS as usize;
 
