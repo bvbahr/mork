@@ -71,7 +71,11 @@ struct Welcomed {
 }
 
 /// Says hello and joins the server at `address` as `player`, on a connection with `transport`.
-async fn welcome(address: SocketAddr, player: &Credential, mut transport: TransportConfig) -> Result<Welcomed, Failure> {
+async fn welcome(
+    address: SocketAddr,
+    player: &Credential,
+    mut transport: TransportConfig,
+) -> Result<Welcomed, Failure> {
     let failed = |_| Failure(MorkFailure::Connect);
     let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
     // The server's idle timeout must not be what ends a misbehaving session.
