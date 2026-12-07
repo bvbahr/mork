@@ -1,7 +1,7 @@
 //! How a client that asks to join reaches the sim, which alone decides who takes which seat. A
 //! gate is claimed by the network task that holds the join, taken and answered by the sim at a
 //! tick boundary, and freed by the task that read the answer, or by one that gave up waiting
-//! before the sim took the join. A client that has not asked to join holds no gate, and one that
+//! while the sim was not deciding the join. A client that has not asked to join holds no gate, and one that
 //! asks while every gate is claimed waits for one to be freed.
 //!
 //! Nothing here locks: the sim reads a gate's player only once it has taken the gate, which the
@@ -42,7 +42,8 @@ pub(crate) struct Gate {
     seat: AtomicUsize,
     tick: AtomicU64,
     actor: AtomicU16,
-    answered: Notify,
+    /// Wakes the network task when the sim answers the join or puts it back.
+    settled: Notify,
 }
 
 impl Gate {
@@ -53,7 +54,7 @@ impl Gate {
             seat: AtomicUsize::new(0),
             tick: AtomicU64::new(0),
             actor: AtomicU16::new(0),
-            answered: Notify::new(),
+            settled: Notify::new(),
         }
     }
 
@@ -70,30 +71,45 @@ impl Gate {
     }
 
     /// Network side: waits for the sim's answer to the join the gate was claimed for, and frees the
-    /// gate. Dropping the wait leaves the join knocking: `withdraw` gives it up.
+    /// gate. Dropping the wait leaves the join knocking: `give_up` ends it.
     pub(crate) async fn answer(&self) -> Outcome {
         loop {
-            let outcome = match self.state.load(Acquire) {
-                ADMITTED => Outcome::Admitted {
-                    seat: self.seat.load(Relaxed),
-                    tick: self.tick.load(Relaxed),
-                    actor: self.actor.load(Relaxed),
-                },
-                FULL => Outcome::Full,
-                _ => {
-                    self.answered.notified().await;
-                    continue;
-                }
-            };
-            self.state.store(FREE, Release);
-            return outcome;
+            if let Some(outcome) = self.answered() {
+                return outcome;
+            }
+            self.settled.notified().await;
         }
     }
 
-    /// Network side: gives up the join, and frees the gate, unless the sim has taken it already,
-    /// whose answer then stands and is near: it comes within the tick that took it.
-    pub(crate) fn withdraw(&self) -> bool {
-        self.state.compare_exchange(KNOCKING, FREE, AcqRel, Acquire).is_ok()
+    /// Network side: ends the join without waiting for it to be answered. A join the sim has not
+    /// taken is given up and its gate freed at once, and gives `None`. One the sim is deciding is
+    /// waited for, which is within the tick that took it: its answer stands if the sim gave one,
+    /// and a join the sim put back is given up then, rather than waiting on at the gate.
+    pub(crate) async fn give_up(&self) -> Option<Outcome> {
+        loop {
+            if self.state.compare_exchange(KNOCKING, FREE, AcqRel, Acquire).is_ok() {
+                return None;
+            }
+            if let Some(outcome) = self.answered() {
+                return Some(outcome);
+            }
+            self.settled.notified().await;
+        }
+    }
+
+    /// Network side: the sim's answer, if it has given one, which frees the gate.
+    fn answered(&self) -> Option<Outcome> {
+        let outcome = match self.state.load(Acquire) {
+            ADMITTED => Outcome::Admitted {
+                seat: self.seat.load(Relaxed),
+                tick: self.tick.load(Relaxed),
+                actor: self.actor.load(Relaxed),
+            },
+            FULL => Outcome::Full,
+            _ => return None,
+        };
+        self.state.store(FREE, Release);
+        Some(outcome)
     }
 
     /// Sim side: takes the join waiting at this gate, if one is; the sim then answers it, or puts
@@ -107,9 +123,11 @@ impl Gate {
         Some(player)
     }
 
-    /// Sim side: the join taken waits on, to be taken again at a later tick.
+    /// Sim side: the join taken waits on, to be taken again at a later tick, unless its network
+    /// task gives it up first, which it is woken to do if it is past waiting.
     pub(crate) fn put_back(&self) {
         self.state.store(KNOCKING, Release);
+        self.settled.notify_one();
     }
 
     pub(crate) fn admit(&self, seat: usize, tick: u64, actor: u16) {
@@ -117,17 +135,20 @@ impl Gate {
         self.tick.store(tick, Relaxed);
         self.actor.store(actor, Relaxed);
         self.state.store(ADMITTED, Release);
-        self.answered.notify_one();
+        self.settled.notify_one();
     }
 
     pub(crate) fn refuse(&self) {
         self.state.store(FULL, Release);
-        self.answered.notify_one();
+        self.settled.notify_one();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::pin::{Pin, pin};
+    use std::task::{Context, Poll, Waker};
+
     use super::*;
 
     fn player(byte: u8) -> Fingerprint {
@@ -148,20 +169,54 @@ mod tests {
         assert_eq!(gate.take(), Some(player(7)), "a join put back is taken again");
     }
 
+    /// Polls `future` once, as a task woken by nothing would be.
+    fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+        future.poll(&mut Context::from_waker(Waker::noop()))
+    }
+
     #[test]
     fn a_join_given_up_before_the_sim_takes_it_frees_the_gate_and_one_taken_is_answered() {
         let gate = Gate::new();
         assert!(gate.claim(player(1)));
-        assert!(gate.withdraw());
+        assert_eq!(poll_once(pin!(gate.give_up())), Poll::Ready(None));
         assert_eq!(gate.take(), None, "the sim never sees a join given up");
         assert!(gate.claim(player(2)), "and the gate is free for the next");
 
         assert_eq!(gate.take(), Some(player(2)));
-        assert!(!gate.withdraw(), "a join the sim has taken is not given up");
+        let mut giving_up = pin!(gate.give_up());
+        assert_eq!(poll_once(giving_up.as_mut()), Poll::Pending, "a join the sim is deciding waits for it");
         gate.refuse();
-        assert!(!gate.withdraw());
-        let answer = tokio::runtime::Builder::new_current_thread().build().expect("a runtime").block_on(gate.answer());
-        assert_eq!(answer, Outcome::Full);
+        assert_eq!(poll_once(giving_up), Poll::Ready(Some(Outcome::Full)), "and its answer stands");
         assert!(gate.claim(player(3)), "a read answer frees the gate");
+    }
+
+    /// The sim puts back the join of a player whose character an earlier session still plays, at
+    /// every tick until that session has gone. A join given up while one of those ticks has it
+    /// ends when it is put back, and does not wait for the earlier session.
+    #[test]
+    fn a_join_given_up_while_the_sim_decides_it_ends_when_the_sim_puts_it_back() {
+        let gate = Gate::new();
+        assert!(gate.claim(player(4)));
+        assert_eq!(gate.take(), Some(player(4)));
+        let mut giving_up = pin!(gate.give_up());
+        assert_eq!(poll_once(giving_up.as_mut()), Poll::Pending);
+        gate.put_back();
+        assert_eq!(poll_once(giving_up), Poll::Ready(None), "the join is given up at the put-back");
+        assert_eq!(gate.take(), None, "and the sim does not take it again");
+        assert!(gate.claim(player(5)), "and the gate is free for the next");
+    }
+
+    #[test]
+    fn a_join_put_back_is_still_waited_for_by_one_not_giving_up() {
+        let gate = Gate::new();
+        assert!(gate.claim(player(6)));
+        let mut answering = pin!(gate.answer());
+        assert_eq!(poll_once(answering.as_mut()), Poll::Pending);
+        assert_eq!(gate.take(), Some(player(6)));
+        gate.put_back();
+        assert_eq!(poll_once(answering.as_mut()), Poll::Pending, "a join put back waits on");
+        assert_eq!(gate.take(), Some(player(6)));
+        gate.admit(2, 40, 9);
+        assert_eq!(poll_once(answering), Poll::Ready(Outcome::Admitted { seat: 2, tick: 40, actor: 9 }));
     }
 }

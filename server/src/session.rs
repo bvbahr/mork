@@ -82,18 +82,19 @@ async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure>
 }
 
 /// Asks the sim for a seat for `player`, and waits for its answer no longer than the content's
-/// join patience: a join that never got a gate, or whose gate the sim did not take in time, is
-/// given up, so that no join holds a gate, a place for one, or its client, for longer.
+/// join patience: a join that never got a gate, or that the sim did not answer in time, is given
+/// up, so that no join holds a gate, a place for one, or its client, for longer. Giving up waits
+/// out a tick deciding the join, but not the ticks that put it back.
 async fn seat_asked(player: Fingerprint, shared: &Shared) -> Option<Outcome> {
     let deadline = Instant::now() + Duration::from_millis(u64::from(shared.options.content.join_patience_ms));
     let _place = timeout_at(deadline, shared.joining.acquire()).await.ok()?.expect("the semaphore is never closed");
     // A place is held per gate, and a gate is let go when its join's answer is read or the join
     // is given up.
     let gate = shared.gates.iter().find(|gate| gate.claim(player)).expect("a place is held for each gate");
-    if let Ok(outcome) = timeout_at(deadline, gate.answer()).await {
-        return Some(outcome);
+    match timeout_at(deadline, gate.answer()).await {
+        Ok(outcome) => Some(outcome),
+        Err(_) => gate.give_up().await,
     }
-    if gate.withdraw() { None } else { Some(gate.answer().await) }
 }
 
 /// Welcomes the client to its seat, then carries its two streams until it leaves.
