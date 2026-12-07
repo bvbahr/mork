@@ -488,6 +488,18 @@ impl ScriptedClient {
         self.pump_doing(what, |_| {}, done)
     }
 
+    /// Pumps a frame of `frame` at a time until `done`, and says how many frames that took.
+    pub fn frames_until(&mut self, frame: Duration, limit: u32, mut done: impl FnMut(&mut Self) -> bool) -> u32 {
+        for count in 1..=limit {
+            self.view();
+            if done(self) {
+                return count;
+            }
+            std::thread::sleep(frame);
+        }
+        panic!("not done within {limit} frames");
+    }
+
     /// `pump_until`, doing `each` before every pump.
     fn pump_doing(
         &mut self,

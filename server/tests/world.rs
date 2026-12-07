@@ -565,7 +565,8 @@ fn in_a_row(n: i32) -> VoxelPos {
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::{AIR, STONE};
 
-    const EDITS: i32 = 256;
+    /// Edits a pass makes: enough for a mean, and few, since each waits for a tick of its own.
+    const EDITS: i32 = 64;
     const PASSES: [(&str, PassVoxel, u16); 4] = [
         ("a fresh chunk each", in_a_fresh_chunk, STONE),
         ("first placing in a row", in_a_row, STONE),
@@ -991,6 +992,64 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
         stats.busy
     );
     assert_eq!(stats.missed_ticks, 0);
+}
+
+/// An edit reaches the drawn terrain: the server edits a chunk a client holds and draws, and the
+/// client's workers light and mesh it again, counted in frames from the frame the edit arrives on,
+/// so the link's latency is not in it.
+mod drawn {
+    use super::*;
+
+    /// The chunk at the surface where the shipped content's visit starts, and every chunk around it.
+    const CENTRE: ChunkPos = ChunkPos::new(0, 0, 0);
+    const RADIUS: i32 = 1;
+    const SPEC: MorkSessionSpec =
+        MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
+    /// The frames an edit may take to be drawn once it arrives. The pump that applies it lists the
+    /// chunk and its 26 neighbours, whose light it may change, and the two workers mesh all of them
+    /// over the next frames; three are taken, and the bound keeps a frame to spare. A frame is wall
+    /// time, which the workers keep only on a machine they have to themselves, so the bound is held
+    /// in the release build that `scripts/world.sh` runs on the reference machine, and a debug build
+    /// is held only to drawing the edit.
+    const REMESH_FRAMES_LIMIT: Option<u32> = if cfg!(debug_assertions) { None } else { Some(4) };
+    /// Frames before the meshes are counted as stuck.
+    const SETTLE_FRAMES: u32 = 600;
+
+    fn window() -> impl Iterator<Item = ChunkPos> {
+        let span = -RADIUS..=RADIUS;
+        span.clone().flat_map(move |dx| {
+            let span = span.clone();
+            span.clone().flat_map(move |dy| {
+                span.clone().map(move |dz| ChunkPos::new(CENTRE.x + dx, CENTRE.y + dy, CENTRE.z + dz))
+            })
+        })
+    }
+
+    #[test]
+    fn an_edit_is_drawn_within_a_few_frames_of_its_arrival() {
+        let server = start_server(TICK_HZ, None);
+        let mut client = ScriptedClient::start(None);
+        client.enter(server.local_addr());
+        client.begin_world(&SPEC);
+        for pos in window() {
+            client.want(pos);
+        }
+        client.frames_until(FRAME, SETTLE_FRAMES, |client| window().all(|pos| client.mesh_version(pos).is_some()));
+        assert!(client.live_pages() > 0, "the surface has faces to draw");
+
+        let at = VoxelPos::new(CENTRE.x * 16 + 5, CENTRE.y * 16 + 5, CENTRE.z * 16 + 5);
+        let edit = server.edit(at, LAMP).expect("the edit is allowed").expect("the voxel was not a lamp");
+        client.frames_until(FRAME, SETTLE_FRAMES, |client| {
+            client.held(CENTRE).is_some_and(|(state, _)| state.version >= edit.version)
+        });
+        let frames = client.frames_until(FRAME, REMESH_FRAMES_LIMIT.unwrap_or(SETTLE_FRAMES), |client| {
+            client.mesh_version(CENTRE).is_some_and(|version| version >= edit.version)
+        });
+        println!(
+            "drawn: the edit was drawn {frames} frames after it arrived, held to {REMESH_FRAMES_LIMIT:?}; mesh jobs {}",
+            client.mesh_timing()
+        );
+    }
 }
 
 /// A frame of the client at 60 Hz: one pump each.
