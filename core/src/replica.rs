@@ -337,8 +337,10 @@ struct Entry {
     /// The column records of the neighbouring chunk columns, by `light::neighbour_column`.
     columns: [u32; NEIGHBOUR_COLUMNS],
     drawing: Drawing,
-    /// What the chunk adds to the counts of what the view holds.
+    /// What the chunk adds to the counts of what the view holds, and which of the views it was
+    /// counted in: a count of a view since moved from is in the counts no more.
     counted: Tally,
+    counted_in: u32,
 }
 
 impl Entry {
@@ -366,6 +368,7 @@ impl Entry {
                 awaits_columns: false,
             },
             counted: Tally::NONE,
+            counted_in: 0,
         }
     }
 
@@ -578,6 +581,8 @@ pub struct Tables<'a> {
     /// Entries and column records whose work found no slot or no room in a queue, to be tried again.
     retry_entries: Worklist<'a>,
     retry_columns: Worklist<'a>,
+    /// Entries whose mesh found no free pages, to be meshed again once pages are given back.
+    out_of_pages: Worklist<'a>,
     pages: PageList<'a>,
 }
 
@@ -606,6 +611,7 @@ impl<'a> Tables<'a> {
             meshing: Stack::new(arena, chunks, 0)?,
             retry_entries: Worklist::new(arena, chunks)?,
             retry_columns: Worklist::new(arena, columns)?,
+            out_of_pages: Worklist::new(arena, chunks)?,
             pages: PageList::new(arena, spec.mesh_pages)?,
         })
     }
@@ -625,12 +631,16 @@ pub struct Replica {
     limits: MorkPumpLimits,
     /// Where the client looks from, once it has said.
     view: Option<View>,
+    /// How many times the view has moved, which names the view each entry was last counted in.
+    views: u32,
     /// The entry looked at next once the view has moved, and how many are left to look at: each
     /// is looked at once after the view last moved, a bounded few each pump.
     next_held_look: usize,
     held_looks_left: usize,
     /// The next of `meshing` to look at.
     next_to_mesh: usize,
+    /// Pages were given back since a mesh last found none.
+    pages_freed: bool,
     /// Column records the server was told are let go, which jobs still read or write.
     dying_columns: usize,
     /// The session is being given back: its jobs are cancelled and nothing new starts.
@@ -666,9 +676,11 @@ impl Replica {
             tables,
             limits,
             view: None,
+            views: 0,
             next_held_look: 0,
             held_looks_left: 0,
             next_to_mesh: 0,
+            pages_freed: false,
             dying_columns: 0,
             ending: false,
             stats: MorkWorldStats::default(),
@@ -676,7 +688,8 @@ impl Replica {
     }
 
     /// What the replica holds and has done. What the view holds is counted as chunks change, and
-    /// again for each chunk over the pumps after the view moves.
+    /// from none again over the pumps after the view moves, as each chunk is looked at: it is
+    /// never more than the view holds.
     pub fn stats(&self) -> MorkWorldStats {
         let (view_chunks, near_chunks) = self.view.map_or((0, 0), |view| (view.chunks, view.near));
         MorkWorldStats {
@@ -700,7 +713,10 @@ impl Replica {
             }
             _ => Tally::NONE,
         };
-        let before = std::mem::replace(&mut self.tables.entries[index].counted, now);
+        let entry = &mut self.tables.entries[index];
+        let before = std::mem::replace(&mut entry.counted, now);
+        let before =
+            if std::mem::replace(&mut entry.counted_in, self.views) == self.views { before } else { Tally::NONE };
         now.replace_in(before, &mut self.stats);
     }
 
@@ -823,6 +839,10 @@ impl Replica {
         let chunks = centre.chunks_in_world_around(horizontal, vertical);
         let near = centre.chunks_in_world_around(near(horizontal), near(vertical));
         self.view = Some(View { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0 });
+        // Each entry's count is of the view moved from until it is looked at.
+        self.views = self.views.wrapping_add(1);
+        let stats = &mut self.stats;
+        (stats.view_resident, stats.view_meshed, stats.near_resident, stats.near_meshed) = (0, 0, 0, 0);
         self.held_looks_left = self.tables.entries.len();
         Ok(())
     }
@@ -1352,6 +1372,7 @@ impl Replica {
             }
         }
         self.try_again();
+        self.wake_out_of_pages();
         self.follow_view();
         self.look_again();
         self.mesh_listed();
@@ -1493,12 +1514,13 @@ impl Replica {
             self.retop(column as usize);
             self.bury_column(column);
         }
-        let ready = self.api.state(task) == SlotState::Ready;
+        let outcome = self.api.state(task);
+        let ready = outcome == SlotState::Ready;
         if owner == NO_ENTRY {
             // The chunk was let go while it was meshed: the pages its mesh took were never drawn.
             self.stats.jobs_orphaned += 1;
             if ready {
-                self.api.free_pages(self.api.mesh(mesh).first_page);
+                self.free_pages(mesh);
             }
             assert!(self.api.release(task), "a mesh slot given back had its completion delivered");
             self.tables.free_meshes.push(mesh);
@@ -1514,9 +1536,16 @@ impl Replica {
             }
             self.recount(index);
         } else {
-            // Out of pages, which the workers count: the chunk keeps what it had until it changes.
             assert!(self.api.release(task), "a mesh slot given back had its completion delivered");
             self.tables.free_meshes.push(mesh);
+            if outcome == SlotState::Failed {
+                // Out of pages, which the workers count: the chunk keeps what it had, and is meshed
+                // again once pages are given back.
+                self.tables.entries[index].drawing.due = true;
+                self.tables.out_of_pages.put(owner);
+                self.pages_freed = false;
+                return;
+            }
         }
         if self.tables.entries[index].drawing.due {
             self.list(u32::try_from(index).expect("the window is small"));
@@ -1524,11 +1553,29 @@ impl Replica {
     }
 
     fn retire_mesh(&mut self, mesh: u32) {
-        let first_page = self.api.mesh(mesh).first_page;
-        self.tables.pages.hide(self.api.page_chain(first_page));
-        self.api.free_pages(first_page);
+        self.tables.pages.hide(self.api.page_chain(self.api.mesh(mesh).first_page));
+        self.free_pages(mesh);
         assert!(self.api.release(Task::Mesh(mesh)), "a mesh slot given back had its completion delivered");
         self.tables.free_meshes.push(mesh);
+    }
+
+    fn free_pages(&mut self, mesh: u32) {
+        self.api.free_pages(self.api.mesh(mesh).first_page);
+        self.pages_freed = true;
+    }
+
+    /// Lists again, as many as a pump may, the chunks whose meshes found no pages, while pages
+    /// given back since the last such mesh may be enough for them.
+    fn wake_out_of_pages(&mut self) {
+        if !self.pages_freed {
+            return;
+        }
+        for _ in 0..self.limits.retries {
+            let Some(index) = self.tables.out_of_pages.take() else { break };
+            if self.tables.places[index as usize].is_some() {
+                self.list(index);
+            }
+        }
     }
 
     fn complete_column(&mut self, column: u32) {
@@ -2249,6 +2296,58 @@ mod tests {
         replica.unwant(ORIGIN).expect("queue room");
         assert!(replica.tables.retired[source as usize], "what the job reads is kept until it is done");
         settled(&mut replica, 4);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A replica served by a worker, with `mesh_pages`, that holds the chunk of the ground at the
+    /// origin as the seed makes it, and has drawn it.
+    fn drawing_the_ground(mesh_pages: u32) -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut generated = crate::world::chunk::air();
+        crate::world::worldgen::Generator::new().generate_chunk(1, ORIGIN, &mut generated);
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        advance_until(&mut replica, "the chunk's mesh", |replica| replica.mesh_version(ORIGIN) == Some(0));
+        (replica, pool, worker)
+    }
+
+    #[test]
+    fn a_mesh_that_finds_no_pages_is_made_again_once_pages_are_given_back() {
+        let (replica, pool, worker) = drawing_the_ground(256);
+        let ground = replica.stats().pages_live;
+        pool.stop();
+        worker.join().expect("the worker ends");
+        // Room for one mesh of the ground and not for a second beside it.
+        let (mut replica, pool, worker) = drawing_the_ground(ground + ground / 2);
+        let index = replica.entry_of(ORIGIN).expect("wanted");
+
+        replica.tables.entries[index].drawing.due = true;
+        replica.list(u32::try_from(index).expect("small"));
+        advance_until(&mut replica, "the mesh to find no pages", |_| pool.stats().out_of_pages == 1);
+        advance_until(&mut replica, "the failure to be taken", |replica| {
+            replica.tables.entries[index].drawing.job.is_none()
+        });
+        for _ in 0..3 {
+            replica.advance();
+        }
+        assert!(replica.tables.entries[index].drawing.job.is_none(), "nothing is tried while no page comes back");
+        assert!(replica.tables.entries[index].drawing.due, "the chunk is due the mesh it did not get");
+
+        // The pages of what is drawn of it are given back, as another chunk's would be.
+        let drawn = replica.tables.entries[index].drawing.mesh.take().expect("drawn");
+        replica.retire_mesh(drawn.slot);
+        advance_until(&mut replica, "the mesh made again", |replica| replica.mesh_version(ORIGIN) == Some(0));
+        assert_eq!(pool.stats().out_of_pages, 1);
 
         pool.stop();
         worker.join().expect("the worker ends");

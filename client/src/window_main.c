@@ -151,7 +151,8 @@ static void draw_text(const MorkView *view)
     sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
     sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
                 view->world.chunks_wanted);
-    sdtx_printf("terrain    : %" PRIu32 " runs drawn\n", app.terrain.drawn_count);
+    sdtx_printf("terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages\n", app.terrain.drawn_count,
+                view->workers.out_of_pages);
     sdtx_printf("actors     : %" PRIu32 "\n", app.actors.crowd.count);
     sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
                 view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
