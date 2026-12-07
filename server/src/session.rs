@@ -136,7 +136,7 @@ impl Ask {
             Message::WantColumn { column } => Some(Self::Want(Want::Column(column))),
             Message::Unwant { pos } => Some(Self::Want(Want::NoChunk(pos))),
             Message::UnwantColumn { column } => Some(Self::Want(Want::NoColumn(column))),
-            Message::Input { seq, tick, input } => Some(Self::Move(Move { seq, tick, input })),
+            Message::Input { seq, tick, input, build } => Some(Self::Move(Move { seq, tick, input, build })),
             _ => None,
         }
     }

@@ -117,6 +117,8 @@ static const char *timing_name(MorkTiming timing)
         return "ui-script";
     case MorkTiming_ColumnJob:
         return "column-job";
+    case MorkTiming_EditShown:
+        return "edit-shown";
     }
     return nullptr;
 }
@@ -132,6 +134,7 @@ static const char *timing_clock(MorkTiming timing)
     case MorkTiming_ActorsPump:
     case MorkTiming_MeshJob:
     case MorkTiming_ColumnJob:
+    case MorkTiming_EditShown:
         return "wall";
     case MorkTiming_Frame:
     case MorkTiming_Visit:

@@ -123,14 +123,20 @@ static bool place(const CameraPath *path, uint32_t from, uint32_t to, float t, C
     return true;
 }
 
-bool camera_on_player(Camera *camera, const MorkPlayer *player, float eye_height)
+void camera_facing(const MorkPlayer *player, float pitch, float out[3])
+{
+    float level = cosf(pitch);
+    out[0] = sinf(player->heading_radians) * level;
+    out[1] = sinf(pitch);
+    out[2] = cosf(player->heading_radians) * level;
+}
+
+bool camera_on_player(Camera *camera, const MorkPlayer *player, float eye_height, float pitch)
 {
     if (mork_position_moved(&player->position, 0.0f, eye_height, 0.0f, &camera->eye) != MorkResult_Ok) {
         return false;
     }
-    camera->forward[0] = sinf(player->heading_radians);
-    camera->forward[1] = 0.0f;
-    camera->forward[2] = cosf(player->heading_radians);
+    camera_facing(player, pitch, camera->forward);
     return true;
 }
 

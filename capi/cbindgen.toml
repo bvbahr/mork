@@ -30,3 +30,7 @@ prefix_with_name = true
 [export]
 # The timing codes travel as u32, as every enum from C does, so no signature names their type.
 include = ["MorkTiming"]
+
+# Content the core keeps its Rust name for, given the header's prefix.
+[export.rename]
+"MovementContent" = "MorkMovement"

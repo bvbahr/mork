@@ -6,17 +6,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
+use crate::build::placeable;
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
 use crate::session::MAX_MESH_PAGES;
 use crate::world::ChunkPos;
-use crate::world::block::{MorkBlockLight, MorkBlockTable, NAMES};
-use crate::world::coords::CHUNK_EDGE_METRES;
+use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES};
+use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use crate::world::light::MAX_LIGHT;
 
 /// A tick's digests fit one datagram.
@@ -261,9 +262,18 @@ pub const MAX_SPEED_METRES: f32 = 64.0;
 /// around it however it stands.
 pub const MAX_BODY_METRES: f32 = 4.0;
 
+/// The farthest above its feet an actor may reach, its eyes' height and its reach together, in
+/// metres. Its line of sight reads only voxels it enters within its reach, so each holds a point
+/// within this of its feet and lies in the chunks a step holds around its own, however it stands in
+/// its own, which is where the sim reads what is there.
+#[allow(clippy::cast_precision_loss)] // 1 and 8
+pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
+
 /// `movement.json`: how an actor walks. `PeerShared`, because the client steps its own player with
 /// the same function the server does, to predict it, and a client whose values differed would
 /// predict a world the server does not make. Every value is tunable and none is structural.
+/// Plain data, so that the client hands the core the values its settings were loaded with.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MovementContent {
@@ -290,6 +300,9 @@ pub struct MovementContent {
     /// eyes are body geometry, the dig reach of 6c measures from them on the server, and the
     /// prediction of slice 8 needs one body on both sides.
     pub eye_height: f32,
+    /// How far from its eyes an actor breaks and places blocks, in metres. Shared, because the
+    /// client aims with the reach the server judges by.
+    pub reach: f32,
 }
 
 /// The least a speed, an acceleration or a gravity may be: a body that cannot move is no content.
@@ -337,6 +350,7 @@ impl Content for MovementContent {
         ranged("radius", self.radius, LEAST_RADIUS_METRES, MAX_BODY_METRES / 2.0)?;
         ranged("height", self.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?;
         ranged("eye_height", self.eye_height, 0.0, self.height)?;
+        ranged("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
         ranged("step_height", self.step_height, 0.0, self.height / 2.0)
     }
 }
@@ -354,6 +368,7 @@ impl Identified for MovementContent {
             radius: _,
             height: _,
             eye_height: _,
+            reach: _,
         } = self;
     }
 
@@ -369,6 +384,7 @@ impl Identified for MovementContent {
             radius,
             height,
             eye_height,
+            reach,
         } = self;
         for value in [
             walk_speed,
@@ -381,6 +397,7 @@ impl Identified for MovementContent {
             radius,
             height,
             eye_height,
+            reach,
         ] {
             into.f32(*value);
         }
@@ -786,6 +803,19 @@ pub fn check_remote_easing(blend_per_second: u32, carry_ms: u32) -> Result<(), S
 pub struct ControlsContent {
     /// How long a held turn key takes to turn the player once around, in milliseconds.
     pub full_turn_ms: u32,
+    /// The block the player places, by its name among the world's.
+    #[serde(deserialize_with = "block_named")]
+    pub place_block: BlockId,
+}
+
+/// A block by its name among the world's.
+fn block_named<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BlockId, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    NAMES
+        .iter()
+        .position(|known| *known == name)
+        .and_then(|id| BlockId::try_from(id).ok())
+        .ok_or_else(|| serde::de::Error::custom(format!("no block is named {name}")))
 }
 
 /// The quickest and the slowest a full turn may take, in milliseconds.
@@ -820,6 +850,10 @@ impl Content for ClientContent {
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
+        if !placeable(self.controls.place_block) {
+            let name = NAMES.get(usize::from(self.controls.place_block)).copied().unwrap_or("of none the world has");
+            return Err(format!("controls.place_block {name} is no block a player can place"));
+        }
         between("world.mesh_pages", self.world.mesh_pages, 1, MAX_MESH_PAGES)?;
         // The cube's columns and the ring around it, which its edge chunks are lit from.
         let columns = (2 * u64::from(self.visit.chunks.radius) + 3).checked_pow(2);
@@ -885,6 +919,17 @@ pub struct ViewContent {
     /// Each block's colour, sRGB, keyed by its name; every block but air, which is not drawn.
     pub blocks: BTreeMap<String, [u8; 3]>,
     pub camera: CameraContent,
+    pub crosshair: CrosshairContent,
+}
+
+/// The mark at the middle of the picture, where the player's eyes aim.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CrosshairContent {
+    /// sRGB, while a block is in reach.
+    pub aimed: [u8; 3],
+    /// sRGB, while none is.
+    pub unaimed: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -1467,6 +1512,9 @@ mod tests {
         assert!(towering.validate().is_ok());
         assert!(MovementContent { step_height: 2.0, ..movement }.validate().is_err(), "a step is below the knees");
         assert!(MovementContent { walk_speed: 0.0, ..movement }.validate().is_err());
+        assert!(MovementContent { reach: 6.0, ..movement }.validate().is_ok());
+        assert!(MovementContent { reach: 7.0, ..movement }.validate().is_err(), "past the chunks held around it");
+        assert!(MovementContent { reach: 0.0, ..movement }.validate().is_err());
     }
 
     #[test]
@@ -1670,8 +1718,31 @@ mod tests {
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
                 "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250, "columns": 64, "mesh_pages": 64}},
-                "controls": {{"full_turn_ms": 2850}}}}"#
+                "controls": {{"full_turn_ms": 2850, "place_block": "brick"}}}}"#
         ))
+    }
+
+    #[test]
+    fn the_block_a_player_places_is_one_of_the_worlds_and_not_air() {
+        let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads");
+        assert_eq!(NAMES[usize::from(shipped.controls.place_block)], "brick");
+        let placing = |name: &str| -> Result<(), serde_json::Error> {
+            ClientContent {
+                controls: ControlsContent {
+                    place_block: serde_json::from_str::<ControlsContent>(&format!(
+                        r#"{{"full_turn_ms": 2850, "place_block": "{name}"}}"#
+                    ))?
+                    .place_block,
+                    ..shipped.controls
+                },
+                ..shipped
+            }
+            .validate()
+            .map_err(serde::de::Error::custom)
+        };
+        assert!(placing("lamp").is_ok());
+        assert!(placing("air").is_err(), "placing air would place nothing");
+        assert!(placing("gold").is_err(), "the world has no gold");
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
+use mork_core::build::Build;
 use mork_core::content::ServerCapacityContent;
 use mork_core::movement::MoveInput;
 use mork_core::net::server::{Ticker, Traffic};
@@ -46,6 +47,8 @@ pub(crate) struct Move {
     /// The tick the input was made for.
     pub(crate) tick: u64,
     pub(crate) input: MoveInput,
+    /// The block the player breaks or places as that tick begins.
+    pub(crate) build: Option<Build>,
 }
 
 /// What a message is written into: a slice that shortens as it is written.

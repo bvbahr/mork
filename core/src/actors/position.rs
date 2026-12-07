@@ -36,6 +36,16 @@ impl MorkPosition {
         }
     }
 
+    /// The voxel the point is in.
+    pub fn voxel(&self) -> [i32; 3] {
+        std::array::from_fn(|axis| {
+            // An offset is inside its chunk, so its voxel is one of the chunk's.
+            #[allow(clippy::cast_possible_truncation)]
+            let local = (self.offset[axis] / VOXEL_METRES).floor() as i32;
+            (self.chunk[axis] << SHIFT).wrapping_add(local)
+        })
+    }
+
     /// The point `metres` from the world's origin; `None` for one that is not finite or lies past
     /// the world's last chunk.
     #[allow(clippy::cast_possible_truncation)] // checked against i32's range first
@@ -105,6 +115,16 @@ mod tests {
         assert_eq!(far.to(&moved), [1.0, -2.0, -0.5]);
         assert!(moved.is_valid());
         assert!(!MorkPosition { chunk: [0; 3], offset: [f32::NAN, 0.0, 0.0] }.is_valid());
+    }
+
+    #[test]
+    fn a_point_is_in_the_voxel_whose_centre_it_is_near() {
+        for voxel in [[0, 0, 0], [15, 16, -1], [-16, -17, 1_600_000]] {
+            let centre = MorkPosition::of_voxel_centre(voxel);
+            assert_eq!(centre.voxel(), voxel);
+            assert_eq!(centre.moved([0.24, -0.24, 0.24]).expect("near").voxel(), voxel);
+            assert_ne!(centre.moved([0.26, 0.0, 0.0]).expect("near").voxel(), voxel);
+        }
     }
 
     #[test]

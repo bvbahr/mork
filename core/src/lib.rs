@@ -5,6 +5,7 @@
 
 pub mod actors;
 pub mod announcement;
+pub mod build;
 pub mod clock;
 pub mod content;
 mod fifo;

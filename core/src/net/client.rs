@@ -63,7 +63,8 @@ pub async fn drive(shared: &'static Shared, link: Link) {
 
 /// What a server answers to a hello that claims `protocol_version`, for a test to stand in for a
 /// client of another version: this core can speak no version but its own. It trusts any server,
-/// as a player of its own with no pins.
+/// as a player of its own with no pins, so no shipped build has it.
+#[cfg(feature = "test-peers")]
 pub async fn hello_as_version(address: SocketAddr, protocol_version: u32) -> Result<Message, Failure> {
     let endpoint = open_endpoint(
         &Link {
@@ -402,8 +403,8 @@ async fn serve(
                 Command::UnwantColumn(column) => {
                     write_message(send, &Message::UnwantColumn { column }, scratch).await?;
                 }
-                Command::Input { seq, tick, input } => {
-                    write_message(send, &Message::Input { seq, tick, input }, scratch).await?;
+                Command::Input { seq, tick, input, build } => {
+                    write_message(send, &Message::Input { seq, tick, input, build }, scratch).await?;
                 }
                 Command::Connect(_) | Command::Trust(_) => {}
             }

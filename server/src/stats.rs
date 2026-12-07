@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 
+use mork_core::build::{Build, Denied};
 use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
@@ -14,6 +15,8 @@ use mork_core::protocol::JoinRefusal;
 
 /// One entry for each reason a join is refused, indexed by `JoinRefusal::index`.
 const REASONS: usize = JoinRefusal::all().len();
+/// One entry for each reason the rules deny a build, indexed by `Denied::index`.
+const DENIALS: usize = Denied::all().len();
 
 /// What the connections that have ended carried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,6 +63,18 @@ pub struct ServerStats {
     pub answers_dropped: u64,
     /// Edits that changed a voxel.
     pub edits_applied: u64,
+    /// Chunks the sim generated itself, on the tick, for a first edit of a chunk it did not hold:
+    /// the cost the desk's cap bounds (D-6SOY4R5SXJMLFWWL).
+    pub sim_generations: u64,
+    /// Builds of players that changed the world, breaks and placings apart.
+    pub breaks_applied: u64,
+    pub placings_applied: u64,
+    /// Builds of players the rules every actor builds by denied, counted by reason (`Denied::index`).
+    pub builds_denied: [u64; DENIALS],
+    /// Builds the rules allowed that found no room in the store for another edited chunk.
+    pub builds_unstored: u64,
+    /// Builds made while their player was held, as the sim cannot see what they would build on.
+    pub builds_held: u64,
     /// Control messages held back because the client's input ring was full: the client was
     /// asking faster than the sim takes, and its stream waited.
     pub input_pushbacks: u64,
@@ -97,6 +112,21 @@ impl ServerStats {
     pub fn declined_for(&self, reason: JoinRefusal) -> u64 {
         self.sessions_declined[reason.index()]
     }
+
+    /// Builds of players that changed nothing, for any reason.
+    pub fn builds_ignored(&self) -> u64 {
+        self.builds_denied.iter().sum::<u64>() + self.builds_unstored + self.builds_held
+    }
+
+    /// Builds the rules denied for `reason`.
+    pub fn denied_for(&self, reason: Denied) -> u64 {
+        self.builds_denied[reason.index()]
+    }
+
+    /// Each reason the rules deny a build for, with the builds denied for it.
+    pub fn denials(&self) -> impl Iterator<Item = (Denied, u64)> + '_ {
+        Denied::all().into_iter().map(|reason| (reason, self.denied_for(reason)))
+    }
 }
 
 #[derive(Debug)]
@@ -127,6 +157,12 @@ pub(crate) struct Counters {
     chunk_bytes_served: AtomicU64,
     answers_dropped: AtomicU64,
     edits_applied: AtomicU64,
+    sim_generations: AtomicU64,
+    breaks_applied: AtomicU64,
+    placings_applied: AtomicU64,
+    builds_denied: [AtomicU64; DENIALS],
+    builds_unstored: AtomicU64,
+    builds_held: AtomicU64,
     ended_connections: AtomicU64,
     ended_sent_bytes: AtomicU64,
     ended_received_bytes: AtomicU64,
@@ -163,6 +199,12 @@ impl Default for Counters {
             chunk_bytes_served: AtomicU64::default(),
             answers_dropped: AtomicU64::default(),
             edits_applied: AtomicU64::default(),
+            sim_generations: AtomicU64::default(),
+            breaks_applied: AtomicU64::default(),
+            placings_applied: AtomicU64::default(),
+            builds_denied: std::array::from_fn(|_| AtomicU64::default()),
+            builds_unstored: AtomicU64::default(),
+            builds_held: AtomicU64::default(),
             ended_connections: AtomicU64::default(),
             ended_sent_bytes: AtomicU64::default(),
             ended_received_bytes: AtomicU64::default(),
@@ -242,6 +284,30 @@ impl Counters {
         self.edits_applied.fetch_add(1, Relaxed);
     }
 
+    pub(crate) fn sim_generated(&self) {
+        self.sim_generations.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn build_applied(&self, build: Build) {
+        let applied = match build {
+            Build::Break { .. } => &self.breaks_applied,
+            Build::Place { .. } => &self.placings_applied,
+        };
+        applied.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn build_denied(&self, reason: Denied) {
+        self.builds_denied[reason.index()].fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn build_unstored(&self) {
+        self.builds_unstored.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn builds_held(&self, count: usize) {
+        self.builds_held.fetch_add(count as u64, Relaxed);
+    }
+
     pub(crate) fn session_started(&self) {
         self.sessions_started.fetch_add(1, Relaxed);
     }
@@ -294,6 +360,12 @@ impl Counters {
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
             answers_dropped: self.answers_dropped.load(Relaxed),
             edits_applied: self.edits_applied.load(Relaxed),
+            sim_generations: self.sim_generations.load(Relaxed),
+            breaks_applied: self.breaks_applied.load(Relaxed),
+            placings_applied: self.placings_applied.load(Relaxed),
+            builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
+            builds_unstored: self.builds_unstored.load(Relaxed),
+            builds_held: self.builds_held.load(Relaxed),
             link,
             uptime: self.started.elapsed(),
             connections,
@@ -337,14 +409,25 @@ impl std::fmt::Display for ServerStats {
         )?;
         writeln!(
             f,
-            "world: chunks served {} ({} bytes), answers dropped {}, edits applied {}, followed {} chunks {} columns",
+            "world: chunks served {} ({} bytes), answers dropped {}, edits applied {} ({} chunks generated on the tick), \
+             followed {} chunks {} columns",
             self.chunks_served,
             self.chunk_bytes_served,
             self.answers_dropped,
             self.edits_applied,
+            self.sim_generations,
             self.chunks_followed,
             self.columns_followed
         )?;
+        write!(
+            f,
+            "builds: applied {} breaks {} placings; ignored {} while held, {} with the store full, denied",
+            self.breaks_applied, self.placings_applied, self.builds_held, self.builds_unstored
+        )?;
+        for (reason, denied) in self.denials() {
+            write!(f, " {reason:?} {denied}")?;
+        }
+        writeln!(f)?;
         writeln!(
             f,
             "connections: ended {} sent {} bytes received {} bytes in {} ms, peak send {} kbit/s",
