@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-The worker merges main (dig landed: API and protocol versions, capi/state.rs, content) into slice/identity and reruns the suite; then a short Fable re-check of 4926774..tip, suite on the merged result, merge, push. The owner's sheet 2026-12-07-identity.ask.json is open; its answers apply before or after the merge (each is one seam).
+A short Fable re-check of 4926774..19fa120 is running; then suite on the merged result, merge, push, and the two-player instructions gain the trust prompt and key folders. The owner's sheet 2026-12-07-identity.ask.json is open.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,7 @@ The worker merges main (dig landed: API and protocol versions, capi/state.rs, co
 - Security review (Fable) at 4926774: authentication and trust on first use hold (probe: a client or server showing a certificate it does not own, and a client with none, are refused); two must-fixes, both reproduced: one stalled session blocks every join, 256 throwaway keys fill the character table in 8.6 s; /opt/coding/share/mork/identity/review-findings.md
 - Review fixes, slice/identity at afb177c (12 commits on 4926774): suite 102 s of 120 s at load 4.7 (110 s before), check 6 s; a replaced session is closed from the network side with its own close code and every join waits at most join_patience_ms (5000); a character is kept for good after players.keep_character_after_s (600) of play, so the flood costs about 5.3 hours of all 8 seats instead of 8.6 s; handshake key proofs tested; resumption off; pins and keys safe across processes; one text form of a key; a known-servers screen; shots retaken plus known-servers.png
 - rob1 at afb177c (quiet): 8 strangers welcomed 59.5 ms and landed 2.195 s, 8 known 34.5 ms, server block 32.44 MB, seat 2.86 MB, character 96 B, tick p99 in the join test 944 us (825 before, 68 ticks, one run), connect-to-playable 2.63 s; log rob1-world-afb177c.log
+- Main (with dig) merged into slice/identity as 19fa120: API 11, protocol 10; suite 100 s of 120 s, check 6 s; rob1 world run 3 passes 19 of 19 (strangers welcomed 155 ms, landed 2.26 s; known 34 ms; 8 players building tick p99 696 us); run 1 failed a_tick_full_of_edits_to_fresh_chunks_holds_the_budget at 8.13 ms of 8 over 40 ticks, a path identity does not touch
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -68,6 +69,8 @@ The worker merges main (dig landed: API and protocol versions, capi/state.rs, co
 - [ ] backlog: --ui-clicks ships in client-window; compiling it out needs a separate test build of the windowed client; hello_as_version can go behind the test-peers feature
 - [ ] backlog: something leaves mork-assets-hit-* folders in the temp folder
 - [ ] backlog: looking up a seated character is a linear scan repeated every tick while a takeover waits
+- [ ] backlog: (perf) a_tick_full_of_edits_to_fresh_chunks_holds_the_budget sits near its 8 ms limit on rob1 (2.5-8.1 ms over 40 ticks)
+- [ ] backlog: (perf) 8 strangers' welcome on rob1 went from 60 ms to 121-155 ms after merging dig; cause not found
 
 ## Log
 - 2026-12-07 initialized
