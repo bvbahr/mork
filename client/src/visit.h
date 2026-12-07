@@ -23,7 +23,10 @@ typedef enum {
     VISIT_TRUST,
     VISIT_LISTEN,
     VISIT_LEAVE,
-    VISIT_DONE
+    VISIT_DONE,
+    /* After a join that ended at a changed key, the core forgets the key the player trusted at the
+       address; the visit is done again once it has, or could not. */
+    VISIT_FORGET,
 } VisitStage;
 
 typedef struct Visit {
@@ -86,9 +89,11 @@ void visit_trust(Visit *visit, bool trusted);
 /* Whether the visit ended at a key other than the one the player trusted at the address, and the
    player may forget that one. */
 bool visit_can_forget(const Visit *visit);
-/* Forgets the key the player trusted at the address, which they do on their operator's word that
-   it changed: the next join asks them whether to trust the key the server offers, as on first use.
-   Only when visit_can_forget; a refusal is logged, and the key stays. */
+/* Starts forgetting the key the player trusted at the address, which they do on their operator's
+   word that it changed: the next join asks them whether to trust the key the server offers, as on
+   first use. Only when visit_can_forget. The visit is at VISIT_FORGET until the core is done, then
+   done again: `forgotten`, or failed for the known servers file (MorkFailure_Pins), which is left
+   as it was. */
 void visit_forget(Visit *visit);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
    while the visit holds no session. A refusal fails the visit. */

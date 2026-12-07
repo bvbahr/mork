@@ -894,6 +894,7 @@ impl Replica {
             | Event::Trust(_)
             | Event::Closed
             | Event::Replaced
+            | Event::Forgotten
             | Event::Failed(_) => {}
         }
     }

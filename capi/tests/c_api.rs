@@ -154,11 +154,13 @@ fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *
     (result, core)
 }
 
-/// `mork_core_init`'s refusal to start as `player`, and the reason it gives.
-fn init_refused(block: &Block, player: &Player) -> (MorkResult, String) {
+/// `mork_core_init` as `player`, and the reason it gives, into a buffer of stale bytes that only
+/// what the core writes ends: its handle comes back with the result.
+fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore, String) {
     let config = MorkConfig { identity_dir: player.dir.as_ptr(), ..config() };
     let mut core = SENTINEL as *mut MorkCore;
-    let mut why = [0 as c_char; 1024];
+    let mut why = [b'?'.cast_signed(); 1024];
+    why[1023] = 0;
     // SAFETY: a live block of its size, a valid config, and `why` holds the bytes it is said to.
     let result = unsafe {
         mork_core_init(
@@ -170,9 +172,11 @@ fn init_refused(block: &Block, player: &Player) -> (MorkResult, String) {
             why.len(),
         )
     };
-    assert_ne!(result, MorkResult::Ok, "the core started");
-    assert_eq!(core as usize, SENTINEL, "a refusal writes no handle");
-    (result, text_of(&why))
+    if result != MorkResult::Ok {
+        assert_eq!(core as usize, SENTINEL, "a refusal writes no handle");
+        return (result, null_mut(), text_of(&why));
+    }
+    (result, core, text_of(&why))
 }
 
 fn shutdown(core: *mut MorkCore) -> MorkResult {
@@ -566,7 +570,8 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     );
     assert_eq!(trust(true), MorkResult::BadState, "a changed key is refused, not asked about");
 
-    // The player forgets the server, deliberately, and is asked afresh, as on first use.
+    // The player forgets the server, deliberately, and is asked afresh, as on first use. The file
+    // is the runtime's to change: the view says when it is done.
     let forget = |address: *const c_char| {
         // SAFETY: a live handle, and a null or NUL-terminated address.
         unsafe { mork_core_forget_server(core, address) }
@@ -574,10 +579,16 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     assert_eq!(forget(null()), MorkResult::BadArgument);
     assert_eq!(forget(c"no address".as_ptr()), MorkResult::BadArgument);
     assert_eq!(forget(server.address.as_ptr()), MorkResult::Ok);
+    assert_eq!(view().state, MorkConnState::Forgetting);
+    assert_eq!(forget(server.address.as_ptr()), MorkResult::BadState, "one forgetting at a time");
+    assert_eq!(connect(), MorkResult::BadState, "no join while the file changes");
+    pump_until(core, "the key forgotten", |view| view.state == MorkConnState::Forgotten);
     assert_eq!(std::fs::read_to_string(&pins).expect("the pins stay"), "", "the server's key is forgotten");
-    assert_eq!(forget(server.address.as_ptr()), MorkResult::Ok, "a server not known is forgotten already");
+    assert_eq!(forget(server.address.as_ptr()), MorkResult::Ok);
+    pump_until(core, "a server not known forgotten already", |view| view.state == MorkConnState::Forgotten);
     assert_eq!(connect(), MorkResult::Ok);
     pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    assert_eq!(forget(server.address.as_ptr()), MorkResult::BadState, "a join in flight is not forgotten under");
     assert_eq!(trust(false), MorkResult::Ok);
     pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
 
@@ -587,7 +598,10 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     assert_eq!(connect(), MorkResult::Ok);
     pump_until(core, "the failure", |view| view.state == MorkConnState::Failed);
     assert_eq!(view().failure, MorkFailure::Pins);
-    assert_eq!(forget(server.address.as_ptr()), MorkResult::Pins, "a damaged file forgets nothing");
+    assert_eq!(forget(server.address.as_ptr()), MorkResult::Ok);
+    assert_eq!(view().failure, MorkFailure::None, "the forgetting starts clean");
+    pump_until(core, "the forgetting to fail", |view| view.state == MorkConnState::Failed);
+    assert_eq!(view().failure, MorkFailure::Pins, "a damaged file forgets nothing");
     assert_eq!(
         std::fs::read_to_string(&pins).expect("read"),
         format!("{address} not a key\n"),
@@ -691,15 +705,16 @@ fn an_unusable_identity_folder_is_refused_at_init() {
         use std::os::unix::fs::PermissionsExt;
         // The player is told what is wrong with which file, and what to do about it.
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("the mode is set");
-        let (result, why) = init_refused(&core_block, &player);
+        let (result, _, why) = init_explained(&core_block, &player);
         assert_eq!(result, MorkResult::NoIdentity);
         assert!(why.contains(key.to_str().expect("text")) && why.contains("holds no key"), "{why}");
         std::fs::remove_file(&key).expect("the key is removed");
-        let (result, core) = core_block.init_as(&player);
+        let (result, core, why) = init_explained(&core_block, &player);
         assert_eq!(result, MorkResult::Ok, "a key is made");
+        assert_eq!(why, "", "a start has nothing to explain, and says so");
         assert_eq!(shutdown(core), MorkResult::Ok);
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("the mode is set");
-        let (result, why) = init_refused(&core_block, &player);
+        let (result, _, why) = init_explained(&core_block, &player);
         assert_eq!(result, MorkResult::NoIdentity);
         assert!(why.contains(&format!("chmod 600 {}", key.display())), "{why}");
     }
@@ -771,12 +786,14 @@ fn pump_until(core: *mut MorkCore, what: &str, done: impl Fn(&MorkView) -> bool)
 fn the_content_footprint_explains_a_refusal() {
     let (content, assets) = (content_dir(), assets_dir());
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    let mut why = [0 as std::ffi::c_char; 256];
+    let mut why = [b'?'.cast_signed(); 256];
+    why[255] = 0;
     // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
     let result = unsafe {
         mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
     };
     assert_eq!(result, MorkResult::Ok);
+    assert_eq!(text_of(&why), "", "a measure has nothing to explain, and says so");
     assert!(measured.bytes > 0 && measured.bytes.is_multiple_of(measured.alignment));
     let before = (measured.bytes, measured.alignment);
     // SAFETY: as above, with a folder that holds no actors.json.

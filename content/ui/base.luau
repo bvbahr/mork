@@ -23,13 +23,13 @@ local CHANGED = "This server's key is not the one you trusted at its address. An
     .. "be posing as it, so the game did not join it."
 local OFFERED = "Offered: "
 local TRUSTED = "Trusted: "
+-- What the player's known servers say of a server whose key changed: the button to it, and its
+-- screen's title. Forgetting is a step of its own, away from the refusal, so that it is never the
+-- quick way past one.
+local KNOWN_SERVER = "Known server"
 local CHANGED_ADVICE = "If its operator told you the key changed, forget the key you trusted under "
-    .. "Known servers. The game then asks you about the new key."
-local SERVERS = "Known servers"
+    .. KNOWN_SERVER .. ". The game then asks you about the new key."
 local UNTRUSTED = "You did not trust this server's key, so the game did not join it."
--- What the player's known servers say of a server whose key changed. Forgetting is a step of its
--- own, away from the refusal, so that it is never the quick way past one.
-local KNOWN_SERVERS_TITLE = "Known servers"
 local TRUSTING = "You trust this key at this address:"
 local FORGET_ADVICE = "Forget it only on its operator's word that the server's key changed. The "
     .. "next time you join, the game asks whether you trust the key the server offers, as it did the "
@@ -104,17 +104,17 @@ local function ui(vm: ViewModel): types.Screen
         return ended({
             server, text(CHANGED), text(OFFERED .. (vm.key or "")), text(TRUSTED .. (vm.pinned or "")),
             text(CHANGED_ADVICE),
-        }, button("servers", SERVERS, {verb = "servers"}))
+        }, button("known-server", KNOWN_SERVER, {verb = "known-server"}))
     elseif vm.stage == "untrusted" then
         return ended({server, text(UNTRUSTED)})
-    elseif vm.stage == "known-servers" then
-        return titled(KNOWN_SERVERS_TITLE, {
+    elseif vm.stage == "known-server" then
+        return titled(KNOWN_SERVER, {
             server, text(TRUSTING), text(vm.pinned or ""),
             SPACE, text(FORGET_ADVICE),
             SPACE, row(button("forget", FORGET, {verb = "forget"}), button("back", BACK, {verb = "back"})),
         })
     elseif vm.stage == "forgotten" then
-        return titled(KNOWN_SERVERS_TITLE, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
+        return titled(KNOWN_SERVER, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
     elseif vm.stage == "known-servers-unusable" then
         return ended({server, text(UNUSABLE), text(UNUSABLE_ADVICE), text(vm.knownServers or "")})
     end

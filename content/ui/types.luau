@@ -9,10 +9,11 @@
 -- in the world, where this screen shows nothing. On a server new to the player, they are asked
 -- whether to trust its key ("trust"); a server whose key is not the one they trusted at its address
 -- is refused ("changed"), as is one they would not trust ("untrusted"). From a changed key the
--- player may turn to what their known servers say of the server ("known-servers"), and forget the
+-- player may turn to what their known servers say of the server ("known-server"), and forget the
 -- key they trusted there ("forgotten"), so that the next join asks them afresh. No server can be
--- judged while the player's known servers file cannot be read or written ("known-servers-unusable").
-export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-servers" | "forgotten" | "known-servers-unusable" | "playing"
+-- judged while the player's known servers file cannot be read or written ("known-servers-unusable"),
+-- and no key forgotten.
+export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgotten" | "known-servers-unusable" | "playing"
 export type Refusal = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
 
 export type ViewModel = {
@@ -32,7 +33,7 @@ export type ViewModel = {
     revision: number,
 }
 
-export type Intent = {verb: "retry"} | {verb: "quit"} | {verb: "trust"} | {verb: "leave"} | {verb: "servers"} | {verb: "forget"} | {verb: "back"}
+export type Intent = {verb: "retry"} | {verb: "quit"} | {verb: "trust"} | {verb: "leave"} | {verb: "known-server"} | {verb: "forget"} | {verb: "back"}
 
 -- A point of the screen, from 0 to 1 across and down.
 export type Anchor = {number}

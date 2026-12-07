@@ -190,14 +190,27 @@ void visit_forget(Visit *visit)
     if (!visit_can_forget(visit)) {
         return;
     }
-    MorkResult forgot = mork_core_forget_server(visit->core, visit->address);
-    if (forgot != MorkResult_Ok) {
-        visit_log(visit, "could not forget the key trusted at %s (result %u): %s is unchanged", visit->address,
-                  (unsigned)forgot, visit->known_servers);
+    if (mork_core_forget_server(visit->core, visit->address) != MorkResult_Ok) {
+        fail(visit, "the core refused to forget the key trusted at the address");
         return;
     }
-    visit->forgotten = true;
-    visit_log(visit, "forgot the key trusted at %s: the next join asks afresh", visit->address);
+    visit_log(visit, "forgetting the key trusted at %s", visit->address);
+    visit->stage = VISIT_FORGET;
+}
+
+/* The core forgot the key, or could not: the visit is done again either way. */
+static void forget_step(Visit *visit, const MorkView *view)
+{
+    if (view->state == MorkConnState_Forgotten) {
+        visit->forgotten = true;
+        visit_log(visit, "forgot the key trusted at %s: the next join asks afresh", visit->address);
+        visit->stage = VISIT_DONE;
+    } else if (view->state == MorkConnState_Failed) {
+        visit->failure = view->failure;
+        visit_log(visit, "could not forget the key trusted at %s: %s could not be read or written", visit->address,
+                  visit->known_servers);
+        fail(visit, "the key trusted at the address is not forgotten");
+    }
 }
 
 /* Tells the core where the visit looks from: it wants the chunks around there, nearest first, and
@@ -297,7 +310,10 @@ void visit_step(Visit *visit)
         }
         return;
     }
-    if (visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST && now_ms() > visit->deadline_ms) {
+    /* The time limit is for the waits on the server: the player answers in their own time, and
+       forgetting waits on no server. */
+    if (visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST && visit->stage != VISIT_FORGET
+        && now_ms() > visit->deadline_ms) {
         fail(visit, "timed out");
         return;
     }
@@ -365,6 +381,9 @@ void visit_step(Visit *visit)
         } else if (view->state == MorkConnState_Replaced) {
             fail(visit, "the player joined this server again from another client while this one left");
         }
+        break;
+    case VISIT_FORGET:
+        forget_step(visit, view);
         break;
     case VISIT_DONE:
         break;

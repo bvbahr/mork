@@ -161,8 +161,6 @@ pub enum MorkResult {
     OtherContent = 13,
     /// The player's key in the identity folder could not be read, or could not be made there.
     NoIdentity = 14,
-    /// The player's known servers file could not be read or written.
-    Pins = 15,
 }
 
 /// A refusal, and what the player is told of it where the code alone would not say enough to act
@@ -242,6 +240,13 @@ pub enum MorkConnState {
     /// The server ended the session because the player joined it again from another client, which
     /// plays their character now. The client may connect again, and take it back.
     Replaced = 9,
+    /// The key pinned to the address `mork_core_forget_server` named is being forgotten. It ends
+    /// `Forgotten`, or `Failed` with `MorkFailure_Pins` when the known servers file could not be
+    /// read or written, which is then left as it was.
+    Forgetting = 10,
+    /// The key pinned to the address is forgotten: the next join there asks the player whether to
+    /// trust the key the server offers, as on first use. The client may connect again.
+    Forgotten = 11,
 }
 
 /// What the view's `trust` is about.
@@ -906,11 +911,13 @@ impl CoreApi {
         self.pool.timings()
     }
 
-    pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
-        // A session is released by the client's own request, never as a side effect of a call that
-        // can fail: the client ends it and waits for `Absent` before it connects again.
-        if self.runtime.is_none()
-            || !matches!(
+    /// Whether no join, session or forgetting is under way, so that the runtime takes the next
+    /// command that starts one. A session is released by the client's own request, never as a side
+    /// effect of a call that can fail: the client ends it and waits for `Absent` before it connects
+    /// again.
+    fn between_sessions(&self) -> bool {
+        self.runtime.is_some()
+            && matches!(
                 self.view.state,
                 MorkConnState::Idle
                     | MorkConnState::Closed
@@ -918,9 +925,13 @@ impl CoreApi {
                     | MorkConnState::Declined
                     | MorkConnState::Untrusted
                     | MorkConnState::Replaced
+                    | MorkConnState::Forgotten
             )
-            || self.view.session != MorkSessionState::Absent
-        {
+            && self.view.session == MorkSessionState::Absent
+    }
+
+    pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
+        if !self.between_sessions() {
             return MorkResult::BadState;
         }
         // Before the command, so a tick of the new session can never be wiped by it.
@@ -970,16 +981,20 @@ impl CoreApi {
         self.pins.as_deref().map(Pins::path)
     }
 
-    /// Forgets the key pinned to `address`, so that the next join there asks the player afresh, as
-    /// on first use. An address with no key pinned has nothing to forget, which is no refusal.
-    pub fn forget_server(&self, address: SocketAddr) -> MorkResult {
-        let Some(pins) = &self.pins else {
+    /// Asks the runtime to forget the key pinned to `address`, so that the next join there asks the
+    /// player afresh, as on first use: the view is `Forgetting`, then `Forgotten`, or `Failed` with
+    /// `MorkFailure::Pins`. An address with no key pinned has nothing to forget, which is no
+    /// failure. Only between sessions, as a join, which judges the server by the pins, is.
+    pub fn forget_server(&mut self, address: SocketAddr) -> MorkResult {
+        if !self.between_sessions() {
             return MorkResult::BadState;
-        };
-        match pins.forget(address) {
-            Ok(_) => MorkResult::Ok,
-            Err(_) => MorkResult::Pins,
         }
+        if !self.shared.send_command(Command::Forget(address)) {
+            return MorkResult::QueueFull;
+        }
+        self.view.state = MorkConnState::Forgetting;
+        self.view.failure = MorkFailure::None;
+        MorkResult::Ok
     }
 
     /// Counts a duration the client measured, for the timing whose code it names. Only the
@@ -1073,6 +1088,7 @@ impl CoreApi {
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
             Event::Replaced => self.view.state = MorkConnState::Replaced,
+            Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
                 self.view.failure = failure;
                 self.view.state = MorkConnState::Failed;

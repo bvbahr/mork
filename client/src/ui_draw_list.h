@@ -50,9 +50,9 @@ typedef enum : uint8_t {
     UI_INTENT_QUIT,
     UI_INTENT_TRUST, /* trust the server's key, and join */
     UI_INTENT_LEAVE,   /* do not trust it */
-    UI_INTENT_SERVERS, /* show what the known servers say of the server whose key changed */
-    UI_INTENT_FORGET,  /* forget the key trusted at its address, so the next join asks afresh */
-    UI_INTENT_BACK,    /* from the known servers to the screen that showed them */
+    UI_INTENT_KNOWN_SERVER, /* show what the known servers say of the server whose key changed */
+    UI_INTENT_FORGET,       /* forget the key trusted at its address, so the next join asks afresh */
+    UI_INTENT_BACK,         /* from the known server to the screen of its changed key */
 } UiIntent;
 
 constexpr int UI_INTENTS = UI_INTENT_BACK + 1;

@@ -200,21 +200,26 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
         return UI_STAGE_CONNECTING;
     case VISIT_TRUST:
         return UI_STAGE_TRUST;
+    case VISIT_FORGET:
+        /* Forgetting is the known server's own step, and stays on its screen until it is done. */
+        return UI_STAGE_KNOWN_SERVER;
     case VISIT_DONE:
         if (!visit_can_retry(visit)) {
             return UI_STAGE_PLAYING;
+        }
+        /* A known servers file that could not be read or written comes first: forgetting a key
+           can fail for it too, and the player is to mend it before anything else. */
+        if (visit->failure == MorkFailure_Pins) {
+            return UI_STAGE_KNOWN_SERVERS_UNUSABLE;
         }
         if (visit->trust.verdict == MorkTrustVerdict_Changed) {
             if (visit->forgotten) {
                 return UI_STAGE_FORGOTTEN;
             }
-            return ui->known_servers_shown ? UI_STAGE_KNOWN_SERVERS : UI_STAGE_CHANGED;
+            return ui->known_server_shown ? UI_STAGE_KNOWN_SERVER : UI_STAGE_CHANGED;
         }
         if (visit->trust.verdict == MorkTrustVerdict_Refused) {
             return UI_STAGE_UNTRUSTED;
-        }
-        if (visit->failure == MorkFailure_Pins) {
-            return UI_STAGE_KNOWN_SERVERS_UNUSABLE;
         }
         return visit->refusal != MorkRefusal_None ? UI_STAGE_REFUSED : UI_STAGE_FAILED;
     case VISIT_LISTEN:
@@ -227,9 +232,9 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
 /* The view model of the visit as it stands, a new revision whenever it shows something else. */
 static void observe(UiWindow *ui, const Visit *visit)
 {
-    /* The known servers are shown over the join that ended, and leave with it. */
-    if (visit->stage != VISIT_DONE) {
-        ui->known_servers_shown = false;
+    /* The known server is shown over the join that ended, and leaves with it. */
+    if (visit->stage != VISIT_DONE && visit->stage != VISIT_FORGET) {
+        ui->known_server_shown = false;
     }
     UiViewModel now = { .stage = stage_of(ui, visit), .refusal = visit->refusal };
     snprintf(now.address, sizeof now.address, "%s", visit->address);
@@ -239,7 +244,7 @@ static void observe(UiWindow *ui, const Visit *visit)
     if (now.stage == UI_STAGE_TRUST || now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_UNTRUSTED) {
         snprintf(now.key, sizeof now.key, "%s", visit->trust.offered);
     }
-    if (now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_KNOWN_SERVERS) {
+    if (now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_KNOWN_SERVER) {
         snprintf(now.pinned, sizeof now.pinned, "%s", visit->trust.pinned);
     }
     if (now.stage == UI_STAGE_KNOWN_SERVERS_UNUSABLE) {
@@ -251,9 +256,9 @@ static void observe(UiWindow *ui, const Visit *visit)
     }
 }
 
-void ui_window_show_known_servers(UiWindow *ui, bool shown)
+void ui_window_show_known_server(UiWindow *ui, bool shown)
 {
-    ui->known_servers_shown = shown;
+    ui->known_server_shown = shown;
 }
 
 bool ui_window_event(UiWindow *ui, const sapp_event *event)
