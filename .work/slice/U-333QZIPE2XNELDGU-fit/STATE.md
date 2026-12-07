@@ -44,6 +44,7 @@ The owner judged the far terrain good and kept 512. The fit worker is fixing the
 - Fable review of 12a2917..ec843fd (2026-12-07): merge after fixes, no must-fixes; both merges keep both sides. Should-fixes sent back: share the answer budget among seats that ask, not seated ones (a join to seven idle seated players averages about 174 a tick); bound answers_per_tick below by capacity.players; pin the sharing in the unit test; a dropped serve loses a lent buffer (inherited from main, allocation after freeze); stacked doc comment, allocation test reads cumulative builds.
 - Owner on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/fit/fit.ask.json (2026-12-07): the far terrain reads right in the near, far, horizon and cave shots (criterion 2 judged good: merge it); world.answers_per_tick stays 512.
 - Review fixes at 72892aa (8eae9dd fixes, 80106a8 a world test of one join among seven idle, 72892aa main merged with green-ci): answers shared in two passes (equal parts per seated client, then the remainder in the tick's order to those with more to ask); budget bounded capacity.players..=MAX_QUEUE_DEPTH, let-go wants applied whatever is left; unit test pins total, use and per-asker floor across lone, partly seated and idle cases; deliver returns a lent buffer through a drop guard, proven by a hostile allocation test that fails without it (generation threads allocate 9 times); allocation test counts builds from before the measured spans (it had measured none: clients now ask for the chunks they build in). CI 47935446444 green, linux and windows, 367 of 367. rob1 powersave: lone join connect-to-playable 3.16 s (others 11.3) and 3.34 s (47.6) of 5; pump p99 1.44 ms, max 3.05 ms (one frame) of 3; eight joins tick p99 2.5 ms of 8, all drawn 1.34 s after (others 63.3, world run 1, 23 of 23); join among seven idle 5.26 s against 5.27 s for a lone join of that view. Disturbed by another project's load (others 155-400): connect 4.51 s, one world run aborted on the eight builders' tick at p99 8.2 ms, eight joins up to 10.3 ms at load 4-5. Logs: $MORK_BUILD/db4833954864/deploy/fit-U-333QZIPE2XNELDGU-80106a8ebe/. A Fable re-check of the fixes is running.
+- Owner (2026-12-07): merge as is; the pump's one 3.05 ms frame goes to backlog (B-MR7P4MBYNIWF7MO2).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -75,6 +76,7 @@ The owner judged the far terrain good and kept 512. The fit worker is fixing the
 - [ ] backlog: (perf) a seat that finishes early in the tick's order leaves its share of answers unused that tick; pass it on
 - [ ] backlog: launch-to-first-frame 4.3-5.2 s against 3 s on rob1, mostly the Radeon's cold wake (L-QJRSJPSAI3AV32QW)
 - [ ] perf: both open items closed on powersave (pump p99 at most 1.30 ms of 3, eight joins' worst tick 4.7 ms of 8 in the world run); terrain GPU 4.8-5.5 of 7; gap: launch-to-first-frame is the GPU's cold wake, backlogged
+- [ ] backlog: (perf) the pump's one-frame 3.05 ms spike: recorded as B-MR7P4MBYNIWF7MO2
 
 ## Log
 - 2026-12-07 initialized
