@@ -230,12 +230,14 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// Initialises the core inside the client's block, starts its runtime and stores its handle in
 /// `out`, which is written only on `MorkResult_Ok`. One core lives per process: a second init
 /// before the first is shut down is `MorkResult_AlreadyLive`. The calling thread becomes the only
-/// one that may call the API.
+/// one that may call the API. On `MorkResult_NoIdentity`, `why` holds what the player is to be
+/// told of their key, as `mork_core_load_settings` writes a reason: which file, what is wrong with
+/// it, and what they can do.
 ///
 /// # Safety
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
 /// be null or valid, with a null or NUL-terminated `crash_log_path` and `identity_dir`; `out` null
-/// or valid for a write.
+/// or valid for a write; `why` null or valid for writes of `why_len` bytes.
 #[must_use = "a refusal means there is no core and `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_init(
@@ -243,6 +245,8 @@ pub unsafe extern "C" fn mork_core_init(
     len: usize,
     config: *const MorkConfig,
     out: *mut *mut MorkCore,
+    why: *mut c_char,
+    why_len: usize,
 ) -> MorkResult {
     panic_hook::install();
     // SAFETY: the caller guarantees validity.
@@ -264,13 +268,22 @@ pub unsafe extern "C" fn mork_core_init(
     }
     // SAFETY: the caller guarantees the block.
     let started = unsafe { state::init(block.as_ptr().cast(), len, config) };
-    if started.is_ok() {
-        OWNS_CORE.set(true);
-    } else {
-        LIVE.store(null_mut(), Release);
-    }
+    let started = match started {
+        Ok(core) => {
+            OWNS_CORE.set(true);
+            Ok(core.as_ptr())
+        }
+        Err(refusal) => {
+            LIVE.store(null_mut(), Release);
+            if !refusal.why.is_empty() {
+                // SAFETY: from the caller.
+                unsafe { explain(why, why_len, &refusal.why) };
+            }
+            Err(refusal.result)
+        }
+    };
     // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, started.map(NonNull::as_ptr)) }
+    unsafe { deliver(out, started) }
 }
 
 /// Starts connecting to `address`, "ip:port". Progress shows in the view after pumps.

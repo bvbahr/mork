@@ -40,7 +40,7 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 11;
+pub const MORK_API_VERSION: u32 = 12;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -161,6 +161,20 @@ pub enum MorkResult {
     OtherContent = 13,
     /// The player's key in the identity folder could not be read, or could not be made there.
     NoIdentity = 14,
+}
+
+/// A refusal, and what the player is told of it where the code alone would not say enough to act
+/// on: empty otherwise.
+#[derive(Debug)]
+pub struct Refusal {
+    pub result: MorkResult,
+    pub why: String,
+}
+
+impl From<MorkResult> for Refusal {
+    fn from(result: MorkResult) -> Self {
+        Self { result, why: String::new() }
+    }
 }
 
 /// Why a join was refused, as the core's `JoinRefusal` with a value for "not refused", so that a
@@ -511,18 +525,20 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
     text.to_str().ok().map(PathBuf::from)
 }
 
-/// The player's key and pins, from the folder the config names.
+/// The player's key and pins, from the folder the config names. A key that cannot be used is
+/// refused with the reason, which names the file and says what the player can do about it.
 ///
 /// # Safety
 /// `config.identity_dir` must be null or a NUL-terminated string.
-unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), MorkResult> {
+unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), Refusal> {
     if config.identity_dir.is_null() {
-        return Err(MorkResult::BadArgument);
+        return Err(MorkResult::BadArgument.into());
     }
     // SAFETY: non-null, and the caller promises a NUL-terminated string.
     let text = unsafe { CStr::from_ptr(config.identity_dir) };
     let folder = PathBuf::from(text.to_str().map_err(|_| MorkResult::BadArgument)?);
-    let player = Credential::load_or_create(&folder.join(PLAYER_KEY)).map_err(|_| MorkResult::NoIdentity)?;
+    let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
+        .map_err(|error| Refusal { result: MorkResult::NoIdentity, why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
 }
 
@@ -532,12 +548,12 @@ unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), MorkResult
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
 /// returned core is shut down; `config.identity_dir` must be null or a NUL-terminated string.
-pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, MorkResult> {
+pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, Refusal> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
     let core = NonNull::new(block).ok_or(MorkResult::BadBlock)?.cast::<MorkCore>();
     if len < needed || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
-        return Err(MorkResult::BadBlock);
+        return Err(MorkResult::BadBlock.into());
     }
     // SAFETY: the caller guarantees the config's string.
     let (player, pins) = unsafe { identity(config) }?;

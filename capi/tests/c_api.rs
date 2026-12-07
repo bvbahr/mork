@@ -144,13 +144,35 @@ fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
 /// `mork_core_init` with whatever the caller says: the handle comes back with the result.
 fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *mut MorkCore) {
     let mut core = SENTINEL as *mut MorkCore;
-    // SAFETY: the block, where there is one, is a live allocation of `len` bytes; the config is valid or null.
-    let result = unsafe { mork_core_init(block.cast::<c_void>(), len, config, &raw mut core) };
+    // SAFETY: the block, where there is one, is a live allocation of `len` bytes; the config is
+    // valid or null, and a null `why` asks for no reason.
+    let result = unsafe { mork_core_init(block.cast::<c_void>(), len, config, &raw mut core, null_mut(), 0) };
     if result != MorkResult::Ok {
         assert_eq!(core as usize, SENTINEL, "a refusal writes no handle");
         return (result, null_mut());
     }
     (result, core)
+}
+
+/// `mork_core_init`'s refusal to start as `player`, and the reason it gives.
+fn init_refused(block: &Block, player: &Player) -> (MorkResult, String) {
+    let config = MorkConfig { identity_dir: player.dir.as_ptr(), ..config() };
+    let mut core = SENTINEL as *mut MorkCore;
+    let mut why = [0 as c_char; 1024];
+    // SAFETY: a live block of its size, a valid config, and `why` holds the bytes it is said to.
+    let result = unsafe {
+        mork_core_init(
+            block.0.cast::<c_void>(),
+            block.1.size(),
+            &raw const config,
+            &raw mut core,
+            why.as_mut_ptr(),
+            why.len(),
+        )
+    };
+    assert_ne!(result, MorkResult::Ok, "the core started");
+    assert_eq!(core as usize, SENTINEL, "a refusal writes no handle");
+    (result, text_of(&why))
 }
 
 fn shutdown(core: *mut MorkCore) -> MorkResult {
@@ -639,9 +661,27 @@ fn an_unusable_identity_folder_is_refused_at_init() {
     let none = MorkConfig { identity_dir: null(), ..config() };
     assert_eq!(init(core_block.0, core_block.1.size(), &raw const none).0, MorkResult::BadArgument);
     let folder = std::path::Path::new(player.dir.to_str().expect("text"));
+    let key = folder.join(PLAYER_KEY);
     std::fs::create_dir_all(folder).expect("the folder is made");
-    std::fs::write(folder.join(PLAYER_KEY), b"not a key").expect("the key is written");
-    assert_eq!(core_block.init_as(&player).0, MorkResult::NoIdentity);
+    std::fs::write(&key, b"not a key").expect("the key is written");
+    assert_eq!(core_block.init_as(&player).0, MorkResult::NoIdentity, "no reason is asked for");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The player is told what is wrong with which file, and what to do about it.
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("the mode is set");
+        let (result, why) = init_refused(&core_block, &player);
+        assert_eq!(result, MorkResult::NoIdentity);
+        assert!(why.contains(key.to_str().expect("text")) && why.contains("holds no key"), "{why}");
+        std::fs::remove_file(&key).expect("the key is removed");
+        let (result, core) = core_block.init_as(&player);
+        assert_eq!(result, MorkResult::Ok, "a key is made");
+        assert_eq!(shutdown(core), MorkResult::Ok);
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("the mode is set");
+        let (result, why) = init_refused(&core_block, &player);
+        assert_eq!(result, MorkResult::NoIdentity);
+        assert!(why.contains(&format!("chmod 600 {}", key.display())), "{why}");
+    }
 }
 
 #[test]

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# Six scenarios: a clean visit, a visit over a slow and lossy link, a join the server refuses, a
-# server whose key changed, which the client refuses, and two abrupt ends that the server must count
+# The scenarios: a clean visit, a visit over a slow and lossy link, a join the server refuses, a
+# server whose key changed, which the client refuses, a player whose key others may read, who is
+# told how to mend it (not on Windows), and two abrupt ends that the server must count
 # as lost sessions and survive, by serving one more visit: a deliberate crash, which must also leave
 # a crash log, and a SIGKILL. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
 set -eu
@@ -124,6 +125,24 @@ tr -d '\r' < "$run_dir/client-changed.log" | grep -qF "$told" \
 ! tr -d '\r' < "$run_dir/client-changed.log" | grep -q '^joined' \
     || { echo "FAIL: the client joined a server whose key changed" >&2; exit 1; }
 echo "ok: changed key refused"
+
+# A player whose key others may read is told which file it is and how to make it theirs alone, and
+# joins nothing. Windows keeps no Unix modes: a key there has its folder's permissions.
+if [ "$variant" != windows ]; then
+    exposed=$(player exposed)
+    mkdir -p "$exposed"
+    cp "$(player clean)/player.key" "$exposed/player.key"
+    chmod 644 "$exposed/player.key"
+    set +e
+    timeout 60 "$client" --identity "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
+    status=$?
+    set -e
+    [ "$status" -ne 0 ] || { echo "FAIL: a client with an exposed key ended well" >&2; exit 1; }
+    grep -qF "the player's key cannot be used: the key file $exposed/player.key may be read by others than its owner; make it the owner's alone (chmod 600 $exposed/player.key)" \
+        "$run_dir/client-exposed.log" \
+        || { echo "FAIL: the player was not told how to mend an exposed key:" >&2; cat "$run_dir/client-exposed.log" >&2; exit 1; }
+    echo "ok: exposed key named"
+fi
 
 # Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two
 # sessions lost, not fail, and still serve. Its content notices a silent session in seconds, not
