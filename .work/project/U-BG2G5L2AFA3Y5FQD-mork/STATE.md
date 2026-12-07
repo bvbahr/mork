@@ -89,3 +89,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: main green at e5508b8; started slice/content (merge main, then the owner's calls)
 - 2026-12-07 drive: fit's fixes green at 72892aa, in a Fable re-check; green-ci's trim (owner's calls) started
 - 2026-12-07 drive: owner: fit merges with its pump spike backlogged; the avatar is the skelly player doll (D-L5Z3CAXLHO5IQNRE, B-WLWEKLYAZ3VRUC53)
+- 2026-12-07 drive: queued slice/avatar (U-LZQRHTQUBT7L3MAF) for the next free slot (owner: full body in first person)
