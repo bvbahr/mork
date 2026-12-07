@@ -3,10 +3,9 @@
 //! that the same player comes back to their character, and that a server whose key changed, or
 //! that the player would not trust, is never joined.
 
-mod support;
-
 use std::ffi::c_char;
 
+use crate::support::{ANY_PORT, Player, ScriptedClient, start_server, start_server_keyed, start_server_with, wait_for};
 use mork_capi::state::{MorkConnState, MorkPlayer, MorkRefusal, MorkTrustVerdict};
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
@@ -15,7 +14,6 @@ use mork_core::net::trust::{Credential, Fingerprint, Judgement};
 use mork_core::protocol::CloseCode;
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::CHUNK_EDGE_METRES;
-use support::{ANY_PORT, Player, ScriptedClient, start_server, start_server_keyed, start_server_with, wait_for};
 
 const TICK_HZ: u32 = 30;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };

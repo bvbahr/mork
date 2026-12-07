@@ -2,14 +2,12 @@
 //! link conditioner in the core's transport making the link bad where a scenario asks for it. The
 //! assertions read the server's tick and bandwidth counters and the client's view.
 
-mod support;
-
 use std::time::Duration;
 
+use crate::support::{ScriptedClient, start_server, wait_for};
 use mork_capi::state::{MorkConnState, MorkView};
 use mork_core::net::LinkConditions;
 use mork_core::protocol::Message;
-use support::{ScriptedClient, start_server, wait_for};
 
 /// What a tick datagram's payload is, before the transport adds its headers.
 fn tick_payload_bytes() -> usize {

@@ -3,15 +3,13 @@
 //! edit arrives on, so the link's latency is not in it. And a chunk is drawn when its neighbours are
 //! refused after it arrives, as it would be had they arrived.
 
-mod support;
-
 use std::time::Duration;
 
+use crate::support::{ScriptedClient, start_server, start_server_with};
 use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
-use support::{ScriptedClient, start_server, start_server_with};
 
 const TICK_HZ: u32 = 30;
 /// The chunk at the surface where the shipped content's visit starts, and every chunk around it.
