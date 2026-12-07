@@ -50,9 +50,9 @@ use crate::world::table::{self, PosTable};
 use crate::world::{ChunkPos, ColumnPos, VoxelWidth};
 
 /// Completions taken per pump: bounded synchronous work.
-const COMPLETIONS_PER_PUMP: usize = 64;
+const COMPLETIONS_PER_PUMP: usize = 256;
 /// Chunks wanted or let go per pump as the window follows the view, for the same reason.
-const VIEW_CHANGES_PER_PUMP: usize = 32;
+const VIEW_CHANGES_PER_PUMP: usize = 128;
 /// Chunks of the window looked at per pump, whether wanted then or found held: once the view
 /// moves, the walk from its centre finds most of the window held before it finds what is new.
 const VIEW_LOOKS_PER_PUMP: usize = 4096;

@@ -41,7 +41,7 @@ use crate::timings::{MorkTiming, Timings};
 pub const MORK_API_VERSION: u32 = 12;
 
 /// Events handled per pump: bounded synchronous work.
-const EVENTS_PER_PUMP: usize = 64;
+const EVENTS_PER_PUMP: usize = 256;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
