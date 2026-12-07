@@ -515,7 +515,7 @@ impl Sim {
             Some(id) => self.characters.get(id).state(),
             None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
         };
-        let Some(actor) = self.actors.spawn(Actor { kind: options.habitus.player_kind(), state }) else {
+        let Some(actor) = self.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state }) else {
             return gate.refuse();
         };
         let character = match character {
@@ -588,7 +588,8 @@ impl Sim {
         let client = &mut self.clients[seat];
         let Some(id) = client.actor else { return };
         let Some(Actor { kind, state }) = self.actors.get(id).copied() else { return };
-        let habitus = shared.options.habitus.of(kind).expect("an actor is only spawned of a kind the content has");
+        let habitus =
+            shared.options.habitus_table.of(kind).expect("an actor is only spawned of a kind the content has");
         let [x, y, z] = state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if !self.residency.holds_around(ChunkPos::new(x, y, z)) {
@@ -616,7 +617,8 @@ impl Sim {
     fn build(&mut self, habitus: &MorkHabitus, actor: &ActorState, build: Build, shared: &Shared) {
         let options = &shared.options;
         let standing = self.actors.iter().map(|(_, _, other)| {
-            let habitus = options.habitus.of(other.kind).expect("an actor is only spawned of a kind the content has");
+            let habitus =
+                options.habitus_table.of(other.kind).expect("an actor is only spawned of a kind the content has");
             (habitus, &other.state)
         });
         let residency = &self.residency;
@@ -924,7 +926,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
         let actor =
-            sim.actors.spawn(Actor { kind: options.habitus.player_kind(), state: spawn_state(players, 0, seed) });
+            sim.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state: spawn_state(players, 0, seed) });
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
@@ -1001,7 +1003,8 @@ mod tests {
             let actors = (0..seats)
                 .map(|seat| {
                     let state = spawn_state(players, seat, seed);
-                    let actor = sim.actors.spawn(Actor { kind: options.habitus.player_kind(), state }).expect("room");
+                    let actor =
+                        sim.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state }).expect("room");
                     (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
                     actor
                 })
@@ -1049,7 +1052,7 @@ mod tests {
         /// The look from the first player's eyes toward the point `towards` of the way from the
         /// middle of `from` to the middle of `to`.
         fn toward(&self, from: VoxelPos, to: VoxelPos, towards: f32) -> Look {
-            let eye = eyes(self.shared.options.habitus.player(), &self.first().position).expect("in the world");
+            let eye = eyes(self.shared.options.habitus_table.player(), &self.first().position).expect("in the world");
             let centre = |at: VoxelPos| MorkPosition::of_voxel_centre([at.x, at.y, at.z]);
             let point = centre(from).moved(centre(from).to(&centre(to)).map(|part| part * towards)).expect("near");
             Look::along(eye.to(&point)).expect("a direction")
@@ -1184,7 +1187,8 @@ mod tests {
                 let residency = &builders.sim.residency;
                 let told = told_position(&exact);
                 let options = &builders.shared.options;
-                let aimed = aim_from(options.habitus.player(), &options.blocks, &told, look, |at| residency.block(at));
+                let aimed =
+                    aim_from(options.habitus_table.player(), &options.blocks, &told, look, |at| residency.block(at));
                 let aimed = aimed.expect("the floor is in reach");
                 builders.run(Some(aimed.breaking()));
                 sent += 1;

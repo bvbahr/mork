@@ -148,7 +148,7 @@ mod tests {
     fn walker(x: f32) -> Actor {
         let position = MorkPosition { chunk: [0; 3], offset: [x, 0.0, 0.0] };
         Actor {
-            kind: test_options(|_| {}).habitus.player_kind(),
+            kind: test_options(|_| {}).habitus_table.player_kind(),
             state: ActorState { position, ..ActorState::default() },
         }
     }

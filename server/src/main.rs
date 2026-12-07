@@ -82,7 +82,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
         content,
         blocks: world.table(),
         worldgen: world.worldgen,
-        habitus: actors.habitus(),
+        habitus_table: actors.habitus_table(),
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,
         secret_seed,

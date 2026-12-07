@@ -155,7 +155,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOpt
         content,
         blocks: test_world().table(),
         worldgen: test_world().worldgen,
-        habitus: actors.habitus(),
+        habitus_table: actors.habitus_table(),
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,

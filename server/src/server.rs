@@ -43,7 +43,7 @@ pub struct ServerOptions {
     pub worldgen: MorkWorldgen,
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
-    pub habitus: HabitusTable,
+    pub habitus_table: HabitusTable,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
@@ -82,7 +82,7 @@ impl Server {
         if let Some(why) = options.blocks.fault().or_else(|| options.worldgen.fault(&options.blocks)) {
             return Err(refused(why));
         }
-        options.habitus.check_for_tick(options.content.tick_hz).map_err(refused)?;
+        options.habitus_table.check_for_tick(options.content.tick_hz).map_err(refused)?;
         let Block { shared, sim, generators } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)

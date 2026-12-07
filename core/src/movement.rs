@@ -62,9 +62,9 @@ pub fn heading_radians(yaw: u16) -> f32 {
     f32::from(yaw) * (std::f32::consts::TAU / YAW_STEPS as f32)
 }
 
-/// An actor's box in a frame whose origin is its chunk's low corner: `position` is where it stands,
+/// An actor's collider: its box, in a frame whose origin is its chunk's low corner: `position` is where it stands,
 /// in metres, and may lie outside the chunk while a step is worked out.
-struct Body<'a, S> {
+struct Collider<'a, S> {
     solids: &'a S,
     /// World voxel coordinates of the frame's origin.
     origin: [i32; 3],
@@ -72,7 +72,7 @@ struct Body<'a, S> {
     height: f32,
 }
 
-impl<S: Solids> Body<'_, S> {
+impl<S: Solids> Collider<'_, S> {
     /// The box's extent along `axis`: below the position and above it.
     fn reach(&self, axis: usize) -> (f32, f32) {
         if axis == Y { (0.0, self.height) } else { (self.radius, self.radius) }
@@ -202,8 +202,12 @@ fn wanted_velocity(habitus: &MorkHabitus, input: MoveInput) -> [f32; 2] {
 pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput, solids: &S) -> ActorState {
     let chunk = state.position.chunk;
     let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
-    let placed =
-        Body { solids, origin: chunk.map(|c| c.wrapping_mul(edge)), radius: habitus.radius, height: habitus.height };
+    let collider = Collider {
+        solids,
+        origin: chunk.map(|c| c.wrapping_mul(edge)),
+        radius: habitus.radius,
+        height: habitus.height,
+    };
     let mut velocity = state.velocity;
 
     let wanted = wanted_velocity(habitus, input);
@@ -218,11 +222,11 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
     let mut position = state.position.offset;
     let step_height = state.grounded.then_some(habitus.step_height);
     for axis in [X, Z] {
-        if placed.walk(&mut position, axis, velocity[axis] * dt, step_height) {
+        if collider.walk(&mut position, axis, velocity[axis] * dt, step_height) {
             velocity[axis] = 0.0;
         }
     }
-    let stopped = placed.slide(&mut position, Y, velocity[Y] * dt);
+    let stopped = collider.slide(&mut position, Y, velocity[Y] * dt);
     let grounded = stopped && velocity[Y] <= 0.0;
     if stopped {
         velocity[Y] = 0.0;

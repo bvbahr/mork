@@ -179,9 +179,9 @@ mod tests {
     #[test]
     fn every_shipped_habitus_fits_the_chunks_held_around_an_actor() {
         let shipped = shipped();
-        let habitus = ActorsContent::load(&shipped).expect("the shipped actors load").habitus();
+        let table = ActorsContent::load(&shipped).expect("the shipped actors load").habitus_table();
         let server = ServerContent::load(&shipped).expect("the shipped server content loads");
-        assert!(habitus.check_for_tick(server.tick_hz).is_ok());
+        assert!(table.check_for_tick(server.tick_hz).is_ok());
     }
 
     #[test]

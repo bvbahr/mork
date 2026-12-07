@@ -626,7 +626,7 @@ fn start_server_on(
         content,
         blocks: world().table(),
         worldgen: world().worldgen,
-        habitus: actors().habitus(),
+        habitus_table: actors().habitus_table(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

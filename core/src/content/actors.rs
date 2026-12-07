@@ -103,7 +103,7 @@ impl ActorsContent {
     }
 
     /// Each kind's habitus by its number, and the player's kind.
-    pub fn habitus(&self) -> HabitusTable {
+    pub fn habitus_table(&self) -> HabitusTable {
         let mut habitus = [self.player_habitus(); MAX_ACTOR_KINDS];
         for (slot, kind) in habitus.iter_mut().zip(self.kinds.values()) {
             *slot = kind.habitus;
@@ -212,7 +212,7 @@ mod tests {
     fn each_kind_has_a_habitus_of_its_own_by_its_number() {
         let both = [("t:player", "p/shambler"), ("a:gore_horn", "p/gore_horn")];
         let parsed = actors(&both).expect("two kinds");
-        let table = parsed.habitus();
+        let table = parsed.habitus_table();
         let speed = |kind| table.of(kind).map(|habitus| habitus.walk_speed);
         assert_eq!((speed(0), speed(1), speed(2)), (Some(2.0), Some(1.0), None), "numbered by key, not by place");
         assert_eq!((table.player_kind(), table.player().walk_speed), (1, 1.0), "the table knows the player's");
