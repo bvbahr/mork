@@ -317,8 +317,11 @@ pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut 
     // SAFETY: the caller guarantees the handle.
     unsafe {
         enter(core, |api| {
+            let Some(known_servers) = api.known_servers() else {
+                return MorkResult::BadState;
+            };
             // The path came from the identity folder's text, so it is text.
-            let Some(path) = api.known_servers().to_str() else {
+            let Some(path) = known_servers.to_str() else {
                 return MorkResult::BadArgument;
             };
             if out.is_null() || path.len() >= capacity {

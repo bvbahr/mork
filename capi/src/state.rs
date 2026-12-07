@@ -406,7 +406,8 @@ pub struct CoreApi {
     input_seq: u32,
     timings: &'static Timings,
     blocks: MorkBlockTable,
-    pins: Arc<Pins>,
+    /// The player's known servers, until shutdown releases them with the rest of the heap.
+    pins: Option<Arc<Pins>>,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -513,7 +514,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             input_seq: 0,
             timings,
             blocks: config.blocks,
-            pins: pins.clone(),
+            pins: Some(pins.clone()),
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
@@ -581,6 +582,7 @@ impl CoreApi {
         // Dropping the runtime waits for its threads, so no task outlives the block.
         drop(self.runtime.take());
         self.link = None;
+        self.pins = None;
     }
 
     /// What the block of a session of this size must be like. A spec with actors needs the content
@@ -863,9 +865,10 @@ impl CoreApi {
         MorkResult::Ok
     }
 
-    /// The player's known servers file, as the identity folder the core was given names it.
-    pub fn known_servers(&self) -> &std::path::Path {
-        self.pins.path()
+    /// The player's known servers file, as the identity folder the core was given names it; none
+    /// once the core is shut down.
+    pub fn known_servers(&self) -> Option<&std::path::Path> {
+        self.pins.as_deref().map(Pins::path)
     }
 
     /// Counts a duration the client measured, for the timing whose code it names. Only the
