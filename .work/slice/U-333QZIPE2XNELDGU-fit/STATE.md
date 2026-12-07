@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-The worker merges main (dig and identity) into slice/fit, proves an edit remeshes right at coarse levels, reruns suite and rob1 (the walk test's 3.2 ms pump to explain); then a short Fable re-check of 12a2917..tip, suite on the merged result, merge, push. The owner looks at the far-terrain shots under /opt/coding/share/mork/fit/.
+PAUSED by the owner on 2026-12-07 (no new tasks). Branch slice/fit at 313d5e8, worktree .claude/worktrees/agent-a6f05051b4c581bff, clean; its worker has reported and is done. Next: repeat the synced frame, dig and world runs on rob1 once it is back on powersave (the pump's 3 ms and the eight-join tick at 8.06-8.09 ms of 8 are open until then); merge main again (only .work changed since); a short Fable re-check of 12a2917..313d5e8 including the merge; suite on the merged result; merge; push. task/input-stream will take protocol 11 and conflicts with fit in session.rs, lane.rs, state.rs and the allocation test: merge whichever is ready first and send the other back to merge main. The owner looks at the far-terrain shots under /opt/coding/share/mork/fit/. Review: /opt/coding/share/mork/fit/review-findings.md.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,8 @@ The worker merges main (dig and identity) into slice/fit, proves an edit remeshe
 - Review (Fable) at 12a2917: seams watertight, figures match the logs; two must-fixes (terrain GPU 8.4-9.0 ms of 7 in the cave view is the steady state there; pump max 3093 us after the per-pump limits were raised fourfold) and six should-fixes; /opt/coding/share/mork/fit/review-findings.md
 - Review fixes, slice/fit at fa00297 (12 commits on 12a2917): suite 96 s of 120 s, check 6 s; all 12 findings addressed (the allocation test's growth not explained, it now measures after a warm-up)
 - rob1 at fa00297: terrain GPU p99 5.0 ms of 7 in every view (8.3-9.0 before) from a page face mask, no occlusion culling needed; pump p99/max 1.26/2.88 ms synced and 0.86/2.81 unsynced of 3; connect-to-playable 3.18 s of 5; server block 34.3 MB for 8 players (62.0); client session block 112 MB (98); eight simultaneous joins tick p99 5.4 ms of 8 (wall time with eight in-process clients, 0.8-15 ms locally, asserted only as no missed ticks); walk test's worst pump 3.24 ms with another lane's client running; shots at fa00297 match 12a2917
+- Main (dig and identity) merged into slice/fit as 313d5e8: API 14, protocol 10; suite 92 s of 120 s at load 15-17, check 11 s; a new replica test proves an edit remeshes at its chunk's level (a level-boundary chunk and a level-2 air cell) with page face masks right; server block 34.37 MB, client session block 113.5 MB
+- rob1 at 313d5e8, ALL on the performance governor (budgets are judged on powersave): synced frame run terrain GPU p99 5.6 ms of 7 (fa00297 re-run the same day reads 5.5, so the 0.5 ms over the earlier 5.0 is the machine's day), pump p99/max 1.05/1.36 ms, frame CPU p99 2.06 ms, connect-to-playable 3.29 s, first frame 4.20 s; dig run 11 breaks and 3 placings applied; world 21 of 21, walk's worst pump 0.98 ms (the earlier 3.24 ms came with another lane's run), eight simultaneous joins tick p99 8.06-8.09 ms against 8 with 0 missed; shots at 313d5e8 show no holes; logs rob1-*-313d5e8-* under /opt/coding/share/mork/fit/
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

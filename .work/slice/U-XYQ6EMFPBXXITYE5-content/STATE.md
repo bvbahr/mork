@@ -42,10 +42,12 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-An Opus worker is on branch slice/content in its own worktree, following this unit's plan: first the names proposal from skelly's mod partitioning (to /opt/coding/share/mork/content/names-proposal.md, which the lead puts to the owner), then the pure split of core/src/content.rs, then the rest. Fit and task/input-stream are open and touch mesh.rs, terrain.c and placeable.
+PAUSED by the owner on 2026-12-07 (no new tasks). Branch slice/content at e2edd48, worktree .claude/worktrees/agent-ab06e44e091b9bba3 (git worktree unlock first), worker done. Short of the criteria: movement is one record from mork.body, not a keyed map; the test pack has no actor kinds or movement of its own; content load time not measured alone; windows build under wine not run; an unprefixed BlockId typedef in the C header. Owner calls to put on a sheet: movement keyed now or later; kind numbers changed (bogling 0, gorehorn 1, player 2; no shambler monster). The names sheet /opt/coding/share/mork/drive-calls/2026-12-07-content-names.ask.json is still open. Next: close the gaps or get them accepted, Fable review, then merge main. It merges last of the three: against fit it conflicts in capi/src/settings.rs (MORK_BLOCK_KINDS 64), mesh.rs tests, content.rs (now split into core/src/content/) and the API version (this branch 12, fit 14); against task/input-stream placeable is now MorkBlockTable::placeable and aim_from and judge take the table.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- slice/content at e2edd48 (unreviewed, unmerged): blocks keyed pack:name and numbered by sorted name, worldgen takes blocks by role, actor kinds keyed with a model, player kind apart; an overlay adds a block with no code change (tools/content/tests/new_block.rs); structural identity test passes (schema 4); suite 106 s of 120 s (one load-noise failure of the fresh-chunk edits test, passed on rerun), check 9 s; world unchanged (same box hashed by bare names gives the old pin)
+- rob1 before (main 814ac09) and after, governor performance in both: GPU frame p99 6.4-6.5 ms both, terrain GPU p99 5.2 ms both, memory 134.2 to 134.4 MB, server block +232 B, chunk generation p50 78 to 83 us, client mesh job p50 536-560 to 584-608 us (about 8 %, unexplained, off the main thread); logs under /opt/coding/share/mork/content/
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,6 +56,7 @@ An Opus worker is on branch slice/content in its own worktree, following this un
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: no budget moved; frame, terrain GPU and memory match main within noise; mesh job p50 about 8 % higher on rob1, cause not found. Candidates: bundle.sh prints its folder on stdout, so every step inside it sends its own output to stderr; a core constant used in a struct crossing the C API must be MORK_-prefixed and re-declared in capi with an assertion.
 
 ## Log
 - 2026-12-07 initialized
