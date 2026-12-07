@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-A Fable security review of slice/identity (worktree .claude/worktrees/agent-abc75f9680e157a74) is running; then fixes, merge of main after dig lands, suite, merge. Owner calls to put on a sheet with the shots: where keys and pins live (built: XDG data folder, --identity overrides; server --data), the prompt's text and offers (no accept button for a changed key), the old character on a key change (built: orphaned).
+An Opus worker fixes the review in the identity worktree (M1 takeover without the old session's cooperation, M2 play-time eviction built as recommended, S1-S7, suite headroom), then rob1 world run and new shots. The owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-identity.ask.json (full table, key folder, changed key, old character) is open; apply its answers, then a short re-check, merge main, suite, merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -35,6 +35,7 @@ A Fable security review of slice/identity (worktree .claude/worktrees/agent-abc7
 - Criteria 1-3: core/src/net/trust.rs unit tests, server/tests/identity.rs (returning player stands where they left, takeover counted, full table refuses a stranger and readmits a known player, new server asked once then pinned, refused trust starts no session and pins nothing, changed key keeps the old pin), client-test changed-key scenario, window-ui leave, retry, trust and changed key
 - Criterion 4: stays on ring 0.17 under rustls; aws-lc-rs would bring cmake, nasm and OpenSSL-licensed code for post-quantum exchange the game's traffic does not need
 - Criterion 5 (rob1, c2ae162, load about 1.1): 8 strangers welcomed within 58 ms and landed within 2.19 s, 8 known players within 36 ms, of 5 s; server block 32.4 MB, a seat 2.86 MB, a kept character 76 bytes; tick p99 825 us; connect-to-playable 2.66 s with the trust click scripted; launch-to-first-frame 4.29 s of 3 s, which predates the slice
+- Security review (Fable) at 4926774: authentication and trust on first use hold (probe: a client or server showing a certificate it does not own, and a client with none, are refused); two must-fixes, both reproduced: one stalled session blocks every join, 256 throwaway keys fill the character table in 8.6 s; /opt/coding/share/mork/identity/review-findings.md
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,6 +56,11 @@ A Fable security review of slice/identity (worktree .claude/worktrees/agent-abc7
 - [ ] backlog: (perf) launch-to-first-frame is 4.29 s against 3 s on rob1, from before this slice
 - [ ] process: MORK_DEPLOY_ENV is unset on this host, so a frame deploy fails until given MORK_DISPLAY=:0 DRI_PRIME=1
 - [ ] perf: join cost measured with and without the question at 8 players, server bytes per seat and character, connect-to-playable on rob1. Not done: one client's handshake alone (lost in LAN noise). Gaps: seat size, suite headroom, first frame
+- [ ] decision: (pending the owner's sheet) a full character table replaces the least-played unseated character under a content threshold
+- [ ] backlog: an operator allowlist as the longer-term bound on who may create a character
+- [ ] backlog: when hostnames arrive the pin keys on what the player typed; single-player on an ephemeral loopback port must not prompt or collide with a stale pin
+- [ ] backlog: hello_as_version is a trust-everything client in the core's public API, and --ui-clicks ships in the windowed build
+- [ ] decision: D-PGXHPDFUMPM7NPDX gains the privacy consequence (the player's key is shown to every server, before the pin is judged) and D-2ALCNHCOIESHETD5 the provider outcome (stay on ring)
 
 ## Log
 - 2026-12-07 initialized
