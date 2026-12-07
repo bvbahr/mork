@@ -92,10 +92,39 @@ static bool folder_in(char *out, size_t capacity, const char *base, const char *
     return written > 0 && (size_t)written < capacity;
 }
 
+#ifdef _WIN32
+/* The environment variable `name` as UTF-8, which the caller frees; nullptr when it is unset or
+   is not text. getenv would give it in the ANSI code page, which loses a user name written outside
+   that page, and the core reads every path as UTF-8. */
+static char *utf8_environment(const wchar_t *name)
+{
+    DWORD units = GetEnvironmentVariableW(name, nullptr, 0);
+    wchar_t *wide = units == 0 ? nullptr : malloc(units * sizeof *wide);
+    char *text = nullptr;
+    if (wide != nullptr) {
+        DWORD read = GetEnvironmentVariableW(name, wide, units);
+        int bytes = read == 0 || read >= units
+            ? 0
+            : WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
+        text = bytes > 0 ? malloc((size_t)bytes) : nullptr;
+        if (text != nullptr
+            && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, bytes, nullptr, nullptr) != bytes) {
+            free(text);
+            text = nullptr;
+        }
+    }
+    free(wide);
+    return text;
+}
+#endif
+
 bool player_folder(char *out, size_t capacity)
 {
 #ifdef _WIN32
-    return folder_in(out, capacity, getenv("APPDATA"), "\\mork");
+    char *appdata = utf8_environment(L"APPDATA");
+    bool found = folder_in(out, capacity, appdata, "\\mork");
+    free(appdata);
+    return found;
 #else
     return folder_in(out, capacity, getenv("XDG_DATA_HOME"), "/mork")
         || folder_in(out, capacity, getenv("HOME"), "/.local/share/mork");

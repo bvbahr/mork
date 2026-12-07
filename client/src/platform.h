@@ -14,8 +14,8 @@ void block_free(void *block);
 bool is_directory(const char *path);
 
 /* The folder of the user's own data the game keeps its player's files in, written to `out`: the
-   player's key and the servers they trust. False when the system names no such folder, or its path
-   does not fit `capacity`. */
+   player's key and the servers they trust, as UTF-8, which is how the core reads a path. False
+   when the system names no such folder, or its path does not fit `capacity`. */
 bool player_folder(char *out, size_t capacity);
 
 void sleep_ms(unsigned milliseconds);
