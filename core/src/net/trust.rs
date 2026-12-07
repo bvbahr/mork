@@ -24,8 +24,9 @@ use super::tls::SERVER_NAME;
 pub const PLAYER_KEY: &str = "player.key";
 pub const KNOWN_SERVERS: &str = "known_servers";
 /// The file a folder of keys and pins is locked by while one process changes what it holds. It
-/// stays, as the files it guards are replaced whole.
-pub const FOLDER_LOCK: &str = "lock";
+/// stays, as the files it guards are replaced whole. A server's key shares its data folder with the
+/// rest of the server's files, so the name says what the lock is for.
+pub const FOLDER_LOCK: &str = "keys.lock";
 
 /// The SHA-256 of a public key's `SubjectPublicKeyInfo`: what names a player or a server.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]

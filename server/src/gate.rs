@@ -1,8 +1,8 @@
 //! How a client that asks to join reaches the sim, which alone decides who takes which seat. A
 //! gate is claimed by the network task that holds the join, taken and answered by the sim at a
-//! tick boundary, and freed by the task that read the answer, or by one that gave up waiting
-//! while the sim was not deciding the join. A client that has not asked to join holds no gate, and one that
-//! asks while every gate is claimed waits for one to be freed.
+//! tick boundary, and freed by the task that read the answer, or by one that gave up waiting while
+//! the sim was not deciding the join. A client that has not asked to join holds no gate, and one
+//! that asks while every gate is claimed waits for one to be freed.
 //!
 //! Nothing here locks: the sim reads a gate's player only once it has taken the gate, which the
 //! network task's knock publishes.
@@ -26,7 +26,8 @@ const FREE: u8 = 0;
 /// Claimed, and the joining player not yet written: the sim does not look at it.
 const CLAIMED: u8 = 1;
 const KNOCKING: u8 = 2;
-/// The sim has taken the join and is deciding it: the join can no longer be given up.
+/// The sim has taken the join and is deciding it: a task giving up waits for the decision, which
+/// answers the join or puts it back to `KNOCKING`, where it is given up.
 const ANSWERING: u8 = 3;
 const ADMITTED: u8 = 4;
 const FULL: u8 = 5;
