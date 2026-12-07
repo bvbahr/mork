@@ -46,9 +46,16 @@ fn unpredictable() -> u64 {
     RandomState::new().hash_one(MADE.fetch_add(1, Relaxed))
 }
 
+#[cfg(unix)]
 fn private_folder() -> DirBuilder {
+    use std::os::unix::fs::DirBuilderExt;
     let mut builder = DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.mode(0o700);
     builder
+}
+
+/// Elsewhere a new folder takes its parent's access, which is the user's own.
+#[cfg(not(unix))]
+fn private_folder() -> DirBuilder {
+    DirBuilder::new()
 }
