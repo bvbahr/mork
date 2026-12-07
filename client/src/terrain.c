@@ -29,8 +29,10 @@ constexpr size_t PAGE_BYTES = (size_t)MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof
 /* A page's header: its chunk's position and its quad count. */
 constexpr size_t HEADER_INTS = 4;
 constexpr size_t HEADER_BYTES = HEADER_INTS * sizeof(int32_t);
-/* Two triangles a quad, unindexed, so that a vertex's index alone names its quad and corner. */
-constexpr int QUAD_VERTICES = 6;
+/* A quad is an instance of a strip of two triangles: the instance names the quad and the vertex its
+   corner, so the vertex stage runs once a corner. What terrain costs the GPU is how often that
+   stage runs (L-GD2FKL5WRNUN7H5R). */
+constexpr int QUAD_VERTICES = 4;
 
 /* The header's constants, spelled into the shaders' source. */
 #define GLSL_TEXT(x) #x
@@ -42,8 +44,9 @@ static const char *const TERRAIN_VS =
     "const uint QUAD_WORDS = " GLSL_VALUE(MORK_QUAD_WORDS) "u;\n"
     "const float CHUNK_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ");\n"
     "const float VOXEL_METRES = CHUNK_METRES / float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
-    /* Each quad's two triangles, by corner. */
-    "const uint CORNERS[6] = uint[6](0u, 1u, 2u, 0u, 2u, 3u);\n"
+    /* The strip's vertices, by corner: triangles 1 2 0 and 0 2 3, split along the diagonal from
+       corner 0, which light is interpolated across. */
+    "const uint CORNERS[4] = uint[4](1u, 2u, 0u, 3u);\n"
     "layout(std430, binding = 0) readonly buffer Quads { uint quads[]; };\n"
     "layout(std430, binding = 1) readonly buffer Headers { ivec4 headers[]; };\n"
     "layout(std430, binding = 2) readonly buffer Drawn { uint drawn[]; };\n"
@@ -56,7 +59,7 @@ static const char *const TERRAIN_VS =
     "flat out uint v_block;\n"
     "flat out uint v_face;\n"
     "void main() {\n"
-    "  uint quad = uint(gl_VertexID) / 6u;\n"
+    "  uint quad = uint(gl_InstanceID);\n"
     "  uint page = drawn[quad / PAGE_QUADS];\n"
     "  uint slot = quad % PAGE_QUADS;\n"
     "  ivec4 header = headers[page];\n"
@@ -75,7 +78,7 @@ static const char *const TERRAIN_VS =
     "  uint light = quads[at + 2u];\n"
     "  uint face = shape >> 15 & 7u;\n"
     "  uint axis = face >> 1;\n"
-    "  uint k = CORNERS[uint(gl_VertexID) % 6u];\n"
+    "  uint k = CORNERS[gl_VertexID];\n"
     /* The corners go round counter-clockwise seen from the positive side of the axis; a negative
        face is seen from the other side, so its triangles go round the other way. */
     "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n"
@@ -168,6 +171,7 @@ static sg_pipeline make_pipeline(void)
         .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
         .sample_count = 1,
+        .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = "terrain pipeline",
@@ -407,5 +411,5 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));
-    sg_draw(0, (int)(renderer->drawn_count * MORK_PAGE_QUADS * QUAD_VERTICES), 1);
+    sg_draw(0, QUAD_VERTICES, (int)(renderer->drawn_count * MORK_PAGE_QUADS));
 }
