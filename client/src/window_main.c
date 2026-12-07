@@ -193,7 +193,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
     if (app.walking && view->player.tick > 0) {
-        return camera_on_player(&app.camera, &view->player, app.settings.eye_height_m,
+        return camera_on_player(&app.camera, &view->player, app.settings.movement.eye_height,
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();

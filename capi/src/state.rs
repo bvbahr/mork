@@ -17,7 +17,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build};
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
+use mork_core::content::{Content, MAX_THREADS, MAX_WORKER_THREADS, MovementContent, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -74,6 +74,9 @@ pub struct MorkConfig {
     /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
     /// covers it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
+    /// How the player's body moves and where its eyes are, from `MorkSettings::movement`; the
+    /// content identity covers it, as the server judges builds by the same.
+    pub movement: MovementContent,
 }
 
 /// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
@@ -376,6 +379,7 @@ pub struct CoreApi {
     input_seq: u32,
     timings: &'static Timings,
     blocks: MorkBlockTable,
+    movement: MovementContent,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -386,7 +390,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    if config.blocks.fault().is_some() {
+    if config.blocks.fault().is_some() || config.movement.validate().is_err() {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -464,6 +468,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             input_seq: 0,
             timings,
             blocks: config.blocks,
+            movement: config.movement,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions), local: config.local }));
@@ -704,10 +709,14 @@ impl CoreApi {
         Ok(seq)
     }
 
-    /// The first block of the chunks held within `reach` metres of `eye` along `direction`: what a
-    /// player looking that way would break, and where it would place a block against it.
-    pub fn aim(&self, eye: &MorkPosition, direction: [f32; 3], reach: f32) -> Result<Option<Aim>, MorkResult> {
+    /// What the player aims at looking along `direction` from its eyes, where the server last said
+    /// it stands, in the chunks held: what it would break, and where it would place a block
+    /// against it.
+    pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        if self.view.player.tick == 0 {
+            return Err(MorkResult::BadState);
+        }
         let block = |at: VoxelPos| {
             let view = replica.chunk(at.chunk())?;
             // SAFETY: a held chunk's bytes are a whole chunk at its width, untouched until the next
@@ -715,7 +724,7 @@ impl CoreApi {
             let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
             Some(view.width.block(bytes, at.index()))
         };
-        Ok(build::aim(eye, direction, reach, block))
+        Ok(build::aim_from(&self.movement, &self.view.player.position, direction, block))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.

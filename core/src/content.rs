@@ -255,6 +255,8 @@ pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES a
 /// `movement.json`: how an actor walks. `PeerShared`, because the client steps its own player with
 /// the same function the server does, to predict it, and a client whose values differed would
 /// predict a world the server does not make. Every value is tunable and none is structural.
+/// Plain data, so that the client hands the core the values its settings were loaded with.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MovementContent {

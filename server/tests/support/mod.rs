@@ -132,6 +132,7 @@ impl ScriptedClient {
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+            movement: movement(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
@@ -209,9 +210,7 @@ impl ScriptedClient {
 
     /// What the player aims at from its eyes along `direction`, in the chunks the client holds.
     pub fn aim(&mut self, direction: [f32; 3]) -> Option<Aim> {
-        let movement = movement();
-        let eye = self.player().position.moved([0.0, movement.eye_height, 0.0]).expect("the eyes are near the feet");
-        self.core().aim(&eye, direction, movement.reach).expect("a session is held")
+        self.core().aim(direction).expect("a session is held and the player placed")
     }
 
     fn send(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> u32 {

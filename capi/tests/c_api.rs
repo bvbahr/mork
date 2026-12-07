@@ -28,7 +28,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, ClientContent, Content, MAX_DRAWN_ACTORS};
+use mork_core::content::{BlocksContent, ClientContent, Content, MAX_DRAWN_ACTORS, MovementContent};
 use mork_core::net::server::Listener;
 use mork_core::protocol::Message;
 use mork_core::session::MorkSessionSpec;
@@ -59,6 +59,7 @@ fn config() -> MorkConfig {
         remote_blend_per_second: 12,
         remote_carry_ms: 250,
         blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+        movement: MovementContent::load(&content_folder()).expect("the shipped content loads"),
     }
 }
 
@@ -446,21 +447,20 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(result, MorkResult::Ok);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
 
-    let eye = MorkPosition { chunk: [0, 0, 0], offset: [4.0; 3] };
     let ahead = [0.0f32, 0.0, 1.0];
     let untouched = MorkAim { hits: true, hit: [7; 3], places: true, before: [7; 3] };
-    let aim = |core: *mut MorkCore, eye: *const MorkPosition, direction: *const f32, reach: f32| {
+    let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
         // SAFETY: the handle is null or live; the pointers are null or references.
-        (unsafe { mork_core_aim(core, eye, direction, reach, &raw mut out) }, out)
+        (unsafe { mork_core_aim(core, direction, &raw mut out) }, out)
     };
     let send = |build: *const MorkBuild| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
         (unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, build, &raw mut seq) }, seq)
     };
-    assert_eq!(aim(null_mut(), &raw const eye, ahead.as_ptr(), 5.0), (MorkResult::BadArgument, untouched));
-    assert_eq!(aim(core, &raw const eye, ahead.as_ptr(), 5.0), (MorkResult::BadState, untouched), "no world yet");
+    assert_eq!(aim(null_mut(), ahead.as_ptr()), (MorkResult::BadArgument, untouched));
+    assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no world yet");
     assert_eq!(send(null()), (MorkResult::BadState, 0), "no server to tell");
 
     // SAFETY: a live handle, and a NUL-terminated address.
@@ -470,21 +470,12 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
     assert_eq!(begun, MorkResult::Ok);
 
-    let nowhere = MorkPosition { chunk: [0; 3], offset: [f32::NAN; 3] };
-    for (what, eye, direction, reach) in [
-        ("no eye", null(), ahead.as_ptr(), 5.0),
-        ("an eye nowhere", &raw const nowhere, ahead.as_ptr(), 5.0),
-        ("no direction", &raw const eye, null(), 5.0),
-        ("a reach behind the eye", &raw const eye, ahead.as_ptr(), -1.0),
-        ("a reach past any the content allows", &raw const eye, ahead.as_ptr(), 1e6),
-        ("no reach", &raw const eye, ahead.as_ptr(), f32::NAN),
-    ] {
-        assert_eq!(aim(core, eye, direction, reach), (MorkResult::BadArgument, untouched), "{what}");
-    }
-    // SAFETY: the handle is live, and the pointers are references but for the null `out`.
-    let nowhere_to_write = unsafe { mork_core_aim(core, &raw const eye, ahead.as_ptr(), 5.0, null_mut()) };
+    assert_eq!(aim(core, null()), (MorkResult::BadArgument, untouched), "no direction");
+    // SAFETY: the handle is live, and the direction a reference.
+    let nowhere_to_write = unsafe { mork_core_aim(core, ahead.as_ptr(), null_mut()) };
     assert_eq!(nowhere_to_write, MorkResult::BadArgument);
-    assert_eq!(aim(core, &raw const eye, ahead.as_ptr(), 5.0), (MorkResult::Ok, MorkAim::default()), "no chunk held");
+    // The stub never says where the player is; the scripted clients aim once a server has.
+    assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no player placed");
 
     let place = |block, place| MorkBuild { at: [1, 2, 3], block, place };
     let placed = ClientContent::load(&content_folder()).expect("the shipped content loads").controls.place_block;
@@ -534,6 +525,9 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
     assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
+    let reaching = |reach| MorkConfig { movement: MovementContent { reach, ..config().movement }, ..config() };
+    assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "movement content is checked");
+    assert_eq!(footprint(&reaching(1e6)).err(), Some(MorkResult::BadArgument), "past the chunks around a player");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }

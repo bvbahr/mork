@@ -29,9 +29,9 @@ static bool due(uint32_t every, uint64_t before, uint64_t now)
 
 bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkSettings *settings)
 {
-    Camera eyes = {};
-    if (!camera_on_player(&eyes, &view->player, settings->eye_height_m, walk_pitch_radians(walk))
-        || mork_core_aim(core, &eyes.eye, eyes.forward, settings->reach_m, &dig->aim) != MorkResult_Ok) {
+    float looking[3];
+    camera_facing(&view->player, walk_pitch_radians(walk), looking);
+    if (mork_core_aim(core, looking, &dig->aim) != MorkResult_Ok) {
         return false;
     }
     uint64_t tick = view->last_server_tick;

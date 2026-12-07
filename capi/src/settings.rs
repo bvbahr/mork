@@ -89,11 +89,9 @@ pub struct MorkSettings {
     pub remote_carry_ms: u32,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
-    /// How high above its feet the player's eyes are, in metres.
-    pub eye_height_m: f32,
-    /// How far from its eyes the player breaks and places blocks, in metres: what
-    /// `mork_core_aim` takes.
-    pub reach_m: f32,
+    /// How an actor walks, and where its eyes are, which the view looks out from: goes into
+    /// `MorkConfig`, for the core to aim from the player's eyes as the server judges.
+    pub movement: MovementContent,
     /// The block the player places.
     pub place_block: u16,
     pub window_width: u32,
@@ -257,8 +255,7 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
-            eye_height_m: movement.eye_height,
-            reach_m: movement.reach,
+            movement: *movement,
             place_block: content.controls.place_block,
             window_width: content.window.width,
             window_height: content.window.height,
