@@ -2,8 +2,10 @@
 //! with the tick it was made for; the sim applies it when that tick begins, or at the next tick it
 //! begins if the stamp has passed, and refuses one stamped further ahead than the content lets
 //! it. Inputs apply in the order they were made, so a late one holds the ones after it back, and
-//! the latest applied stays the player's intent until another replaces it.
+//! the latest applied stays the player's intent until another replaces it. An input may carry a
+//! build, which happens once, when the input applies.
 
+use mork_core::build::Build;
 use mork_core::movement::MoveInput;
 
 use crate::lane::Move;
@@ -32,6 +34,13 @@ pub(crate) enum Received {
     Refused,
     /// Not newer than one already seen.
     Repeat,
+}
+
+/// What a player does at one tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Due {
+    pub(crate) intent: MoveInput,
+    pub(crate) build: Option<Build>,
 }
 
 /// What a player is told of its inputs.
@@ -85,7 +94,10 @@ impl Pilot {
         let too_far = input.tick > now.saturating_add(u64::from(lead_ticks));
         // Overdue inputs all apply at the next boundary and the newest wins, so a burst of them, from
         // a client that stalled or an actor that waits for its chunks, takes one place.
-        if input.tick <= now && self.len > 0 && self.waiting[self.len - 1].tick <= now {
+        // A build is not an intent that a newer one replaces: an input that carries one keeps its place.
+        if input.tick <= now
+            && self.waiting[..self.len].last().is_some_and(|last| last.tick <= now && last.build.is_none())
+        {
             self.waiting[self.len - 1] = input;
             return waiting;
         }
@@ -102,35 +114,51 @@ impl Pilot {
         }
     }
 
-    /// Applies the inputs whose tick has come, in order, and returns the intent the player
-    /// holds this tick. An intent that goes `stale_after` ticks without a new input stops
-    /// moving the player, so that a client that fell silent does not walk on forever.
-    pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> MoveInput {
-        let due = self.waiting[..self.len].iter().take_while(|input| input.tick <= tick).count();
-        if let Some(last) = due.checked_sub(1).map(|last| self.waiting[last]) {
-            self.intent = last.input;
+    /// How many of the waiting inputs are stamped for `tick` or before it.
+    fn due(&self, tick: u64) -> usize {
+        self.waiting[..self.len].iter().take_while(|input| input.tick <= tick).count()
+    }
+
+    /// Applies the inputs whose tick has come, in order, and returns what the player does this
+    /// tick. An intent that goes `stale_after` ticks without a new input stops moving the player,
+    /// so that a client that fell silent does not walk on forever. A player builds once a tick,
+    /// so that a tick's work is bounded whatever a client sends: the inputs behind one that
+    /// builds wait for the next.
+    pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
+        let due = self.due(tick);
+        let taken = self.waiting[..due].iter().position(|input| input.build.is_some()).map_or(due, |at| at + 1);
+        let mut build = None;
+        if let Some(last) = taken.checked_sub(1).map(|last| self.waiting[last]) {
+            (self.intent, build) = (last.input, last.build);
             (self.applied_seq, self.applied_tick) = (last.seq, tick);
             self.quiet_ticks = 0;
-            self.waiting.copy_within(due..self.len, 0);
-            self.len -= due;
+            self.waiting.copy_within(taken..self.len, 0);
+            self.len -= taken;
         } else {
             self.quiet_ticks = self.quiet_ticks.saturating_add(1);
             if self.quiet_ticks > stale_after {
                 self.intent = MoveInput { yaw: self.intent.yaw, ..MoveInput::default() };
             }
         }
-        self.intent
+        Due { intent: self.intent, build }
     }
 
     /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
     /// them, which is all that applying them together would leave, so that a player held for as
-    /// long as its chunks take never fills its queue with inputs that were in time.
-    pub(crate) fn hold(&mut self, tick: u64) {
-        let due = self.waiting[..self.len].iter().take_while(|input| input.tick <= tick).count();
+    /// long as its chunks take never fills its queue with inputs that were in time. A player that
+    /// is held builds nothing, as the sim cannot see what it would build on; returns how many
+    /// builds that drops.
+    pub(crate) fn hold(&mut self, tick: u64) -> usize {
+        let due = self.due(tick);
+        let mut dropped = 0;
+        for input in &mut self.waiting[..due] {
+            dropped += usize::from(input.build.take().is_some());
+        }
         if due > 1 {
             self.waiting.copy_within(due - 1..self.len, 0);
             self.len -= due - 1;
         }
+        dropped
     }
 
     pub(crate) fn acknowledgement(&self) -> Acknowledgement {
@@ -144,16 +172,28 @@ impl Pilot {
 
 #[cfg(test)]
 mod tests {
+    use mork_core::world::VoxelPos;
+    use mork_core::world::block::AIR;
+
     use super::*;
 
     const LEAD: u32 = 4;
 
     fn forward(seq: u32, tick: u64) -> Move {
-        Move { seq, tick, input: MoveInput { forward: 127, ..MoveInput::default() } }
+        Move { seq, tick, input: MoveInput { forward: 127, ..MoveInput::default() }, build: None }
+    }
+
+    /// An input that breaks the voxel `seq` along x, so that each names its own.
+    fn breaking(seq: u32, tick: u64) -> Move {
+        Move { build: Some(build(seq)), ..forward(seq, tick) }
+    }
+
+    fn build(seq: u32) -> Build {
+        Build { at: VoxelPos::new(i32::try_from(seq).expect("few"), 0, 0), block: AIR }
     }
 
     fn intent(pilot: &mut Pilot, tick: u64) -> MoveInput {
-        pilot.apply_due(tick, LEAD)
+        pilot.apply_due(tick, LEAD).intent
     }
 
     #[test]
@@ -170,7 +210,7 @@ mod tests {
         let mut pilot = Pilot::new(8);
         assert_eq!(pilot.receive(forward(1, 7), 10, LEAD), Received::Late);
         assert_eq!(pilot.receive(forward(2, 10), 10, LEAD), Received::Waiting, "one for this tick is in time");
-        assert_eq!(pilot.apply_due(10, LEAD).forward, 127);
+        assert_eq!(intent(&mut pilot, 10).forward, 127);
         assert_eq!(pilot.acknowledgement().applied_tick, 10, "the tick it took, not the one it was made for");
     }
 
@@ -188,7 +228,7 @@ mod tests {
     fn inputs_apply_in_the_order_they_were_made_whatever_their_ticks() {
         let mut pilot = Pilot::new(8);
         pilot.receive(forward(1, 12), 10, LEAD);
-        let back = Move { seq: 2, tick: 10, input: MoveInput { forward: -127, ..MoveInput::default() } };
+        let back = Move { input: MoveInput { forward: -127, ..MoveInput::default() }, ..forward(2, 10) };
         pilot.receive(back, 10, LEAD);
         assert_eq!(intent(&mut pilot, 10), MoveInput::default(), "the second waits for the first");
         assert_eq!(intent(&mut pilot, 12).forward, -127, "and then both apply, the later one standing");
@@ -232,8 +272,55 @@ mod tests {
             assert!(pilot.len <= LEAD as usize + 1, "tick {tick}: {} waiting", pilot.len);
         }
         assert_eq!(pilot.acknowledgement().refused_seq, 0);
-        assert_eq!(pilot.apply_due(201, LEAD).forward, 127);
+        assert_eq!(intent(&mut pilot, 201).forward, 127);
         assert_eq!(pilot.acknowledgement().applied_seq, 197, "the newest stamped for a tick that had come");
+    }
+
+    #[test]
+    fn a_build_happens_once_at_the_tick_its_input_applies() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(breaking(1, 12), 10, LEAD);
+        assert_eq!(pilot.apply_due(11, LEAD).build, None);
+        assert_eq!(pilot.apply_due(12, LEAD).build, Some(build(1)));
+        let after = pilot.apply_due(13, LEAD);
+        assert_eq!((after.intent.forward, after.build), (127, None), "the intent stands and the build does not");
+    }
+
+    #[test]
+    fn a_player_builds_once_a_tick_and_no_overdue_build_is_folded_away() {
+        let mut pilot = Pilot::new(8);
+        // A burst that came late: the walking inputs fold into the newest, the building ones keep their places.
+        for input in [forward(1, 9), forward(2, 9), breaking(3, 9), breaking(4, 9), forward(5, 9), forward(6, 9)] {
+            assert_eq!(pilot.receive(input, 12, LEAD), Received::Late);
+        }
+        assert_eq!(pilot.len, 3, "one walk folded into the first build, the second build, and the walks after it");
+        assert_eq!(pilot.apply_due(12, LEAD).build, Some(build(3)));
+        assert_eq!(pilot.acknowledgement().applied_seq, 3, "the inputs behind the build wait");
+        assert_eq!(pilot.apply_due(13, LEAD).build, Some(build(4)));
+        assert_eq!(pilot.apply_due(14, LEAD).build, None);
+        assert_eq!(pilot.acknowledgement(), Acknowledgement { applied_seq: 6, applied_tick: 14, refused_seq: 0 });
+    }
+
+    #[test]
+    fn builds_past_the_room_are_refused() {
+        let mut pilot = Pilot::new(2);
+        assert_eq!(pilot.receive(breaking(1, 5), 5, LEAD), Received::Waiting);
+        assert_eq!(pilot.receive(breaking(2, 5), 5, LEAD), Received::Waiting);
+        assert_eq!(pilot.receive(breaking(3, 5), 5, LEAD), Received::Refused);
+        assert_eq!(pilot.acknowledgement().refused_seq, 3);
+    }
+
+    #[test]
+    fn a_held_player_builds_nothing() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(breaking(1, 5), 5, LEAD);
+        pilot.receive(breaking(2, 5), 5, LEAD);
+        pilot.receive(breaking(3, 7), 5, LEAD);
+        assert_eq!(pilot.hold(5), 2, "the two whose tick had come");
+        assert_eq!(pilot.len, 2, "folded as inputs that only walk are");
+        assert_eq!(pilot.hold(6), 0);
+        assert_eq!(pilot.apply_due(7, LEAD).build, Some(build(3)), "one whose tick comes after the hold is kept");
+        assert_eq!(pilot.acknowledgement().applied_seq, 3);
     }
 
     #[test]

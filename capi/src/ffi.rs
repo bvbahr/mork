@@ -35,6 +35,7 @@ use std::time::Duration;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::content::MAX_REACH_METRES;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::MoveInput;
 use mork_core::panic_hook;
@@ -43,7 +44,10 @@ use mork_core::world::ChunkPos;
 
 use crate::actors::Actors;
 use crate::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
-use crate::state::{self, CoreApi, MorkChunk, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkTerrain, MorkView};
+use crate::state::{
+    self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkFootprint, MorkResult, MorkTerrain,
+    MorkView,
+};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -763,11 +767,15 @@ pub unsafe extern "C" fn mork_core_look_from(core: *mut MorkCore, x: i32, y: i32
 /// `yaw` turns the facing from +z toward +x.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more
 /// than the view's `input_lead_ticks` ahead. A player that sends nothing for that long stands
-/// still. The input's sequence number is stored in `seq`, and the view's player says what became
-/// of it.
+/// still. `build`, when not null, is the block the player breaks or places as that tick begins:
+/// the server makes it of the world where the player reaches the voxel and the rules allow it, and
+/// ignores it otherwise, and the chunk says which as any edit's does. One that places a block
+/// that cannot be placed is refused here. The input's sequence number
+/// is stored in `seq`, and the view's player says what became of it.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `seq` null or valid for a write.
+/// `core` must be null or a handle from `mork_core_init`; `build` null or valid; `seq` null or
+/// valid for a write.
 #[must_use = "a refusal means the input was not sent"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_send_input(
@@ -777,14 +785,52 @@ pub unsafe extern "C" fn mork_core_send_input(
     strafe: i8,
     yaw: u16,
     jump: u8,
+    build: *const MorkBuild,
     seq: *mut u32,
 ) -> MorkResult {
     if seq.is_null() {
         return MorkResult::BadArgument;
     }
+    // SAFETY: the caller guarantees `build` is null or valid.
+    let build = match unsafe { build.as_ref() }.map(MorkBuild::checked) {
+        Some(None) => return MorkResult::BadArgument,
+        Some(build) => build,
+        None => None,
+    };
     let input = MoveInput { forward, strafe, yaw, jump: jump != 0 };
     // SAFETY: the caller guarantees the handle, and `seq` is valid for a write.
-    unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input))) }
+    unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input, build))) }
+}
+
+/// What a player whose eyes are at `eye` aims at, looking along `direction[0..3]` (of any length
+/// but none) as far as `reach` metres, stored in `out`: the first block of the chunks the client
+/// holds, and the voxel a block placed against it would go in. `reach` is the settings'
+/// `reach_m`, by which the server judges a build too.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `eye` null or valid, `direction` null or
+/// valid for three floats, `out` null or valid for a write.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_aim(
+    core: *mut MorkCore,
+    eye: *const MorkPosition,
+    direction: *const f32,
+    reach: f32,
+    out: *mut MorkAim,
+) -> MorkResult {
+    // SAFETY: the caller guarantees `eye` is null or valid.
+    let Some(eye) = (unsafe { eye.as_ref() }) else {
+        return MorkResult::BadArgument;
+    };
+    // A reach past the chunks around a player is none the content allows, and bounds the walk.
+    if direction.is_null() || out.is_null() || !eye.is_valid() || !(0.0..=MAX_REACH_METRES).contains(&reach) {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises three floats.
+    let direction = unsafe { direction.cast::<[f32; 3]>().read() };
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.aim(eye, direction, reach).map(MorkAim::from))) }
 }
 
 /// The chunk at chunk coordinates (x, y, z) as the client holds it, stored in `out` on

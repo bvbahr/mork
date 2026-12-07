@@ -13,5 +13,5 @@
     "columns": 225,
     "mesh_pages": 12288
   },
-  "controls": { "full_turn_ms": 2850 }
+  "controls": { "full_turn_ms": 2850, "place_block": "brick" }
 }

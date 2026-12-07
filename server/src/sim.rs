@@ -12,8 +12,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use mork_core::build::{Build, judge};
 use mork_core::content::ServerContent;
-use mork_core::movement::step;
+use mork_core::movement::{ActorState, step};
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal};
 use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::codec::MAX_ENCODED_BYTES;
@@ -522,20 +523,40 @@ impl Sim {
         shared.stats.followed(followed(|client| client.len), followed(|client| client.column_len));
     }
 
-    /// Applies the inputs due at this tick to the client's player and steps it, where the chunks
-    /// around it are held: an actor does not move through what the sim cannot see.
+    /// Applies the inputs due at this tick to the client's player, which builds what they say and
+    /// steps, where the chunks around it are held: an actor does not move through what the sim
+    /// cannot see, nor build on it.
     fn step_player(&mut self, seat: usize, shared: &Shared, tick: u64) {
         let client = &mut self.clients[seat];
         let Some(id) = client.actor else { return };
-        let Some(actor) = self.actors.get_mut(id) else { return };
-        let [x, y, z] = actor.state.position.chunk;
+        let Some(state) = self.actors.get(id).map(|actor| actor.state) else { return };
+        let [x, y, z] = state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
-        if self.residency.holds_around(ChunkPos::new(x, y, z)) {
-            let intent = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
-            actor.state = step(&shared.options.movement, self.step_seconds, &actor.state, intent, &self.residency);
-        } else {
-            client.pilot.hold(tick);
+        if !self.residency.holds_around(ChunkPos::new(x, y, z)) {
+            shared.stats.builds_ignored(client.pilot.hold(tick));
             shared.stats.step_held();
+            return;
+        }
+        let due = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
+        // Judged from where the actor stands as the tick begins, which is where its client saw it.
+        if let Some(build) = due.build {
+            self.build(&state, build, shared);
+        }
+        let stepped = step(&shared.options.movement, self.step_seconds, &state, due.intent, &self.residency);
+        if let Some(actor) = self.actors.get_mut(id) {
+            actor.state = stepped;
+        }
+    }
+
+    /// Makes of the world what `actor` builds, where the rules every actor builds by allow it; what
+    /// they do not allow changes nothing, and is counted.
+    fn build(&mut self, actor: &ActorState, build: Build, shared: &Shared) {
+        let current = self.residency.block(build.at);
+        let standing = self.actors.iter().map(|(_, _, other)| &other.state);
+        let made = judge(&shared.options.movement, build, actor, current, standing).is_ok()
+            && matches!(self.edit(build.at, build.block, shared), Ok(Some(_)));
+        if !made {
+            shared.stats.builds_ignored(1);
         }
     }
 
@@ -788,8 +809,9 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering::Relaxed;
 
-    use mork_core::movement::{ActorState, MoveInput};
+    use mork_core::movement::MoveInput;
     use mork_core::net::MorkLinkStats;
+    use mork_core::world::block::{BRICK, is_solid};
 
     use super::*;
     use crate::block::{Block, shipped_options};
@@ -848,7 +870,8 @@ mod tests {
                 assert!(shared.lanes[0].moves.push(Move {
                     seq: u32::try_from(tick).expect("few"),
                     tick: stamp,
-                    input
+                    input,
+                    build: None
                 }));
                 sim.run_tick(&shared, tick);
                 while shared.lanes[0].outbox.pop().is_some() {}
@@ -877,6 +900,69 @@ mod tests {
         assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
         assert_eq!(late_stats.steps_held, early_stats.steps_held);
         assert_eq!(late, early, "tick for tick");
+    }
+
+    #[test]
+    fn two_players_building_on_one_voxel_at_one_tick_change_it_once() {
+        const SEATS: usize = 2;
+        // Together, so that one voxel is within the reach of both.
+        let options = shipped_options(|content| content.players.spawn_spacing_voxels = 0);
+        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
+        let actors: Vec<u16> = (0..SEATS)
+            .map(|seat| {
+                let actor = sim.actors.spawn(Actor { kind: 0, state: spawn_state(players, seat, seed) }).expect("room");
+                (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
+                actor
+            })
+            .collect();
+        let mut tick = 0;
+        let mut run = |sim: &mut Sim, build: Option<Build>| {
+            tick += 1;
+            for lane in &shared.lanes[..SEATS] {
+                let seq = u32::try_from(tick).expect("few");
+                assert!(lane.moves.push(Move { seq, tick, input: MoveInput::default(), build }));
+            }
+            sim.run_tick(&shared, tick);
+            for lane in &shared.lanes[..SEATS] {
+                while lane.outbox.pop().is_some() {}
+            }
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), seed);
+            }
+        };
+        let first = |sim: &Sim| sim.actors.get(actors[0]).expect("the actor stays").state;
+        while !first(&sim).grounded {
+            run(&mut sim, None);
+        }
+        // Voxels counted from the one under the first player's feet.
+        let landed = first(&sim);
+        let at = |up: i32, along: i32| {
+            let [x, y, z] = landed.position.moved([0.0, -0.25, 0.0]).expect("near").voxel();
+            VoxelPos::new(x + along, y + up, z)
+        };
+        // They may stand on a neighbour's higher ground, so theirs is the first solid one below; the
+        // other voxel is in the air beside their heads.
+        let ground = (0..4).map(|down| at(-down, 0)).find(|&at| is_solid(sim.store.block(at))).expect("ground");
+        let beside = at(4, 2);
+        let counted = || {
+            let stats = shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
+            (stats.edits_applied, stats.builds_ignored)
+        };
+        assert!(!is_solid(sim.store.block(beside)));
+
+        run(&mut sim, Some(Build::breaking(ground)));
+        assert!(!is_solid(sim.store.block(ground)));
+        assert_eq!(counted(), (1, 1), "the second found nothing to break");
+
+        run(&mut sim, Some(Build::placing(beside, BRICK)));
+        assert_eq!((sim.store.block(beside), sim.residency.block(beside)), (BRICK, Some(BRICK)));
+        assert_eq!(counted(), (2, 2), "the second found the voxel taken");
+
+        // Where one of them stands, and farther than either reaches.
+        run(&mut sim, Some(Build::placing(at(1, 0), BRICK)));
+        run(&mut sim, Some(Build::breaking(at(0, 40))));
+        assert_eq!(counted(), (2, 6));
     }
 
     #[test]

@@ -56,6 +56,9 @@ pub struct ServerStats {
     pub answers_dropped: u64,
     /// Edits that changed a voxel.
     pub edits_applied: u64,
+    /// Builds of players that changed nothing: against the rules every actor builds by, with no
+    /// room in the store, or made while the player was held.
+    pub builds_ignored: u64,
     /// Control messages held back because the client's input ring was full: the client was
     /// asking faster than the sim takes, and its stream waited.
     pub input_pushbacks: u64,
@@ -121,6 +124,7 @@ pub(crate) struct Counters {
     chunk_bytes_served: AtomicU64,
     answers_dropped: AtomicU64,
     edits_applied: AtomicU64,
+    builds_ignored: AtomicU64,
     ended_connections: AtomicU64,
     ended_sent_bytes: AtomicU64,
     ended_received_bytes: AtomicU64,
@@ -155,6 +159,7 @@ impl Default for Counters {
             chunk_bytes_served: AtomicU64::default(),
             answers_dropped: AtomicU64::default(),
             edits_applied: AtomicU64::default(),
+            builds_ignored: AtomicU64::default(),
             ended_connections: AtomicU64::default(),
             ended_sent_bytes: AtomicU64::default(),
             ended_received_bytes: AtomicU64::default(),
@@ -230,6 +235,10 @@ impl Counters {
         self.edits_applied.fetch_add(1, Relaxed);
     }
 
+    pub(crate) fn builds_ignored(&self, count: usize) {
+        self.builds_ignored.fetch_add(count as u64, Relaxed);
+    }
+
     pub(crate) fn session_started(&self) {
         self.sessions_started.fetch_add(1, Relaxed);
     }
@@ -279,6 +288,7 @@ impl Counters {
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
             answers_dropped: self.answers_dropped.load(Relaxed),
             edits_applied: self.edits_applied.load(Relaxed),
+            builds_ignored: self.builds_ignored.load(Relaxed),
             link,
             uptime: self.started.elapsed(),
             connections,
@@ -320,11 +330,12 @@ impl std::fmt::Display for ServerStats {
         )?;
         writeln!(
             f,
-            "world: chunks served {} ({} bytes), answers dropped {}, edits applied {}, followed {} chunks {} columns",
+            "world: chunks served {} ({} bytes), answers dropped {}, edits applied {}, builds ignored {}, followed {} chunks {} columns",
             self.chunks_served,
             self.chunk_bytes_served,
             self.answers_dropped,
             self.edits_applied,
+            self.builds_ignored,
             self.chunks_followed,
             self.columns_followed
         )?;

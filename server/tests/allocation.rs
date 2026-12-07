@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::build::Build;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{AIR, LAMP, STONE};
@@ -47,9 +48,13 @@ const WARM_UP: Duration = Duration::from_secs(4);
 /// and is not a leak. So the heap counts as growing when its floor rises across all of them.
 const SPAN: Duration = Duration::from_secs(1);
 const SPANS: u32 = 3;
+/// The edits the operator makes in each span.
+const OPERATOR_EDITS: u64 = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// A height, in voxels, in the second chunk up, above the terrain of the places the walk edits.
 const ABOVE_GROUND: i32 = 30;
+/// Voxels above the one a player stands on that are clear of its head and within its reach.
+const ABOVE_HEAD: i32 = 6;
 /// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
 /// its neighbours.
 const MESHED_EDGE: i32 = 3;
@@ -162,6 +167,13 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
             walk_to(client, x);
             floor = floor.min(group_live_bytes(Group::Network));
         }
+        // Each player breaks the ground it stands on and places a block above its head, which the
+        // sim judges and applies as it does the operator's.
+        for client in &mut clients {
+            let [x, y, z] = client.player().position.moved([0.0, -0.25, 0.0]).expect("near").voxel();
+            client.build(Build::breaking(VoxelPos::new(x, y, z)));
+            client.build(Build::placing(VoxelPos::new(x, y + ABOVE_HEAD, z), STONE));
+        }
         let until = Instant::now() + SPAN;
         while Instant::now() < until {
             for client in &mut clients {
@@ -182,6 +194,13 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
          threads {generation}; the network runtime's live bytes held at {network_floors:?}"
     );
     assert!(ticks > 0, "the server did not tick");
+    let stats = server.stats();
+    assert!(
+        stats.edits_applied > OPERATOR_EDITS * u64::from(SPANS),
+        "no player's build changed the world: {} edits applied, {} builds ignored",
+        stats.edits_applied,
+        stats.builds_ignored
+    );
     for (client, from) in clients.iter_mut().zip(&started_at) {
         let [dx, _, dz] = from.to(&client.player().position);
         assert!(dx.hypot(dz) > 1.0, "a player that was told to walk for {SPANS} spans moved {} m", dx.hypot(dz));

@@ -32,16 +32,17 @@ use bytes::BufMut;
 
 use crate::actors::position::MorkPosition;
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES, MorkAnnouncement};
+use crate::build::Build;
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MoveInput};
 use crate::world::block::BlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
-use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y};
+use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
 use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -224,11 +225,13 @@ pub enum Message {
     },
     /// What the player wants for one tick: `seq` counts the client's inputs from 1, and `tick` is
     /// the server tick it is made for. The sim applies it at that tick's start, or at the next
-    /// if that has passed, or refuses it when it is too far ahead.
+    /// if that has passed, or refuses it when it is too far ahead. `build` is the block the player
+    /// breaks or places as that tick begins, which the server makes of the world or ignores.
     Input {
         seq: u32,
         tick: u64,
         input: MoveInput,
+        build: Option<Build>,
     },
     /// A refusal of the join, by the server to a `Hello` it cannot serve or by the client to an
     /// `Announce` it cannot play on; whoever sends it ends the connection after it.
@@ -370,7 +373,7 @@ impl Tag {
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
             Self::Welcome => 4 + 8 + 8 + 2 + 4,
-            Self::Input => 4 + 8 + 1 + 1 + 2 + 1,
+            Self::Input => 4 + 8 + 1 + 1 + 2 + 1 + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
@@ -445,6 +448,15 @@ impl<'a> Reader<'a> {
             1 => Some(true),
             _ => None,
         }
+    }
+
+    /// An input's build, `None` within when it has none; one it has not must be zeroed.
+    // The outer `None` is the reader's malformed, as every read's is.
+    #[allow(clippy::option_option)]
+    fn build(&mut self) -> Option<Option<Build>> {
+        let present = self.flag()?;
+        let build = Build { at: VoxelPos::new(self.i32()?, self.i32()?, self.i32()?), block: self.u16()? };
+        (present || build == NO_BUILD).then_some(present.then_some(build))
     }
 
     fn actors_header(&mut self) -> Option<(ActorsHeader, usize)> {
@@ -527,6 +539,20 @@ fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     for pack in &announcement.packs {
         out.put_slice(pack);
     }
+}
+
+/// An input's build: whether there is one, its voxel and its block. An input without one carries
+/// the same bytes, zeroed, so that an input's length is the tag's.
+const BUILD_BYTES: usize = 1 + 3 * 4 + 2;
+const NO_BUILD: Build = Build { at: VoxelPos::new(0, 0, 0), block: 0 };
+
+fn put_build(out: &mut impl BufMut, build: Option<Build>) {
+    let Build { at, block } = build.unwrap_or(NO_BUILD);
+    out.put_u8(u8::from(build.is_some()));
+    for axis in [at.x, at.y, at.z] {
+        out.put_i32_le(axis);
+    }
+    out.put_u16_le(block);
 }
 
 fn put_pos(out: &mut impl BufMut, pos: ChunkPos) {
@@ -727,13 +753,14 @@ impl Message {
                 out.put_i16_le(i16::try_from(edit.top).expect("a height is inside the world"));
                 out.put_u64_le(edit.hash);
             }
-            Self::Input { seq, tick, input } => {
+            Self::Input { seq, tick, input, build } => {
                 out.put_u32_le(*seq);
                 out.put_u64_le(*tick);
                 out.put_i8(input.forward);
                 out.put_i8(input.strafe);
                 out.put_u16_le(input.yaw);
                 out.put_u8(u8::from(input.jump));
+                put_build(out, *build);
             }
             Self::Announce { announcement } => put_announcement(out, announcement),
             Self::Hello { protocol_version } => out.put_u32_le(*protocol_version),
@@ -811,6 +838,7 @@ impl Message {
                     yaw: reader.u16()?,
                     jump: reader.flag()?,
                 },
+                build: reader.build()?,
             },
             Tag::Actors => {
                 let (header, actors) = actors_in(bytes)?;
@@ -943,7 +971,9 @@ mod tests {
                 seq: u32::MAX,
                 tick: u64::MAX,
                 input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, jump: true },
+                build: Some(Build { at: VoxelPos::new(i32::MIN, -1, i32::MAX), block: BlockId::MAX }),
             },
+            Message::Input { seq: 1, tick: 2, input: MoveInput::default(), build: None },
             Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
             Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
             Message::Declined { reason: JoinRefusal::FullContent },
@@ -1092,8 +1122,19 @@ mod tests {
 
     #[test]
     fn an_input_with_a_flag_that_is_not_one_is_refused() {
-        let mut input = Message::Input { seq: 1, tick: 1, input: MoveInput::default() }.encode();
-        *input.last_mut().expect("not empty") = 2;
+        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
+        let (jump, build) = (input.len() - BUILD_BYTES - 1, input.len() - BUILD_BYTES);
+        for flag in [jump, build] {
+            let mut bytes = input.clone();
+            bytes[flag] = 2;
+            assert_eq!(Message::decode(&bytes), None);
+        }
+    }
+
+    #[test]
+    fn an_input_that_names_a_voxel_or_a_block_without_a_build_is_refused() {
+        let mut input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
+        *input.last_mut().expect("not empty") = 1;
         assert_eq!(Message::decode(&input), None);
     }
 

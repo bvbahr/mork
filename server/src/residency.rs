@@ -326,6 +326,13 @@ impl Residency {
         around(centre, (STEP_REACH, STEP_REACH)).all(|pos| !pos.in_world() || self.index.get(pos).is_some())
     }
 
+    /// The block at `at`, where its chunk is held.
+    pub(crate) fn block(&self, at: VoxelPos) -> Option<BlockId> {
+        let chunk = at.chunk();
+        let held = chunk.in_world().then(|| self.index.get(chunk)).flatten()?;
+        Some(self.places[held as usize].blocks[at.index()])
+    }
+
     /// Whether every chunk wanted around the players is held, with none on its way.
     pub(crate) fn is_settled(&self) -> bool {
         self.settled && !self.moved
@@ -340,11 +347,8 @@ impl Residency {
 
 impl Solids for Residency {
     fn solid(&self, voxel: [i32; 3]) -> bool {
-        let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
-        let chunk = at.chunk();
         // The world's edge and what is not held both stop an actor.
-        let Some(held) = chunk.in_world().then(|| self.index.get(chunk)).flatten() else { return true };
-        is_solid(self.places[held as usize].blocks[at.index()])
+        self.block(VoxelPos::new(voxel[0], voxel[1], voxel[2])).is_none_or(is_solid)
     }
 }
 

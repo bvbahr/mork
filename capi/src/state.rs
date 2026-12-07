@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::build::{self, Aim, Build};
 use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
@@ -27,18 +28,18 @@ use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError}
 use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::MorkBlockTable;
+use mork_core::world::block::{KINDS, MorkBlockTable, is_solid};
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
-use mork_core::world::{ChunkPos, ColumnPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 9;
+pub const MORK_API_VERSION: u32 = 10;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -241,6 +242,50 @@ impl From<ChunkView> for MorkChunk {
             voxel_bytes: u32::try_from(view.width.bytes()).expect("a voxel is a few bytes"),
             voxels: view.data,
         }
+    }
+}
+
+/// A block the player breaks or places: the voxel, in world voxel coordinates.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkBuild {
+    pub at: [i32; 3],
+    /// The block to place, a solid one the world has; unread when breaking.
+    pub block: u16,
+    /// 1 to place `block` in the voxel, 0 to break what is there.
+    pub place: u8,
+}
+
+impl MorkBuild {
+    /// The build, when it says which of the two it is and places a block that can be placed.
+    pub fn checked(&self) -> Option<Build> {
+        let [x, y, z] = self.at;
+        let at = VoxelPos::new(x, y, z);
+        match self.place {
+            0 => Some(Build::breaking(at)),
+            1 if u32::from(self.block) < KINDS && is_solid(self.block) => Some(Build::placing(at, self.block)),
+            _ => None,
+        }
+    }
+}
+
+/// What the player looks at within its reach.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkAim {
+    /// Whether a block is there; `hit` is its voxel, which a break takes.
+    pub hits: bool,
+    pub hit: [i32; 3],
+    /// Whether a block can be placed against the face looked at; `before` is the voxel it goes in.
+    pub places: bool,
+    pub before: [i32; 3],
+}
+
+impl From<Option<Aim>> for MorkAim {
+    fn from(aim: Option<Aim>) -> Self {
+        let voxel = |at: VoxelPos| [at.x, at.y, at.z];
+        let Some(Aim { hit, before }) = aim else { return Self::default() };
+        Self { hits: true, hit: voxel(hit), places: before.is_some(), before: before.map_or([0; 3], voxel) }
     }
 }
 
@@ -646,16 +691,31 @@ impl CoreApi {
 
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
-    pub fn send_input(&mut self, tick: u64, input: MoveInput) -> Result<u32, MorkResult> {
+    /// `build` is the block the player breaks or places as that tick begins, if it does.
+    pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
         if self.view.state != MorkConnState::Connected {
             return Err(MorkResult::BadState);
         }
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input }) {
+        if !self.shared.send_command(Command::Input { seq, tick, input, build }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
         Ok(seq)
+    }
+
+    /// The first block of the chunks held within `reach` metres of `eye` along `direction`: what a
+    /// player looking that way would break, and where it would place a block against it.
+    pub fn aim(&self, eye: &MorkPosition, direction: [f32; 3], reach: f32) -> Result<Option<Aim>, MorkResult> {
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        let block = |at: VoxelPos| {
+            let view = replica.chunk(at.chunk())?;
+            // SAFETY: a held chunk's bytes are a whole chunk at its width, untouched until the next
+            // pump, which nothing here makes.
+            let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
+            Some(view.width.block(bytes, at.index()))
+        };
+        Ok(build::aim(eye, direction, reach, block))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.

@@ -91,6 +91,11 @@ pub struct MorkSettings {
     pub turn_rate: f32,
     /// How high above its feet the player's eyes are, in metres.
     pub eye_height_m: f32,
+    /// How far from its eyes the player breaks and places blocks, in metres: what
+    /// `mork_core_aim` takes.
+    pub reach_m: f32,
+    /// The block the player places.
+    pub place_block: u16,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -213,17 +218,17 @@ impl MorkSettings {
         let client = ClientContent::load(folder)?;
         let refusals = RefusalContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
-        let eye_height_m = MovementContent::load(folder)?.eye_height;
+        let movement = MovementContent::load(folder)?;
         let blocks = BlocksContent::load(folder)?.table();
         let view = ViewContent::load(folder)?;
-        Ok(Self::from_content(client, &refusals, local, eye_height_m, blocks, &view))
+        Ok(Self::from_content(client, &refusals, local, &movement, blocks, &view))
     }
 
     fn from_content(
         content: ClientContent,
         refusals: &RefusalContent,
         local: MorkContentIdentity,
-        eye_height_m: f32,
+        movement: &MovementContent,
         blocks: MorkBlockTable,
         view: &ViewContent,
     ) -> Self {
@@ -247,7 +252,9 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
-            eye_height_m,
+            eye_height_m: movement.eye_height,
+            reach_m: movement.reach,
+            place_block: content.controls.place_block,
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,

@@ -13,22 +13,22 @@ use std::time::{Duration, Instant};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkUiSettings};
 use mork_capi::state::{
-    MORK_API_VERSION, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint, MorkResult, MorkSessionState,
-    MorkView,
+    MORK_API_VERSION, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint, MorkResult,
+    MorkSessionState, MorkView,
 };
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
-    mork_core_actors_pump, mork_core_actors_view, mork_core_chunk, mork_core_connect, mork_core_content_footprint,
-    mork_core_content_load, mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_init,
-    mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_session_begin, mork_core_session_end,
-    mork_core_session_footprint, mork_core_shutdown, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
-    mork_position_moved, mork_position_to,
+    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_chunk, mork_core_connect,
+    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_disconnect,
+    mork_core_footprint, mork_core_init, mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_send_input,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
+    mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, Content, MAX_DRAWN_ACTORS};
+use mork_core::content::{BlocksContent, ClientContent, Content, MAX_DRAWN_ACTORS};
 use mork_core::net::server::Listener;
 use mork_core::protocol::Message;
 use mork_core::session::MorkSessionSpec;
@@ -433,6 +433,79 @@ fn connect_leaves_the_session_to_the_client() {
     assert_eq!(connect(), MorkResult::BadState, "nor is an ending one connected over");
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
     assert_eq!(connect(), MorkResult::Ok, "connecting waits for the session to be gone, not for the world");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
+    let _turn = one_core_at_a_time();
+    let server = StubServer::start();
+    let announcement = announcement();
+    let core_block = Block::new();
+    let (result, core) = core_block.init();
+    assert_eq!(result, MorkResult::Ok);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+
+    let eye = MorkPosition { chunk: [0, 0, 0], offset: [4.0; 3] };
+    let ahead = [0.0f32, 0.0, 1.0];
+    let untouched = MorkAim { hits: true, hit: [7; 3], places: true, before: [7; 3] };
+    let aim = |core: *mut MorkCore, eye: *const MorkPosition, direction: *const f32, reach: f32| {
+        let mut out = untouched;
+        // SAFETY: the handle is null or live; the pointers are null or references.
+        (unsafe { mork_core_aim(core, eye, direction, reach, &raw mut out) }, out)
+    };
+    let send = |build: *const MorkBuild| {
+        let mut seq = 0;
+        // SAFETY: the handle is live; the pointers are null or references.
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, build, &raw mut seq) }, seq)
+    };
+    assert_eq!(aim(null_mut(), &raw const eye, ahead.as_ptr(), 5.0), (MorkResult::BadArgument, untouched));
+    assert_eq!(aim(core, &raw const eye, ahead.as_ptr(), 5.0), (MorkResult::BadState, untouched), "no world yet");
+    assert_eq!(send(null()), (MorkResult::BadState, 0), "no server to tell");
+
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
+    assert_eq!(begun, MorkResult::Ok);
+
+    let nowhere = MorkPosition { chunk: [0; 3], offset: [f32::NAN; 3] };
+    for (what, eye, direction, reach) in [
+        ("no eye", null(), ahead.as_ptr(), 5.0),
+        ("an eye nowhere", &raw const nowhere, ahead.as_ptr(), 5.0),
+        ("no direction", &raw const eye, null(), 5.0),
+        ("a reach behind the eye", &raw const eye, ahead.as_ptr(), -1.0),
+        ("a reach past any the content allows", &raw const eye, ahead.as_ptr(), 1e6),
+        ("no reach", &raw const eye, ahead.as_ptr(), f32::NAN),
+    ] {
+        assert_eq!(aim(core, eye, direction, reach), (MorkResult::BadArgument, untouched), "{what}");
+    }
+    // SAFETY: the handle is live, and the pointers are references but for the null `out`.
+    let nowhere_to_write = unsafe { mork_core_aim(core, &raw const eye, ahead.as_ptr(), 5.0, null_mut()) };
+    assert_eq!(nowhere_to_write, MorkResult::BadArgument);
+    assert_eq!(aim(core, &raw const eye, ahead.as_ptr(), 5.0), (MorkResult::Ok, MorkAim::default()), "no chunk held");
+
+    let place = |block, place| MorkBuild { at: [1, 2, 3], block, place };
+    let placed = ClientContent::load(&content_folder()).expect("the shipped content loads").controls.place_block;
+    for (what, build) in [
+        ("a block the world has not", place(u16::MAX, 1)),
+        ("air placed", place(0, 1)),
+        ("neither a break nor a placing", place(placed, 2)),
+    ] {
+        assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
+    }
+    assert_eq!(send(null()), (MorkResult::Ok, 1));
+    let (placing, breaking) = (place(placed, 1), place(u16::MAX, 0));
+    assert_eq!(send(&raw const placing), (MorkResult::Ok, 2));
+    assert_eq!(send(&raw const breaking), (MorkResult::Ok, 3), "a break reads no block");
+    // SAFETY: the handle is live; the pointers are references but for the null `seq`.
+    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, null(), null_mut()) };
+    assert_eq!(no_seq, MorkResult::BadArgument);
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
