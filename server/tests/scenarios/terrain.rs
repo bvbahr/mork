@@ -5,10 +5,9 @@
 
 use std::time::Duration;
 
-use crate::support::{ScriptedClient, start_server, start_server_with};
+use crate::support::{self, ScriptedClient, start_server, start_server_with};
 use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
 
 const TICK_HZ: u32 = 30;
@@ -61,7 +60,7 @@ fn an_edit_is_drawn_within_a_few_frames_of_its_arrival() {
     assert!(client.live_pages() > 0, "the surface has faces to draw");
 
     let at = VoxelPos::new(CENTRE.x * 16 + 5, CENTRE.y * 16 + 5, CENTRE.z * 16 + 5);
-    let edit = server.edit(at, LAMP).expect("the edit is allowed").expect("the voxel was not a lamp");
+    let edit = server.edit(at, support::lamp()).expect("the edit is allowed").expect("the voxel was not a lamp");
     frames_until(&mut client, SETTLE_FRAMES, |client| {
         client.held(CENTRE).is_some_and(|(state, _)| state.version >= edit.version)
     });

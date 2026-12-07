@@ -1,10 +1,7 @@
-use std::collections::BTreeMap;
-
 use serde::Deserialize;
 
 use super::{Content, Local, MAX_VIEW_METRES, MAX_WINDOW_EDGE, WindowContent, between, within};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
-use crate::world::block::NAMES;
 use crate::world::light::MAX_LIGHT;
 
 /// The most views a scripted camera flies.
@@ -25,7 +22,7 @@ const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;
 const MAX_PITCH_DEGREES: f32 = 85.0;
 
 /// `view.json`: how the client shows the world: the resolution it draws it at, the air and light
-/// it is seen through, each block's colour, and the views a scripted camera flies. Local: how one
+/// it is seen through, and the views a scripted camera flies. Local: how one
 /// client shows the world is no other peer's concern.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -39,8 +36,6 @@ pub struct ViewContent {
     pub fog: FogContent,
     pub light: LightCurveContent,
     pub actor_light: ActorLightContent,
-    /// Each block's colour, sRGB, keyed by its name; every block but air, which is not drawn.
-    pub blocks: BTreeMap<String, [u8; 3]>,
     pub camera: CameraContent,
     pub crosshair: CrosshairContent,
 }
@@ -173,13 +168,6 @@ impl Content for ViewContent {
                 "actor_light.sun {}, sky_below {} or sky_above {} is outside [0, 1]",
                 actor.sun, actor.sky_below, actor.sky_above
             ));
-        }
-        let drawn = &NAMES[1..];
-        if let Some(missing) = drawn.iter().find(|name| !self.blocks.contains_key(**name)) {
-            return Err(format!("block {missing} has no colour"));
-        }
-        if let Some(unknown) = self.blocks.keys().find(|name| !drawn.contains(&name.as_str())) {
-            return Err(format!("block {unknown} is not one the world draws"));
         }
         let views = &self.camera.views;
         if !(1..=MORK_MAX_VIEWS).contains(&views.len()) {

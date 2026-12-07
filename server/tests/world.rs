@@ -16,7 +16,6 @@ use mork_core::net::LinkConditions;
 use mork_core::replica::{MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
-use mork_core::world::block::LAMP;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, VOLUME, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -65,7 +64,7 @@ fn edit_together(server: &Server, voxels: impl IntoIterator<Item = VoxelPos>) ->
     std::thread::scope(|scope| {
         let edits: Vec<_> = voxels
             .into_iter()
-            .map(|at| scope.spawn(move || server.edit(at, LAMP).expect("the edit is allowed")))
+            .map(|at| scope.spawn(move || server.edit(at, support::lamp()).expect("the edit is allowed")))
             .collect();
         edits.into_iter().filter_map(|edit| edit.join().expect("an edit does not panic")).collect()
     })
@@ -140,7 +139,7 @@ impl Scenario {
     fn edit_chunks(&mut self, count: usize, salt: i32) -> usize {
         let mut applied = 0;
         for pos in window().into_iter().step_by(window().len() / count).take(count) {
-            let edit = self.server.edit(voxel_in(pos, salt), LAMP).expect("the edit is allowed");
+            let edit = self.server.edit(voxel_in(pos, salt), support::lamp()).expect("the edit is allowed");
             if let Some(edit) = edit {
                 self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
                 applied += 1;
@@ -283,7 +282,7 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
 /// Edits every chunk of the window, so that each is answered whole and so paced.
 fn edit_window(server: &Server) {
     for pos in window() {
-        server.edit(voxel_in(pos, 0), LAMP).expect("the edit is allowed");
+        server.edit(voxel_in(pos, 0), support::lamp()).expect("the edit is allowed");
     }
 }
 
@@ -375,7 +374,7 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
     let server = start_server(TICK_HZ, None);
     let chunks: Vec<ChunkPos> = window().into_iter().take(INBOX_BUFFERS + 4).collect();
     for pos in &chunks {
-        server.edit(voxel_in(*pos, 0), LAMP).expect("the edit is allowed");
+        server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
     let mut client = ScriptedClient::start(None);
     let visit = |client: &mut ScriptedClient| {
@@ -411,7 +410,7 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     // Only edited chunks are answered whole, and so paced.
     let chunks = window();
     for pos in &chunks {
-        server.edit(voxel_in(*pos, 0), LAMP).expect("the edit is allowed");
+        server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
@@ -498,14 +497,15 @@ fn in_a_row(n: i32) -> VoxelPos {
 /// edit of a chunk never edited has the chunk generated first, and that is the worst of them.
 #[test]
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
-    use mork_core::world::block::{AIR, STONE};
+    use mork_core::world::block::AIR;
 
     const EDITS: i32 = 256;
-    const PASSES: [(&str, PassVoxel, u16); 4] = [
-        ("a fresh chunk each", in_a_fresh_chunk, STONE),
-        ("first placing in a row", in_a_row, STONE),
+    let rock = support::rock();
+    let passes: [(&str, PassVoxel, u16); 4] = [
+        ("a fresh chunk each", in_a_fresh_chunk, rock),
+        ("first placing in a row", in_a_row, rock),
         ("taking away", in_a_row, AIR),
-        ("placing again", in_a_row, STONE),
+        ("placing again", in_a_row, rock),
     ];
     let share = TICK_P99_LIMIT / support::desk_requests_per_tick();
 
@@ -517,7 +517,7 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
         let busy = server.stats().busy;
         (busy.total(), busy.count())
     };
-    for (what, voxel, block) in PASSES {
+    for (what, voxel, block) in passes {
         let ((before, ticks_before), started) = (read(&server), Instant::now());
         for n in 0..EDITS {
             server.edit(voxel(n), block).expect("the edit is allowed");
@@ -538,9 +538,8 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
 /// together so that they share ticks.
 #[test]
 fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
-    use mork_core::world::block::STONE;
-
     const ROUNDS: i32 = 12;
+    let rock = support::rock();
     let at_once = i32::try_from(support::desk_requests_per_tick()).expect("a small cap");
     let server = start_server(TICK_HZ, None);
     for round in 0..ROUNDS {
@@ -548,7 +547,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
             for n in 0..at_once {
                 let at = in_a_fresh_chunk(round * at_once + n);
                 let server = &server;
-                scope.spawn(move || server.edit(at, STONE).expect("the edit is allowed"));
+                scope.spawn(move || server.edit(at, rock).expect("the edit is allowed"));
             }
         });
     }
@@ -566,7 +565,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
 /// and deltas of the column heights alone.
 mod roof {
     use mork_core::world::ColumnPos;
-    use mork_core::world::block::{AIR, STONE};
+    use mork_core::world::block::AIR;
     use mork_core::world::sky::UNTOUCHED;
 
     use super::*;
@@ -658,7 +657,7 @@ mod roof {
 
         let sent = |server: &Server| server.stats().connections[0].sent_bytes;
         let (before, started) = (sent(&server), Instant::now());
-        lay_roof(&server, STONE);
+        lay_roof(&server, support::rock());
         let edited = started.elapsed();
         let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started);
         let roof_bytes = sent(&server) - before;
@@ -688,7 +687,7 @@ mod roof {
         let jobs = |client: &mut ScriptedClient| (client.column_timing(), client.mesh_timing());
         let (columns_before, meshes_before) = jobs(&mut client);
         let started = Instant::now();
-        server.edit(VoxelPos::new(0, ROOF_Y, 0), STONE).expect("the edit is allowed");
+        server.edit(VoxelPos::new(0, ROOF_Y, 0), support::rock()).expect("the edit is allowed");
         settled_light(&mut client, &server, "one voxel of roof", started);
         let (columns_after, meshes_after) = jobs(&mut client);
         // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.

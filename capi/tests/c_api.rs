@@ -29,7 +29,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, ClientContent, Content, MAX_DRAWN_ACTORS, MovementContent};
+use mork_core::content::{ClientContent, Content, MAX_DRAWN_ACTORS, MovementContent, WorldContent};
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
@@ -94,9 +94,14 @@ fn config() -> MorkConfig {
         identity_dir: idle_player().as_ptr(),
         remote_blend_per_second: 12,
         remote_carry_ms: 250,
-        blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+        blocks: world().table(),
+        worldgen: world().worldgen,
         movement: MovementContent::load(&content_folder()).expect("the shipped content loads"),
     }
+}
+
+fn world() -> WorldContent {
+    WorldContent::load(&content_folder()).expect("the shipped world loads")
 }
 
 /// A zeroed block the size and alignment the core asks for.
@@ -608,7 +613,8 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no player placed");
 
     let place = |block, place| MorkBuild { at: [1, 2, 3], block, place, look: [0, -1, 0] };
-    let placed = ClientContent::load(&content_folder()).expect("the shipped content loads").controls.place_block;
+    let client = ClientContent::load(&content_folder()).expect("the shipped content loads");
+    let placed = client.place_block(&world().blocks).expect("the shipped client places a block of the world");
     for (what, build) in [
         ("a block the world has not", place(u16::MAX, 1)),
         ("air placed", place(0, 1)),

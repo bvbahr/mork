@@ -1,10 +1,9 @@
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 
-use super::{Content, Local, MAX_THREADS, between, within};
-use crate::build::placeable;
+use super::{BlocksContent, Content, Local, MAX_THREADS, between, entry_key, within};
 use crate::session::MAX_MESH_PAGES;
 use crate::world::ChunkPos;
-use crate::world::block::{BlockId, NAMES};
+use crate::world::block::BlockId;
 
 /// The core's workers: past this a single queue stops serving them better (B-JYU2O6CFKXEM5CLF).
 pub const MAX_WORKER_THREADS: u32 = 8;
@@ -111,24 +110,13 @@ pub fn check_remote_easing(blend_per_second: u32, carry_ms: u32) -> Result<(), S
 }
 
 /// How the player steers the client's view.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ControlsContent {
     /// How long a held turn key takes to turn the player once around, in milliseconds.
     pub full_turn_ms: u32,
-    /// The block the player places, by its name among the world's.
-    #[serde(deserialize_with = "block_named")]
-    pub place_block: BlockId,
-}
-
-/// A block by its name among the world's.
-fn block_named<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BlockId, D::Error> {
-    let name = String::deserialize(deserializer)?;
-    NAMES
-        .iter()
-        .position(|known| *known == name)
-        .and_then(|id| BlockId::try_from(id).ok())
-        .ok_or_else(|| serde::de::Error::custom(format!("no block is named {name}")))
+    /// The block the player places, by its key among the world's (`ClientContent::place_block`).
+    pub place_block: String,
 }
 
 /// The quickest and the slowest a full turn may take, in milliseconds.
@@ -137,7 +125,7 @@ const MAX_FULL_TURN_MS: u32 = 60_000;
 
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientContent {
     /// Threads of the core's async runtime, the client's networking.
@@ -163,10 +151,7 @@ impl Content for ClientContent {
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
-        if !placeable(self.controls.place_block) {
-            let name = NAMES.get(usize::from(self.controls.place_block)).copied().unwrap_or("of none the world has");
-            return Err(format!("controls.place_block {name} is no block a player can place"));
-        }
+        entry_key("controls.place_block", &self.controls.place_block)?;
         between("world.mesh_pages", self.world.mesh_pages, 1, MAX_MESH_PAGES)?;
         // The cube's columns and the ring around it, which its edge chunks are lit from.
         let columns = (2 * u64::from(self.visit.chunks.radius) + 3).checked_pow(2);
@@ -197,6 +182,18 @@ impl Content for ClientContent {
     }
 }
 
+impl ClientContent {
+    /// The id of the block the player places among `blocks`, which the client's content is
+    /// checked against when both are loaded: a block it names must be one a player can place.
+    pub fn place_block(&self, blocks: &BlocksContent) -> Result<BlockId, String> {
+        let name = &self.controls.place_block;
+        blocks
+            .id(name)
+            .filter(|&id| blocks.table().placeable(id))
+            .ok_or_else(|| format!("controls.place_block {name} is no block a player can place"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests_support::shipped;
@@ -208,31 +205,34 @@ mod tests {
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
                 "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250, "columns": 64, "mesh_pages": 64}},
-                "controls": {{"full_turn_ms": 2850, "place_block": "brick"}}}}"#
+                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}}}}"#
         ))
     }
 
     #[test]
-    fn the_block_a_player_places_is_one_of_the_worlds_and_not_air() {
+    fn the_block_a_player_places_is_one_of_the_worlds_and_solid() {
         let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads");
-        assert_eq!(NAMES[usize::from(shipped.controls.place_block)], "brick");
-        let placing = |name: &str| -> Result<(), serde_json::Error> {
-            ClientContent {
-                controls: ControlsContent {
-                    place_block: serde_json::from_str::<ControlsContent>(&format!(
-                        r#"{{"full_turn_ms": 2850, "place_block": "{name}"}}"#
-                    ))?
-                    .place_block,
-                    ..shipped.controls
-                },
-                ..shipped
-            }
-            .validate()
-            .map_err(serde::de::Error::custom)
+        let solid = super::super::BlockContent { opaque: true, emission: 0, solid: true, colour: [0; 3] };
+        let blocks = BlocksContent {
+            blocks: [
+                ("t:brick", solid),
+                ("t:mist", super::super::BlockContent { solid: false, opaque: false, ..solid }),
+            ]
+            .into_iter()
+            .map(|(name, block)| (name.to_owned(), block))
+            .collect(),
         };
-        assert!(placing("lamp").is_ok());
+        let placing = |name: &str| {
+            let content = ClientContent {
+                controls: ControlsContent { place_block: name.to_owned(), ..shipped.controls.clone() },
+                ..shipped.clone()
+            };
+            content.validate().and_then(|()| content.place_block(&blocks))
+        };
+        assert_eq!(placing("t:brick"), Ok(1));
+        assert!(placing("t:mist").is_err(), "nothing rests against what is not solid");
+        assert!(placing("t:gold").is_err(), "the world has no gold");
         assert!(placing("air").is_err(), "placing air would place nothing");
-        assert!(placing("gold").is_err(), "the world has no gold");
     }
 
     #[test]

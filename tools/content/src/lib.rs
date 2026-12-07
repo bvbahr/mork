@@ -8,8 +8,8 @@ use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, AssetsContent, BlocksContent, ClientContent, Content, MovementContent, RefusalContent,
-    ServerContent, UiContent, ViewContent,
+    ActorsContent, AssetsContent, ClientContent, Content, MovementContent, RefusalContent, ServerContent, UiContent,
+    ViewContent, WorldContent,
 };
 
 /// Marks a folder as this tool's output, which is the only kind it replaces.
@@ -77,7 +77,8 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     ActorsContent::load(folder).map_err(text)?;
     AssetsContent::load(folder).map_err(text)?;
-    BlocksContent::load(folder).map_err(text)?;
+    let world = WorldContent::load(folder).map_err(text)?;
+    client.place_block(&world.blocks).map_err(|why| format!("{}: {why}", folder.display()))?;
     let movement = MovementContent::load(folder).map_err(text)?;
     movement.check_for_tick(server.tick_hz).map_err(|why| format!("{}: {why}", folder.display()))?;
     if client.world.columns > server.world.max_column_subscriptions() {

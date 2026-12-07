@@ -23,7 +23,7 @@ use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::store::{ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
-use mork_core::world::worldgen::Generator;
+use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{Actor, ActorTable, Interest, spawn_state};
@@ -334,13 +334,14 @@ fn input_room(content: &ServerContent) -> usize {
 const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's heights");
 
 impl Sim {
-    pub(crate) fn new(content: &ServerContent, blocks: MorkBlockTable) -> Self {
+    pub(crate) fn new(content: &ServerContent, blocks: MorkBlockTable, worldgen: MorkWorldgen) -> Self {
         let most = Follows::of(content);
         let input_room = input_room(content);
         let world = &content.world;
+        let edited = world.max_edited_chunks as usize;
         Self {
-            store: ChunkStore::new(world.terrain_seed, world.max_edited_chunks as usize),
-            sky: SkyStore::new(world.terrain_seed, blocks, world.max_edited_chunks as usize),
+            store: ChunkStore::new(world.terrain_seed, worldgen, blocks.kinds, edited),
+            sky: SkyStore::new(world.terrain_seed, worldgen, blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
@@ -359,6 +360,7 @@ impl Sim {
                 content.world.sim_reach_chunks(),
                 content.world.chunk_loads_per_tick as usize,
                 u64::from(content.world.load_ticks),
+                blocks,
             ),
             interest: Interest::new(),
             step_seconds: 1.0 / f32::from(u16::try_from(content.tick_hz).expect("content bounds the tick rate")),
@@ -441,9 +443,10 @@ impl Sim {
         // What the voxel was is the block table's to compare, and only a voxel of the world has one.
         let before = at.chunk().in_world().then(|| self.store.block(at));
         let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
+        let worldgen = *self.store.worldgen();
         let unedited = |blocks: &mut Blocks| {
             if !residency.copy(at.chunk(), blocks) {
-                generator.generate_chunk(seed, at.chunk(), blocks);
+                generator.generate_chunk(&worldgen, seed, at.chunk(), blocks);
                 shared.stats.sim_generated();
             }
         };
@@ -610,7 +613,8 @@ impl Sim {
     fn build(&mut self, actor: &ActorState, build: Build, shared: &Shared) {
         let standing = self.actors.iter().map(|(_, _, other)| &other.state);
         let residency = &self.residency;
-        let judged = judge(&shared.options.movement, build, actor, |at| residency.block(at), standing);
+        let options = &shared.options;
+        let judged = judge(&options.movement, &options.blocks, build, actor, |at| residency.block(at), standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
             Err(denied) => shared.stats.build_denied(denied),
             Ok(Err(EditError::StoreFull)) => shared.stats.build_unstored(),
@@ -876,10 +880,14 @@ mod tests {
     use mork_core::build::{Denied, Look, eyes};
     use mork_core::movement::MoveInput;
     use mork_core::net::MorkLinkStats;
-    use mork_core::world::block::{AIR, BRICK, STONE, is_solid};
+    use mork_core::world::block::AIR;
 
     use super::*;
-    use crate::block::{Block, shipped_options};
+    use crate::block::{Block, test_block as block, test_options, test_world};
+
+    fn is_solid(id: BlockId) -> bool {
+        test_world().table().solid(id)
+    }
     use crate::lane::Move;
     use crate::stats::ServerStats;
 
@@ -901,7 +909,7 @@ mod tests {
     /// with the chunks built as `building` says: the inputs are the same in every walk.
     /// The input made at a tick is stamped `stamp(tick, lead)`, `lead` being the content's.
     fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats) {
-        let options = shipped_options(|content| {
+        let options = test_options(|content| {
             content.world.chunk_loads_per_tick = 1;
             // Slow enough to hold the player for longer than its queue of inputs is deep.
             content.world.load_ticks = 8;
@@ -920,7 +928,7 @@ mod tests {
                         match shared.jobs.take() {
                             Some(Job::Load { slot }) => {
                                 thread::sleep(build_time);
-                                shared.loads.build(slot as usize, &mut Generator::new(), seed);
+                                shared.loads.build(slot as usize, &mut Generator::new(), &test_world().worldgen, seed);
                             }
                             Some(Job::Answer { .. }) => unreachable!("the walk wants no chunk of a client"),
                             None => thread::yield_now(),
@@ -943,7 +951,7 @@ mod tests {
                 states.push(sim.actors.get(actor).expect("the actor stays").state);
                 if matches!(building, Building::Promptly) {
                     while let Some(Job::Load { slot }) = shared.jobs.take() {
-                        shared.loads.build(slot as usize, &mut Generator::new(), seed);
+                        shared.loads.build(slot as usize, &mut Generator::new(), &test_world().worldgen, seed);
                     }
                 }
             }
@@ -979,7 +987,7 @@ mod tests {
 
     impl Builders {
         fn landed(seats: usize) -> Self {
-            let options = shipped_options(|content| content.players.spawn_spacing_voxels = 0);
+            let options = test_options(|content| content.players.spawn_spacing_voxels = 0);
             let Block { shared, mut sim, .. } = Block::allocate(&options);
             let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
             let actors = (0..seats)
@@ -1010,7 +1018,7 @@ mod tests {
                 while lane.outbox.pop().is_some() {}
             }
             while let Some(Job::Load { slot }) = self.shared.jobs.take() {
-                self.shared.loads.build(slot as usize, &mut Generator::new(), self.seed);
+                self.shared.loads.build(slot as usize, &mut Generator::new(), &test_world().worldgen, self.seed);
             }
         }
 
@@ -1046,7 +1054,7 @@ mod tests {
 
         /// A placing of a brick at `at`, aimed just inside the face of `against` that looks onto it.
         fn placing(&self, at: VoxelPos, against: VoxelPos) -> Build {
-            Build::Place { at, block: BRICK, look: self.toward(against, at, 0.49) }
+            Build::Place { at, block: block("brick"), look: self.toward(against, at, 0.49) }
         }
 
         /// Sets the voxel as the operator would.
@@ -1078,9 +1086,9 @@ mod tests {
 
         let far = VoxelPos::new(ground.x + 40 * 16, ground.y, ground.z);
         assert_eq!(builders.sim.residency.block(far), None, "a chunk the sim does not hold");
-        builders.set(far, BRICK);
+        builders.set(far, block("brick"));
         assert_eq!(builders.stats().sim_generations, 1);
-        builders.set(VoxelPos::new(far.x + 1, far.y, far.z), BRICK);
+        builders.set(VoxelPos::new(far.x + 1, far.y, far.z), block("brick"));
         assert_eq!(builders.stats().sim_generations, 1, "the chunk's next edit finds it in the store");
     }
 
@@ -1092,7 +1100,7 @@ mod tests {
         let ground = builders.ground();
         let (beside, above) = (at(&builders, 4, 2), at(&builders, 5, 2));
         assert!(!is_solid(builders.sim.store.block(beside)) && !is_solid(builders.sim.store.block(above)));
-        builders.set(above, STONE);
+        builders.set(above, block("stone"));
 
         builders.run(Some(builders.breaking(ground)));
         assert!(!is_solid(builders.sim.store.block(ground)));
@@ -1100,7 +1108,10 @@ mod tests {
         assert_eq!(builders.stats().denied_for(Denied::Empty), 1, "the second found nothing to break");
 
         builders.run(Some(builders.placing(beside, above)));
-        assert_eq!((builders.sim.store.block(beside), builders.sim.residency.block(beside)), (BRICK, Some(BRICK)));
+        assert_eq!(
+            (builders.sim.store.block(beside), builders.sim.residency.block(beside)),
+            (block("brick"), Some(block("brick")))
+        );
         assert_eq!(builders.applied(), (1, 1));
         assert_eq!(builders.stats().denied_for(Denied::Taken), 1, "the second found the voxel taken");
 
@@ -1118,8 +1129,8 @@ mod tests {
         let mut builders = Builders::landed(1);
         // At eye height ahead: a wall, the block behind it, and the air beyond them.
         let (wall, behind, beyond) = (builders.at(4, 2), builders.at(4, 3), builders.at(7, 3));
-        builders.set(wall, STONE);
-        builders.set(behind, STONE);
+        builders.set(wall, block("stone"));
+        builders.set(behind, block("stone"));
         let around = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
         let open = around.iter().all(|[x, y, z]| {
             !is_solid(builders.sim.store.block(VoxelPos::new(beyond.x + x, beyond.y + y, beyond.z + z)))
@@ -1131,7 +1142,7 @@ mod tests {
         let stats = builders.stats();
         assert_eq!((stats.denied_for(Denied::Unseen), stats.denied_for(Denied::Floating)), (1, 1));
         assert_eq!((builders.applied(), stats.builds_ignored()), ((0, 0), 2));
-        assert_eq!((builders.sim.store.block(behind), builders.sim.store.block(beyond)), (STONE, AIR));
+        assert_eq!((builders.sim.store.block(behind), builders.sim.store.block(beyond)), (block("stone"), AIR));
 
         // In sight once the wall is gone, and a face to place against.
         builders.run(Some(builders.breaking(wall)));
@@ -1141,7 +1152,7 @@ mod tests {
 
     #[test]
     fn what_a_client_lets_go_is_followed_no_longer_and_its_answer_is_dropped_where_it_is() {
-        let options = shipped_options(|_| {});
+        let options = test_options(|_| {});
         let Block { shared, mut sim, .. } = Block::allocate(&options);
         sim.clients[0].seat = Seat::Occupied;
         let lane = &shared.lanes[0];
@@ -1191,7 +1202,7 @@ mod tests {
     #[test]
     fn a_hold_refuses_no_input_of_a_client_that_stamps_the_full_lead() {
         let (walk, counted) = walked(Building::Promptly, |tick, lead| tick + lead);
-        assert!(counted.steps_held > 2 * u64::from(shipped_options(|_| {}).content.players.input_lead_ticks));
+        assert!(counted.steps_held > 2 * u64::from(test_options(|_| {}).content.players.input_lead_ticks));
         assert_eq!(counted.inputs_refused, 0);
         assert_ne!(walk.last(), walk.first(), "and the player walks once its chunks are held");
     }

@@ -11,7 +11,7 @@ use std::time::Instant;
 use mork_core::world::codec;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::store::ChunkState;
-use mork_core::world::worldgen::Generator;
+use mork_core::world::worldgen::{Generator, MorkWorldgen};
 
 use crate::block::Shared;
 use crate::lane::{Answer, AnswerKind, Phase};
@@ -112,7 +112,7 @@ impl Jobs {
 
 /// A generation thread's whole life: `generator` was made with the block.
 pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
-    let seed = shared.options.content.world.terrain_seed;
+    let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
     while let Some(job) = shared.jobs.next(shared) {
         let started = Instant::now();
         match job {
@@ -121,7 +121,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
                 let slot = &lane.answers[answer as usize];
                 // One the client let go of while it waited is passed on unbuilt.
                 if !slot.is_dropped() {
-                    build(&mut generator, seed, &mut slot.answer());
+                    build(&mut generator, worldgen, seed, &mut slot.answer());
                     shared.stats.record_work(started.elapsed());
                 }
                 // On to the wire at once; the sim learns what it needs when the slot comes back to it.
@@ -129,7 +129,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
                 lane.wake.notify_one();
             }
             Job::Load { slot } => {
-                shared.loads.build(slot as usize, &mut generator, seed);
+                shared.loads.build(slot as usize, &mut generator, worldgen, seed);
                 shared.stats.record_work(started.elapsed());
             }
         }
@@ -137,11 +137,11 @@ pub(crate) fn work(shared: &Arc<Shared>, mut generator: Generator) {
 }
 
 /// Makes the answer's blocks, state and encoding, as its kind says.
-fn build(generator: &mut Generator, seed: u64, answer: &mut Answer) {
+fn build(generator: &mut Generator, worldgen: &MorkWorldgen, seed: u64, answer: &mut Answer) {
     answer.payload.clear();
     match answer.kind {
         AnswerKind::Generate { full } => {
-            generator.generate_chunk(seed, answer.pos, &mut answer.blocks);
+            generator.generate_chunk(worldgen, seed, answer.pos, &mut answer.blocks);
             answer.state = ChunkState { version: 0, hash: chunk_hash(answer.blocks.iter().copied()) };
             if full {
                 codec::encode(&answer.blocks, &mut answer.payload);

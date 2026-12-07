@@ -13,7 +13,7 @@ pub const MORK_BUILD_ID_BYTES: usize = 20;
 
 /// Raise with every change to what `feed_structural` feeds or how it is hashed, so that a build
 /// that hashes differently never claims the structural identity of one that hashed the old way.
-pub const STRUCTURAL_SCHEMA: u32 = 3;
+pub const STRUCTURAL_SCHEMA: u32 = 4;
 
 /// The stamp name of the checkout this core was built from, NUL-padded (`build.rs`). Whether a peer's differs is told
 /// to the player and kept in diagnostics, never a reason to refuse: what a peer must share with

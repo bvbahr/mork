@@ -8,13 +8,14 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent, UiContent,
-    UiLookContent, ViewContent,
+    UiLookContent, ViewContent, WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::{MorkBlockTable, NAMES};
+use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::light::MAX_LIGHT;
+use mork_core::world::worldgen::MorkWorldgen;
 
 use crate::state::MorkRefusal;
 
@@ -28,7 +29,8 @@ pub const MORK_REFUSAL_TEXT_BYTES: usize = 256;
 /// How many entries the refusal texts hold: one per refusal code, which start at 1, and the
 /// entry 0 of `MorkRefusal::None`, so that a code indexes its own text.
 pub const MORK_REFUSAL_TEXTS: usize = 6;
-pub const MORK_BLOCK_KINDS: usize = 9;
+pub const MORK_BLOCK_KINDS: usize = 64;
+pub const MORK_MAX_WALLS: usize = 4;
 pub const MORK_MAX_VIEWS: usize = 8;
 pub const MORK_VIEW_NAME_BYTES: usize = 32;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
@@ -41,6 +43,7 @@ const _: () = {
     assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
+    assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_MAX_VIEWS == mork_core::content::MORK_MAX_VIEWS);
     assert!(MORK_VIEW_NAME_BYTES == mork_core::content::MORK_VIEW_NAME_BYTES);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
@@ -112,6 +115,8 @@ pub struct MorkSettings {
     pub refusal_texts: [MorkText; MORK_REFUSAL_TEXTS],
     /// What each block is to light: goes into `MorkConfig::blocks`.
     pub blocks: MorkBlockTable,
+    /// What the world's generator places: goes into `MorkConfig::worldgen`.
+    pub worldgen: MorkWorldgen,
     pub view: MorkViewSettings,
 }
 
@@ -154,7 +159,7 @@ pub struct MorkViewSettings {
     pub actor_sun_share: f32,
     pub actor_sky_below_share: f32,
     pub actor_sky_above_share: f32,
-    /// By block id; air's is unused.
+    /// By block id; air's and those past the world's blocks are unused.
     pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
     pub travel_ms: u32,
     pub view_count: u32,
@@ -169,11 +174,12 @@ fn srgb(colour: [u8; 3]) -> [f32; 3] {
 }
 
 impl MorkViewSettings {
-    fn from_content(content: &ViewContent) -> Self {
+    fn from_content(content: &ViewContent, blocks: &BlocksContent) -> Self {
         let mut block_colours = [[0.0; 4]; MORK_BLOCK_KINDS];
-        for (id, name) in NAMES.iter().enumerate().skip(1) {
-            let [r, g, b] = srgb(content.blocks[*name]);
-            block_colours[id] = [r, g, b, 1.0];
+        // Air is id 0, so the blocks in id order fill from 1.
+        for (colour, (_, block)) in block_colours.iter_mut().skip(1).zip(blocks.in_id_order()) {
+            let [r, g, b] = srgb(block.colour);
+            *colour = [r, g, b, 1.0];
         }
         let unset = MorkViewPoint {
             name: [0; MORK_VIEW_NAME_BYTES],
@@ -224,17 +230,21 @@ impl MorkSettings {
         let refusals = RefusalContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
         let movement = MovementContent::load(folder)?;
-        let blocks = BlocksContent::load(folder)?.table();
+        let world = WorldContent::load(folder)?;
+        let place_block = client.place_block(&world.blocks).map_err(|error| {
+            ContentError::Invalid(format!("{}: {error}", folder.join(ClientContent::FILE).display()))
+        })?;
         let view = ViewContent::load(folder)?;
-        Ok(Self::from_content(client, &refusals, local, &movement, blocks, &view))
+        Ok(Self::from_content(&client, &refusals, local, &movement, &world, place_block, &view))
     }
 
     fn from_content(
-        content: ClientContent,
+        content: &ClientContent,
         refusals: &RefusalContent,
         local: MorkContentIdentity,
         movement: &MovementContent,
-        blocks: MorkBlockTable,
+        world: &WorldContent,
+        place_block: BlockId,
         view: &ViewContent,
     ) -> Self {
         let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];
@@ -258,7 +268,7 @@ impl MorkSettings {
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
             movement: *movement,
-            place_block: content.controls.place_block,
+            place_block,
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
@@ -267,8 +277,9 @@ impl MorkSettings {
             visit_radius: content.visit.chunks.radius,
             local,
             refusal_texts,
-            blocks,
-            view: MorkViewSettings::from_content(view),
+            blocks: world.table(),
+            worldgen: world.worldgen,
+            view: MorkViewSettings::from_content(view, &world.blocks),
         }
     }
 }

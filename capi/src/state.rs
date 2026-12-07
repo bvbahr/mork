@@ -33,6 +33,7 @@ use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
+use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
@@ -40,7 +41,7 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 11;
+pub const MORK_API_VERSION: u32 = 12;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -78,6 +79,8 @@ pub struct MorkConfig {
     /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
     /// covers it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
+    /// What the world's generator places, from `MorkSettings::worldgen`; covered by `local` too.
+    pub worldgen: MorkWorldgen,
     /// How the player's body moves and where its eyes are, from `MorkSettings::movement`; the
     /// content identity covers it, as the server judges builds by the same.
     pub movement: MovementContent,
@@ -334,14 +337,14 @@ pub struct MorkBuild {
 }
 
 impl MorkBuild {
-    /// The build, when it says which of the two it is, looks somewhere and places a block that can
-    /// be placed.
+    /// The build, when it says which of the two it is and looks somewhere; whether its block can
+    /// be placed is the world's to say (`CoreApi::send_input`).
     pub fn checked(&self) -> Option<Build> {
         let [x, y, z] = self.at;
         let (at, look) = (VoxelPos::new(x, y, z), Look::new(self.look)?);
         match self.place {
             0 => Some(Build::Break { at, look }),
-            1 if build::placeable(self.block) => Some(Build::Place { at, block: self.block, look }),
+            1 => Some(Build::Place { at, block: self.block, look }),
             _ => None,
         }
     }
@@ -470,6 +473,7 @@ pub struct CoreApi {
     frame_tick: u64,
     timings: &'static Timings,
     blocks: MorkBlockTable,
+    worldgen: MorkWorldgen,
     movement: MovementContent,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
@@ -483,7 +487,8 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    if config.blocks.fault().is_some() || config.movement.validate().is_err() {
+    let world_fault = config.blocks.fault().is_some() || config.worldgen.fault(&config.blocks).is_some();
+    if world_fault || config.movement.validate().is_err() {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -580,6 +585,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             frame_tick: 0,
             timings,
             blocks: config.blocks,
+            worldgen: config.worldgen,
             movement: config.movement,
             pins: Some(pins.clone()),
         };
@@ -729,7 +735,7 @@ impl CoreApi {
             return fits;
         }
         // SAFETY: from the caller.
-        let session = match unsafe { Session::init(block, len, spec, &announcement, &self.blocks) } {
+        let session = match unsafe { Session::init(block, len, spec, &announcement, &self.blocks, &self.worldgen) } {
             Ok(session) => session,
             Err(InitError::BadSpec) => return MorkResult::BadArgument,
             Err(InitError::BadBlock) => return MorkResult::BadBlock,
@@ -814,8 +820,14 @@ impl CoreApi {
 
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
-    /// `build` is the block the player breaks or places as that tick begins, if it does.
+    /// `build` is the block the player breaks or places as that tick begins, if it does; placing
+    /// a block this world's players cannot place is refused as `BadArgument`.
     pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
+        if let Some(Build::Place { block, .. }) = build
+            && !self.blocks.placeable(block)
+        {
+            return Err(MorkResult::BadArgument);
+        }
         if self.view.state != MorkConnState::Connected {
             return Err(MorkResult::BadState);
         }
@@ -846,7 +858,7 @@ impl CoreApi {
             let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
             Some(view.width.block(bytes, at.index()))
         };
-        Ok(build::aim_from(&self.movement, &self.view.player.position, look, block))
+        Ok(build::aim_from(&self.movement, &self.blocks, &self.view.player.position, look, block))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.

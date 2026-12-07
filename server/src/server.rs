@@ -16,7 +16,7 @@ use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
-use mork_core::world::worldgen::Generator;
+use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
@@ -35,9 +35,12 @@ const STOP_PATIENCE: Duration = Duration::from_secs(2);
 pub struct ServerOptions {
     pub listen: SocketAddr,
     pub content: ServerContent,
-    /// What light passes: the server keeps the heights sky light starts from, and a block's
-    /// opacity decides them. It is the clients' blocks content, which both read alike.
+    /// What each block is: the server keeps the heights sky light starts from, which a block's
+    /// opacity decides, and judges builds and walking by which blocks are solid. It is the
+    /// clients' blocks content, which both read alike.
     pub blocks: MorkBlockTable,
+    /// What the terrain is generated from, besides its seed.
+    pub worldgen: MorkWorldgen,
     /// How actors walk, which the clients that predict their own player share.
     pub movement: MovementContent,
     /// The actors content's number of the kind players are drawn as.
@@ -122,10 +125,10 @@ impl Server {
 
     /// The state the server holds a chunk in; an unedited chunk costs a generation.
     pub fn chunk_state(&self, pos: ChunkPos) -> ChunkState {
-        self.shared
-            .desk
-            .edited_state(pos)
-            .unwrap_or_else(|| generated_state(self.shared.options.content.world.terrain_seed, pos))
+        self.shared.desk.edited_state(pos).unwrap_or_else(|| {
+            let options = &self.shared.options;
+            generated_state(&options.worldgen, options.content.world.terrain_seed, pos)
+        })
     }
 
     /// The state the server holds a column's heights in: untouched while no edit has changed one.

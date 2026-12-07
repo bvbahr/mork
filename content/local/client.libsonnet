@@ -1,3 +1,5 @@
+local ids = import '../packs.libsonnet';
+
 {
   "net_threads": 1,
   "worker_threads": 2,
@@ -13,5 +15,5 @@
     "columns": 225,
     "mesh_pages": 12288
   },
-  "controls": { "full_turn_ms": 2850, "place_block": "brick" }
+  "controls": { "full_turn_ms": 2850, "place_block": ids.manufacturedBlocks + ":brick" }
 }

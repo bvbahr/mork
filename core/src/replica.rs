@@ -1478,7 +1478,6 @@ mod tests {
     use super::*;
     use crate::announcement::MorkAnnouncement;
     use crate::session::{BLOCK_ALIGNMENT, MorkSessionSpec, Session, footprint};
-    use crate::world::block::MorkBlockTable;
     use crate::world::sky::encode_heights;
     use std::alloc::{Layout, alloc_zeroed};
 
@@ -1502,13 +1501,15 @@ mod tests {
 
     #[allow(unsafe_code)]
     fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
-        let announcement = MorkAnnouncement { block_kinds: 9, ..MorkAnnouncement::default() };
+        let world = crate::content::tests_support::test_world();
+        let table = world.table();
+        let announcement = MorkAnnouncement { block_kinds: table.kinds, ..MorkAnnouncement::default() };
         let size = footprint(spec, &announcement).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and never freed.
-        let session = unsafe { Session::init(block, size, spec, &announcement, &MorkBlockTable::default()) };
+        let session = unsafe { Session::init(block, size, spec, &announcement, &table, &world.worldgen) };
         let session = session.expect("fits");
         // SAFETY: the one handle, and the block outlives it.
         let api = unsafe { ApiSide::new(session) };
@@ -1874,7 +1875,8 @@ mod tests {
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let mut blocks = crate::world::chunk::air();
-        crate::world::worldgen::Generator::new().generate_chunk(1, ORIGIN, &mut blocks);
+        let worldgen = crate::content::tests_support::test_world().worldgen;
+        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, ORIGIN, &mut blocks);
         let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(blocks.iter().copied()) };
         replica.want(ORIGIN).expect("room");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
@@ -1905,7 +1907,8 @@ mod tests {
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         // The chunk as the seed makes it, which is the state the server tells of one never edited.
         let mut generated = crate::world::chunk::air();
-        crate::world::worldgen::Generator::new().generate_chunk(1, ORIGIN, &mut generated);
+        let worldgen = crate::content::tests_support::test_world().worldgen;
+        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, ORIGIN, &mut generated);
         let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
         let all_free = (free(&replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
         let free_of =

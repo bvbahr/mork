@@ -7,7 +7,7 @@
 use crate::actors::position::MorkPosition;
 use crate::content::MovementContent;
 use crate::movement::ActorState;
-use crate::world::block::{AIR, BlockId, KINDS, is_solid};
+use crate::world::block::{AIR, BlockId, MorkBlockTable};
 use crate::world::coords::{VOXEL_METRES, VoxelPos};
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
@@ -120,11 +120,6 @@ impl Denied {
     }
 }
 
-/// Whether an actor may place `block`: one the world has, that fills its voxel.
-pub fn placeable(block: BlockId) -> bool {
-    u32::from(block) < KINDS && is_solid(block)
-}
-
 /// From `feet` to the middle of the voxel, in metres.
 fn to_centre(feet: &MorkPosition, at: VoxelPos) -> [f32; 3] {
     feet.to(&MorkPosition::of_voxel_centre([at.x, at.y, at.z]))
@@ -150,16 +145,17 @@ pub fn eyes(movement: &MovementContent, feet: &MorkPosition) -> Option<MorkPosit
 }
 
 /// What an actor whose feet are at `feet` aims at, looking along `look` from its eyes as far as it
-/// reaches, in a world whose voxels `block` reads: the aim a client builds by and the server
-/// judges a build by. It offers no voxel to place in where the actor stands, which the rules
-/// refuse a block.
+/// reaches, in a world whose voxels `block` reads and `table` says what they are: the aim a client
+/// builds by and the server judges a build by. It offers no voxel to place in where the actor
+/// stands, which the rules refuse a block.
 pub fn aim_from(
     movement: &MovementContent,
+    table: &MorkBlockTable,
     feet: &MorkPosition,
     look: Look,
     block: impl Fn(VoxelPos) -> Option<BlockId>,
 ) -> Option<Aim> {
-    let aimed = aim(&eyes(movement, feet)?, look, movement.reach, block)?;
+    let aimed = aim(&eyes(movement, feet)?, look, movement.reach, table, block)?;
     Some(Aim { before: aimed.before.filter(|&at| !stands_in(movement, feet, at)), ..aimed })
 }
 
@@ -167,12 +163,13 @@ pub fn aim_from(
 const SIDES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 /// The block `actor`'s `build` leaves in its voxel, or why it changes nothing, in a world whose
-/// voxels `block` reads, `None` for one that is not held, and where the `actors` stand, the actor
-/// itself among them. Every rule of building is here. What is in the voxel is judged first, and
-/// then whether the actor's aim along the build's look meets it, which is the one walk of the
-/// world, and which decides alone whether the actor reaches it.
+/// voxels `block` reads, `None` for one that is not held, and `table` says what they are, and
+/// where the `actors` stand, the actor itself among them. Every rule of building is here. What is
+/// in the voxel is judged first, and then whether the actor's aim along the build's look meets it,
+/// which is the one walk of the world, and which decides alone whether the actor reaches it.
 pub fn judge<'a>(
     movement: &MovementContent,
+    table: &MorkBlockTable,
     build: Build,
     actor: &ActorState,
     block: impl Fn(VoxelPos) -> Option<BlockId>,
@@ -182,12 +179,13 @@ pub fn judge<'a>(
     // A voxel past the actor's reach is out of it, whatever else would be said of it.
     let unless_too_far = |reason| if reaches(movement, actor, at) { reason } else { Denied::OutOfReach };
     if let Build::Place { block, .. } = build
-        && !placeable(block)
+        && !table.placeable(block)
     {
         return Err(Denied::Unplaceable);
     }
+    let is_solid = |id| table.solid(id);
     let current = block(at).ok_or_else(|| unless_too_far(Denied::NotHeld))?;
-    let aimed = || aim_from(movement, &actor.position, build.look(), &block);
+    let aimed = || aim_from(movement, table, &actor.position, build.look(), &block);
     match build {
         Build::Break { .. } if !is_solid(current) => Err(Denied::Empty),
         Build::Break { .. } if aimed().is_some_and(|aim| aim.hit == at) => Ok(AIR),
@@ -231,8 +229,15 @@ impl Aim {
 }
 
 /// The first block within `reach` metres of `from` along `look`, in a world whose voxels `block`
-/// reads, `None` for one that is not held. Nothing is aimed at past a voxel that is not held.
-pub fn aim(from: &MorkPosition, look: Look, reach: f32, block: impl Fn(VoxelPos) -> Option<BlockId>) -> Option<Aim> {
+/// reads, `None` for one that is not held, and `table` says what they are: a block that stops an
+/// actor stops the line. Nothing is aimed at past a voxel that is not held.
+pub fn aim(
+    from: &MorkPosition,
+    look: Look,
+    reach: f32,
+    table: &MorkBlockTable,
+    block: impl Fn(VoxelPos) -> Option<BlockId>,
+) -> Option<Aim> {
     let direction = look.direction();
     let length = direction.iter().map(|part| part * part).sum::<f32>().sqrt();
     if !(reach.is_finite() && from.is_valid()) {
@@ -254,7 +259,7 @@ pub fn aim(from: &MorkPosition, look: Look, reach: f32, block: impl Fn(VoxelPos)
     let mut before = None;
     loop {
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
-        if is_solid(block(at)?) {
+        if table.solid(block(at)?) {
             return Some(Aim { hit: at, before, look });
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b])).expect("three axes");
@@ -271,7 +276,15 @@ pub fn aim(from: &MorkPosition, look: Look, reach: f32, block: impl Fn(VoxelPos)
 mod tests {
     use super::*;
     use crate::content::Content;
-    use crate::world::block::{BRICK, STONE};
+    use crate::content::tests_support::{test_block, test_world};
+
+    fn table() -> MorkBlockTable {
+        test_world().table()
+    }
+
+    fn brick() -> BlockId {
+        test_block("brick")
+    }
 
     fn movement() -> MovementContent {
         let shipped = crate::content::tests_support::shipped();
@@ -286,7 +299,7 @@ mod tests {
 
     /// A world that is air but for the voxels named.
     fn world(solid: &[[i32; 3]]) -> impl Fn(VoxelPos) -> Option<BlockId> {
-        move |at| Some(if solid.contains(&[at.x, at.y, at.z]) { STONE } else { AIR })
+        move |at| Some(if solid.contains(&[at.x, at.y, at.z]) { test_block("stone") } else { AIR })
     }
 
     fn look(direction: [f32; 3]) -> Look {
@@ -318,13 +331,13 @@ mod tests {
 
     /// A placing at `at`, aimed just inside the middle of the face of `against` that looks onto it.
     fn placing(at: [i32; 3], against: [i32; 3]) -> Build {
-        Build::Place { at: voxel(at), block: BRICK, look: toward(against, at, 0.49) }
+        Build::Place { at: voxel(at), block: brick(), look: toward(against, at, 0.49) }
     }
 
     /// What the actor standing at the origin makes of `build` in a world of air but for `solid`.
     fn judged(build: Build, solid: &[[i32; 3]], others: &[ActorState]) -> Result<BlockId, Denied> {
         let actor = standing_at([0, 0, 0]);
-        judge(&movement(), build, &actor, world(solid), std::iter::once(&actor).chain(others))
+        judge(&movement(), &table(), build, &actor, world(solid), std::iter::once(&actor).chain(others))
     }
 
     #[test]
@@ -370,14 +383,15 @@ mod tests {
         let (ahead, wall) = ([0, 3, 4], [0, 3, 5]);
         assert_eq!(judged(breaking(ahead), &[], &[]), Err(Denied::Empty));
         assert_eq!(judged(breaking(ahead), &[ahead], &[]), Ok(AIR));
-        assert_eq!(judged(placing(ahead, wall), &[wall], &[]), Ok(BRICK));
+        assert_eq!(judged(placing(ahead, wall), &[wall], &[]), Ok(brick()));
         assert_eq!(judged(placing(ahead, wall), &[ahead, wall], &[]), Err(Denied::Taken));
         let actor = standing_at([0, 0, 0]);
-        let unheld = judge(&movement(), placing(ahead, wall), &actor, |_| None, std::iter::once(&actor));
+        let unheld = judge(&movement(), &table(), placing(ahead, wall), &actor, |_| None, std::iter::once(&actor));
         assert_eq!(unheld, Err(Denied::NotHeld));
-        let far = judge(&movement(), breaking([0, 3, 40]), &actor, |_| None, std::iter::once(&actor));
+        let far = judge(&movement(), &table(), breaking([0, 3, 40]), &actor, |_| None, std::iter::once(&actor));
         assert_eq!(far, Err(Denied::OutOfReach), "held or not, a voxel past the reach is out of it");
-        for block in [AIR, BlockId::try_from(KINDS).expect("few kinds")] {
+        let past = BlockId::try_from(table().kinds).expect("few kinds");
+        for block in [AIR, test_block("mist"), past] {
             let place = Build::Place { at: voxel(ahead), block, look: placing(ahead, wall).look() };
             assert_eq!(judged(place, &[wall], &[]), Err(Denied::Unplaceable), "block {block}");
         }
@@ -389,9 +403,9 @@ mod tests {
         assert_eq!(judged(placing([0, 0, 0], [0, -1, 0]), &[[0, -1, 0]], &[]), Err(Denied::Occupied));
         let head = placing([-1, 3, -1], [-1, 3, -2]);
         assert_eq!(judged(head, &[[-1, 3, -2]], &[]), Err(Denied::Occupied), "its head, the other side");
-        assert_eq!(judged(placing([0, 4, 0], [0, 5, 0]), &[[0, 5, 0]], &[]), Ok(BRICK), "above its head");
-        assert_eq!(judged(placing([0, -1, 0], [0, -2, 0]), &[[0, -2, 0]], &[]), Ok(BRICK), "what it stands on");
-        assert_eq!(judged(placing([1, 0, 0], [1, -1, 0]), &[[1, -1, 0]], &[]), Ok(BRICK), "beside it");
+        assert_eq!(judged(placing([0, 4, 0], [0, 5, 0]), &[[0, 5, 0]], &[]), Ok(brick()), "above its head");
+        assert_eq!(judged(placing([0, -1, 0], [0, -2, 0]), &[[0, -2, 0]], &[]), Ok(brick()), "what it stands on");
+        assert_eq!(judged(placing([1, 0, 0], [1, -1, 0]), &[[1, -1, 0]], &[]), Ok(brick()), "beside it");
         let other = standing_at([0, 0, 4]);
         let on_other = placing([0, 1, 4], [0, 0, 4]);
         assert_eq!(judged(on_other, &[[0, 0, 4]], &[other]), Err(Denied::Occupied), "another actor's box");
@@ -401,12 +415,12 @@ mod tests {
     #[test]
     fn an_aim_offers_no_room_to_place_where_the_actor_stands() {
         let actor = standing_at([0, 0, 0]);
-        let down = aim_from(&movement(), &actor.position, look([0.0, -1.0, 0.0]), world(&[[0, -1, 0]]));
+        let down = aim_from(&movement(), &table(), &actor.position, look([0.0, -1.0, 0.0]), world(&[[0, -1, 0]]));
         let down = down.expect("the ground");
         assert_eq!((down.hit, down.before), (voxel([0, -1, 0]), None));
-        assert_eq!(down.placing(BRICK), None);
+        assert_eq!(down.placing(brick()), None);
         let floor: Vec<[i32; 3]> = (0..8).map(|z| [0, -1, z]).collect();
-        let ahead = aim_from(&movement(), &actor.position, look([0.0, -1.0, 2.0]), world(&floor));
+        let ahead = aim_from(&movement(), &table(), &actor.position, look([0.0, -1.0, 2.0]), world(&floor));
         assert_eq!(ahead.and_then(|aim| aim.before), Some(voxel([0, 0, 6])), "clear of its box");
     }
 
@@ -440,15 +454,15 @@ mod tests {
     fn a_placed_block_rests_on_the_face_its_look_meets() {
         let (at, ahead) = ([0, 3, 4], [0, 3, 5]);
         assert_eq!(judged(placing(at, ahead), &[], &[]), Err(Denied::Floating));
-        assert_eq!(judged(placing(at, ahead), &[ahead], &[]), Ok(BRICK), "against the face ahead");
-        assert_eq!(judged(placing(at, [0, 2, 4]), &[[0, 2, 4]], &[]), Ok(BRICK), "on the block below, its top met");
+        assert_eq!(judged(placing(at, ahead), &[ahead], &[]), Ok(brick()), "against the face ahead");
+        assert_eq!(judged(placing(at, [0, 2, 4]), &[[0, 2, 4]], &[]), Ok(brick()), "on the block below, its top met");
         // The face it would rest against looks away from the eyes.
         assert_eq!(judged(placing(at, [0, 3, 3]), &[[0, 3, 3]], &[]), Err(Denied::Unseen));
         // The face looks at the eyes, but a block between hides it.
         let between = [ahead, [0, 3, 2], [0, 2, 2], [0, 4, 2]];
         assert_eq!(judged(placing(at, ahead), &between, &[]), Err(Denied::Unseen));
         // A look that meets the block beside it on another face.
-        let up = Build::Place { at: voxel(at), block: BRICK, look: look([0.0, 1.0, 0.0]) };
+        let up = Build::Place { at: voxel(at), block: brick(), look: look([0.0, 1.0, 0.0]) };
         assert_eq!(judged(up, &[ahead, [0, 5, 0]], &[]), Err(Denied::Unseen));
     }
 
@@ -469,12 +483,14 @@ mod tests {
         let looks = (-6..=6_i16).flat_map(|x| (-6..=3_i16).map(move |y| [0.2 * f32::from(x), 0.2 * f32::from(y), 1.0]));
         let mut aimed = 0;
         for direction in looks.chain([[0.3, -1.0, 0.1], [-0.5, -1.0, -0.4], [0.0, -1.0, 0.0]]) {
-            let Some(hit) = aim_from(&movement, &actor.position, look(direction), world(&solid)) else { continue };
+            let Some(hit) = aim_from(&movement, &table(), &actor.position, look(direction), world(&solid)) else {
+                continue;
+            };
             aimed += 1;
-            let judged = |build| judge(&movement, build, &actor, world(&solid), std::iter::once(&actor));
+            let judged = |build| judge(&movement, &table(), build, &actor, world(&solid), std::iter::once(&actor));
             assert_eq!(judged(hit.breaking()), Ok(AIR), "breaking along {direction:?}");
-            if let Some(place) = hit.placing(BRICK) {
-                assert_eq!(judged(place), Ok(BRICK), "placing along {direction:?}");
+            if let Some(place) = hit.placing(brick()) {
+                assert_eq!(judged(place), Ok(brick()), "placing along {direction:?}");
             }
         }
         assert!(aimed > 40, "only {aimed} aims met a block");
@@ -487,23 +503,23 @@ mod tests {
         let feet = MorkPosition::of_voxel_centre([0, 0, 0]).moved([0.15, -HALF_VOXEL, 0.0]).expect("near");
         let actor = ActorState { position: feet, ..ActorState::default() };
         let solid = [[-1, 3, 6], [0, 3, 3]];
-        let aimed = aim_from(&movement, &feet, look([-0.89, 0.15, 2.75]), world(&solid)).expect("a block");
+        let aimed = aim_from(&movement, &table(), &feet, look([-0.89, 0.15, 2.75]), world(&solid)).expect("a block");
         assert_eq!(aimed.hit, voxel([-1, 3, 6]));
-        let judged = |build| judge(&movement, build, &actor, world(&solid), std::iter::once(&actor));
+        let judged = |build| judge(&movement, &table(), build, &actor, world(&solid), std::iter::once(&actor));
         assert_eq!(judged(aimed.breaking()), Ok(AIR));
-        assert_eq!(judged(aimed.placing(BRICK).expect("room")), Ok(BRICK));
+        assert_eq!(judged(aimed.placing(brick()).expect("room")), Ok(brick()));
     }
 
     #[test]
     fn a_line_of_sight_ends_at_the_first_block_and_names_the_voxel_before_it() {
         let eye = MorkPosition::of_voxel_centre([0, 3, 0]);
         let z = look([0.0, 0.0, 1.0]);
-        let ahead = aim(&eye, z, 4.0, world(&[[0, 3, 5], [0, 3, 6]])).expect("a block ahead");
+        let ahead = aim(&eye, z, 4.0, &table(), world(&[[0, 3, 5], [0, 3, 6]])).expect("a block ahead");
         assert_eq!(ahead, Aim { hit: voxel([0, 3, 5]), before: Some(voxel([0, 3, 4])), look: z });
-        let down = aim(&eye, look([0.0, -2.0, 0.0]), 4.0, world(&[[0, -1, 0]])).expect("the ground");
+        let down = aim(&eye, look([0.0, -2.0, 0.0]), 4.0, &table(), world(&[[0, -1, 0]])).expect("the ground");
         assert_eq!((down.hit, down.before), (voxel([0, -1, 0]), Some(voxel([0, 0, 0]))));
         // Along a diagonal the voxel before is the one the line entered through a face from.
-        let across = aim(&eye, look([1.0, 0.0, 0.9]), 4.0, world(&[[2, 3, 2]])).expect("a block across");
+        let across = aim(&eye, look([1.0, 0.0, 0.9]), 4.0, &table(), world(&[[2, 3, 2]])).expect("a block across");
         assert_eq!((across.hit, across.before), (voxel([2, 3, 2]), Some(voxel([2, 3, 1]))));
     }
 
@@ -512,9 +528,9 @@ mod tests {
         // From a voxel's middle, the near face of the eighth voxel on is 3.75 m off and the ninth's 4.25.
         let eye = MorkPosition::of_voxel_centre([0, 3, 0]);
         let back = look([0.0, 0.0, -1.0]);
-        assert!(aim(&eye, back, 4.0, world(&[[0, 3, -8]])).is_some());
-        assert_eq!(aim(&eye, back, 4.0, world(&[[0, 3, -9]])), None);
-        assert_eq!(aim(&eye, look([0.0, 1.0, 0.0]), 4.0, world(&[])), None, "nothing there");
+        assert!(aim(&eye, back, 4.0, &table(), world(&[[0, 3, -8]])).is_some());
+        assert_eq!(aim(&eye, back, 4.0, &table(), world(&[[0, 3, -9]])), None);
+        assert_eq!(aim(&eye, look([0.0, 1.0, 0.0]), 4.0, &table(), world(&[])), None, "nothing there");
     }
 
     #[test]
@@ -523,13 +539,13 @@ mod tests {
         let movement = movement();
         let wall: Vec<[i32; 3]> = (-12..=12).flat_map(|x| (-12..=12).map(move |y| [x, y, 7])).collect();
         for (x, y) in [(0.0, 0.0), (0.4, 0.2), (-0.9, 0.5), (0.7, -0.6), (1.2, 0.1)] {
-            if let Some(aimed) = aim_from(&movement, &actor.position, look([x, y, 1.0]), world(&wall)) {
+            if let Some(aimed) = aim_from(&movement, &table(), &actor.position, look([x, y, 1.0]), world(&wall)) {
                 assert!(reaches(&movement, &actor, aimed.hit), "the block hit along ({x}, {y}, 1)");
                 assert!(reaches(&movement, &actor, aimed.before.expect("seen from outside")));
             }
         }
-        assert!(aim_from(&movement, &actor.position, look([0.0, 0.0, 1.0]), world(&wall)).is_some());
-        let slant = aim_from(&movement, &actor.position, look([1.2, 0.1, 1.0]), world(&wall));
+        assert!(aim_from(&movement, &table(), &actor.position, look([0.0, 0.0, 1.0]), world(&wall)).is_some());
+        let slant = aim_from(&movement, &table(), &actor.position, look([1.2, 0.1, 1.0]), world(&wall));
         assert_eq!(slant, None, "too far along the slant");
     }
 
@@ -538,8 +554,8 @@ mod tests {
         let eye = MorkPosition::of_voxel_centre([0, 3, 0]);
         let z = look([0.0, 0.0, 1.0]);
         let unheld = |at: VoxelPos| (at.z < 2).then_some(AIR);
-        assert_eq!(aim(&eye, z, 4.0, unheld), None);
-        let inside = aim(&eye, z, 4.0, world(&[[0, 3, 0]])).expect("the block it is in");
+        assert_eq!(aim(&eye, z, 4.0, &table(), unheld), None);
+        let inside = aim(&eye, z, 4.0, &table(), world(&[[0, 3, 0]])).expect("the block it is in");
         assert_eq!(inside, Aim { hit: voxel([0, 3, 0]), before: None, look: z });
     }
 }

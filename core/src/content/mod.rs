@@ -16,6 +16,7 @@ mod refusals;
 mod server;
 mod ui;
 mod view;
+mod worldgen;
 
 pub use actors::*;
 pub use assets::*;
@@ -26,6 +27,7 @@ pub use refusals::*;
 pub use server::*;
 pub use ui::*;
 pub use view::*;
+pub use worldgen::*;
 
 /// More threads than a machine has cores only costs; this is the most a runtime is ever given.
 pub const MAX_THREADS: u32 = 64;
@@ -92,18 +94,57 @@ fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
     between(name, value, 1, most)
 }
 
+/// The longest key of a content entry, its pack and its name together.
+pub const MAX_KEY_BYTES: usize = 64;
+
+/// Whether `key` names an entry as `pack:name` (D-KXNRJ3JUHPPXMNEZ): a pack id of lowercase
+/// letters, digits, dots and dashes, and a name of lowercase letters, digits and underscores, so
+/// that keys sort alike everywhere and a pack id is a folder name.
+fn entry_key(what: &str, key: &str) -> Result<(), String> {
+    let pack_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-');
+    let name_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    let keyed = key.split_once(':').is_some_and(|(pack, name)| {
+        !pack.is_empty() && !name.is_empty() && pack.chars().all(pack_char) && name.chars().all(name_char)
+    });
+    if keyed && key.len() <= MAX_KEY_BYTES {
+        Ok(())
+    } else {
+        Err(format!("{what} {key:?} is not pack:name of at most {MAX_KEY_BYTES} bytes"))
+    }
+}
+
 /// What the core's own tests read of the shipped content.
 #[cfg(test)]
 pub(crate) mod tests_support {
-    use super::{BlocksContent, Content};
-    use crate::world::block::MorkBlockTable;
+    use std::sync::OnceLock;
+
+    use super::WorldContent;
+    use crate::world::block::{BlockId, MorkBlockTable};
 
     pub fn shipped() -> std::path::PathBuf {
         mork_test_support::content::compiled("base")
     }
 
+    /// The test pack's world, which tests of mechanisms run on so that tuning the shipped content
+    /// moves none of them.
+    pub fn test_world() -> &'static WorldContent {
+        static WORLD: OnceLock<WorldContent> = OnceLock::new();
+        WORLD.get_or_init(|| {
+            WorldContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's world loads")
+        })
+    }
+
+    /// The test pack's block `name`.
+    pub fn test_block(name: &str) -> BlockId {
+        test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
+    }
+
+    pub fn shipped_world() -> WorldContent {
+        WorldContent::load(&shipped()).expect("the shipped world content loads")
+    }
+
     pub fn shipped_blocks() -> MorkBlockTable {
-        BlocksContent::load(&shipped()).expect("the shipped blocks load").table()
+        shipped_world().table()
     }
 }
 
@@ -119,7 +160,8 @@ mod tests {
         assert!(ServerContent::load(&shipped()).is_ok());
         assert!(ClientContent::load(&shipped()).is_ok());
         assert!(ActorsContent::load(&shipped()).is_ok());
-        assert!(BlocksContent::load(&shipped()).is_ok());
+        let world = WorldContent::load(&shipped());
+        assert!(world.is_ok(), "{world:?}");
         let view = ViewContent::load(&shipped());
         assert!(view.is_ok(), "{view:?}");
     }

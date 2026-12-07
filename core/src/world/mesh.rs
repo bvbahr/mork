@@ -206,7 +206,7 @@ impl Mesher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::shipped_blocks;
+    use crate::content::tests_support::test_world;
     use crate::world::ChunkPos;
     use crate::world::chunk::air;
     use crate::world::coords::{SHIFT, local_xyz};
@@ -215,18 +215,23 @@ mod tests {
 
     /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
     fn generated(seed: u64, centre: ChunkPos) -> (LightVolume, Vec<Quad>) {
-        let table = shipped_blocks();
+        let (table, worldgen) = (test_world().table(), test_world().worldgen);
         let mut generator = Generator::new();
         let mut scratch = air();
         let tops: [_; NEIGHBOUR_COLUMNS] = std::array::from_fn(|c| {
             let (dx, dz) = ((c % 3) as i32 - 1, (c / 3) as i32 - 1);
-            generator.column_tops(seed, centre.x + dx, centre.z + dz, &table, &mut scratch)
+            generator.column_tops(&worldgen, seed, centre.x + dx, centre.z + dz, &table, &mut scratch)
         });
         let mut volume = LightVolume::new();
         volume.begin(centre, std::array::from_fn(|c| &tops[c]));
         for n in 0..NEIGHBOURS {
             let [dx, dy, dz] = neighbour_offset(n);
-            generator.generate_chunk(seed, ChunkPos::new(centre.x + dx, centre.y + dy, centre.z + dz), &mut scratch);
+            generator.generate_chunk(
+                &worldgen,
+                seed,
+                ChunkPos::new(centre.x + dx, centre.y + dy, centre.z + dz),
+                &mut scratch,
+            );
             volume.lay(n, scratch.iter().copied(), &table);
         }
         volume.flood(&table);
@@ -258,7 +263,7 @@ mod tests {
     /// Chunks with terrain, caves, a building with lamps, and the open sky above a slope.
     fn scenes() -> Vec<(u64, ChunkPos)> {
         let seed = 5;
-        let building = crate::world::worldgen::plot_building(seed, 0, 0).expect("a building");
+        let building = crate::world::worldgen::plot_building(&test_world().worldgen, seed, 0, 0).expect("a building");
         let inside = ChunkPos::new(building.min_x >> SHIFT, (building.base + 3) >> SHIFT, building.min_z >> SHIFT);
         let surface = crate::world::worldgen::surface_height(seed, 40, 40);
         vec![

@@ -20,7 +20,7 @@ use mork_capi::state::{
 use mork_capi::timings::MorkTiming;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{ActorsContent, BlocksContent, ClientContent, Content, MovementContent, ServerContent};
+use mork_core::content::{ActorsContent, ClientContent, Content, MovementContent, ServerContent, WorldContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -58,9 +58,26 @@ pub fn movement() -> MovementContent {
     MovementContent::load(&content_folder()).expect("the shipped movement loads")
 }
 
+/// The world of the content the scenarios run on.
+pub fn world() -> &'static WorldContent {
+    static WORLD: std::sync::OnceLock<WorldContent> = std::sync::OnceLock::new();
+    WORLD.get_or_init(|| WorldContent::load(&content_folder()).expect("the shipped world loads"))
+}
+
 /// The block the content the scenarios run on has a player place.
 pub fn placed_block() -> BlockId {
-    ClientContent::load(&content_folder()).expect("the shipped client content loads").controls.place_block
+    let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
+    client.place_block(&world().blocks).expect("the shipped client places a block of the world")
+}
+
+/// A block that gives light, and one that is solid and dark, of whatever world the scenarios run
+/// on: the generator's own, so that no scenario names a block of the shipped content.
+pub fn lamp() -> BlockId {
+    world().worldgen.lamp
+}
+
+pub fn rock() -> BlockId {
+    world().worldgen.rock
 }
 
 /// A block of memory the client lends the core, freed when dropped.
@@ -167,7 +184,8 @@ impl ScriptedClient {
             identity_dir: identity.as_ptr(),
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
-            blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+            blocks: world().table(),
+            worldgen: world().worldgen,
             movement: movement(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
@@ -521,7 +539,8 @@ fn start_server_on(
     let options = ServerOptions {
         listen,
         content,
-        blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+        blocks: world().table(),
+        worldgen: world().worldgen,
         movement: movement(),
         player_kind: ActorsContent::load(&content_folder()).expect("the shipped actors load").player_kind(),
         link,

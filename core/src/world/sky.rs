@@ -15,7 +15,7 @@ use super::hash::{OFFSET_BASIS, fnv1a_step};
 use super::light::NO_TOP;
 use super::store::{ChunkState, ChunkStore};
 use super::table::PosTable;
-use super::worldgen::column_top;
+use super::worldgen::{MorkWorldgen, column_top};
 
 /// What a chunk column is at a moment, as a chunk is: how many times its heights changed, and the
 /// hash of what the edits made of them.
@@ -123,6 +123,7 @@ struct Record {
 /// so the store's capacity for edited chunks is room enough for the records. The sim thread's alone.
 pub struct SkyStore {
     terrain_seed: u64,
+    worldgen: MorkWorldgen,
     table: MorkBlockTable,
     /// Where each column's record is in `records`.
     index: PosTable<u32>,
@@ -133,10 +134,11 @@ pub struct SkyStore {
 
 impl SkyStore {
     /// A store with room for `capacity` columns, all allocated now.
-    pub fn new(terrain_seed: u64, table: MorkBlockTable, capacity: usize) -> Self {
+    pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, table: MorkBlockTable, capacity: usize) -> Self {
         let record = || Record { column: ColumnPos::new(0, 0), version: 0, hash: 0, heights: Box::new([SEEDED; AREA]) };
         Self {
             terrain_seed,
+            worldgen,
             table,
             index: PosTable::new(capacity),
             records: (0..capacity).map(|_| record()).collect(),
@@ -188,7 +190,7 @@ impl SkyStore {
         let slot = self.index.get(column.key()).map(|slot| slot as usize);
         let current = match slot.map(|slot| self.records[slot].heights[index]) {
             Some(top) if top != SEEDED => top,
-            _ => column_top(self.terrain_seed, at.x, at.z, &self.table),
+            _ => column_top(&self.worldgen, self.terrain_seed, at.x, at.z, &self.table),
         };
         let top = if opaque {
             current.max(at.y)
@@ -214,7 +216,7 @@ impl SkyStore {
         let (column, x, z) = (at.chunk().column(), at.x, at.z);
         topmost_below(
             at.y,
-            column_top(self.terrain_seed, x, z, &self.table),
+            column_top(&self.worldgen, self.terrain_seed, x, z, &self.table),
             |chunk_y| world.edited_state(ChunkPos::new(column.x, chunk_y, column.z)).is_some(),
             |y| self.table.opaque(world.block(VoxelPos::new(x, y, z))),
         )
@@ -236,11 +238,15 @@ impl SkyStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::shipped_blocks;
-    use crate::world::block::{AIR, GLASS, STONE};
+    use crate::content::tests_support::{test_block, test_world};
+    use crate::world::block::AIR;
     use crate::world::worldgen::{Generator, surface_height};
 
     const SEED: u64 = 9;
+
+    fn worldgen() -> MorkWorldgen {
+        test_world().worldgen
+    }
 
     fn heights(tops: &[(usize, i32)]) -> Heights {
         let mut heights = [SEEDED; AREA];
@@ -295,10 +301,10 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            let table = shipped_blocks();
+            let table = test_world().table();
             Self {
-                world: ChunkStore::new(SEED, 16),
-                sky: SkyStore::new(SEED, table, 16),
+                world: ChunkStore::new(SEED, worldgen(), table.kinds, 16),
+                sky: SkyStore::new(SEED, worldgen(), table, 16),
                 table,
                 generator: Generator::new(),
             }
@@ -307,7 +313,7 @@ mod tests {
         fn set(&mut self, at: VoxelPos, block: BlockId) -> Option<ColumnEdit> {
             let old = self.world.block(at);
             let generator = &mut self.generator;
-            let unedited = |blocks: &mut _| generator.generate_chunk(SEED, at.chunk(), blocks);
+            let unedited = |blocks: &mut _| generator.generate_chunk(&worldgen(), SEED, at.chunk(), blocks);
             self.world.edit(at, block, unedited).expect("the edit is allowed")?;
             self.sky.edit(at, old, block, &self.world)
         }
@@ -316,7 +322,7 @@ mod tests {
         fn top(&self, x: i32, z: i32) -> i32 {
             let at = VoxelPos::new(x, 0, z);
             let held = self.sky.heights(at.chunk().column()).map(|heights| heights[at.column_index()]);
-            held.filter(|top| *top != SEEDED).unwrap_or_else(|| column_top(SEED, x, z, &self.table))
+            held.filter(|top| *top != SEEDED).unwrap_or_else(|| column_top(&worldgen(), SEED, x, z, &self.table))
         }
     }
 
@@ -324,16 +330,20 @@ mod tests {
     fn a_roof_raises_a_height_and_taking_it_away_gives_the_ground_back() {
         let mut rig = Rig::new();
         let (x, z) = (5, 6);
-        let ground = column_top(SEED, x, z, &rig.table);
+        let ground = column_top(&worldgen(), SEED, x, z, &rig.table);
         let column = VoxelPos::new(x, 0, z).chunk().column();
         assert_eq!(rig.sky.state(column), UNTOUCHED);
 
         let roof = VoxelPos::new(x, ground + 40, z);
-        let raised = rig.set(roof, STONE).expect("a roof raises the height");
+        let raised = rig.set(roof, test_block("stone")).expect("a roof raises the height");
         assert_eq!((raised.version, raised.top), (1, roof.y));
         assert_eq!(rig.sky.state(column), ColumnState { version: 1, hash: raised.hash });
-        assert_eq!(rig.set(VoxelPos::new(x, ground + 20, z), STONE), None, "below the top changes nothing");
-        assert_eq!(rig.set(VoxelPos::new(x, ground + 50, z), GLASS), None, "glass lets the sky through");
+        assert_eq!(
+            rig.set(VoxelPos::new(x, ground + 20, z), test_block("stone")),
+            None,
+            "below the top changes nothing"
+        );
+        assert_eq!(rig.set(VoxelPos::new(x, ground + 50, z), test_block("glass")), None, "glass lets the sky through");
 
         let lowered = rig.set(roof, AIR).expect("the roof was the top");
         assert_eq!((lowered.version, lowered.top), (2, ground + 20), "the next opaque voxel down");
@@ -374,10 +384,10 @@ mod tests {
     fn a_roof_over_a_hollow_finds_the_next_floor_down() {
         let mut rig = Rig::new();
         let (x, z) = (5, 6);
-        let ground = column_top(SEED, x, z, &rig.table);
+        let ground = column_top(&worldgen(), SEED, x, z, &rig.table);
         let (floor, roof) = (ground + 300, ground + 900);
-        rig.set(VoxelPos::new(x, floor, z), STONE);
-        rig.set(VoxelPos::new(x, roof, z), STONE);
+        rig.set(VoxelPos::new(x, floor, z), test_block("stone"));
+        rig.set(VoxelPos::new(x, roof, z), test_block("stone"));
         let lowered = rig.set(VoxelPos::new(x, roof, z), AIR).expect("the roof was the top");
         assert_eq!(lowered.top, floor);
         rig.set(VoxelPos::new(x, floor, z), AIR).expect("the floor was the top");
@@ -398,7 +408,7 @@ mod tests {
         for _ in 0..300 {
             let (x, z) = (next(20), next(20));
             let y = surface_height(SEED, x, z) + next(9) - 4;
-            let block = [AIR, STONE, GLASS][next(3) as usize];
+            let block = [AIR, test_block("stone"), test_block("glass")][next(3) as usize];
             rig.set(VoxelPos::new(x, y, z), block);
             touched.push((x, z));
         }

@@ -18,11 +18,11 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
 use mork_core::movement::Solids;
-use mork_core::world::block::{BlockId, is_solid};
+use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::table::PosTable;
-use mork_core::world::worldgen::Generator;
+use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::generation::{Job, Jobs};
@@ -85,10 +85,10 @@ impl Loads {
     }
 
     /// Generation thread: builds the chunk the sim left in the slot, and gives the slot back.
-    pub(crate) fn build(&self, slot: usize, generator: &mut Generator, seed: u64) {
+    pub(crate) fn build(&self, slot: usize, generator: &mut Generator, worldgen: &MorkWorldgen, seed: u64) {
         let mut load = self.load(slot);
         let pos = load.pos;
-        generator.generate_chunk(seed, pos, &mut load.blocks);
+        generator.generate_chunk(worldgen, seed, pos, &mut load.blocks);
         // Under the lock the sim waits on, so that it is either not yet checking or already asleep.
         self.0[slot].handoff.pass_to(Phase::Done);
         self.0[slot].built.notify_all();
@@ -122,6 +122,8 @@ pub(crate) struct Residency {
     settled: bool,
     /// Where the search for a place to give went on from, so that it is not made from the start each time.
     cursor: usize,
+    /// Which blocks stop an actor.
+    table: MorkBlockTable,
 }
 
 /// The chunks that are `ring` chunks from `centre` in the box that reaches `reach`.
@@ -147,7 +149,8 @@ fn around(centre: ChunkPos, reach: (i32, i32)) -> impl Iterator<Item = ChunkPos>
 
 impl Residency {
     /// A pool of `places` chunks for `seats` players, all allocated now, that may have `slots`
-    /// chunks on their way, each held `load_ticks` after it is sent.
+    /// chunks on their way, each held `load_ticks` after it is sent, of a world whose blocks
+    /// `table` says.
     pub(crate) fn new(
         places: usize,
         seats: usize,
@@ -155,6 +158,7 @@ impl Residency {
         reach: (i32, i32),
         loads_per_tick: usize,
         load_ticks: u64,
+        table: MorkBlockTable,
     ) -> Self {
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
@@ -167,6 +171,7 @@ impl Residency {
             moved: true,
             settled: false,
             cursor: 0,
+            table,
         }
     }
 
@@ -356,7 +361,7 @@ impl Residency {
 impl Solids for Residency {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         // The world's edge and what is not held both stop an actor.
-        self.block(VoxelPos::new(voxel[0], voxel[1], voxel[2])).is_none_or(is_solid)
+        self.block(VoxelPos::new(voxel[0], voxel[1], voxel[2])).is_none_or(|block| self.table.solid(block))
     }
 }
 
@@ -365,10 +370,15 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use crate::block::{test_block, test_world};
     use mork_core::world::store::generated_chunk;
     use mork_core::world::worldgen::block_at;
 
     const SEED: u64 = 7;
+
+    fn worldgen() -> &'static MorkWorldgen {
+        &test_world().worldgen
+    }
 
     fn centre() -> ChunkPos {
         ChunkPos::new(2, 1, -3)
@@ -393,8 +403,16 @@ mod tests {
         fn slow(places: usize, seats: usize, loads_per_tick: usize, load_ticks: u64) -> Self {
             let slots = 8;
             Self {
-                residency: Residency::new(places, seats, slots, (1, 1), loads_per_tick, load_ticks),
-                store: ChunkStore::new(SEED, 4),
+                residency: Residency::new(
+                    places,
+                    seats,
+                    slots,
+                    (1, 1),
+                    loads_per_tick,
+                    load_ticks,
+                    test_world().table(),
+                ),
+                store: ChunkStore::new(SEED, *worldgen(), test_world().table().kinds, 4),
                 loads: Loads::new(slots),
                 jobs: Jobs::new(slots),
                 generator: Generator::new(),
@@ -407,7 +425,7 @@ mod tests {
             self.tick += 1;
             self.residency.keep(self.tick, &self.store, &self.loads, &self.jobs);
             while let Some(Job::Load { slot }) = self.jobs.take() {
-                self.loads.build(slot as usize, &mut self.generator, SEED);
+                self.loads.build(slot as usize, &mut self.generator, worldgen(), SEED);
             }
         }
 
@@ -452,7 +470,7 @@ mod tests {
                             if slow {
                                 thread::sleep(std::time::Duration::from_millis(5));
                             }
-                            loads.build(slot as usize, &mut generator, SEED);
+                            loads.build(slot as usize, &mut generator, worldgen(), SEED);
                         }
                     };
                     // The slow thread leaves the sim waiting at the boundary a chunk falls due.
@@ -475,7 +493,10 @@ mod tests {
         let probe = centre().voxel(5);
         assert!(rig.residency.solid([probe.x, probe.y, probe.z]), "not held yet");
         rig.ticks_until_held_around(centre());
-        assert_eq!(rig.residency.solid([probe.x, probe.y, probe.z]), is_solid(block_at(SEED, probe)));
+        assert_eq!(
+            rig.residency.solid([probe.x, probe.y, probe.z]),
+            test_world().table().solid(block_at(worldgen(), SEED, probe))
+        );
         assert!(rig.residency.solid([probe.x + 1000, probe.y, probe.z]), "not held");
         assert!(rig.residency.solid([0, mork_core::world::coords::MIN_Y - 1, 0]), "below the world");
     }
@@ -554,7 +575,7 @@ mod tests {
         rig.ticks_until_held_around(centre());
         let mut copy = air();
         assert!(rig.residency.copy(centre(), &mut copy));
-        assert_eq!(*copy, *generated_chunk(SEED, centre()));
+        assert_eq!(*copy, *generated_chunk(worldgen(), SEED, centre()));
         assert!(!rig.residency.copy(ChunkPos::new(40, 1, 40), &mut copy));
     }
 
@@ -564,7 +585,7 @@ mod tests {
         rig.residency.centre(0, Some(centre()));
         rig.ticks_until_held_around(centre());
         let at = centre().voxel(100);
-        rig.residency.edited(centre(), 100, mork_core::world::block::STONE);
+        rig.residency.edited(centre(), 100, test_block("stone"));
         assert!(rig.residency.solid([at.x, at.y, at.z]));
         rig.residency.edited(centre(), 100, mork_core::world::block::AIR);
         assert!(!rig.residency.solid([at.x, at.y, at.z]));
@@ -577,8 +598,8 @@ mod tests {
         rig.tick();
         let at = centre().voxel(100);
         let generator = &mut rig.generator;
-        let unedited = |blocks: &mut _| generator.generate_chunk(SEED, centre(), blocks);
-        rig.store.edit(at, mork_core::world::block::STONE, unedited).expect("the edit is allowed");
+        let unedited = |blocks: &mut _| generator.generate_chunk(worldgen(), SEED, centre(), blocks);
+        rig.store.edit(at, test_block("stone"), unedited).expect("the edit is allowed");
         rig.ticks_until_held_around(centre());
         assert!(rig.residency.solid([at.x, at.y, at.z]));
     }
