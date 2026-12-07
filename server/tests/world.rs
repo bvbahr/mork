@@ -956,7 +956,11 @@ mod dig {
     /// what it looks at, by turns, looking a different way each time.
     fn build_of(client: &mut ScriptedClient, turn: usize, placed: u16) -> Option<Build> {
         let aim = client.aim(AIMS[(turn / 2) % AIMS.len()])?;
-        if turn.is_multiple_of(2) { Some(Build::breaking(aim.hit)) } else { Some(Build::placing(aim.before?, placed)) }
+        if turn.is_multiple_of(2) {
+            Some(Build::Break { at: aim.hit })
+        } else {
+            Some(Build::Place { at: aim.before?, block: placed })
+        }
     }
 
     /// Pumps until every client holds, drawn, each of the `touched` chunks as the server has it,
@@ -1009,14 +1013,14 @@ mod dig {
                 if let Some(build) = build_of(client, round + 2 * seat, placed) {
                     client.build(build);
                     sent += 1;
-                    let chunk = build.at.chunk();
+                    let chunk = build.at().chunk();
                     touched.insert([chunk.x, chunk.y, chunk.z]);
                 }
             }
             let taken = wait_for(
                 "the server to take the builds",
                 || server.stats(),
-                |stats| stats.edits_applied + stats.builds_ignored == sent,
+                |stats| stats.edits_applied + stats.builds_ignored() == sent,
             );
             assert!(taken.edits_applied > before, "round {round} changed nothing");
             settle(&mut clients, &server, &touched, "a round of builds");
@@ -1042,7 +1046,7 @@ mod dig {
              the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; tick work {}; \
              {} missed ticks",
             stats.edits_applied,
-            stats.builds_ignored,
+            stats.builds_ignored(),
             touched.len(),
             seen.edits_applied,
             seen.refetches,
@@ -1101,7 +1105,7 @@ mod dig {
             "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
              {} ignored; {busiest} kbit/s to the busiest; tick work {}; off-tick work {}; inputs late {}, refused {}; \
              {} missed ticks",
-            stats.builds_ignored,
+            stats.builds_ignored(),
             stats.busy,
             stats.world_work,
             stats.inputs_late,

@@ -53,8 +53,8 @@ const OPERATOR_EDITS: u64 = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// A height, in voxels, in the second chunk up, above the terrain of the places the walk edits.
 const ABOVE_GROUND: i32 = 30;
-/// Voxels above the one a player stands on that are clear of its head and within its reach.
-const ABOVE_HEAD: i32 = 6;
+/// Where a player looks to place a block: at the ground a step ahead of it.
+const LOOKING_DOWN: [f32; 3] = [0.6, -1.0, 0.0];
 /// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
 /// its neighbours.
 const MESHED_EDGE: i32 = 3;
@@ -167,12 +167,14 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
             walk_to(client, x);
             floor = floor.min(group_live_bytes(Group::Network));
         }
-        // Each player breaks the ground it stands on and places a block above its head, which the
-        // sim judges and applies as it does the operator's.
+        // Each player breaks the ground it stands on and places a block against the ground it
+        // looks at, which the sim judges and applies as it does the operator's.
         for client in &mut clients {
             let [x, y, z] = client.player().position.moved([0.0, -0.25, 0.0]).expect("near").voxel();
-            client.build(Build::breaking(VoxelPos::new(x, y, z)));
-            client.build(Build::placing(VoxelPos::new(x, y + ABOVE_HEAD, z), STONE));
+            client.build(Build::Break { at: VoxelPos::new(x, y, z) });
+            if let Some(at) = client.aim(LOOKING_DOWN).and_then(|aim| aim.before) {
+                client.build(Build::Place { at, block: STONE });
+            }
         }
         let until = Instant::now() + SPAN;
         while Instant::now() < until {
@@ -199,7 +201,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         stats.edits_applied > OPERATOR_EDITS * u64::from(SPANS),
         "no player's build changed the world: {} edits applied, {} builds ignored",
         stats.edits_applied,
-        stats.builds_ignored
+        stats.builds_ignored()
     );
     for (client, from) in clients.iter_mut().zip(&started_at) {
         let [dx, _, dz] = from.to(&client.player().position);

@@ -173,7 +173,6 @@ impl Pilot {
 #[cfg(test)]
 mod tests {
     use mork_core::world::VoxelPos;
-    use mork_core::world::block::AIR;
 
     use super::*;
 
@@ -189,7 +188,7 @@ mod tests {
     }
 
     fn build(seq: u32) -> Build {
-        Build { at: VoxelPos::new(i32::try_from(seq).expect("few"), 0, 0), block: AIR }
+        Build::Break { at: VoxelPos::new(i32::try_from(seq).expect("few"), 0, 0) }
     }
 
     fn intent(pilot: &mut Pilot, tick: u64) -> MoveInput {

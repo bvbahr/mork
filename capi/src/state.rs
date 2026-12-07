@@ -262,8 +262,8 @@ impl MorkBuild {
         let [x, y, z] = self.at;
         let at = VoxelPos::new(x, y, z);
         match self.place {
-            0 => Some(Build::breaking(at)),
-            1 if u32::from(self.block) < KINDS && is_solid(self.block) => Some(Build::placing(at, self.block)),
+            0 => Some(Build::Break { at }),
+            1 if u32::from(self.block) < KINDS && is_solid(self.block) => Some(Build::Place { at, block: self.block }),
             _ => None,
         }
     }

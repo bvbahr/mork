@@ -450,13 +450,18 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// An input's build, `None` within when it has none; one it has not must be zeroed.
+    /// An input's build, `None` within when it has none; what it does not name must be zeroed.
     // The outer `None` is the reader's malformed, as every read's is.
     #[allow(clippy::option_option)]
     fn build(&mut self) -> Option<Option<Build>> {
-        let present = self.flag()?;
-        let build = Build { at: VoxelPos::new(self.i32()?, self.i32()?, self.i32()?), block: self.u16()? };
-        (present || build == NO_BUILD).then_some(present.then_some(build))
+        let (kind, at, block) = (self.u8()?, VoxelPos::new(self.i32()?, self.i32()?, self.i32()?), self.u16()?);
+        let unnamed = VoxelPos::new(0, 0, 0);
+        match kind {
+            NO_BUILD if at == unnamed && block == 0 => Some(None),
+            BREAK if block == 0 => Some(Some(Build::Break { at })),
+            PLACE => Some(Some(Build::Place { at, block })),
+            _ => None,
+        }
     }
 
     fn actors_header(&mut self) -> Option<(ActorsHeader, usize)> {
@@ -541,14 +546,20 @@ fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     }
 }
 
-/// An input's build: whether there is one, its voxel and its block. An input without one carries
-/// the same bytes, zeroed, so that an input's length is the tag's.
+/// An input's build: what it does, its voxel and the block it places. What a build does not name
+/// is carried zeroed, so that an input's length is the tag's.
 const BUILD_BYTES: usize = 1 + 3 * 4 + 2;
-const NO_BUILD: Build = Build { at: VoxelPos::new(0, 0, 0), block: 0 };
+const NO_BUILD: u8 = 0;
+const BREAK: u8 = 1;
+const PLACE: u8 = 2;
 
 fn put_build(out: &mut impl BufMut, build: Option<Build>) {
-    let Build { at, block } = build.unwrap_or(NO_BUILD);
-    out.put_u8(u8::from(build.is_some()));
+    let (kind, at, block) = match build {
+        None => (NO_BUILD, VoxelPos::new(0, 0, 0), 0),
+        Some(Build::Break { at }) => (BREAK, at, 0),
+        Some(Build::Place { at, block }) => (PLACE, at, block),
+    };
+    out.put_u8(kind);
     for axis in [at.x, at.y, at.z] {
         out.put_i32_le(axis);
     }
@@ -971,9 +982,15 @@ mod tests {
                 seq: u32::MAX,
                 tick: u64::MAX,
                 input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, jump: true },
-                build: Some(Build { at: VoxelPos::new(i32::MIN, -1, i32::MAX), block: BlockId::MAX }),
+                build: Some(Build::Place { at: VoxelPos::new(i32::MIN, -1, i32::MAX), block: BlockId::MAX }),
             },
             Message::Input { seq: 1, tick: 2, input: MoveInput::default(), build: None },
+            Message::Input {
+                seq: 3,
+                tick: 4,
+                input: MoveInput::default(),
+                build: Some(Build::Break { at: VoxelPos::new(5, i32::MIN, -6) }),
+            },
             Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
             Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
             Message::Declined { reason: JoinRefusal::FullContent },
@@ -1121,21 +1138,30 @@ mod tests {
     }
 
     #[test]
-    fn an_input_with_a_flag_that_is_not_one_is_refused() {
+    fn an_input_with_a_flag_or_a_build_that_is_not_one_is_refused() {
         let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
         let (jump, build) = (input.len() - BUILD_BYTES - 1, input.len() - BUILD_BYTES);
-        for flag in [jump, build] {
+        for (at, byte) in [(jump, 2), (build, PLACE + 1)] {
             let mut bytes = input.clone();
-            bytes[flag] = 2;
+            bytes[at] = byte;
             assert_eq!(Message::decode(&bytes), None);
         }
     }
 
     #[test]
-    fn an_input_that_names_a_voxel_or_a_block_without_a_build_is_refused() {
-        let mut input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
-        *input.last_mut().expect("not empty") = 1;
-        assert_eq!(Message::decode(&input), None);
+    fn an_input_that_names_what_its_build_does_not_is_refused() {
+        let input = |build| Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build }.encode();
+        let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0) });
+        // The last two bytes are the block, and the four before them the voxel's z.
+        for (what, mut bytes, from_end) in [
+            ("a voxel without a build", input(None), 3),
+            ("a block without a build", input(None), 1),
+            ("a block that a break places", input(breaking), 1),
+        ] {
+            let at = bytes.len() - from_end;
+            bytes[at] = 1;
+            assert_eq!(Message::decode(&bytes), None, "{what}");
+        }
     }
 
     #[test]
