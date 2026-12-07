@@ -75,6 +75,11 @@ impl Denied {
     }
 }
 
+/// Whether an actor may place `block`: one the world has, that fills its voxel.
+pub fn placeable(block: BlockId) -> bool {
+    u32::from(block) < KINDS && is_solid(block)
+}
+
 /// From where `actor` stands to the middle of the voxel, in metres.
 fn to_centre(actor: &ActorState, at: VoxelPos) -> [f32; 3] {
     actor.position.to(&MorkPosition::of_voxel_centre([at.x, at.y, at.z]))
@@ -123,7 +128,7 @@ pub fn judge<'a>(
 ) -> Result<BlockId, Denied> {
     let at = build.at();
     if let Build::Place { block, .. } = build
-        && !(u32::from(block) < KINDS && is_solid(block))
+        && !placeable(block)
     {
         return Err(Denied::Unplaceable);
     }

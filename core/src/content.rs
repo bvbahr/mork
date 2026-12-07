@@ -11,11 +11,12 @@ use serde::{Deserialize, Deserializer};
 
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
+use crate::build::placeable;
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
 use crate::session::MAX_MESH_PAGES;
 use crate::world::ChunkPos;
-use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES, is_solid};
+use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES};
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use crate::world::light::MAX_LIGHT;
 
@@ -809,9 +810,9 @@ impl Content for ClientContent {
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
-        if !is_solid(self.controls.place_block) {
-            let name = NAMES[usize::from(self.controls.place_block)];
-            return Err(format!("controls.place_block {name} fills no voxel, so placing it would place nothing"));
+        if !placeable(self.controls.place_block) {
+            let name = NAMES.get(usize::from(self.controls.place_block)).copied().unwrap_or("of none the world has");
+            return Err(format!("controls.place_block {name} is no block a player can place"));
         }
         between("world.mesh_pages", self.world.mesh_pages, 1, MAX_MESH_PAGES)?;
         // The cube's columns and the ring around it, which its edge chunks are lit from.

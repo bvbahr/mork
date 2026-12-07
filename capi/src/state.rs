@@ -28,7 +28,7 @@ use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError}
 use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::{KINDS, MorkBlockTable, is_solid};
+use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
@@ -266,7 +266,7 @@ impl MorkBuild {
         let at = VoxelPos::new(x, y, z);
         match self.place {
             0 => Some(Build::Break { at }),
-            1 if u32::from(self.block) < KINDS && is_solid(self.block) => Some(Build::Place { at, block: self.block }),
+            1 if build::placeable(self.block) => Some(Build::Place { at, block: self.block }),
             _ => None,
         }
     }
