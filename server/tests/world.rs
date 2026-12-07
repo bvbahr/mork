@@ -361,7 +361,7 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     const TICKS: u64 = 30;
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.input_ring = 1;
-        content.capacity.answers_in_flight = 1;
+        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (1, 1);
         content.world.stream_kbit_per_s = 50;
         content
     });

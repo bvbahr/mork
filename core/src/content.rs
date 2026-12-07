@@ -492,9 +492,10 @@ pub struct ServerWorldContent {
     /// The most requests the sim takes from the operator's desk in one tick, so that a flood of
     /// edits makes the desk wait and never the tick overrun.
     pub desk_requests_per_tick: u32,
-    /// The most answers the sim starts for one client in a tick. A client may have many more in
-    /// flight, so that a view fills fast, but players who open their views together would
-    /// otherwise start all of theirs in one tick, which the tick's budget does not hold.
+    /// The most answers the sim starts in a tick, shared among the clients that ask. A client may
+    /// have many more in flight, so that a lone player's view fills fast, but players who open
+    /// their views together would otherwise start all of theirs in one tick, which the tick's
+    /// budget does not hold.
     pub answers_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,

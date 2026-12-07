@@ -424,8 +424,21 @@ impl Sim {
         let seats = self.clients.len();
         let first = usize::try_from(tick % seats as u64).expect("a seat count fits");
         let order = |turn: usize| (first + turn) % seats;
+        // The answers the tick may start are shared among the clients that hold a seat, in this
+        // tick's order: what one leaves of its share goes to the ones after it.
+        let mut answers = shared.options.content.world.answers_per_tick;
+        let occupied = self.clients.iter().filter(|client| client.seat == Seat::Occupied).count();
+        let mut sharing = u32::try_from(occupied).expect("a seat count fits");
         for turn in 0..seats {
-            self.take_asks(order(turn), shared, tick);
+            let seat = order(turn);
+            let share = if self.clients[seat].seat == Seat::Occupied {
+                let share = answers.div_ceil(sharing);
+                sharing -= 1;
+                share
+            } else {
+                0
+            };
+            answers -= self.take_asks(seat, shared, tick, share);
         }
         self.keep_residency(tick, shared);
         for turn in 0..seats {
@@ -557,7 +570,8 @@ impl Sim {
 
     /// Takes what the client asked since the last tick: the chunks it wants answered, and the
     /// inputs its player is to apply.
-    fn take_asks(&mut self, seat: usize, shared: &Shared, tick: u64) {
+    /// Takes what the client asked, starting at most `answers` answers; says how many it started.
+    fn take_asks(&mut self, seat: usize, shared: &Shared, tick: u64, answers: u32) -> u32 {
         let lane = &shared.lanes[seat];
         if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
             self.clients[seat].seat = Seat::Leaving;
@@ -569,12 +583,16 @@ impl Sim {
             }
         }
         match self.clients[seat].seat {
-            Seat::Vacant => {}
-            Seat::Leaving => self.release(seat, lane, shared, tick),
+            Seat::Vacant => 0,
+            Seat::Leaving => {
+                self.release(seat, lane, shared, tick);
+                0
+            }
             Seat::Occupied => {
                 self.reclaim(seat, lane);
-                self.apply_wants(seat, lane, shared);
+                let started = self.apply_wants(seat, lane, shared, answers);
                 self.take_moves(seat, lane, shared, tick);
+                started
             }
         }
     }
@@ -692,10 +710,10 @@ impl Sim {
     /// needs no answer, and is followed no longer from here. A want with no
     /// answer slot to put its answer in waits for the next tick, and the ring behind it fills:
     /// the network task then stops reading the client's control stream. So do the wants behind
-    /// the tick's last answer started, which content caps (`world.answers_per_tick`).
-    fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared) {
+    /// the last of the `answers` it may start this tick. Says how many it started.
+    fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared, answers: u32) -> u32 {
         let mut popped = false;
-        let mut starts = shared.options.content.world.answers_per_tick;
+        let mut starts = answers;
         while starts > 0 {
             let want = match self.clients[seat].held.take() {
                 Some(want) => want,
@@ -738,6 +756,7 @@ impl Sim {
         if popped {
             lane.want_room.notify_one();
         }
+        answers - starts
     }
 
     /// Follows the chunk and starts its answer in the slot: built by a generation thread, or
@@ -1256,12 +1275,11 @@ mod tests {
         assert!(followed.iter().all(|subscription| subscription.base_hash.is_none()));
     }
 
-    /// Eight players who open their views together each start no more answers a tick than content
-    /// allows, chunks and columns alike, and the rest are started at the ticks after, in order.
-    #[test]
-    fn a_tick_starts_no_more_answers_for_a_client_than_content_allows() {
-        const PER_TICK: u32 = 5;
-        let options = shipped_options(|content| content.world.answers_per_tick = PER_TICK);
+    /// The answers a tick may start, chunks and columns alike, when `seats` clients each ask for
+    /// the same twelve at once: what each had started after each tick, until all are, every
+    /// client's being the first of what it asked for, in order.
+    fn started_per_tick(seats: usize, per_tick: u32) -> Vec<Vec<usize>> {
+        let options = shipped_options(|content| content.world.answers_per_tick = per_tick);
         let Block { shared, mut sim, .. } = Block::allocate(&options);
         let wants: Vec<Want> = (0..12)
             .map(|x| {
@@ -1269,26 +1287,46 @@ mod tests {
                 if x % 3 == 0 { Want::Column(pos.column()) } else { Want::Chunk { pos, full: false } }
             })
             .collect();
-        for seat in 0..sim.clients.len() {
+        for seat in 0..seats {
             sim.clients[seat].seat = Seat::Occupied;
             for &want in &wants {
                 assert!(shared.lanes[seat].wants.push(want));
             }
         }
-        let started =
-            |sim: &Sim, seat: usize| sim.clients[seat].answering.iter().flatten().copied().collect::<Vec<_>>();
-        let (per_tick, mut tick) = (PER_TICK as usize, 0);
-        while started(&sim, 0).len() < wants.len() {
-            tick += 1;
+        let mut ticks = Vec::new();
+        for tick in 1.. {
             sim.run_tick(&shared, tick);
-            let most = wants.len().min(per_tick * usize::try_from(tick).expect("few"));
-            for seat in 0..sim.clients.len() {
-                let mut answering = started(&sim, seat);
-                answering.sort_by_key(|want| wants.iter().position(|of| of == want));
-                assert_eq!(answering, wants[..most], "seat {seat} at tick {tick}");
+            let started: Vec<usize> = (0..seats)
+                .map(|seat| {
+                    let mut answering: Vec<_> = sim.clients[seat].answering.iter().flatten().copied().collect();
+                    answering.sort_by_key(|want| wants.iter().position(|of| of == want));
+                    assert_eq!(answering, wants[..answering.len()], "seat {seat} at tick {tick}");
+                    answering.len()
+                })
+                .collect();
+            let done = started.iter().all(|&started| started == wants.len());
+            ticks.push(started);
+            if done {
+                break;
             }
         }
-        assert_eq!(tick, wants.len().div_ceil(per_tick) as u64);
+        ticks
+    }
+
+    /// Eight players who open their views together share the answers a tick may start, and the
+    /// rest are started at the ticks after; a lone player has them all.
+    #[test]
+    fn a_tick_starts_no_more_answers_than_content_allows_shared_among_the_clients() {
+        const PER_TICK: u32 = 20;
+        let eight = started_per_tick(8, PER_TICK);
+        let mut before = vec![0; 8];
+        for started in &eight {
+            let this_tick: usize = started.iter().zip(&before).map(|(now, then)| now - then).sum();
+            assert!(this_tick <= PER_TICK as usize, "{this_tick} answers started in one tick: {eight:?}");
+            assert!(this_tick > 0, "a tick started none while clients waited: {eight:?}");
+            before.clone_from(started);
+        }
+        assert_eq!(started_per_tick(1, PER_TICK), [[12]], "a lone player is not held to a share");
     }
 
     #[test]
