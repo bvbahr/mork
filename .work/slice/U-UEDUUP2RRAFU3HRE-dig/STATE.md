@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Opus review of slice/dig running; then fix its findings, run the suite on the merged result, merge and push. Criterion 4 (the owner and a second player on the LAN) gates the close.
+The worker is fixing the Opus review's findings on slice/dig (edit budget on builds, Build as an enum, core-owned aim, smaller ones); then the suite on the merged result, merge and push. The line-of-sight and adjacency rule is the owner's call on /opt/coding/share/mork/drive-calls/2026-12-07-dig-rules.ask.json and does not hold the merge. Criterion 4 (the owner and a second player on the LAN) gates the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,3 +57,4 @@ Opus review of slice/dig running; then fix its findings, run the suite on the me
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
+- 2026-12-07 Opus review: no must-fix; ten findings, nine going into the branch, one (builds never fold) recorded on D-WOOMKLKSYA4SIZUH
