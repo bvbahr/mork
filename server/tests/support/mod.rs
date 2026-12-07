@@ -423,9 +423,13 @@ impl Drop for ScriptedClient {
 /// The secret seed the scenarios' servers run on; no scenario depends on its value.
 const TEST_SECRET_SEED: u64 = 0x5eed;
 
+pub fn shipped_server_content() -> ServerContent {
+    ServerContent::load(&content_folder()).expect("the shipped content loads")
+}
+
 /// How many of the operators' requests the shipped content has a server take in a tick.
 pub fn desk_requests_per_tick() -> u32 {
-    ServerContent::load(&content_folder()).expect("the shipped content loads").world.desk_requests_per_tick
+    shipped_server_content().world.desk_requests_per_tick
 }
 
 /// A server on a free local port with the given tick rate and link conditions.

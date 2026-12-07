@@ -909,3 +909,92 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
 fn is_drawn(world: &MorkWorldStats) -> bool {
     world.view_meshed == world.view_chunks
 }
+
+/// Join to a playable view on a LAN (D-CBCY4M2MH23FPM7A).
+const JOIN_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long each player took from asking to join to the server's welcome, and to standing on held
+/// ground; all join at once, and trust a server new to them as soon as they are asked.
+struct Joined {
+    welcomed: Vec<Duration>,
+    landed: Vec<Duration>,
+}
+
+fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
+    let started = Instant::now();
+    for player in players.iter_mut() {
+        player.connect(server.local_addr());
+    }
+    let mut welcomed = vec![None; players.len()];
+    let mut landed = vec![None; players.len()];
+    while landed.iter().any(Option::is_none) {
+        assert!(started.elapsed() < STEP_LIMIT, "the players did not all land: {landed:?}");
+        for (n, player) in players.iter_mut().enumerate() {
+            let view = player.view();
+            let (state, on_ground) = (view.state, view.player.tick > 0 && view.player.grounded);
+            match state {
+                MorkConnState::Trusting => player.trust(true),
+                MorkConnState::Connected => {
+                    welcomed[n] = welcomed[n].or_else(|| Some(started.elapsed()));
+                    if on_ground {
+                        landed[n] = landed[n].or_else(|| Some(started.elapsed()));
+                    }
+                }
+                MorkConnState::Connecting => {}
+                other => panic!("player {n} did not join: {other:?}"),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Joined { welcomed: welcomed.into_iter().flatten().collect(), landed: landed.into_iter().flatten().collect() }
+}
+
+/// The block's bytes for the shipped content with `more` added to its capacities for players, the
+/// actors they play and the characters kept for them.
+fn block_with(more_seats: u32, more_characters: u32) -> usize {
+    let mut content = support::shipped_server_content();
+    content.capacity.players += more_seats;
+    content.capacity.actors += more_seats;
+    content.capacity.characters += more_characters;
+    mork_server::block_bytes(&content)
+}
+
+/// What a join costs the shipped server's players: as strangers, who are asked about its key and
+/// connect again once they trust it, and as players it knows, who come back to their characters.
+/// The server's memory for them is in its block, sized from its capacities, which is reported
+/// beside it per seat and per character kept.
+#[test]
+fn eight_players_join_within_the_budget_as_strangers_and_as_known_players() {
+    const PLAYERS: usize = 8;
+    let server = start_server(TICK_HZ, None);
+    let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
+    let strangers = join_together(&server, &mut players);
+    for player in &mut players {
+        player.disconnect();
+    }
+    for player in &mut players {
+        player.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    }
+    wait_for("every seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    let known = join_together(&server, &mut players);
+    let stats = server.stop();
+
+    let most = |took: &[Duration]| took.iter().max().copied().unwrap_or_default();
+    let block = block_with(0, 0);
+    println!(
+        "join: {PLAYERS} players at once, as strangers welcomed within {:?} and landed within {:?}; as known players \
+         welcomed within {:?} and landed within {:?}; server block {block} bytes, {} more a seat and {} more a \
+         character kept; tick work {}",
+        most(&strangers.welcomed),
+        most(&strangers.landed),
+        most(&known.welcomed),
+        most(&known.landed),
+        block_with(1, 0) - block,
+        block_with(0, 1) - block,
+        stats.busy,
+    );
+    assert_eq!(stats.sessions_started, 2 * PLAYERS as u64, "a stranger's question costs the server no session");
+    for joined in [&strangers, &known] {
+        assert!(most(&joined.landed) <= JOIN_LIMIT, "a join took {:?}", joined.landed);
+    }
+}
