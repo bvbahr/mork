@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -59,41 +59,43 @@ Criterion 4 met by the owner in play (two clients, one workstation, LAN). Next: 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: the actors' view rows are grouped by kind and include remote players, so a client system never assumes its own actors come first (crowd.c glanced at other players)
-- [ ] learning: this host's mise config has no MORK_DEPLOY_HOST, so mise run deploy exits 2 until it is set
-- [ ] backlog: mouse look; looking is arrow keys only
-- [ ] backlog: highlight the aimed block
-- [ ] backlog: a build on a refused input is counted only as inputs_refused
-- [ ] backlog: the window client ends after visit.ticks unless --ticks is given; play should be open-ended
-- [ ] backlog: commit a two-client scenario script
-- [ ] backlog: (perf) a denser scripted build pattern in dig.sh to stress remesh and upload; B-F6MSKIKCY23PY5YI stays the tick's largest single cost at 5.0 ms
-- [ ] process: the suite hides the dig lines of passing tests, so scenario numbers show only in the rob1 world log
-- [ ] perf: tick and frame measured while editing; sim thread allocation-free with builds; one build per player per tick. Not done: prediction (slice 9). Gaps: first edit in an ungenerated chunk generates on the sim thread (B-F6MSKIKCY23PY5YI); dig.sh's load is light
-- [ ] decision: builds are judged by sampled sight within a voxel's tolerance, not the client's exact ray, since the server has no aim direction and positions lag a tick until prediction (pending the re-review)
-- [ ] learning: rob1 timing runs are dominated by other users' load bursts; read the stamp's others cpu-seconds before trusting a percentile
-- [ ] learning: under a decimal-comma locale awk compares /proc/loadavg as strings; use LC_ALL=C and add 0
-- [ ] backlog: the allocation test's network-heap floor check is flaky under heavy host load
-- [ ] backlog: close or narrow B-F6MSKIKCY23PY5YI: builds copy from the residency now, only the desk's first edit of an unheld chunk still generates, under its cap
-- [ ] decision: a build carries the client's quantised look as a direction (3 x i16), not angles, so client and server walk a bit-identical ray without libm
-- [ ] decision: the client's aim reads edits it has heard ahead of the chunk's rebuild
-- [ ] learning: the replica shows an edit within a frame; lag a player feels in building is inputs blocked behind chunk requests on the control stream; edit-shown and the server's inputs-late count are where to look
-- [ ] learning: the deploy console log keeps only some timing lines; worker-job, worker-latency, column-job and edit-shown are in the run's client log
-- [ ] backlog: (perf) inputs wait behind chunk requests on the control stream while a view streams in, about 1.2 s; give inputs their own path before slice 8
-- [ ] backlog: a C-side test of dig_rest; the client has no C harness for dig
-- [ ] perf: tick budgets hold on rob1 with one ray walk a build; edit-shown measured; not done: input latency during streaming; gap: the frame run's client CPU timings doubled against the earlier run, apparently machine state, to re-measure
-- [ ] decision: D-NQZOY45L24TQMRQ7 gains a sentence: inputs travel on their own stream so held wants never delay them
-- [ ] learning: rob1 runs the powersave governor at 800 MHz idle, and client CPU timings there are about double the older runs (frame p50 1.47 ms against 0.64) since before c89cb26; compare runs only at the same governor
-- [ ] backlog: (perf) the real client reports input-to-applied latency in its own stats, not only the scripted one
-- [ ] backlog: (perf) the control reader's channel carries 328-byte items in 10.5 KB blocks; box or split the large variants
-- [ ] backlog: (perf) 8 players building every tick: input-to-applied p99 is about 565 ms and the Unseen count spreads 31-158 on rob1; cause not found
-- [ ] backlog: a placing in a sliver at the edge of the player's own box is still denied Occupied, since the server judges bodies from exact positions
-- [ ] decision: a stream the peer finishes or resets while its session goes on is a breach, whichever stream; the input stream takes only inputs, refused at the first byte
-- [ ] learning: scripted clients must be pumped current before measuring; the 565 ms input latency and Unseen spread were clients up to 100 ticks stale (closes the 8-builders perf backlog line)
-- [ ] perf: input-stream follow-ups: dig scenario measures current clients (p99 39 ms, all applied), oversized inputs refused before reading; gaps: none new (the debug edit-cost test goes to task/green-ci)
-- [ ] backlog: a join starts in the content's camera fly-through until a walk key is pressed; play should start in the player's eyes, with the fly-through behind a flag (owner, in the LAN demo)
-- [ ] backlog: the aim mark is a plus-shaped crosshair; the owner prefers a single small dot (owner taste, in the LAN demo)
+- [x] learning: the actors' view rows are grouped by kind and include remote players, so a client system never assumes its own actors come first (crowd.c glanced at other players)
+- [x] learning: this host's mise config has no MORK_DEPLOY_HOST, so mise run deploy exits 2 until it is set
+- [x] backlog: mouse look; looking is arrow keys only
+- [x] backlog: highlight the aimed block
+- [x] backlog: a build on a refused input is counted only as inputs_refused
+- [x] backlog: the window client ends after visit.ticks unless --ticks is given; play should be open-ended
+- [x] backlog: commit a two-client scenario script
+- [x] backlog: (perf) a denser scripted build pattern in dig.sh to stress remesh and upload; B-F6MSKIKCY23PY5YI stays the tick's largest single cost at 5.0 ms
+- [x] process: the suite hides the dig lines of passing tests, so scenario numbers show only in the rob1 world log
+- [x] perf: tick and frame measured while editing; sim thread allocation-free with builds; one build per player per tick. Not done: prediction (slice 9). Gaps: first edit in an ungenerated chunk generates on the sim thread (B-F6MSKIKCY23PY5YI); dig.sh's load is light
+- [x] decision: builds are judged by sampled sight within a voxel's tolerance, not the client's exact ray, since the server has no aim direction and positions lag a tick until prediction (pending the re-review)
+- [x] learning: rob1 timing runs are dominated by other users' load bursts; read the stamp's others cpu-seconds before trusting a percentile
+- [x] learning: under a decimal-comma locale awk compares /proc/loadavg as strings; use LC_ALL=C and add 0
+- [x] backlog: the allocation test's network-heap floor check is flaky under heavy host load
+- [x] backlog: close or narrow B-F6MSKIKCY23PY5YI: builds copy from the residency now, only the desk's first edit of an unheld chunk still generates, under its cap
+- [x] decision: a build carries the client's quantised look as a direction (3 x i16), not angles, so client and server walk a bit-identical ray without libm
+- [x] decision: the client's aim reads edits it has heard ahead of the chunk's rebuild
+- [x] learning: the replica shows an edit within a frame; lag a player feels in building is inputs blocked behind chunk requests on the control stream; edit-shown and the server's inputs-late count are where to look
+- [x] learning: the deploy console log keeps only some timing lines; worker-job, worker-latency, column-job and edit-shown are in the run's client log
+- [x] backlog: (perf) inputs wait behind chunk requests on the control stream while a view streams in, about 1.2 s; give inputs their own path before slice 8
+- [x] backlog: a C-side test of dig_rest; the client has no C harness for dig
+- [x] perf: tick budgets hold on rob1 with one ray walk a build; edit-shown measured; not done: input latency during streaming; gap: the frame run's client CPU timings doubled against the earlier run, apparently machine state, to re-measure
+- [x] decision: D-NQZOY45L24TQMRQ7 gains a sentence: inputs travel on their own stream so held wants never delay them
+- [x] learning: rob1 runs the powersave governor at 800 MHz idle, and client CPU timings there are about double the older runs (frame p50 1.47 ms against 0.64) since before c89cb26; compare runs only at the same governor
+- [x] backlog: (perf) the real client reports input-to-applied latency in its own stats, not only the scripted one
+- [x] backlog: (perf) the control reader's channel carries 328-byte items in 10.5 KB blocks; box or split the large variants
+- [x] backlog: (perf) 8 players building every tick: input-to-applied p99 is about 565 ms and the Unseen count spreads 31-158 on rob1; cause not found
+- [x] backlog: a placing in a sliver at the edge of the player's own box is still denied Occupied, since the server judges bodies from exact positions
+- [x] decision: a stream the peer finishes or resets while its session goes on is a breach, whichever stream; the input stream takes only inputs, refused at the first byte
+- [x] learning: scripted clients must be pumped current before measuring; the 565 ms input latency and Unseen spread were clients up to 100 ticks stale (closes the 8-builders perf backlog line)
+- [x] perf: input-stream follow-ups: dig scenario measures current clients (p99 39 ms, all applied), oversized inputs refused before reading; gaps: none new (the debug edit-cost test goes to task/green-ci)
+- [x] backlog: a join starts in the content's camera fly-through until a walk key is pressed; play should start in the player's eyes, with the fly-through behind a flag (owner, in the LAN demo)
+- [x] backlog: the aim mark is a plus-shaped crosshair; the owner prefers a single small dot (owner taste, in the LAN demo)
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 Opus review: no must-fix; ten findings, nine going into the branch, one (builds never fold) recorded on D-WOOMKLKSYA4SIZUH
+- 2026-12-07 phase execute → finalize
+- 2026-12-07 finalize: harvested into L-DKE6PW55RUZ5O5UH, L-KJ3JEKDUXOPNVGSC, L-B4FDU6J4UGHQGRBS, L-IR7E26O44WORR6HL, L-3WVI7KBKQKGUZNY4, D-WCYUPM2IJV7XZDQD, D-A3PKFAYI5N7Q5QMI, D-Y44D3GMEBBFV7MLS, an amended D-NQZOY45L24TQMRQ7 and 14 backlog items
