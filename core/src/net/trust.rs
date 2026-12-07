@@ -8,12 +8,13 @@
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use rcgen::{CertificateParams, KeyPair, PKCS_ED25519};
 use ring::digest::{SHA256, digest};
+use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::server::ParsedCertificate;
 
@@ -75,6 +76,9 @@ pub enum KeyError {
     Io(PathBuf, io::Error),
     /// The file holds no key this build reads.
     Malformed(PathBuf),
+    /// Others than its owner may read the file, so the key may have been copied: it is not used
+    /// until its owner makes it theirs alone, or replaces it.
+    Exposed(PathBuf),
 }
 
 impl fmt::Display for KeyError {
@@ -82,6 +86,11 @@ impl fmt::Display for KeyError {
         match self {
             Self::Io(path, error) => write!(f, "the key file {} is unusable: {error}", path.display()),
             Self::Malformed(path) => write!(f, "the key file {} holds no key this build reads", path.display()),
+            Self::Exposed(path) => write!(
+                f,
+                "the key file {0} may be read by others than its owner; make it the owner's alone (chmod 600 {0})",
+                path.display()
+            ),
         }
     }
 }
@@ -104,17 +113,23 @@ impl Credential {
             .expect("a generated key certifies itself")
     }
 
-    /// The keypair in the file at `path`, made there first when there is none. A key is made
-    /// readable by its owner only, in a folder made the same, and is written whole or not at all:
-    /// a file that is there but unusable is an error, never replaced, since it may be the only
-    /// copy of a player's character's name.
+    /// The keypair in the file at `path`, made there first when there is none. A key is written
+    /// whole or not at all, and never over a file that is there: a file that is there but
+    /// unusable is an error, since it may be the only copy of a player's character's name. On
+    /// Unix a key is made readable by its owner only, in a folder made the same, and one that
+    /// others may read is refused, as ssh does; on Windows it has the permissions of its folder.
     pub fn load_or_create(path: &Path) -> Result<Self, KeyError> {
         let io = |error| KeyError::Io(path.to_path_buf(), error);
-        let der = match fs::read(path) {
-            Ok(der) => der,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => create_key(path).map_err(io)?,
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                create_key(path).map_err(io)?;
+                // Another process may have made the key first: the one in the file is the player's.
+                File::open(path).map_err(io)?
+            }
             Err(error) => return Err(io(error)),
         };
+        let der = read_own(path, file)?;
         let key = KeyPair::try_from(der.as_slice()).map_err(|_| KeyError::Malformed(path.to_path_buf()))?;
         Self::of_key(&key).ok_or_else(|| KeyError::Malformed(path.to_path_buf()))
     }
@@ -140,15 +155,30 @@ impl Credential {
     }
 }
 
-/// Makes a new Ed25519 key at `path` and returns its PKCS#8 DER. It is written beside the path and
-/// renamed into place, so a crash leaves no half a key.
-fn create_key(path: &Path) -> io::Result<Vec<u8>> {
+/// The bytes of the key file `path` open as `file`, which must be its owner's alone: a key others
+/// can read may have been copied. The mode is read from the file opened, not looked up by its path again.
+fn read_own(path: &Path, mut file: File) -> Result<Vec<u8>, KeyError> {
+    let io = |error| KeyError::Io(path.to_path_buf(), error);
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&file.metadata().map_err(io)?.permissions()) & 0o077 != 0 {
+        return Err(KeyError::Exposed(path.to_path_buf()));
+    }
+    let mut der = Vec::new();
+    file.read_to_end(&mut der).map_err(io)?;
+    Ok(der)
+}
+
+/// Makes a new Ed25519 key at `path`, unless a key is there by then: one another process made
+/// first is the one kept.
+fn create_key(path: &Path) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         create_private_folder(folder)?;
     }
     let der = KeyPair::generate_for(&PKCS_ED25519).map_err(io::Error::other)?.serialize_der();
-    write_private(path, &der)?;
-    Ok(der)
+    match write_private(path, &der, Placing::Beside) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        placed => placed,
+    }
 }
 
 fn create_private_folder(folder: &Path) -> io::Result<()> {
@@ -159,19 +189,52 @@ fn create_private_folder(folder: &Path) -> io::Result<()> {
     builder.create(folder)
 }
 
-/// Writes `bytes` to a file only its owner may read, replacing `path` in one step.
-fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut beside = path.as_os_str().to_owned();
-    beside.push(".new");
-    let beside = PathBuf::from(beside);
+/// How a file written whole takes its path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placing {
+    /// In place of any file there.
+    Over,
+    /// Only where no file is: `AlreadyExists` otherwise.
+    Beside,
+}
+
+/// Writes `bytes` to a file only its owner may read, and puts it at `path` in one step, so that a
+/// crash, or another process writing at the same time, leaves no half a file there. Each write
+/// has a file of its own to write first, under a name no other write takes, and made new, so
+/// that nothing already at that name, a link among them, is written through.
+fn write_private(path: &Path, bytes: &[u8], placing: Placing) -> io::Result<()> {
+    let mut nonce = [0; 8];
+    SystemRandom::new().fill(&mut nonce).map_err(|_| io::Error::other("the system gave no random bytes"))?;
+    let mut written = path.as_os_str().to_owned();
+    written.push(format!(".{:016x}.new", u64::from_ne_bytes(nonce)));
+    let written = PathBuf::from(written);
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file: File = options.open(&beside)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&beside, path)
+    let mut file = options.open(&written)?;
+    let placed = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| match placing {
+        Placing::Over => fs::rename(&written, path),
+        Placing::Beside => fs::hard_link(&written, path),
+    });
+    if placing == Placing::Beside || placed.is_err() {
+        // Nothing is left to read it from; a file that cannot be removed is only clutter.
+        let _ = fs::remove_file(&written);
+    }
+    placed?;
+    // Windows has no handle to sync a folder by; NTFS journals the new name.
+    #[cfg(unix)]
+    sync_folder(path)?;
+    Ok(())
+}
+
+/// Makes the name a file was just given in its folder last through a crash.
+#[cfg(unix)]
+fn sync_folder(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => File::open(folder)?.sync_all(),
+        _ => File::open(".")?.sync_all(),
+    }
 }
 
 /// What the pins say of a server's key at an address.
@@ -226,8 +289,13 @@ impl Pins {
         })
     }
 
-    /// Pins `key` to `address`, in place of any key pinned there before.
+    /// Pins `key` to `address`, in place of any key pinned there before. Another client process
+    /// pinning at the same time waits for this one, and keeps its pin.
     pub fn pin(&self, address: SocketAddr, key: Fingerprint) -> io::Result<()> {
+        if let Some(folder) = self.path.parent() {
+            create_private_folder(folder)?;
+        }
+        let _held = self.lock()?;
         let mut pins = self.read()?;
         pins.retain(|(at, _)| *at != address);
         pins.push((address, key));
@@ -235,10 +303,21 @@ impl Pins {
         for (at, key) in &pins {
             writeln!(text, "{at} {key}")?;
         }
-        if let Some(folder) = self.path.parent() {
-            create_private_folder(folder)?;
-        }
-        write_private(&self.path, &text)
+        write_private(&self.path, &text, Placing::Over)
+    }
+
+    /// Holds the pins for one process's read and write, until the file returned is dropped. The
+    /// lock is on a file of its own, which stays: the pins file itself is replaced at every pin.
+    fn lock(&self) -> io::Result<File> {
+        let mut path = self.path.as_os_str().to_owned();
+        path.push(".lock");
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(PathBuf::from(path))?;
+        file.lock()?;
+        Ok(file)
     }
 
     /// Every pin; none when there is no file yet. A line that does not read fails the whole
@@ -293,12 +372,69 @@ mod tests {
         assert_eq!(mode(scratch.path()), 0o700);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_key_others_may_read_is_refused_and_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("exposed");
+        let path = scratch.path().join(PLAYER_KEY);
+        let made = Credential::load_or_create(&path).expect("a key is made").fingerprint();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("the mode is set");
+        let error = Credential::load_or_create(&path).err().expect("it is refused");
+        assert!(matches!(error, KeyError::Exposed(_)));
+        assert!(error.to_string().contains("chmod 600"), "the error says how to make it the owner's alone");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("the mode is set");
+        assert_eq!(Credential::load_or_create(&path).expect("it is used again").fingerprint(), made);
+    }
+
+    /// Runs `each` on as many threads at once as there are of `of`, and returns what each gave.
+    fn at_once<T: Sync, R: Send>(of: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R> {
+        let barrier = std::sync::Barrier::new(of.len());
+        std::thread::scope(|scope| {
+            let running: Vec<_> = of
+                .iter()
+                .map(|item| {
+                    let (barrier, each) = (&barrier, &each);
+                    scope.spawn(move || {
+                        barrier.wait();
+                        each(item)
+                    })
+                })
+                .collect();
+            running.into_iter().map(|thread| thread.join().expect("no thread panics")).collect()
+        })
+    }
+
+    #[test]
+    fn processes_that_make_a_key_at_once_all_play_as_the_one_kept() {
+        let scratch = Scratch::new("race");
+        let path = scratch.path().join(PLAYER_KEY);
+        let made = at_once(&[(); 8], |()| Credential::load_or_create(&path).expect("a key").fingerprint());
+        let kept = Credential::load_or_create(&path).expect("the key is read").fingerprint();
+        assert!(made.iter().all(|made| *made == kept), "a process plays as a key that is not the one kept");
+        let left: Vec<_> = fs::read_dir(scratch.path()).expect("the folder reads").collect();
+        assert_eq!(left.len(), 1, "a key written first and not kept is left behind");
+    }
+
+    #[test]
+    fn processes_that_pin_at_once_keep_every_pin() {
+        let scratch = Scratch::new("pin-race");
+        let pins = Pins::at(scratch.path().join(KNOWN_SERVERS));
+        let ports: Vec<u16> = (7000..7008).collect();
+        let address = |port: u16| SocketAddr::from(([127, 0, 0, 1], port));
+        at_once(&ports, |&port| pins.pin(address(port), Fingerprint([port.to_le_bytes()[0]; 32])).expect("pinned"));
+        for port in ports {
+            let key = Fingerprint([port.to_le_bytes()[0]; 32]);
+            assert_eq!(pins.judge(address(port), key).expect("read"), Judgement::Pinned, "a pin was lost");
+        }
+    }
+
     #[test]
     fn a_damaged_key_is_refused_and_kept() {
         let scratch = Scratch::new("damaged");
         let path = scratch.path().join(PLAYER_KEY);
         fs::create_dir_all(scratch.path()).expect("the folder is made");
-        fs::write(&path, b"not a key").expect("the file is written");
+        write_private(&path, b"not a key", Placing::Beside).expect("the file is written");
         let error = Credential::load_or_create(&path).err().expect("it is refused");
         assert!(matches!(error, KeyError::Malformed(_)));
         assert_eq!(fs::read(&path).expect("it is kept"), b"not a key");
