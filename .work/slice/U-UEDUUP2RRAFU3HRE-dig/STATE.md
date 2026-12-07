@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-A Fable re-review of the six fix commits (44c4a44..505f88d) is running, asked to explain the 11 % Unseen rate and judge the sampled-sight rule; then fix what it finds, suite on the merged result, merge and push. Criterion 4 (the owner and a second player on the LAN, commands in /opt/coding/share/mork/dig/play-two-players.md) gates the close.
+An Opus worker fixes the second review in the dig worktree: the input carries the aim (the decision to the letter, sampling grid deleted), a deterministic first-copy test, findings 3-7 and 9, and measures replica lag on rob1 (the frame run's Empty 6 and Floating 3 of 22 suggest 5-6 ticks). Then a short re-check, suite on the merged result, merge and push. Criterion 4 (owner and a second player on the LAN) gates the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,8 @@ A Fable re-review of the six fix commits (44c4a44..505f88d) is running, asked to
 - Review fixes, slice/dig at 505f88d (6 commits on 44c4a44): suite 94 s of 120 s, check 10 s; all ten findings fixed and the sight rule D-6YBFH3WEBI7SLHEA added; logs under /opt/coding/share/mork/dig/ named after-review
 - rob1 after the fixes: frame while building, tick busy p99/max 0.14/0.17 ms (1.15/4.9 before), generation work max 0.48 ms (5.2), frame CPU p99 1.73 ms of 8, GPU p99 6.4 ms of 14; 8 players building every tick, tick p99 1.0 ms; full desk plus first edits of fresh chunks, tick p99/max 2.8/3.3 ms with 31 of 31 applied (control with builds generating 5.2/7.8 ms)
 - Open: with 8 scripted players building every tick, 364 of 1298 builds are ignored, 151 as Unseen (about 11 % of honest aims); a static-terrain probe denied 1 of about 2340; unexplained, under re-review
+- Second review (Fable) of 44c4a44..505f88d: earlier findings closed; two must-fixes (the tick-budget world test passes with the fix reverted and is load-sensitive; the sight rule samples nine lines a face instead of the client's ray); /opt/coding/share/mork/dig/review2-findings.md
+- The 11 % Unseen is explained: the scripted players build every tick against a replica a tick behind; spaced 8 ticks apart none of 192 is Unseen, Empty, Taken or Floating (28 Occupied, placings into the player's own box)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
