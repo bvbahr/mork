@@ -15,9 +15,9 @@ use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::server_config;
 use super::trust::{Credential, Fingerprint};
-use super::{Failure, MorkFailure, close, read_message, socket, write_message};
+use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, write_message};
 use crate::announcement::MorkAnnouncement;
-use crate::protocol::{CloseCode, JoinRefusal, Message};
+use crate::protocol::{CloseCode, JoinRefusal, Message, Tag};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -305,13 +305,16 @@ impl Inputs {
     /// The client's next message on its input stream, waiting first for it to open the stream.
     /// A message is read in several awaits, so a call must not be cancelled while the stream is
     /// still wanted: what it had read would be lost. Fails with `Transport` once the connection
-    /// ends, and with `Protocol` for anything a stream of whole messages cannot be, its end included.
+    /// ends, and with `Protocol` for anything a stream of whole inputs cannot be: another message,
+    /// refused at its tag before its body is read, an input that does not decode, or the stream's
+    /// end, whether the client finished it or reset it.
     pub async fn next(&mut self) -> Result<Message, Failure> {
         let stream = match &mut self.stream {
             Some(stream) => stream,
             None => self.stream.insert(self.connection.accept_uni().await?),
         };
-        read_message(stream, &mut self.frame).await
+        read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
+        Message::decode(&self.frame).ok_or(Failure(MorkFailure::Protocol))
     }
 }
 
