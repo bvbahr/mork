@@ -209,6 +209,11 @@ impl ScriptedClient {
         self.send(tick, MoveInput::default(), Some(build))
     }
 
+    /// Stands still and builds at `tick`; the input's sequence number.
+    pub fn build_at(&mut self, tick: u64, build: Build) -> u32 {
+        self.send(tick, MoveInput::default(), Some(build))
+    }
+
     /// Stands still and makes the build `choose` picks, unless an input for the next tick has been
     /// sent already; whether it built.
     pub fn build_once_a_tick(&mut self, choose: impl FnOnce(&mut Self, u64) -> Option<Build>) -> bool {
@@ -409,7 +414,12 @@ impl ScriptedClient {
     }
 
     /// `pump_until`, doing `each` before every pump.
-    fn pump_doing(&mut self, what: &str, mut each: impl FnMut(&mut Self), done: impl Fn(&MorkView) -> bool) -> Duration {
+    fn pump_doing(
+        &mut self,
+        what: &str,
+        mut each: impl FnMut(&mut Self),
+        done: impl Fn(&MorkView) -> bool,
+    ) -> Duration {
         let started = Instant::now();
         loop {
             each(self);

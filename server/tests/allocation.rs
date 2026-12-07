@@ -37,11 +37,13 @@ const _: () = assert!(
     (SPANS + 1) * 4 <= SPEC.resident_chunks && (SPANS + 3) * 4 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
-/// Long enough for the transport's buffers to reach the size steady play keeps them at, and for
-/// the control stream's queue of messages to have taken the blocks a walk's wants fill: tokio
-/// allocates a block of 32 slots whenever the tail of the channel, which holds at most 64
-/// messages, moves into a new one, and a walk sends a want for each chunk and each column it reaches.
+/// Long enough for the transport's buffers to reach the size steady play keeps them at.
 const WARM_UP: Duration = Duration::from_secs(4);
+/// Control messages that take the control stream's queue of them through the blocks steady play
+/// fills, which a walk's few wants would take spans to: tokio allocates a block of 32 slots
+/// whenever the tail of the channel moves into a new one, and keeps up to three it is done with
+/// for reuse.
+const CONTROL_WARM_UP_MESSAGES: usize = 4 * 32;
 /// Each of the spans whose network heaps are compared. A leak of one allocation a tick raises the
 /// floor in every span; a buffer that grows once, as an amortised one may, raises it in one only,
 /// and is not a leak. So the heap counts as growing when its floor rises across all of them.
@@ -113,6 +115,19 @@ fn keep_walking(client: &mut ScriptedClient) {
     client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
 }
 
+/// Sends the server `CONTROL_WARM_UP_MESSAGES`: lets the chunk the player stands in go and wants it
+/// again, over and over, and pumps until it is held again.
+fn warm_up_control(client: &mut ScriptedClient) {
+    let held = client.view().world.chunks_resident;
+    let [x, y, z] = client.player().position.chunk;
+    let pos = ChunkPos::new(x, y, z);
+    for _ in 0..CONTROL_WARM_UP_MESSAGES / 2 {
+        client.unwant(pos);
+        client.want(pos);
+    }
+    client.pump_until("the chunk it stands in, again", |view| view.world.chunks_resident == held);
+}
+
 fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
     let until = Instant::now() + span;
     while Instant::now() < until {
@@ -148,6 +163,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     registers(Group::Generation, threads::GENERATION);
     let server = start_server(TICK_HZ, None);
     let mut clients = vec![join(&server), join(&server)];
+    clients.iter_mut().for_each(warm_up_control);
     pump_for(&mut clients, WARM_UP);
 
     let ticks_before = server.stats().ticks;

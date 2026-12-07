@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::build::{Build, Look};
 use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -17,7 +18,7 @@ use mork_core::replica::{MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::block::LAMP;
-use mork_core::world::coords::{CHUNK_EDGE_METRES, VOLUME, local_index};
+use mork_core::world::coords::{CHUNK_EDGE_METRES, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
@@ -278,7 +279,7 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     join_and_stream(&mut client, &server);
 
     let stats = server.stats();
-    assert!(stats.input_pushbacks > 0, "a ring of one held a window of wants without ever being full");
+    assert!(stats.want_pushbacks > 0, "a ring of one held a window of wants without ever being full");
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
@@ -304,7 +305,7 @@ fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pa
 
     join_and_stream(&mut client, &server);
 
-    assert!(server.stats().input_pushbacks > 0, "the ring never filled, so nothing was tested");
+    assert!(server.stats().want_pushbacks > 0, "the ring never filled, so nothing was tested");
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
@@ -327,7 +328,7 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     for pos in window() {
         leaves.want(pos);
     }
-    leaves.pump_until("the ring to fill", |_| server.stats().input_pushbacks > 0);
+    leaves.pump_until("the ring to fill", |_| server.stats().want_pushbacks > 0);
 
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
@@ -335,6 +336,53 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     let mut takes_over = ScriptedClient::start(None);
     takes_over.connect(server.local_addr());
     takes_over.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+}
+
+/// A client whose chunk asks are held back, its control stream unread while the sim's one answer
+/// slot crawls down a slow wire, still has its inputs taken in time, and a build among them
+/// applies: they come on a stream of their own.
+#[test]
+fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
+    /// How far ahead of the last tick heard each input is stamped: past a tick of loopback on a
+    /// busy machine, inside the lead.
+    const AHEAD_TICKS: u64 = 4;
+    const TICKS: u64 = 30;
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.input_ring = 1;
+        content.capacity.answers_in_flight = 1;
+        content.world.stream_kbit_per_s = 50;
+        content
+    });
+    edit_window(&server);
+    let mut client = ScriptedClient::start(None);
+    client.connect(server.local_addr());
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    // Something to break straight below the player's eyes, whatever the terrain has there.
+    let [x, y, z] = client.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move").voxel();
+    let under = VoxelPos::new(x, y, z);
+    server.edit(under, LAMP).expect("the edit is allowed");
+    client.begin_world(&SPEC);
+    for pos in window() {
+        client.want(pos);
+    }
+    client.pump_until("the ring of wants to fill", |_| server.stats().want_pushbacks > 0);
+
+    let first = client.view().last_server_tick + AHEAD_TICKS;
+    let look = Look::along([0.0, -1.0, 0.0]).expect("a direction");
+    let mut last = client.build_at(first, Build::Break { at: under, look });
+    for tick in first + 1..first + TICKS {
+        client.pump_until("the tick to draw near", |view| view.last_server_tick + AHEAD_TICKS >= tick);
+        last = client.send_input(tick, MoveInput::default());
+    }
+    client.pump_until("the inputs to be applied", |view| view.player.applied_seq >= last);
+
+    let stats = server.stats();
+    assert!(
+        (client.view().world.chunks_resident as usize) < window().len(),
+        "the window arrived before the inputs were applied, so nothing was held back"
+    );
+    assert_eq!((stats.inputs_late, stats.inputs_refused), (0, 0), "an input waited behind the chunk asks");
+    assert_eq!(stats.breaks_applied, 1, "the break was not applied: {:?}", stats.denials().collect::<Vec<_>>());
 }
 
 /// A client whose outbox is full misses the datagrams of that tick, counted; the digests then
@@ -934,7 +982,6 @@ fn is_drawn(world: &MorkWorldStats) -> bool {
 mod dig {
     use std::collections::BTreeSet;
 
-    use mork_core::build::Build;
     use mork_core::world::sky::UNTOUCHED;
 
     use super::*;

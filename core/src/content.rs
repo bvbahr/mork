@@ -542,8 +542,9 @@ pub struct ServerCapacityContent {
     pub players: u32,
     /// Joins that may wait for the next tick at once.
     pub pending_joins: u32,
-    /// Messages one client may have sent that the sim has not yet taken; past it the client's
-    /// control stream is not read, so that the client alone waits.
+    /// Chunk asks one client may have sent that the sim has not yet taken, and inputs likewise,
+    /// each in a ring of its own; past it the stream they came on is not read, so that the client
+    /// alone waits.
     pub input_ring: u32,
     /// Datagrams one client may have waiting to be sent; past it that client's datagrams for the
     /// tick are dropped, which digests repair.

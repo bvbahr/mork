@@ -626,7 +626,7 @@ impl Sim {
         loop {
             let want = match self.clients[seat].held.take() {
                 Some(want) => want,
-                None => match lane.inputs.pop() {
+                None => match lane.wants.pop() {
                     Some(want) => {
                         popped = true;
                         want
@@ -660,7 +660,7 @@ impl Sim {
             }
         }
         if popped {
-            lane.room.notify_one();
+            lane.want_room.notify_one();
         }
     }
 
@@ -732,7 +732,7 @@ impl Sim {
             }
         }
         if popped {
-            lane.room.notify_one();
+            lane.move_room.notify_one();
         }
     }
 
@@ -791,7 +791,7 @@ impl Sim {
             return;
         }
         while lane.outbox.pop().is_some() {}
-        while lane.inputs.pop().is_some() {}
+        while lane.wants.pop().is_some() {}
         while lane.moves.pop().is_some() {}
         lane.forget_leaving();
         self.clients[seat].vacate();
@@ -1105,7 +1105,7 @@ mod tests {
             Want::Column(gone.column()),
         ];
         for want in asks {
-            assert!(lane.inputs.push(want));
+            assert!(lane.wants.push(want));
         }
         sim.run_tick(&shared, 1);
         assert_eq!((sim.clients[0].len, sim.clients[0].column_len), (2, 2));
@@ -1114,7 +1114,7 @@ mod tests {
         let (kept_slot, gone_slot) = (slot_of(&sim, asks[0]), slot_of(&sim, asks[1]));
 
         // The chunk and its column are let go while the chunk's answer waits to be built.
-        assert!(lane.inputs.push(Want::NoChunk(gone)) && lane.inputs.push(Want::NoColumn(gone.column())));
+        assert!(lane.wants.push(Want::NoChunk(gone)) && lane.wants.push(Want::NoColumn(gone.column())));
         sim.run_tick(&shared, 2);
         assert_eq!(
             sim.clients[0].subscriptions[..sim.clients[0].len].iter().map(|s| s.pos).collect::<Vec<_>>(),
@@ -1125,7 +1125,7 @@ mod tests {
         assert_eq!(lane.answers[gone_slot].phase(), Phase::Queued, "the slot is its builder's still");
 
         // Wanted again before the dropped answer has left: a new answer, and the old one stays dropped.
-        assert!(lane.inputs.push(asks[1]));
+        assert!(lane.wants.push(asks[1]));
         sim.run_tick(&shared, 3);
         let answering = sim.clients[0].answering.iter().zip(&lane.answers).filter(|(of, _)| **of == Some(asks[1]));
         assert_eq!(answering.map(|(_, slot)| slot.is_dropped()).collect::<Vec<_>>(), [true, false]);
