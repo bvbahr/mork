@@ -81,3 +81,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 2026-12-07: origin now pushes to two URLs, the LAN Gitea and the public GitHub repo that runs Actions. On this host the GitHub push needs the token mise provides: push with 'mise x -- git push' (a plain git push updates Gitea and fails on GitHub). The last Actions run before today (2026-12-05) failed; today's run on 379792b is the first since.
 - 2026-12-07 drive: 2026-12-07 pause lifted, parallel 2; workers on task/input-stream (dig) and slice/fit; identity and content calls rebuilt on a dert sheet
 - 2026-12-07 drive: merged task/input-stream (72421a5) after a Fable review; started task/green-ci
+- 2026-12-07 drive: fit ready at ec843fd (both open items within budget on powersave); Fable review running, shots and answers_per_tick on the owner's sheet
