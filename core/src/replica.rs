@@ -42,6 +42,7 @@ use crate::session::{
 use crate::shared::{Command, Event, Shared};
 use crate::stack::Stack;
 use crate::workers::Pool;
+use crate::world::block::BlockId;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
@@ -50,7 +51,7 @@ use crate::world::mesh::Quad;
 use crate::world::sky::{ColumnEdit, ColumnState, Heights, SEEDED, decode_heights, heights_hash};
 use crate::world::store::{ChunkState, EditEvent};
 use crate::world::table::{self, PosTable};
-use crate::world::{ChunkPos, ColumnPos, VoxelWidth};
+use crate::world::{ChunkPos, ColumnPos, VoxelPos, VoxelWidth};
 
 /// Completions taken per pump: bounded synchronous work.
 const COMPLETIONS_PER_PUMP: usize = 64;
@@ -164,8 +165,8 @@ struct Inflight {
     /// The slot the job builds in.
     slot: u32,
     target: ChunkState,
-    /// For the job of an edit, when the edit arrived.
-    edit_arrived_ns: Option<u64>,
+    /// For the job of an edit, the edit.
+    edit: Option<Queued>,
 }
 
 /// A mesh drawn: its slot, and the version of the chunk it is of.
@@ -840,6 +841,25 @@ impl Replica {
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot), width: self.api.width() })
     }
 
+    /// The block the newest edit heard of the voxel at `at` makes it, while that edit waits for
+    /// the job that builds it into the chunk held or is in it: the world as the server last said,
+    /// which what the player aims at reads ahead of the chunk, as the server judges by it.
+    /// `None` where no edit of the voxel is on its way.
+    pub fn heard(&self, at: VoxelPos) -> Option<BlockId> {
+        let entry = &self.tables.entries[self.entry_of(at.chunk())?];
+        let held = entry.resident.map(|held| held.state.version);
+        let index = u16::try_from(at.index()).expect("a voxel index fits an edit's");
+        let building = entry.inflight.and_then(|job| job.edit);
+        entry.queued.edits[..entry.queued.len]
+            .iter()
+            .rev()
+            .flatten()
+            .chain(&building)
+            .filter(|queued| held.is_none_or(|held| queued.edit.version > held))
+            .find(|queued| queued.edit.index == index)
+            .map(|queued| queued.edit.block)
+    }
+
     /// Takes one event of the session's stream; others are not the replica's.
     pub fn on_event(&mut self, event: Event) {
         if self.ending {
@@ -1083,7 +1103,8 @@ impl Replica {
             return false;
         };
         entry.queued.drop_through(held.state.version);
-        let Some(Queued { edit, arrived_ns }) = entry.queued.first() else { return false };
+        let Some(queued) = entry.queued.first() else { return false };
+        let edit = queued.edit;
         if held.state.version + 1 != edit.version {
             // Something between was missed; the server's state will bring the whole chunk.
             entry.queued.clear();
@@ -1100,7 +1121,7 @@ impl Replica {
             edit_index: edit.index,
             edit_block: edit.block,
         };
-        if self.request(index, &job, Some(arrived_ns)) {
+        if self.request(index, &job, Some(queued)) {
             self.tables.entries[index].queued.pop_first();
         }
         true
@@ -1117,8 +1138,8 @@ impl Replica {
     }
 
     /// Gives `job` a free slot and a worker; false, with the work marked to be tried again, when
-    /// there is no slot or the queue is full. `edit_arrived_ns` is when the edit a job of one arrived.
-    fn request(&mut self, index: usize, job: &Job, edit_arrived_ns: Option<u64>) -> bool {
+    /// there is no slot or the queue is full. `edit` is the edit a job of one builds.
+    fn request(&mut self, index: usize, job: &Job, edit: Option<Queued>) -> bool {
         let Some(slot) = self.tables.free_slots.pop() else {
             self.deferred = true;
             return false;
@@ -1135,7 +1156,7 @@ impl Replica {
         }
         self.tables.owner[slot as usize] = u32::try_from(index).expect("the window is small");
         let target = ChunkState { version: job.version, hash: job.expected_hash };
-        self.tables.entries[index].inflight = Some(Inflight { slot, target, edit_arrived_ns });
+        self.tables.entries[index].inflight = Some(Inflight { slot, target, edit });
         true
     }
 
@@ -1367,7 +1388,7 @@ impl Replica {
                     Some(old) => self.retire(old.slot),
                     None => self.stats.chunks_resident += 1,
                 }
-                if let Some(arrived_ns) = inflight.edit_arrived_ns {
+                if let Some(Queued { arrived_ns, .. }) = inflight.edit {
                     self.stats.edits_applied += 1;
                     self.edits_shown.record(Duration::from_nanos(clock::now_ns().saturating_sub(arrived_ns)));
                 }
@@ -1843,6 +1864,34 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
             replica.advance();
         }
+    }
+
+    #[test]
+    fn an_edit_heard_is_what_its_voxel_holds_until_the_chunk_held_has_it() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = crate::world::chunk::air();
+        crate::world::worldgen::Generator::new().generate_chunk(1, ORIGIN, &mut blocks);
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+
+        let at = VoxelPos::new(0, 0, 0);
+        let block = if blocks[at.index()] == 1 { 2 } else { 1 };
+        blocks[at.index()] = block;
+        let hash = crate::world::hash::chunk_hash(blocks.iter().copied());
+        assert_eq!(replica.heard(at), None);
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block, hash }));
+        assert_eq!(replica.heard(at), Some(block), "heard before its job is done");
+        assert_eq!(replica.heard(VoxelPos::new(1, 0, 0)), None, "only the voxel edited");
+        advance_until(&mut replica, "the edit to be held", |replica| replica.stats().edits_applied == 1);
+        assert_eq!(replica.heard(at), None, "the chunk held has it");
+        assert_eq!(replica.edits_shown.summary().count, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
     }
 
     #[test]

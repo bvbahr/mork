@@ -728,8 +728,8 @@ impl CoreApi {
     }
 
     /// What the player aims at looking along the look nearest `direction` from its eyes, where the
-    /// server last said it stands, in the chunks held: what it would break, and where it would
-    /// place a block against it.
+    /// server last said it stands, in the chunks held as the edits heard make them: what it would
+    /// break, and where it would place a block against it.
     pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
         let look = Look::along(direction).ok_or(MorkResult::BadArgument)?;
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
@@ -738,6 +738,9 @@ impl CoreApi {
         }
         let block = |at: VoxelPos| {
             let view = replica.chunk(at.chunk())?;
+            if let Some(heard) = replica.heard(at) {
+                return Some(heard);
+            }
             // SAFETY: a held chunk's bytes are a whole chunk at its width, untouched until the next
             // pump, which nothing here makes.
             let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };

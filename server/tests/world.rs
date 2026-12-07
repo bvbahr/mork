@@ -1112,8 +1112,9 @@ mod dig {
             stats.inputs_refused,
             stats.missed_ticks
         );
-        // A build aimed in a replica a tick behind the server may find its voxel changed already.
-        assert!(applied * 2 >= sent, "of {sent} builds only {applied} changed the world");
+        // A build is aimed in the world as the edits heard make it, so most apply; the others found
+        // a voxel another player changed first, or came late, to a player since moved.
+        assert!(applied * 4 >= sent * 3, "of {sent} builds only {applied} changed the world");
         assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
         assert!(busiest <= BURST_KBIT_LIMIT, "building costs {busiest} kbit/s to a player");
         assert_eq!(stats.missed_ticks, 0);
