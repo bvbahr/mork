@@ -156,8 +156,9 @@ impl ScriptedClient {
     /// The same, as `player`.
     pub fn start_as(player: &Player, link: Option<LinkConditions>) -> Self {
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
-        // instead of unwinding into a test that would hang or pass. The suite runs each test in a
-        // process of its own (.config/nextest.toml), so the abort ends only the test that panicked.
+        // instead of unwinding into a test that would hang or pass. Under the suite each test has a
+        // process of its own (.config/nextest.toml), so the abort ends only the test that panicked;
+        // a test binary run directly, as `scripts/world.sh` runs the world's, ends at its first panic.
         panic_hook::install();
         panic_hook::set_crash_log(crash_log_path());
         let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");

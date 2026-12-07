@@ -32,7 +32,7 @@ const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
 /// The tick budget is for the release server; a debug build is held to its period, which
-/// is what keeping its rate means. `cargo test --release` holds it to the budget.
+/// is what keeping its rate means. The release build `scripts/world.sh` runs is held to the budget.
 const TICK_P99_LIMIT: Duration = if cfg!(debug_assertions) {
     Duration::from_nanos(1_000_000_000 / TICK_HZ as u64)
 } else {
@@ -635,8 +635,7 @@ mod roof {
     /// it from taking more than a few a tick.
     const EDITORS: usize = 4;
     const FRAME: Duration = Duration::from_millis(5);
-    /// Frames the light must hold still for the client to count as having drawn it, when what it
-    /// should draw is not known beforehand.
+    /// Frames the light must hold still for the client to count as having drawn it.
     const STILL_FRAMES: u32 = 40;
 
     fn followed() -> impl Iterator<Item = ChunkPos> {
@@ -670,9 +669,10 @@ mod roof {
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
-    /// every chunk, and draws the light `expected`, or, when no light is known beforehand, the light
-    /// it draws has held still; returns that light, and how long it took from `since` to the last
-    /// change. The step's limit counts from the call, since the edits before it are a step of their own.
+    /// every chunk, and the light it draws has held still, at `expected` when that is known
+    /// beforehand; returns that light, and how long it took from `since` to the last change. Still,
+    /// so that no relight is left under way to count in what comes after. The step's limit counts
+    /// from the call, since the edits before it are a step of their own.
     fn settled_light(
         client: &mut ScriptedClient,
         server: &Server,
@@ -694,7 +694,7 @@ mod roof {
             }
             last = light;
             still += 1;
-            if agreed && expected.map_or(still >= STILL_FRAMES, |expected| light.0 == expected) {
+            if agreed && still >= STILL_FRAMES && expected.is_none_or(|expected| light.0 == expected) {
                 return (light.0, changed.duration_since(since));
             }
             assert!(
@@ -886,7 +886,7 @@ const FRAME: Duration = Duration::from_micros(16_667);
 const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
 /// No system of the main thread takes longer in a frame (D-CBCY4M2MH23FPM7A), which the pump is
-/// held to here whole; an unoptimised build is held to a frame.
+/// held to here whole; a debug build is held to a frame.
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 

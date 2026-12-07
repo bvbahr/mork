@@ -7,7 +7,7 @@
 
 mod support;
 
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
@@ -24,9 +24,6 @@ use support::{ScriptedClient, start_server, wait_for};
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
-
-/// The counts are the process's, so the tests of this binary run one at a time.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
@@ -67,14 +64,12 @@ const MESHED_WITHIN: Duration = Duration::from_secs(20);
 /// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
 const REMESH_PUMPS: u32 = 100;
 
-/// Takes the turn, after naming the groups, which is once per process.
-fn serialized() -> MutexGuard<'static, ()> {
+/// Names the server's groups of threads, which is once per process.
+fn name_server_groups() {
     static NAMED: Once = Once::new();
-    let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     NAMED.call_once(|| {
         name_groups(GroupNames { sim: threads::SIM, generation: threads::GENERATION, network: threads::NETWORK });
     });
-    turn
 }
 
 /// A column of chunks at `x`, which a client walking along the world asks for next.
@@ -169,7 +164,7 @@ fn owned_threads_allocations() -> (u64, u64) {
 
 #[test]
 fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_network_heap() {
-    let _one = serialized();
+    name_server_groups();
     registers(Group::Sim, threads::SIM);
     registers(Group::Generation, threads::GENERATION);
     let server = start_server(TICK_HZ, None);
@@ -258,7 +253,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
 /// session.
 #[test]
 fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
-    let _one = serialized();
+    name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
@@ -323,7 +318,7 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
 
 #[test]
 fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads() {
-    let _one = serialized();
+    name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut stays = vec![join(&server)];
     let mut leaves = join(&server);

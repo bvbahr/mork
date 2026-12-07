@@ -8,9 +8,11 @@
 #                                   nothing outside a checkout
 #   stamp.sh built <file>...        the identity the build wrote beside what it built; fails unless
 #                                   every file holds the same one, so that the client and the server agree
-#   stamp.sh begin <file> <debug|release|asan> <pid> [identity file]...
-#                                   starts the stamp. The identity files are what the build wrote
-#                                   beside its binaries; without any, the checkout's own is taken
+#   stamp.sh begin <file> <test|release|asan> <pid> [identity file]...
+#                                   starts the stamp. test is cargo's test build: the dev profile,
+#                                   with what Cargo.toml optimises in it. The identity files are
+#                                   what the build wrote beside its binaries; without any, the
+#                                   checkout's own is taken
 #   stamp.sh end <file> <pid> headless
 #   stamp.sh end <file> <pid> draws <client log> <render path>
 #                                   adds the load after the run, the GPU that drew and the way its
@@ -142,7 +144,7 @@ verify() {
 begin() {
     file=$1 profile=$2 pid=$3
     shift 3
-    case "$profile" in debug|release|asan) ;; *) die "the profile is debug, release or asan, not '$profile'" ;; esac
+    case "$profile" in test|release|asan) ;; *) die "the profile is test, release or asan, not '$profile'" ;; esac
     # A bundle has no checkout to compare with: it is the build, shipped.
     now=""
     ! in_checkout || now=$(identity)
