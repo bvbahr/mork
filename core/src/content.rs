@@ -487,6 +487,12 @@ const fn reach_chunks(metres: u32) -> u32 {
     metres.div_ceil(CHUNK_EDGE_METRES)
 }
 
+/// The ring of chunks around the view, on the ground, that a client keeps and the server lets it
+/// follow (D-KFVSEX4SLQPSYIIH): a player pacing over a chunk's border finds what it stepped away
+/// from still held, instead of letting a face of the view go and asking for it again at each step.
+/// Up and down a player crosses borders seldom enough that the room is not worth it there.
+const KEPT_RING_METRES: u32 = CHUNK_EDGE_METRES;
+
 /// The chunks in a box that reaches `horizontal_m` and `vertical_m` metres each way around a chunk,
 /// its own included.
 fn chunks_in_reach(horizontal_m: u32, vertical_m: u32) -> u32 {
@@ -501,9 +507,10 @@ impl ServerWorldContent {
     }
 
     /// The chunks a client follows when it sees the whole view: a box of chunks around it, each
-    /// side reaching as many whole chunks as cover the view's metres. At least one, its own.
+    /// side reaching as many whole chunks as cover the view's metres, and the ring it keeps around
+    /// that. At least one, its own.
     pub fn max_subscriptions(&self) -> u32 {
-        chunks_in_reach(self.view_horizontal_m, self.view_vertical_m)
+        chunks_in_reach(self.view_horizontal_m + KEPT_RING_METRES, self.view_vertical_m)
     }
 
     /// How many chunks the sim holds each way around a player, horizontally and vertically.
@@ -512,10 +519,10 @@ impl ServerWorldContent {
         (reach(self.sim_horizontal_m), reach(self.sim_vertical_m))
     }
 
-    /// The columns a client follows when it sees the whole view: those of its chunks, and the ring
-    /// around them that the outermost chunks are lit from.
+    /// The columns a client follows when it sees the whole view: those of the chunks it keeps,
+    /// and the ring around them that the outermost chunks are lit from.
     pub fn max_column_subscriptions(&self) -> u32 {
-        columns_lighting(self.view_horizontal_m)
+        columns_lighting(self.view_horizontal_m + KEPT_RING_METRES)
     }
 }
 
@@ -748,26 +755,28 @@ pub struct ClientWorldContent {
 }
 
 impl ClientWorldContent {
-    /// The chunks of the view, which are all the session holds: the server follows no more for a
-    /// client (`ServerWorldContent::max_subscriptions`), so there is none to keep behind.
+    /// The chunks of the view and the ring kept around it, which are all the session holds: the
+    /// server follows no more for a client (`ServerWorldContent::max_subscriptions`).
     pub fn resident_chunks(&self) -> u32 {
-        chunks_in_reach(self.view.horizontal_m, self.view.vertical_m)
+        chunks_in_reach(self.view.horizontal_m + KEPT_RING_METRES, self.view.vertical_m)
     }
 
     /// The chunk columns whose tops the client keeps, where sky light starts: every column of the
-    /// view's chunks and the ring around them, which the outermost are lit from.
+    /// chunks it keeps and the ring around them, which the outermost are lit from.
     pub fn columns(&self) -> u32 {
-        columns_lighting(self.view.horizontal_m)
+        columns_lighting(self.view.horizontal_m + KEPT_RING_METRES)
     }
 
-    /// The pages the meshes of the view's chunks fill: each column's at the level its distance on
-    /// the ground gives it, as none of its chunks is meshed finer than that.
+    /// The pages the meshes of the chunks kept fill: each column's at the level its distance on
+    /// the ground gives it, as none of its chunks is meshed finer than that, give or take the
+    /// chunk a level is kept past its border.
     pub fn mesh_pages(&self) -> u32 {
         let shape = self.view.shape();
-        let outer_edges = shape.coarse_beyond.into_iter().chain([shape.horizontal]);
+        let kept = shape.horizontal + reach_chunks(KEPT_RING_METRES);
+        let outer_edges = shape.coarse_beyond.map(|edge| edge.saturating_add(1)).into_iter().chain([kept]);
         let (mut nearer, mut pages) = (0_u64, 0_u64);
         for (edge, per_column) in outer_edges.zip(self.mesh_pages_per_column) {
-            let across = 2 * u64::from(edge.min(shape.horizontal)) + 1;
+            let across = 2 * u64::from(edge.min(kept)) + 1;
             let columns = (across * across).max(nearer);
             pages += (columns - nearer) * u64::from(per_column);
             nearer = columns;
@@ -846,7 +855,7 @@ impl Content for ClientContent {
                 view.coarse_beyond_m
             ));
         }
-        within("the view's chunks", self.world.resident_chunks(), MAX_SLOTS - 1)?;
+        within("the view's chunks and the ring kept around them", self.world.resident_chunks(), MAX_SLOTS - 1)?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks())?;
         within("the columns the view is lit from", self.world.columns(), MAX_SLOTS)?;
         for pages in self.world.mesh_pages_per_column {
@@ -1563,11 +1572,11 @@ mod tests {
     #[test]
     fn the_shipped_view_is_followed_whole() {
         let shipped = ServerContent::load(&shipped()).expect("the shipped server content loads");
-        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks.
-        assert_eq!(shipped.world.max_subscriptions(), 33 * 33 * 13);
-        assert_eq!(shipped.world.max_column_subscriptions(), 35 * 35, "the view's columns and the ring around them");
+        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them.
+        assert_eq!(shipped.world.max_subscriptions(), 35 * 35 * 13);
+        assert_eq!(shipped.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
         let near = ServerWorldContent { view_horizontal_m: 1, view_vertical_m: 0, ..shipped.world };
-        assert_eq!(near.max_subscriptions(), 9, "a view reaches whole chunks, and 1 m reaches into the next");
+        assert_eq!(near.max_subscriptions(), 25, "a view reaches whole chunks, and 1 m reaches into the next");
     }
 
     #[test]
@@ -1591,7 +1600,7 @@ mod tests {
         let digests = MAX_DIGESTS_PER_TICK;
         let checked = |world: String| server(20, 5000, &world).is_ok();
         assert!(checked(world(1, 1, 1, 1)));
-        assert!(checked(world(MAX_EDITED_CHUNKS, 1016, digests, MAX_STREAM_KBIT_PER_S)));
+        assert!(checked(world(MAX_EDITED_CHUNKS, 1008, digests, MAX_STREAM_KBIT_PER_S)), "255 by 255 chunks kept");
         assert!(!checked(world(0, 1, 1, 1)));
         assert!(!checked(world(MAX_EDITED_CHUNKS + 1, 1, 1, 1)));
         assert!(checked(world(1, 0, 1, 1)), "a client may see only the chunk it stands in");
@@ -1676,16 +1685,21 @@ mod tests {
     #[test]
     fn the_session_is_sized_from_the_view() {
         let world = client_with(1280, "[0, 1, 0]", (128, 48), 8).expect("a client").world;
-        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, lit from 35 by 35 columns.
-        // Coarser past 6 and 12 chunks: 13 by 13 columns voxel by voxel, then out to 25 by 25, then the rest.
+        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them,
+        // lit from 37 by 37 columns. Coarser past 6 and 12 chunks, a chunk later where a level is
+        // kept: 15 by 15 columns voxel by voxel, then out to 27 by 27, then the rest.
         let spec = world.session();
-        let pages = 13 * 13 * 4 + (25 * 25 - 13 * 13) * 2 + (33 * 33 - 25 * 25);
-        assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (33 * 33 * 13, 35 * 35, pages));
+        let pages = 15 * 15 * 4 + (27 * 27 - 15 * 15) * 2 + (35 * 35 - 27 * 27);
+        assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (35 * 35 * 13, 37 * 37, pages));
         assert_eq!(world.view.shape(), MorkViewShape { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] });
         let near = client_with(1280, "[0, 1, 0]", (0, 0), 8).expect("a client").world.session();
-        assert_eq!((near.resident_chunks, near.columns, near.mesh_pages), (1, 9, 4), "the chunk looked from alone");
+        assert_eq!(
+            (near.resident_chunks, near.columns, near.mesh_pages),
+            (9, 25, 9 * 4),
+            "the chunk looked from and the ring kept around it"
+        );
         let fine = client_with(1280, "[0, 1, 0]", (40, 8), 8).expect("a client").world.session();
-        assert_eq!(fine.mesh_pages, 11 * 11 * 4, "a view that ends before it is coarser is voxel by voxel");
+        assert_eq!(fine.mesh_pages, 13 * 13 * 4, "a view that ends before it is coarser is voxel by voxel");
     }
 
     #[test]
@@ -1702,8 +1716,8 @@ mod tests {
             let world = ClientWorldContent { mesh_pages_per_column: [per_column; COARSE_LEVELS + 1], ..content.world };
             ClientContent { world, ..content }.validate()
         };
-        assert!(pages(MAX_MESH_PAGES / (33 * 33)).is_ok());
-        assert!(pages(MAX_MESH_PAGES / (33 * 33) + 1).is_err(), "more pages than a session's meshes fill");
+        assert!(pages(MAX_MESH_PAGES / (35 * 35)).is_ok());
+        assert!(pages(MAX_MESH_PAGES / (35 * 35) + 1).is_err(), "more pages than a session's meshes fill");
         assert!(pages(0).is_err());
     }
 
@@ -1725,8 +1739,8 @@ mod tests {
         assert!(client(1280, 8).is_ok());
         assert!(client(0, 8).is_err());
         assert!(client(1_000_000, 8).is_err());
-        assert!(client(1280, MAX_SLOTS - 27).is_ok());
-        assert!(client(1280, MAX_SLOTS - 26).is_err(), "more slots than a session holds");
+        assert!(client(1280, MAX_SLOTS - 75).is_ok(), "5 by 5 by 3 chunks kept");
+        assert!(client(1280, MAX_SLOTS - 74).is_err(), "more slots than a session holds");
         assert!(client(1280, 0).is_err(), "an edit needs a spare slot to be built in");
     }
 }

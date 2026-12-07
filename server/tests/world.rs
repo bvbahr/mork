@@ -17,7 +17,7 @@ use mork_core::replica::{MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::block::LAMP;
-use mork_core::world::coords::{CHUNK_EDGE_METRES, VOLUME, local_index};
+use mork_core::world::coords::{VOLUME, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
@@ -449,11 +449,11 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
 
 #[test]
 fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_others_are_unaffected() {
-    // A view that reaches only the chunk of the client and the three chunks above and below it.
-    const LIMIT: usize = 7;
+    // A view that reaches only the chunk of the client, and the ring of eight kept around it.
+    const LIMIT: usize = 9;
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.world.view_horizontal_m = 0;
-        content.world.view_vertical_m = 3 * CHUNK_EDGE_METRES;
+        content.world.view_vertical_m = 0;
         assert_eq!(content.world.max_subscriptions() as usize, LIMIT);
         content
     });

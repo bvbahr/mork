@@ -427,8 +427,20 @@ impl View {
 
     /// How coarse the chunk at `pos` is meshed: 0 is voxel by voxel.
     fn level(&self, pos: ChunkPos) -> u8 {
-        let distance = self.distance(pos).unsigned_abs();
+        self.level_at(self.distance(pos).unsigned_abs())
+    }
+
+    fn level_at(&self, distance: u32) -> u8 {
         self.coarse_beyond.iter().map(|&beyond| u8::from(distance > beyond)).sum()
+    }
+
+    /// How coarse the chunk at `pos`, drawn at `drawn`, is meshed from now on: it keeps its level
+    /// until it is a whole chunk past the border of it, so a player pacing over a chunk's border
+    /// does not have the chunks along each border of the levels meshed anew at every step.
+    fn level_keeping(&self, pos: ChunkPos, drawn: u8) -> u8 {
+        let distance = self.distance(pos).unsigned_abs();
+        let (nearer, farther) = (self.level_at(distance.saturating_sub(1)), self.level_at(distance.saturating_add(1)));
+        if (nearer..=farther).contains(&drawn) { drawn } else { self.level_at(distance) }
     }
 
     fn holds(&self, pos: ChunkPos) -> bool {
@@ -758,14 +770,14 @@ impl Replica {
         Ok(())
     }
 
-    /// The view changed: each chunk whose mesh is of another level than the view now gives it is
-    /// due one of that level. Its neighbours keep theirs, as no mesh depends on how coarse the
+    /// The view changed: each chunk whose mesh is of another level than the view now keeps it at
+    /// is due one of that level. Its neighbours keep theirs, as no mesh depends on how coarse the
     /// chunks around it are drawn.
     fn relevel(&mut self, view: &View) {
         for index in 0..self.tables.entries.len() {
             let entry = &self.tables.entries[index];
             let drawing = entry.drawing;
-            if entry.resident.is_none() || drawing.level == view.level(entry.pos) {
+            if entry.resident.is_none() || drawing.level == view.level_keeping(entry.pos, drawing.level) {
                 continue;
             }
             // A chunk none of whose voxels shows a face shows none coarser either.
@@ -1340,7 +1352,10 @@ impl Replica {
                 .flatten()
                 .map_or(NO_SLOT, |held| held.slot)
         });
-        let level = self.view.map_or(0, |view| view.level(entry.pos));
+        let level = self.view.map_or(0, |view| match entry.drawing.mesh {
+            Some(_) => view.level_keeping(entry.pos, entry.drawing.level),
+            None => view.level(entry.pos),
+        });
         let job = MeshJob {
             pos: entry.pos,
             version: held.state.version,
@@ -1910,6 +1925,15 @@ mod tests {
         );
         let fine = view_of(MorkViewShape::cube(8));
         assert_eq!(fine.level(ChunkPos::new(13, 8, 3)), 0, "a view that names no distance is meshed voxel by voxel");
+    }
+
+    #[test]
+    fn a_chunk_keeps_its_level_until_it_is_a_whole_chunk_past_the_border() {
+        let view = view_of(MorkViewShape { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
+        let keeping = |x: i32, drawn: u8| view.level_keeping(ChunkPos::new(5 + x, 0, -5), drawn);
+        assert_eq!((keeping(3, 0), keeping(4, 0)), (0, 1), "the first ring coarser keeps a fine mesh, the next not");
+        assert_eq!((keeping(2, 1), keeping(1, 1)), (1, 0), "and the last ring finer a coarse one");
+        assert_eq!((keeping(0, 2), keeping(6, 0), keeping(6, 2)), (0, 2, 2), "a level two away is never kept");
     }
 
     #[test]
