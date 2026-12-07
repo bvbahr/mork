@@ -97,3 +97,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: merged identity follow-ups (3181748); criterion 2's on-screen reason under way
 - 2026-12-08 drive: avatar's task 0 (datagram ceiling) started; identity's on-screen startup failure in a Fable check
 - 2026-12-08 drive: input-stream tidy started (B-RX4RYV6EPQ253CC6)
+- 2026-12-08 drive: startup-failure screen checked (merge as is, should-fixes queued); owner sheet for exit status, startup wording and the CI budget
