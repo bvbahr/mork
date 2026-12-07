@@ -137,6 +137,18 @@ fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
     }
 }
 
+/// Pumps the clients for `span`, each sending an input a tick that stands its player still.
+fn stand_for(clients: &mut [ScriptedClient], span: Duration) {
+    let until = Instant::now() + span;
+    while Instant::now() < until {
+        for client in &mut *clients {
+            assert_eq!(client.view().state, MorkConnState::Connected);
+            client.walk_once_a_tick(MoveInput::default());
+        }
+        std::thread::sleep(PUMP_INTERVAL);
+    }
+}
+
 /// The negative control of the groups: a thread named as the server names its own allocates, and
 /// the group of that name counts it, so a count of none is not for want of looking.
 fn registers(group: Group, prefix: &str) {
@@ -163,7 +175,10 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     let server = start_server(TICK_HZ, None);
     let mut clients = vec![join(&server), join(&server)];
     clients.iter_mut().for_each(warm_up_control);
-    pump_for(&mut clients, WARM_UP);
+    // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
+    // among them, is opened and sized before the counting starts, as it is in steady play. The
+    // players stand still, so that they build where they landed, in the chunk their clients hold.
+    stand_for(&mut clients, WARM_UP);
 
     let ticks_before = server.stats().ticks;
     let before = owned_threads_allocations();
