@@ -21,10 +21,10 @@ use mork_capi::{
     mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_chunk, mork_core_connect,
     mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_disconnect,
-    mork_core_footprint, mork_core_init, mork_core_known_servers, mork_core_load_ui, mork_core_look_from,
-    mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
-    mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
-    mork_position_moved, mork_position_to,
+    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers, mork_core_load_ui,
+    mork_core_look_from, mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end,
+    mork_core_session_footprint, mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
+    mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -566,12 +566,33 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     );
     assert_eq!(trust(true), MorkResult::BadState, "a changed key is refused, not asked about");
 
+    // The player forgets the server, deliberately, and is asked afresh, as on first use.
+    let forget = |address: *const c_char| {
+        // SAFETY: a live handle, and a null or NUL-terminated address.
+        unsafe { mork_core_forget_server(core, address) }
+    };
+    assert_eq!(forget(null()), MorkResult::BadArgument);
+    assert_eq!(forget(c"no address".as_ptr()), MorkResult::BadArgument);
+    assert_eq!(forget(server.address.as_ptr()), MorkResult::Ok);
+    assert_eq!(std::fs::read_to_string(&pins).expect("the pins stay"), "", "the server's key is forgotten");
+    assert_eq!(forget(server.address.as_ptr()), MorkResult::Ok, "a server not known is forgotten already");
+    assert_eq!(connect(), MorkResult::Ok);
+    pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    assert_eq!(trust(false), MorkResult::Ok);
+    pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
+
     // A known servers file the player cannot be judged by: the join fails for it, and the core
     // names the file to mend, whole or not at all.
     std::fs::write(&pins, format!("{address} not a key\n")).expect("the pins are written");
     assert_eq!(connect(), MorkResult::Ok);
     pump_until(core, "the failure", |view| view.state == MorkConnState::Failed);
     assert_eq!(view().failure, MorkFailure::Pins);
+    assert_eq!(forget(server.address.as_ptr()), MorkResult::Pins, "a damaged file forgets nothing");
+    assert_eq!(
+        std::fs::read_to_string(&pins).expect("read"),
+        format!("{address} not a key\n"),
+        "and is left as it was"
+    );
     let mut named = [0 as c_char; 4096];
     let whole = pins.to_str().expect("text").len() + 1;
     // SAFETY: a live handle, and `named` holds at least `whole` bytes.

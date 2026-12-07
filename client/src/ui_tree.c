@@ -12,6 +12,9 @@ const char *const UI_INTENT_VERBS[UI_INTENTS] = {
     [UI_INTENT_QUIT] = "quit",
     [UI_INTENT_TRUST] = "trust",
     [UI_INTENT_LEAVE] = "leave",
+    [UI_INTENT_SERVERS] = "servers",
+    [UI_INTENT_FORGET] = "forget",
+    [UI_INTENT_BACK] = "back",
 };
 
 typedef struct Bytes {
@@ -526,7 +529,7 @@ static void build_button(Walk *w, const Node *node)
         return;
     }
     if (attr_intent(w, node, &intent) == ATTR_WRONG) {
-        bad(w, node->value, "onClick is {verb = \"retry\"} or {verb = \"quit\"}");
+        bad(w, node->value, "onClick is {verb = <an intent's verb>}, as types.luau names them");
         return;
     }
     uint64_t id = named == ATTR_OK ? named_id(ID_BUTTON, name) : node->path;

@@ -161,6 +161,8 @@ pub enum MorkResult {
     OtherContent = 13,
     /// The player's key in the identity folder could not be read, or could not be made there.
     NoIdentity = 14,
+    /// The player's known servers file could not be read or written.
+    Pins = 15,
 }
 
 /// A refusal, and what the player is told of it where the code alone would not say enough to act
@@ -966,6 +968,18 @@ impl CoreApi {
     /// once the core is shut down.
     pub fn known_servers(&self) -> Option<&std::path::Path> {
         self.pins.as_deref().map(Pins::path)
+    }
+
+    /// Forgets the key pinned to `address`, so that the next join there asks the player afresh, as
+    /// on first use. An address with no key pinned has nothing to forget, which is no refusal.
+    pub fn forget_server(&self, address: SocketAddr) -> MorkResult {
+        let Some(pins) = &self.pins else {
+            return MorkResult::BadState;
+        };
+        match pins.forget(address) {
+            Ok(_) => MorkResult::Ok,
+            Err(_) => MorkResult::Pins,
+        }
     }
 
     /// Counts a duration the client measured, for the timing whose code it names. Only the

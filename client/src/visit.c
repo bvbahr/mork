@@ -33,6 +33,7 @@ static void begin(Visit *visit)
     visit->joined = false;
     visit->refusal = MorkRefusal_None;
     visit->trust = (MorkTrust){};
+    visit->forgotten = false;
     visit->failure = MorkFailure_None;
 }
 
@@ -177,6 +178,26 @@ static void untrusted(Visit *visit, const MorkView *view)
         visit_log(visit, "the player did not trust the key %s", view->trust.offered);
         fail(visit, "the server is not trusted");
     }
+}
+
+bool visit_can_forget(const Visit *visit)
+{
+    return visit_can_retry(visit) && visit->trust.verdict == MorkTrustVerdict_Changed && !visit->forgotten;
+}
+
+void visit_forget(Visit *visit)
+{
+    if (!visit_can_forget(visit)) {
+        return;
+    }
+    MorkResult forgot = mork_core_forget_server(visit->core, visit->address);
+    if (forgot != MorkResult_Ok) {
+        visit_log(visit, "could not forget the key trusted at %s (result %u): %s is unchanged", visit->address,
+                  (unsigned)forgot, visit->known_servers);
+        return;
+    }
+    visit->forgotten = true;
+    visit_log(visit, "forgot the key trusted at %s: the next join asks afresh", visit->address);
 }
 
 /* Tells the core where the visit looks from: it wants the chunks around there, nearest first, and

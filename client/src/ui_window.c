@@ -192,7 +192,7 @@ void ui_window_close(UiWindow *ui)
 
 /* --- frames ---------------------------------------------------------------------------------- */
 
-static UiStage stage_of(const Visit *visit)
+static UiStage stage_of(const UiWindow *ui, const Visit *visit)
 {
     switch (visit->stage) {
     case VISIT_CONNECT:
@@ -205,13 +205,16 @@ static UiStage stage_of(const Visit *visit)
             return UI_STAGE_PLAYING;
         }
         if (visit->trust.verdict == MorkTrustVerdict_Changed) {
-            return UI_STAGE_CHANGED;
+            if (visit->forgotten) {
+                return UI_STAGE_FORGOTTEN;
+            }
+            return ui->known_servers_shown ? UI_STAGE_KNOWN_SERVERS : UI_STAGE_CHANGED;
         }
         if (visit->trust.verdict == MorkTrustVerdict_Refused) {
             return UI_STAGE_UNTRUSTED;
         }
         if (visit->failure == MorkFailure_Pins) {
-            return UI_STAGE_KNOWN_SERVERS;
+            return UI_STAGE_KNOWN_SERVERS_UNUSABLE;
         }
         return visit->refusal != MorkRefusal_None ? UI_STAGE_REFUSED : UI_STAGE_FAILED;
     case VISIT_LISTEN:
@@ -224,7 +227,11 @@ static UiStage stage_of(const Visit *visit)
 /* The view model of the visit as it stands, a new revision whenever it shows something else. */
 static void observe(UiWindow *ui, const Visit *visit)
 {
-    UiViewModel now = { .stage = stage_of(visit), .refusal = visit->refusal };
+    /* The known servers are shown over the join that ended, and leave with it. */
+    if (visit->stage != VISIT_DONE) {
+        ui->known_servers_shown = false;
+    }
+    UiViewModel now = { .stage = stage_of(ui, visit), .refusal = visit->refusal };
     snprintf(now.address, sizeof now.address, "%s", visit->address);
     if (now.stage == UI_STAGE_REFUSED) {
         snprintf(now.reason, sizeof now.reason, "%s", visit->refusal_texts[visit->refusal].chars);
@@ -232,16 +239,21 @@ static void observe(UiWindow *ui, const Visit *visit)
     if (now.stage == UI_STAGE_TRUST || now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_UNTRUSTED) {
         snprintf(now.key, sizeof now.key, "%s", visit->trust.offered);
     }
-    if (now.stage == UI_STAGE_CHANGED) {
+    if (now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_KNOWN_SERVERS) {
         snprintf(now.pinned, sizeof now.pinned, "%s", visit->trust.pinned);
     }
-    if (now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_KNOWN_SERVERS) {
+    if (now.stage == UI_STAGE_KNOWN_SERVERS_UNUSABLE) {
         snprintf(now.known_servers, sizeof now.known_servers, "%s", visit->known_servers);
     }
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;
         ui->model = now;
     }
+}
+
+void ui_window_show_known_servers(UiWindow *ui, bool shown)
+{
+    ui->known_servers_shown = shown;
 }
 
 bool ui_window_event(UiWindow *ui, const sapp_event *event)

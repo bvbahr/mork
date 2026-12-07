@@ -11,6 +11,8 @@ const char *const UI_STAGE_NAMES[UI_STAGES] = {
     [UI_STAGE_CHANGED] = "changed",
     [UI_STAGE_UNTRUSTED] = "untrusted",
     [UI_STAGE_KNOWN_SERVERS] = "known-servers",
+    [UI_STAGE_FORGOTTEN] = "forgotten",
+    [UI_STAGE_KNOWN_SERVERS_UNUSABLE] = "known-servers-unusable",
 };
 
 const char *const UI_REFUSAL_NAMES[MORK_REFUSAL_TEXTS] = {

@@ -320,8 +320,33 @@ pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: bool) -> 
     unsafe { enter(core, |api| api.trust(trusted)) }
 }
 
+/// Forgets the key the player trusted at `address`, "ip:port", so that the next join there asks
+/// them whether to trust the key the server offers, as on first use. It is for a player who has
+/// heard from the server's operator that its key changed: a changed key is refused, never asked
+/// about. An address with no key pinned has none to forget, and is no refusal; a known servers
+/// file that cannot be read or written is `MorkResult_Pins`, and is left as it was.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `address` must be null or a
+/// NUL-terminated string.
+#[must_use = "a refusal means the server may still be trusted"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_forget_server(core: *mut MorkCore, address: *const c_char) -> MorkResult {
+    panic_hook::install();
+    if address.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises a NUL-terminated string.
+    let text = unsafe { CStr::from_ptr(address) };
+    let Some(address) = text.to_str().ok().and_then(|text| SocketAddr::from_str(text).ok()) else {
+        return MorkResult::BadArgument;
+    };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.forget_server(address)) }
+}
+
 /// Writes the path of the player's known servers file to `out`, NUL-terminated: the file the player
-/// is to mend by hand when it is damaged (`MorkFailure_Pins`) or holds a key they no longer trust.
+/// is to mend by hand when it is damaged (`MorkFailure_Pins`).
 /// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` too small.
 ///
 /// # Safety

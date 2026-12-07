@@ -384,6 +384,15 @@ static void act(UiIntent intent)
     case UI_INTENT_LEAVE:
         visit_trust(&app.visit, false);
         break;
+    case UI_INTENT_SERVERS:
+        ui_window_show_known_servers(&app.ui, true);
+        break;
+    case UI_INTENT_FORGET:
+        visit_forget(&app.visit);
+        break;
+    case UI_INTENT_BACK:
+        ui_window_show_known_servers(&app.ui, false);
+        break;
     case UI_INTENT_NONE:
         break;
     }
