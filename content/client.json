@@ -4,7 +4,7 @@
   "window": { "width": 1280, "height": 720 },
   "visit": { "ticks": 20, "timeout_ms": 30000, "centre": [0, 1, 0] },
   "world": {
-    "view": { "horizontal_m": 128, "vertical_m": 48 },
+    "view": { "horizontal_m": 128, "vertical_m": 48, "coarse_beyond_m": [48, 96] },
     "spare_slots": 64,
     "actors": 3,
     "remote_actors": 16,

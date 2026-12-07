@@ -19,6 +19,7 @@ use crate::world::ChunkPos;
 use crate::world::block::{MorkBlockLight, MorkBlockTable, NAMES};
 use crate::world::coords::CHUNK_EDGE_METRES;
 use crate::world::light::MAX_LIGHT;
+use crate::world::mesh::COARSE_LEVELS;
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // 40
@@ -690,12 +691,20 @@ pub struct ClientViewContent {
     pub horizontal_m: u32,
     /// Up and down, in metres.
     pub vertical_m: u32,
+    /// The distances, in metres, past which terrain is meshed a step coarser each, nearest first:
+    /// how much of the view at full detail the GPU it is tuned for draws within its budget. A
+    /// distance at or past the view's reach leaves its step unused.
+    pub coarse_beyond_m: [u32; COARSE_LEVELS],
 }
 
 impl ClientViewContent {
     /// The view in chunks, as the core follows it.
     pub fn shape(self) -> MorkViewShape {
-        MorkViewShape { horizontal: reach_chunks(self.horizontal_m), vertical: reach_chunks(self.vertical_m) }
+        MorkViewShape {
+            horizontal: reach_chunks(self.horizontal_m),
+            vertical: reach_chunks(self.vertical_m),
+            coarse_beyond: self.coarse_beyond_m.map(reach_chunks),
+        }
     }
 
     /// Whether every chunk of the view lies inside the world when it is looked at from `centre`:
@@ -822,6 +831,12 @@ impl Content for ClientContent {
         let view = self.world.view;
         between("world.view.horizontal_m", view.horizontal_m, 0, MAX_VIEW_METRES)?;
         between("world.view.vertical_m", view.vertical_m, 0, MAX_VIEW_METRES)?;
+        if !view.coarse_beyond_m.is_sorted() {
+            return Err(format!(
+                "world.view.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",
+                view.coarse_beyond_m
+            ));
+        }
         within("the view's chunks", self.world.resident_chunks(), MAX_SLOTS - 1)?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks())?;
         within("the columns the view is lit from", self.world.columns(), MAX_SLOTS)?;
@@ -1638,7 +1653,8 @@ mod tests {
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
-                "world": {{"view": {{"horizontal_m": {horizontal}, "vertical_m": {vertical}}},
+                "world": {{"view": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
+                                     "coarse_beyond_m": [48, 96]}},
                            "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250, "mesh_pages_per_column": 4}},
                 "controls": {{"full_turn_ms": 2850}}}}"#
@@ -1651,7 +1667,7 @@ mod tests {
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, lit from 35 by 35 columns.
         let spec = world.session();
         assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (33 * 33 * 13, 35 * 35, 33 * 33 * 4));
-        assert_eq!(world.view.shape(), MorkViewShape { horizontal: 16, vertical: 6 });
+        assert_eq!(world.view.shape(), MorkViewShape { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] });
         let near = client_with(1280, "[0, 1, 0]", (0, 0), 8).expect("a client").world.session();
         assert_eq!((near.resident_chunks, near.columns, near.mesh_pages), (1, 9, 4), "the chunk looked from alone");
     }
@@ -1673,6 +1689,18 @@ mod tests {
         assert!(pages(MAX_MESH_PAGES / (33 * 33)).is_ok());
         assert!(pages(MAX_MESH_PAGES / (33 * 33) + 1).is_err(), "more pages than a session's meshes fill");
         assert!(pages(0).is_err());
+    }
+
+    #[test]
+    fn each_step_coarser_starts_farther_out() {
+        let coarse = |beyond: [u32; COARSE_LEVELS]| {
+            let content = client_with(1280, "[0, 1, 0]", (128, 48), 8).expect("a client");
+            let view = ClientViewContent { coarse_beyond_m: beyond, ..content.world.view };
+            ClientContent { world: ClientWorldContent { view, ..content.world }, ..content }.validate().is_ok()
+        };
+        assert!(coarse([48, 96]) && coarse([48, 48]));
+        assert!(coarse([200, 200]), "past the view's reach, so all of it is at full detail");
+        assert!(!coarse([96, 48]));
     }
 
     #[test]

@@ -176,6 +176,8 @@ pub struct MeshJob {
     pub pos: ChunkPos,
     /// The version of the chunk the mesh is of.
     pub version: u32,
+    /// How coarse the mesh is to be: 0 for every voxel, up to `mesh::COARSE_LEVELS`.
+    pub level: u32,
     /// The chunk slot of each neighbour, by `light::neighbour`, the chunk's own included; `NO_SLOT`
     /// for one the client does not hold.
     pub sources: [u32; NEIGHBOURS],
@@ -332,6 +334,7 @@ struct MeshHeader {
     ticket: Ticket,
     pos: [AtomicI32; 3],
     version: AtomicU32,
+    level: AtomicU32,
     first_page: AtomicU32,
     quads: AtomicU32,
     sources: [AtomicU32; NEIGHBOURS],
@@ -349,7 +352,7 @@ struct ColumnHeader {
 }
 
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
-const _: () = assert!(size_of::<MeshHeader>() == 3 * BLOCK_ALIGNMENT);
+const _: () = assert!(size_of::<MeshHeader>() == 4 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<ColumnHeader>() == BLOCK_ALIGNMENT);
 
 /// A mesh page's header: the chunk's position, and how many of the page's quads are its.
@@ -586,6 +589,7 @@ impl Session {
         MeshJob {
             pos: load_pos(&header.pos),
             version: header.version.load(Relaxed),
+            level: header.level.load(Relaxed),
             sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
             columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
         }
@@ -689,6 +693,7 @@ impl ApiSide {
         self.request(Task::Mesh(mesh), now_ns, || {
             store_pos(&header.pos, job.pos);
             header.version.store(job.version, Relaxed);
+            header.level.store(job.level, Relaxed);
             for (cell, source) in header.sources.iter().zip(job.sources) {
                 cell.store(source, Relaxed);
             }
@@ -1011,6 +1016,7 @@ mod tests {
         let mesh = MeshJob {
             pos: ChunkPos::new(1, -2, 3),
             version: 4,
+            level: 2,
             sources: [NO_SLOT; NEIGHBOURS],
             columns: [3; NEIGHBOUR_COLUMNS],
         };

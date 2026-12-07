@@ -43,7 +43,7 @@ use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
 };
-use crate::world::mesh::Quad;
+use crate::world::mesh::{COARSE_LEVELS, Quad};
 use crate::world::sky::{ColumnEdit, ColumnState, Heights, SEEDED, decode_heights, heights_hash};
 use crate::world::store::{ChunkState, EditEvent};
 use crate::world::table::{self, PosTable};
@@ -170,6 +170,8 @@ struct Drawing {
     mesh: Option<Mesh>,
     /// The mesh slot of the job meshing it.
     job: Option<u32>,
+    /// How coarse the mesh last asked for is, drawn or still being made.
+    level: u8,
     /// What is drawn is not the chunk and its neighbours as held.
     due: bool,
     /// The entry is in the list to be meshed.
@@ -317,6 +319,7 @@ impl Entry {
             drawing: Drawing {
                 mesh: None,
                 job: None,
+                level: 0,
                 due: false,
                 listed: drawing.listed,
                 awaits_columns: drawing.awaits_columns,
@@ -356,6 +359,9 @@ pub enum WantError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooWide;
 
+/// `COARSE_LEVELS`, by the name the C API's header gives it.
+pub const MORK_COARSE_LEVELS: usize = COARSE_LEVELS;
+
 /// How far a client sees, in chunks each way from the one it looks from: a box, wider than it is
 /// tall, since the ground reaches farther than what lies above and below it (D-CBCY4M2MH23FPM7A).
 #[repr(C)]
@@ -363,12 +369,15 @@ pub struct TooWide;
 pub struct MorkViewShape {
     pub horizontal: u32,
     pub vertical: u32,
+    /// How many chunks out each step coarser begins, nearest first: a chunk farther than that
+    /// from the one looked from is meshed that step coarser, or a later one.
+    pub coarse_beyond: [u32; MORK_COARSE_LEVELS],
 }
 
 impl MorkViewShape {
-    /// A view that reaches `radius` chunks every way.
+    /// A view that reaches `radius` chunks every way, all of it meshed voxel by voxel.
     pub const fn cube(radius: u32) -> Self {
-        Self { horizontal: radius, vertical: radius }
+        Self { horizontal: radius, vertical: radius, coarse_beyond: [u32::MAX; COARSE_LEVELS] }
     }
 
     /// The chunks and the columns a session must have room for to hold the view; `None` past
@@ -387,6 +396,7 @@ struct View {
     /// How many chunks each way from the centre's the window reaches, on the ground and up and down.
     horizontal: i32,
     vertical: i32,
+    coarse_beyond: [u32; COARSE_LEVELS],
     /// The chunks of the window that lie in the world.
     chunks: u32,
     /// The next chunk of the window to look at: its ring around the centre, and its place in the
@@ -400,6 +410,12 @@ impl View {
     fn distance(&self, pos: ChunkPos) -> i32 {
         let ChunkPos { x, y, z } = self.centre;
         (pos.x - x).abs().max((pos.y - y).abs()).max((pos.z - z).abs())
+    }
+
+    /// How coarse the chunk at `pos` is meshed: 0 is voxel by voxel.
+    fn level(&self, pos: ChunkPos) -> u8 {
+        let distance = self.distance(pos).unsigned_abs();
+        self.coarse_beyond.iter().map(|&beyond| u8::from(distance > beyond)).sum()
     }
 
     fn holds(&self, pos: ChunkPos) -> bool {
@@ -677,16 +693,41 @@ impl Replica {
         });
         let reach = |chunks: u32| i32::try_from(chunks).ok().filter(|_| fits).ok_or(TooWide);
         let (horizontal, vertical) = (reach(shape.horizontal)?, reach(shape.vertical)?);
-        if self.view.is_some_and(|view| (view.centre, view.horizontal, view.vertical) == (centre, horizontal, vertical))
-        {
+        let coarse_beyond = shape.coarse_beyond;
+        if self.view.is_some_and(|view| {
+            (view.centre, view.horizontal, view.vertical, view.coarse_beyond)
+                == (centre, horizontal, vertical, coarse_beyond)
+        }) {
             return Ok(());
         }
-        let mut view = View { centre, horizontal, vertical, chunks: 0, ring: 0, at: 0 };
+        let mut view = View { centre, horizontal, vertical, coarse_beyond, chunks: 0, ring: 0, at: 0 };
         let mut walk = view;
         view.chunks = u32::try_from(std::iter::from_fn(|| walk.next()).filter(|pos| pos.in_world()).count())
             .expect("the window fits the entries");
         self.view = Some(view);
+        self.relevel(&view);
         Ok(())
+    }
+
+    /// The view changed: each chunk whose mesh is of another level than the view now gives it is
+    /// due one of that level. Its neighbours keep theirs, as no mesh depends on how coarse the
+    /// chunks around it are drawn.
+    fn relevel(&mut self, view: &View) {
+        for index in 0..self.tables.entries.len() {
+            let entry = &self.tables.entries[index];
+            let drawing = entry.drawing;
+            if entry.resident.is_none() || drawing.level == view.level(entry.pos) {
+                continue;
+            }
+            // A chunk none of whose voxels shows a face shows none coarser either.
+            let shows_nothing = drawing.level == 0
+                && drawing.job.is_none()
+                && drawing.mesh.is_some_and(|mesh| self.api.mesh(mesh.slot).quads == 0);
+            if (drawing.mesh.is_some() || drawing.job.is_some()) && !shows_nothing {
+                self.tables.entries[index].drawing.due = true;
+                self.list(u32::try_from(index).expect("the window is small"));
+            }
+        }
     }
 
     /// Takes the window a bounded step towards the view: wants the nearest chunks of it not yet
@@ -1238,7 +1279,14 @@ impl Replica {
                 .flatten()
                 .map_or(NO_SLOT, |held| held.slot)
         });
-        let job = MeshJob { pos: entry.pos, version: held.state.version, sources, columns: entry.columns };
+        let level = self.view.map_or(0, |view| view.level(entry.pos));
+        let job = MeshJob {
+            pos: entry.pos,
+            version: held.state.version,
+            level: u32::from(level),
+            sources,
+            columns: entry.columns,
+        };
         let Some(mesh) = self.tables.free_meshes.pop() else { return Err(NotMeshed::NoRoom) };
         if !self.api.request_mesh(mesh, &job, clock::now_ns()) || !self.pool.submit(Task::Mesh(mesh)) {
             self.api.unrequest(Task::Mesh(mesh));
@@ -1253,7 +1301,7 @@ impl Replica {
         }
         self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the window is small");
         let drawing = &mut self.tables.entries[index].drawing;
-        (drawing.job, drawing.due) = (Some(mesh), false);
+        (drawing.job, drawing.due, drawing.level) = (Some(mesh), false, level);
         Ok(())
     }
 
@@ -1771,9 +1819,34 @@ mod tests {
         assert!(entry.refused.is_none() && entry.inflight.is_some(), "the chunk is being built");
     }
 
+    /// A view from (5, 0, -5) that has not been walked.
+    fn view_of(shape: MorkViewShape) -> View {
+        View {
+            centre: ChunkPos::new(5, 0, -5),
+            horizontal: shape.horizontal.cast_signed(),
+            vertical: shape.vertical.cast_signed(),
+            coarse_beyond: shape.coarse_beyond,
+            chunks: 0,
+            ring: 0,
+            at: 0,
+        }
+    }
+
+    #[test]
+    fn a_chunk_is_meshed_coarser_the_farther_it_is_from_the_view() {
+        let view = view_of(MorkViewShape { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
+        let level = |x: i32, y: i32, z: i32| view.level(ChunkPos::new(5 + x, y, z - 5));
+        assert_eq!(
+            (level(0, 0, 0), level(2, -2, 2), level(-3, 0, 0), level(0, 0, 5), level(1, 0, -6)),
+            (0, 0, 1, 1, 2)
+        );
+        let fine = view_of(MorkViewShape::cube(8));
+        assert_eq!(fine.level(ChunkPos::new(13, 8, 3)), 0, "a view that names no distance is meshed voxel by voxel");
+    }
+
     #[test]
     fn a_view_is_walked_from_its_centre_out() {
-        let mut view = View { centre: ChunkPos::new(5, 0, -5), horizontal: 1, vertical: 1, chunks: 0, ring: 0, at: 0 };
+        let mut view = view_of(MorkViewShape::cube(1));
         assert_eq!(view.next(), Some(view.centre));
         let first = view.next();
         view.back();
@@ -1786,7 +1859,7 @@ mod tests {
 
     #[test]
     fn a_view_wider_than_it_is_tall_is_walked_whole_and_no_further() {
-        let mut view = View { centre: ChunkPos::new(5, 0, -5), horizontal: 3, vertical: 1, chunks: 0, ring: 0, at: 0 };
+        let mut view = view_of(MorkViewShape { horizontal: 3, vertical: 1, ..MorkViewShape::cube(0) });
         let walked: Vec<_> = std::iter::from_fn(|| view.next()).collect();
         assert_eq!(walked.len(), 7 * 7 * 3);
         assert!(walked.iter().all(|&pos| view.holds(pos)));
@@ -1856,8 +1929,9 @@ mod tests {
         assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "27 chunks do not fit 12");
         assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(0)), Ok(()));
         let mut flat = replica_of(&MorkSessionSpec { resident_chunks: 9, ..VIEW_SPEC });
-        assert_eq!(flat.look_from(ORIGIN, MorkViewShape { horizontal: 1, vertical: 0 }), Ok(()), "9 chunks fit 9");
-        assert_eq!(flat.look_from(ORIGIN, MorkViewShape { horizontal: u32::MAX, vertical: u32::MAX }), Err(TooWide));
+        let flat_view = MorkViewShape { horizontal: 1, vertical: 0, ..MorkViewShape::cube(0) };
+        assert_eq!(flat.look_from(ORIGIN, flat_view), Ok(()), "9 chunks fit 9");
+        assert_eq!(flat.look_from(ORIGIN, MorkViewShape::cube(u32::MAX)), Err(TooWide));
         let mut narrow = replica_of(&MorkSessionSpec { columns: 24, ..VIEW_SPEC });
         assert_eq!(narrow.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "the window is lit from 25 columns");
     }
@@ -1941,6 +2015,50 @@ mod tests {
         replica.unwant(ORIGIN).expect("queue room");
         assert!(replica.tables.retired[source as usize], "what the job reads is kept until it is done");
         settled(&mut replica, 4);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_chunk_is_meshed_again_when_the_view_gives_it_another_level() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut generated = crate::world::chunk::air();
+        crate::world::worldgen::Generator::new().generate_chunk(1, ORIGIN, &mut generated);
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        // The level the chunk is drawn at and its quads, once no mesh of it is being made.
+        let drawn = |replica: &Replica| {
+            let drawing = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].drawing;
+            drawing
+                .mesh
+                .filter(|_| drawing.job.is_none() && !drawing.due)
+                .map(|mesh| (drawing.level, replica.api.mesh(mesh.slot).quads))
+        };
+        let drawn_at = |replica: &mut Replica, level: u8| {
+            advance_until(replica, "the chunk's mesh", |replica| drawn(replica).is_some_and(|(at, _)| at == level));
+            drawn(replica).expect("drawn").1
+        };
+        let fine = drawn_at(&mut replica, 0);
+
+        // Views of one chunk, away from the one held, which there is room to keep. None is of a
+        // chunk next to it, which it would wait for before it is meshed.
+        let far = MorkViewShape { coarse_beyond: [1, 3], ..MorkViewShape::cube(0) };
+        replica.look_from(ChunkPos::new(4, 0, 0), far).expect("the view fits");
+        let coarsest = drawn_at(&mut replica, 2);
+        replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view fits");
+        let coarse = drawn_at(&mut replica, 1);
+        assert!(0 < coarsest && coarsest < coarse && coarse < fine, "{coarsest} {coarse} {fine} quads");
+        replica.look_from(ORIGIN, far).expect("the view fits");
+        assert_eq!(drawn_at(&mut replica, 0), fine, "looked from again, it is drawn voxel by voxel");
 
         pool.stop();
         worker.join().expect("the worker ends");
