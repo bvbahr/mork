@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 
-use mork_core::build::Denied;
+use mork_core::build::{Build, Denied};
 use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
@@ -62,6 +62,9 @@ pub struct ServerStats {
     /// Chunks the sim generated itself, on the tick, for a first edit of a chunk it did not hold:
     /// the cost the desk's cap bounds (D-6SOY4R5SXJMLFWWL).
     pub sim_generations: u64,
+    /// Builds of players that changed the world, breaks and placings apart.
+    pub breaks_applied: u64,
+    pub placings_applied: u64,
     /// Builds of players the rules every actor builds by denied, counted by reason (`Denied::index`).
     pub builds_denied: [u64; DENIALS],
     /// Builds the rules allowed that found no room in the store for another edited chunk.
@@ -149,6 +152,8 @@ pub(crate) struct Counters {
     answers_dropped: AtomicU64,
     edits_applied: AtomicU64,
     sim_generations: AtomicU64,
+    breaks_applied: AtomicU64,
+    placings_applied: AtomicU64,
     builds_denied: [AtomicU64; DENIALS],
     builds_unstored: AtomicU64,
     builds_held: AtomicU64,
@@ -187,6 +192,8 @@ impl Default for Counters {
             answers_dropped: AtomicU64::default(),
             edits_applied: AtomicU64::default(),
             sim_generations: AtomicU64::default(),
+            breaks_applied: AtomicU64::default(),
+            placings_applied: AtomicU64::default(),
             builds_denied: std::array::from_fn(|_| AtomicU64::default()),
             builds_unstored: AtomicU64::default(),
             builds_held: AtomicU64::default(),
@@ -269,6 +276,14 @@ impl Counters {
         self.sim_generations.fetch_add(1, Relaxed);
     }
 
+    pub(crate) fn build_applied(&self, build: Build) {
+        let applied = match build {
+            Build::Break { .. } => &self.breaks_applied,
+            Build::Place { .. } => &self.placings_applied,
+        };
+        applied.fetch_add(1, Relaxed);
+    }
+
     pub(crate) fn build_denied(&self, reason: Denied) {
         self.builds_denied[reason.index()].fetch_add(1, Relaxed);
     }
@@ -331,6 +346,8 @@ impl Counters {
             answers_dropped: self.answers_dropped.load(Relaxed),
             edits_applied: self.edits_applied.load(Relaxed),
             sim_generations: self.sim_generations.load(Relaxed),
+            breaks_applied: self.breaks_applied.load(Relaxed),
+            placings_applied: self.placings_applied.load(Relaxed),
             builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
             builds_unstored: self.builds_unstored.load(Relaxed),
             builds_held: self.builds_held.load(Relaxed),
@@ -387,8 +404,8 @@ impl std::fmt::Display for ServerStats {
         )?;
         write!(
             f,
-            "builds ignored: {} while held, {} with the store full, denied",
-            self.builds_held, self.builds_unstored
+            "builds: applied {} breaks {} placings; ignored {} while held, {} with the store full, denied",
+            self.breaks_applied, self.placings_applied, self.builds_held, self.builds_unstored
         )?;
         for (reason, denied) in self.denials() {
             write!(f, " {reason:?} {denied}")?;

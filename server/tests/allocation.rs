@@ -47,8 +47,6 @@ const WARM_UP: Duration = Duration::from_secs(4);
 /// and is not a leak. So the heap counts as growing when its floor rises across all of them.
 const SPAN: Duration = Duration::from_secs(1);
 const SPANS: u32 = 3;
-/// The edits the operator makes in each span.
-const OPERATOR_EDITS: u64 = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// A height, in voxels, in the second chunk up, above the terrain of the places the walk edits.
 const ABOVE_GROUND: i32 = 30;
@@ -206,9 +204,10 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     assert!(ticks > 0, "the server did not tick");
     let stats = server.stats();
     assert!(
-        stats.edits_applied > OPERATOR_EDITS * u64::from(SPANS),
-        "no player's build changed the world: {} edits applied, {} builds ignored",
-        stats.edits_applied,
+        stats.breaks_applied > 0 && stats.placings_applied > 0,
+        "the players did not both break and place: {} breaks and {} placings applied, {} builds ignored",
+        stats.breaks_applied,
+        stats.placings_applied,
         stats.builds_ignored()
     );
     for (client, from) in clients.iter_mut().zip(&started_at) {

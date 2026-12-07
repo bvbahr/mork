@@ -569,7 +569,7 @@ impl Sim {
             Err(denied) => shared.stats.build_denied(denied),
             Ok(Err(EditError::StoreFull)) => shared.stats.build_unstored(),
             // The rules allowed a change of a voxel the sim holds to a block the world has.
-            Ok(Ok(Some(_))) => {}
+            Ok(Ok(Some(_))) => shared.stats.build_applied(build),
             Ok(unexpected) => unreachable!("an allowed build made {unexpected:?}"),
         }
     }
@@ -1009,9 +1009,10 @@ mod tests {
             self.shared.stats.snapshot(MorkLinkStats::default(), Vec::new())
         }
 
-        fn counted(&self) -> (u64, u64) {
+        /// The players' breaks and placings that changed the world.
+        fn applied(&self) -> (u64, u64) {
             let stats = self.stats();
-            (stats.edits_applied, stats.builds_ignored())
+            (stats.breaks_applied, stats.placings_applied)
         }
     }
 
@@ -1046,18 +1047,21 @@ mod tests {
 
         builders.run(Some(builders.breaking(ground)));
         assert!(!is_solid(builders.sim.store.block(ground)));
-        assert_eq!(builders.counted(), (2, 1), "the second found nothing to break");
+        assert_eq!(builders.applied(), (1, 0));
+        assert_eq!(builders.stats().denied_for(Denied::Empty), 1, "the second found nothing to break");
 
         builders.run(Some(builders.placing(beside, above)));
         assert_eq!((builders.sim.store.block(beside), builders.sim.residency.block(beside)), (BRICK, Some(BRICK)));
-        assert_eq!(builders.counted(), (3, 2), "the second found the voxel taken");
+        assert_eq!(builders.applied(), (1, 1));
+        assert_eq!(builders.stats().denied_for(Denied::Taken), 1, "the second found the voxel taken");
 
         // Where one of them stands, and farther than either reaches.
         builders.run(Some(builders.placing(at(&builders, 1, 0), at(&builders, 0, 0))));
         builders.run(Some(builders.breaking(at(&builders, 0, 40))));
         let stats = builders.stats();
-        assert_eq!(builders.counted(), (3, 6));
+        assert_eq!(builders.applied(), (1, 1));
         assert_eq!((stats.denied_for(Denied::Occupied), stats.denied_for(Denied::OutOfReach)), (2, 2));
+        assert_eq!(stats.builds_ignored(), 6);
     }
 
     #[test]
@@ -1077,17 +1081,13 @@ mod tests {
         builders.run(Some(builders.placing(beyond, VoxelPos::new(beyond.x + 1, beyond.y, beyond.z))));
         let stats = builders.stats();
         assert_eq!((stats.denied_for(Denied::Unseen), stats.denied_for(Denied::Floating)), (1, 1));
-        assert_eq!(
-            (stats.edits_applied, stats.builds_ignored()),
-            (2, 2),
-            "only the operator's edits changed the world"
-        );
+        assert_eq!((builders.applied(), stats.builds_ignored()), ((0, 0), 2));
         assert_eq!((builders.sim.store.block(behind), builders.sim.store.block(beyond)), (STONE, AIR));
 
         // In sight once the wall is gone, and a face to place against.
         builders.run(Some(builders.breaking(wall)));
         builders.run(Some(builders.placing(wall, behind)));
-        assert_eq!(builders.counted(), (4, 2));
+        assert_eq!((builders.applied(), builders.stats().builds_ignored()), ((1, 1), 2));
     }
 
     #[test]
