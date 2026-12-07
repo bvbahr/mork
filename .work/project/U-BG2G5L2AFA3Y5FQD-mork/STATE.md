@@ -90,3 +90,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: fit's fixes green at 72892aa, in a Fable re-check; green-ci's trim (owner's calls) started
 - 2026-12-07 drive: owner: fit merges with its pump spike backlogged; the avatar is the skelly player doll (D-L5Z3CAXLHO5IQNRE, B-WLWEKLYAZ3VRUC53)
 - 2026-12-07 drive: queued slice/avatar (U-LZQRHTQUBT7L3MAF) for the next free slot (owner: full body in first person)
+- 2026-12-07 drive: green-ci's trim over budget on a slow runner (window smoke 31 s), re-dispatched; fit's re-check fixes started

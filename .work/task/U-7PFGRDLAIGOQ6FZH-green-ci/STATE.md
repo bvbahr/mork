@@ -36,7 +36,7 @@ CI on main failed on 2026-12-05 (run 47456174038) and 2026-12-07 (run 4785978509
 
 
 ## Next
-Queued at the parallel limit until fit merges: resume the green-ci worker: edit-cost test to 64 edits; the terrain frame bound moved to the rob1 measurement (CI asserts the edit is drawn and prints the frame count); capi/tests/c_api.rs's one_core_at_a_time lock dropped; CI on main's merge. Lead at finalize: amend D-UMDLUXUBCEDIXSMV, B-LCRKFUSRH743OFQ5, L-EDBQ3FABVUVCSD5K.
+Waiting on CI 47939306720 for the trim; if green, merge. Raised with the owner: the 120 s budget now fails on runner variance in the software-drawn window steps, not on tests. Then records (D-UMDLUXUBCEDIXSMV, B-LCRKFUSRH743OFQ5, L-EDBQ3FABVUVCSD5K) and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +45,7 @@ Queued at the parallel limit until fit merges: resume the green-ci worker: edit-
 - Review fixes at df52a4c (rebased on 4f8b5c2): settle needs agreement, stillness and the expected light; one-at-a-time locks dropped (group naming behind a Once); slow-timeout 60 s, terminate after 2; world.sh and support comments say a direct run still ends at its first panic; stamp label 'test' replaces 'debug'; world scenarios start first (priority 10, roof 20). CI green at df52a4c (47932837511) and 0799428 (47931043035); Rust step 64-69 s, suite 104-115 s of 120. Slowest: roof lossy 32.8 s, edit-cost 30.0 s (15.8 s in another run), roof above interest 29.9 s, eight builders 14.3 s, eight walkers 14.2 s. Merged to main as e5508b8; main CI dispatch 47934497632 running (criterion 4). Budget and the terrain frame bound are on the owner's sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json.
 - Criterion 4: main's CI at e5508b8 (dispatch 47934497632) is green, linux and windows.
 - Owner on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json (2026-12-07): cut the edit-cost test to 64 edits and keep the 120 s budget; terrain::an_edit_is_drawn_within_a_few_frames_of_its_arrival asserts on CI only that the edit is drawn, and the frame count is held in the rob1 measurement.
+- Trim on task/green-ci-trim at f13b2ed (from 8499886): ca50e93 edit-cost test 64 edits a pass; 6388bbe the edit-drawn test moves to server/tests/world.rs's drawn module with REMESH_FRAMES_LIMIT 4 frames in release (rob1's world.sh) and no bound in debug (CI waits up to 600 frames and prints the count), frames_until moves to ScriptedClient; f13b2ed capi/tests/c_api.rs's one_core_at_a_time lock dropped. Release run of world drawn:: on rob1: drawn in 3 frames of 4 (load 13, not a stamped deploy run). CI 47937575667: 343 Rust tests pass, Rust step 64 s (main 73 s), suite 125 s of 120: the software-drawn window smoke step took 31 s (usual 16-18 s) on a runner slow throughout (build 108 s vs 99). Re-dispatched as 47939306720. Records naming the old test place to update at finalize: D-UMDLUXUBCEDIXSMV, fit's and this unit's STATE.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
