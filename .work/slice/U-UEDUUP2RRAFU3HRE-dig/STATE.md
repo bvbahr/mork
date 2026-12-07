@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-A worker is fixing the Opus review's findings (/opt/coding/share/mork/dig/review-findings.md) and adding the line-of-sight and adjacency rule (D-6YBFH3WEBI7SLHEA) on slice/dig in worktree .claude/worktrees/agent-a9c7e58e2f1470e1b; then a Fable re-review of the fixes, the suite on the merged result, merge and push. Criterion 4 (the owner and a second player on the LAN, commands in /opt/coding/share/mork/dig/play-two-players.md) gates the close.
+A Fable re-review of the six fix commits (44c4a44..505f88d) is running, asked to explain the 11 % Unseen rate and judge the sampled-sight rule; then fix what it finds, suite on the merged result, merge and push. Criterion 4 (the owner and a second player on the LAN, commands in /opt/coding/share/mork/dig/play-two-players.md) gates the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -35,6 +35,9 @@ A worker is fixing the Opus review's findings (/opt/coding/share/mork/dig/review
 - Criterion 2: second-client-before.png, second-client-dug.png, second-client-built.png from a second window client watching a scripted first (llvmpipe, loopback); mouse controls not tried by a person
 - Criterion 3 (rob1-dig.log against rob1-frame.log, Radeon, stamped at 44c4a44): client CPU p99 1.17 ms of 8, largest system p99 0.49 ms of 3, GPU p99 6.4 ms of 14, server tick busy p99 1.17 ms and max 4.9 ms of 8; only 17 edits in 24 s, and rob1 was busy with other work
 - Criterion 4 is the owner's: two-player LAN session, commands in the worker's report
+- Review fixes, slice/dig at 505f88d (6 commits on 44c4a44): suite 94 s of 120 s, check 10 s; all ten findings fixed and the sight rule D-6YBFH3WEBI7SLHEA added; logs under /opt/coding/share/mork/dig/ named after-review
+- rob1 after the fixes: frame while building, tick busy p99/max 0.14/0.17 ms (1.15/4.9 before), generation work max 0.48 ms (5.2), frame CPU p99 1.73 ms of 8, GPU p99 6.4 ms of 14; 8 players building every tick, tick p99 1.0 ms; full desk plus first edits of fresh chunks, tick p99/max 2.8/3.3 ms with 31 of 31 applied (control with builds generating 5.2/7.8 ms)
+- Open: with 8 scripted players building every tick, 364 of 1298 builds are ignored, 151 as Unseen (about 11 % of honest aims); a static-terrain probe denied 1 of about 2340; unexplained, under re-review
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,6 +56,11 @@ A worker is fixing the Opus review's findings (/opt/coding/share/mork/dig/review
 - [ ] backlog: (perf) a denser scripted build pattern in dig.sh to stress remesh and upload; B-F6MSKIKCY23PY5YI stays the tick's largest single cost at 5.0 ms
 - [ ] process: the suite hides the dig lines of passing tests, so scenario numbers show only in the rob1 world log
 - [ ] perf: tick and frame measured while editing; sim thread allocation-free with builds; one build per player per tick. Not done: prediction (slice 9). Gaps: first edit in an ungenerated chunk generates on the sim thread (B-F6MSKIKCY23PY5YI); dig.sh's load is light
+- [ ] decision: builds are judged by sampled sight within a voxel's tolerance, not the client's exact ray, since the server has no aim direction and positions lag a tick until prediction (pending the re-review)
+- [ ] learning: rob1 timing runs are dominated by other users' load bursts; read the stamp's others cpu-seconds before trusting a percentile
+- [ ] learning: under a decimal-comma locale awk compares /proc/loadavg as strings; use LC_ALL=C and add 0
+- [ ] backlog: the allocation test's network-heap floor check is flaky under heavy host load
+- [ ] backlog: close or narrow B-F6MSKIKCY23PY5YI: builds copy from the residency now, only the desk's first edit of an unheld chunk still generates, under its cap
 
 ## Log
 - 2026-12-07 initialized
