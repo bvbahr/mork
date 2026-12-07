@@ -31,7 +31,7 @@ const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
-/// The tick budget is for the optimised server; an unoptimised build is held to its period, which
+/// The tick budget is for the release server; a debug build is held to its period, which
 /// is what keeping its rate means. `cargo test --release` holds it to the budget.
 const TICK_P99_LIMIT: Duration = if cfg!(debug_assertions) {
     Duration::from_nanos(1_000_000_000 / TICK_HZ as u64)
@@ -635,7 +635,8 @@ mod roof {
     /// it from taking more than a few a tick.
     const EDITORS: usize = 4;
     const FRAME: Duration = Duration::from_millis(5);
-    /// Frames the light must hold still for the client to count as having drawn it.
+    /// Frames the light must hold still for the client to count as having drawn it, when what it
+    /// should draw is not known beforehand.
     const STILL_FRAMES: u32 = 40;
 
     fn followed() -> impl Iterator<Item = ChunkPos> {
@@ -669,11 +670,19 @@ mod roof {
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
-    /// every chunk, and the light it draws has held still; returns that light, and how long it took
-    /// from `since` to the last change.
-    fn settled_light(client: &mut ScriptedClient, server: &Server, what: &str, since: Instant) -> (u64, Duration) {
+    /// every chunk, and draws the light `expected`, or, when no light is known beforehand, the light
+    /// it draws has held still; returns that light, and how long it took from `since` to the last
+    /// change. The step's limit counts from the call, since the edits before it are a step of their own.
+    fn settled_light(
+        client: &mut ScriptedClient,
+        server: &Server,
+        what: &str,
+        since: Instant,
+        expected: Option<u64>,
+    ) -> (u64, Duration) {
         // Read once: each read waits for the sim's next tick, and the edits are all made by now.
         let truth: Vec<_> = lit_from().map(|column| (column, server.column_state(column))).collect();
+        let started = Instant::now();
         let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
         loop {
             client.view();
@@ -685,10 +694,16 @@ mod roof {
             }
             last = light;
             still += 1;
-            if still >= STILL_FRAMES {
+            if agreed && expected.map_or(still >= STILL_FRAMES, |expected| light.0 == expected) {
                 return (light.0, changed.duration_since(since));
             }
-            assert!(since.elapsed() < STEP_LIMIT, "the client did not settle after {what}");
+            assert!(
+                started.elapsed() < STEP_LIMIT,
+                "the client did not settle after {what}: it draws light {} where {expected:?} is expected, and \
+                 {} the server's heights and a mesh of every chunk",
+                light.0,
+                if agreed { "holds" } else { "does not yet hold" },
+            );
             std::thread::sleep(FRAME);
         }
     }
@@ -701,14 +716,14 @@ mod roof {
         for pos in followed() {
             client.want(pos);
         }
-        let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now());
+        let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now(), None);
         assert!(open > 0, "the surface is lit by the sky");
 
         let sent = |server: &Server| server.stats().connections[0].sent_bytes;
         let (before, started) = (sent(&server), Instant::now());
         lay_roof(&server, STONE);
         let edited = started.elapsed();
-        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started);
+        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started, None);
         let roof_bytes = sent(&server) - before;
         assert!(roofed < open, "the roof darkens the surface");
         assert!(
@@ -726,10 +741,10 @@ mod roof {
         }
         let steady = server.stats().connections[0].sent_kbit_per_s_since(&steady_before);
 
+        // Taking the roof away lights the surface as it was.
         let started = Instant::now();
         lay_roof(&server, AIR);
-        let (reopened, _) = settled_light(&mut client, &server, "the sky open again", started);
-        assert_eq!(reopened, open, "taking the roof away lights the surface as it was");
+        settled_light(&mut client, &server, "the sky open again", started, Some(open));
 
         // What one edit costs the client's workers: the column's tops found anew and the chunks
         // its light reaches meshed again.
@@ -737,7 +752,7 @@ mod roof {
         let (columns_before, meshes_before) = jobs(&mut client);
         let started = Instant::now();
         server.edit(VoxelPos::new(0, ROOF_Y, 0), STONE).expect("the edit is allowed");
-        settled_light(&mut client, &server, "one voxel of roof", started);
+        settled_light(&mut client, &server, "one voxel of roof", started, None);
         let (columns_after, meshes_after) = jobs(&mut client);
         // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.
         let (columns_made, meshes_made) = (
