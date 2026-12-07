@@ -548,7 +548,8 @@ fn in_a_row(n: i32) -> VoxelPos {
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::{AIR, STONE};
 
-    const EDITS: i32 = 256;
+    /// Edits a pass makes: enough for a mean, and few, since each waits for a tick of its own.
+    const EDITS: i32 = 64;
     const PASSES: [(&str, PassVoxel, u16); 4] = [
         ("a fresh chunk each", in_a_fresh_chunk, STONE),
         ("first placing in a row", in_a_row, STONE),
