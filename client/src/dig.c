@@ -49,8 +49,10 @@ bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const 
     if (!breaks && !places) {
         return true;
     }
+    /* The look the core aimed along, which the server walks again to judge the build. */
     MorkBuild build = { .block = settings->place_block, .place = places ? 1 : 0 };
     memcpy(build.at, places ? dig->aim.before : dig->aim.hit, sizeof build.at);
+    memcpy(build.look, dig->aim.look, sizeof build.look);
     walk_build(walk, &build);
     dig->asked++;
     return true;

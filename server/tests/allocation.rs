@@ -11,7 +11,6 @@ use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
-use mork_core::build::Build;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{AIR, LAMP, STONE};
@@ -55,6 +54,8 @@ const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 const ABOVE_GROUND: i32 = 30;
 /// Where a player looks to place a block: at the ground a step ahead of it.
 const LOOKING_DOWN: [f32; 3] = [0.6, -1.0, 0.0];
+/// Where a player looks to break the ground it stands on.
+const STRAIGHT_DOWN: [f32; 3] = [0.0, -1.0, 0.0];
 /// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
 /// its neighbours.
 const MESHED_EDGE: i32 = 3;
@@ -81,13 +82,19 @@ fn column(x: i32) -> Vec<ChunkPos> {
     (0..2).flat_map(|z| (0..2).map(move |y| ChunkPos::new(x, y, z))).collect()
 }
 
-/// A client that has joined and holds its first column.
+/// A client that has joined and holds its first column, and the chunk its player landed in, which
+/// it aims at the ground in.
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
     client.connect(server.local_addr());
     client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
     client.begin_world(&SPEC);
     walk_to(&mut client, 0);
+    let [x, y, z] = client.player().position.chunk;
+    let held = client.view().world.chunks_resident;
+    client.want(ChunkPos::new(x, y, z));
+    client.pump_until("the chunk it stands in", |view| view.world.chunks_resident == held + 1);
     client
 }
 
@@ -170,10 +177,11 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
         // Each player breaks the ground it stands on and places a block against the ground it
         // looks at, which the sim judges and applies as it does the operator's.
         for client in &mut clients {
-            let [x, y, z] = client.player().position.moved([0.0, -0.25, 0.0]).expect("near").voxel();
-            client.build(Build::Break { at: VoxelPos::new(x, y, z) });
-            if let Some(at) = client.aim(LOOKING_DOWN).and_then(|aim| aim.before) {
-                client.build(Build::Place { at, block: STONE });
+            if let Some(ground) = client.aim(STRAIGHT_DOWN) {
+                client.build(ground.breaking());
+            }
+            if let Some(placing) = client.aim(LOOKING_DOWN).and_then(|aim| aim.placing(STONE)) {
+                client.build(placing);
             }
         }
         let until = Instant::now() + SPAN;

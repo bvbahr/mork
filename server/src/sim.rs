@@ -823,7 +823,8 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering::Relaxed;
 
-    use mork_core::build::Denied;
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::build::{Denied, Look, eyes};
     use mork_core::movement::MoveInput;
     use mork_core::net::MorkLinkStats;
     use mork_core::world::block::{AIR, BRICK, STONE, is_solid};
@@ -980,6 +981,25 @@ mod tests {
             (0..4).map(|down| self.at(-down, 0)).find(|&at| is_solid(self.sim.store.block(at))).expect("ground")
         }
 
+        /// The look from the first player's eyes toward the point `towards` of the way from the
+        /// middle of `from` to the middle of `to`.
+        fn toward(&self, from: VoxelPos, to: VoxelPos, towards: f32) -> Look {
+            let eye = eyes(&self.shared.options.movement, &self.first().position).expect("in the world");
+            let centre = |at: VoxelPos| MorkPosition::of_voxel_centre([at.x, at.y, at.z]);
+            let point = centre(from).moved(centre(from).to(&centre(to)).map(|part| part * towards)).expect("near");
+            Look::along(eye.to(&point)).expect("a direction")
+        }
+
+        /// A break of `at`, aimed at its middle.
+        fn breaking(&self, at: VoxelPos) -> Build {
+            Build::Break { at, look: self.toward(at, at, 0.0) }
+        }
+
+        /// A placing of a brick at `at`, aimed just inside the face of `against` that looks onto it.
+        fn placing(&self, at: VoxelPos, against: VoxelPos) -> Build {
+            Build::Place { at, block: BRICK, look: self.toward(against, at, 0.49) }
+        }
+
         /// Sets the voxel as the operator would.
         fn set(&mut self, at: VoxelPos, block: BlockId) {
             assert!(self.sim.edit(at, block, &self.shared).expect("an edit of the world").is_some());
@@ -1002,7 +1022,7 @@ mod tests {
         let mut builders = Builders::landed(1);
         let ground = builders.ground();
         assert_eq!(builders.sim.store.edited_state(ground.chunk()), None, "the chunk was never edited");
-        builders.run(Some(Build::Break { at: ground }));
+        builders.run(Some(builders.breaking(ground)));
         let stats = builders.stats();
         assert_eq!((stats.edits_applied, stats.sim_generations), (1, 0));
 
@@ -1024,17 +1044,17 @@ mod tests {
         assert!(!is_solid(builders.sim.store.block(beside)) && !is_solid(builders.sim.store.block(above)));
         builders.set(above, STONE);
 
-        builders.run(Some(Build::Break { at: ground }));
+        builders.run(Some(builders.breaking(ground)));
         assert!(!is_solid(builders.sim.store.block(ground)));
         assert_eq!(builders.counted(), (2, 1), "the second found nothing to break");
 
-        builders.run(Some(Build::Place { at: beside, block: BRICK }));
+        builders.run(Some(builders.placing(beside, above)));
         assert_eq!((builders.sim.store.block(beside), builders.sim.residency.block(beside)), (BRICK, Some(BRICK)));
         assert_eq!(builders.counted(), (3, 2), "the second found the voxel taken");
 
         // Where one of them stands, and farther than either reaches.
-        builders.run(Some(Build::Place { at: at(&builders, 1, 0), block: BRICK }));
-        builders.run(Some(Build::Break { at: at(&builders, 0, 40) }));
+        builders.run(Some(builders.placing(at(&builders, 1, 0), at(&builders, 0, 0))));
+        builders.run(Some(builders.breaking(at(&builders, 0, 40))));
         let stats = builders.stats();
         assert_eq!(builders.counted(), (3, 6));
         assert_eq!((stats.denied_for(Denied::Occupied), stats.denied_for(Denied::OutOfReach)), (2, 2));
@@ -1053,8 +1073,8 @@ mod tests {
         });
         assert!(open, "the test wants open air at {beyond:?}");
 
-        builders.run(Some(Build::Break { at: behind }));
-        builders.run(Some(Build::Place { at: beyond, block: BRICK }));
+        builders.run(Some(builders.breaking(behind)));
+        builders.run(Some(builders.placing(beyond, VoxelPos::new(beyond.x + 1, beyond.y, beyond.z))));
         let stats = builders.stats();
         assert_eq!((stats.denied_for(Denied::Unseen), stats.denied_for(Denied::Floating)), (1, 1));
         assert_eq!(
@@ -1065,8 +1085,8 @@ mod tests {
         assert_eq!((builders.sim.store.block(behind), builders.sim.store.block(beyond)), (STONE, AIR));
 
         // In sight once the wall is gone, and a face to place against.
-        builders.run(Some(Build::Break { at: wall }));
-        builders.run(Some(Build::Place { at: wall, block: BRICK }));
+        builders.run(Some(builders.breaking(wall)));
+        builders.run(Some(builders.placing(wall, behind)));
         assert_eq!(builders.counted(), (4, 2));
     }
 

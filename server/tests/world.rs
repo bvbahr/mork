@@ -956,11 +956,7 @@ mod dig {
     /// what it looks at, by turns, looking a different way each time.
     fn build_of(client: &mut ScriptedClient, turn: usize, placed: u16) -> Option<Build> {
         let aim = client.aim(AIMS[(turn / 2) % AIMS.len()])?;
-        if turn.is_multiple_of(2) {
-            Some(Build::Break { at: aim.hit })
-        } else {
-            Some(Build::Place { at: aim.before?, block: placed })
-        }
+        if turn.is_multiple_of(2) { Some(aim.breaking()) } else { aim.placing(placed) }
     }
 
     /// Pumps until every client holds, drawn, each of the `touched` chunks as the server has it,

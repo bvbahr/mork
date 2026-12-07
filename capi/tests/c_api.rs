@@ -448,7 +448,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
 
     let ahead = [0.0f32, 0.0, 1.0];
-    let untouched = MorkAim { hits: true, hit: [7; 3], places: true, before: [7; 3] };
+    let untouched = MorkAim { hits: true, hit: [7; 3], places: true, before: [7; 3], look: [7; 3] };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
         // SAFETY: the handle is null or live; the pointers are null or references.
@@ -471,18 +471,21 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(begun, MorkResult::Ok);
 
     assert_eq!(aim(core, null()), (MorkResult::BadArgument, untouched), "no direction");
+    let none = [0.0f32; 3];
+    assert_eq!(aim(core, none.as_ptr()), (MorkResult::BadArgument, untouched), "a direction that is none");
     // SAFETY: the handle is live, and the direction a reference.
     let nowhere_to_write = unsafe { mork_core_aim(core, ahead.as_ptr(), null_mut()) };
     assert_eq!(nowhere_to_write, MorkResult::BadArgument);
     // The stub never says where the player is; the scripted clients aim once a server has.
     assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no player placed");
 
-    let place = |block, place| MorkBuild { at: [1, 2, 3], block, place };
+    let place = |block, place| MorkBuild { at: [1, 2, 3], block, place, look: [0, -1, 0] };
     let placed = ClientContent::load(&content_folder()).expect("the shipped content loads").controls.place_block;
     for (what, build) in [
         ("a block the world has not", place(u16::MAX, 1)),
         ("air placed", place(0, 1)),
         ("neither a break nor a placing", place(placed, 2)),
+        ("a look that is none", MorkBuild { look: [0; 3], ..place(placed, 0) }),
     ] {
         assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
     }

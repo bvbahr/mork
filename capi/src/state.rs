@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::build::{self, Aim, Build};
+use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
 use mork_core::content::{Content, MAX_THREADS, MAX_WORKER_THREADS, MovementContent, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
@@ -248,7 +248,8 @@ impl From<ChunkView> for MorkChunk {
     }
 }
 
-/// A block the player breaks or places: the voxel, in world voxel coordinates.
+/// A block the player breaks or places: the voxel, in world voxel coordinates, and the look it was
+/// aimed along, as `MorkAim::look` gives it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkBuild {
@@ -257,16 +258,18 @@ pub struct MorkBuild {
     pub block: u16,
     /// 1 to place `block` in the voxel, 0 to break what is there.
     pub place: u8,
+    pub look: [i16; 3],
 }
 
 impl MorkBuild {
-    /// The build, when it says which of the two it is and places a block that can be placed.
+    /// The build, when it says which of the two it is, looks somewhere and places a block that can
+    /// be placed.
     pub fn checked(&self) -> Option<Build> {
         let [x, y, z] = self.at;
-        let at = VoxelPos::new(x, y, z);
+        let (at, look) = (VoxelPos::new(x, y, z), Look::new(self.look)?);
         match self.place {
-            0 => Some(Build::Break { at }),
-            1 if build::placeable(self.block) => Some(Build::Place { at, block: self.block }),
+            0 => Some(Build::Break { at, look }),
+            1 if build::placeable(self.block) => Some(Build::Place { at, block: self.block, look }),
             _ => None,
         }
     }
@@ -280,15 +283,25 @@ pub struct MorkAim {
     pub hits: bool,
     pub hit: [i32; 3],
     /// Whether a block can be placed against the face looked at; `before` is the voxel it goes in.
+    /// Not where the player stands, which the server would refuse.
     pub places: bool,
     pub before: [i32; 3],
+    /// The look the aim was walked along, which the direction asked for is rounded to: a build
+    /// carries it, for the server to walk the same.
+    pub look: [i16; 3],
 }
 
 impl From<Option<Aim>> for MorkAim {
     fn from(aim: Option<Aim>) -> Self {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
-        let Some(Aim { hit, before }) = aim else { return Self::default() };
-        Self { hits: true, hit: voxel(hit), places: before.is_some(), before: before.map_or([0; 3], voxel) }
+        let Some(Aim { hit, before, look }) = aim else { return Self::default() };
+        Self {
+            hits: true,
+            hit: voxel(hit),
+            places: before.is_some(),
+            before: before.map_or([0; 3], voxel),
+            look: look.parts(),
+        }
     }
 }
 
@@ -709,10 +722,11 @@ impl CoreApi {
         Ok(seq)
     }
 
-    /// What the player aims at looking along `direction` from its eyes, where the server last said
-    /// it stands, in the chunks held: what it would break, and where it would place a block
-    /// against it.
+    /// What the player aims at looking along the look nearest `direction` from its eyes, where the
+    /// server last said it stands, in the chunks held: what it would break, and where it would
+    /// place a block against it.
     pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
+        let look = Look::along(direction).ok_or(MorkResult::BadArgument)?;
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         if self.view.player.tick == 0 {
             return Err(MorkResult::BadState);
@@ -724,7 +738,7 @@ impl CoreApi {
             let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
             Some(view.width.block(bytes, at.index()))
         };
-        Ok(build::aim_from(&self.movement, &self.view.player.position, direction, block))
+        Ok(build::aim_from(&self.movement, &self.view.player.position, look, block))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.

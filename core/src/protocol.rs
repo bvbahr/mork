@@ -32,7 +32,7 @@ use bytes::BufMut;
 
 use crate::actors::position::MorkPosition;
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES, MorkAnnouncement};
-use crate::build::Build;
+use crate::build::{Build, Look};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MoveInput};
 use crate::world::block::BlockId;
@@ -455,11 +455,14 @@ impl<'a> Reader<'a> {
     #[allow(clippy::option_option)]
     fn build(&mut self) -> Option<Option<Build>> {
         let (kind, at, block) = (self.u8()?, VoxelPos::new(self.i32()?, self.i32()?, self.i32()?), self.u16()?);
-        let unnamed = VoxelPos::new(0, 0, 0);
+        let parts = [self.i16()?, self.i16()?, self.i16()?];
+        if kind == NO_BUILD {
+            return (at == VoxelPos::new(0, 0, 0) && block == 0 && parts == [0; 3]).then_some(None);
+        }
+        let look = Look::new(parts)?;
         match kind {
-            NO_BUILD if at == unnamed && block == 0 => Some(None),
-            BREAK if block == 0 => Some(Some(Build::Break { at })),
-            PLACE => Some(Some(Build::Place { at, block })),
+            BREAK if block == 0 => Some(Some(Build::Break { at, look })),
+            PLACE => Some(Some(Build::Place { at, block, look })),
             _ => None,
         }
     }
@@ -546,24 +549,27 @@ fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     }
 }
 
-/// An input's build: what it does, its voxel and the block it places. What a build does not name
-/// is carried zeroed, so that an input's length is the tag's.
-const BUILD_BYTES: usize = 1 + 3 * 4 + 2;
+/// An input's build: what it does, its voxel, the block it places and the look it was aimed along.
+/// What a build does not name is carried zeroed, so that an input's length is the tag's.
+const BUILD_BYTES: usize = 1 + 3 * 4 + 2 + 3 * 2;
 const NO_BUILD: u8 = 0;
 const BREAK: u8 = 1;
 const PLACE: u8 = 2;
 
 fn put_build(out: &mut impl BufMut, build: Option<Build>) {
-    let (kind, at, block) = match build {
-        None => (NO_BUILD, VoxelPos::new(0, 0, 0), 0),
-        Some(Build::Break { at }) => (BREAK, at, 0),
-        Some(Build::Place { at, block }) => (PLACE, at, block),
+    let (kind, at, block, look) = match build {
+        None => (NO_BUILD, VoxelPos::new(0, 0, 0), 0, [0; 3]),
+        Some(Build::Break { at, look }) => (BREAK, at, 0, look.parts()),
+        Some(Build::Place { at, block, look }) => (PLACE, at, block, look.parts()),
     };
     out.put_u8(kind);
     for axis in [at.x, at.y, at.z] {
         out.put_i32_le(axis);
     }
     out.put_u16_le(block);
+    for part in look {
+        out.put_i16_le(part);
+    }
 }
 
 fn put_pos(out: &mut impl BufMut, pos: ChunkPos) {
@@ -982,14 +988,21 @@ mod tests {
                 seq: u32::MAX,
                 tick: u64::MAX,
                 input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, jump: true },
-                build: Some(Build::Place { at: VoxelPos::new(i32::MIN, -1, i32::MAX), block: BlockId::MAX }),
+                build: Some(Build::Place {
+                    at: VoxelPos::new(i32::MIN, -1, i32::MAX),
+                    block: BlockId::MAX,
+                    look: Look::new([i16::MIN, 0, i16::MAX]).expect("a look"),
+                }),
             },
             Message::Input { seq: 1, tick: 2, input: MoveInput::default(), build: None },
             Message::Input {
                 seq: 3,
                 tick: 4,
                 input: MoveInput::default(),
-                build: Some(Build::Break { at: VoxelPos::new(5, i32::MIN, -6) }),
+                build: Some(Build::Break {
+                    at: VoxelPos::new(5, i32::MIN, -6),
+                    look: Look::new([0, -1, 0]).expect("a look"),
+                }),
             },
             Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
             Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
@@ -1151,17 +1164,23 @@ mod tests {
     #[test]
     fn an_input_that_names_what_its_build_does_not_is_refused() {
         let input = |build| Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build }.encode();
-        let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0) });
-        // The last two bytes are the block, and the four before them the voxel's z.
+        let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0), look: Look::new([0, 0, 1]).expect("a look") });
+        // The last six bytes are the look, the two before them the block, and the four before
+        // those the voxel's z.
         for (what, mut bytes, from_end) in [
-            ("a voxel without a build", input(None), 3),
-            ("a block without a build", input(None), 1),
-            ("a block that a break places", input(breaking), 1),
+            ("a voxel without a build", input(None), 9),
+            ("a block without a build", input(None), 7),
+            ("a look without a build", input(None), 1),
+            ("a block that a break places", input(breaking), 7),
         ] {
             let at = bytes.len() - from_end;
             bytes[at] = 1;
             assert_eq!(Message::decode(&bytes), None, "{what}");
         }
+        let mut nowhere = input(breaking);
+        let end = nowhere.len();
+        nowhere[end - 6..].fill(0);
+        assert_eq!(Message::decode(&nowhere), None, "a build that looks nowhere");
     }
 
     #[test]

@@ -767,10 +767,11 @@ pub unsafe extern "C" fn mork_core_look_from(core: *mut MorkCore, x: i32, y: i32
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more
 /// than the view's `input_lead_ticks` ahead. A player that sends nothing for that long stands
 /// still. `build`, when not null, is the block the player breaks or places as that tick begins:
-/// the server makes it of the world where the player reaches the voxel and the rules allow it, and
-/// ignores it otherwise, and the chunk says which as any edit's does. One that places a block
-/// that cannot be placed is refused here. The input's sequence number
-/// is stored in `seq`, and the view's player says what became of it.
+/// the server makes it of the world where its look meets the voxel from where the player stands as
+/// that tick begins and the rules allow it, and ignores it otherwise, and the chunk says which as
+/// any edit's does. One that looks nowhere or places a block that cannot be placed is refused
+/// here. The input's sequence number is stored in `seq`, and the view's player says what became
+/// of it.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `build` null or valid; `seq` null or
@@ -801,12 +802,13 @@ pub unsafe extern "C" fn mork_core_send_input(
     unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input, build))) }
 }
 
-/// What the player aims at looking along `direction[0..3]` (of any length but none) from its eyes,
-/// where the view's player stands, as far as it reaches, stored in `out`: the first block of the
-/// chunks the client holds, and the voxel a block placed against it would go in. The eyes and the
-/// reach are the content's the core was started with, which the server judges a build by.
-/// `MorkResult_BadState` until a session holds the world and the server has said where the
-/// player is.
+/// What the player aims at looking along `direction[0..3]` (of any length but none, else
+/// `MorkResult_BadArgument`) from its eyes, where the view's player stands, as far as it reaches,
+/// stored in `out`: the first block of the chunks the client holds, the voxel a block placed
+/// against it would go in, and the look the direction was rounded to, which a build aimed so
+/// carries for the server to judge it along. The eyes and the reach are the content's the core was
+/// started with, which the server judges a build by. `MorkResult_BadState` until a session holds
+/// the world and the server has said where the player is.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `direction` null or valid for three
