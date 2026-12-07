@@ -83,3 +83,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: merged task/input-stream (72421a5) after a Fable review; started task/green-ci
 - 2026-12-07 drive: fit ready at ec843fd (both open items within budget on powersave); Fable review running, shots and answers_per_tick on the owner's sheet
 - 2026-12-07 drive: closed slice/dig (owner played two clients over the LAN); fit's sheet answered (far terrain good, 512); green-ci reviewed, fixes queued at the parallel limit
+- 2026-12-07 drive: parallel raised to 3 by the owner; green-ci's review fixes started

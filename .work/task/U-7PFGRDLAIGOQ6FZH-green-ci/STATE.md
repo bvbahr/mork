@@ -36,7 +36,7 @@ CI on main failed on 2026-12-05 (run 47456174038) and 2026-12-07 (run 4785978509
 
 
 ## Next
-Queued at the parallel limit (fit fixes and identity follow-ups running): resume the green-ci worker with the review's fixes (settle with stillness, nextest groups/mutexes, slow-timeout, world.sh comment, nits, rebase) and the slowest tests listed (final-status-level all), so the budget call goes to the owner with data. Lead at finalize: amend D-UMDLUXUBCEDIXSMV, B-LCRKFUSRH743OFQ5, L-EDBQ3FABVUVCSD5K.
+The green-ci worker is fixing the review's points (settle with stillness, nextest groups for the dropped mutexes, slow-timeout, world.sh comment, nits, rebase) and listing the slowest tests, so the 120 s budget goes to the owner with data. Lead at finalize: amend D-UMDLUXUBCEDIXSMV, B-LCRKFUSRH743OFQ5, L-EDBQ3FABVUVCSD5K.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
