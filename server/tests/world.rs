@@ -861,8 +861,10 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     let mut peak_kbit = 0;
     let mut last = (Instant::now(), server.stats().connections);
     let mut missing_at_step = Vec::new();
+    let (mut most_pages, mut slowest_look) = (first.pages_live, Duration::ZERO);
     let mut frame = |client: &mut ScriptedClient| {
         let world = client.view().world;
+        most_pages = most_pages.max(world.pages_live);
         if last.0.elapsed() >= SAMPLE_EVERY {
             let now = server.stats().connections;
             for (before, after) in last.1.iter().zip(&now) {
@@ -875,7 +877,10 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     };
     let walk_started = Instant::now();
     for step in 1..=WALKED_CHUNKS {
+        // Saying where it looks from is a system of the client's frame too.
+        let looking = Instant::now();
         client.look_from(ChunkPos::new(start.x + step, start.y, start.z), shape);
+        slowest_look = slowest_look.max(looking.elapsed());
         let mut world = first;
         for _ in 0..FRAMES_PER_CHUNK {
             world = frame(&mut client);
@@ -895,8 +900,10 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
         "walk: a view of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for, \
          its {} near chunks {near:.2} s after (pump {}; tick work {}); then walked {WALKED_CHUNKS} chunks at {FRAMES_PER_CHUNK} frames each: chunks of \
          the view not drawn when each step ended {missing_at_step:?}, all drawn {frames_behind} frames after the \
-         last; {} chunks let go, {} wanted and {} columns held at the end; pump {pump}; mesh jobs {mesh}; column \
-         jobs {column}; peak {peak_kbit} kbit/s; tick work {}; off-tick work {}; answers dropped {}",
+         last; {} chunks let go, {} wanted and {} columns held at the end; {} mesh pages drawn when the view was \
+         first drawn, {most_pages} at most while walking; looking from each step took {slowest_look:?} at most; \
+         pump {pump}; mesh jobs {mesh}; column jobs {column}; peak {peak_kbit} kbit/s; tick work {}; off-tick work \
+         {}; answers dropped {}",
         first.view_chunks,
         client.session_bytes(),
         Tables::bytes(&spec).expect("the spec is accepted"),
@@ -906,6 +913,7 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
         world.chunks_let_go,
         world.chunks_wanted,
         world.columns_held,
+        first.pages_live,
         stats.busy,
         stats.world_work,
         stats.answers_dropped,
@@ -915,6 +923,7 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     assert!(world.chunks_let_go > 0, "the walk left chunks behind");
     let pump_p99 = Duration::from_micros(pump.p99_high_us);
     assert!(pump_p99 <= PUMP_P99_LIMIT, "the pump's p99 is {pump_p99:?}: {pump}");
+    assert!(slowest_look <= PUMP_P99_LIMIT, "looking from a step took {slowest_look:?}");
     let tick_p99 = stats.busy.percentile(0.99);
     assert!(tick_p99 <= TICK_P99_LIMIT, "tick p99 is {tick_p99:?}: {}", stats.busy);
     assert!(peak_kbit <= BURST_KBIT_LIMIT, "streamed at {peak_kbit} kbit/s");
