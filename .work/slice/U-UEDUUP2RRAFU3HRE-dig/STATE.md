@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-The worker is fixing the Opus review's findings on slice/dig (edit budget on builds, Build as an enum, core-owned aim, smaller ones); then the suite on the merged result, merge and push. The line-of-sight and adjacency rule is the owner's call on /opt/coding/share/mork/drive-calls/2026-12-07-dig-rules.ask.json and does not hold the merge. Criterion 4 (the owner and a second player on the LAN) gates the close.
+Stopped for a harness restart (2026-12-07); no worker is running. Branch slice/dig is at 44c4a44 (builds, suite and check pass) in worktree .claude/worktrees/agent-a9c7e58e2f1470e1b, whose only uncommitted file is core/src/build.rs: finding 2 half-done (Build as an enum, judge reading the world through a closure and returning the block left or the denial), not compiling until protocol.rs, capi/src/state.rs, server/src/pilot.rs, server/src/sim.rs and the tests follow. To do: the Opus review's findings in /opt/coding/share/mork/dig/review-findings.md (none committed), with a brief to a fresh worker in that worktree; then suite on the merged result, merge, push. The owner's line-of-sight call is on /opt/coding/share/mork/drive-calls/2026-12-07-dig-rules.ask.json and does not hold the merge. Criterion 4 gates the close; the session's commands are in /opt/coding/share/mork/dig/play-two-players.md.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

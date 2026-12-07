@@ -74,3 +74,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: started slice 6c dig and the design of slice 5b content
 - 2026-12-07 drive: content design reported; slice 5b held on the owner's calls (2026-12-07-content sheet); started slice 7 fit
 - 2026-12-07 drive: owner answered the content sheet; four decisions recorded, slice 5b content to execute, waiting for a slot after dig
+- 2026-12-07 drive: stopped for a harness restart at the owner's word; dig reviewed with fixes pending, fit part-way, content ready to start after dig; each unit's Next says where it stands
