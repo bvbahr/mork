@@ -169,3 +169,115 @@ pub fn server_config(server: &Credential, idle_timeout: Duration) -> quinn::Serv
     config.transport_config(Arc::new(transport));
     config
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use rustls::client::ResolvesClientCert;
+    use rustls::pki_types::PrivateKeyDer;
+    use rustls::server::{ClientHello, ResolvesServerCert};
+    use rustls::sign::CertifiedKey;
+
+    use super::*;
+
+    /// Shows one credential's certificate and signs the handshake with another's key: a peer that
+    /// passes for a key it does not hold.
+    #[derive(Debug)]
+    struct Posing(Arc<CertifiedKey>);
+
+    impl Posing {
+        fn as_(shown: &Credential, signer: &Credential) -> Arc<Self> {
+            let signing = provider()
+                .key_provider
+                .load_private_key(PrivateKeyDer::Pkcs8(signer.key()))
+                .expect("ring loads an Ed25519 key");
+            Arc::new(Self(Arc::new(CertifiedKey::new(vec![shown.certificate()], signing))))
+        }
+    }
+
+    impl ResolvesClientCert for Posing {
+        fn resolve(&self, _: &[&[u8]], _: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
+            Some(self.0.clone())
+        }
+
+        fn has_certs(&self) -> bool {
+            true
+        }
+    }
+
+    impl ResolvesServerCert for Posing {
+        fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// A client as `client_config` makes one, but showing what `shows` gives, or no certificate.
+    fn client_showing(shows: Option<Arc<Posing>>) -> quinn::ClientConfig {
+        let provider = provider();
+        let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3 is supported by the provider")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(ProvenKey(provider)));
+        let mut tls = match shows {
+            Some(shows) => builder.with_client_cert_resolver(shows),
+            None => builder.with_no_client_auth(),
+        };
+        tls.alpn_protocols = vec![ALPN.to_vec()];
+        quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).expect("QUIC-capable")))
+    }
+
+    /// A server as `server_config` makes one, but showing what `shows` gives.
+    fn server_showing(shows: Arc<Posing>) -> quinn::ServerConfig {
+        let provider = provider();
+        let mut tls = rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("TLS 1.3 is supported by the provider")
+            .with_client_cert_verifier(Arc::new(ProvenKey(provider)))
+            .with_cert_resolver(shows);
+        tls.alpn_protocols = vec![ALPN.to_vec()];
+        quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).expect("QUIC-capable")))
+    }
+
+    /// Whether the client, and the server, take a handshake between the two.
+    async fn handshake(server: quinn::ServerConfig, client: quinn::ClientConfig) -> (bool, bool) {
+        let listener = quinn::Endpoint::server(server, (Ipv4Addr::LOCALHOST, 0).into()).expect("a listener");
+        let address = listener.local_addr().expect("a bound address");
+        let caller = quinn::Endpoint::client((Ipv4Addr::LOCALHOST, 0).into()).expect("a client endpoint");
+        let client = async { caller.connect_with(client, address, SERVER_NAME).expect("a connect").await.is_ok() };
+        let server = async { listener.accept().await.expect("a connection comes").await.is_ok() };
+        tokio::join!(client, server)
+    }
+
+    const IDLE: Duration = Duration::from_secs(5);
+
+    #[tokio::test]
+    async fn peers_that_hold_the_keys_they_show_are_taken() {
+        let taken =
+            handshake(server_config(&Credential::generate(), IDLE), client_config(&Credential::generate())).await;
+        assert_eq!(taken, (true, true));
+    }
+
+    #[tokio::test]
+    async fn a_client_showing_a_key_it_does_not_hold_is_refused() {
+        let (player, impostor) = (Credential::generate(), Credential::generate());
+        let client = client_showing(Some(Posing::as_(&player, &impostor)));
+        let (_, server_took) = handshake(server_config(&Credential::generate(), IDLE), client).await;
+        assert!(!server_took, "the server took a player's certificate from one without their key");
+    }
+
+    #[tokio::test]
+    async fn a_client_showing_no_key_is_refused() {
+        let (_, server_took) = handshake(server_config(&Credential::generate(), IDLE), client_showing(None)).await;
+        assert!(!server_took, "the server took a client with no certificate");
+    }
+
+    #[tokio::test]
+    async fn a_server_showing_a_key_it_does_not_hold_is_refused() {
+        let (pinned, impostor) = (Credential::generate(), Credential::generate());
+        let server = server_showing(Posing::as_(&pinned, &impostor));
+        let (client_took, _) = handshake(server, client_config(&Credential::generate())).await;
+        assert!(!client_took, "the client took a server's certificate from one without its key");
+    }
+}
