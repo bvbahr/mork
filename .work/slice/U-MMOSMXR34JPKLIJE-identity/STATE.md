@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Pause lifted 2026-12-07 (drive). Merged and pushed (780be59). The old host's sheet is lost; its four calls (full-table, key-folder, changed-key, old-character) are rebuilt on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-identity-content.ask.json. Next: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA), then apply the owner's answers and finalize.
+Sheet rebuilt after a Fable review, now six identity calls (full table and its way out, key folder, changed key, recovery, privacy, takeover): /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-identity-content.ask.json. Agent work: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA). Then apply the answers and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

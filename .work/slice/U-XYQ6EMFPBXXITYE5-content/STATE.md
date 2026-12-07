@@ -42,7 +42,7 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-Pause lifted 2026-12-07 (drive). Branch slice/content at e2edd48 on origin only (the old worktree is gone). Owner calls (movement keyed, kind numbers, pack names) are on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-identity-content.ask.json. Short of the criteria: test pack has no actor kinds or movement of its own; content load time not measured alone; windows build under wine not run; unprefixed BlockId typedef in the C header. Merges last, after fit and task/input-stream; conflicts noted earlier: capi/src/settings.rs, mesh.rs tests, core/src/content/ split, API version, MorkBlockTable::placeable.
+Sheet rebuilt after a Fable review (owner calls: body keyed when, kind numbers, brick's pack, pack names): /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-07-identity-content.ask.json. Agent work before review: test set must not lean on shipped actors.json and movement.json (mork.test says it depends on no pack); measure content load time alone; the Windows build runs on CI's windows job; prefix BlockId in the C header; kind 0 spawns to player_kind; find the mesh job's 8 % on rob1 or backlog it as perf. Merges last, after fit.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,6 +57,8 @@ Pause lifted 2026-12-07 (drive). Branch slice/content at e2edd48 on origin only 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] perf: no budget moved; frame, terrain GPU and memory match main within noise; mesh job p50 about 8 % higher on rob1, cause not found. Candidates: bundle.sh prints its folder on stdout, so every step inside it sends its own output to stderr; a core constant used in a struct crossing the C API must be MORK_-prefixed and re-declared in capi with an assertion.
+- [ ] backlog: the branch still spawns kind 0 in tests and defaults (server/src/sim.rs:920, :996, server/src/actors.rs:88, :148, server/src/block.rs:158), now bogling; go through player_kind (Fable sheet review)
+- [ ] decision: confirm roles.walls, a positional list in peer-shared worldgen content, as the exception D-4E4CXEBLW34HYYGO allows against D-KXNRJ3JUHPPXMNEZ's wording
 
 ## Log
 - 2026-12-07 initialized
