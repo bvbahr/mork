@@ -638,7 +638,8 @@ impl CoreApi {
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
-        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec));
+        let edits_shown = self.timings.edits_shown();
+        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement) };
         self.view.session = MorkSessionState::Open;

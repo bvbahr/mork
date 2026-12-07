@@ -1095,15 +1095,17 @@ mod dig {
             .map(|(before, after)| after.sent_kbit_per_s_since(before))
             .max()
             .unwrap_or(0);
+        let slowest_shown = players.iter_mut().map(ScriptedClient::edit_timing).max_by_key(|shown| shown.p99_high_us);
         let stats = server.stop();
         let applied = stats.edits_applied - before.edits_applied;
         println!(
             "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
-             {} ignored ({} held, denied {:?}); {busiest} kbit/s to the busiest; tick work {}; off-tick work {}; \
-             inputs late {}, refused {}; {} missed ticks",
+             {} ignored ({} held, denied {:?}); edits shown in the slowest replica {}; {busiest} kbit/s to the \
+             busiest; tick work {}; off-tick work {}; inputs late {}, refused {}; {} missed ticks",
             stats.builds_ignored(),
             stats.builds_held,
             stats.denials().filter(|&(_, denied)| denied > 0).collect::<Vec<_>>(),
+            slowest_shown.expect("players"),
             stats.busy,
             stats.world_work,
             stats.inputs_late,

@@ -343,6 +343,11 @@ impl ScriptedClient {
         self.core().timing_summary(MorkTiming::ColumnJob as u32).expect("a timing the core keeps")
     }
 
+    /// How long the edits the client heard took to show in its replica.
+    pub fn edit_timing(&mut self) -> MorkSummary {
+        self.core().timing_summary(MorkTiming::EditShown as u32).expect("a timing the core keeps")
+    }
+
     pub fn worker_timings(&mut self) -> (Distribution, Distribution) {
         self.core().worker_timings()
     }

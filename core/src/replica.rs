@@ -27,9 +27,12 @@
 //! Everything here runs on the API thread. The tables are laid in the session block when a
 //! session begins (D-VJ4AJBXXRDPTBKNA), which is loading, not play: playing allocates nothing.
 
+use std::time::Duration;
+
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
 use crate::inbox::Parcel;
+use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
 use crate::protocol::Refusal;
 use crate::session::{
@@ -99,29 +102,36 @@ pub struct MorkWorldStats {
     pub columns_refused: u32,
 }
 
+/// An edit waiting for its job, and when it arrived, which how soon it shows is measured from.
+#[derive(Clone, Copy)]
+struct Queued {
+    edit: EditEvent,
+    arrived_ns: u64,
+}
+
 /// The edits of one chunk that follow each other and wait for the job before them, in order.
 #[derive(Clone, Copy, Default)]
 struct EditQueue {
-    edits: [Option<EditEvent>; QUEUED_EDITS],
+    edits: [Option<Queued>; QUEUED_EDITS],
     len: usize,
 }
 
 impl EditQueue {
     fn last_version(&self) -> Option<u32> {
-        self.len.checked_sub(1).and_then(|last| self.edits[last]).map(|edit| edit.version)
+        self.len.checked_sub(1).and_then(|last| self.edits[last]).map(|queued| queued.edit.version)
     }
 
     /// False when the queue is full.
-    fn push(&mut self, edit: EditEvent) -> bool {
+    fn push(&mut self, edit: EditEvent, arrived_ns: u64) -> bool {
         if self.len == QUEUED_EDITS {
             return false;
         }
-        self.edits[self.len] = Some(edit);
+        self.edits[self.len] = Some(Queued { edit, arrived_ns });
         self.len += 1;
         true
     }
 
-    fn first(&self) -> Option<EditEvent> {
+    fn first(&self) -> Option<Queued> {
         self.edits[0]
     }
 
@@ -137,7 +147,7 @@ impl EditQueue {
 
     /// Forgets the edits that a chunk at `version` has already got.
     fn drop_through(&mut self, version: u32) {
-        while self.first().is_some_and(|edit| edit.version <= version) {
+        while self.first().is_some_and(|queued| queued.edit.version <= version) {
             self.pop_first();
         }
     }
@@ -154,6 +164,8 @@ struct Inflight {
     /// The slot the job builds in.
     slot: u32,
     target: ChunkState,
+    /// For the job of an edit, when the edit arrived.
+    edit_arrived_ns: Option<u64>,
 }
 
 /// A mesh drawn: its slot, and the version of the chunk it is of.
@@ -491,6 +503,9 @@ pub struct Replica {
     /// The session is being given back: its jobs are cancelled and nothing new starts.
     ending: bool,
     stats: MorkWorldStats,
+    /// How long each edit took from its arrival to being held: how soon a build shows in what the
+    /// player aims at, which a build aimed before it shows is judged against the old world by.
+    edits_shown: &'static Histogram,
 }
 
 /// Why a chunk is not meshed now.
@@ -502,13 +517,15 @@ enum NotMeshed {
 }
 
 impl Replica {
-    /// The replica of the session `api` is the handle of, which was set up for `spec`.
+    /// The replica of the session `api` is the handle of, which was set up for `spec`, counting how
+    /// soon its edits show in `edits_shown`.
     pub fn new(
         shared: &'static Shared,
         pool: &'static Pool,
         api: ApiSide,
         terrain_seed: u64,
         spec: &MorkSessionSpec,
+        edits_shown: &'static Histogram,
     ) -> Self {
         let tables = Tables::lay(&api.tables_arena(), spec).expect("the session's layout measured the tables");
         Self {
@@ -522,6 +539,7 @@ impl Replica {
             deferred: false,
             ending: false,
             stats: MorkWorldStats::default(),
+            edits_shown,
         }
     }
 
@@ -981,7 +999,7 @@ impl Replica {
         let follows = entry.head().is_some_and(|head| head + 1 == edit.version);
         // A queue that is full leaves a gap, which the state set below turns into a refetch.
         if follows && unseen {
-            entry.queued.push(*edit);
+            entry.queued.push(*edit, clock::now_ns());
         }
         if entry.server.is_none_or(|known| target.version > known.version) {
             entry.server = Some(target);
@@ -1028,7 +1046,7 @@ impl Replica {
                 edit_index: 0,
                 edit_block: 0,
             };
-            if self.request(index, &job) {
+            if self.request(index, &job, None) {
                 self.tables.entries[index].parcel = None;
             }
             return;
@@ -1050,7 +1068,7 @@ impl Replica {
                 edit_index: 0,
                 edit_block: 0,
             };
-            self.request(index, &job);
+            self.request(index, &job, None);
         } else if !entry.asked_full {
             self.ask_full(index);
         }
@@ -1065,7 +1083,7 @@ impl Replica {
             return false;
         };
         entry.queued.drop_through(held.state.version);
-        let Some(edit) = entry.queued.first() else { return false };
+        let Some(Queued { edit, arrived_ns }) = entry.queued.first() else { return false };
         if held.state.version + 1 != edit.version {
             // Something between was missed; the server's state will bring the whole chunk.
             entry.queued.clear();
@@ -1082,7 +1100,7 @@ impl Replica {
             edit_index: edit.index,
             edit_block: edit.block,
         };
-        if self.request(index, &job) {
+        if self.request(index, &job, Some(arrived_ns)) {
             self.tables.entries[index].queued.pop_first();
         }
         true
@@ -1099,8 +1117,8 @@ impl Replica {
     }
 
     /// Gives `job` a free slot and a worker; false, with the work marked to be tried again, when
-    /// there is no slot or the queue is full.
-    fn request(&mut self, index: usize, job: &Job) -> bool {
+    /// there is no slot or the queue is full. `edit_arrived_ns` is when the edit a job of one arrived.
+    fn request(&mut self, index: usize, job: &Job, edit_arrived_ns: Option<u64>) -> bool {
         let Some(slot) = self.tables.free_slots.pop() else {
             self.deferred = true;
             return false;
@@ -1116,8 +1134,8 @@ impl Replica {
             self.tables.pins[job.source as usize] += 1;
         }
         self.tables.owner[slot as usize] = u32::try_from(index).expect("the window is small");
-        self.tables.entries[index].inflight =
-            Some(Inflight { slot, target: ChunkState { version: job.version, hash: job.expected_hash } });
+        let target = ChunkState { version: job.version, hash: job.expected_hash };
+        self.tables.entries[index].inflight = Some(Inflight { slot, target, edit_arrived_ns });
         true
     }
 
@@ -1349,8 +1367,9 @@ impl Replica {
                     Some(old) => self.retire(old.slot),
                     None => self.stats.chunks_resident += 1,
                 }
-                if job.kind == JobKind::Edit {
+                if let Some(arrived_ns) = inflight.edit_arrived_ns {
                     self.stats.edits_applied += 1;
+                    self.edits_shown.record(Duration::from_nanos(clock::now_ns().saturating_sub(arrived_ns)));
                 }
                 self.touch(index);
             }
@@ -1473,7 +1492,8 @@ mod tests {
         let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
         // SAFETY: the session is never freed. No worker serves it unless a test starts one.
         pool.attach(unsafe { session.as_ref() });
-        (Replica::new(shared, pool, api, 1, spec), &*pool)
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        (Replica::new(shared, pool, api, 1, spec, edits_shown), &*pool)
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
