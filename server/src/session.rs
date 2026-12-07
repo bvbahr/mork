@@ -1,14 +1,15 @@
 //! A client's session on the network runtime: the handshake, then a task that carries between the
-//! connection and the client's lane. It decodes the control stream into the lane's input ring,
-//! sends what the sim left in the outbox, and delivers chunk answers paced to the content's stream
-//! rate. It holds no world state, and nothing is allocated for a client before its join is answered.
+//! connection and the client's lane. It decodes the control stream into the lane's ring of wants
+//! and the input stream into its ring of moves, sends what the sim left in the outbox, and
+//! delivers chunk answers paced to the content's stream rate. It holds no world state, and nothing
+//! is allocated for a client before its join is answered.
 
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use mork_core::net::server::{Closer, Pending, Session, SessionEnd};
+use mork_core::net::server::{Closer, Inputs, Pending, Session, SessionEnd};
 use mork_core::net::trust::Fingerprint;
 use mork_core::net::{Failure, MorkFailure};
 use mork_core::protocol::{JoinRefusal, Message};
@@ -95,14 +96,19 @@ async fn seat_asked(player: Fingerprint, shared: &Shared) -> Option<Outcome> {
     if gate.withdraw() { None } else { Some(gate.answer().await) }
 }
 
-/// Welcomes the client to its seat, then serves it until it leaves.
+/// Welcomes the client to its seat, then carries its two streams until it leaves.
 async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, actor: u16) -> SessionEnd {
     let content = &shared.options.content;
     let welcome =
         session.welcome(content.tick_hz, tick, content.world.terrain_seed, actor, content.players.input_lead_ticks);
-    match welcome.await {
-        Ok(()) => serve(session, shared, lane).await,
-        Err(_) => SessionEnd::Lost,
+    if welcome.await.is_err() {
+        return SessionEnd::Lost;
+    }
+    // The two are read side by side in this task, and both end with it.
+    let inputs = session.inputs();
+    tokio::select! {
+        end = serve(session, shared, lane) => end,
+        end = carry_inputs(inputs, shared, lane) => end,
     }
 }
 
@@ -121,46 +127,59 @@ async fn until_superseded(playing: impl Future<Output = SessionEnd>, lane: &Lane
     SessionEnd::Replaced
 }
 
-/// What the client asked of the sim, for the ring that carries it.
-#[derive(Clone, Copy)]
-enum Ask {
-    Want(Want),
-    Move(Move),
-}
-
-impl Ask {
-    /// The ask a message makes, if it is one.
-    fn of(message: &Message) -> Option<Self> {
-        match *message {
-            Message::Want { pos, full } => Some(Self::Want(Want::Chunk { pos, full })),
-            Message::WantColumn { column } => Some(Self::Want(Want::Column(column))),
-            Message::Unwant { pos } => Some(Self::Want(Want::NoChunk(pos))),
-            Message::UnwantColumn { column } => Some(Self::Want(Want::NoColumn(column))),
-            Message::Input { seq, tick, input, build } => Some(Self::Move(Move { seq, tick, input, build })),
-            _ => None,
-        }
-    }
-
-    /// Puts the ask in its ring; false when the ring is full.
-    fn push(self, lane: &Lane) -> bool {
-        match self {
-            Self::Want(want) => lane.inputs.push(want),
-            Self::Move(step) => lane.moves.push(step),
-        }
+/// The want a control message makes, if it is one.
+fn want_of(message: &Message) -> Option<Want> {
+    match *message {
+        Message::Want { pos, full } => Some(Want::Chunk { pos, full }),
+        Message::WantColumn { column } => Some(Want::Column(column)),
+        Message::Unwant { pos } => Some(Want::NoChunk(pos)),
+        Message::UnwantColumn { column } => Some(Want::NoColumn(column)),
+        _ => None,
     }
 }
 
-/// Carries the client's asks to the sim and the sim's answers to the client, until it leaves.
+/// The step an input message asks for, if it is one.
+fn move_of(message: &Message) -> Option<Move> {
+    match *message {
+        Message::Input { seq, tick, input, build } => Some(Move { seq, tick, input, build }),
+        _ => None,
+    }
+}
+
+/// Carries the client's inputs to the sim, in the order it sent them. A full ring waits for the
+/// sim's next take, a tick away at most, and holds back nothing but the inputs behind it. Ends
+/// only for a client that broke the protocol: a connection that ends is the control stream's to
+/// tell of, which knows a goodbye from a loss.
+async fn carry_inputs(mut inputs: Inputs, shared: &Shared, lane: &Lane) -> SessionEnd {
+    loop {
+        let step = match inputs.next().await {
+            Ok(message) => match move_of(&message) {
+                Some(step) => step,
+                None => return SessionEnd::Lost,
+            },
+            Err(Failure(MorkFailure::Transport)) => return std::future::pending().await,
+            Err(_) => return SessionEnd::Lost,
+        };
+        if !lane.moves.push(step) {
+            shared.stats.move_pushed_back();
+            while !lane.moves.push(step) {
+                lane.move_room.notified().await;
+            }
+        }
+    }
+}
+
+/// Carries the client's chunk asks to the sim and the sim's answers to the client, until it leaves.
 async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEnd {
     let ticker = session.ticker();
     let mut pacer = Pacer::new(u64::from(shared.options.content.world.stream_kbit_per_s), Instant::now());
     let mut paying = false;
-    // An ask read while its ring was full. The stream is not read while it is held, so that the
+    // A want read while its ring was full. The stream is not read while it is held, so that the
     // client alone waits, but everything else goes on: answers must keep leaving, since that is
     // what frees the slots the sim is waiting for before it takes more.
-    let mut held: Option<Ask> = None;
+    let mut held: Option<Want> = None;
     loop {
-        if held.is_some_and(|ask| ask.push(lane)) {
+        if held.is_some_and(|want| lane.wants.push(want)) {
             held = None;
         }
         while let Some(datagram) = lane.outbox.pop() {
@@ -196,16 +215,16 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
             message = session.next_message(), if held.is_none() => match message {
                 Ok(Message::Bye) => return SessionEnd::Clean,
                 Ok(message) => {
-                    let Some(ask) = Ask::of(&message) else { return SessionEnd::Lost };
-                    if !ask.push(lane) {
-                        shared.stats.input_pushed_back();
-                        held = Some(ask);
+                    let Some(want) = want_of(&message) else { return SessionEnd::Lost };
+                    if !lane.wants.push(want) {
+                        shared.stats.want_pushed_back();
+                        held = Some(want);
                     }
                 }
                 Err(_) => return SessionEnd::Lost,
             },
             () = lane.wake.notified() => {}
-            () = lane.room.notified(), if held.is_some() => {}
+            () = lane.want_room.notified(), if held.is_some() => {}
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
         }
     }

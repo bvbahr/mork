@@ -1,7 +1,8 @@
 //! The client side of the transport: a driver task on the core's runtime that turns commands
 //! into QUIC sessions and session traffic into events.
 //!
-//! One task, the session's, writes the event ring, which has a single producer. The control
+//! One task, the session's, writes the event ring, which has a single producer, and both streams
+//! the client writes: the control stream, and the input stream it opens once welcomed. The control
 //! stream is read by a task of its own, because a message is read in several awaits that `select!`
 //! could cancel in the middle; it hands what it read to the session task over a bounded channel.
 
@@ -128,6 +129,9 @@ struct Joined {
     connection: quinn::Connection,
     send: quinn::SendStream,
     recv: quinn::RecvStream,
+    /// Never finished, and dropped, which finishes it, only once the session is over: to the
+    /// server, an input stream that ends before the goodbye arrives is a broken client.
+    inputs: quinn::SendStream,
     scratch: Vec<u8>,
 }
 
@@ -177,9 +181,9 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
             }
         }
     };
-    let Joined { connection, mut send, recv, mut scratch } = joined;
+    let Joined { connection, mut send, recv, mut inputs, mut scratch } = joined;
     let mut answers = Answers::start(shared, recv);
-    let outcome = serve(shared, &connection, &mut send, &mut answers, &mut scratch).await;
+    let outcome = serve(shared, &connection, &mut send, &mut inputs, &mut answers, &mut scratch).await;
     answers.end(shared);
     outcome
 }
@@ -260,8 +264,10 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     };
+    // Opened before the player can move, so that every input has it.
+    let inputs = connection.open_uni().await?;
     shared.emit(connected).await;
-    Ok(Joining::Welcomed(Joined { connection, send, recv, scratch }))
+    Ok(Joining::Welcomed(Joined { connection, send, recv, inputs, scratch }))
 }
 
 /// Turns the server's answers on the control stream into events until the stream ends.
@@ -352,6 +358,7 @@ async fn serve(
     shared: &'static Shared,
     connection: &quinn::Connection,
     send: &mut quinn::SendStream,
+    inputs: &mut quinn::SendStream,
     answers: &mut Answers,
     scratch: &mut Vec<u8>,
 ) -> Result<(), Failure> {
@@ -404,7 +411,7 @@ async fn serve(
                     write_message(send, &Message::UnwantColumn { column }, scratch).await?;
                 }
                 Command::Input { seq, tick, input, build } => {
-                    write_message(send, &Message::Input { seq, tick, input, build }, scratch).await?;
+                    write_message(inputs, &Message::Input { seq, tick, input, build }, scratch).await?;
                 }
                 Command::Connect(_) | Command::Trust(_) => {}
             }

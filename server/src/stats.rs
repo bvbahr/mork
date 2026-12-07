@@ -75,9 +75,12 @@ pub struct ServerStats {
     pub builds_unstored: u64,
     /// Builds made while their player was held, as the sim cannot see what they would build on.
     pub builds_held: u64,
-    /// Control messages held back because the client's input ring was full: the client was
-    /// asking faster than the sim takes, and its stream waited.
-    pub input_pushbacks: u64,
+    /// Chunk asks held back because the client's ring of them was full: the client was asking
+    /// faster than the sim answers, and its control stream waited.
+    pub want_pushbacks: u64,
+    /// Inputs held back because the client's ring of them was full: the client sent more than the
+    /// sim takes in a tick, and its input stream waited for the next.
+    pub move_pushbacks: u64,
     /// Inputs that reached the sim after the tick they were made for, and so wait for the next
     /// boundary: one of a burst is applied, the newest, and the others are replaced by it.
     pub inputs_late: u64,
@@ -137,7 +140,8 @@ pub(crate) struct Counters {
     lateness: Histogram,
     busy: Histogram,
     work: Histogram,
-    input_pushbacks: AtomicU64,
+    want_pushbacks: AtomicU64,
+    move_pushbacks: AtomicU64,
     inputs_late: AtomicU64,
     steps_held: AtomicU64,
     load_overruns: AtomicU64,
@@ -179,7 +183,8 @@ impl Default for Counters {
             lateness: Histogram::default(),
             busy: Histogram::default(),
             work: Histogram::default(),
-            input_pushbacks: AtomicU64::default(),
+            want_pushbacks: AtomicU64::default(),
+            move_pushbacks: AtomicU64::default(),
             inputs_late: AtomicU64::default(),
             steps_held: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
@@ -226,8 +231,12 @@ impl Counters {
         self.work.record(duration);
     }
 
-    pub(crate) fn input_pushed_back(&self) {
-        self.input_pushbacks.fetch_add(1, Relaxed);
+    pub(crate) fn want_pushed_back(&self) {
+        self.want_pushbacks.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn move_pushed_back(&self) {
+        self.move_pushbacks.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn input_late(&self) {
@@ -340,7 +349,8 @@ impl Counters {
             lateness: self.lateness.snapshot(),
             busy: self.busy.snapshot(),
             world_work: self.work.snapshot(),
-            input_pushbacks: self.input_pushbacks.load(Relaxed),
+            want_pushbacks: self.want_pushbacks.load(Relaxed),
+            move_pushbacks: self.move_pushbacks.load(Relaxed),
             inputs_late: self.inputs_late.load(Relaxed),
             steps_held: self.steps_held.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
@@ -386,7 +396,12 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick lateness: {}", self.lateness)?;
         writeln!(f, "tick busy: {}", self.busy)?;
         writeln!(f, "generation work: {}", self.world_work)?;
-        writeln!(f, "pressure: input pushbacks {} datagrams dropped {}", self.input_pushbacks, self.datagrams_dropped)?;
+        writeln!(
+            f,
+            "pressure: want pushbacks {} move pushbacks {} datagrams dropped {}",
+            self.want_pushbacks, self.move_pushbacks, self.datagrams_dropped
+        )?;
+        writeln!(f, "inputs: late {} refused {}", self.inputs_late, self.inputs_refused)?;
         writeln!(
             f,
             "sessions: started {} clean {} declined {} lost {} replaced {}; characters replaced {}",

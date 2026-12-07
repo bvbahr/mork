@@ -1074,11 +1074,21 @@ impl Replica {
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot), width: self.api.width() })
     }
 
+    /// The block at `at` in the world as the server last said, which what the player aims at reads,
+    /// as the server judges by it: the newest edit heard of the voxel ahead of the chunk held, which
+    /// has it only once a job builds it in. `None` where the client holds no chunk.
+    pub fn block(&self, at: VoxelPos) -> Option<BlockId> {
+        if self.ending {
+            return None;
+        }
+        let resident = self.tables.entries[self.entry_of(at.chunk())?].resident?;
+        self.heard(at).or_else(|| self.api.chunk_block(resident.slot, at.index()))
+    }
+
     /// The block the newest edit heard of the voxel at `at` makes it, while that edit waits for
-    /// the job that builds it into the chunk held or is in it: the world as the server last said,
-    /// which what the player aims at reads ahead of the chunk, as the server judges by it.
-    /// `None` where no edit of the voxel is on its way.
-    pub fn heard(&self, at: VoxelPos) -> Option<BlockId> {
+    /// the job that builds it into the chunk held or is in it. `None` where no edit of the voxel is
+    /// on its way.
+    fn heard(&self, at: VoxelPos) -> Option<BlockId> {
         let entry = &self.tables.entries[self.entry_of(at.chunk())?];
         let held = entry.resident.map(|held| held.state.version);
         let index = u16::try_from(at.index()).expect("a voxel index fits an edit's");
@@ -2285,16 +2295,18 @@ mod tests {
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
         advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
 
-        let at = VoxelPos::new(0, 0, 0);
-        let block = if blocks[at.index()] == 1 { 2 } else { 1 };
+        let (at, beside) = (VoxelPos::new(0, 0, 0), VoxelPos::new(1, 0, 0));
+        let (was, by) = (blocks[at.index()], blocks[beside.index()]);
+        let block = if was == 1 { 2 } else { 1 };
         blocks[at.index()] = block;
         let hash = crate::world::hash::chunk_hash(blocks.iter().copied());
-        assert_eq!(replica.heard(at), None);
+        assert_eq!(replica.block(at), Some(was));
         replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block, hash }));
-        assert_eq!(replica.heard(at), Some(block), "heard before its job is done");
-        assert_eq!(replica.heard(VoxelPos::new(1, 0, 0)), None, "only the voxel edited");
+        assert_eq!((replica.heard(at), replica.block(at)), (Some(block), Some(block)), "heard before its job is done");
+        assert_eq!(replica.block(beside), Some(by), "only the voxel edited");
         advance_until(&mut replica, "the edit to be held", |replica| replica.stats().edits_applied == 1);
-        assert_eq!(replica.heard(at), None, "the chunk held has it");
+        assert_eq!((replica.heard(at), replica.block(at)), (None, Some(block)), "the chunk held has it");
+        assert_eq!(replica.block(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
         assert_eq!(replica.edits_shown.summary().count, 1);
 
         pool.stop();

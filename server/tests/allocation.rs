@@ -37,11 +37,13 @@ const _: () = assert!(
     (SPANS + 2) * 4 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
-/// Long enough for the transport's buffers to reach the size steady play keeps them at, and for
-/// the control stream's queue of messages to have taken the blocks a walk's wants fill: tokio
-/// allocates a block of 32 slots whenever the tail of the channel, which holds at most 64
-/// messages, moves into a new one, and a walk sends a want for each chunk and each column it reaches.
+/// Long enough for the transport's buffers to reach the size steady play keeps them at.
 const WARM_UP: Duration = Duration::from_secs(4);
+/// Control messages that take the control stream's queue of them through the blocks steady play
+/// fills, which a walk's few wants would take spans to: tokio allocates a block of 32 slots
+/// whenever the tail of the channel moves into a new one, and keeps up to three it is done with
+/// for reuse.
+const CONTROL_WARM_UP_MESSAGES: usize = 4 * 32;
 /// Each of the spans whose network heaps are compared, after one span of play that is not: the
 /// first walk into new columns grows the runtime's buffers to what walking keeps them at. A leak
 /// of one allocation a tick raises the floor in every span; a buffer that grows once, as an
@@ -151,11 +153,36 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
     floor
 }
 
+/// Sends the server `CONTROL_WARM_UP_MESSAGES`: lets the chunk the player stands in go and wants it
+/// again, over and over, and pumps until it is held again.
+fn warm_up_control(client: &mut ScriptedClient) {
+    let held = client.view().world.chunks_resident;
+    let [x, y, z] = client.player().position.chunk;
+    let pos = ChunkPos::new(x, y, z);
+    for _ in 0..CONTROL_WARM_UP_MESSAGES / 2 {
+        client.unwant(pos);
+        client.want(pos);
+    }
+    client.pump_until("the chunk it stands in, again", |view| view.world.chunks_resident == held);
+}
+
 fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
     let until = Instant::now() + span;
     while Instant::now() < until {
         for client in &mut *clients {
             assert_eq!(client.view().state, MorkConnState::Connected);
+        }
+        std::thread::sleep(PUMP_INTERVAL);
+    }
+}
+
+/// Pumps the clients for `span`, each sending an input a tick that stands its player still.
+fn stand_for(clients: &mut [ScriptedClient], span: Duration) {
+    let until = Instant::now() + span;
+    while Instant::now() < until {
+        for client in &mut *clients {
+            assert_eq!(client.view().state, MorkConnState::Connected);
+            client.walk_once_a_tick(MoveInput::default());
         }
         std::thread::sleep(PUMP_INTERVAL);
     }
@@ -186,7 +213,10 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     registers(Group::Generation, threads::GENERATION);
     let server = start_server(TICK_HZ, None);
     let mut clients = vec![join(&server), join(&server)];
-    pump_for(&mut clients, WARM_UP);
+    clients.iter_mut().for_each(warm_up_control);
+    // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
+    // among them, is opened and sized before the counting starts, as it is in steady play.
+    stand_for(&mut clients, WARM_UP);
     let warmed_up = play_span(&server, &mut clients, 1);
 
     let ticks_before = server.stats().ticks;

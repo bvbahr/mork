@@ -11,13 +11,12 @@ use serde::{Deserialize, Deserializer};
 
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
-use crate::build::placeable;
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
 use crate::replica::MorkViewShape;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
-use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES};
+use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES, placeable};
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use crate::world::light::MAX_LIGHT;
 use crate::world::mesh::COARSE_LEVELS;
@@ -578,8 +577,9 @@ pub struct ServerCapacityContent {
     pub players: u32,
     /// Joins that may wait for the next tick at once.
     pub pending_joins: u32,
-    /// Messages one client may have sent that the sim has not yet taken; past it the client's
-    /// control stream is not read, so that the client alone waits.
+    /// Chunk asks one client may have sent that the sim has not yet taken, and inputs likewise,
+    /// each in a ring of its own; past it the stream they came on is not read, so that the client
+    /// alone waits.
     pub input_ring: u32,
     /// Datagrams one client may have waiting to be sent; past it that client's datagrams for the
     /// tick are dropped, which digests repair.

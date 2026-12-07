@@ -7,6 +7,7 @@ mod support;
 
 mod handshake;
 mod identity;
+mod inputs;
 mod link;
 mod terrain;
 mod walk;

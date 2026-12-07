@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-PAUSED by the owner on 2026-12-07 (no new tasks). task/input-stream (f4b529d, worktree .claude/worktrees/agent-af831c847d0678be1) is reviewed, merge as is; the four should-fixes in review4-input-stream.md are worth a short turn on the branch first (reset stream ends the session, hostile-stream tests, pump the dig test's clients current then re-measure on rob1, warm up inputs in the allocation test). Then suite on the merged result, merge, push; the owner plays two-player on the LAN (criterion 4). rob1 is on the performance governor since about 16:10; budgets are judged on powersave.
+Merged (72421a5). Waiting on the owner: two-player play on the LAN (criterion 4); commands to be given with the merge. Main's CI on the push is red only on what task/green-ci fixes. Then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,6 +48,8 @@ PAUSED by the owner on 2026-12-07 (no new tasks). task/input-stream (f4b529d, wo
 - Unexplained on rob1: 8 players building every tick, Unseen 78-80 of about 1400 against 31 in the one before run (locally unchanged at 31-34; earlier rob1 runs 66-158); input-to-applied p99 there is about 565 ms before and after
 - task/input-stream with main merged, f4b529d: protocol 11, API 11; suite 101 s of 120 s, check 12 s; rob1 (powersave) dig frame run 13 of 13 builds applied, inputs late 1 (110 before); world run 20 of 20 with view-streaming input-to-applied p99 34.2 ms (governor changed during that run, so its CPU times are not comparable)
 - Review (Fable) of task/input-stream at f4b529d: merge as is, no must-fix, four should-fixes; the 565 ms input latency and the Unseen spread with 8 players building are the test starting with clients up to 102 ticks stale, not the server (pumped current first: p99 68 ms, 1418 of 1424 applied); /opt/coding/share/mork/dig/review4-input-stream.md
+- task/input-stream at 1740857 (should-fixes dcdc378, 3532f98, 0ad7512; main merged 608c248): a reset or early-finished input stream ends the session as a breach, the input stream refuses a non-input at its first byte; eight hostile-stream scenarios (reset and large-message fail with the fix removed); dig test pumps clients current: 1418 of 1418 applied, input-to-applied p99 39 ms (565 before), no Unseen; allocation test warms inputs, 0 allocations. Check 52 s cold. CI dispatch 47917417781: check and windows pass, linux test fails only an_edit_costs_the_tick_no_more_than_its_share_of_the_budget (debug 1.59-1.92 ms of 1.39), which fails on main too (2.18 ms) behind the roof panic (task/green-ci U-7PFGRDLAIGOQ6FZH). rob1 powersave at 1740857: dig run frame CPU p99 2.64 ms of 8, pump p99 1.25 ms of 3, GPU p99 6.9 ms of 14, tick busy p99/max 0.29/0.34 ms of 8, 15 of 15 applied, 0 late, edit shown p99 17.3 ms; world 20 of 20, 8 builders tick p99 0.6 ms, 151 kbit/s, walk-in input p99 34 ms.
+- Fable review of f4b529d..1740857: merge as is, no must-fix; four should-fixes and nits to B-RX4RYV6EPQ253CC6, the control stream's early refusal to B-5ZGZAWETLHGSLQQG. Merged to main as 72421a5.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -84,6 +86,9 @@ PAUSED by the owner on 2026-12-07 (no new tasks). task/input-stream (f4b529d, wo
 - [ ] backlog: (perf) the control reader's channel carries 328-byte items in 10.5 KB blocks; box or split the large variants
 - [ ] backlog: (perf) 8 players building every tick: input-to-applied p99 is about 565 ms and the Unseen count spreads 31-158 on rob1; cause not found
 - [ ] backlog: a placing in a sliver at the edge of the player's own box is still denied Occupied, since the server judges bodies from exact positions
+- [ ] decision: a stream the peer finishes or resets while its session goes on is a breach, whichever stream; the input stream takes only inputs, refused at the first byte
+- [ ] learning: scripted clients must be pumped current before measuring; the 565 ms input latency and Unseen spread were clients up to 100 ticks stale (closes the 8-builders perf backlog line)
+- [ ] perf: input-stream follow-ups: dig scenario measures current clients (p99 39 ms, all applied), oversized inputs refused before reading; gaps: none new (the debug edit-cost test goes to task/green-ci)
 
 ## Log
 - 2026-12-07 initialized

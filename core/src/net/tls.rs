@@ -156,6 +156,11 @@ pub fn client_config(player: &Credential) -> quinn::ClientConfig {
     quinn::ClientConfig::new(Arc::new(quic))
 }
 
+/// The streams a client opens: the control stream, both ways, and its inputs, one way. It may open
+/// no more, so that no second input stream can interleave its steps with the first's.
+const CLIENT_BIDI_STREAMS: u32 = 1;
+const CLIENT_UNI_STREAMS: u32 = 1;
+
 /// The server's endpoint config: it shows the server's key and takes only a client that proves its
 /// own. A connection silent for `idle_timeout` is closed.
 pub fn server_config(server: &Credential, idle_timeout: Duration) -> quinn::ServerConfig {
@@ -175,6 +180,8 @@ pub fn server_config(server: &Credential, idle_timeout: Duration) -> quinn::Serv
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));
     let mut transport = quinn::TransportConfig::default();
     transport.max_idle_timeout(Some(quinn::IdleTimeout::try_from(idle_timeout).expect("a bounded timeout fits")));
+    transport.max_concurrent_bidi_streams(CLIENT_BIDI_STREAMS.into());
+    transport.max_concurrent_uni_streams(CLIENT_UNI_STREAMS.into());
     config.transport_config(Arc::new(transport));
     config
 }

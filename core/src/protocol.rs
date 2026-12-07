@@ -1,7 +1,7 @@
 //! The wire protocol (D-X64KZJS6PXJEYSZI). A session is one QUIC connection:
 //!
 //! - the control stream (reliable, ordered): the client's `Hello`, `Join` or its own `Declined`,
-//!   `Want`s and `Unwant`s, `Input`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
+//!   `Want`s and `Unwant`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
 //!   answers each `Want`, as `ColumnState` answers each `WantColumn`: the heights sky light starts
 //!   from, which a roof above everything a client holds still changes. An `Unwant` or an
 //!   `UnwantColumn` ends what a want began and has no answer: the stream is ordered, so a want
@@ -10,6 +10,9 @@
 //!   client judges what the server is before it asks for a place, so a server allocates nothing
 //!   for a client that will not stay and can count why each one left; a server with no place left
 //!   answers the `Join` with `Declined` where it would have sent `Welcome`;
+//! - the input stream (reliable, ordered), client to server, which the client opens once it is
+//!   welcomed: its `Input`s, nothing else. A server holds the control stream back while a client
+//!   asks for chunks faster than it answers, and a step must not wait behind those asks;
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Actors` snapshot per
 //!   tick of the actors near the client, an `Edit` per edit of a chunk the client wants, and
 //!   `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a height in a column
@@ -17,8 +20,8 @@
 //!
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
 //! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
-//! which says all of it again. Inputs ride the control stream: they are few and small, and one that
-//! arrived out of order or not at all would be a different walk. A message is a tag byte and a body
+//! which says all of it again. Inputs are reliable and ordered as well: they are few and small, and
+//! one that arrived out of order or not at all would be a different walk. A message is a tag byte and a body
 //! whose length the tag fixes, except `ChunkState`, `ColumnState` and `Actors`, whose trailing
 //! length is in their bodies and bounded.
 //!
@@ -42,7 +45,7 @@ use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -485,7 +488,7 @@ impl<'a> Reader<'a> {
         let chunk = [self.i32()?, self.i32()?, self.i32()?];
         let mut offset = [0.0; 3];
         for value in &mut offset {
-            *value = f32::from(self.u16()?) / OFFSET_STEPS_PER_METRE;
+            *value = offset_of_steps(self.u16()?);
         }
         let mut velocity = [0.0; 3];
         for value in &mut velocity {
@@ -629,10 +632,23 @@ const INCARNATION_SHIFT: u32 = 1;
 /// How many incarnations of an id the wire tells apart.
 pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
 
-/// A value in steps, rounded to the nearest and held to what the field can say.
+/// An offset in steps, rounded to the nearest and held to what the field can say.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to the field first
-fn to_steps_u16(metres: f32) -> u16 {
+fn to_offset_steps(metres: f32) -> u16 {
     (metres * OFFSET_STEPS_PER_METRE).round().clamp(0.0, f32::from(u16::MAX)) as u16
+}
+
+fn offset_of_steps(steps: u16) -> f32 {
+    f32::from(steps) / OFFSET_STEPS_PER_METRE
+}
+
+/// Where an `Actors` message tells a client an actor at `position` is: its offset in whole steps.
+/// A client aims from where it is told its player stands, so the server judges its builds from there.
+pub fn told_position(position: &MorkPosition) -> MorkPosition {
+    MorkPosition {
+        chunk: position.chunk,
+        offset: position.offset.map(|offset| offset_of_steps(to_offset_steps(offset))),
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)] // clamped to the field first
@@ -650,7 +666,7 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
         ChunkPos::new(actor.state.position.chunk[0], actor.state.position.chunk[1], actor.state.position.chunk[2]),
     );
     for offset in actor.state.position.offset {
-        out.put_u16_le(to_steps_u16(offset));
+        out.put_u16_le(to_offset_steps(offset));
     }
     for velocity in actor.state.velocity {
         out.put_i16_le(to_steps_i16(velocity));
@@ -1150,6 +1166,19 @@ mod tests {
         assert!((state.velocity[0] - 3.3).abs() < 1.0 / 256.0);
         assert!(state.position.is_valid(), "the top of a chunk rounds down into it");
         assert_eq!(state.velocity[1..], [127.996_09, -128.0], "a speed no actor has is held to the field");
+    }
+
+    #[test]
+    fn a_client_hears_an_actor_at_its_told_position_to_the_bit() {
+        for offset in [[0.044_194_162, 0.0, 0.366_873_03], [1.234_567, 7.999_9, 8.0 - 1e-6], [3.0, 0.5, 0.000_06]] {
+            let mut one = actor(0);
+            one.state.position.offset = offset;
+            let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode();
+            let heard = actors_in(&bytes).expect("one").1.next().expect("an actor").state.position;
+            let told = told_position(&one.state.position);
+            assert_eq!(heard.offset.map(f32::to_bits), told.offset.map(f32::to_bits), "{offset:?}");
+            assert_eq!(heard.chunk, told.chunk);
+        }
     }
 
     #[test]

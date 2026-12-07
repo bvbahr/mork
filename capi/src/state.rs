@@ -33,7 +33,7 @@ use mork_core::session::{
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::MorkBlockTable;
+use mork_core::world::block::{MorkBlockTable, placeable};
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
@@ -352,7 +352,7 @@ impl MorkBuild {
         let (at, look) = (VoxelPos::new(x, y, z), Look::new(self.look)?);
         match self.place {
             0 => Some(Build::Break { at, look }),
-            1 if build::placeable(self.block) => Some(Build::Place { at, block: self.block, look }),
+            1 if placeable(self.block) => Some(Build::Place { at, block: self.block, look }),
             _ => None,
         }
     }
@@ -853,17 +853,7 @@ impl CoreApi {
         if self.view.player.tick == 0 {
             return Err(MorkResult::BadState);
         }
-        let block = |at: VoxelPos| {
-            let view = replica.chunk(at.chunk())?;
-            if let Some(heard) = replica.heard(at) {
-                return Some(heard);
-            }
-            // SAFETY: a held chunk's bytes are a whole chunk at its width, untouched until the next
-            // pump, which nothing here makes.
-            let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
-            Some(view.width.block(bytes, at.index()))
-        };
-        Ok(build::aim_from(&self.movement, &self.view.player.position, look, block))
+        Ok(build::aim_from(&self.movement, &self.view.player.position, look, |at| replica.block(at)))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.

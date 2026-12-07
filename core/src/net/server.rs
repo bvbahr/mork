@@ -1,5 +1,5 @@
-//! The server side of the transport: accepts connections and speaks the control stream and the
-//! tick datagrams. What the server does with a session is the server crate's business.
+//! The server side of the transport: accepts connections, speaks the control stream and the tick
+//! datagrams, and reads the input stream. What the server does with a session is the server crate's business.
 
 use std::io;
 use std::net::SocketAddr;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use quinn::{Connection, Endpoint, Incoming, SendStream, VarInt};
+use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -15,9 +15,9 @@ use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::server_config;
 use super::trust::{Credential, Fingerprint};
-use super::{Failure, MorkFailure, close, read_message, socket, write_message};
+use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, write_message};
 use crate::announcement::MorkAnnouncement;
-use crate::protocol::{CloseCode, JoinRefusal, Message};
+use crate::protocol::{CloseCode, JoinRefusal, Message, Tag};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -172,7 +172,7 @@ pub struct Session {
 }
 
 impl Session {
-    fn new(connection: Connection, player: Fingerprint, send: SendStream, mut recv: quinn::RecvStream) -> Self {
+    fn new(connection: Connection, player: Fingerprint, send: SendStream, mut recv: RecvStream) -> Self {
         let meter = Meter::new(connection.clone());
         let (to_session, inbound) = mpsc::channel(INBOUND_MESSAGES);
         tokio::spawn(async move {
@@ -238,6 +238,11 @@ impl Session {
         close(&self.connection, CloseCode::Done);
     }
 
+    /// The client's input stream, to be read beside the control stream.
+    pub fn inputs(&self) -> Inputs {
+        Inputs { connection: self.connection.clone(), stream: None, frame: Vec::new() }
+    }
+
     pub fn ticker(&self) -> Ticker {
         Ticker { connection: self.connection.clone(), meter: self.meter.clone() }
     }
@@ -283,6 +288,33 @@ pub struct Closer(Connection);
 impl Closer {
     pub fn close(&self, end: SessionEnd) {
         close(&self.0, end.code());
+    }
+}
+
+/// The stream a welcomed client opens for its inputs, apart from the control stream, which the
+/// server stops reading while the client asks for chunks faster than it answers them.
+pub struct Inputs {
+    connection: Connection,
+    /// `None` until the client has opened it.
+    stream: Option<RecvStream>,
+    /// What a message is read into, kept for the next one.
+    frame: Vec<u8>,
+}
+
+impl Inputs {
+    /// The client's next message on its input stream, waiting first for it to open the stream.
+    /// A message is read in several awaits, so a call must not be cancelled while the stream is
+    /// still wanted: what it had read would be lost. Fails with `Transport` once the connection
+    /// ends, and with `Protocol` for anything a stream of whole inputs cannot be: another message,
+    /// refused at its tag before its body is read, an input that does not decode, or the stream's
+    /// end, whether the client finished it or reset it.
+    pub async fn next(&mut self) -> Result<Message, Failure> {
+        let stream = match &mut self.stream {
+            Some(stream) => stream,
+            None => self.stream.insert(self.connection.accept_uni().await?),
+        };
+        read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
+        Message::decode(&self.frame).ok_or(Failure(MorkFailure::Protocol))
     }
 }
 

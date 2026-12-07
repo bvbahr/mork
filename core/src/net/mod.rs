@@ -11,7 +11,7 @@ pub mod test_peers;
 mod tls;
 pub mod trust;
 
-use quinn::{Connection, ReadExactError, RecvStream, SendStream, VarInt};
+use quinn::{Connection, ReadError, ReadExactError, RecvStream, SendStream, VarInt};
 
 use crate::protocol::{CloseCode, Message, Tag};
 
@@ -52,11 +52,21 @@ impl<E: std::error::Error> From<E> for Failure {
 /// the tag, the fixed body the tag names, then the payload that body says follows, so a message is
 /// never taken from a stream by guessing its length.
 async fn read_frame(stream: &mut RecvStream, bytes: &mut Vec<u8>) -> Result<(), Failure> {
+    read_frame_if(stream, bytes, |_| true).await
+}
+
+/// `read_frame`, for a stream that carries only the messages whose tags `carries` takes: any other
+/// is refused at its tag byte, before its body is read.
+async fn read_frame_if(
+    stream: &mut RecvStream,
+    bytes: &mut Vec<u8>,
+    carries: impl Fn(Tag) -> bool,
+) -> Result<(), Failure> {
     let protocol = || Failure(MorkFailure::Protocol);
     bytes.clear();
     bytes.resize(1, 0);
     read_exact(stream, bytes).await?;
-    let tag = Tag::from_byte(bytes[0]).ok_or_else(protocol)?;
+    let tag = Tag::from_byte(bytes[0]).filter(|tag| carries(*tag)).ok_or_else(protocol)?;
     bytes.resize(1 + tag.fixed_body_len(), 0);
     read_exact(stream, &mut bytes[1..]).await?;
     let trailing = tag.trailing_len(&bytes[1..]).ok_or_else(protocol)?;
@@ -71,10 +81,14 @@ async fn read_message(stream: &mut RecvStream, bytes: &mut Vec<u8>) -> Result<Me
     Message::decode(bytes).ok_or(Failure(MorkFailure::Protocol))
 }
 
+/// Reads exactly `buffer`'s length. No stream of the protocol ends while its session goes on, so
+/// one the peer finished or reset is a breach; only a connection that ends is the transport's.
 async fn read_exact(stream: &mut RecvStream, buffer: &mut [u8]) -> Result<(), Failure> {
     match stream.read_exact(buffer).await {
         Ok(()) => Ok(()),
-        Err(ReadExactError::FinishedEarly(_)) => Err(Failure(MorkFailure::Protocol)),
+        Err(ReadExactError::FinishedEarly(_) | ReadExactError::ReadError(ReadError::Reset(_))) => {
+            Err(Failure(MorkFailure::Protocol))
+        }
         Err(ReadExactError::ReadError(error)) => Err(error.into()),
     }
 }
