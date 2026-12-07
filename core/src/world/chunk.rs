@@ -57,13 +57,22 @@ impl VoxelWidth {
         }
     }
 
+    /// The block a slot's voxel holds.
+    fn read(self, voxel: &[u8]) -> BlockId {
+        match self {
+            Self::One => BlockId::from(voxel[0]),
+            Self::Two => BlockId::from_le_bytes([voxel[0], voxel[1]]),
+        }
+    }
+
     /// The blocks a slot holds, in voxel order. `bytes` holds `chunk_bytes()`.
     pub fn blocks(self, bytes: &[u8]) -> impl Iterator<Item = BlockId> + '_ {
-        let width = self.bytes();
-        bytes.chunks_exact(width).map(move |voxel| match width {
-            1 => BlockId::from(voxel[0]),
-            _ => BlockId::from_le_bytes([voxel[0], voxel[1]]),
-        })
+        bytes.chunks_exact(self.bytes()).map(move |voxel| self.read(voxel))
+    }
+
+    /// The block of the voxel at `index` of a slot. `bytes` holds `chunk_bytes()`.
+    pub fn block(self, bytes: &[u8], index: usize) -> BlockId {
+        self.read(&bytes[index * self.bytes()..])
     }
 
     /// Reads a slot's chunk into `out`.
@@ -99,6 +108,7 @@ mod tests {
             let mut back = air();
             width.load(&bytes, &mut back);
             assert_eq!(*back, *blocks);
+            assert_eq!([0, 199, VOLUME - 1].map(|at| width.block(&bytes, at)), [0, 199, blocks[VOLUME - 1]]);
         }
     }
 }

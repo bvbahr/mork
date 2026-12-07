@@ -919,3 +919,204 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
 fn is_drawn(world: &MorkWorldStats) -> bool {
     world.view_meshed == world.view_chunks
 }
+
+/// Digging and building: players break and place blocks through the inputs the server simulates,
+/// and every client must end up holding the server's chunks, drawn, and the column heights their
+/// light comes from, clean link or lossy.
+mod dig {
+    use std::collections::BTreeSet;
+
+    use mork_core::build::Build;
+    use mork_core::world::sky::UNTOUCHED;
+
+    use super::*;
+
+    /// The chunks a client follows around where it stands: past the reach of any build.
+    const RADIUS: u32 = 1;
+    const SPEC: MorkSessionSpec =
+        MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
+    /// Where the players look from their eyes as they build: down at the ground around them.
+    const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.2], [0.3, -1.0, -0.7]];
+
+    /// Joins the server, lands, and follows the chunks around `centre`, or around itself.
+    fn joined(server: &Server, link: Option<LinkConditions>, centre: Option<ChunkPos>) -> (ScriptedClient, ChunkPos) {
+        let mut client = ScriptedClient::start(link);
+        client.connect(server.local_addr());
+        client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+        let [x, y, z] = client.player().position.chunk;
+        let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
+        client.begin_world(&SPEC);
+        client.look_from(centre, RADIUS);
+        client.pump_until("the chunks around it", |view| view.world.view_chunks > 0 && is_drawn(&view.world));
+        (client, centre)
+    }
+
+    /// What a player builds on the `turn`th turn: it breaks what it looks at, then places against
+    /// what it looks at, by turns, looking a different way each time.
+    fn build_of(client: &mut ScriptedClient, turn: usize, placed: u16) -> Option<Build> {
+        let aim = client.aim(AIMS[(turn / 2) % AIMS.len()])?;
+        if turn.is_multiple_of(2) { Some(aim.breaking()) } else { aim.placing(placed) }
+    }
+
+    /// Pumps until every client holds, drawn, each of the `touched` chunks as the server has it,
+    /// and the heights of their columns. The server changes nothing meanwhile.
+    fn settle(clients: &mut [ScriptedClient], server: &Server, touched: &BTreeSet<[i32; 3]>, what: &str) {
+        let chunks: Vec<_> = touched.iter().map(|&[x, y, z]| ChunkPos::new(x, y, z)).collect();
+        // Read once: each read waits for the sim's next tick.
+        let truth: Vec<_> =
+            chunks.iter().map(|&pos| (pos, server.chunk_state(pos), server.column_state(pos.column()))).collect();
+        let started = Instant::now();
+        loop {
+            let agreed = clients.iter_mut().all(|client| {
+                client.view();
+                truth.iter().all(|&(pos, chunk, column)| {
+                    client.held(pos) == Some((chunk, chunk.hash))
+                        && client.mesh_version(pos) == Some(chunk.version)
+                        && client.column_state(pos.column()) == Some(column)
+                })
+            });
+            if agreed {
+                return;
+            }
+            assert!(started.elapsed() < STEP_LIMIT, "the clients did not agree with the server after {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn scenario(link: impl Fn(u64) -> Option<LinkConditions>) -> MorkWorldStats {
+        const PLAYERS: usize = 3;
+        const ROUNDS: usize = 8;
+        // Two metres apart, so that they build in one another's reach and follow the same chunks.
+        let server = start_server_with(TICK_HZ, link(100), |mut content| {
+            content.players.spawn_spacing_voxels = 4;
+            content
+        });
+        let placed = support::placed_block();
+        let mut centre = None;
+        let mut clients: Vec<ScriptedClient> = (0..PLAYERS as u64)
+            .map(|seed| {
+                let (client, around) = joined(&server, link(seed), centre);
+                centre = Some(around);
+                client
+            })
+            .collect();
+
+        let (mut sent, mut touched) = (0, BTreeSet::new());
+        for round in 0..ROUNDS {
+            let before = server.stats().edits_applied;
+            for (seat, client) in clients.iter_mut().enumerate() {
+                if let Some(build) = build_of(client, round + 2 * seat, placed) {
+                    client.build(build);
+                    sent += 1;
+                    let chunk = build.at().chunk();
+                    touched.insert([chunk.x, chunk.y, chunk.z]);
+                }
+            }
+            let taken = wait_for(
+                "the server to take the builds",
+                || server.stats(),
+                |stats| stats.edits_applied + stats.builds_ignored() == sent,
+            );
+            assert!(taken.edits_applied > before, "round {round} changed nothing");
+            settle(&mut clients, &server, &touched, "a round of builds");
+        }
+
+        let mut seen = MorkWorldStats::default();
+        for client in &mut clients {
+            let relit = touched
+                .iter()
+                .map(|&[x, y, z]| ChunkPos::new(x, y, z).column())
+                .filter(|&column| client.column_state(column).is_some_and(|state| state != UNTOUCHED))
+                .count();
+            assert!(relit > 0, "no client holds a height that a build changed");
+            let view = client.view();
+            assert_eq!((view.workers.mismatched, view.workers.failed), (0, 0), "{:?}", view.workers);
+            seen.edits_applied += view.world.edits_applied;
+            seen.refetches += view.world.refetches + view.world.column_refetches;
+            seen.digests_differing += view.world.digests_differing;
+        }
+        let stats = server.stop();
+        println!(
+            "dig: {PLAYERS} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
+             the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; tick work {}; \
+             {} missed ticks",
+            stats.edits_applied,
+            stats.builds_ignored(),
+            touched.len(),
+            seen.edits_applied,
+            seen.refetches,
+            seen.digests_differing,
+            stats.busy,
+            stats.missed_ticks
+        );
+        assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+        assert_eq!(stats.missed_ticks, 0);
+        seen
+    }
+
+    #[test]
+    fn clients_agree_on_every_chunk_after_players_dig_and_build() {
+        let seen = scenario(|_| None);
+        assert_eq!(seen.refetches, 0, "nothing was lost, so every edit is applied where it arrives");
+    }
+
+    #[test]
+    fn clients_agree_on_every_chunk_after_players_dig_and_build_on_a_lossy_link() {
+        let seen = scenario(|seed| LinkConditions::new(Duration::from_millis(10), 0.2, seed));
+        assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");
+    }
+
+    /// The tick's cost of players who build at every tick, each in ground of its own.
+    #[test]
+    fn eight_players_building_at_every_tick_hold_the_tick_budget() {
+        const PLAYERS: usize = 8;
+        const BUILDING: Duration = Duration::from_secs(8);
+        let server = start_server(TICK_HZ, None);
+        let placed = support::placed_block();
+        let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| joined(&server, None, None).0).collect();
+        wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
+
+        let (before, until, mut sent) = (server.stats(), Instant::now() + BUILDING, 0u64);
+        while Instant::now() < until {
+            for player in &mut players {
+                let built = player.build_once_a_tick(|player, tick| {
+                    build_of(player, usize::try_from(tick).expect("a short run"), placed)
+                });
+                sent += u64::from(built);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let after = server.stats();
+        let busiest = before
+            .connections
+            .iter()
+            .zip(&after.connections)
+            .map(|(before, after)| after.sent_kbit_per_s_since(before))
+            .max()
+            .unwrap_or(0);
+        let slowest_shown = players.iter_mut().map(ScriptedClient::edit_timing).max_by_key(|shown| shown.p99_high_us);
+        let stats = server.stop();
+        let applied = stats.edits_applied - before.edits_applied;
+        println!(
+            "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
+             {} ignored ({} held, denied {:?}); edits shown in the slowest replica {}; {busiest} kbit/s to the \
+             busiest; tick work {}; off-tick work {}; inputs late {}, refused {}; {} missed ticks",
+            stats.builds_ignored(),
+            stats.builds_held,
+            stats.denials().filter(|&(_, denied)| denied > 0).collect::<Vec<_>>(),
+            slowest_shown.expect("players"),
+            stats.busy,
+            stats.world_work,
+            stats.inputs_late,
+            stats.inputs_refused,
+            stats.missed_ticks
+        );
+        // A build is aimed in the world as the edits heard make it, so most apply; the others found
+        // a voxel another player changed first, or came late, to a player since moved.
+        assert!(applied * 4 >= sent * 3, "of {sent} builds only {applied} changed the world");
+        assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+        assert!(busiest <= BURST_KBIT_LIMIT, "building costs {busiest} kbit/s to a player");
+        assert_eq!(stats.missed_ticks, 0);
+    }
+}

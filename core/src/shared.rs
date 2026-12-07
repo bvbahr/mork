@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 use crate::announcement::MorkAnnouncement;
+use crate::build::Build;
 pub use crate::inbox::INBOX_BUFFERS;
 use crate::inbox::{Inbox, Parcel};
 use crate::movement::MoveInput;
@@ -42,6 +43,7 @@ pub enum Command {
         seq: u32,
         tick: u64,
         input: MoveInput,
+        build: Option<Build>,
     },
 }
 

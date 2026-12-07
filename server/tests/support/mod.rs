@@ -17,12 +17,14 @@ use mork_capi::state::{
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::build::{Aim, Build};
 use mork_core::content::{ActorsContent, BlocksContent, ClientContent, Content, MovementContent, ServerContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
 use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
+use mork_core::world::block::BlockId;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
@@ -51,6 +53,11 @@ fn content_folder() -> PathBuf {
 /// How the scenarios' actors move, from the content they run on.
 pub fn movement() -> MovementContent {
     MovementContent::load(&content_folder()).expect("the shipped movement loads")
+}
+
+/// The block the content the scenarios run on has a player place.
+pub fn placed_block() -> BlockId {
+    ClientContent::load(&content_folder()).expect("the shipped client content loads").controls.place_block
 }
 
 /// A block of memory the client lends the core, freed when dropped.
@@ -125,6 +132,7 @@ impl ScriptedClient {
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+            movement: movement(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
@@ -178,8 +186,36 @@ impl ScriptedClient {
 
     /// Tells the server what the player wants for `tick`; the input's sequence number.
     pub fn send_input(&mut self, tick: u64, input: MoveInput) -> u32 {
+        self.send(tick, input, None)
+    }
+
+    /// Stands still and builds, at the tick after the last one heard; the input's sequence number.
+    pub fn build(&mut self, build: Build) -> u32 {
+        let tick = self.view().last_server_tick + 1;
+        self.send(tick, MoveInput::default(), Some(build))
+    }
+
+    /// Stands still and makes the build `choose` picks, unless an input for the next tick has been
+    /// sent already; whether it built.
+    pub fn build_once_a_tick(&mut self, choose: impl FnOnce(&mut Self, u64) -> Option<Build>) -> bool {
+        let tick = self.view().last_server_tick + 1;
+        if tick <= self.last_input_tick {
+            return false;
+        }
+        self.last_input_tick = tick;
+        let build = choose(self, tick);
+        self.send(tick, MoveInput::default(), build);
+        build.is_some()
+    }
+
+    /// What the player aims at from its eyes along `direction`, in the chunks the client holds.
+    pub fn aim(&mut self, direction: [f32; 3]) -> Option<Aim> {
+        self.core().aim(direction).expect("a session is held and the player placed")
+    }
+
+    fn send(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> u32 {
         loop {
-            match self.core().send_input(tick, input) {
+            match self.core().send_input(tick, input, build) {
                 Ok(seq) => return seq,
                 Err(MorkResult::QueueFull) => self.core().pump(),
                 Err(other) => panic!("the core refused an input: {other:?}"),
@@ -305,6 +341,11 @@ impl ScriptedClient {
     /// How long the workers' column jobs took.
     pub fn column_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::ColumnJob as u32).expect("a timing the core keeps")
+    }
+
+    /// How long the edits the client heard took to show in its replica.
+    pub fn edit_timing(&mut self) -> MorkSummary {
+        self.core().timing_summary(MorkTiming::EditShown as u32).expect("a timing the core keeps")
     }
 
     pub fn worker_timings(&mut self) -> (Distribution, Distribution) {

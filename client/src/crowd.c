@@ -80,6 +80,14 @@ bool crowd_alloc(Crowd *crowd, uint32_t count)
     return true;
 }
 
+/* Orders the crowd by its actors' slots, which finds one by its handle. */
+static int by_slot(const void *left, const void *right)
+{
+    uint32_t a = ((const CrowdActor *)left)->handle.slot;
+    uint32_t b = ((const CrowdActor *)right)->handle.slot;
+    return (a > b) - (a < b);
+}
+
 bool crowd_spawn(Crowd *crowd, MorkCore *core, MorkPosition corner)
 {
     crowd->core = core;
@@ -120,7 +128,17 @@ bool crowd_spawn(Crowd *crowd, MorkCore *core, MorkPosition corner)
             return false;
         }
     }
+    qsort(crowd->actors, count, sizeof *crowd->actors, by_slot);
     return true;
+}
+
+/* Whether the actor is one of the crowd's: the table also holds the other players, who are not the
+   crowd's to turn, and who leave when they please. */
+static bool is_ours(const Crowd *crowd, MorkActorHandle handle)
+{
+    const CrowdActor key = { .handle = handle };
+    const CrowdActor *found = bsearch(&key, crowd->actors, crowd->count, sizeof *crowd->actors, by_slot);
+    return found != nullptr && found->handle.generation == handle.generation;
 }
 
 void crowd_free(Crowd *crowd)
@@ -166,14 +184,17 @@ bool crowd_script(Crowd *crowd, float dt)
     if (!check(mork_core_actors_view(core, &view), "the view")) {
         return false;
     }
-    uint32_t glances = view.rows < crowd->count ? view.rows : crowd->count;
-    for (uint32_t row = 0; row < glances; row++) {
+    uint32_t glances = 0;
+    for (uint32_t row = 0; row < view.rows && glances < crowd->count; row++) {
+        if (!is_ours(crowd, view.handles[row])) {
+            continue;
+        }
         const MorkPlacement *placement = &view.placements[row];
         float bearing = atan2f(-placement->offset[0], -placement->offset[2]);
-        crowd->glances[row] = (CrowdGlance){ .handle = view.handles[row], .yaw = wrap_angle(bearing - placement->yaw) };
+        crowd->glances[glances++] = (CrowdGlance){ .handle = view.handles[row], .yaw = wrap_angle(bearing - placement->yaw) };
     }
-    for (uint32_t row = 0; row < glances; row++) {
-        if (!check(mork_core_actor_set_head_yaw(core, crowd->glances[row].handle, crowd->glances[row].yaw), "a glance")) {
+    for (uint32_t glance = 0; glance < glances; glance++) {
+        if (!check(mork_core_actor_set_head_yaw(core, crowd->glances[glance].handle, crowd->glances[glance].yaw), "a glance")) {
             return false;
         }
     }

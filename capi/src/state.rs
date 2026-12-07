@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, check_remote_easing};
+use mork_core::content::{Content, MAX_THREADS, MAX_WORKER_THREADS, MovementContent, check_remote_easing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -31,14 +32,14 @@ use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
-use mork_core::world::{ChunkPos, ColumnPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 9;
+pub const MORK_API_VERSION: u32 = 10;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -73,6 +74,9 @@ pub struct MorkConfig {
     /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
     /// covers it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
+    /// How the player's body moves and where its eyes are, from `MorkSettings::movement`; the
+    /// content identity covers it, as the server judges builds by the same.
+    pub movement: MovementContent,
 }
 
 /// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
@@ -244,11 +248,68 @@ impl From<ChunkView> for MorkChunk {
     }
 }
 
+/// A block the player breaks or places: the voxel, in world voxel coordinates, and the look it was
+/// aimed along, as `MorkAim::look` gives it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkBuild {
+    pub at: [i32; 3],
+    /// The block to place, a solid one the world has; unread when breaking.
+    pub block: u16,
+    /// 1 to place `block` in the voxel, 0 to break what is there.
+    pub place: u8,
+    pub look: [i16; 3],
+}
+
+impl MorkBuild {
+    /// The build, when it says which of the two it is, looks somewhere and places a block that can
+    /// be placed.
+    pub fn checked(&self) -> Option<Build> {
+        let [x, y, z] = self.at;
+        let (at, look) = (VoxelPos::new(x, y, z), Look::new(self.look)?);
+        match self.place {
+            0 => Some(Build::Break { at, look }),
+            1 if build::placeable(self.block) => Some(Build::Place { at, block: self.block, look }),
+            _ => None,
+        }
+    }
+}
+
+/// What the player looks at within its reach.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkAim {
+    /// Whether a block is there; `hit` is its voxel, which a break takes.
+    pub hits: bool,
+    pub hit: [i32; 3],
+    /// Whether a block can be placed against the face looked at; `before` is the voxel it goes in.
+    /// Not where the player stands, which the server would refuse.
+    pub places: bool,
+    pub before: [i32; 3],
+    /// The look the aim was walked along, which the direction asked for is rounded to: a build
+    /// carries it, for the server to walk the same.
+    pub look: [i16; 3],
+}
+
+impl From<Option<Aim>> for MorkAim {
+    fn from(aim: Option<Aim>) -> Self {
+        let voxel = |at: VoxelPos| [at.x, at.y, at.z];
+        let Some(Aim { hit, before, look }) = aim else { return Self::default() };
+        Self {
+            hits: true,
+            hit: voxel(hit),
+            places: before.is_some(),
+            before: before.map_or([0; 3], voxel),
+            look: look.parts(),
+        }
+    }
+}
+
 /// What the server last said of the player's own actor, and of what became of the inputs sent.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkPlayer {
-    /// The server tick the state is as of; 0 before the server has said anything.
+    /// The server tick the state is as of; 0 before the server has said where the player is.
     pub tick: u64,
     pub position: MorkPosition,
     /// Metres a second.
@@ -329,8 +390,12 @@ pub struct CoreApi {
     actors: Actors,
     /// The sequence number of the last input sent, which the server applies in order.
     input_seq: u32,
+    /// The tick of the actors frame being heard, which the player's state is as of once the
+    /// frame's own actor has come too.
+    frame_tick: u64,
     timings: &'static Timings,
     blocks: MorkBlockTable,
+    movement: MovementContent,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -341,7 +406,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    if config.blocks.fault().is_some() {
+    if config.blocks.fault().is_some() || config.movement.validate().is_err() {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -417,8 +482,10 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             view: MorkView::idle(0),
             actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
             input_seq: 0,
+            frame_tick: 0,
             timings,
             blocks: config.blocks,
+            movement: config.movement,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions), local: config.local }));
@@ -571,7 +638,8 @@ impl CoreApi {
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
-        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec));
+        let edits_shown = self.timings.edits_shown();
+        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement) };
         self.view.session = MorkSessionState::Open;
@@ -646,16 +714,39 @@ impl CoreApi {
 
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
-    pub fn send_input(&mut self, tick: u64, input: MoveInput) -> Result<u32, MorkResult> {
+    /// `build` is the block the player breaks or places as that tick begins, if it does.
+    pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
         if self.view.state != MorkConnState::Connected {
             return Err(MorkResult::BadState);
         }
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input }) {
+        if !self.shared.send_command(Command::Input { seq, tick, input, build }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
         Ok(seq)
+    }
+
+    /// What the player aims at looking along the look nearest `direction` from its eyes, where the
+    /// server last said it stands, in the chunks held as the edits heard make them: what it would
+    /// break, and where it would place a block against it.
+    pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
+        let look = Look::along(direction).ok_or(MorkResult::BadArgument)?;
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        if self.view.player.tick == 0 {
+            return Err(MorkResult::BadState);
+        }
+        let block = |at: VoxelPos| {
+            let view = replica.chunk(at.chunk())?;
+            if let Some(heard) = replica.heard(at) {
+                return Some(heard);
+            }
+            // SAFETY: a held chunk's bytes are a whole chunk at its width, untouched until the next
+            // pump, which nothing here makes.
+            let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
+            Some(view.width.block(bytes, at.index()))
+        };
+        Ok(build::aim_from(&self.movement, &self.view.player.position, look, block))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.
@@ -794,6 +885,7 @@ impl CoreApi {
                 self.view.input_lead_ticks = input_lead_ticks;
                 self.view.player = MorkPlayer::default();
                 self.input_seq = 0;
+                self.frame_tick = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
                 if self.view.state != MorkConnState::Closing {
@@ -806,7 +898,7 @@ impl CoreApi {
                 self.view.state = MorkConnState::Declined;
             }
             Event::ActorsFrame { header, count } => {
-                self.view.player.tick = header.tick;
+                self.frame_tick = header.tick;
                 self.view.player.applied_seq = header.applied_seq;
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
@@ -816,8 +908,8 @@ impl CoreApi {
                 let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
                 if let Some(own) = self.actors.on_actor(&wire, own) {
                     let player = &mut self.view.player;
-                    (player.position, player.velocity, player.grounded, player.yaw) =
-                        (own.position, own.velocity, own.grounded, own.yaw);
+                    (player.tick, player.position, player.velocity, player.grounded, player.yaw) =
+                        (self.frame_tick, own.position, own.velocity, own.grounded, own.yaw);
                     player.heading_radians = heading_radians(own.yaw);
                 }
             }
