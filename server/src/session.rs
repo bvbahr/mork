@@ -146,11 +146,8 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
                 pacer.rest(Instant::now(), session.traffic().sent_bytes);
                 paying = true;
             }
-            if pacer.is_due(Instant::now()) {
-                // What the wire has carried since the last answer may put this one off. It is read
-                // only once the answer is due: right after a send the wire has not carried it yet.
-                pacer.observe(session.traffic().sent_bytes);
-            }
+            // What the wire has carried since the last answer may put this one off.
+            pacer.observe(Instant::now(), || session.traffic().sent_bytes);
             if pacer.is_due(Instant::now()) {
                 match deliver(session, lane, at).await {
                     Ok(Some(sent)) => {

@@ -49,8 +49,15 @@ impl Pacer {
         self.charged += bytes;
     }
 
-    /// Trues the charges up against `wire_total`, what the connection has sent in all.
-    pub(crate) fn observe(&mut self, wire_total: u64) {
+    /// Trues the charges up against `wire_total`, what the connection has sent in all by `now`,
+    /// once the time charged is over; the total is read only then. Before then the wire has yet to
+    /// carry what was charged, and a reading would take back a charge that answers within the
+    /// timer's grain still owe.
+    pub(crate) fn observe(&mut self, now: Instant, wire_total: impl FnOnce() -> u64) {
+        if self.due > now {
+            return;
+        }
+        let wire_total = wire_total();
         let surplus = i64::try_from(wire_total).unwrap_or(i64::MAX) - i64::try_from(self.charged).unwrap_or(i64::MAX);
         let correction = surplus - self.trued;
         self.trued = surplus;
@@ -103,11 +110,24 @@ mod tests {
         let start = Instant::now();
         let mut pacer = Pacer::new(8000, start);
         pacer.charge(start, 1000);
-        // The wire has carried the answer and 500 bytes of headers.
-        pacer.observe(1500);
+        // Once its millisecond is over, the wire has carried the answer and 500 bytes of headers.
+        let paid = start + Duration::from_millis(1);
+        pacer.observe(paid, || 1500);
         assert_eq!(pacer.due(), start + Duration::from_micros(1500));
-        pacer.observe(1500);
+        pacer.observe(paid + Duration::from_micros(500), || 1500);
         assert_eq!(pacer.due(), start + Duration::from_micros(1500), "a reading is not charged twice");
+    }
+
+    #[test]
+    fn the_wire_is_not_read_while_the_time_charged_is_not_over() {
+        let start = Instant::now();
+        let mut pacer = Pacer::new(8000, start);
+        // Answers due within the grain go out at once, before the wire has carried any of them.
+        while pacer.is_due(start) {
+            pacer.charge(start, 100);
+            pacer.observe(start, || panic!("the wire was read before the answers had their time"));
+        }
+        assert_eq!(pacer.due(), start + Duration::from_micros(1100), "each is still charged its time");
     }
 
     #[test]
@@ -115,9 +135,10 @@ mod tests {
         let start = Instant::now();
         let mut pacer = Pacer::new(8000, start);
         pacer.charge(start, 1000);
-        pacer.observe(0);
+        let paid = start + Duration::from_millis(1);
+        pacer.observe(paid, || 0);
         assert_eq!(pacer.due(), start, "nothing has gone out yet, so the answer has cost nothing yet");
-        pacer.observe(1100);
+        pacer.observe(paid, || 1100);
         assert_eq!(pacer.due(), start + Duration::from_micros(1100));
     }
 
@@ -128,10 +149,10 @@ mod tests {
         pacer.charge(start, 1000);
         let later = start + Duration::from_secs(60);
         pacer.rest(later, 1000 + 100_000);
-        pacer.observe(1000 + 100_000);
+        pacer.observe(later, || 1000 + 100_000);
         assert_eq!(pacer.due(), later);
         pacer.charge(later, 1000);
-        pacer.observe(102_000 + 200);
+        pacer.observe(later + Duration::from_millis(1), || 102_000 + 200);
         assert_eq!(pacer.due(), later + Duration::from_micros(1200));
     }
 
