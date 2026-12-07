@@ -71,3 +71,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-05 drive: merged and closed sky (column heights authority, desk cap 24); drive stopped at the owner's request, nothing in flight
 - 2026-12-05 drive: resumed on the owner's word, inline in a worktree without subagents; started slice 6a2 interest (U-O65GKOOCQOGDHQAD)
 - 2026-12-05 drive: merged and closed interest (the view follows the camera; tables in the session block; pump 0.96 ms p99 on rob1 for the shipped view walked at 16 m/s), worked inline at the owner's request
+- 2026-12-07 drive: started slice 6c dig and the design of slice 5b content
