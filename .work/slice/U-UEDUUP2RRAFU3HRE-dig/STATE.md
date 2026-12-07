@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-The task/input-stream worker merges main (identity took protocol 10 too) and reruns; then a Fable review of the branch, suite on the merged result, merge, push, and the owner plays two-player on the LAN (criterion 4, /opt/coding/share/mork/dig/play-two-players.md), which gates the close.
+A Fable review of task/input-stream (f4b529d) is running; then suite on the merged result, merge, push, and the owner plays two-player on the LAN (criterion 4, /opt/coding/share/mork/dig/play-two-players.md), which gates the close. rob1's governor is on performance since about 16:10 on 2026-12-07 for the owner's diagnostic; budgets are judged on powersave.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -46,6 +46,7 @@ The task/input-stream worker merges main (identity took protocol 10 too) and rer
 - Third check (Fable) of 505f88d..be3f999: merge as is, no must-fix; merged to main as 083385a, suite on the merged result 100 s of 120 s
 - task/input-stream at 9f10cbc (5 commits): suite 104 s of 120 s, check 11 s; inputs travel on their own one-way stream: input-to-applied p99 while a view streams in fell from 2.40 s to 34 ms locally and on rob1, across chunk borders from 103.5 to 37.5 ms, inputs late 95 to 0; rob1 single-player frame-while-building applies 15 of 15 and 13 of 13 (10 of 20 before); builds are judged from the position the client was told; logs named input-stream under /opt/coding/share/mork/dig/
 - Unexplained on rob1: 8 players building every tick, Unseen 78-80 of about 1400 against 31 in the one before run (locally unchanged at 31-34; earlier rob1 runs 66-158); input-to-applied p99 there is about 565 ms before and after
+- task/input-stream with main merged, f4b529d: protocol 11, API 11; suite 101 s of 120 s, check 12 s; rob1 (powersave) dig frame run 13 of 13 builds applied, inputs late 1 (110 before); world run 20 of 20 with view-streaming input-to-applied p99 34.2 ms (governor changed during that run, so its CPU times are not comparable)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
