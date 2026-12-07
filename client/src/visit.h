@@ -91,8 +91,8 @@ void visit_trust(Visit *visit, bool trusted);
 bool visit_can_forget(const Visit *visit);
 /* Starts forgetting the key the player trusted at the address, which they do on their operator's
    word that it changed: the next join asks them whether to trust the key the server offers, as on
-   first use. Only when visit_can_forget. The visit is at VISIT_FORGET until the core is done, then
-   done again: `forgotten`, or failed for the known servers file (MorkFailure_Pins), which is left
+   first use. Only when visit_can_forget. The visit is at VISIT_FORGET until the core is done, or for
+   as long as it would wait on a server, then done again: `forgotten`, or failed for the known servers file (MorkFailure_Pins), which is left
    as it was. */
 void visit_forget(Visit *visit);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing

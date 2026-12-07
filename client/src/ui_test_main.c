@@ -515,7 +515,7 @@ static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revis
     if (stage == UI_STAGE_TRUST || stage == UI_STAGE_CHANGED || stage == UI_STAGE_UNTRUSTED) {
         snprintf(view.key, sizeof view.key, "%s", OFFERED_KEY);
     }
-    /* The known servers are shown before the player forgets the key they trusted. */
+    /* The key the player trusted is shown until they forget it. */
     if (stage == UI_STAGE_CHANGED || stage == UI_STAGE_KNOWN_SERVER) {
         snprintf(view.pinned, sizeof view.pinned, "%s", PINNED_KEY);
     }
@@ -579,14 +579,20 @@ static void test_shipped_mod(void)
     check_choice(&view, view.key, UI_INTENT_TRUST, UI_INTENT_LEAVE);
     check(holds(&rig_list, UI_DRAW_TEXT, view.address), "trust names the server");
     /* A changed key is refused, never accepted from its screen: the most it offers is the known
-       servers, where the key trusted can be forgotten. */
+       server, where the key trusted can be forgotten. */
     view = stage_view(UI_STAGE_CHANGED, MorkRefusal_None, revision++);
     check_buttons(&view, view.pinned, (const UiIntent[]){ UI_INTENT_RETRY, UI_INTENT_QUIT, UI_INTENT_KNOWN_SERVER }, 3);
     check(holds(&rig_list, UI_DRAW_TEXT, view.key), "changed shows the key offered beside the one trusted");
     view = stage_view(UI_STAGE_KNOWN_SERVER, MorkRefusal_None, revision++);
     check_choice(&view, view.pinned, UI_INTENT_FORGET, UI_INTENT_BACK);
-    check(holds(&rig_list, UI_DRAW_TEXT, view.address), "the known servers name the server");
-    check(!holds(&rig_list, UI_DRAW_TEXT, OFFERED_KEY), "the known servers show no key to accept");
+    check(holds(&rig_list, UI_DRAW_TEXT, view.address), "the known server names the server");
+    check(!holds(&rig_list, UI_DRAW_TEXT, OFFERED_KEY), "the known server shows no key to accept");
+    /* Forgetting is waited out, with nothing to press meanwhile. */
+    view = stage_view(UI_STAGE_FORGETTING, MorkRefusal_None, revision++);
+    check(rig_frame(&view), "the shipped mod draws forgetting: %s", ui_script_error(&rig));
+    check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
+          "forgetting names the server and has no button");
+    check(!imgui_frame(&drawn).interactive, "forgetting leaves the player's input to the game");
     /* Once forgotten, the key is gone, and the player tries again to be asked afresh. */
     view = stage_view(UI_STAGE_FORGOTTEN, MorkRefusal_None, revision++);
     check_ended(&view, view.address);

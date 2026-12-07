@@ -227,6 +227,8 @@ pub enum MorkConnState {
     Closing = 3,
     /// The session ended in an orderly way.
     Closed = 4,
+    /// A join or a session, or a forget asked between sessions, ended badly: the view's `failure`
+    /// says how. The client may connect, or forget, again.
     Failed = 5,
     /// The join was refused: the view's `refusal` says why, and its `announcement` is what the
     /// server announced when it got that far. Nothing is wrong, and the client may connect again.
@@ -424,6 +426,7 @@ pub struct MorkPlayer {
 #[repr(C)]
 pub struct MorkView {
     pub state: MorkConnState,
+    /// How what the view's state names ended badly; `None` unless the state is `Failed`.
     pub failure: MorkFailure,
     /// The server's tick rate, from its welcome; 0 before.
     pub server_tick_hz: u32,
@@ -992,8 +995,8 @@ impl CoreApi {
         if !self.shared.send_command(Command::Forget(address)) {
             return MorkResult::QueueFull;
         }
-        self.view.state = MorkConnState::Forgetting;
-        self.view.failure = MorkFailure::None;
+        // The session before is over: its server, refusal and key are no longer the view's.
+        self.view = MorkView { state: MorkConnState::Forgetting, ..MorkView::idle(self.view.pumps) };
         MorkResult::Ok
     }
 

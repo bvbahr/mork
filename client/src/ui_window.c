@@ -201,8 +201,7 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
     case VISIT_TRUST:
         return UI_STAGE_TRUST;
     case VISIT_FORGET:
-        /* Forgetting is the known server's own step, and stays on its screen until it is done. */
-        return UI_STAGE_KNOWN_SERVER;
+        return UI_STAGE_FORGETTING;
     case VISIT_DONE:
         if (!visit_can_retry(visit)) {
             return UI_STAGE_PLAYING;

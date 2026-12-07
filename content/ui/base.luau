@@ -36,6 +36,7 @@ local FORGET_ADVICE = "Forget it only on its operator's word that the server's k
     .. "first time."
 local FORGET = "Forget this server"
 local BACK = "Back"
+local FORGETTING = "Forgetting the key you trusted at this address."
 local FORGOTTEN = "You trust no key at this address now. When you try again, the game asks whether "
     .. "you trust the key the server offers: trust it only if it is the key its operator gave you."
 -- The file of the servers the player trusts is damaged or out of reach: no server can be judged.
@@ -113,6 +114,8 @@ local function ui(vm: ViewModel): types.Screen
             SPACE, text(FORGET_ADVICE),
             SPACE, row(button("forget", FORGET, {verb = "forget"}), button("back", BACK, {verb = "back"})),
         })
+    elseif vm.stage == "forgetting" then
+        return titled(KNOWN_SERVER, {server, text(FORGETTING)})
     elseif vm.stage == "forgotten" then
         return titled(KNOWN_SERVER, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
     elseif vm.stage == "known-servers-unusable" then

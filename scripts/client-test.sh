@@ -1,7 +1,7 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# The scenarios: a clean visit, a visit over a slow and lossy link, a player whose folder is named in
-# more than ASCII (and on Windows one whose APPDATA is), a join the server refuses, a
+# The scenarios, each for a player whose folder is named in more than ASCII: a clean visit, a visit
+# over a slow and lossy link, on Windows one whose APPDATA is named so, a join the server refuses, a
 # server whose key changed, which the client refuses, a player whose key others may read, who is
 # told how to mend it (not on Windows), and two abrupt ends that the server must count
 # as lost sessions and survive, by serving one more visit: a deliberate crash, which must also leave
@@ -28,8 +28,10 @@ trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
       [ -z "$killed_pid" ] || kill "$killed_pid" 2> /dev/null || true' EXIT
 
 # Each client plays a player of its own, who trusts each new server it meets: a second session of
-# one player would take over the first, not stand beside it.
-player() { echo "$run_dir/$1-player"; }
+# one player would take over the first, not stand beside it. Their folders are named in more than
+# ASCII, given on the command line: the client takes its arguments as UTF-8, as the core takes every
+# path, and every visit keeps its player's files where it was told to.
+player() { echo "$run_dir/spieler-äö-日本/$1-player"; }
 
 # logged_key <log>: the key the server logging to <log> said it holds, in the one text form the
 # client shows a key in too.
@@ -81,26 +83,22 @@ visit() {
 }
 
 visit clean --ticks 10
+[ -s "$(player clean)/player.key" ] || { echo "FAIL: no key in $(player clean)" >&2; exit 1; }
 # The clean visit's player trusted that server: the changed-key scenario below comes back to its address.
 trusted_addr=$server_addr
 trusted_key=$(logged_key "$server_log")
 [ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
-# A player whose folder's name is not ASCII, given on the command line: the client takes its
-# arguments as UTF-8, as the core takes every path, and makes the key where it was told to.
-unicode_player=$(player "spieler-äö-日本")
-visit "spieler-äö-日本" --ticks 10
-[ -s "$unicode_player/player.key" ] || { echo "FAIL: no key in $unicode_player" >&2; exit 1; }
-
 # With no --identity, a Windows client keeps its player's files under APPDATA, which a user name
 # outside the code page leaves unreadable to the ANSI calls. Wine sets APPDATA itself, so cmd sets
-# it again for the client it starts.
+# it again for the client it starts. Wine reads the command line in the locale's encoding, which is
+# pinned to UTF-8 so the name arrives whole whatever the host's is.
 if [ "$variant" = windows ]; then
     appdata=$run_dir/benutzer-äö-日本
     mkdir -p "$appdata"
     start_server appdata
-    timeout 60 env MORK_PLAIN_UDP=1 wine cmd /c \
+    timeout 60 env LC_ALL=C.UTF-8 MORK_PLAIN_UDP=1 wine cmd /c \
         "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --ticks 10 $server_addr" \
         > "$run_dir/client-appdata.log" 2>&1 \
         || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
