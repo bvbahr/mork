@@ -52,6 +52,7 @@ The slices and their order are in PLAN.md.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Owner's LAN demo, rob1 server at 9253ffd on 0.0.0.0:7777, about 40 min, stopped 2026-12-07 (log: scratchpad demo/server.log): 71677 ticks, 0 missed; tick busy p99 147 us, max 8.2 ms; tick lateness p99 3.1 ms, max 51 ms (powersave, host shared with builds); 5 sessions, 4 clean, 1 replaced, 0 lost; inputs late 395, refused 0; want pushbacks 891; 28329 chunks served, 0 answers dropped; 2 builds applied, none denied; peak send 153 kbit/s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
