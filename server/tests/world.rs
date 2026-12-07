@@ -1200,6 +1200,17 @@ mod dig {
         assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");
     }
 
+    /// Pumps every player until each has heard the tick the newest of them has. Players joined one
+    /// after another, and waited, unpumped, while the ones after them joined and the ground was
+    /// generated: a client that many ticks behind stamps its inputs late and aims from a world
+    /// that has moved on, which is the test's staleness, not the server's.
+    fn pump_current(players: &mut [ScriptedClient]) {
+        let newest = players.iter_mut().map(|player| player.view().last_server_tick).max().unwrap_or(0);
+        for player in players {
+            player.pump_until("the player to hear the newest tick", |view| view.last_server_tick >= newest);
+        }
+    }
+
     /// The tick's cost of players who build at every tick, each in ground of its own.
     #[test]
     fn eight_players_building_at_every_tick_hold_the_tick_budget() {
@@ -1209,6 +1220,7 @@ mod dig {
         let placed = support::placed_block();
         let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| joined(&server, None, None).0).collect();
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
+        pump_current(&mut players);
 
         let (before, until, mut sent) = (server.stats(), Instant::now() + BUILDING, 0u64);
         while Instant::now() < until {
