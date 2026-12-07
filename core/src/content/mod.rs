@@ -99,7 +99,7 @@ pub(crate) mod tests_support {
     use crate::world::block::MorkBlockTable;
 
     pub fn shipped() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")
+        mork_test_support::content::compiled("base")
     }
 
     pub fn shipped_blocks() -> MorkBlockTable {
@@ -122,24 +122,6 @@ mod tests {
         assert!(BlocksContent::load(&shipped()).is_ok());
         let view = ViewContent::load(&shipped());
         assert!(view.is_ok(), "{view:?}");
-    }
-
-    #[test]
-    fn the_scenario_scripts_content_is_the_shipped_content_but_for_what_it_changes() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/test-content");
-        assert!(ServerContent::load(&folder).is_ok());
-        let without_changes = |folder: &Path| {
-            let text = std::fs::read_to_string(folder.join(ServerContent::FILE)).expect("the file is there");
-            let mut values: serde_json::Value = serde_json::from_str(&text).expect("the file is JSON");
-            let removed = values.as_object_mut().expect("an object").remove("idle_timeout_ms");
-            assert!(removed.is_some(), "{} states the value the scenario changes", folder.display());
-            values
-        };
-        assert_eq!(without_changes(&folder), without_changes(&shipped()), "the copy has drifted");
-        for file in [AssetsContent::FILE, BlocksContent::FILE, ActorsContent::FILE, MovementContent::FILE] {
-            let read = |folder: &Path| std::fs::read_to_string(folder.join(file)).expect("the file is there");
-            assert_eq!(read(&folder), read(&shipped()), "the copy of {file} has drifted");
-        }
     }
 
     #[test]

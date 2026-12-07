@@ -356,7 +356,7 @@ mod tests {
 
     #[test]
     fn the_shipped_ui_names_its_script_and_hands_over_its_text() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let folder = mork_test_support::content::compiled("base");
         let (settings, source) = MorkUiSettings::load(&folder).expect("the shipped UI content loads");
         assert_eq!(settings.script_bytes as usize, source.len());
         assert!(settings.script_keeps_bytes < settings.script_heap_bytes);
@@ -366,7 +366,7 @@ mod tests {
     }
 
     fn shipped() -> MorkSettings {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let folder = mork_test_support::content::compiled("base");
         MorkSettings::load(&folder).expect("the shipped client content loads")
     }
 

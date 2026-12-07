@@ -165,7 +165,7 @@ mod tests {
     use super::*;
 
     fn shipped() -> MorkAnnouncement {
-        MorkAnnouncement::of_this_build(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"))
+        MorkAnnouncement::of_this_build(&crate::content::tests_support::shipped())
             .expect("the shipped content announces")
     }
 
@@ -209,7 +209,7 @@ mod tests {
             }
         }
 
-        let shipped_folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let shipped_folder = crate::content::tests_support::shipped();
         let shipped = shipped();
         let scratch = Scratch(std::env::temp_dir().join(format!("mork-announcement-{}", std::process::id())));
         let folder = &scratch.0;

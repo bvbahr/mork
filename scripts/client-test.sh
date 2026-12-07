@@ -18,6 +18,8 @@ runner=""
 [ "$variant" = windows ] && runner="env MORK_PLAIN_UDP=1 wine"
 client=$(client_binary "$variant")
 server=$(server_binary "$variant")
+# Every client, and every server unless a scenario says otherwise, runs on the shipped content.
+shipped=$(content_dir base)
 
 # A scenario that fails must not leave its server, or the client it is to kill, behind.
 server_pid=""
@@ -42,7 +44,7 @@ start_server() {
     server_log_fresh "$server_log"
     server_key=$(server_data "$server_log")
     # shellcheck disable=SC2086 # the runner is a command or empty
-    timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-content}" \
+    timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$shipped}" \
         --data "$server_key" > "$server_log" 2>&1 &
     server_pid=$!
     server_addr=$(server_log_address "$server_log") && return 0
@@ -64,7 +66,7 @@ run_client() {
     name=$1
     shift
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" --identity "$(player "$name")" "$@" "$server_addr" > "$run_dir/client-$name.log" 2>&1 \
+    timeout 60 $runner "$client" --content "$shipped" --identity "$(player "$name")" "$@" "$server_addr" > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
         || { echo "FAIL: client $name did not report OK" >&2; return 1; }
@@ -88,12 +90,10 @@ visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 # A server whose content packs differ from the client's refuses the join, and the player is told
 # why in the words of the client's content, not that the connection failed. The server counts the
 # decline by its reason, and nothing else.
-skewed=$run_dir/skewed-content
-skewed_content "$skewed"
-start_server refused 1 "$skewed"
+start_server refused 1 "$(content_dir skewed)"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --identity "$(player refused)" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
+timeout 60 $runner "$client" --content "$shipped" --identity "$(player refused)" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
 status=$?
 set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a refused join ended with status $status, not 1" >&2; exit 1; }
@@ -109,10 +109,10 @@ echo "ok: refused join"
 # Another server on the address of one the player trusted, with a key of its own: the client must
 # refuse it before joining, and tell the player both keys, in the very text each server's log gives
 # its own. Nothing asks them, so it ends at once.
-start_server changed 1 content "$trusted_addr"
+start_server changed 1 "$shipped" "$trusted_addr"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --identity "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
+timeout 60 $runner "$client" --content "$shipped" --identity "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
 status=$?
 set -e
 kill "$server_pid"
@@ -129,12 +129,12 @@ echo "ok: changed key refused"
 # sessions lost, not fail, and still serve. Its content notices a silent session in seconds, not
 # the shipped content's, so that the suite does not wait for it.
 crash_log=$run_dir/crash.log
-start_server abrupt 3 scripts/test-content
+start_server abrupt 3 "$(content_dir scenario)"
 
 # The crash must end the process abnormally and leave a record.
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --identity "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
+timeout 60 $runner "$client" --content "$shipped" --identity "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
 status=$?
 set -e
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
@@ -144,7 +144,7 @@ echo "ok: crash log"
 # A client that never says goodbye and never gets to write a report.
 killed_log=$run_dir/client-killed.log
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --identity "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
+timeout 60 $runner "$client" --content "$shipped" --identity "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
 killed_pid=$!
 for _ in $(seq 100); do
     tr -d '\r' < "$killed_log" | grep -q '^joined' && break

@@ -13,6 +13,8 @@ deps_dir=$out/deps
 run_dir=$out/run
 # The pinned skelly-assets packs, unpacked for the client to load (`mork-assets unpack`).
 assets_dir=$out/assets
+# The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
+content_root=$out/content
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
 # that new, while cargo builds against the host's Rust std. The build checks the floor held.
@@ -50,10 +52,13 @@ world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 server_start() {
     server_log_fresh "$1"
     server_start_data=$(server_data "$1")
+    server_start_content=$(content_dir base)
     if [ -n "${2:-}" ]; then
-        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --data "$server_start_data" > "$1" 2>&1 &
+        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
+            --data "$server_start_data" > "$1" 2>&1 &
     else
-        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --data "$server_start_data" > "$1" 2>&1 &
+        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
+            --data "$server_start_data" > "$1" 2>&1 &
     fi
     server_pid=$!
     trap 'kill "$server_pid" 2> /dev/null || true' EXIT
@@ -91,32 +96,10 @@ server_log_address() {
     return 1
 }
 
-# content_variant_derive <name> <out>: derives the shipped content as
-# scripts/content-variants/<name>.json changes it into <out>/content-variants/<name>, where
-# content_variant looks for it in a checkout's or a bundle's out folder. Needs node.
-content_variant_derive() {
-    mkdir -p "$2/content-variants"
-    node "$here/scripts/content-variant.mjs" "$here/content" "$here/scripts/content-variants/$1.json" \
-        "$2/content-variants/$1"
-}
-
-# content_variant <name>: prints the folder of the shipped content as scripts/content-variants/<name>.json
-# changes it. A checkout derives it afresh, so it follows the content; a bundle, which has no node
-# to derive it with, holds the one derived when it was assembled (bundle.sh).
-content_variant() {
-    if [ -f "$here/scripts/content-variant.mjs" ]; then
-        content_variant_derive "$1" "$out" || return 1
-    fi
-    [ -d "$out/content-variants/$1" ] || { echo "no content variant $1 in $out/content-variants" >&2; return 1; }
-    echo "$out/content-variants/$1"
-}
-
-# skewed_content <out>: makes <out> the shipped content with scripts/test-content-skewed's assets laid
-# over it, for a server whose packs differ from the client's, which refuses every join.
-skewed_content() {
-    rm -rf -- "$1"
-    cp -R "$here/content" "$1"
-    cp "$here/scripts/test-content-skewed/assets.json" "$1/"
+# content_dir <set>: prints the compiled folder of content/sets/<set>.jsonnet.
+content_dir() {
+    [ -d "$content_root/$1" ] || { echo "no content set $1 in $content_root: content.sh compiles it" >&2; return 1; }
+    echo "$content_root/$1"
 }
 
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
@@ -133,8 +116,10 @@ window_client() {
     # would not be asked.
     window_player=$(player_folder "$window_log")
     rm -rf -- "$window_player"
-    # The actors it draws are loaded from the unpacked packs.
-    set -- --assets "$assets_dir" --identity "$window_player" "$@"
+    # The actors it draws are loaded from the unpacked packs. A later --content or --assets in the
+    # arguments is the one the client takes.
+    window_content=$(content_dir base) || return 1
+    set -- --content "$window_content" --assets "$assets_dir" --identity "$window_player" "$@"
     if [ -n "${MORK_DISPLAY:-}" ]; then
         # A screen that has gone to sleep holds presentation to about once a second, so its frames
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.

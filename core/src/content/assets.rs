@@ -55,20 +55,3 @@ impl Identified for AssetsContent {
         into.texts(models.iter().map(String::as_str));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::super::tests_support::shipped;
-    use super::*;
-
-    #[test]
-    fn the_skewed_scenario_content_is_the_shipped_content_but_for_a_pack() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/test-content-skewed");
-        let (skewed, shipped) =
-            (AssetsContent::load(&folder).expect("loads"), AssetsContent::load(&shipped()).expect("loads"));
-        assert_eq!((&skewed.release, &skewed.models), (&shipped.release, &shipped.models));
-        assert!(skewed.packs.len() > shipped.packs.len() && skewed.packs.starts_with(&shipped.packs));
-    }
-}

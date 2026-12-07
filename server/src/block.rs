@@ -127,12 +127,10 @@ fn generators_bytes(world: &ServerWorldContent) -> usize {
 /// Options of the shipped content, as `change` leaves it.
 #[cfg(test)]
 pub(crate) fn shipped_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
-    use std::path::Path;
-
     use mork_core::announcement::MorkAnnouncement;
     use mork_core::content::{BlocksContent, Content, MovementContent};
 
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let folder = mork_test_support::content::compiled("base");
     let mut content = ServerContent::load(&folder).expect("the shipped content loads");
     change(&mut content);
     ServerOptions {

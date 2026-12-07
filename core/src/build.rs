@@ -269,14 +269,12 @@ pub fn aim(from: &MorkPosition, look: Look, reach: f32, block: impl Fn(VoxelPos)
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::content::Content;
     use crate::world::block::{BRICK, STONE};
 
     fn movement() -> MovementContent {
-        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let shipped = crate::content::tests_support::shipped();
         MovementContent { reach: 4.0, ..MovementContent::load(&shipped).expect("the shipped movement loads") }
     }
 

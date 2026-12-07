@@ -1,0 +1,19 @@
+[package]
+name = "mork-content"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mork-core = { path = "../../core" }
+# The Jsonnet evaluator (D-4YGMDV6C6WHJW46H): a library, so it builds with the pinned toolchain and
+# is pinned by the lockfile, and nothing but this tool links it.
+rsjsonnet-front = "0.5.1"
+rsjsonnet-lang = "0.5.1"
+serde_json = "1"
+
+[dev-dependencies]
+mork-test-support = { path = "../../test-support" }

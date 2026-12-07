@@ -50,7 +50,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MORK_BUILD }}/*/fixtures
-          key: actor-fixtures-${{ env.NODE_VERSION }}-${{ hashFiles('tools/fixtures/**', 'scripts/fixtures.sh', 'content/actors.json') }}
+          key: actor-fixtures-${{ env.NODE_VERSION }}-${{ hashFiles('tools/fixtures/**', 'scripts/fixtures.sh', 'content/**') }}
       - name: Check
         run: mise run check
       - name: Test

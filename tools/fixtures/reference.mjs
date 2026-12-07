@@ -21,7 +21,8 @@ export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the
 export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's posedActor cross-checks the reference");
 
 /** The pack and the real kinds, as the shipped content names them: the fixtures hold what the client draws. */
-const content = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../content/actors.json'), 'utf8'));
+const contentDir = required('MORK_CONTENT', 'the compiled shipped content');
+const content = JSON.parse(fs.readFileSync(path.join(contentDir, 'actors.json'), 'utf8'));
 export const PACK = content.pack;
 export const KINDS = content.kinds;
 

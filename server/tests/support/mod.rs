@@ -50,8 +50,7 @@ fn crash_log_path() -> PathBuf {
 /// The content the scenarios run on: the checkout's, unless the run says where it lives, as a
 /// binary built on one machine and run on another does.
 fn content_folder() -> PathBuf {
-    std::env::var_os("MORK_CONTENT")
-        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../content"), PathBuf::from)
+    std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("base"), PathBuf::from)
 }
 
 /// How the scenarios' actors move, from the content they run on.

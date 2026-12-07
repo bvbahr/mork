@@ -1,7 +1,7 @@
 //! The skelly-assets pin: which release the game's art comes from, and proof that the bytes we use
 //! are the bytes the pin names.
 //!
-//! Content (`content/assets.json`) names the release, packs and models the game wants. The pin
+//! Content (compiled `assets.json`) names the release, packs and models the game wants. The pin
 //! (`assets/skelly-release.json`) names the commit and the digests that release must have. Each is
 //! checked against the other, and the downloaded files against the pin, so a retagged release, a
 //! corrupted download or a content edit that outruns the pin is an error, never a silent drift.

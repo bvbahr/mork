@@ -9,8 +9,8 @@ stamp=$run_dir/world.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ \
     "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"
 
-# The test binary was built elsewhere, so the content is where this checkout has it.
-MORK_CONTENT=$here/content
+# The test binary was built elsewhere, so the content is where this checkout has it compiled.
+MORK_CONTENT=$(content_dir base)
 export MORK_CONTENT
 
 log=$run_dir/world.log

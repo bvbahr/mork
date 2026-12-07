@@ -31,6 +31,6 @@ if [ -n "$shot" ]; then
     echo "shot saved to $shot"
 else
     # The player keeps their key and the servers they trusted from one play to the next.
-    "$(variant_dir linux)/client-window" --assets "$assets_dir" --identity "$run_dir/play-player" "$address"
+    "$(variant_dir linux)/client-window" --content "$(content_dir base)" --assets "$assets_dir" --identity "$run_dir/play-player" "$address"
     wait "$server_pid"
 fi

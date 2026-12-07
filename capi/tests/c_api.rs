@@ -54,7 +54,7 @@ fn announcement() -> MorkAnnouncement {
 }
 
 fn content_folder() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")
+    mork_test_support::content::compiled("base")
 }
 
 /// The player of the tests that join no server: a key in the target's temporary folder, made by
@@ -689,7 +689,7 @@ fn assets_dir() -> CString {
 }
 
 fn content_dir() -> CString {
-    CString::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../content")).expect("no NUL in a path")
+    CString::new(content_folder().into_os_string().into_encoded_bytes()).expect("no NUL in a path")
 }
 
 /// Pumps until `done` holds of the view.

@@ -244,7 +244,6 @@ pub fn step<S: Solids>(
 mod tests {
     use super::*;
     use crate::content::Content;
-    use std::path::Path;
 
     const DT: f32 = 1.0 / 30.0;
 
@@ -266,7 +265,7 @@ mod tests {
     }
 
     fn movement() -> MovementContent {
-        MovementContent::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")).expect("shipped movement")
+        MovementContent::load(&crate::content::tests_support::shipped()).expect("shipped movement")
     }
 
     const FLOOR_Y: f32 = 4.0;
