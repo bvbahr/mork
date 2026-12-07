@@ -843,6 +843,7 @@ impl Replica {
             | Event::ActorsFrame { .. }
             | Event::Actor(_)
             | Event::Declined(_)
+            | Event::Trust(_)
             | Event::Closed
             | Event::Failed(_) => {}
         }

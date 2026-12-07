@@ -15,5 +15,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"
 [dev-dependencies]
 # The scenario tests drive the client's core through the same calls the C client makes.
 mork-capi = { path = "../capi" }
-# The counting allocator the allocation tests install.
+# The counting allocator the allocation tests install, and the folders the scenarios' players
+# keep their keys and pins in.
 mork-test-support = { path = "../test-support" }

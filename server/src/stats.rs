@@ -49,6 +49,8 @@ pub struct ServerStats {
     pub seats_held: u64,
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
+    /// Sessions ended because their player joined again, which took the character over.
+    pub sessions_replaced: u64,
     /// Chunk states answered on control streams, and the bytes of them.
     pub chunks_served: u64,
     pub chunk_bytes_served: u64,
@@ -117,6 +119,7 @@ pub(crate) struct Counters {
     sessions_ended_clean: AtomicU64,
     sessions_declined: [AtomicU64; REASONS],
     sessions_ended_lost: AtomicU64,
+    sessions_replaced: AtomicU64,
     chunks_served: AtomicU64,
     chunk_bytes_served: AtomicU64,
     answers_dropped: AtomicU64,
@@ -151,6 +154,7 @@ impl Default for Counters {
             sessions_ended_clean: AtomicU64::default(),
             sessions_declined: std::array::from_fn(|_| AtomicU64::default()),
             sessions_ended_lost: AtomicU64::default(),
+            sessions_replaced: AtomicU64::default(),
             chunks_served: AtomicU64::default(),
             chunk_bytes_served: AtomicU64::default(),
             answers_dropped: AtomicU64::default(),
@@ -245,9 +249,10 @@ impl Counters {
             SessionEnd::Clean => &self.sessions_ended_clean,
             SessionEnd::Declined(reason) => &self.sessions_declined[reason.index()],
             SessionEnd::Lost => &self.sessions_ended_lost,
+            SessionEnd::Replaced => &self.sessions_replaced,
         };
         ended.fetch_add(1, Relaxed);
-        [&self.sessions_ended_clean, &self.sessions_ended_lost]
+        [&self.sessions_ended_clean, &self.sessions_ended_lost, &self.sessions_replaced]
             .into_iter()
             .chain(&self.sessions_declined)
             .map(|counter| counter.load(Relaxed))
@@ -275,6 +280,7 @@ impl Counters {
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
             sessions_declined: std::array::from_fn(|at| self.sessions_declined[at].load(Relaxed)),
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
+            sessions_replaced: self.sessions_replaced.load(Relaxed),
             chunks_served: self.chunks_served.load(Relaxed),
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
             answers_dropped: self.answers_dropped.load(Relaxed),
@@ -302,11 +308,12 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "pressure: input pushbacks {} datagrams dropped {}", self.input_pushbacks, self.datagrams_dropped)?;
         writeln!(
             f,
-            "sessions: started {} clean {} declined {} lost {}",
+            "sessions: started {} clean {} declined {} lost {} replaced {}",
             self.sessions_started,
             self.sessions_ended_clean,
             self.declined(),
-            self.sessions_ended_lost
+            self.sessions_ended_lost,
+            self.sessions_replaced
         )?;
         let by = |reason: JoinRefusal| self.sessions_declined[reason.index()];
         writeln!(

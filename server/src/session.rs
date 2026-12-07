@@ -80,7 +80,8 @@ async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure>
         let _place = shared.joining.acquire().await.expect("the semaphore is never closed");
         // A place is held per gate, and a gate is let go when its join's answer is read; only a
         // join dropped mid-wait, at shutdown, could keep one.
-        let gate = shared.gates.iter().find(|gate| gate.claim()).expect("a place is held for each gate");
+        let player = session.player();
+        let gate = shared.gates.iter().find(|gate| gate.claim(player)).expect("a place is held for each gate");
         gate.answer().await
     };
     match outcome {
@@ -131,6 +132,9 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
     // what frees the slots the sim is waiting for before it takes more.
     let mut held: Option<Ask> = None;
     loop {
+        if lane.is_superseded() {
+            return SessionEnd::Replaced;
+        }
         if held.is_some_and(|ask| ask.push(lane)) {
             held = None;
         }

@@ -10,8 +10,13 @@ workspace = true
 [dependencies]
 bytes = "1"
 # ring, not aws-lc-rs: it cross-builds to windows-gnu with just a C compiler (no cmake, no nasm).
+# rustls deprecates ring for lacking post-quantum key exchange; revisited when keys came
+# (D-2ALCNHCOIESHETD5), it stays: what PQ would protect is game traffic recorded now and broken
+# later, which is worth less than the cmake, nasm and OpenSSL-licensed code aws-lc-rs would bring.
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# The provider's own digest, for the fingerprints that name keys.
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 # raw_value: a clip is kept as its text until the rig knows which kind it reads it as.

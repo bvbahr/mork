@@ -2,7 +2,7 @@
 //! each with one writer at a time (D-NQZOY45L24TQMRQ7). Nothing here allocates after `new`, and
 //! neither side ever waits for the other: a full queue is a policy, never a block.
 
-use std::sync::atomic::Ordering::{Acquire, Release};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
@@ -235,6 +235,9 @@ pub(crate) struct Lane {
     /// The client is gone: set by its network task once it has let go of the lane, and read by
     /// the sim first, ahead of the ring, which may be full of asks no one will ever answer.
     left: AtomicBool,
+    /// The seat's player has joined again: set by the sim, which wakes the network task to end
+    /// the session, so that the character is free for the join that waits for it.
+    superseded: AtomicBool,
     /// The seat's client's connection while it holds the seat, for the stats to read what it has carried.
     ticker: Mutex<Option<Ticker>>,
 }
@@ -249,6 +252,7 @@ impl Lane {
             wake: Notify::new(),
             room: Notify::new(),
             left: AtomicBool::new(false),
+            superseded: AtomicBool::new(false),
             ticker: Mutex::new(None),
         }
     }
@@ -285,7 +289,20 @@ impl Lane {
 
     /// Sim side: the seat is free again.
     pub(crate) fn forget_leaving(&self) {
+        self.superseded.store(false, Release);
         self.left.store(false, Release);
+    }
+
+    /// Sim side: asks the seat's session to end, for a later one of the same player.
+    pub(crate) fn supersede(&self) {
+        if !self.superseded.swap(true, AcqRel) {
+            self.wake.notify_one();
+        }
+    }
+
+    /// Network side: whether the session is to end for a later one of the same player.
+    pub(crate) fn is_superseded(&self) -> bool {
+        self.superseded.load(Acquire)
     }
 
     /// What the seat's client's connection has carried, while it holds the seat.

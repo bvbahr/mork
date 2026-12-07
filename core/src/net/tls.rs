@@ -1,11 +1,7 @@
-//! TLS for QUIC: rustls on the `ring` provider, a self-signed server certificate, and a client
-//! that accepts any certificate until trust on first use replaces it.
-//!
-//! Trust on first use (D-PGXHPDFUMPM7NPDX) replaces `AcceptAnyCertificate` with a verifier that
-//! looks the server up in a client-side pin store: on first contact it records the certificate's
-//! public-key hash and asks the player; afterwards it fails closed on any change. It needs
-//! persistent storage, a prompt path through the API (a view state the client answers), and a
-//! stable server key rather than the throwaway one generated here.
+//! TLS for QUIC: rustls on the `ring` provider, TLS 1.3 only, and both sides showing a certificate
+//! that their own key signs (`trust`). The verifiers here check only that the peer holds the key
+//! its certificate shows; who that key is, is judged once the handshake is done: by the server's
+//! characters, or by the client's pins.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,37 +9,39 @@ use std::time::Duration;
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, ring};
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
+use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, SignatureScheme};
 
+use super::trust::{Credential, Fingerprint};
 use crate::protocol::ALPN;
 
-/// The name clients ask for; the server's certificate is made for it.
+/// The name clients ask for, and every certificate is made for. A self-made certificate is not
+/// known by its name, so it is never checked.
 pub const SERVER_NAME: &str = "mork.local";
 
-// rustls deprecates its ring provider for lacking post-quantum key exchange; that matters for
-// the transport once trust on first use lands (D-2ALCNHCOIESHETD5), and ring is what cross-builds cleanly.
+// rustls deprecates its ring provider for lacking post-quantum key exchange; why it stays is in
+// core/Cargo.toml.
 #[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(ring::default_provider())
 }
 
+/// Takes a certificate whose key can be fingerprinted, and checks the handshake's signature with
+/// that key: what the peer proves is that it holds the key, which is all a self-made certificate
+/// can say.
 #[derive(Debug)]
-struct AcceptAnyCertificate(Arc<CryptoProvider>);
+struct ProvenKey(Arc<CryptoProvider>);
 
-impl ServerCertVerifier for AcceptAnyCertificate {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
+impl ProvenKey {
+    fn check(certificate: &CertificateDer<'_>) -> Result<(), rustls::Error> {
+        match Fingerprint::of_certificate(certificate) {
+            Some(_) => Ok(()),
+            None => Err(rustls::Error::InvalidCertificate(CertificateError::BadEncoding)),
+        }
     }
 
-    fn verify_tls12_signature(
+    fn verify_tls12(
         &self,
         message: &[u8],
         cert: &CertificateDer<'_>,
@@ -52,7 +50,7 @@ impl ServerCertVerifier for AcceptAnyCertificate {
         rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
     }
 
-    fn verify_tls13_signature(
+    fn verify_tls13(
         &self,
         message: &[u8],
         cert: &CertificateDer<'_>,
@@ -61,35 +59,108 @@ impl ServerCertVerifier for AcceptAnyCertificate {
         rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
     }
 
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+    fn schemes(&self) -> Vec<SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
     }
 }
 
-pub fn client_config() -> quinn::ClientConfig {
+impl ServerCertVerifier for ProvenKey {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Self::check(end_entity).map(|()| ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verify_tls12(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verify_tls13(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.schemes()
+    }
+}
+
+impl ClientCertVerifier for ProvenKey {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        Self::check(end_entity).map(|()| ClientCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verify_tls12(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verify_tls13(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.schemes()
+    }
+}
+
+/// The client's endpoint config: it shows the player's key and takes any server that proves its own.
+pub fn client_config(player: &Credential) -> quinn::ClientConfig {
     let provider = provider();
     let mut tls = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("TLS 1.3 is supported by the provider")
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
-        .with_no_client_auth();
+        .with_custom_certificate_verifier(Arc::new(ProvenKey(provider)))
+        .with_client_auth_cert(vec![player.certificate()], player.key().into())
+        .expect("a credential's key matches its certificate");
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let quic = QuicClientConfig::try_from(tls).expect("TLS 1.3 config is QUIC-capable");
     quinn::ClientConfig::new(Arc::new(quic))
 }
 
-/// The server's endpoint config; a connection silent for `idle_timeout` is closed.
-pub fn server_config(idle_timeout: Duration) -> quinn::ServerConfig {
-    let certified = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])
-        .expect("a self-signed certificate can be generated");
-    let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
-    let mut tls = rustls::ServerConfig::builder_with_provider(provider())
+/// The server's endpoint config: it shows the server's key and takes only a client that proves its
+/// own. A connection silent for `idle_timeout` is closed.
+pub fn server_config(server: &Credential, idle_timeout: Duration) -> quinn::ServerConfig {
+    let provider = provider();
+    let mut tls = rustls::ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("TLS 1.3 is supported by the provider")
-        .with_no_client_auth()
-        .with_single_cert(vec![certified.cert.der().clone()], key.into())
-        .expect("the generated key matches its certificate");
+        .with_client_cert_verifier(Arc::new(ProvenKey(provider)))
+        .with_single_cert(vec![server.certificate()], server.key().into())
+        .expect("a credential's key matches its certificate");
     tls.alpn_protocols = vec![ALPN.to_vec()];
     let quic = QuicServerConfig::try_from(tls).expect("TLS 1.3 config is QUIC-capable");
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));

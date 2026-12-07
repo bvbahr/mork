@@ -18,10 +18,7 @@ const TICK_HZ: u32 = 50;
 
 /// Joins `server` as `client` and waits for the answer, whichever it is.
 fn join(client: &mut ScriptedClient, server: &mork_server::Server) -> MorkConnState {
-    client.connect(server.local_addr());
-    client.pump_until("the answer to the hello", |view| {
-        matches!(view.state, MorkConnState::Connected | MorkConnState::Declined)
-    });
+    client.join(server.local_addr());
     client.view().state
 }
 

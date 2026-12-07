@@ -15,6 +15,7 @@ pub use crate::inbox::INBOX_BUFFERS;
 use crate::inbox::{Inbox, Parcel};
 use crate::movement::MoveInput;
 use crate::net::MorkFailure;
+use crate::net::trust::{Offer, Verdict};
 use crate::protocol::{ActorWire, ActorsHeader, JoinRefusal, Refusal};
 use crate::ring::Ring;
 use crate::world::sky::{ColumnEdit, ColumnState};
@@ -26,6 +27,8 @@ use crate::world::{ChunkPos, ColumnPos};
 pub enum Command {
     Connect(SocketAddr),
     Disconnect,
+    /// The player's answer to `Event::Trust(Verdict::Asked)`: whether they trust the server's key.
+    Trust(bool),
     /// Ask the server for a chunk, and its edits from then on.
     Want {
         pos: ChunkPos,
@@ -67,6 +70,9 @@ pub enum Event {
     /// The server's announcement is in `Shared::announced`, and the join is refused: by the server's
     /// `Declined`, or by the client's own judgement of what the server announced. The session is over.
     Declined(JoinRefusal),
+    /// The keys it is about are in `Shared::offered`. `Asked` waits for a `Command::Trust`; the
+    /// others end the join, before the client has said anything to the server.
+    Trust(Verdict),
     /// The session ended in an orderly way, by either side.
     Closed,
     Failed(MorkFailure),
@@ -129,6 +135,8 @@ pub struct Shared {
     /// What the server last announced, for the event that follows it: the ring's slots are small,
     /// and an announcement is read once per join.
     announcement: Mutex<MorkAnnouncement>,
+    /// The keys of the last trust verdict, for the event that follows it, as the announcement is.
+    offer: Mutex<Offer>,
     pub inbox: Inbox,
 }
 
@@ -147,6 +155,7 @@ impl Shared {
             ticks_received: AtomicU64::new(0),
             last_tick: AtomicU64::new(0),
             announcement: Mutex::new(MorkAnnouncement::default()),
+            offer: Mutex::new(Offer::default()),
             inbox: Inbox::new(),
         }
     }
@@ -159,6 +168,16 @@ impl Shared {
     /// API thread: what the server announced, as of the last `Connected` or `Declined`.
     pub fn announced(&self) -> MorkAnnouncement {
         *self.announcement.lock().expect("no thread panics while holding the lock")
+    }
+
+    /// Runtime: records the keys a trust verdict is about, before the event that gives it.
+    pub fn offer(&self, offer: Offer) {
+        *self.offer.lock().expect("no thread panics while holding the lock") = offer;
+    }
+
+    /// API thread: the keys of the last `Trust` event.
+    pub fn offered(&self) -> Offer {
+        *self.offer.lock().expect("no thread panics while holding the lock")
     }
 
     /// API thread: false when the ring is full. Wakes the runtime without allocating.

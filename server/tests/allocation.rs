@@ -79,8 +79,7 @@ fn column(x: i32) -> Vec<ChunkPos> {
 /// A client that has joined and holds its first column.
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&SPEC);
     walk_to(&mut client, 0);
     client
@@ -203,8 +202,7 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     let _one = serialized();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&MESHED_SPEC);
     let window: Vec<ChunkPos> = (0..MESHED_EDGE)
         .flat_map(|x| (0..MESHED_EDGE).flat_map(move |y| (0..MESHED_EDGE).map(move |z| ChunkPos::new(x, y, z))))

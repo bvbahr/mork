@@ -7,7 +7,7 @@ mod support;
 
 use std::time::Duration;
 
-use mork_capi::state::{MorkConnState, MorkPlayer};
+use mork_capi::state::MorkPlayer;
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
@@ -44,8 +44,7 @@ fn voxel_of(at: &MorkPosition) -> [i32; 3] {
 
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client
 }
 

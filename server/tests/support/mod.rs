@@ -6,9 +6,11 @@
 #![allow(unsafe_code, dead_code)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
+use std::ffi::CString;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::{
@@ -21,6 +23,7 @@ use mork_core::content::{ActorsContent, BlocksContent, ClientContent, Content, M
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
+use mork_core::net::trust::{Credential, KNOWN_SERVERS, Pins};
 use mork_core::panic_hook;
 use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
 use mork_core::world::hash::chunk_hash;
@@ -29,6 +32,7 @@ use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos};
 use mork_server::{Server, ServerOptions};
+use mork_test_support::Scratch;
 
 /// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
 pub const STEP_LIMIT: Duration = Duration::from_secs(20);
@@ -75,7 +79,28 @@ impl Drop for Lent {
     }
 }
 
+/// A player's folder: their key and the servers they trust, removed once the last client of the
+/// player in the scenario is gone. Two clients of one folder are the same player.
+#[derive(Clone)]
+pub struct Player(Rc<Scratch>);
+
+impl Player {
+    pub fn new() -> Self {
+        Self(Rc::new(Scratch::new("scenario-player")))
+    }
+
+    /// The servers the player trusts, as the core keeps them.
+    pub fn pins(&self) -> Pins {
+        Pins::at(self.0.path().join(KNOWN_SERVERS))
+    }
+
+    fn folder(&self) -> CString {
+        CString::new(self.0.path().to_str().expect("a temporary folder's path is text")).expect("no NUL in a path")
+    }
+}
+
 pub struct ScriptedClient {
+    player: Player,
     core: NonNull<MorkCore>,
     block: Lent,
     session_block: Option<Lent>,
@@ -105,13 +130,19 @@ pub fn shipped_announcement() -> MorkAnnouncement {
 }
 
 impl ScriptedClient {
-    /// A client with the shipped content, which it holds the server against.
+    /// A client of a new player with the shipped content, which it holds the server against.
     pub fn start(link: Option<LinkConditions>) -> Self {
+        Self::start_as(&Player::new(), link)
+    }
+
+    /// The same, as `player`.
+    pub fn start_as(player: &Player, link: Option<LinkConditions>) -> Self {
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass.
         panic_hook::install();
         panic_hook::set_crash_log(crash_log_path());
         let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
+        let identity = player.folder();
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
             net_threads: 1,
@@ -122,6 +153,7 @@ impl ScriptedClient {
             link_seed: link.map_or(0, |link| link.seed),
             local: shipped_announcement().content,
             crash_log_path: std::ptr::null(),
+            identity_dir: identity.as_ptr(),
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
@@ -129,9 +161,14 @@ impl ScriptedClient {
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says and outlives the core;
-        // `Drop` shuts the core down before freeing it. The config holds no string.
+        // `Drop` shuts the core down before freeing it. The config's one string outlives the call.
         let core = unsafe { state::init(block.at.as_ptr(), block.layout.size(), &config) }.expect("the core starts");
-        Self { core, block, session_block: None, content_block: None, last_input_tick: 0 }
+        Self { player: player.clone(), core, block, session_block: None, content_block: None, last_input_tick: 0 }
+    }
+
+    /// The player this client plays as, for another client of the same player.
+    pub fn player_folder(&self) -> Player {
+        self.player.clone()
     }
 
     /// Lends the core a block for the world's chunks, sized for the spec and the server's announcement.
@@ -325,6 +362,35 @@ impl ScriptedClient {
         assert_eq!(self.core().connect(address), MorkResult::Ok);
     }
 
+    /// Answers the question of whether to trust the server's key.
+    pub fn trust(&mut self, trusted: bool) {
+        assert_eq!(self.core().trust(trusted), MorkResult::Ok);
+    }
+
+    /// Joins the server at `address` as a player who trusts a server new to them, and waits for
+    /// the server's answer, a welcome or a refusal; how long that took.
+    pub fn join(&mut self, address: SocketAddr) -> Duration {
+        let started = Instant::now();
+        self.connect(address);
+        let answered = |view: &MorkView| matches!(view.state, MorkConnState::Connected | MorkConnState::Declined);
+        self.pump_until("the server's key or its answer", |view| {
+            answered(view) || view.state == MorkConnState::Trusting
+        });
+        if self.view().state == MorkConnState::Trusting {
+            self.trust(true);
+        }
+        self.pump_until("the answer to the join", answered);
+        started.elapsed()
+    }
+
+    /// `join`, for a scenario that needs the server to welcome the player.
+    pub fn enter(&mut self, address: SocketAddr) -> Duration {
+        let took = self.join(address);
+        let view = self.view();
+        assert_eq!(view.state, MorkConnState::Connected, "the server refused the join: {:?}", view.refusal);
+        took
+    }
+
     pub fn disconnect(&mut self) {
         assert_eq!(self.core().disconnect(), MorkResult::Ok);
     }
@@ -374,20 +440,37 @@ pub fn start_server_with(
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
     let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
-    start_server_on(change(ServerContent { tick_hz, ..shipped }), link, &shipped_announcement())
+    let content = change(ServerContent { tick_hz, ..shipped });
+    start_server_on(content, link, &shipped_announcement(), &Credential::generate(), ANY_PORT)
 }
 
 /// A server on the shipped content that announces `announcement` instead of what it is, to be
 /// joined by clients it does not agree with.
 pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
     let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
-    start_server_on(shipped, None, announcement)
+    start_server_on(shipped, None, announcement, &Credential::generate(), ANY_PORT)
 }
 
-fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announcement: &MorkAnnouncement) -> Server {
+/// A server that proves it holds `identity`'s key, at `listen`: a server started again where it
+/// was, with the key it kept or with another.
+pub fn start_server_keyed(tick_hz: u32, identity: &Credential, listen: SocketAddr) -> Server {
+    let shipped = ServerContent::load(&content_folder()).expect("the shipped content loads");
+    start_server_on(ServerContent { tick_hz, ..shipped }, None, &shipped_announcement(), identity, listen)
+}
+
+/// A free local port, for a server whose clients need not find it at an address they know.
+pub const ANY_PORT: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
+
+fn start_server_on(
+    content: ServerContent,
+    link: Option<LinkConditions>,
+    announcement: &MorkAnnouncement,
+    identity: &Credential,
+    listen: SocketAddr,
+) -> Server {
     content.validate().expect("a scenario runs on content a server would load");
     let options = ServerOptions {
-        listen: ([127, 0, 0, 1], 0).into(),
+        listen,
         content,
         blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
         movement: movement(),
@@ -397,7 +480,7 @@ fn start_server_on(content: ServerContent, link: Option<LinkConditions>, announc
         secret_seed: TEST_SECRET_SEED,
         announcement: *announcement,
     };
-    Server::start(options).expect("the server starts")
+    Server::start(options, identity).expect("the server starts")
 }
 
 /// Polls `read` until `done` holds of it, for the server's side of a step.

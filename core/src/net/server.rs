@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::server_config;
+use super::trust::{Credential, Fingerprint};
 use super::{Failure, MorkFailure, close, read_message, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::protocol::{CloseCode, JoinRefusal, Message};
@@ -24,10 +25,16 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Must be called inside the runtime.
-    pub fn bind(address: SocketAddr, conditions: Option<LinkConditions>, idle_timeout: Duration) -> io::Result<Self> {
+    /// Listens as the server whose key `server` holds. Must be called inside the runtime.
+    pub fn bind(
+        address: SocketAddr,
+        server: &Credential,
+        conditions: Option<LinkConditions>,
+        idle_timeout: Duration,
+    ) -> io::Result<Self> {
         let counters = Arc::new(LinkCounters::default());
-        let endpoint = socket::open(address, Some(server_config(idle_timeout)), conditions, counters.clone())?;
+        let config = server_config(server, idle_timeout);
+        let endpoint = socket::open(address, Some(config), conditions, counters.clone())?;
         Ok(Self { endpoint, counters })
     }
 
@@ -55,11 +62,14 @@ impl Listener {
 pub struct Pending(Incoming);
 
 impl Pending {
-    /// Completes the QUIC handshake and waits for the client's control stream.
+    /// Completes the QUIC handshake, in which the client proves it holds its player's key, and
+    /// waits for the client's control stream.
     pub async fn establish(self) -> Result<Session, Failure> {
         let connection = self.0.await?;
+        // The server's verifier takes no client without a key it can fingerprint.
+        let player = Fingerprint::of_peer(&connection).ok_or(Failure(MorkFailure::Protocol))?;
         let (send, recv) = connection.accept_bi().await?;
-        Ok(Session::new(connection, send, recv))
+        Ok(Session::new(connection, player, send, recv))
     }
 }
 
@@ -76,6 +86,8 @@ pub enum SessionEnd {
     Declined(JoinRefusal),
     /// The connection broke or the client broke the protocol.
     Lost,
+    /// A later session of the same player took its place.
+    Replaced,
 }
 
 /// What one connection has carried on the wire since its QUIC handshake, with the time base that
@@ -148,6 +160,8 @@ const INBOUND_MESSAGES: usize = 64;
 
 pub struct Session {
     connection: Connection,
+    /// The key the client proved it holds, which names the player.
+    player: Fingerprint,
     send: SendStream,
     /// The control stream, read by a task of its own: reading a message takes several awaits, so
     /// a caller that also waits on a timer must not be the one reading.
@@ -158,7 +172,7 @@ pub struct Session {
 }
 
 impl Session {
-    fn new(connection: Connection, send: SendStream, mut recv: quinn::RecvStream) -> Self {
+    fn new(connection: Connection, player: Fingerprint, send: SendStream, mut recv: quinn::RecvStream) -> Self {
         let meter = Meter::new(connection.clone());
         let (to_session, inbound) = mpsc::channel(INBOUND_MESSAGES);
         tokio::spawn(async move {
@@ -171,7 +185,11 @@ impl Session {
                 }
             }
         });
-        Self { connection, send, inbound, meter, outgoing: Vec::new() }
+        Self { connection, player, send, inbound, meter, outgoing: Vec::new() }
+    }
+
+    pub fn player(&self) -> Fingerprint {
+        self.player
     }
 
     /// The client's next message on the control stream.
@@ -238,7 +256,7 @@ impl Session {
     /// Closes the connection, saying whether the session ended in an orderly way.
     pub fn end(&self, end: SessionEnd) {
         let code = match end {
-            SessionEnd::Clean | SessionEnd::Declined(_) => CloseCode::Done,
+            SessionEnd::Clean | SessionEnd::Declined(_) | SessionEnd::Replaced => CloseCode::Done,
             SessionEnd::Lost => CloseCode::Violation,
         };
         close(&self.connection, code);

@@ -149,6 +149,10 @@ pub const MAX_SLOTS: u32 = 8192;
 /// subscriptions in the server's block, so this bounds that block.
 pub const MAX_PLAYERS: u32 = 64;
 
+/// The most characters a server keeps: the table is searched whole at every join, so it stays
+/// small enough for that to cost the sim nothing worth measuring.
+pub const MAX_CHARACTERS: u32 = 1 << 12;
+
 /// The deepest any one queue of the server's may be, for the same reason.
 pub const MAX_QUEUE_DEPTH: u32 = 1 << 12;
 
@@ -541,6 +545,9 @@ pub struct ServerCapacityContent {
     pub operator_requests: u32,
     /// Actors the sim holds at once, the players' among them.
     pub actors: u32,
+    /// Characters the server keeps, one for every player who has joined it; a player new to the
+    /// server past it is refused with `JoinRefusal::ServerFull`.
+    pub characters: u32,
 }
 
 /// Where and how players enter the world and send their movement.
@@ -600,6 +607,7 @@ impl Content for ServerContent {
         within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_LOADS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
+        between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         between("world.view_horizontal_m", world.view_horizontal_m, 0, MAX_VIEW_METRES)?;
@@ -1451,7 +1459,7 @@ mod tests {
     }
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
-        "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
+        "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4, "characters": 4}"#;
 
     const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4}"#;
 
@@ -1473,6 +1481,7 @@ mod tests {
             capacity["capacity"][name] = value.into();
             if name == "players" {
                 capacity["capacity"]["actors"] = value.max(1).into();
+                capacity["capacity"]["characters"] = value.max(1).into();
             }
             let capacity = capacity.to_string();
             server_with(&capacity[1..capacity.len() - 1], 20, 5000, &world).is_ok()
@@ -1485,6 +1494,8 @@ mod tests {
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
         assert!(checked("loads_in_flight", 1) && !checked("loads_in_flight", 0));
         assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
+        assert!(checked("characters", 2) && !checked("characters", 1), "every player has a character");
+        assert!(checked("characters", MAX_CHARACTERS) && !checked("characters", MAX_CHARACTERS + 1));
     }
 
     #[test]

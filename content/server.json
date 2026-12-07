@@ -11,7 +11,8 @@
     "answers_in_flight": 32,
     "loads_in_flight": 16,
     "operator_requests": 32,
-    "actors": 16
+    "actors": 16,
+    "characters": 256
   },
   "world": {
     "terrain_seed": 1618033988749,

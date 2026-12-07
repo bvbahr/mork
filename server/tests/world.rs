@@ -73,8 +73,7 @@ fn edit_together(server: &Server, voxels: impl IntoIterator<Item = VoxelPos>) ->
 
 /// Joins `client` to `server`, asks for the whole window, and waits until it holds it.
 fn join_and_stream(client: &mut ScriptedClient, server: &Server) {
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&SPEC);
     for pos in window() {
         client.want(pos);
@@ -99,8 +98,7 @@ impl Scenario {
 
     fn join_and_want(&mut self) {
         for client in &mut self.clients {
-            client.connect(self.server.local_addr());
-            client.pump_until("the welcome", |view| view.state == mork_capi::state::MorkConnState::Connected);
+            client.enter(self.server.local_addr());
             client.begin_world(&SPEC);
             for pos in window() {
                 client.want(pos);
@@ -321,8 +319,7 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     });
     edit_window(&server);
     let mut leaves = ScriptedClient::start(None);
-    leaves.connect(server.local_addr());
-    leaves.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    leaves.enter(server.local_addr());
     leaves.begin_world(&SPEC);
     for pos in window() {
         leaves.want(pos);
@@ -333,8 +330,7 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
     let mut takes_over = ScriptedClient::start(None);
-    takes_over.connect(server.local_addr());
-    takes_over.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    takes_over.enter(server.local_addr());
 }
 
 /// A client whose outbox is full misses the datagrams of that tick, counted; the digests then
@@ -383,8 +379,7 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
     }
     let mut client = ScriptedClient::start(None);
     let visit = |client: &mut ScriptedClient| {
-        client.connect(server.local_addr());
-        client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        client.enter(server.local_addr());
         client.begin_world(&SPEC);
         for pos in &chunks {
             client.want(*pos);
@@ -419,8 +414,7 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
         server.edit(voxel_in(*pos, 0), LAMP).expect("the edit is allowed");
     }
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&SPEC);
     for pos in &chunks {
         client.want(*pos);
@@ -460,8 +454,7 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     let mut greedy = ScriptedClient::start(None);
     let mut modest = ScriptedClient::start(None);
     for client in [&mut greedy, &mut modest] {
-        client.connect(server.local_addr());
-        client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        client.enter(server.local_addr());
         client.begin_world(&SPEC);
     }
     let chunks = window();
@@ -655,8 +648,7 @@ mod roof {
     fn scenario(link: Option<LinkConditions>) {
         let server = start_server(TICK_HZ, link);
         let mut client = ScriptedClient::start(link);
-        client.connect(server.local_addr());
-        client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        client.enter(server.local_addr());
         client.begin_world(&SPEC);
         for pos in followed() {
             client.want(pos);
@@ -768,8 +760,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     let server = start_server(TICK_HZ, None);
     let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
     for player in &mut players {
-        player.connect(server.local_addr());
-        player.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+        player.enter(server.local_addr());
     }
     for player in &mut players {
         player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
@@ -844,8 +835,7 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     let (spec, start, radius) = support::shipped_view();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&spec);
     client.look_from(start, radius);
     let filled =

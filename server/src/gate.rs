@@ -5,7 +5,9 @@
 
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, AtomicUsize};
+use std::sync::{Mutex, MutexGuard};
 
+use mork_core::net::trust::Fingerprint;
 use tokio::sync::Notify;
 
 /// What the sim answered a join with.
@@ -13,17 +15,21 @@ use tokio::sync::Notify;
 pub(crate) enum Outcome {
     /// The client has this seat and plays this actor, and hears every tick after `tick`.
     Admitted { seat: usize, tick: u64, actor: u16 },
-    /// No seat is free.
+    /// No seat is free, or no place for the actor or for a player new to the server.
     Full,
 }
 
 const FREE: u8 = 0;
-const KNOCKING: u8 = 1;
-const ADMITTED: u8 = 2;
-const FULL: u8 = 3;
+/// Claimed, and the joining player not yet written: the sim does not look at it.
+const CLAIMED: u8 = 1;
+const KNOCKING: u8 = 2;
+const ADMITTED: u8 = 3;
+const FULL: u8 = 4;
 
 pub(crate) struct Gate {
     state: AtomicU8,
+    /// Who joins, written by the network task before it knocks.
+    player: Mutex<Fingerprint>,
     seat: AtomicUsize,
     tick: AtomicU64,
     actor: AtomicU16,
@@ -34,6 +40,7 @@ impl Gate {
     pub(crate) fn new() -> Self {
         Self {
             state: AtomicU8::new(FREE),
+            player: Mutex::new(Fingerprint::default()),
             seat: AtomicUsize::new(0),
             tick: AtomicU64::new(0),
             actor: AtomicU16::new(0),
@@ -41,9 +48,18 @@ impl Gate {
         }
     }
 
-    /// Network side: takes the gate for a join, false when another join holds it.
-    pub(crate) fn claim(&self) -> bool {
-        self.state.compare_exchange(FREE, KNOCKING, AcqRel, Relaxed).is_ok()
+    /// Network side: takes the gate for `player`'s join, false when another join holds it.
+    pub(crate) fn claim(&self, player: Fingerprint) -> bool {
+        if self.state.compare_exchange(FREE, CLAIMED, AcqRel, Relaxed).is_err() {
+            return false;
+        }
+        *self.held_player() = player;
+        self.state.store(KNOCKING, Release);
+        true
+    }
+
+    fn held_player(&self) -> MutexGuard<'_, Fingerprint> {
+        self.player.lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
     /// Network side: waits for the sim's answer to the join the gate was claimed for, and frees the gate.
@@ -69,6 +85,11 @@ impl Gate {
     /// Sim side: whether a join waits at this gate.
     pub(crate) fn is_knocking(&self) -> bool {
         self.state.load(Acquire) == KNOCKING
+    }
+
+    /// Sim side: who joins at a knocking gate.
+    pub(crate) fn player(&self) -> Fingerprint {
+        *self.held_player()
     }
 
     pub(crate) fn admit(&self, seat: usize, tick: u64, actor: u16) {

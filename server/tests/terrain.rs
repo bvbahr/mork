@@ -54,8 +54,7 @@ fn frames_until(client: &mut ScriptedClient, limit: u32, mut done: impl FnMut(&m
 fn an_edit_is_drawn_within_a_few_frames_of_its_arrival() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == mork_capi::state::MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&SPEC);
     for pos in window() {
         client.want(pos);
@@ -87,8 +86,7 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
     });
     let link = LinkConditions::new(WANT_LATENCY, 0.0, 1).expect("a valid link");
     let mut client = ScriptedClient::start(Some(link));
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == mork_capi::state::MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&SPEC);
     client.want(CENTRE);
     client.view();
