@@ -33,6 +33,8 @@ frames_software_renderers='llvmpipe|softpipe|swrast'
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
 # instrument that went quiet.
 frames_reported='mark launch-to-init:
+mark content-footprint:
+mark content-load:
 mark launch-to-first-frame:
 mark connect-to-first-chunk:
 mark connect-to-playable:

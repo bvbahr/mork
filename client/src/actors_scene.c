@@ -42,22 +42,26 @@ bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *option
     scene->lit_as = view;
     char why[REASON_CAPACITY] = "";
     MorkFootprint footprint = {};
+    uint64_t sizing_ns = now_ns();
     if (mork_core_content_footprint(options->content_dir, options->assets_dir, &footprint, why, sizeof why)
         != MorkResult_Ok) {
         fprintf(stderr, "actors: the content is unusable: %s\n", why);
         return false;
     }
+    report_mark("content-footprint", sizing_ns);
     scene->content_block = block_alloc(footprint.bytes, footprint.alignment);
     if (scene->content_block == nullptr) {
         fprintf(stderr, "actors: no memory for the content block\n");
         return false;
     }
+    uint64_t loading_ns = now_ns();
     if (mork_core_content_load(core, scene->content_block, footprint.bytes, options->content_dir,
                                options->assets_dir, why, sizeof why)
         != MorkResult_Ok) {
         fprintf(stderr, "actors: the kinds did not load: %s\n", why);
         return false;
     }
+    report_mark("content-load", loading_ns);
     scene->content_bytes = footprint.bytes;
     report_block_frozen("content", scene->content_bytes);
     return crowd_alloc(&scene->crowd, count);
