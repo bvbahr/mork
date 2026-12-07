@@ -28,7 +28,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Identity worker fixing the re-check's S1-S4 and nits after merging main (the C API test lock is gone); then CI, merge, harvest, finalize, then slice/identity. Lead: amend D-4SQBHPR4NLSROU5T for why written on every return.
+Worker: the windowed client shows startup failures (an unusable key folder with its reason and path) on screen, criterion 2; then CI, merge, finalize; then slice/identity.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -37,6 +37,7 @@ Identity worker fixing the re-check's S1-S4 and nits after merging main (the C A
 - Owner on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json (2026-12-07): the changed-key, Known servers and trust screens look and read right; Forget this server needs no further confirmation (the screen is the deliberate step, the trust question after it the safeguard).
 - CI 47934579681 at 020c274 (main merged): green; ok: exposed key named (linux and asan), ok: window UI forgot a changed key, was asked afresh and trusted, ok: window UI named a damaged known servers file; suite 109 s. Fixes at 9b6b361: 0fbd47c the Windows platform layer is UTF-8 throughout (argv via GetCommandLineW/CommandLineToArgvW in all three programs, is_directory and open_file wide, crash log path converted at install so the handler allocates nothing), client-test.sh non-ASCII player folder, opt-in wine APPDATA scenario (MORK_WINE=1, passed locally); 667993f keys.lock, gate docs; 9b6b361 forget runs on the runtime (view Forgetting, then Forgotten or Failed Pins; MorkResult_Pins removed), a failed forget shows the unusable screen naming the file (new window UI case, read-only folder), every why buffer written on every return (empty on success), forget's header lists states and results, stage and intent both known-server, one KNOWN_SERVER constant. CI 47937921547 at 9b6b361 green, all client and window UI ok lines, ui-test 431 and 434 checks; suite 120 s of 120. A Fable re-check is running.
 - Fable re-check of 0fbd47c..9b6b361 (2026-12-08): merge after one small fix, no must-fix. Verified: forget vs join gated by between_sessions, double forget and forget under a join BadState, queue full leaves the view and keeps the button, VISIT_FORGET ends on exactly one of Forgotten/Failed, shutdown mid-forget safe, why written before every early return, crash handler allocation-free, CommandLineToArgvW lifetime, no ANSI calls left, known-server naming. Should-fix: S1 forget_server (capi/src/state.rs:988-997) keeps the view's trust and refusal against their docs (reset as connect does, assert in c_api); S2 MorkFailure::Pins doc too narrow, MorkConnState::Failed and MorkView.failure undocumented; S3 why-on-success tested for 2 of 5 calls; S4 VISIT_FORGET has no deadline or forgetting label (a held keys.lock leaves a dead button). Nits: ui_test_main.c:518,588-589 wording; D-4SQBHPR4NLSROU5T clause for why written always; pin LC_ALL=C.UTF-8 for the wine run.
+- Re-check fixes at 6a9170c (main merged as 4bc0d6f): S1 forget starts the view afresh, trust None after Forgotten and failed forget (c_api); S2 failure docs; S3 why tests for load_settings, load_ui, content_load; S4 forget has the join's 30 s deadline, a forgetting stage with no button, retry waits for the core; nits; the non-ASCII folder folded into every visit (one server fewer). CI 47942012413 green, linux and windows, all client and window UI ok lines, ui-test 435/438 checks; suite 110 s. Merged to main as 3181748; main CI 47943664276 dispatched. Criterion 2 not met: the loose-permission reason reaches stderr only, not the screen; the worker is making the windowed client show startup failures.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -62,6 +63,9 @@ Identity worker fixing the re-check's S1-S4 and nits after merging main (the C A
 - [ ] learning: env.sh sourced from sh -c derives another build folder, since the build id hashes the checkout path
 - [ ] backlog: the wine APPDATA scenario is opt-in, so CI does not run it
 - [ ] backlog: client-test.sh reads client-killed.log before the backgrounded client creates it (harmless cannot-open line)
+- [ ] decision: a forget waiting on the player's files has the join's deadline and shows a forgetting screen with no button
+- [ ] learning: capi's c_api tests need a process each (nextest) now that their lock is gone
+- [ ] backlog: no automated test of a forget that runs out of time (30 s)
 
 ## Log
 - 2026-12-07 initialized

@@ -94,3 +94,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: identity follow-ups green at 9b6b361, in a Fable re-check; avatar design pass started
 - 2026-12-08 drive: merged green-ci's trim (a965b2b) and closed green-ci; overarching review due once fit merges
 - 2026-12-08 drive: avatar design in; owner's calls on the avatar sheet
+- 2026-12-08 drive: merged identity follow-ups (3181748); criterion 2's on-screen reason under way
