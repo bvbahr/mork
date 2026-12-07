@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -36,7 +36,7 @@ CI on main failed on 2026-12-05 (run 47456174038) and 2026-12-07 (run 4785978509
 
 
 ## Next
-Waiting on CI 47939306720 for the trim; if green, merge. Raised with the owner: the 120 s budget now fails on runner variance in the software-drawn window steps, not on tests. Then records (D-UMDLUXUBCEDIXSMV, B-LCRKFUSRH743OFQ5, L-EDBQ3FABVUVCSD5K) and finalize.
+Waiting on CI 47939306720 for the trim; if green, merge. Raised with the owner:  Then records (D-UMDLUXUBCEDIXSMV, B-LCRKFUSRH743OFQ5, L-EDBQ3FABVUVCSD5K) and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -46,6 +46,7 @@ Waiting on CI 47939306720 for the trim; if green, merge. Raised with the owner: 
 - Criterion 4: main's CI at e5508b8 (dispatch 47934497632) is green, linux and windows.
 - Owner on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json (2026-12-07): cut the edit-cost test to 64 edits and keep the 120 s budget; terrain::an_edit_is_drawn_within_a_few_frames_of_its_arrival asserts on CI only that the edit is drawn, and the frame count is held in the rob1 measurement.
 - Trim on task/green-ci-trim at f13b2ed (from 8499886): ca50e93 edit-cost test 64 edits a pass; 6388bbe the edit-drawn test moves to server/tests/world.rs's drawn module with REMESH_FRAMES_LIMIT 4 frames in release (rob1's world.sh) and no bound in debug (CI waits up to 600 frames and prints the count), frames_until moves to ScriptedClient; f13b2ed capi/tests/c_api.rs's one_core_at_a_time lock dropped. Release run of world drawn:: on rob1: drawn in 3 frames of 4 (load 13, not a stamped deploy run). CI 47937575667: 343 Rust tests pass, Rust step 64 s (main 73 s), suite 125 s of 120: the software-drawn window smoke step took 31 s (usual 16-18 s) on a runner slow throughout (build 108 s vs 99). Re-dispatched as 47939306720. Records naming the old test place to update at finalize: D-UMDLUXUBCEDIXSMV, fit's and this unit's STATE.
+- CI 47939306720 at f13b2ed: green, suite 102 s of 120. Merged to main as a965b2b. All four criteria hold (roof settles on three runs in a row, 47923363540/47925027750/47926492483; edit-cost judged on the optimised server with the debug share and now 64 edits; one process a test, proven by 47923447039; main green on dispatch 47934497632).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,15 +55,16 @@ Waiting on CI 47939306720 for the trim; if green, merge. Raised with the owner: 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the suite runs Rust tests under nextest, one process a test, so the deliberate abort costs one test, not the binary
-- [ ] decision: amend D-UMDLUXUBCEDIXSMV: mork-server is optimised in dev like the core, since its tests measure the game's timing
-- [ ] learning: the roof test's limit included laying the roof, paced by the desk, and judged settling by stillness with no expected light
-- [ ] learning: nextest does not run doctests; there are none today, a later one would be skipped silently
-- [ ] backlog: the suite takes 111-118 s of its 120 s budget on CI; raise it deliberately, tune test-threads, or trim the slowest tests
-- [ ] backlog: terrain::an_edit_is_drawn_within_a_few_frames_of_its_arrival bounds client workers' wall time at 4 frames with one to spare on a 2-core runner; move the frame bound to the rob1 measurement or keep it as a CI design budget
-- [ ] perf: nothing changed at run time; the test build compiles the server optimised (slower build, outside the budget); gap: the suite's 120 s budget headroom, backlogged
-- [ ] backlog: capi/tests/c_api.rs's one_core_at_a_time lock is moot under nextest too; drop it as the server tests' were
+- [x] decision: the suite runs Rust tests under nextest, one process a test, so the deliberate abort costs one test, not the binary
+- [x] decision: amend D-UMDLUXUBCEDIXSMV: mork-server is optimised in dev like the core, since its tests measure the game's timing
+- [x] learning: the roof test's limit included laying the roof, paced by the desk, and judged settling by stillness with no expected light
+- [x] learning: nextest does not run doctests; there are none today, a later one would be skipped silently (in D-LBWFFPODJ6TRMWGB's consequences)
+- [x] backlog: the suite takes 111-118 s of its 120 s budget on CI; raise it deliberately, tune test-threads, or trim the slowest tests (owner: trim the edit-cost test, keep 120 s; runner variance now B-RNOIDG55YKMDHTQQ)
+- [x] backlog: terrain::an_edit_is_drawn_within_a_few_frames_of_its_arrival bounds client workers' wall time at 4 frames with one to spare on a 2-core runner; move the frame bound to the rob1 measurement or keep it as a CI design budget (owner: moved to rob1, done in the trim)
+- [x] perf: nothing changed at run time; the test build compiles the server optimised (slower build, outside the budget); gap: the suite's 120 s budget headroom, backlogged
+- [x] backlog: capi/tests/c_api.rs's one_core_at_a_time lock is moot under nextest too; drop it as the server tests' were (done in the trim, f13b2ed)
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
+- 2026-12-08 phase execute → finalize
