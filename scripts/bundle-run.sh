@@ -6,8 +6,8 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench frame frame-far crowd ui-screen shot client-test world"
-measurements="bench frame frame-far crowd ui-screen shot world"
+runs="bench frame frame-unsynced crowd ui-screen shot client-test world"
+measurements="bench frame frame-unsynced crowd ui-screen shot world"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
@@ -35,7 +35,7 @@ no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" 
 case "$run" in
     bench) script=bench.sh ;;
     frame) script=frame.sh ;;
-    frame-far) script=frame-far.sh ;;
+    frame-unsynced) script=frame-unsynced.sh ;;
     crowd) script=crowd.sh ;;
     ui-screen) script=ui-screen.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;

@@ -202,7 +202,8 @@ mod tests {
 
     #[test]
     fn the_client_records_its_own_timings_and_not_the_cores() {
-        let (timings, pool) = (Timings::default(), Pool::new());
+        let timings = Timings::default();
+        let pool = Pool::new();
         let cores = [
             MorkTiming::Pump,
             MorkTiming::WorkerJob,

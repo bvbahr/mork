@@ -44,7 +44,6 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->settings = settings;
     visit->spec = settings->session;
     visit->refusal_texts = settings->refusal_texts;
-    visit->radius = settings->visit_radius;
     begin(visit);
 }
 
@@ -133,7 +132,8 @@ static void declined(Visit *visit, const MorkView *view)
 static bool look(Visit *visit)
 {
     const int32_t *centre = visit->centre;
-    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->radius) != MorkResult_Ok) {
+    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view)
+        != MorkResult_Ok) {
         fail(visit, "the core refused the view");
         return false;
     }
@@ -172,8 +172,10 @@ static bool open_session(Visit *visit, const MorkView *view)
     }
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
-    visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way",
-              visit->session_bytes, visit->radius);
+    MorkViewShape seen = visit->settings->visit_view;
+    visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
+                     " up and down",
+              visit->session_bytes, seen.horizontal, seen.vertical);
     return look(visit);
 }
 

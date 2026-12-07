@@ -841,13 +841,13 @@ const PUMP_P99_LIMIT: Duration =
 /// the stream within its burst and the server's tick within its budget.
 #[test]
 fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
-    let (spec, start, radius) = support::shipped_view();
+    let (spec, start, shape) = support::shipped_view();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.connect(server.local_addr());
     client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
     client.begin_world(&spec);
-    client.look_from(start, radius);
+    client.look_from(start, shape);
     let filled =
         client.pump_until("the first view", |view| view.world.view_chunks > 0 && is_drawn(&view.world)).as_secs_f64();
     let first = client.view().world;
@@ -870,7 +870,7 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     };
     let walk_started = Instant::now();
     for step in 1..=WALKED_CHUNKS {
-        client.look_from(ChunkPos::new(start.x + step, start.y, start.z), radius);
+        client.look_from(ChunkPos::new(start.x + step, start.y, start.z), shape);
         let mut world = first;
         for _ in 0..FRAMES_PER_CHUNK {
             world = frame(&mut client);

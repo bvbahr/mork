@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
-use mork_core::replica::MorkWorldStats;
+use mork_core::replica::{MorkViewShape, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -32,6 +32,7 @@ const STEP_LIMIT: Duration = Duration::from_secs(30);
 const RADIUS: u32 = 2;
 const WINDOW_CHUNKS: u32 = (2 * RADIUS + 1).pow(3);
 const WINDOW_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
+const VIEW: MorkViewShape = MorkViewShape::cube(RADIUS);
 /// The walk's session: the window, a slab of chunks kept behind it, and the columns of both.
 const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: WINDOW_CHUNKS + (2 * RADIUS + 1).pow(2),
@@ -157,7 +158,7 @@ fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothi
     let _one = serialized();
     let server = start_server(TICK_HZ, None);
     let mut walker = Pumped { client: joined(&server, &SPEC), pumps: 0, allocations: 0, most: Most::default() };
-    walker.client.look_from(START, RADIUS);
+    walker.client.look_from(START, VIEW);
     let world = walker.until_the_view_is_there("the first window");
     assert!(world.view_chunks <= WINDOW_CHUNKS && world.view_chunks > WINDOW_CHUNKS / 2, "{world:?}");
     assert!(world.pages_live > 0, "the surface has faces to draw");
@@ -171,7 +172,7 @@ fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothi
 
     // A walk: each step waits for all the view shows.
     for step in 1..=WALKED_CHUNKS {
-        walker.client.look_from(ChunkPos::new(START.x + step, START.y, START.z), RADIUS);
+        walker.client.look_from(ChunkPos::new(START.x + step, START.y, START.z), VIEW);
         walker.until_the_view_is_there("a step of the walk");
     }
     let walk_took = started.elapsed();
@@ -179,7 +180,7 @@ fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothi
     // A run: the view moves on before its window arrives, so chunks are let go while they are
     // on their way, and their answers arrive for nobody.
     for leap in 1..=LEAPS {
-        walker.client.look_from(ChunkPos::new(START.x + WALKED_CHUNKS + leap * LEAP, START.y, START.z), RADIUS);
+        walker.client.look_from(ChunkPos::new(START.x + WALKED_CHUNKS + leap * LEAP, START.y, START.z), VIEW);
         walker.pump();
     }
     let world = walker.until_the_view_is_there("the window at the end of the run");

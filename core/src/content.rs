@@ -13,7 +13,8 @@ use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
-use crate::session::MAX_MESH_PAGES;
+use crate::replica::MorkViewShape;
+use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
 use crate::world::block::{MorkBlockLight, MorkBlockTable, NAMES};
 use crate::world::coords::CHUNK_EDGE_METRES;
@@ -142,8 +143,10 @@ pub const MAX_GENERATION_THREADS: u32 = 64;
 /// The fastest chunk streaming the content may name, in kilobits a second: a gigabit.
 pub const MAX_STREAM_KBIT_PER_S: u32 = 1_000_000;
 
-/// The most slots a session block holds, resident and spare together.
-pub const MAX_SLOTS: u32 = 8192;
+/// The most slots a session block holds, resident and spare together: room for the view a frame
+/// is budgeted for (D-CBCY4M2MH23FPM7A), 128 m by 48 m each way, which is 14157 chunks. The
+/// workers' queues are sized by it whatever the view, so it is no larger than that view needs.
+pub const MAX_SLOTS: u32 = 1 << 14;
 
 /// The most players a server holds places for: each has its queues, answer slots and
 /// subscriptions in the server's block, so this bounds that block.
@@ -511,9 +514,15 @@ impl ServerWorldContent {
     /// The columns a client follows when it sees the whole view: those of its chunks, and the ring
     /// around them that the outermost chunks are lit from.
     pub fn max_column_subscriptions(&self) -> u32 {
-        let across = 2 * (u64::from(self.view_horizontal_m.div_ceil(CHUNK_EDGE_METRES)) + 1) + 1;
-        u32::try_from(across * across).unwrap_or(u32::MAX)
+        columns_lighting(self.view_horizontal_m)
     }
+}
+
+/// The chunk columns a box of chunks reaching `horizontal_m` metres each way is lit from: its own
+/// and the ring around them.
+fn columns_lighting(horizontal_m: u32) -> u32 {
+    let across = 2 * (u64::from(reach_chunks(horizontal_m)) + 1) + 1;
+    u32::try_from(across * across).unwrap_or(u32::MAX)
 }
 
 /// What the server holds places for. Its memory is sized from these when it starts and never
@@ -668,30 +677,35 @@ pub struct VisitContent {
     /// How long a visit may wait, beyond the time its ticks take to come, before it is given up as
     /// hung: a visit asked for more ticks is not more likely to hang.
     pub timeout_ms: u32,
-    pub chunks: VisitChunksContent,
+    /// The chunk a visit looks from, in chunk coordinates, until its camera is elsewhere.
+    pub centre: [i32; 3],
 }
 
-/// The chunks a visit sees: a cube of them around the chunk it looks from, which is `centre`, in
-/// chunk coordinates, until its camera is elsewhere.
+/// How far the client sees (D-CBCY4M2MH23FPM7A): a box of whole chunks around the chunk it looks
+/// from. Everything the session holds of the world is sized from it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct VisitChunksContent {
-    pub centre: [i32; 3],
-    /// Chunks on each side of the centre; 0 is the centre alone.
-    pub radius: u32,
+pub struct ClientViewContent {
+    /// On the ground, in metres.
+    pub horizontal_m: u32,
+    /// Up and down, in metres.
+    pub vertical_m: u32,
 }
 
-impl VisitChunksContent {
-    /// How many chunks the cube holds; `None` past what a count can say.
-    pub fn count(&self) -> Option<u64> {
-        (2 * u64::from(self.radius) + 1).checked_pow(3)
+impl ClientViewContent {
+    /// The view in chunks, as the core follows it.
+    pub fn shape(self) -> MorkViewShape {
+        MorkViewShape { horizontal: reach_chunks(self.horizontal_m), vertical: reach_chunks(self.vertical_m) }
     }
 
-    /// Whether every chunk of the cube lies inside the world: whether its two far corners do.
-    fn in_world(&self) -> bool {
+    /// Whether every chunk of the view lies inside the world when it is looked at from `centre`:
+    /// whether its two far corners do.
+    fn in_world_from(self, centre: [i32; 3]) -> bool {
+        let shape = self.shape();
+        let reach = [shape.horizontal, shape.vertical, shape.horizontal];
         let corner = |sign: i64| {
-            let [x, y, z] = self.centre.map(|at| i32::try_from(i64::from(at) + sign * i64::from(self.radius)).ok());
-            matches!((x, y, z), (Some(x), Some(y), Some(z)) if ChunkPos::new(x, y, z).in_world())
+            let at = |axis: usize| i32::try_from(i64::from(centre[axis]) + sign * i64::from(reach[axis])).ok();
+            matches!((at(0), at(1), at(2)), (Some(x), Some(y), Some(z)) if ChunkPos::new(x, y, z).in_world())
         };
         corner(-1) && corner(1)
     }
@@ -702,9 +716,8 @@ impl VisitChunksContent {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientWorldContent {
-    /// How many chunks the client keeps resident at once.
-    pub resident_chunks: u32,
-    /// Slots beyond the resident ones, in which a chunk's next version is built while its current
+    pub view: ClientViewContent,
+    /// Slots beyond the view's chunks, in which a chunk's next version is built while its current
     /// one is still in use.
     pub spare_slots: u32,
     /// How many actors the client draws at once; their table is part of the session block.
@@ -719,11 +732,42 @@ pub struct ClientWorldContent {
     /// velocity it was last told, before it is held where it is: past it the server is gone, or
     /// the actor, and walking on would only walk it through walls.
     pub remote_carry_ms: u32,
-    /// Chunk columns whose tops the client keeps, where sky light starts: every column of the
-    /// chunks held and one around them.
-    pub columns: u32,
-    /// Pages of quads the meshes of the chunks held fill, `session::PAGE_QUADS` a page.
-    pub mesh_pages: u32,
+    /// Pages of quads (`session::PAGE_QUADS` a page) the meshes of one chunk column of the view
+    /// fill at full detail: measured on the shipped world, with room to spare, since what a mesh
+    /// takes is known only once it is built (D-VJ4AJBXXRDPTBKNA).
+    pub mesh_pages_per_column: u32,
+}
+
+impl ClientWorldContent {
+    /// The chunks of the view, which are all the session holds: the server follows no more for a
+    /// client (`ServerWorldContent::max_subscriptions`), so there is none to keep behind.
+    pub fn resident_chunks(&self) -> u32 {
+        chunks_in_reach(self.view.horizontal_m, self.view.vertical_m)
+    }
+
+    /// The chunk columns whose tops the client keeps, where sky light starts: every column of the
+    /// view's chunks and the ring around them, which the outermost are lit from.
+    pub fn columns(&self) -> u32 {
+        columns_lighting(self.view.horizontal_m)
+    }
+
+    /// The pages the meshes of the view's chunks fill.
+    pub fn mesh_pages(&self) -> u32 {
+        let across = 2 * u64::from(reach_chunks(self.view.horizontal_m)) + 1;
+        u32::try_from(across * across * u64::from(self.mesh_pages_per_column)).unwrap_or(u32::MAX)
+    }
+
+    /// What the client asks of a session: all of it follows from the view, so none of it can be
+    /// stated beside the view and disagree with it.
+    pub fn session(&self) -> MorkSessionSpec {
+        MorkSessionSpec {
+            resident_chunks: self.resident_chunks(),
+            spare_slots: self.spare_slots,
+            actors: self.actors,
+            columns: self.columns(),
+            mesh_pages: self.mesh_pages(),
+        }
+    }
 }
 
 /// Content gives its times in milliseconds; the client works in seconds.
@@ -775,36 +819,26 @@ impl Content for ClientContent {
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
-        within("world.resident_chunks", self.world.resident_chunks, MAX_SLOTS)?;
-        between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks)?;
+        let view = self.world.view;
+        between("world.view.horizontal_m", view.horizontal_m, 0, MAX_VIEW_METRES)?;
+        between("world.view.vertical_m", view.vertical_m, 0, MAX_VIEW_METRES)?;
+        within("the view's chunks", self.world.resident_chunks(), MAX_SLOTS - 1)?;
+        between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks())?;
+        within("the columns the view is lit from", self.world.columns(), MAX_SLOTS)?;
+        within("world.mesh_pages_per_column", self.world.mesh_pages_per_column, MAX_MESH_PAGES)?;
+        within("the view's mesh pages", self.world.mesh_pages(), MAX_MESH_PAGES)?;
         between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
-        between("world.mesh_pages", self.world.mesh_pages, 1, MAX_MESH_PAGES)?;
-        // The cube's columns and the ring around it, which its edge chunks are lit from.
-        let columns = (2 * u64::from(self.visit.chunks.radius) + 3).checked_pow(2);
-        if columns.is_none_or(|columns| columns > u64::from(self.world.columns)) || self.world.columns > MAX_SLOTS {
-            return Err(format!(
-                "world.columns {} does not hold the columns visit.chunks of radius {} is lit from, or is past {MAX_SLOTS}",
-                self.world.columns, self.visit.chunks.radius
-            ));
-        }
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
         within("visit.timeout_ms", self.visit.timeout_ms, u32::MAX)?;
-        let chunks = self.visit.chunks;
-        if chunks.count().is_none_or(|count| count > u64::from(self.world.resident_chunks)) {
+        if !view.in_world_from(self.visit.centre) {
             return Err(format!(
-                "visit.chunks of radius {} holds more than world.resident_chunks {}",
-                chunks.radius, self.world.resident_chunks
-            ));
-        }
-        if !chunks.in_world() {
-            return Err(format!(
-                "visit.chunks of radius {} around {:?} reaches out of the world",
-                chunks.radius, chunks.centre
+                "the view of {} m by {} m around visit.centre {:?} reaches out of the world",
+                view.horizontal_m, view.vertical_m, self.visit.centre
             ));
         }
         Ok(())
@@ -1511,14 +1545,18 @@ mod tests {
     }
 
     #[test]
-    fn the_server_lets_a_client_follow_every_column_the_client_keeps() {
-        let server = ServerContent::load(&shipped()).expect("the shipped server content loads");
-        let client = ClientContent::load(&shipped()).expect("the shipped client content loads");
+    fn the_server_lets_a_client_follow_everything_the_client_keeps() {
+        let server = ServerContent::load(&shipped()).expect("the shipped server content loads").world;
+        let client = ClientContent::load(&shipped()).expect("the shipped client content loads").world;
         assert!(
-            client.world.columns <= server.world.max_column_subscriptions(),
-            "a client that keeps {} columns would be refused some of them by a server that lets it follow {}",
-            client.world.columns,
-            server.world.max_column_subscriptions()
+            client.resident_chunks() <= server.max_subscriptions()
+                && client.columns() <= server.max_column_subscriptions(),
+            "a client that keeps {} chunks and {} columns would be refused some of them by a server that lets it \
+             follow {} and {}",
+            client.resident_chunks(),
+            client.columns(),
+            server.max_subscriptions(),
+            server.max_column_subscriptions()
         );
     }
 
@@ -1594,52 +1632,57 @@ mod tests {
         assert!(!spawning(MAX_SPAWN_VOXELS + 1), "the second seat would stand past the span");
     }
 
-    fn client_with(width: u32, chunks: &str, resident: u32, spare: u32) -> Result<ClientContent, String> {
+    /// A client that looks from `centre` and sees `view` metres on the ground and up and down.
+    fn client_with(width: u32, centre: &str, view: (u32, u32), spare: u32) -> Result<ClientContent, String> {
+        let (horizontal, vertical) = view;
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
-                "visit": {{"ticks": 20, "timeout_ms": 30000, "chunks": {chunks}}},
-                "world": {{"resident_chunks": {resident}, "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
-                           "remote_blend_per_second": 12, "remote_carry_ms": 250, "columns": 64, "mesh_pages": 64}},
+                "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
+                "world": {{"view": {{"horizontal_m": {horizontal}, "vertical_m": {vertical}}},
+                           "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
+                           "remote_blend_per_second": 12, "remote_carry_ms": 250, "mesh_pages_per_column": 4}},
                 "controls": {{"full_turn_ms": 2850}}}}"#
         ))
     }
 
     #[test]
-    fn the_columns_hold_the_ring_around_the_visit() {
-        let columns = |radius: u32, columns: u32| {
-            let chunks = format!(r#"{{"centre": [0, 1, 0], "radius": {radius}}}"#);
-            let content = client_with(1280, &chunks, 512, 8).expect("a client");
-            ClientContent { world: ClientWorldContent { columns, ..content.world }, ..content }.validate().is_ok()
-        };
-        assert!(columns(1, 25) && columns(1, MAX_SLOTS));
-        assert!(!columns(1, 24), "a radius of 1 is lit from 5 by 5 columns");
-        assert!(!columns(1, MAX_SLOTS + 1));
+    fn the_session_is_sized_from_the_view() {
+        let world = client_with(1280, "[0, 1, 0]", (128, 48), 8).expect("a client").world;
+        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, lit from 35 by 35 columns.
+        let spec = world.session();
+        assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (33 * 33 * 13, 35 * 35, 33 * 33 * 4));
+        assert_eq!(world.view.shape(), MorkViewShape { horizontal: 16, vertical: 6 });
+        let near = client_with(1280, "[0, 1, 0]", (0, 0), 8).expect("a client").world.session();
+        assert_eq!((near.resident_chunks, near.columns, near.mesh_pages), (1, 9, 4), "the chunk looked from alone");
     }
 
     #[test]
-    fn a_visit_holds_chunks_inside_the_world_and_its_resident_ones() {
-        let visit = |centre: &str, radius: u32, resident: u32| {
-            client_with(1280, &format!(r#"{{"centre": {centre}, "radius": {radius}}}"#), resident, 8).is_ok()
+    fn a_view_lies_inside_the_world_and_what_the_session_holds() {
+        let view = |centre: &str, horizontal: u32, vertical: u32| client_with(1280, centre, (horizontal, vertical), 8);
+        assert!(view("[0, 1, 0]", 8, 8).is_ok());
+        assert!(view("[0, 1000000, 0]", 0, 0).is_err(), "above the world");
+        assert!(view(&format!("[{}, 1, 0]", i32::MAX), 8, 8).is_err(), "past the world's edge");
+        assert!(view("[0, 1, 0]", MAX_VIEW_METRES + 1, 8).is_err());
+        let slots = view("[0, 1, 0]", 512, 48).expect_err("129 by 129 by 13 chunks are more than a session's slots");
+        assert!(slots.contains("the view's chunks"), "{slots}");
+        let pages = |per_column: u32| {
+            let content = view("[0, 1, 0]", 128, 48).expect("a client");
+            let world = ClientWorldContent { mesh_pages_per_column: per_column, ..content.world };
+            ClientContent { world, ..content }.validate()
         };
-        assert!(visit("[0, 1, 0]", 0, 1));
-        assert!(visit("[0, 1, 0]", 1, 27));
-        assert!(!visit("[0, 1, 0]", 1, 26), "27 chunks do not fit 26");
-        assert!(!visit("[0, 1, 0]", u32::MAX, MAX_SLOTS - 8));
-        assert!(!visit("[0, 1000000, 0]", 0, 1), "above the world");
-        assert!(!visit(&format!("[{}, 1, 0]", i32::MAX), 1, 27), "past the world's edge");
+        assert!(pages(MAX_MESH_PAGES / (33 * 33)).is_ok());
+        assert!(pages(MAX_MESH_PAGES / (33 * 33) + 1).is_err(), "more pages than a session's meshes fill");
+        assert!(pages(0).is_err());
     }
 
     #[test]
-    fn a_window_must_have_a_size_and_the_slots_must_fit() {
-        let client = |width: u32, resident: u32, spare: u32| {
-            client_with(width, r#"{"centre": [0, 1, 0], "radius": 0}"#, resident, spare)
-        };
-        assert!(client(1280, 64, 8).is_ok());
-        assert!(client(0, 64, 8).is_err());
-        assert!(client(1_000_000, 64, 8).is_err());
-        assert!(client(1280, 0, 8).is_err());
-        assert!(client(1280, MAX_SLOTS - 1, 1).is_ok());
-        assert!(client(1280, MAX_SLOTS, 1).is_err());
-        assert!(client(1280, 64, 0).is_err(), "an edit needs a spare slot to be built in");
+    fn a_window_must_have_a_size_and_an_edit_a_spare_slot() {
+        let client = |width: u32, spare: u32| client_with(width, "[0, 1, 0]", (8, 8), spare);
+        assert!(client(1280, 8).is_ok());
+        assert!(client(0, 8).is_err());
+        assert!(client(1_000_000, 8).is_err());
+        assert!(client(1280, MAX_SLOTS - 27).is_ok());
+        assert!(client(1280, MAX_SLOTS - 26).is_err(), "more slots than a session holds");
+        assert!(client(1280, 0).is_err(), "an edit needs a spare slot to be built in");
     }
 }

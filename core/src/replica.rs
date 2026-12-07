@@ -356,40 +356,68 @@ pub enum WantError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooWide;
 
+/// How far a client sees, in chunks each way from the one it looks from: a box, wider than it is
+/// tall, since the ground reaches farther than what lies above and below it (D-CBCY4M2MH23FPM7A).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkViewShape {
+    pub horizontal: u32,
+    pub vertical: u32,
+}
+
+impl MorkViewShape {
+    /// A view that reaches `radius` chunks every way.
+    pub const fn cube(radius: u32) -> Self {
+        Self { horizontal: radius, vertical: radius }
+    }
+
+    /// The chunks and the columns a session must have room for to hold the view; `None` past
+    /// what a count can say.
+    fn room(self) -> Option<(u64, u64)> {
+        let across = 2 * u64::from(self.horizontal) + 1;
+        let tall = 2 * u64::from(self.vertical) + 1;
+        Some((across.checked_pow(2)?.checked_mul(tall)?, (across + 2).checked_pow(2)?))
+    }
+}
+
 /// Where the client looks from and how far, and how far the window has come in following it.
 #[derive(Clone, Copy)]
 struct View {
     centre: ChunkPos,
-    /// How many chunks each way from the centre's the window reaches.
-    radius: i32,
+    /// How many chunks each way from the centre's the window reaches, on the ground and up and down.
+    horizontal: i32,
+    vertical: i32,
     /// The chunks of the window that lie in the world.
     chunks: u32,
     /// The next chunk of the window to look at: its ring around the centre, and its place in the
-    /// cube that ring bounds.
+    /// part of the window that ring bounds.
     ring: i32,
     at: i32,
 }
 
 impl View {
-    /// How many chunks `pos` is from the centre, the way the window's reach is counted.
+    /// How many chunks `pos` is from the centre: the ring around the centre it lies on.
     fn distance(&self, pos: ChunkPos) -> i32 {
         let ChunkPos { x, y, z } = self.centre;
         (pos.x - x).abs().max((pos.y - y).abs()).max((pos.z - z).abs())
     }
 
     fn holds(&self, pos: ChunkPos) -> bool {
-        self.distance(pos) <= self.radius
+        let ChunkPos { x, y, z } = self.centre;
+        (pos.x - x).abs().max((pos.z - z).abs()) <= self.horizontal && (pos.y - y).abs() <= self.vertical
     }
 
     /// The window's chunks from where the walk of them stands, nearest ring first; it ends when
     /// the window has been walked whole.
     fn next(&mut self) -> Option<ChunkPos> {
-        while self.ring <= self.radius {
-            let edge = 2 * self.ring + 1;
-            while self.at < edge * edge * edge {
+        while self.ring <= self.horizontal.max(self.vertical) {
+            // The ring's part of the window: no wider or taller than the window is.
+            let (wide, tall) = (self.ring.min(self.horizontal), self.ring.min(self.vertical));
+            let (across, up) = (2 * wide + 1, 2 * tall + 1);
+            while self.at < across * across * up {
                 let at = self.at;
                 self.at += 1;
-                let (x, y, z) = (at % edge - self.ring, at / edge % edge - self.ring, at / (edge * edge) - self.ring);
+                let (x, z, y) = (at % across - wide, at / across % across - wide, at / (across * across) - tall);
                 if x.abs().max(y.abs()).max(z.abs()) == self.ring {
                     return Some(ChunkPos::new(self.centre.x + x, self.centre.y + y, self.centre.z + z));
                 }
@@ -643,15 +671,17 @@ impl Replica {
     /// Says where the client looks from, and how many chunks each way it sees: the window follows,
     /// a bounded part of the way each pump. A client that looks from somewhere leaves wanting and
     /// letting go to the replica.
-    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) -> Result<(), TooWide> {
-        let edge = 2 * u64::from(radius) + 1;
-        let fits =
-            edge.pow(3) <= self.tables.entries.len() as u64 && (edge + 2).pow(2) <= self.tables.columns.len() as u64;
-        let radius = i32::try_from(radius).ok().filter(|_| fits).ok_or(TooWide)?;
-        if self.view.is_some_and(|view| view.centre == centre && view.radius == radius) {
+    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) -> Result<(), TooWide> {
+        let fits = shape.room().is_some_and(|(chunks, columns)| {
+            chunks <= self.tables.entries.len() as u64 && columns <= self.tables.columns.len() as u64
+        });
+        let reach = |chunks: u32| i32::try_from(chunks).ok().filter(|_| fits).ok_or(TooWide);
+        let (horizontal, vertical) = (reach(shape.horizontal)?, reach(shape.vertical)?);
+        if self.view.is_some_and(|view| (view.centre, view.horizontal, view.vertical) == (centre, horizontal, vertical))
+        {
             return Ok(());
         }
-        let mut view = View { centre, radius, chunks: 0, ring: 0, at: 0 };
+        let mut view = View { centre, horizontal, vertical, chunks: 0, ring: 0, at: 0 };
         let mut walk = view;
         view.chunks = u32::try_from(std::iter::from_fn(|| walk.next()).filter(|pos| pos.in_world()).count())
             .expect("the window fits the entries");
@@ -1743,7 +1773,7 @@ mod tests {
 
     #[test]
     fn a_view_is_walked_from_its_centre_out() {
-        let mut view = View { centre: ChunkPos::new(5, 0, -5), radius: 1, chunks: 0, ring: 0, at: 0 };
+        let mut view = View { centre: ChunkPos::new(5, 0, -5), horizontal: 1, vertical: 1, chunks: 0, ring: 0, at: 0 };
         assert_eq!(view.next(), Some(view.centre));
         let first = view.next();
         view.back();
@@ -1752,6 +1782,20 @@ mod tests {
         assert_eq!(ring.len(), 26);
         assert!(ring.iter().all(|&pos| view.distance(pos) == 1));
         assert_eq!(view.next(), None, "the walk stays ended");
+    }
+
+    #[test]
+    fn a_view_wider_than_it_is_tall_is_walked_whole_and_no_further() {
+        let mut view = View { centre: ChunkPos::new(5, 0, -5), horizontal: 3, vertical: 1, chunks: 0, ring: 0, at: 0 };
+        let walked: Vec<_> = std::iter::from_fn(|| view.next()).collect();
+        assert_eq!(walked.len(), 7 * 7 * 3);
+        assert!(walked.iter().all(|&pos| view.holds(pos)));
+        assert!(walked.is_sorted_by_key(|&pos| view.distance(pos)), "nearest ring first");
+        let mut once = walked.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), walked.len(), "no chunk is walked twice");
+        assert!(!view.holds(ChunkPos::new(5, 2, -5)) && view.holds(ChunkPos::new(8, 1, -8)));
     }
 
     fn wanted(replica: &Replica) -> Vec<ChunkPos> {
@@ -1774,14 +1818,14 @@ mod tests {
     #[test]
     fn the_window_follows_the_view_and_lets_go_the_farthest_when_it_is_out_of_room() {
         let mut replica = replica_of(&VIEW_SPEC);
-        replica.look_from(ORIGIN, 1).expect("the view fits");
+        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
         replica.advance();
         assert_eq!(wanted(&replica), cube(ORIGIN, 1));
         assert_eq!(replica.stats().view_chunks, 27);
 
         // A step along x: nine chunks come into the window, and three entries are free for them.
         let stepped = ChunkPos::new(1, 0, 0);
-        replica.look_from(stepped, 1).expect("the view fits");
+        replica.look_from(stepped, MorkViewShape::cube(1)).expect("the view fits");
         replica.advance();
         let held = wanted(&replica);
         assert!(cube(stepped, 1).iter().all(|pos| held.contains(pos)), "the window is wanted whole");
@@ -1790,7 +1834,7 @@ mod tests {
         assert!(held.iter().all(|pos| (-1..=2).contains(&pos.x)));
 
         // Back again: the chunks kept are still there, and only what the room needs is let go.
-        replica.look_from(ORIGIN, 1).expect("the view fits");
+        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
         replica.advance();
         assert!(cube(ORIGIN, 1).iter().all(|pos| wanted(&replica).contains(pos)));
         assert_eq!(replica.stats().chunks_let_go, 12);
@@ -1800,7 +1844,7 @@ mod tests {
     fn a_view_at_the_worlds_floor_wants_only_what_is_in_the_world() {
         let mut replica = replica_of(&VIEW_SPEC);
         replica
-            .look_from(crate::world::VoxelPos::new(0, crate::world::coords::MIN_Y, 0).chunk(), 1)
+            .look_from(crate::world::VoxelPos::new(0, crate::world::coords::MIN_Y, 0).chunk(), MorkViewShape::cube(1))
             .expect("the view fits");
         replica.advance();
         assert_eq!((replica.stats().view_chunks, replica.stats().chunks_wanted), (18, 18));
@@ -1809,10 +1853,13 @@ mod tests {
     #[test]
     fn a_view_wider_than_the_session_is_refused() {
         let mut replica = replica();
-        assert_eq!(replica.look_from(ORIGIN, 1), Err(TooWide), "27 chunks do not fit 12");
-        assert_eq!(replica.look_from(ORIGIN, 0), Ok(()));
+        assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "27 chunks do not fit 12");
+        assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(0)), Ok(()));
+        let mut flat = replica_of(&MorkSessionSpec { resident_chunks: 9, ..VIEW_SPEC });
+        assert_eq!(flat.look_from(ORIGIN, MorkViewShape { horizontal: 1, vertical: 0 }), Ok(()), "9 chunks fit 9");
+        assert_eq!(flat.look_from(ORIGIN, MorkViewShape { horizontal: u32::MAX, vertical: u32::MAX }), Err(TooWide));
         let mut narrow = replica_of(&MorkSessionSpec { columns: 24, ..VIEW_SPEC });
-        assert_eq!(narrow.look_from(ORIGIN, 1), Err(TooWide), "the window is lit from 25 columns");
+        assert_eq!(narrow.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "the window is lit from 25 columns");
     }
 
     /// Advances until `done`, while a worker serves the replica's jobs.

@@ -22,6 +22,7 @@ use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::panic_hook;
+use mork_core::replica::MorkViewShape;
 use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
@@ -84,19 +85,12 @@ pub struct ScriptedClient {
 }
 
 /// The view the shipped client opens a session with: the session's spec, the chunk it looks from
-/// first, and how many chunks each way it sees.
-pub fn shipped_view() -> (MorkSessionSpec, ChunkPos, u32) {
+/// first, and how far from there it sees.
+pub fn shipped_view() -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
     let client = ClientContent::load(&content_folder()).expect("the shipped client content loads");
-    let (world, chunks) = (client.world, client.visit.chunks);
-    let spec = MorkSessionSpec {
-        resident_chunks: world.resident_chunks,
-        spare_slots: world.spare_slots,
-        actors: 0,
-        columns: world.columns,
-        mesh_pages: world.mesh_pages,
-    };
-    let [x, y, z] = chunks.centre;
-    (spec, ChunkPos::new(x, y, z), chunks.radius)
+    let spec = MorkSessionSpec { actors: 0, ..client.world.session() };
+    let [x, y, z] = client.visit.centre;
+    (spec, ChunkPos::new(x, y, z), client.world.view.shape())
 }
 
 /// What the shipped content announces: what a scripted client is, and what a scripted server says.
@@ -233,8 +227,8 @@ impl ScriptedClient {
     }
 
     /// Says where the client looks from and how far.
-    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) {
-        assert_eq!(self.core().look_from(centre, radius), MorkResult::Ok, "the view fits the session");
+    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) {
+        assert_eq!(self.core().look_from(centre, shape), MorkResult::Ok, "the view fits the session");
     }
 
     /// The chunk as the client holds it: its state, and the hash of the voxels it really holds.

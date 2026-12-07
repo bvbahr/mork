@@ -23,7 +23,7 @@ use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
-use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError};
+use mork_core::replica::{ChunkView, MorkViewShape, MorkWorldStats, Replica, TooWide, WantError};
 use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
@@ -38,7 +38,7 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 9;
+pub const MORK_API_VERSION: u32 = 10;
 
 /// Events handled per pump: bounded synchronous work.
 const EVENTS_PER_PUMP: usize = 64;
@@ -632,13 +632,13 @@ impl CoreApi {
         }
     }
 
-    /// Says where the client looks from and how many chunks each way it sees; the chunks it
-    /// holds follow, a part of the way each pump.
-    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) -> MorkResult {
+    /// Says where the client looks from and how far it sees; the chunks it holds follow, a part
+    /// of the way each pump.
+    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) -> MorkResult {
         let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) else {
             return MorkResult::BadState;
         };
-        match replica.look_from(centre, radius) {
+        match replica.look_from(centre, shape) {
             Ok(()) => MorkResult::Ok,
             Err(TooWide) => MorkResult::NoRoom,
         }

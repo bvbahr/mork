@@ -31,9 +31,8 @@ typedef struct Visit {
     MorkSessionSpec spec;
     /* What the player is told when the join is refused, indexed by the view's refusal code. */
     const MorkText *refusal_texts;
-    /* The chunk the visit looks from, and how many chunks each way it sees. */
+    /* The chunk the visit looks from. */
     int32_t centre[3];
-    uint32_t radius;
     uint64_t deadline_ms;
     /* When the client asked to connect, for the marks of its first chunk and of when it could
        play, which is once it holds every chunk its view shows. */
