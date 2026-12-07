@@ -5,5 +5,7 @@
   manufacturedBlocks: 'mork.manufactured-blocks',
   structures: 'mork.structures',
   deadvoxWorldgen: 'mork.deadvox.worldgen',
+  body: 'mork.body',
+  bestiary: 'mork.bestiary',
   test: 'mork.test',
 }

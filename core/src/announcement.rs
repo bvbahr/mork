@@ -239,23 +239,21 @@ mod tests {
         assert_ne!(faster.content.full, shipped.content.full, "a peer that predicts with a speed must share it");
 
         assets(&std::fs::read_to_string(shipped_folder.join(AssetsContent::FILE)).expect("the shipped assets"));
-        let actors = ActorsContent::load(&shipped_folder).expect("the shipped actors load");
-        assert!(actors.kinds.len() > 1, "a reorder needs two kinds");
-        let reordered: Vec<_> = actors.kinds.iter().rev().collect();
-        let renumbered = announce(
-            ActorsContent::FILE,
-            &serde_json::json!({"pack": actors.pack, "kinds": reordered, "player": actors.player}).to_string(),
-        );
-        assert_ne!(renumbered.content.structural, shipped.content.structural);
-
-        announce(
-            ActorsContent::FILE,
-            &std::fs::read_to_string(shipped_folder.join(ActorsContent::FILE)).expect("read"),
-        );
         let shipped_json = |file: &str| -> serde_json::Value {
             serde_json::from_str(&std::fs::read_to_string(shipped_folder.join(file)).expect("read"))
                 .expect("the shipped file is JSON")
         };
+        let actors = ActorsContent::load(&shipped_folder).expect("the shipped actors load");
+        // A kind first by key renumbers every kind after it; a model is what a kind is drawn as.
+        let mut renumbered = shipped_json(ActorsContent::FILE);
+        renumbered["kinds"]["a.first:kind"] = serde_json::json!({"model": "shambler"});
+        let mut redrawn = shipped_json(ActorsContent::FILE);
+        redrawn["kinds"][&actors.player]["model"] = "bogling".into();
+        for changed in [renumbered, redrawn] {
+            let changed = announce(ActorsContent::FILE, &changed.to_string());
+            assert_ne!(changed.content.structural, shipped.content.structural);
+        }
+        announce(ActorsContent::FILE, &shipped_json(ActorsContent::FILE).to_string());
         let blocks = shipped_json(BlocksContent::FILE);
         let (lamp, _) = blocks.as_object().expect("keyed").iter().find(|(_, b)| b["emission"] != 0).expect("a lamp");
         // Tuning (D-4LRBHAGACUTIZZP6): what a block emits, whether it stops an actor, its colour.

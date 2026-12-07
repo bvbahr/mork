@@ -8,7 +8,5 @@
   'ui.json': import '../local/ui.libsonnet',
   'ui/base.luau': importstr '../ui/base.luau',
   'ui/types.luau': importstr '../ui/types.luau',
-  'actors.json': import '../shared/actors.libsonnet',
   'assets.json': import '../shared/assets.libsonnet',
-  'movement.json': import '../shared/movement.libsonnet',
 }
