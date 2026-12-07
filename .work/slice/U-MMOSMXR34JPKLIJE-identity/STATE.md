@@ -26,9 +26,6 @@ Out: TODO
 TODO: what is already true, what must stay true, resources available.
 
 
-## Next
-Owner's calls all applied (Harvest). Agent work: one follow-up task for the re-check's four should-fixes (join patience loop in seat_asked, loose-permissions advice reaching the player, key creation without Unix modes or hard links, non-UTF-8 APPDATA) plus 'forget this server' on the known-servers screen. Then record the decisions and finalize.
-
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch slice/identity at 4926774 (4 commits): suite 114 s of 120 s on a loaded host, check 9 s; shots trust.png, untrusted.png, changed.png, refused.png under /opt/coding/share/mork/identity/
@@ -92,3 +89,4 @@ Owner's calls all applied (Harvest). Agent work: one follow-up task for the re-c
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 owner answered 2026-12-07-identity-content: full table as built with a way out in 11b (asked why capacity is not larger), data folder, forget-this-server on the known-servers screen, no recovery, one key, newest wins
+- 2026-12-07 drive: the follow-up work runs as task/identity-followups U-FPWSKKQDE6TOIL5N; after it, record the decisions and finalize

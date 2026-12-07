@@ -6,7 +6,7 @@
 
 mod support;
 
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use mork_core::replica::MorkWorldStats;
@@ -19,9 +19,6 @@ use support::{ScriptedClient, start_server, wait_for};
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
-
-/// The counts are the process's, so the tests of this binary run one at a time.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const TICK_HZ: u32 = 30;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
@@ -48,13 +45,12 @@ const WALKED_CHUNKS: i32 = 24;
 const LEAP: i32 = 2 * RADIUS.cast_signed() + 2;
 const LEAPS: i32 = 40;
 
-fn serialized() -> MutexGuard<'static, ()> {
+/// Names the server's groups of threads, which is once per process.
+fn name_server_groups() {
     static NAMED: Once = Once::new();
-    let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     NAMED.call_once(|| {
         name_groups(GroupNames { sim: threads::SIM, generation: threads::GENERATION, network: threads::NETWORK });
     });
-    turn
 }
 
 fn joined(server: &Server, spec: &MorkSessionSpec) -> ScriptedClient {
@@ -112,7 +108,7 @@ impl Pumped {
 
 #[test]
 fn a_chunk_let_go_is_followed_no_longer() {
-    let _one = serialized();
+    name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut client = joined(&server, &SPEC);
     let (kept, gone) = (ChunkPos::new(0, 0, 0), ChunkPos::new(4, 0, 0));
@@ -152,7 +148,7 @@ fn a_chunk_let_go_is_followed_no_longer() {
 
 #[test]
 fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothing() {
-    let _one = serialized();
+    name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut walker = Pumped { client: joined(&server, &SPEC), pumps: 0, allocations: 0, most: Most::default() };
     walker.client.look_from(START, RADIUS);
