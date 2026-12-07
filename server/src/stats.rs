@@ -59,6 +59,9 @@ pub struct ServerStats {
     pub answers_dropped: u64,
     /// Edits that changed a voxel.
     pub edits_applied: u64,
+    /// Chunks the sim generated itself, on the tick, for a first edit of a chunk it did not hold:
+    /// the cost the desk's cap bounds (D-6SOY4R5SXJMLFWWL).
+    pub sim_generations: u64,
     /// Builds of players the rules every actor builds by denied, counted by reason (`Denied::index`).
     pub builds_denied: [u64; DENIALS],
     /// Builds the rules allowed that found no room in the store for another edited chunk.
@@ -145,6 +148,7 @@ pub(crate) struct Counters {
     chunk_bytes_served: AtomicU64,
     answers_dropped: AtomicU64,
     edits_applied: AtomicU64,
+    sim_generations: AtomicU64,
     builds_denied: [AtomicU64; DENIALS],
     builds_unstored: AtomicU64,
     builds_held: AtomicU64,
@@ -182,6 +186,7 @@ impl Default for Counters {
             chunk_bytes_served: AtomicU64::default(),
             answers_dropped: AtomicU64::default(),
             edits_applied: AtomicU64::default(),
+            sim_generations: AtomicU64::default(),
             builds_denied: std::array::from_fn(|_| AtomicU64::default()),
             builds_unstored: AtomicU64::default(),
             builds_held: AtomicU64::default(),
@@ -260,6 +265,10 @@ impl Counters {
         self.edits_applied.fetch_add(1, Relaxed);
     }
 
+    pub(crate) fn sim_generated(&self) {
+        self.sim_generations.fetch_add(1, Relaxed);
+    }
+
     pub(crate) fn build_denied(&self, reason: Denied) {
         self.builds_denied[reason.index()].fetch_add(1, Relaxed);
     }
@@ -321,6 +330,7 @@ impl Counters {
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
             answers_dropped: self.answers_dropped.load(Relaxed),
             edits_applied: self.edits_applied.load(Relaxed),
+            sim_generations: self.sim_generations.load(Relaxed),
             builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
             builds_unstored: self.builds_unstored.load(Relaxed),
             builds_held: self.builds_held.load(Relaxed),
@@ -365,11 +375,13 @@ impl std::fmt::Display for ServerStats {
         )?;
         writeln!(
             f,
-            "world: chunks served {} ({} bytes), answers dropped {}, edits applied {}, followed {} chunks {} columns",
+            "world: chunks served {} ({} bytes), answers dropped {}, edits applied {} ({} chunks generated on the tick), \
+             followed {} chunks {} columns",
             self.chunks_served,
             self.chunk_bytes_served,
             self.answers_dropped,
             self.edits_applied,
+            self.sim_generations,
             self.chunks_followed,
             self.columns_followed
         )?;

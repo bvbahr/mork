@@ -398,11 +398,6 @@ pub fn desk_requests_per_tick() -> u32 {
     ServerContent::load(&content_folder()).expect("the shipped content loads").world.desk_requests_per_tick
 }
 
-/// How many chunks the shipped content has a server's store hold edited.
-pub fn max_edited_chunks() -> u32 {
-    ServerContent::load(&content_folder()).expect("the shipped content loads").world.max_edited_chunks
-}
-
 /// A server on a free local port with the given tick rate and link conditions.
 pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
     start_server_with(tick_hz, link, |content| content)

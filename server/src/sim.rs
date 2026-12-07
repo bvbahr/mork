@@ -431,6 +431,7 @@ impl Sim {
         let unedited = |blocks: &mut Blocks| {
             if !residency.copy(at.chunk(), blocks) {
                 generator.generate_chunk(seed, at.chunk(), blocks);
+                shared.stats.sim_generated();
             }
         };
         let edit = self.store.edit(at, block, unedited);
@@ -973,6 +974,12 @@ mod tests {
             VoxelPos::new(x + along, y + up, z)
         }
 
+        /// The ground under the first player: the first solid voxel below its feet, as it may stand
+        /// on a neighbour's higher ground.
+        fn ground(&self) -> VoxelPos {
+            (0..4).map(|down| self.at(-down, 0)).find(|&at| is_solid(self.sim.store.block(at))).expect("ground")
+        }
+
         /// Sets the voxel as the operator would.
         fn set(&mut self, at: VoxelPos, block: BlockId) {
             assert!(self.sim.edit(at, block, &self.shared).expect("an edit of the world").is_some());
@@ -988,16 +995,31 @@ mod tests {
         }
     }
 
+    /// A player builds only in a chunk the sim holds, so its first edit of a chunk copies the chunk
+    /// and generates nothing on the tick, beside the desk's edits that the cap bounds.
+    #[test]
+    fn a_builds_first_edit_of_a_chunk_generates_nothing_and_one_of_a_chunk_not_held_does() {
+        let mut builders = Builders::landed(1);
+        let ground = builders.ground();
+        assert_eq!(builders.sim.store.edited_state(ground.chunk()), None, "the chunk was never edited");
+        builders.run(Some(Build::Break { at: ground }));
+        let stats = builders.stats();
+        assert_eq!((stats.edits_applied, stats.sim_generations), (1, 0));
+
+        let far = VoxelPos::new(ground.x + 40 * 16, ground.y, ground.z);
+        assert_eq!(builders.sim.residency.block(far), None, "a chunk the sim does not hold");
+        builders.set(far, BRICK);
+        assert_eq!(builders.stats().sim_generations, 1);
+        builders.set(VoxelPos::new(far.x + 1, far.y, far.z), BRICK);
+        assert_eq!(builders.stats().sim_generations, 1, "the chunk's next edit finds it in the store");
+    }
+
     #[test]
     fn two_players_building_on_one_voxel_at_one_tick_change_it_once() {
         let mut builders = Builders::landed(2);
         let at = |builders: &Builders, up, along| builders.at(up, along);
-        // They may stand on a neighbour's higher ground, so theirs is the first solid one below; the
-        // other voxel is in the air beside their heads, under a block it is placed against.
-        let ground = (0..4)
-            .map(|down| at(&builders, -down, 0))
-            .find(|&at| is_solid(builders.sim.store.block(at)))
-            .expect("ground");
+        // The other voxel is in the air beside their heads, under a block it is placed against.
+        let ground = builders.ground();
         let (beside, above) = (at(&builders, 4, 2), at(&builders, 5, 2));
         assert!(!is_solid(builders.sim.store.block(beside)) && !is_solid(builders.sim.store.block(above)));
         builders.set(above, STONE);
