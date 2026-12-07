@@ -32,7 +32,8 @@ const STEP_LIMIT: Duration = Duration::from_secs(30);
 const RADIUS: u32 = 2;
 const WINDOW_CHUNKS: u32 = (2 * RADIUS + 1).pow(3);
 const WINDOW_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
-const VIEW: MorkViewShape = MorkViewShape::cube(RADIUS);
+/// Meshed at every level, so that each step meshes chunks again at the level they come to.
+const VIEW: MorkViewShape = MorkViewShape { coarse_beyond: [0, 1], ..MorkViewShape::cube(RADIUS) };
 /// The walk's session: the window, a slab of chunks kept behind it, and the columns of both.
 const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: WINDOW_CHUNKS + (2 * RADIUS + 1).pow(2),
