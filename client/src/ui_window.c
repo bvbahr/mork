@@ -210,6 +210,9 @@ static UiStage stage_of(const Visit *visit)
         if (visit->trust.verdict == MorkTrustVerdict_Refused) {
             return UI_STAGE_UNTRUSTED;
         }
+        if (visit->failure == MorkFailure_Pins) {
+            return UI_STAGE_KNOWN_SERVERS;
+        }
         return visit->refusal != MorkRefusal_None ? UI_STAGE_REFUSED : UI_STAGE_FAILED;
     case VISIT_LISTEN:
     case VISIT_LEAVE:
@@ -231,6 +234,9 @@ static void observe(UiWindow *ui, const Visit *visit)
     }
     if (now.stage == UI_STAGE_CHANGED) {
         snprintf(now.pinned, sizeof now.pinned, "%s", visit->trust.pinned);
+    }
+    if (now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_KNOWN_SERVERS) {
+        snprintf(now.known_servers, sizeof now.known_servers, "%s", visit->known_servers);
     }
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;

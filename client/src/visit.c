@@ -33,6 +33,7 @@ static void begin(Visit *visit)
     visit->joined = false;
     visit->refusal = MorkRefusal_None;
     visit->trust = (MorkTrust){};
+    visit->failure = MorkFailure_None;
 }
 
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
@@ -47,6 +48,9 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->refusal_texts = settings->refusal_texts;
     visit->asks_trust = asks_trust;
     visit->radius = settings->visit_radius;
+    if (mork_core_known_servers(core, visit->known_servers, sizeof visit->known_servers) != MorkResult_Ok) {
+        visit_log(visit, "the player's known servers file has a path too long to show");
+    }
     begin(visit);
 }
 
@@ -167,6 +171,7 @@ static void untrusted(Visit *visit, const MorkView *view)
     if (view->trust.verdict == MorkTrustVerdict_Changed) {
         visit_log(visit, "the server's key changed: it offers %s, the player trusted %s", view->trust.offered,
                   view->trust.pinned);
+        visit_log(visit, "the key the player trusted is kept in %s", visit->known_servers);
         fail(visit, "the server's key changed");
     } else {
         visit_log(visit, "the player did not trust the key %s", view->trust.offered);
@@ -316,6 +321,11 @@ void visit_step(Visit *visit)
         } else if (view->state == MorkConnState_Declined) {
             declined(visit, view);
         } else if (view->state == MorkConnState_Failed) {
+            visit->failure = view->failure;
+            if (view->failure == MorkFailure_Pins) {
+                visit_log(visit, "the servers this player trusts could not be read or written: %s",
+                          visit->known_servers);
+            }
             fail(visit, "could not join");
         }
         break;

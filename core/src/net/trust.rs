@@ -315,6 +315,12 @@ impl Pins {
         Self { path }
     }
 
+    /// The file, which the player mends by hand when it is damaged or holds a key they no longer trust.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn judge(&self, address: SocketAddr, offered: Fingerprint) -> io::Result<Judgement> {
         Ok(match self.read()?.into_iter().find(|(at, _)| *at == address) {
             None => Judgement::Unknown,

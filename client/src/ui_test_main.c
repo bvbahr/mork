@@ -518,6 +518,9 @@ static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revis
     if (stage == UI_STAGE_CHANGED) {
         snprintf(view.pinned, sizeof view.pinned, "%s", PINNED_KEY);
     }
+    if (stage == UI_STAGE_CHANGED || stage == UI_STAGE_KNOWN_SERVERS) {
+        snprintf(view.known_servers, sizeof view.known_servers, "%s", "/home/player/.local/share/mork/known_servers");
+    }
     return view;
 }
 
@@ -570,8 +573,11 @@ static void test_shipped_mod(void)
     view = stage_view(UI_STAGE_CHANGED, MorkRefusal_None, revision++);
     check_ended(&view, view.pinned);
     check(holds(&rig_list, UI_DRAW_TEXT, view.key), "changed shows the key offered beside the one trusted");
+    check(holds(&rig_list, UI_DRAW_TEXT, view.known_servers), "changed names the file to mend");
     view = stage_view(UI_STAGE_UNTRUSTED, MorkRefusal_None, revision++);
     check_ended(&view, view.address);
+    view = stage_view(UI_STAGE_KNOWN_SERVERS, MorkRefusal_None, revision++);
+    check_ended(&view, view.known_servers);
 
     view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");

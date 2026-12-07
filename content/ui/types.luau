@@ -8,8 +8,9 @@
 -- Where the visit stands: still joining, turned away by the server, ended for another reason, or
 -- in the world, where this screen shows nothing. On a server new to the player, they are asked
 -- whether to trust its key ("trust"); a server whose key is not the one they trusted at its address
--- is refused ("changed"), as is one they would not trust ("untrusted").
-export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "playing"
+-- is refused ("changed"), as is one they would not trust ("untrusted"). No server can be judged
+-- while the player's known servers file cannot be read or written ("known-servers").
+export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-servers" | "playing"
 export type Refusal = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
 
 export type ViewModel = {
@@ -23,6 +24,8 @@ export type ViewModel = {
     -- that changed, in the text the server's log and the known servers file give them too.
     key: string?,
     pinned: string?,
+    -- Where the player's known servers file is, at the stages that ask them to mend it by hand.
+    knownServers: string?,
     revision: number,
 }
 

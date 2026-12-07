@@ -406,6 +406,7 @@ pub struct CoreApi {
     input_seq: u32,
     timings: &'static Timings,
     blocks: MorkBlockTable,
+    pins: Arc<Pins>,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -474,6 +475,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     }
     // SAFETY: the caller guarantees the config's string.
     let (player, pins) = unsafe { identity(config) }?;
+    let pins = Arc::new(pins);
     let runtime = Builder::new_multi_thread()
         .worker_threads(config.net_threads as usize)
         .thread_name("mork-net")
@@ -511,17 +513,12 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             input_seq: 0,
             timings,
             blocks: config.blocks,
+            pins: pins.clone(),
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
             shared,
-            Link {
-                counters: link,
-                conditions: Some(conditions),
-                local: config.local,
-                player: Arc::new(player),
-                pins: Arc::new(pins),
-            },
+            Link { counters: link, conditions: Some(conditions), local: config.local, player: Arc::new(player), pins },
         ));
     }
     Ok(core)
@@ -864,6 +861,11 @@ impl CoreApi {
         }
         self.view.state = MorkConnState::Connecting;
         MorkResult::Ok
+    }
+
+    /// The player's known servers file, as the identity folder the core was given names it.
+    pub fn known_servers(&self) -> &std::path::Path {
+        self.pins.path()
     }
 
     /// Counts a duration the client measured, for the timing whose code it names. Only the

@@ -21,14 +21,15 @@ use mork_capi::{
     mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_chunk, mork_core_connect, mork_core_content_footprint,
     mork_core_content_load, mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_init,
-    mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_session_begin, mork_core_session_end,
-    mork_core_session_footprint, mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
-    mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_known_servers, mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_session_begin,
+    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk,
+    mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{BlocksContent, Content, MAX_DRAWN_ACTORS};
+use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
@@ -39,10 +40,11 @@ use tokio::runtime::{Builder, Runtime};
 /// What an out-param holds before a call, to see whether the call wrote it.
 const SENTINEL: usize = 0x05e4_71e1;
 
-/// A key's text as the view carries it, NUL-terminated.
-fn key_text(text: &[c_char]) -> String {
-    // SAFETY: the core always ends a key's text with a NUL inside its array.
-    unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().expect("a key's text is ASCII").to_string()
+/// The text the core wrote into an array, NUL-terminated.
+fn text_of(text: &[c_char]) -> String {
+    assert!(text.contains(&0), "the core ends its text with a NUL inside the array");
+    // SAFETY: NUL-terminated within the array, checked above.
+    unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().expect("the core writes UTF-8").to_string()
 }
 
 /// What the shipped content announces: what this client is, and what the stub server says.
@@ -261,7 +263,7 @@ impl StubServer {
         pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
         // SAFETY: the live core's view, read at once.
         let trust = unsafe { &*mork_core_view(core) }.trust;
-        assert_eq!((trust.verdict, key_text(&trust.offered)), (MorkTrustVerdict::Asked, self.key.to_string()));
+        assert_eq!((trust.verdict, text_of(&trust.offered)), (MorkTrustVerdict::Asked, self.key.to_string()));
         // SAFETY: a live handle.
         assert_eq!(unsafe { mork_core_trust(core, true) }, MorkResult::Ok);
         pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
@@ -522,7 +524,7 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     assert_eq!(trust(false), MorkResult::BadState, "a question is answered once");
     pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
     assert_eq!(
-        (view().trust.verdict, key_text(&view().trust.offered)),
+        (view().trust.verdict, text_of(&view().trust.offered)),
         (MorkTrustVerdict::Refused, server.key.to_string())
     );
     let pins = std::path::Path::new(player.dir.to_str().expect("text")).join(KNOWN_SERVERS);
@@ -535,10 +537,25 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     pump_until(core, "the changed key", |view| view.state == MorkConnState::Untrusted);
     let told = view().trust;
     assert_eq!(
-        (told.verdict, key_text(&told.offered), key_text(&told.pinned)),
+        (told.verdict, text_of(&told.offered), text_of(&told.pinned)),
         (MorkTrustVerdict::Changed, server.key.to_string(), Fingerprint([7; 32]).to_string())
     );
     assert_eq!(trust(true), MorkResult::BadState, "a changed key is refused, not asked about");
+
+    // A known servers file the player cannot be judged by: the join fails for it, and the core
+    // names the file to mend, whole or not at all.
+    std::fs::write(&pins, format!("{address} not a key\n")).expect("the pins are written");
+    assert_eq!(connect(), MorkResult::Ok);
+    pump_until(core, "the failure", |view| view.state == MorkConnState::Failed);
+    assert_eq!(view().failure, MorkFailure::Pins);
+    let mut named = [0 as c_char; 4096];
+    let whole = pins.to_str().expect("text").len() + 1;
+    // SAFETY: a live handle, and `named` holds at least `whole` bytes.
+    assert_eq!(unsafe { mork_core_known_servers(core, named.as_mut_ptr(), whole - 1) }, MorkResult::BadArgument);
+    assert_eq!(named[0], 0, "a refusal writes nothing");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_known_servers(core, named.as_mut_ptr(), whole) }, MorkResult::Ok);
+    assert_eq!(text_of(&named), pins.to_str().expect("text"));
 
     std::fs::remove_file(&pins).expect("the pin is forgotten");
     server.join(core);

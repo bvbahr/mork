@@ -9,6 +9,7 @@
 #   nothing and offer to try again, which must ask again; trusting must join.
 # - Another server on that address, with a key of its own: the client must refuse it unasked, and
 #   the screen must say so and offer retry and quit.
+# - The player's known servers file, damaged: the screen must name it and offer retry and quit.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
@@ -88,7 +89,18 @@ grep -q "^the server's key changed: it offers" "$log" || fail "the client did no
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 ! grep -q '^joined' "$log" || fail "the client joined a server whose key changed"
 [ -s "$shots/changed.png" ] || fail "no shot of the changed screen"
+grep -qF "$trusting_player/known_servers" "$log" || fail "the client did not name the file to mend"
+echo "ok: window UI refused a changed key"
+
+# The same player's known servers file, damaged: no server can be judged, and the screen must name
+# the file to mend.
+echo "$address not a key" > "$trusting_player/known_servers"
+client known-servers --ticks 10 --ui-clicks quit --identity "$trusting_player"
+grep -qF "the servers this player trusts could not be read or written: $trusting_player/known_servers" "$log" \
+    || fail "the client did not name the damaged file"
+! grep -q '^joined' "$log" || fail "the client joined a server it could not judge"
+[ -s "$shots/known-servers.png" ] || fail "no shot of the known servers screen"
 kill "$server_pid"
 wait "$server_pid" 2> /dev/null || true
 server_pid=""
-echo "ok: window UI refused a changed key"
+echo "ok: window UI named a damaged known servers file"

@@ -13,6 +13,8 @@
 constexpr int VISIT_LOG_LINES = 16;
 /* Wide enough for a refusal's text, which is what a player most needs to read whole. */
 constexpr int VISIT_LOG_WIDTH = 280;
+/* Room for a path in the player's folder, wherever --identity puts it. */
+constexpr int VISIT_PATH_BYTES = 1024;
 
 typedef enum {
     VISIT_CONNECT,
@@ -60,6 +62,11 @@ typedef struct Visit {
     /* The server's key while the player is asked about it, or why it was not trusted; its verdict
        is MorkTrustVerdict_None otherwise. */
     MorkTrust trust;
+    /* Why the join failed without the server's word; MorkFailure_None when it did not. */
+    MorkFailure failure;
+    /* The player's known servers file, which the player mends by hand; empty if its path is too
+       long to hold. */
+    char known_servers[VISIT_PATH_BYTES];
     int log_count;
     char log[VISIT_LOG_LINES][VISIT_LOG_WIDTH];
 } Visit;
