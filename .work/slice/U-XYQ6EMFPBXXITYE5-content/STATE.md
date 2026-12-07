@@ -42,12 +42,13 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-Owner's calls all applied (Harvest, Log). Agent work: key the body per kind in each kind's entry; brick to a new mork.building-blocks; mork.deadvox.worldgen to mork.deadvox.site-generation; test set must not lean on shipped actors.json and movement.json; measure content load time alone; Windows build on CI's windows job; prefix BlockId in the C header; kind 0 spawns to player_kind; the mesh job's 8 % on rob1 found or backlogged as perf. Then a Fable review; merges last, after fit.
+Fable review of main...fd5e194 running; then fixes, the owner's name check (body) on the avatar sheet, merge main again once fit lands, CI, merge last of the three.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - slice/content at e2edd48 (unreviewed, unmerged): blocks keyed pack:name and numbered by sorted name, worldgen takes blocks by role, actor kinds keyed with a model, player kind apart; an overlay adds a block with no code change (tools/content/tests/new_block.rs); structural identity test passes (schema 4); suite 106 s of 120 s (one load-noise failure of the fresh-chunk edits test, passed on rerun), check 9 s; world unchanged (same box hashed by bare names gives the old pin)
 - rob1 before (main 814ac09) and after, governor performance in both: GPU frame p99 6.4-6.5 ms both, terrain GPU p99 5.2 ms both, memory 134.2 to 134.4 MB, server block +232 B, chunk generation p50 78 to 83 us, client mesh job p50 536-560 to 584-608 us (about 8 %, unexplained, off the main thread); logs under /opt/coding/share/mork/content/
+- Owner's calls applied at fd5e194 (after merging main, a0adbc9): 89888de brick in mork.building-blocks, mork.deadvox.site-generation; 49fba1f each kind's entry carries {model, body}, movement.json gone, BodyContent/MorkBody in core/src/content/body.rs, a fixed BodyTable on the server, each actor steps, aims and blocks placement with its own kind's body (test: a block where a player stands is Occupied, where the test crawler stands is placed), mork.test declares its own kinds and the tests run on it, overlays via overlaid(); 1835dc1 MorkBlockId, header.sh refuses unprefixed typedefs (shown failing on TopsChanged first); fd5e194 frame-run marks for content sizing and load. Identity tests (tools/content/tests/identity.rs): tuned values keep the structural identity and move the digest; structural ones move it. CI green: 47935512693 (111 s), 47938134085 (106 s), 47940337684 at fd5e194 (108 s), linux and windows. rob1 under heavy foreign load (others 15-106 cpu-s per 25 s), powersave, main 4 runs vs branch 5: content block 967616 B both; content load 3.1-5.3 vs 3.5-5.8 ms; chunk gen p50 121-140 vs 128-146 us; terrain GPU p99 5120-5247 vs 5120-5311 us; mesh-job p50 592-824 (median about 656) vs 688-768 (median 736) us, about 10 % up, unexplained (hypothesis: the block table shares a cache line with Session.free_pages' Mutex). Logs: /tmp/claude-1001/s/201058435993/scratchpad/U-XYQ6EMFPBXXITYE5/runs/. A Fable review is running.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -62,6 +63,12 @@ Owner's calls all applied (Harvest, Log). Agent work: key the body per kind in e
 - [ ] decision: (owner, sheet 2026-12-07-identity-content) the body (movement, size, eye, reach) is keyed per actor kind now, in each kind's entry; pre-pre-alpha needs no save compatibility
 - [ ] decision: (owner) packs follow skelly's partition: brick moves to a new mork.building-blocks; mork.deadvox.worldgen becomes mork.deadvox.site-generation
 - [ ] decision: (owner, follow-up sheet, after weighing authored numbers) numbering stays sorted by name, D-KXNRJ3JUHPPXMNEZ stands
+- [ ] decision: a body (movement, size, eye, reach) is part of each actor kind's entry; the server keeps a fixed table of one body per kind; supersedes movement.json
+- [ ] decision: every type in the C header carries the Mork prefix, and header.sh enforces it
+- [ ] learning: deploy runs with the same unit and run name write to one log folder; copy each run's logs out before the next
+- [ ] learning: git commit without paths takes everything staged, an earlier git mv included
+- [ ] backlog: scenario tests run on the shipped base set, not the test set (maybe as wanted: they measure the shipped world)
+- [ ] decision: fix D-2A5WZM4ZFZPHHUAU's ref to core/src/content/body.rs#BodyContent
 
 ## Log
 - 2026-12-07 initialized
