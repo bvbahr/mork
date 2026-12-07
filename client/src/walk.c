@@ -47,8 +47,10 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     walk->turns += turned(walk, WALK_TURN_LEFT, WALK_TURN_RIGHT, dt);
     walk->turns -= floorf(walk->turns);
     walk_look(walk, walk->pitch_turns + turned(walk, WALK_LOOK_UP, WALK_LOOK_DOWN, dt));
-    /* A server that has not said where the player is has not put it in the world. */
+    /* A server that has not said where the player is has not put it in the world. A build asked
+       for meanwhile was aimed at a world the player is not in, so it is dropped, not carried. */
     if (view->state != MorkConnState_Connected || view->player.tick == 0) {
+        walk->building = false;
         return true;
     }
     uint64_t tick = view->last_server_tick + 1;
@@ -68,11 +70,11 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
         walk->sent_for = tick;
         return true;
     }
+    walk->building = false;
     if (sent != MorkResult_Ok) {
         fprintf(stderr, "walk: the core refused an input (result %u)\n", (unsigned)sent);
         return false;
     }
     walk->sent_for = tick;
-    walk->building = false;
     return true;
 }
