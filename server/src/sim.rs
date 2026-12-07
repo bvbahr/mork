@@ -590,10 +590,12 @@ impl Sim {
     /// it if the answer `carries_blocks`; the delivered ones are taken back if none is free.
     /// `None` when all are in flight.
     fn claim_answer(&mut self, seat: usize, lane: &Lane, want: Want, carries_blocks: bool) -> Option<usize> {
-        if lane.free_answer().is_none() || (carries_blocks && self.clients[seat].free_chunk_buffers.is_empty()) {
+        let mut at = lane.free_answer();
+        if at.is_none() || (carries_blocks && self.clients[seat].free_chunk_buffers.is_empty()) {
             self.reclaim(seat, lane);
+            at = at.or_else(|| lane.free_answer());
         }
-        let at = lane.free_answer()?;
+        let at = at?;
         let client = &mut self.clients[seat];
         let chunk = if carries_blocks { Some(client.free_chunk_buffers.pop()?) } else { None };
         client.answering[at] = Some(want);
