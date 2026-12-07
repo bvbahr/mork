@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, ring};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::server::NoServerSessionStorage;
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, SignatureScheme};
 
@@ -147,6 +149,9 @@ pub fn client_config(player: &Credential) -> quinn::ClientConfig {
         .with_client_auth_cert(vec![player.certificate()], player.key().into())
         .expect("a credential's key matches its certificate");
     tls.alpn_protocols = vec![ALPN.to_vec()];
+    // Every server is named `SERVER_NAME`, so a resumed session would take a server for the one a
+    // stored session was made with, not for the key it proves now.
+    tls.resumption = Resumption::disabled();
     let quic = QuicClientConfig::try_from(tls).expect("TLS 1.3 config is QUIC-capable");
     quinn::ClientConfig::new(Arc::new(quic))
 }
@@ -162,6 +167,10 @@ pub fn server_config(server: &Credential, idle_timeout: Duration) -> quinn::Serv
         .with_single_cert(vec![server.certificate()], server.key().into())
         .expect("a credential's key matches its certificate");
     tls.alpn_protocols = vec![ALPN.to_vec()];
+    // A player is named by the key their client proves in each handshake, which a resumed session
+    // would skip.
+    tls.send_tls13_tickets = 0;
+    tls.session_storage = Arc::new(NoServerSessionStorage {});
     let quic = QuicServerConfig::try_from(tls).expect("TLS 1.3 config is QUIC-capable");
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));
     let mut transport = quinn::TransportConfig::default();
