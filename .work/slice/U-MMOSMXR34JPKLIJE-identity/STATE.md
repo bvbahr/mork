@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-An Opus worker fixes the review in the identity worktree (M1 takeover without the old session's cooperation, M2 play-time eviction built as recommended, S1-S7, suite headroom), then rob1 world run and new shots. The owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-identity.ask.json (full table, key folder, changed key, old character) is open; apply its answers, then a short re-check, merge main, suite, merge.
+The worker merges main (dig landed: API and protocol versions, capi/state.rs, content) into slice/identity and reruns the suite; then a short Fable re-check of 4926774..tip, suite on the merged result, merge, push. The owner's sheet 2026-12-07-identity.ask.json is open; its answers apply before or after the merge (each is one seam).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -36,6 +36,8 @@ An Opus worker fixes the review in the identity worktree (M1 takeover without th
 - Criterion 4: stays on ring 0.17 under rustls; aws-lc-rs would bring cmake, nasm and OpenSSL-licensed code for post-quantum exchange the game's traffic does not need
 - Criterion 5 (rob1, c2ae162, load about 1.1): 8 strangers welcomed within 58 ms and landed within 2.19 s, 8 known players within 36 ms, of 5 s; server block 32.4 MB, a seat 2.86 MB, a kept character 76 bytes; tick p99 825 us; connect-to-playable 2.66 s with the trust click scripted; launch-to-first-frame 4.29 s of 3 s, which predates the slice
 - Security review (Fable) at 4926774: authentication and trust on first use hold (probe: a client or server showing a certificate it does not own, and a client with none, are refused); two must-fixes, both reproduced: one stalled session blocks every join, 256 throwaway keys fill the character table in 8.6 s; /opt/coding/share/mork/identity/review-findings.md
+- Review fixes, slice/identity at afb177c (12 commits on 4926774): suite 102 s of 120 s at load 4.7 (110 s before), check 6 s; a replaced session is closed from the network side with its own close code and every join waits at most join_patience_ms (5000); a character is kept for good after players.keep_character_after_s (600) of play, so the flood costs about 5.3 hours of all 8 seats instead of 8.6 s; handshake key proofs tested; resumption off; pins and keys safe across processes; one text form of a key; a known-servers screen; shots retaken plus known-servers.png
+- rob1 at afb177c (quiet): 8 strangers welcomed 59.5 ms and landed 2.195 s, 8 known 34.5 ms, server block 32.44 MB, seat 2.86 MB, character 96 B, tick p99 in the join test 944 us (825 before, 68 ticks, one run), connect-to-playable 2.63 s; log rob1-world-afb177c.log
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -61,6 +63,11 @@ An Opus worker fixes the review in the identity worktree (M1 takeover without th
 - [ ] backlog: when hostnames arrive the pin keys on what the player typed; single-player on an ephemeral loopback port must not prompt or collide with a stale pin
 - [ ] backlog: hello_as_version is a trust-everything client in the core's public API, and --ui-clicks ships in the windowed build
 - [ ] decision: D-PGXHPDFUMPM7NPDX gains the privacy consequence (the player's key is shown to every server, before the pin is judged) and D-2ALCNHCOIESHETD5 the provider outcome (stay on ring)
+- [ ] learning: the test core is never dropped, so anything heap-owned on the C API side is released in shutdown by hand; the ASan run catches it
+- [ ] learning: merging scenario test binaries roughly halves their time
+- [ ] backlog: --ui-clicks ships in client-window; compiling it out needs a separate test build of the windowed client; hello_as_version can go behind the test-peers feature
+- [ ] backlog: something leaves mork-assets-hit-* folders in the temp folder
+- [ ] backlog: looking up a seated character is a linear scan repeated every tick while a takeover waits
 
 ## Log
 - 2026-12-07 initialized
