@@ -22,7 +22,7 @@
     "views": [
       { "name": "near", "eye_m": [2, 11, -4], "target_m": [12, 4, 6], "hold_ms": 1500 },
       { "name": "far", "eye_m": [-4, 18, -4], "target_m": [16, 8, 16], "hold_ms": 1500 },
-      { "name": "horizon", "eye_m": [-4, 40, -4], "target_m": [90, 0, 90], "hold_ms": 1500 },
+      { "name": "horizon", "eye_m": [0, 44, 24], "target_m": [128, 20, 40], "hold_ms": 1500 },
       { "name": "cave", "eye_m": [4, -31.5, -16], "target_m": [12, -32, -16], "hold_ms": 1500 }
     ]
   }
