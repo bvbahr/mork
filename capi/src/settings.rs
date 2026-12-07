@@ -90,7 +90,9 @@ pub struct MorkSettings {
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
     /// How an actor walks, and where its eyes are, which the view looks out from: goes into
-    /// `MorkConfig`, for the core to aim from the player's eyes as the server judges.
+    /// `MorkConfig`, for the core to aim from the player's eyes as the server judges. Its fields
+    /// keep the names of `movement.json`, which the content is read from and a modder edits, so
+    /// their units are in their docs rather than in a suffix: `eye_height` and `reach` are metres.
     pub movement: MovementContent,
     /// The block the player places.
     pub place_block: u16,

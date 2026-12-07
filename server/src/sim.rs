@@ -548,8 +548,9 @@ impl Sim {
             return;
         }
         let due = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
-        // Judged from where the actor stands as the tick the input applies at begins: where its
-        // client saw it only for an input that came in time and a player that stood still.
+        // Judged from where the actor stands as the tick the input applies at begins, which is
+        // where its client aimed from when the input came in time and the actors frame of the
+        // tick it heard last reached it; a late input, or a lost frame, aims from elsewhere.
         if let Some(build) = due.build {
             self.build(&state, build, shared);
         }

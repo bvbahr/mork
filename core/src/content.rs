@@ -248,8 +248,9 @@ pub const MAX_SPEED_METRES: f32 = 64.0;
 pub const MAX_BODY_METRES: f32 = 4.0;
 
 /// The farthest above its feet an actor may reach, its eyes' height and its reach together, in
-/// metres: what it builds on, and every voxel its line of sight crosses, lies in the chunks a step
-/// holds around its own, however it stands in its own, which is where the sim reads what is there.
+/// metres. Its line of sight reads only voxels it enters within its reach, so each holds a point
+/// within this of its feet and lies in the chunks a step holds around its own, however it stands in
+/// its own, which is where the sim reads what is there.
 #[allow(clippy::cast_precision_loss)] // 1 and 8
 pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
 
