@@ -112,6 +112,11 @@ impl ServerStats {
     pub fn denied_for(&self, reason: Denied) -> u64 {
         self.builds_denied[reason.index()]
     }
+
+    /// Each reason the rules deny a build for, with the builds denied for it.
+    pub fn denials(&self) -> impl Iterator<Item = (Denied, u64)> + '_ {
+        Denied::all().into_iter().map(|reason| (reason, self.denied_for(reason)))
+    }
 }
 
 #[derive(Debug)]
@@ -368,14 +373,15 @@ impl std::fmt::Display for ServerStats {
             self.chunks_followed,
             self.columns_followed
         )?;
-        writeln!(
+        write!(
             f,
-            "builds ignored: {} while held, {} with the store full, denied {:?} by reason {:?}",
-            self.builds_held,
-            self.builds_unstored,
-            self.builds_denied,
-            Denied::all()
+            "builds ignored: {} while held, {} with the store full, denied",
+            self.builds_held, self.builds_unstored
         )?;
+        for (reason, denied) in self.denials() {
+            write!(f, " {reason:?} {denied}")?;
+        }
+        writeln!(f)?;
         writeln!(
             f,
             "connections: ended {} sent {} bytes received {} bytes in {} ms, peak send {} kbit/s",

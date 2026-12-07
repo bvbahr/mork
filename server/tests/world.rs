@@ -1103,9 +1103,11 @@ mod dig {
         let applied = stats.edits_applied - before.edits_applied;
         println!(
             "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
-             {} ignored; {busiest} kbit/s to the busiest; tick work {}; off-tick work {}; inputs late {}, refused {}; \
-             {} missed ticks",
+             {} ignored ({} held, denied {:?}); {busiest} kbit/s to the busiest; tick work {}; off-tick work {}; \
+             inputs late {}, refused {}; {} missed ticks",
             stats.builds_ignored(),
+            stats.builds_held,
+            stats.denials().filter(|&(_, denied)| denied > 0).collect::<Vec<_>>(),
             stats.busy,
             stats.world_work,
             stats.inputs_late,
