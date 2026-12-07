@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Merged and pushed. Open: the owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-identity.ask.json (full table, key folder, changed key, old character), each answer one seam; four should-fixes from the re-check are harvested as backlog and go into one follow-up task when a slot frees. Then finalize.
+Merged and pushed (780be59). PAUSED by the owner on 2026-12-07 (no new tasks). Open: the owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-identity.ask.json (full table, key folder, changed key, old character; each built the recommended way behind one seam); the re-check's four should-fixes, harvested as backlog lines here, go into one follow-up task. Then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

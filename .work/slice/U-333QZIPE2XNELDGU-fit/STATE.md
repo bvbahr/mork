@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-The worker merges main (dig and identity) into slice/fit, proves an edit remeshes right at coarse levels, reruns suite and rob1 (the walk test's 3.2 ms pump to explain); then a short Fable re-check of 12a2917..tip, suite on the merged result, merge, push. The owner looks at the far-terrain shots under /opt/coding/share/mork/fit/.
+PAUSED by the owner on 2026-12-07 (no new tasks). Branch slice/fit, worktree .claude/worktrees/agent-a6f05051b4c581bff: all 12 review findings addressed at fa00297, then main (dig and identity) merged as 313d5e8. A worker was still on it when the session paused: check whether it reported (suite, rob1 table, a test that an edit remeshes right at coarse levels, the walk test's 3.2 ms pump explained); if the branch has nothing after 313d5e8 or no report, rerun those. Then a short Fable re-check of 12a2917..tip, suite on the merged result, merge, push. rob1 runs taken after about 16:10 are on the performance governor and do not settle CPU budgets; repeat on powersave. The owner looks at the far-terrain shots under /opt/coding/share/mork/fit/. Review: /opt/coding/share/mork/fit/review-findings.md.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

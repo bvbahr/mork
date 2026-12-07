@@ -42,7 +42,7 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-An Opus worker is on branch slice/content in its own worktree, following this unit's plan: first the names proposal from skelly's mod partitioning (to /opt/coding/share/mork/content/names-proposal.md, which the lead puts to the owner), then the pure split of core/src/content.rs, then the rest. Fit and task/input-stream are open and touch mesh.rs, terrain.c and placeable.
+PAUSED by the owner on 2026-12-07 (no new tasks). Branch slice/content, worktree .claude/worktrees/agent-ab06e44e091b9bba3 (git worktree unlock it if its worker is gone), tip a3deb74 when paused; an Opus worker was mid-slice following this unit's plan. Read the branch's log to see how far it got, then continue from this unit's Scope. Names: proposal at /opt/coding/share/mork/content/names-proposal.md, the owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-content-names.ask.json is open (product mork.deadvox, packs by skelly's topics, player its own kind); the branch goes on with the recommended names, spelled in one file. Fit and task/input-stream are unmerged and touch mesh.rs, terrain.c, placeable and the API version.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
