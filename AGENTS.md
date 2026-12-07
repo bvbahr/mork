@@ -26,3 +26,10 @@ Every unit's Harvest has a `perf:` line stating the performance work done, the w
 gap is fixed before close, recorded as a backlog item marked as performance work, or accepted by a decision that says
 why. A unit with no performance surface says so, with the reason. A parent reviews its children's performance backlog
 at its finalize, and the closing commit carries the summary. Why: D-N7G7P7MV55V2NHX2.
+
+## Development status
+
+`mork` is pre-pre-alpha, and as such, breaking changes are expected.
+`mork` owes no backwards compatibility.
+It is always valid to break compatibility if fixing tech debt (improving maintainability).
+

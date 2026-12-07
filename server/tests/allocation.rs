@@ -7,7 +7,7 @@
 
 mod support;
 
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
@@ -25,9 +25,6 @@ use support::{ScriptedClient, start_server, wait_for};
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
 
-/// The counts are the process's, so the tests of this binary run one at a time.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
@@ -37,11 +34,13 @@ const _: () = assert!(
     (SPANS + 1) * 4 <= SPEC.resident_chunks && (SPANS + 3) * 4 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
-/// Long enough for the transport's buffers to reach the size steady play keeps them at, and for
-/// the control stream's queue of messages to have taken the blocks a walk's wants fill: tokio
-/// allocates a block of 32 slots whenever the tail of the channel, which holds at most 64
-/// messages, moves into a new one, and a walk sends a want for each chunk and each column it reaches.
+/// Long enough for the transport's buffers to reach the size steady play keeps them at.
 const WARM_UP: Duration = Duration::from_secs(4);
+/// Control messages that take the control stream's queue of them through the blocks steady play
+/// fills, which a walk's few wants would take spans to: tokio allocates a block of 32 slots
+/// whenever the tail of the channel moves into a new one, and keeps up to three it is done with
+/// for reuse.
+const CONTROL_WARM_UP_MESSAGES: usize = 4 * 32;
 /// Each of the spans whose network heaps are compared. A leak of one allocation a tick raises the
 /// floor in every span; a buffer that grows once, as an amortised one may, raises it in one only,
 /// and is not a leak. So the heap counts as growing when its floor rises across all of them.
@@ -65,14 +64,12 @@ const MESHED_WITHIN: Duration = Duration::from_secs(20);
 /// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
 const REMESH_PUMPS: u32 = 100;
 
-/// Takes the turn, after naming the groups, which is once per process.
-fn serialized() -> MutexGuard<'static, ()> {
+/// Names the server's groups of threads, which is once per process.
+fn name_server_groups() {
     static NAMED: Once = Once::new();
-    let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     NAMED.call_once(|| {
         name_groups(GroupNames { sim: threads::SIM, generation: threads::GENERATION, network: threads::NETWORK });
     });
-    turn
 }
 
 /// A column of chunks at `x`, which a client walking along the world asks for next.
@@ -112,11 +109,36 @@ fn keep_walking(client: &mut ScriptedClient) {
     client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
 }
 
+/// Sends the server `CONTROL_WARM_UP_MESSAGES`: lets the chunk the player stands in go and wants it
+/// again, over and over, and pumps until it is held again.
+fn warm_up_control(client: &mut ScriptedClient) {
+    let held = client.view().world.chunks_resident;
+    let [x, y, z] = client.player().position.chunk;
+    let pos = ChunkPos::new(x, y, z);
+    for _ in 0..CONTROL_WARM_UP_MESSAGES / 2 {
+        client.unwant(pos);
+        client.want(pos);
+    }
+    client.pump_until("the chunk it stands in, again", |view| view.world.chunks_resident == held);
+}
+
 fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
     let until = Instant::now() + span;
     while Instant::now() < until {
         for client in &mut *clients {
             assert_eq!(client.view().state, MorkConnState::Connected);
+        }
+        std::thread::sleep(PUMP_INTERVAL);
+    }
+}
+
+/// Pumps the clients for `span`, each sending an input a tick that stands its player still.
+fn stand_for(clients: &mut [ScriptedClient], span: Duration) {
+    let until = Instant::now() + span;
+    while Instant::now() < until {
+        for client in &mut *clients {
+            assert_eq!(client.view().state, MorkConnState::Connected);
+            client.walk_once_a_tick(MoveInput::default());
         }
         std::thread::sleep(PUMP_INTERVAL);
     }
@@ -142,12 +164,16 @@ fn owned_threads_allocations() -> (u64, u64) {
 
 #[test]
 fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_network_heap() {
-    let _one = serialized();
+    name_server_groups();
     registers(Group::Sim, threads::SIM);
     registers(Group::Generation, threads::GENERATION);
     let server = start_server(TICK_HZ, None);
     let mut clients = vec![join(&server), join(&server)];
-    pump_for(&mut clients, WARM_UP);
+    clients.iter_mut().for_each(warm_up_control);
+    // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
+    // among them, is opened and sized before the counting starts, as it is in steady play. The
+    // players stand still, so that they build where they landed, in the chunk their clients hold.
+    stand_for(&mut clients, WARM_UP);
 
     let ticks_before = server.stats().ticks;
     let before = owned_threads_allocations();
@@ -230,7 +256,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
 /// session.
 #[test]
 fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
-    let _one = serialized();
+    name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
@@ -298,7 +324,7 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
 
 #[test]
 fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads() {
-    let _one = serialized();
+    name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut stays = vec![join(&server)];
     let mut leaves = join(&server);

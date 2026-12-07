@@ -22,7 +22,7 @@ use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos};
 use tokio::sync::Notify;
 
-/// What a client asks of the sim, as a fixed record: the network task decodes the control stream
+/// What a client asks of the world, as a fixed record: the network task decodes the control stream
 /// into these and the sim applies them at a tick boundary, in the order the client made them,
 /// which is the order of its ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,8 +38,9 @@ pub(crate) enum Want {
     NoColumn(ColumnPos),
 }
 
-/// What a client's player wants for a tick, as the client stamped it. The sim takes these from a
-/// ring of their own, so that chunk asks waiting for an answer slot never hold a step back.
+/// What a client's player wants for a tick, as the client stamped it. These come on a stream of
+/// their own into a ring of their own, so that chunk asks waiting for an answer slot never hold a
+/// step back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Move {
     /// Counts the client's inputs from 1; the sim applies them in this order.
@@ -226,7 +227,7 @@ impl AnswerSlot {
 /// A client slot's side of the world that both threads see.
 pub(crate) struct Lane {
     /// Network task to sim: the chunks the client asks for.
-    pub(crate) inputs: Spsc<Want>,
+    pub(crate) wants: Spsc<Want>,
     /// Network task to sim: what the client's player wants.
     pub(crate) moves: Spsc<Move>,
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
@@ -234,8 +235,10 @@ pub(crate) struct Lane {
     pub(crate) answers: Box<[AnswerSlot]>,
     /// There is something for the network task: datagrams or a deliverable answer.
     pub(crate) wake: Notify,
-    /// The sim has taken inputs, so a network task holding one back may try again.
-    pub(crate) room: Notify,
+    /// The sim has taken from a ring, so a network task holding one of its asks back may try
+    /// again. One each, as each has a waiter of its own and a notification wakes only one.
+    pub(crate) want_room: Notify,
+    pub(crate) move_room: Notify,
     /// The client is gone: set by its network task once it has let go of the lane, and read by
     /// the sim first, ahead of the ring, which may be full of asks no one will ever answer.
     left: AtomicBool,
@@ -250,12 +253,13 @@ pub(crate) struct Lane {
 impl Lane {
     pub(crate) fn new(capacity: &ServerCapacityContent) -> Self {
         Self {
-            inputs: Spsc::new(capacity.input_ring as usize),
+            wants: Spsc::new(capacity.input_ring as usize),
             moves: Spsc::new(capacity.input_ring as usize),
             outbox: Spsc::new(capacity.outbox as usize),
             answers: (0..capacity.answers_in_flight).map(|_| AnswerSlot::new()).collect(),
             wake: Notify::new(),
-            room: Notify::new(),
+            want_room: Notify::new(),
+            move_room: Notify::new(),
             left: AtomicBool::new(false),
             superseded: AtomicBool::new(false),
             superseding: Notify::new(),

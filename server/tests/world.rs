@@ -10,17 +10,18 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::build::{Build, Look};
 use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::replica::{MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
-use mork_core::world::coords::{CHUNK_EDGE_METRES, VOLUME, local_index};
+use mork_core::world::coords::{CHUNK_EDGE_METRES, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
-use support::{STEP_LIMIT, ScriptedClient, start_server, start_server_with, wait_for};
+use support::{Latency, STEP_LIMIT, ScriptedClient, start_server, start_server_with, wait_for};
 
 const CLIENTS: usize = 3;
 /// A window of chunks: wide enough to stream a burst, small enough to keep the suite short.
@@ -29,8 +30,8 @@ const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
-/// The tick budget is for the optimised server; an unoptimised build is held to its period, which
-/// is what keeping its rate means. `cargo test --release` holds it to the budget.
+/// The tick budget is for the release server; a debug build is held to its period, which
+/// is what keeping its rate means. The release build `scripts/world.sh` runs is held to the budget.
 const TICK_P99_LIMIT: Duration = if cfg!(debug_assertions) {
     Duration::from_nanos(1_000_000_000 / TICK_HZ as u64)
 } else {
@@ -275,7 +276,7 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     join_and_stream(&mut client, &server);
 
     let stats = server.stats();
-    assert!(stats.input_pushbacks > 0, "a ring of one held a window of wants without ever being full");
+    assert!(stats.want_pushbacks > 0, "a ring of one held a window of wants without ever being full");
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
@@ -301,7 +302,7 @@ fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pa
 
     join_and_stream(&mut client, &server);
 
-    assert!(server.stats().input_pushbacks > 0, "the ring never filled, so nothing was tested");
+    assert!(server.stats().want_pushbacks > 0, "the ring never filled, so nothing was tested");
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
@@ -323,13 +324,60 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     for pos in window() {
         leaves.want(pos);
     }
-    leaves.pump_until("the ring to fill", |_| server.stats().input_pushbacks > 0);
+    leaves.pump_until("the ring to fill", |_| server.stats().want_pushbacks > 0);
 
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
     let mut takes_over = ScriptedClient::start(None);
     takes_over.enter(server.local_addr());
+}
+
+/// A client whose chunk asks are held back, its control stream unread while the sim's one answer
+/// slot crawls down a slow wire, still has its inputs taken in time, and a build among them
+/// applies: they come on a stream of their own.
+#[test]
+fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
+    /// How far ahead of the last tick heard each input is stamped: past a tick of loopback on a
+    /// busy machine, inside the lead.
+    const AHEAD_TICKS: u64 = 4;
+    const TICKS: u64 = 30;
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.input_ring = 1;
+        content.capacity.answers_in_flight = 1;
+        content.world.stream_kbit_per_s = 50;
+        content
+    });
+    edit_window(&server);
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    // Something to break straight below the player's eyes, whatever the terrain has there.
+    let [x, y, z] = client.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move").voxel();
+    let under = VoxelPos::new(x, y, z);
+    server.edit(under, support::lamp()).expect("the edit is allowed");
+    client.begin_world(&SPEC);
+    for pos in window() {
+        client.want(pos);
+    }
+    client.pump_until("the ring of wants to fill", |_| server.stats().want_pushbacks > 0);
+
+    let first = client.view().last_server_tick + AHEAD_TICKS;
+    let look = Look::along([0.0, -1.0, 0.0]).expect("a direction");
+    let mut last = client.build_at(first, Build::Break { at: under, look });
+    for tick in first + 1..first + TICKS {
+        client.pump_until("the tick to draw near", |view| view.last_server_tick + AHEAD_TICKS >= tick);
+        last = client.send_input(tick, MoveInput::default());
+    }
+    client.pump_until("the inputs to be applied", |view| view.player.applied_seq >= last);
+
+    let stats = server.stats();
+    assert!(
+        (client.view().world.chunks_resident as usize) < window().len(),
+        "the window arrived before the inputs were applied, so nothing was held back"
+    );
+    assert_eq!((stats.inputs_late, stats.inputs_refused), (0, 0), "an input waited behind the chunk asks");
+    assert_eq!(stats.breaks_applied, 1, "the break was not applied: {:?}", stats.denials().collect::<Vec<_>>());
 }
 
 /// A client whose outbox is full misses the datagrams of that tick, counted; the digests then
@@ -620,11 +668,20 @@ mod roof {
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
-    /// every chunk, and the light it draws has held still; returns that light, and how long it took
-    /// from `since` to the last change.
-    fn settled_light(client: &mut ScriptedClient, server: &Server, what: &str, since: Instant) -> (u64, Duration) {
+    /// every chunk, and the light it draws has held still, at `expected` when that is known
+    /// beforehand; returns that light, and how long it took from `since` to the last change. Still,
+    /// so that no relight is left under way to count in what comes after. The step's limit counts
+    /// from the call, since the edits before it are a step of their own.
+    fn settled_light(
+        client: &mut ScriptedClient,
+        server: &Server,
+        what: &str,
+        since: Instant,
+        expected: Option<u64>,
+    ) -> (u64, Duration) {
         // Read once: each read waits for the sim's next tick, and the edits are all made by now.
         let truth: Vec<_> = lit_from().map(|column| (column, server.column_state(column))).collect();
+        let started = Instant::now();
         let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
         loop {
             client.view();
@@ -636,10 +693,16 @@ mod roof {
             }
             last = light;
             still += 1;
-            if still >= STILL_FRAMES {
+            if agreed && still >= STILL_FRAMES && expected.is_none_or(|expected| light.0 == expected) {
                 return (light.0, changed.duration_since(since));
             }
-            assert!(since.elapsed() < STEP_LIMIT, "the client did not settle after {what}");
+            assert!(
+                started.elapsed() < STEP_LIMIT,
+                "the client did not settle after {what}: it draws light {} where {expected:?} is expected, and \
+                 {} the server's heights and a mesh of every chunk",
+                light.0,
+                if agreed { "holds" } else { "does not yet hold" },
+            );
             std::thread::sleep(FRAME);
         }
     }
@@ -652,14 +715,14 @@ mod roof {
         for pos in followed() {
             client.want(pos);
         }
-        let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now());
+        let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now(), None);
         assert!(open > 0, "the surface is lit by the sky");
 
         let sent = |server: &Server| server.stats().connections[0].sent_bytes;
         let (before, started) = (sent(&server), Instant::now());
         lay_roof(&server, support::rock());
         let edited = started.elapsed();
-        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started);
+        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started, None);
         let roof_bytes = sent(&server) - before;
         assert!(roofed < open, "the roof darkens the surface");
         assert!(
@@ -677,10 +740,10 @@ mod roof {
         }
         let steady = server.stats().connections[0].sent_kbit_per_s_since(&steady_before);
 
+        // Taking the roof away lights the surface as it was.
         let started = Instant::now();
         lay_roof(&server, AIR);
-        let (reopened, _) = settled_light(&mut client, &server, "the sky open again", started);
-        assert_eq!(reopened, open, "taking the roof away lights the surface as it was");
+        settled_light(&mut client, &server, "the sky open again", started, Some(open));
 
         // What one edit costs the client's workers: the column's tops found anew and the chunks
         // its light reaches meshed again.
@@ -688,7 +751,7 @@ mod roof {
         let (columns_before, meshes_before) = jobs(&mut client);
         let started = Instant::now();
         server.edit(VoxelPos::new(0, ROOF_Y, 0), support::rock()).expect("the edit is allowed");
-        settled_light(&mut client, &server, "one voxel of roof", started);
+        settled_light(&mut client, &server, "one voxel of roof", started, None);
         let (columns_after, meshes_after) = jobs(&mut client);
         // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.
         let (columns_made, meshes_made) = (
@@ -822,7 +885,7 @@ const FRAME: Duration = Duration::from_micros(16_667);
 const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
 /// No system of the main thread takes longer in a frame (D-CBCY4M2MH23FPM7A), which the pump is
-/// held to here whole; an unoptimised build is held to a frame.
+/// held to here whole; a debug build is held to a frame.
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 
@@ -835,17 +898,20 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
     client.begin_world(&spec);
     client.look_from(start, radius);
+    client.take_input_latency();
     let filled =
-        client.pump_until("the first view", |view| view.world.view_chunks > 0 && is_drawn(&view.world)).as_secs_f64();
+        client.stand_until("the first view", |view| view.world.view_chunks > 0 && is_drawn(&view.world)).as_secs_f64();
     let first = client.view().world;
-    let fill = (client.pump_timing(), server.stats().busy);
+    let fill = (client.pump_timing(), server.stats().busy, Latency::of(client.take_input_latency()));
 
     let mut peak_kbit = 0;
     let mut last = (Instant::now(), server.stats().connections);
     let mut missing_at_step = Vec::new();
     let mut frame = |client: &mut ScriptedClient| {
+        client.walk_once_a_tick(MoveInput::default());
         let world = client.view().world;
         if last.0.elapsed() >= SAMPLE_EVERY {
             let now = server.stats().connections;
@@ -874,24 +940,29 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
 
     let world = client.view().world;
     let (pump, mesh, column) = (client.pump_timing(), client.mesh_timing(), client.column_timing());
+    let walking = Latency::of(client.take_input_latency());
     let stats = server.stop();
     println!(
         "walk: a view of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for \
-         (pump {}; tick work {}); then walked {WALKED_CHUNKS} chunks at {FRAMES_PER_CHUNK} frames each: chunks of \
+         (pump {}; tick work {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at {FRAMES_PER_CHUNK} frames each: chunks of \
          the view not drawn when each step ended {missing_at_step:?}, all drawn {frames_behind} frames after the \
          last; {} chunks let go, {} wanted and {} columns held at the end; pump {pump}; mesh jobs {mesh}; column \
-         jobs {column}; peak {peak_kbit} kbit/s; tick work {}; off-tick work {}; answers dropped {}",
+         jobs {column}; inputs applied after {walking}; peak {peak_kbit} kbit/s; tick work {}; off-tick work {}; \
+         answers dropped {}; inputs late {}, refused {}",
         first.view_chunks,
         client.session_bytes(),
         Tables::bytes(&spec).expect("the spec is accepted"),
         fill.0,
         fill.1,
+        fill.2,
         world.chunks_let_go,
         world.chunks_wanted,
         world.columns_held,
         stats.busy,
         stats.world_work,
         stats.answers_dropped,
+        stats.inputs_late,
+        stats.inputs_refused,
     );
     assert_eq!(world.wants_refused, 0, "the server follows what the shipped view wants");
     assert!(world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns);
@@ -1004,7 +1075,6 @@ fn eight_players_join_within_the_budget_as_strangers_and_as_known_players() {
 mod dig {
     use std::collections::BTreeSet;
 
-    use mork_core::build::Build;
     use mork_core::world::sky::UNTOUCHED;
 
     use super::*;
@@ -1144,6 +1214,17 @@ mod dig {
         assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");
     }
 
+    /// Pumps every player until each has heard the tick the newest of them has. Players joined one
+    /// after another, and waited, unpumped, while the ones after them joined and the ground was
+    /// generated: a client that many ticks behind stamps its inputs late and aims from a world
+    /// that has moved on, which is the test's staleness, not the server's.
+    fn pump_current(players: &mut [ScriptedClient]) {
+        let newest = players.iter_mut().map(|player| player.view().last_server_tick).max().unwrap_or(0);
+        for player in players {
+            player.pump_until("the player to hear the newest tick", |view| view.last_server_tick >= newest);
+        }
+    }
+
     /// The tick's cost of players who build at every tick, each in ground of its own.
     #[test]
     fn eight_players_building_at_every_tick_hold_the_tick_budget() {
@@ -1153,6 +1234,7 @@ mod dig {
         let placed = support::placed_block();
         let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| joined(&server, None, None).0).collect();
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
+        pump_current(&mut players);
 
         let (before, until, mut sent) = (server.stats(), Instant::now() + BUILDING, 0u64);
         while Instant::now() < until {
@@ -1173,12 +1255,14 @@ mod dig {
             .max()
             .unwrap_or(0);
         let slowest_shown = players.iter_mut().map(ScriptedClient::edit_timing).max_by_key(|shown| shown.p99_high_us);
+        let applied_after = Latency::of(players.iter_mut().flat_map(ScriptedClient::take_input_latency).collect());
         let stats = server.stop();
         let applied = stats.edits_applied - before.edits_applied;
         println!(
             "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
              {} ignored ({} held, denied {:?}); edits shown in the slowest replica {}; {busiest} kbit/s to the \
-             busiest; tick work {}; off-tick work {}; inputs late {}, refused {}; {} missed ticks",
+             busiest; tick work {}; off-tick work {}; inputs applied after {applied_after}; inputs late {}, \
+             refused {}; {} missed ticks",
             stats.builds_ignored(),
             stats.builds_held,
             stats.denials().filter(|&(_, denied)| denied > 0).collect::<Vec<_>>(),

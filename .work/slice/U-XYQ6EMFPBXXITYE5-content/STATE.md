@@ -42,10 +42,12 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-An Opus worker is on branch slice/content in its own worktree, following this unit's plan: first the names proposal from skelly's mod partitioning (to /opt/coding/share/mork/content/names-proposal.md, which the lead puts to the owner), then the pure split of core/src/content.rs, then the rest. Fit and task/input-stream are open and touch mesh.rs, terrain.c and placeable.
+Owner's calls all applied (Harvest, Log). Agent work: key the body per kind in each kind's entry; brick to a new mork.building-blocks; mork.deadvox.worldgen to mork.deadvox.site-generation; test set must not lean on shipped actors.json and movement.json; measure content load time alone; Windows build on CI's windows job; prefix BlockId in the C header; kind 0 spawns to player_kind; the mesh job's 8 % on rob1 found or backlogged as perf. Then a Fable review; merges last, after fit.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- slice/content at e2edd48 (unreviewed, unmerged): blocks keyed pack:name and numbered by sorted name, worldgen takes blocks by role, actor kinds keyed with a model, player kind apart; an overlay adds a block with no code change (tools/content/tests/new_block.rs); structural identity test passes (schema 4); suite 106 s of 120 s (one load-noise failure of the fresh-chunk edits test, passed on rerun), check 9 s; world unchanged (same box hashed by bare names gives the old pin)
+- rob1 before (main 814ac09) and after, governor performance in both: GPU frame p99 6.4-6.5 ms both, terrain GPU p99 5.2 ms both, memory 134.2 to 134.4 MB, server block +232 B, chunk generation p50 78 to 83 us, client mesh job p50 536-560 to 584-608 us (about 8 %, unexplained, off the main thread); logs under /opt/coding/share/mork/content/
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,9 +56,16 @@ An Opus worker is on branch slice/content in its own worktree, following this un
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: no budget moved; frame, terrain GPU and memory match main within noise; mesh job p50 about 8 % higher on rob1, cause not found. Candidates: bundle.sh prints its folder on stdout, so every step inside it sends its own output to stderr; a core constant used in a struct crossing the C API must be MORK_-prefixed and re-declared in capi with an assertion.
+- [ ] backlog: the branch still spawns kind 0 in tests and defaults (server/src/sim.rs:920, :996, server/src/actors.rs:88, :148, server/src/block.rs:158), now bogling; go through player_kind (Fable sheet review)
+- [ ] decision: confirm roles.walls, a positional list in peer-shared worldgen content, as the exception D-4E4CXEBLW34HYYGO allows against D-KXNRJ3JUHPPXMNEZ's wording
+- [ ] decision: (owner, sheet 2026-12-07-identity-content) the body (movement, size, eye, reach) is keyed per actor kind now, in each kind's entry; pre-pre-alpha needs no save compatibility
+- [ ] decision: (owner) packs follow skelly's partition: brick moves to a new mork.building-blocks; mork.deadvox.worldgen becomes mork.deadvox.site-generation
+- [ ] decision: (owner, follow-up sheet, after weighing authored numbers) numbering stays sorted by name, D-KXNRJ3JUHPPXMNEZ stands
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 design pass and an Opus review of its calls done; the review corrected facts, moved the unread values to slices 10 and 12, and added the schema-conventions and test-content calls; notes for the slice: pin worldgen by block name, a declared maximum of block kinds, integers past 2^53 as strings, rsjsonnet 0.5.1 or go-jsonnet as the evaluator, the 5c cache key (structural identity or digest) is open
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 owner answered the content sheet: every call as recommended; decisions D-KXNRJ3JUHPPXMNEZ, D-4E4CXEBLW34HYYGO, D-4YGMDV6C6WHJW46H, D-4LRBHAGACUTIZZP6; no base:zombie, names derive from skelly's mod partitioning
+- 2026-12-07 owner answered 2026-12-07-identity-content: key the body per kind now (in the kind's entry), follow skelly (brick to mork.building-blocks, worldgen to site-generation; no save compatibility needed pre-pre-alpha); questioned the sorted numbering rule, preferring authored numbers: follow-up sheet

@@ -10,7 +10,7 @@ use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream, Trans
 use super::tls::{SERVER_NAME, client_config};
 use super::trust::Credential;
 use super::{Failure, MorkFailure, read_message, socket, write_message};
-use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION};
+use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, actors_in};
 use crate::world::ChunkPos;
 
 /// A session whose client stopped reading its control stream. It stays open until it is dropped
@@ -46,11 +46,39 @@ pub async fn join_and_stall(
     window: u32,
     wants: impl IntoIterator<Item = ChunkPos>,
 ) -> Result<Stalled, Failure> {
-    let failed = |_| Failure(MorkFailure::Connect);
-    let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
     let mut transport = TransportConfig::default();
     transport.stream_receive_window(VarInt::from_u32(window));
-    // The server's idle timeout must not be what ends a stalled session.
+    let mut welcomed = welcome(address, player, transport).await?;
+    for pos in wants {
+        write_message(&mut welcomed.send, &Message::Want { pos, full: true }, &mut welcomed.bytes).await?;
+    }
+    Ok(Stalled {
+        connection: welcomed.connection,
+        _streams: (welcomed.send, welcomed.recv),
+        _endpoint: welcomed.endpoint,
+    })
+}
+
+/// A session past its welcome, its control stream not read again.
+struct Welcomed {
+    connection: Connection,
+    send: SendStream,
+    recv: RecvStream,
+    endpoint: Endpoint,
+    bytes: Vec<u8>,
+    /// The tick the server said the client joins on.
+    tick: u64,
+}
+
+/// Says hello and joins the server at `address` as `player`, on a connection with `transport`.
+async fn welcome(
+    address: SocketAddr,
+    player: &Credential,
+    mut transport: TransportConfig,
+) -> Result<Welcomed, Failure> {
+    let failed = |_| Failure(MorkFailure::Connect);
+    let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
+    // The server's idle timeout must not be what ends a misbehaving session.
     transport.keep_alive_interval(Some(Duration::from_millis(500)));
     let mut config = client_config(player);
     config.transport_config(Arc::new(transport));
@@ -63,11 +91,77 @@ pub async fn join_and_stall(
         return Err(Failure(MorkFailure::Protocol));
     };
     write_message(&mut send, &Message::Join, &mut bytes).await?;
-    let Message::Welcome { .. } = read_message(&mut recv, &mut bytes).await? else {
+    let Message::Welcome { tick, .. } = read_message(&mut recv, &mut bytes).await? else {
         return Err(Failure(MorkFailure::Protocol));
     };
-    for pos in wants {
-        write_message(&mut send, &Message::Want { pos, full: true }, &mut bytes).await?;
+    Ok(Welcomed { connection, send, recv, endpoint, bytes, tick })
+}
+
+/// A welcomed session that writes its input stream as a test tells it to, bytes no client of this
+/// core would send among them.
+pub struct InputWriter {
+    connection: Connection,
+    inputs: SendStream,
+    /// Held so that the control stream stays open: only the input stream misbehaves.
+    _streams: (SendStream, RecvStream),
+    _endpoint: Endpoint,
+    /// The tick the server said the client joins on.
+    pub joined_tick: u64,
+    bytes: Vec<u8>,
+}
+
+/// Joins the server at `address` as `player` and opens the input stream, writing nothing on it yet.
+pub async fn join_with_inputs(address: SocketAddr, player: &Credential) -> Result<InputWriter, Failure> {
+    let welcomed = welcome(address, player, TransportConfig::default()).await?;
+    let inputs = welcomed.connection.open_uni().await?;
+    Ok(InputWriter {
+        connection: welcomed.connection,
+        inputs,
+        _streams: (welcomed.send, welcomed.recv),
+        _endpoint: welcomed.endpoint,
+        joined_tick: welcomed.tick,
+        bytes: welcomed.bytes,
+    })
+}
+
+impl InputWriter {
+    /// Writes `message` on the input stream, whatever it is.
+    pub async fn send(&mut self, message: &Message) -> Result<(), Failure> {
+        write_message(&mut self.inputs, message, &mut self.bytes).await.map(drop)
     }
-    Ok(Stalled { connection, _streams: (send, recv), _endpoint: endpoint })
+
+    /// Writes `bytes` on the input stream as they are.
+    pub async fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        self.inputs.write_all(bytes).await?;
+        Ok(())
+    }
+
+    /// Ends the input stream as a stream ends when its writer is done.
+    pub fn finish(&mut self) {
+        let _ = self.inputs.finish();
+    }
+
+    /// Abandons the input stream, as a writer does that gives up on it.
+    pub fn reset(&mut self) {
+        let _ = self.inputs.reset(VarInt::from_u32(0));
+    }
+
+    /// The `applied_seq` of the next `Actors` the server sends, from which a test reads what of
+    /// its inputs the sim took. `None` once the connection has ended.
+    pub async fn next_applied_seq(&self) -> Option<u32> {
+        loop {
+            let datagram = self.connection.read_datagram().await.ok()?;
+            if let Some((header, _)) = actors_in(&datagram) {
+                return Some(header.applied_seq);
+            }
+        }
+    }
+
+    /// How the server closed the session, waiting for it to.
+    pub async fn closed_with(&self) -> Option<CloseCode> {
+        match self.connection.closed().await {
+            ConnectionError::ApplicationClosed(closed) => CloseCode::from_code(closed.error_code.into_inner()),
+            _ => None,
+        }
+    }
 }

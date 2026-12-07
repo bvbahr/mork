@@ -3,8 +3,10 @@
 //! `CountingAllocator` is the global allocator of a test binary that asserts what a stretch of code
 //! allocates (D-PSG42SGCEEZ762OS): everything mork owns lives in blocks sized up front, so steady
 //! play must not grow the heap, and the API thread must not touch it at all. A binary installs it
-//! with `#[global_allocator] static COUNTING: CountingAllocator = CountingAllocator;`, and runs its
-//! tests one at a time, since the process's counts are shared by every thread in it. A test that
+//! with `#[global_allocator] static COUNTING: CountingAllocator = CountingAllocator;`. The counts are
+//! the process's, shared by every thread in it, so each test needs the process to itself: the
+//! suite's runner gives every test one (`.config/nextest.toml`), and a run of such a binary by
+//! itself needs `--test-threads 1`. A test that
 //! judges the server's kinds of thread apart names their prefixes with `name_groups` and reads
 //! each group's counts; the threads are told apart by name because the code under test starts them.
 //!

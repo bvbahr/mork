@@ -31,6 +31,12 @@ must_use_candidate = "allow"
 # servers of their ticks while clients mesh. Debug assertions and overflow checks stay on.
 opt-level = 2
 
+[profile.dev.package.mork-server]
+# The same for the server's own tick work: an edit unoptimised costs more than its share of the
+# tick, so a full desk overruns the tick the tests hold it to. Debug assertions and overflow checks
+# stay on.
+opt-level = 2
+
 [profile.release]
 # Line tables make the panic hook's backtrace readable.
 debug = "line-tables-only"

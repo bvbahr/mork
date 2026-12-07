@@ -17,9 +17,10 @@ const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
 const LOOK_SCALE: f32 = i16::MAX as f32;
 
 /// The way an actor looks as it aims, in whole numbers, as a build carries it. The client aims
-/// along the look it sends and the server judges along the look it receives, so the two walk one
-/// ray to the bit: what is made of the parts is only arithmetic IEEE rounds exactly, which no
-/// platform's trigonometry enters.
+/// along the look it sends and the server judges along the look it receives, each from where the
+/// actors frame told the client the actor stands (`protocol::told_position`), so that from one
+/// position the two walk one ray to the bit: what is made of the parts is only arithmetic IEEE
+/// rounds exactly, which no platform's trigonometry enters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look([i16; 3]);
 

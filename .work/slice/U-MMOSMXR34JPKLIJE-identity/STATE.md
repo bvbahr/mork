@@ -26,9 +26,6 @@ Out: TODO
 TODO: what is already true, what must stay true, resources available.
 
 
-## Next
-Merged and pushed. Open: the owner's sheet /opt/coding/share/mork/drive-calls/2026-12-07-identity.ask.json (full table, key folder, changed key, old character), each answer one seam; four should-fixes from the re-check are harvested as backlog and go into one follow-up task when a slot frees. Then finalize.
-
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Branch slice/identity at 4926774 (4 commits): suite 114 s of 120 s on a loaded host, check 9 s; shots trust.png, untrusted.png, changed.png, refused.png under /opt/coding/share/mork/identity/
@@ -79,7 +76,17 @@ Merged and pushed. Open: the owner's sheet /opt/coding/share/mork/drive-calls/20
 - [ ] backlog: a replaced session's screen shows the generic connection-ended text; only the log says why
 - [ ] backlog: 11b must add the live session's ticks when it flushes a character's play time
 - [ ] perf: join, landing, memory and connect-to-playable unchanged on a quiet rob1; a character costs 96 B; not done: one client's handshake alone; gaps: seat size 2.86 MB, strangers' welcome 60 to 155 ms after dig, launch-to-first-frame 4.3 s of 3 from before
+- [ ] decision: (owner, sheet 2026-12-07-identity-content) the full-table replacement rule stands; slice 11b adds a way out of a table full of kept characters
+- [ ] backlog: slice 11b releases kept characters from a full table (longest-idle kept character goes, or an operator drop), so honest use cannot lock a server (owner, sheet 2026-12-07-identity-content)
+- [ ] decision: (owner) the player's key and known_servers stay in the data folder
+- [ ] decision: (owner) a changed server key is still refused; the known-servers screen gains a deliberate 'forget this server', after which the player is asked afresh; goes into the identity follow-up task
+- [ ] decision: (owner) no recovery of a lost key's character: D-PGXHPDFUMPM7NPDX stands
+- [ ] decision: (owner) one key for all servers; D-PGXHPDFUMPM7NPDX records the correlation consequence
+- [ ] decision: (owner) the newest session of a player takes over
+- [ ] decision: (owner, follow-up sheet) character capacity stays 256 for LAN play, revisited with 11b; a character's lookup index waits with it
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
+- 2026-12-07 owner answered 2026-12-07-identity-content: full table as built with a way out in 11b (asked why capacity is not larger), data folder, forget-this-server on the known-servers screen, no recovery, one key, newest wins
+- 2026-12-07 drive: the follow-up work runs as task/identity-followups U-FPWSKKQDE6TOIL5N; after it, record the decisions and finalize
