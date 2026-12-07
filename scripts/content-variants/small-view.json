@@ -1,1 +1,1 @@
-{ "client.json": { "visit": { "chunks": { "radius": 2 } } } }
+{ "client.json": { "world": { "view": { "horizontal_m": 16, "vertical_m": 16 } } } }

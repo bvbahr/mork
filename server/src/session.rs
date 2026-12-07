@@ -195,12 +195,9 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
                 pacer.rest(Instant::now(), session.traffic().sent_bytes);
                 paying = true;
             }
-            if pacer.due() <= Instant::now() {
-                // What the wire has carried since the last answer may put this one off. It is read
-                // only once the answer is due: right after a send the wire has not carried it yet.
-                pacer.observe(session.traffic().sent_bytes);
-            }
-            if pacer.due() <= Instant::now() {
+            // What the wire has carried since the last answer may put this one off.
+            pacer.observe(Instant::now(), || session.traffic().sent_bytes);
+            if pacer.is_due(Instant::now()) {
                 match deliver(session, lane, at).await {
                     Ok(Some(sent)) => {
                         shared.stats.chunk_served(sent as u64);
@@ -242,28 +239,55 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<Option
         slot.pass_to(Phase::Done);
         return Ok(None);
     }
-    let message = {
+    let (message, chunk) = {
         let mut answer = slot.answer();
-        match answer.kind {
+        let message = match answer.kind {
             AnswerKind::Refused(reason) => Message::Refused { pos: answer.pos, reason },
             AnswerKind::ColumnRefused(reason) => Message::ColumnRefused { column: answer.pos.column(), reason },
-            AnswerKind::Generate { .. } | AnswerKind::Edited => Message::ChunkState {
+            AnswerKind::Generate { full: false } => {
+                Message::ChunkState { pos: answer.pos, state: answer.state, payload: Vec::new() }
+            }
+            AnswerKind::Generate { full: true } | AnswerKind::Edited => Message::ChunkState {
                 pos: answer.pos,
                 state: answer.state,
-                payload: std::mem::take(&mut answer.payload),
+                payload: std::mem::take(&mut lane.chunk(answer.chunk.expect("it carries blocks")).encoded),
             },
             AnswerKind::Column => Message::ColumnState {
                 column: answer.pos.column(),
                 state: answer.state,
-                payload: std::mem::take(&mut answer.payload),
+                payload: std::mem::take(&mut answer.heights),
             },
-        }
+        };
+        (message, answer.chunk)
     };
-    let sent = session.send(&message).await;
-    if let Message::ChunkState { payload, .. } | Message::ColumnState { payload, .. } = message {
-        // The slot keeps the buffer it was built with.
-        slot.answer().payload = payload;
-    }
+    let lent = Lent { lane, at, chunk, message };
+    let sent = session.send(&lent.message).await;
+    drop(lent);
     slot.pass_to(Phase::Done);
     sent.map(Some)
+}
+
+/// An answer's message on its way to the client, with the buffer lent to it from its slot or its
+/// chunk buffer. However the message is done with, sent or dropped with a session that ends while
+/// the send waits, the buffer goes back to where it was lent from, keeping its capacity: the
+/// next answer there is built without allocating.
+struct Lent<'a> {
+    lane: &'a Lane,
+    at: usize,
+    chunk: Option<u32>,
+    message: Message,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        match (&mut self.message, self.chunk) {
+            (Message::ChunkState { payload, .. }, Some(chunk)) => {
+                self.lane.chunk(chunk).encoded = std::mem::take(payload);
+            }
+            (Message::ColumnState { payload, .. }, _) => {
+                self.lane.answers[self.at].answer().heights = std::mem::take(payload);
+            }
+            _ => {}
+        }
+    }
 }

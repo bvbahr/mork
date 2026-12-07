@@ -38,6 +38,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::MoveInput;
 use mork_core::panic_hook;
+use mork_core::replica::MorkViewShape;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
@@ -850,7 +851,7 @@ pub unsafe extern "C" fn mork_core_unwant_chunk(core: *mut MorkCore, x: i32, y: 
 }
 
 /// Says where the client looks from, the chunk at chunk coordinates (x, y, z), and that it sees
-/// `radius` chunks each way. The chunks the session holds follow from then on, a part of the way
+/// `shape` chunks from there. The chunks the session holds follow from then on, a part of the way
 /// each pump: the nearest that are missing are asked for first, and when the session has no room
 /// for one, the chunk farthest outside the view is let go. The view's world stats say how much of
 /// it is held. A client that looks from somewhere leaves `mork_core_want_chunk` and
@@ -860,9 +861,15 @@ pub unsafe extern "C" fn mork_core_unwant_chunk(core: *mut MorkCore, x: i32, y: 
 /// `core` must be null or a handle from `mork_core_init`.
 #[must_use = "a refusal means the view was not taken"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_look_from(core: *mut MorkCore, x: i32, y: i32, z: i32, radius: u32) -> MorkResult {
+pub unsafe extern "C" fn mork_core_look_from(
+    core: *mut MorkCore,
+    x: i32,
+    y: i32,
+    z: i32,
+    shape: MorkViewShape,
+) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
-    unsafe { enter(core, |api| api.look_from(ChunkPos::new(x, y, z), radius)) }
+    unsafe { enter(core, |api| api.look_from(ChunkPos::new(x, y, z), shape)) }
 }
 
 /// Tells the server what the player wants for server tick `tick`: `forward` and `strafe` from -127

@@ -8,12 +8,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
 use mork_core::content::{ServerContent, ServerWorldContent};
-use mork_core::world::worldgen::Generator;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
 use crate::gate::Gate;
-use crate::generation::Jobs;
+use crate::generation::{Jobs, Workshop};
 use crate::lane::Lane;
 use crate::residency::Loads;
 use crate::server::ServerOptions;
@@ -101,7 +100,7 @@ impl Shared {
 pub(crate) struct Block {
     pub(crate) shared: Arc<Shared>,
     pub(crate) sim: Sim,
-    pub(crate) generators: Vec<Generator>,
+    pub(crate) workshops: Vec<Workshop>,
 }
 
 impl Block {
@@ -110,18 +109,18 @@ impl Block {
         Self {
             shared: Arc::new(Shared::new(options)),
             sim: Sim::new(content, options.blocks),
-            generators: (0..content.world.generation_threads).map(|_| Generator::new()).collect(),
+            workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect(),
         }
     }
 
     /// The bytes `allocate` takes from the heap for `content`: a function of its capacities alone.
     pub(crate) fn bytes(content: &ServerContent) -> usize {
-        Shared::bytes(content) + Sim::heap_bytes(content) + generators_bytes(&content.world)
+        Shared::bytes(content) + Sim::heap_bytes(content) + workshops_bytes(&content.world)
     }
 }
 
-fn generators_bytes(world: &ServerWorldContent) -> usize {
-    world.generation_threads as usize * (size_of::<Generator>() + Generator::heap_bytes())
+fn workshops_bytes(world: &ServerWorldContent) -> usize {
+    world.generation_threads as usize * (size_of::<Workshop>() + Workshop::heap_bytes())
 }
 
 /// Options of the shipped content, as `change` leaves it.
@@ -177,7 +176,8 @@ mod tests {
     type Change = fn(&mut ServerContent);
 
     /// Each capacity that sizes the block, changed alone.
-    const CAPACITIES: [(&str, Change); 15] = [
+    const CAPACITIES: [(&str, Change); 16] = [
+        ("chunk_answers_in_flight", |content| content.capacity.chunk_answers_in_flight += 1),
         ("loads_in_flight", |content| content.capacity.loads_in_flight += 1),
         ("actors", |content| content.capacity.actors += 1),
         ("characters", |content| content.capacity.characters += 1),

@@ -71,10 +71,65 @@ impl<'a, T: Copy> Stack<'a, T> {
     }
 }
 
+/// Records, by their numbers below a bound, that have work waiting: each is listed once however
+/// often it is put down, so the list has room for every record and taking it is bounded by them.
+pub struct Worklist<'a> {
+    stack: Stack<'a, u32>,
+    listed: &'a mut [bool],
+}
+
+impl<'a> Worklist<'a> {
+    /// An empty list of the records numbered below `records`.
+    pub fn new(arena: &Arena<'a>, records: usize) -> Result<Self, Full> {
+        Ok(Self { stack: Stack::new(arena, records, 0)?, listed: arena.slice(records, false)? })
+    }
+
+    pub fn len(&self) -> usize {
+        self.stack.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stack.is_empty()
+    }
+
+    pub fn contains(&self, record: u32) -> bool {
+        self.listed[record as usize]
+    }
+
+    /// Lists the record, unless it is listed already.
+    pub fn put(&mut self, record: u32) {
+        if !std::mem::replace(&mut self.listed[record as usize], true) {
+            self.stack.push(record);
+        }
+    }
+
+    /// The record put down last, which is listed no longer.
+    pub fn take(&mut self) -> Option<u32> {
+        let record = self.stack.pop()?;
+        self.listed[record as usize] = false;
+        Some(record)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::actors::arena::OwnedBlock;
+
+    #[test]
+    fn a_record_is_listed_once_until_it_is_taken() {
+        let mut block = OwnedBlock::new(256);
+        let arena = block.arena();
+        let mut list = Worklist::new(&arena, 4).expect("room");
+        for record in [2, 3, 2, 3, 2] {
+            list.put(record);
+        }
+        assert_eq!((list.len(), list.contains(2), list.contains(0)), (2, true, false));
+        assert_eq!((list.take(), list.contains(3)), (Some(3), false));
+        list.put(3);
+        assert_eq!((list.take(), list.take(), list.take()), (Some(3), Some(2), None));
+        assert!(list.is_empty());
+    }
 
     #[test]
     fn gives_back_the_last_pushed_and_keeps_order_through_removals() {

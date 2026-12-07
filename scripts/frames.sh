@@ -35,6 +35,7 @@ frames_software_renderers='llvmpipe|softpipe|swrast'
 frames_reported='mark launch-to-init:
 mark launch-to-first-frame:
 mark connect-to-first-chunk:
+mark connect-to-near-view:
 mark connect-to-playable:
 memory process frozen:
 memory ui frozen:

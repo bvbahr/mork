@@ -18,6 +18,7 @@ use mork_core::protocol::{
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec::MAX_ENCODED_BYTES;
+use mork_core::world::sky::MAX_HEIGHTS_BYTES;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos};
 use tokio::sync::Notify;
@@ -154,14 +155,34 @@ pub(crate) enum AnswerKind {
     ColumnRefused(Refusal),
 }
 
-/// The contents of an answer slot: the chunk's blocks, built in place, and its encoding.
+/// The contents of an answer slot: what the answer says, and the bytes it carries. Most answers
+/// carry no blocks, so those that do borrow one of the lane's chunk buffers.
 pub(crate) struct Answer {
     /// What the answer is of; for a column's, the chunk at the column's key.
     pub(crate) pos: ChunkPos,
     pub(crate) kind: AnswerKind,
     pub(crate) state: ChunkState,
+    /// A column's heights, encoded by the sim.
+    pub(crate) heights: Vec<u8>,
+    /// The chunk buffer the answer is built in, for a kind that carries blocks.
+    pub(crate) chunk: Option<u32>,
+}
+
+/// A chunk's blocks and their encoding, lent to one answer at a time: whoever holds the answer
+/// holds the buffer.
+pub(crate) struct ChunkBuffer {
     pub(crate) blocks: Box<Blocks>,
-    pub(crate) payload: Vec<u8>,
+    pub(crate) encoded: Vec<u8>,
+}
+
+impl ChunkBuffer {
+    fn new() -> Self {
+        Self { blocks: air(), encoded: Vec::with_capacity(MAX_ENCODED_BYTES) }
+    }
+
+    const fn bytes() -> usize {
+        size_of::<Mutex<Self>>() + size_of::<Blocks>() + MAX_ENCODED_BYTES
+    }
 }
 
 /// One chunk answer in flight. The phase says whose it is, so the lock around its contents is
@@ -188,10 +209,14 @@ impl AnswerSlot {
                 pos: ChunkPos::new(0, 0, 0),
                 kind: AnswerKind::Edited,
                 state: ChunkState { version: 0, hash: 0 },
-                blocks: air(),
-                payload: Vec::with_capacity(MAX_ENCODED_BYTES),
+                heights: Vec::with_capacity(MAX_HEIGHTS_BYTES),
+                chunk: None,
             }),
         }
+    }
+
+    const fn bytes() -> usize {
+        size_of::<Self>() + MAX_HEIGHTS_BYTES
     }
 
     pub(crate) fn phase(&self) -> Phase {
@@ -233,6 +258,8 @@ pub(crate) struct Lane {
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
     pub(crate) outbox: Spsc<Datagram>,
     pub(crate) answers: Box<[AnswerSlot]>,
+    /// The buffers the answers that carry blocks are built in, which the sim lends.
+    pub(crate) chunks: Box<[Mutex<ChunkBuffer>]>,
     /// There is something for the network task: datagrams or a deliverable answer.
     pub(crate) wake: Notify,
     /// The sim has taken from a ring, so a network task holding one of its asks back may try
@@ -257,6 +284,7 @@ impl Lane {
             moves: Spsc::new(capacity.input_ring as usize),
             outbox: Spsc::new(capacity.outbox as usize),
             answers: (0..capacity.answers_in_flight).map(|_| AnswerSlot::new()).collect(),
+            chunks: (0..capacity.chunk_answers_in_flight).map(|_| Mutex::new(ChunkBuffer::new())).collect(),
             wake: Notify::new(),
             want_room: Notify::new(),
             move_room: Notify::new(),
@@ -273,7 +301,13 @@ impl Lane {
             + Spsc::<Want>::bytes(capacity.input_ring as usize)
             + Spsc::<Move>::bytes(capacity.input_ring as usize)
             + Spsc::<Datagram>::bytes(capacity.outbox as usize)
-            + capacity.answers_in_flight as usize * (size_of::<AnswerSlot>() + size_of::<Blocks>() + MAX_ENCODED_BYTES)
+            + capacity.answers_in_flight as usize * AnswerSlot::bytes()
+            + capacity.chunk_answers_in_flight as usize * ChunkBuffer::bytes()
+    }
+
+    /// The chunk buffer `at`, for whoever holds the answer it is lent to.
+    pub(crate) fn chunk(&self, at: u32) -> MutexGuard<'_, ChunkBuffer> {
+        self.chunks[at as usize].lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
     fn ticker(&self) -> MutexGuard<'_, Option<Ticker>> {

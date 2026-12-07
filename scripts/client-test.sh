@@ -20,6 +20,9 @@ runner=""
 [ "$variant" = windows ] && runner="env MORK_PLAIN_UDP=1 wine"
 client=$(client_binary "$variant")
 server=$(server_binary "$variant")
+# A visit ends once the client holds all its view, and the shipped view takes longer to fill than
+# these scenarios, which are about how a session starts and ends, have: they see a small one.
+small_view=$(content_variant small-view)
 
 # A scenario that fails must not leave its server, or the client it is to kill, behind.
 server_pid=""
@@ -68,7 +71,8 @@ run_client() {
     name=$1
     shift
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" --identity "$(player "$name")" "$@" "$server_addr" > "$run_dir/client-$name.log" 2>&1 \
+    timeout 60 $runner "$client" --content "$small_view" --identity "$(player "$name")" "$@" "$server_addr" \
+        > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
         || { echo "FAIL: client $name did not report OK" >&2; return 1; }

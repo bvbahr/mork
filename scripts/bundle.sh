@@ -19,15 +19,15 @@ mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$(variant_dir linux)/world-test" "$(world_identity linux)" "$(client_identity linux)" "$bundle/out/linux/"
 cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/release/"
 cp -R "$here/content" "$bundle/content"
+# Derived here, as the target has no node to derive it with.
+content_variant_derive small-view "$bundle/out"
 # Unpacked here, as the target has no toolchain to unpack them with.
 [ -f "$assets_dir/.unpacked" ] || { echo "bundle: no unpacked assets in $assets_dir; mise run test unpacks them" >&2; exit 1; }
 cp -R "$assets_dir" "$bundle/out/assets"
-for script in env.sh stamp.sh bench.sh frames.sh frame.sh frame-far.sh play.sh crowd.sh dig.sh ui-screen.sh client-test.sh world.sh bundle-run.sh; do
+for script in env.sh stamp.sh bench.sh frames.sh frame.sh frame-unsynced.sh play.sh crowd.sh dig.sh ui-screen.sh client-test.sh world.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
 cp -R "$here/scripts/test-content" "$here/scripts/test-content-skewed" "$bundle/scripts/"
-# The content variant frame-far.sh takes, derived here, as the target has no node to derive it with.
-content_variant_derive far-view "$bundle/out"
 
 {
     echo "$identity"
