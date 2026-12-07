@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Stopped for a harness restart (2026-12-07); no worker is running. Branch slice/fit is at 1f4b907 (4 commits) in worktree .claude/worktrees/agent-a6f05051b4c581bff; the tip has had no full suite or check run, and its scripts/bundle.sh change no deploy. Uncommitted there: content/view.json gains a fourth camera view, horizon (eye 40 m up, looking 90 m out), unverified, added because the three scenario views barely show terrain past 48 m. To do, with a brief to a fresh worker in that worktree: verify the horizon view and take seam shots; remeasure frame-unsynced on a quiet rob1; run frame and world on rob1 with the straight-line walk and no-allocation checks (criterion 4); full suite and check on the tip (the suite took 186 s at 7855c60, 1f4b907 should bring it to about 95 s, unverified); check mesh pages used against mesh_pages_per_column 72; occlusion culling not started, the numbers so far did not need it. Owner calls to gate at the end: connect-to-playable is 16-17 s against 5 s (playable waits for all 14157 chunks on 2 workers), the session block grew from 22 MiB to 138 MB, and the far terrain's look once horizon shots exist.
+A worker continues on slice/fit in worktree .claude/worktrees/agent-a6f05051b4c581bff: the horizon view and seam shots, a quiet-rob1 remeasure, frame and world on rob1 for criterion 4, the suite and check on the tip, mesh pages used against 72. Owner calls to gate at the end: connect-to-playable 16-17 s against 5 s, the session block at 138 MB from 22 MiB, the far terrain's look.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
