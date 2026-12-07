@@ -18,8 +18,22 @@
 #include <unistd.h>
 #endif
 
+#include "platform.h"
+
 constexpr size_t PATH_CAPACITY = 512;
 
+#ifdef _WIN32
+/* As the wide call that opens it takes it, made ready before any crash. */
+static wchar_t log_path[PATH_CAPACITY];
+
+/* Keeps a copy of the path for the handler; none, so no record, when it does not fit. */
+static void remember_path(const char *path)
+{
+    if (!windows_wide(path, log_path, (int)PATH_CAPACITY)) {
+        log_path[0] = L'\0';
+    }
+}
+#else
 static char log_path[PATH_CAPACITY];
 
 /* Keeps a copy of the path for the handler, cut short if it does not fit. */
@@ -32,6 +46,7 @@ static void remember_path(const char *path)
     memcpy(log_path, path, length);
     log_path[length] = '\0';
 }
+#endif
 
 /* Everything below runs inside a crash handler: only async-signal-safe calls, no stdio, no malloc. */
 
@@ -59,8 +74,9 @@ static void write_all(HANDLE file, const char *text)
 
 static void write_record(const char *what, uint64_t code, uint64_t address)
 {
-    HANDLE file = CreateFileA(log_path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = log_path[0] == L'\0' ? INVALID_HANDLE_VALUE
+                                       : CreateFileW(log_path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                                                     OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file != INVALID_HANDLE_VALUE) {
         char number[21];
         write_all(file, "mork-client FATAL ");

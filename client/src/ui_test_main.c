@@ -320,7 +320,7 @@ static bool quoted_after(const char *line, const char *marker, char *out, size_t
    call: the VM runs a fast call only in an environment marked safe, which the script's is not. */
 static void test_builtins(const char *builtins_path)
 {
-    FILE *file = fopen(builtins_path, "r");
+    FILE *file = open_file(builtins_path, "r");
     if (!check(file != nullptr, "Luau's built-ins at %s can be read", builtins_path)) {
         return;
     }
@@ -434,7 +434,7 @@ static void test_types(const char *content_dir)
     char path[LINE_BYTES];
     snprintf(path, sizeof path, "%s/ui/types.luau", content_dir);
     static char types[64 * 1024];
-    FILE *file = fopen(path, "rb");
+    FILE *file = open_file(path, "rb");
     size_t bytes = file != nullptr ? fread(types, 1, sizeof types - 1, file) : 0;
     if (file != nullptr) {
         fclose(file);
@@ -635,7 +635,7 @@ typedef struct Case {
 
 static bool read_case(const char *path, Case *out)
 {
-    FILE *file = fopen(path, "rb");
+    FILE *file = open_file(path, "rb");
     if (!check(file != nullptr, "the case %s can be read", path)) {
         return false;
     }
@@ -822,6 +822,10 @@ static void test_no_allocation_after_start(void)
 
 int main(int argc, char **argv)
 {
+    if (!utf8_arguments(&argc, &argv)) {
+        fprintf(stderr, "the arguments are not text\n");
+        return 2;
+    }
     if (argc < 3) {
         fprintf(stderr, "usage: %s <content dir> <Luau's Compiler/src/Builtins.cpp> <case.luau>...\n", argv[0]);
         return 2;

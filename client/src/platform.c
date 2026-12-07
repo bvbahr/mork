@@ -11,8 +11,9 @@
 #ifdef _WIN32
 #include <malloc.h>
 #include <windows.h>
-/* After windows.h, which it builds on. */
+/* After windows.h, which they build on. */
 #include <psapi.h>
+#include <shellapi.h>
 #else
 #include <sys/stat.h>
 #include <time.h>
@@ -64,14 +65,95 @@ void block_free(void *block)
 #endif
 }
 
+#ifdef _WIN32
+/* Windows names files in UTF-16 and gives the ANSI calls its text in a code page, which loses
+   whatever that page lacks; the client's text is UTF-8 throughout, as the core's is, and meets
+   Windows only through the wide calls, here. */
+
+bool windows_wide(const char *text, wchar_t *out, int capacity)
+{
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, capacity) > 0;
+}
+
+/* `text` as UTF-16, which the caller frees; nullptr when it is not UTF-8. */
+static wchar_t *wide_copy(const char *text)
+{
+    int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, nullptr, 0);
+    wchar_t *wide = units > 0 ? malloc((size_t)units * sizeof *wide) : nullptr;
+    if (wide != nullptr && !windows_wide(text, wide, units)) {
+        free(wide);
+        wide = nullptr;
+    }
+    return wide;
+}
+
+/* `wide` as UTF-8, which the caller frees; nullptr when it is not UTF-16. */
+static char *utf8_copy(const wchar_t *wide)
+{
+    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
+    char *text = bytes > 0 ? malloc((size_t)bytes) : nullptr;
+    if (text != nullptr
+        && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, bytes, nullptr, nullptr) != bytes) {
+        free(text);
+        text = nullptr;
+    }
+    return text;
+}
+#endif
+
+bool utf8_arguments(int *argc, char ***argv)
+{
+#ifdef _WIN32
+    /* The C runtime gave main the arguments in the ANSI code page: they are read again whole. */
+    int count = 0;
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    char **arguments = wide != nullptr ? calloc((size_t)count + 1, sizeof *arguments) : nullptr;
+    bool read = arguments != nullptr;
+    for (int i = 0; read && i < count; i++) {
+        arguments[i] = utf8_copy(wide[i]);
+        read = arguments[i] != nullptr;
+    }
+    LocalFree(wide);
+    if (!read) {
+        for (int i = 0; arguments != nullptr && i < count; i++) {
+            free(arguments[i]);
+        }
+        free(arguments);
+        return false;
+    }
+    *argc = count;
+    *argv = arguments;
+#else
+    (void)argc;
+    (void)argv;
+#endif
+    return true;
+}
+
 bool is_directory(const char *path)
 {
 #ifdef _WIN32
-    DWORD attributes = GetFileAttributesA(path);
+    wchar_t *wide = wide_copy(path);
+    DWORD attributes = wide != nullptr ? GetFileAttributesW(wide) : INVALID_FILE_ATTRIBUTES;
+    free(wide);
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 #else
     struct stat status;
     return stat(path, &status) == 0 && S_ISDIR(status.st_mode);
+#endif
+}
+
+FILE *open_file(const char *path, const char *mode)
+{
+#ifdef _WIN32
+    wchar_t *wide_path = wide_copy(path);
+    wchar_t *wide_mode = wide_copy(mode);
+    FILE *file = wide_path != nullptr && wide_mode != nullptr ? _wfopen(wide_path, wide_mode) : nullptr;
+    free(wide_path);
+    free(wide_mode);
+    return file;
+#else
+    return fopen(path, mode);
 #endif
 }
 
@@ -95,24 +177,13 @@ static bool folder_in(char *out, size_t capacity, const char *base, const char *
 #ifdef _WIN32
 /* The environment variable `name` as UTF-8, which the caller frees; nullptr when it is unset or
    is not text. getenv would give it in the ANSI code page, which loses a user name written outside
-   that page, and the core reads every path as UTF-8. */
+   that page. */
 static char *utf8_environment(const wchar_t *name)
 {
     DWORD units = GetEnvironmentVariableW(name, nullptr, 0);
     wchar_t *wide = units == 0 ? nullptr : malloc(units * sizeof *wide);
-    char *text = nullptr;
-    if (wide != nullptr) {
-        DWORD read = GetEnvironmentVariableW(name, wide, units);
-        int bytes = read == 0 || read >= units
-            ? 0
-            : WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
-        text = bytes > 0 ? malloc((size_t)bytes) : nullptr;
-        if (text != nullptr
-            && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, bytes, nullptr, nullptr) != bytes) {
-            free(text);
-            text = nullptr;
-        }
-    }
+    DWORD read = wide != nullptr ? GetEnvironmentVariableW(name, wide, units) : 0;
+    char *text = read > 0 && read < units ? utf8_copy(wide) : nullptr;
     free(wide);
     return text;
 }

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
-# The scenarios: a clean visit, a visit over a slow and lossy link, a join the server refuses, a
+# The scenarios: a clean visit, a visit over a slow and lossy link, a player whose folder is named in
+# more than ASCII (and on Windows one whose APPDATA is), a join the server refuses, a
 # server whose key changed, which the client refuses, a player whose key others may read, who is
 # told how to mend it (not on Windows), and two abrupt ends that the server must count
 # as lost sessions and survive, by serving one more visit: a deliberate crash, which must also leave
@@ -85,6 +86,30 @@ trusted_addr=$server_addr
 trusted_key=$(logged_key "$server_log")
 [ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
+
+# A player whose folder's name is not ASCII, given on the command line: the client takes its
+# arguments as UTF-8, as the core takes every path, and makes the key where it was told to.
+unicode_player=$(player "spieler-äö-日本")
+visit "spieler-äö-日本" --ticks 10
+[ -s "$unicode_player/player.key" ] || { echo "FAIL: no key in $unicode_player" >&2; exit 1; }
+
+# With no --identity, a Windows client keeps its player's files under APPDATA, which a user name
+# outside the code page leaves unreadable to the ANSI calls. Wine sets APPDATA itself, so cmd sets
+# it again for the client it starts.
+if [ "$variant" = windows ]; then
+    appdata=$run_dir/benutzer-äö-日本
+    mkdir -p "$appdata"
+    start_server appdata
+    timeout 60 env MORK_PLAIN_UDP=1 wine cmd /c \
+        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --ticks 10 $server_addr" \
+        > "$run_dir/client-appdata.log" 2>&1 \
+        || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
+    tr -d '\r' < "$run_dir/client-appdata.log" | grep -q '^visit-result OK' \
+        || { echo "FAIL: client appdata did not report OK:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
+    stop_server 1 1 0 0
+    [ -s "$appdata/mork/player.key" ] || { echo "FAIL: no key under the APPDATA $appdata" >&2; exit 1; }
+    echo "ok: APPDATA named in more than ASCII"
+fi
 
 # A server whose content packs differ from the client's refuses the join, and the player is told
 # why in the words of the client's content, not that the connection failed. The server counts the

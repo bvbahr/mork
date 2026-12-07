@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* The client owns every byte the core uses; this is where they come from. */
 
@@ -10,8 +11,25 @@
 void *block_alloc(size_t bytes, size_t alignment);
 void block_free(void *block);
 
+/* The client's text is UTF-8 throughout, as the core's is, its paths among it: what follows takes
+   and gives UTF-8 on every system, and is where the client meets the system's own text. */
+
+/* Makes `argc` and `argv` the process's arguments as UTF-8, kept for the life of the process: on
+   Windows the C runtime gives main them in the ANSI code page, so they are read again; elsewhere
+   they are UTF-8 as given. Call first thing in main. False when they cannot be read. */
+bool utf8_arguments(int *argc, char ***argv);
+
 /* Whether `path` names a directory that exists. */
 bool is_directory(const char *path);
+
+/* fopen of a UTF-8 path. */
+FILE *open_file(const char *path, const char *mode);
+
+#ifdef _WIN32
+/* `text`, UTF-8, as UTF-16 into `out`, which holds `capacity` units, with its NUL; false when it is
+   not UTF-8 or does not fit. Allocates nothing, so a path can be made ready for a crash handler. */
+bool windows_wide(const char *text, wchar_t *out, int capacity);
+#endif
 
 /* The folder of the user's own data the game keeps its player's files in, written to `out`: the
    player's key and the servers they trust, as UTF-8, which is how the core reads a path. False
