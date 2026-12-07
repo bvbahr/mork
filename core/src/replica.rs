@@ -53,6 +53,9 @@ use crate::world::{ChunkPos, ColumnPos, VoxelWidth};
 const COMPLETIONS_PER_PUMP: usize = 64;
 /// Chunks wanted or let go per pump as the window follows the view, for the same reason.
 const VIEW_CHANGES_PER_PUMP: usize = 32;
+/// Chunks of the window looked at per pump, whether wanted then or found held: once the view
+/// moves, the walk from its centre finds most of the window held before it finds what is new.
+const VIEW_LOOKS_PER_PUMP: usize = 4096;
 const NO_ENTRY: u32 = u32::MAX;
 /// Edits of one chunk that may wait for the job in front of them. A chunk edited more often than
 /// that between two jobs is fetched whole, which is the repair for any other gap too.
@@ -219,6 +222,9 @@ struct Column {
     life: Life,
     /// How many of the chunks wanted are lit from the column.
     wanted_by: u16,
+    /// The lowest and highest chunk the record was wanted for since it was made: every chunk lit
+    /// from it lies between, which bounds the chunks a change to its tops is looked for in.
+    lit: (i32, i32),
     /// The newest state the server has told this client of.
     server: Option<ColumnState>,
     /// The state of the heights the client holds; `None` until the server's answer is taken.
@@ -235,14 +241,15 @@ struct Column {
 }
 
 impl Column {
-    const FREE: Self = Self { life: Life::Free, wanted_by: 0, ..Self::new(ColumnPos::new(0, 0)) };
+    const FREE: Self = Self { life: Life::Free, wanted_by: 0, ..Self::new(ColumnPos::new(0, 0), 0) };
 
-    /// The record of a column a first chunk wants.
-    const fn new(pos: ColumnPos) -> Self {
+    /// The record of a column a first chunk, at height `y` in chunks, wants.
+    const fn new(pos: ColumnPos, y: i32) -> Self {
         Self {
             pos,
             life: Life::Wanted,
             wanted_by: 1,
+            lit: (y, y),
             server: None,
             held: None,
             fetch: Fetch::Idle,
@@ -438,11 +445,14 @@ impl View {
             let (across, up) = (2 * wide + 1, 2 * tall + 1);
             while self.at < across * across * up {
                 let at = self.at;
-                self.at += 1;
                 let (x, z, y) = (at % across - wide, at / across % across - wide, at / (across * across) - tall);
                 if x.abs().max(y.abs()).max(z.abs()) == self.ring {
+                    self.at += 1;
                     return Some(ChunkPos::new(self.centre.x + x, self.centre.y + y, self.centre.z + z));
                 }
+                // Off the ring, the rest of the row meets it at its far end at most.
+                let row_end = at - x + wide;
+                self.at = if wide == self.ring { row_end } else { row_end + 1 };
             }
             (self.ring, self.at) = (self.ring + 1, 0);
         }
@@ -452,6 +462,34 @@ impl View {
     /// Makes the chunk `next` gave last the one it gives again.
     fn back(&mut self) {
         self.at -= 1;
+    }
+}
+
+/// The farthest of the chunks offered, by their distance from a view, nearest of them first.
+struct Farthest {
+    chunks: [(i32, ChunkPos); VIEW_CHANGES_PER_PUMP],
+    len: usize,
+}
+
+impl Farthest {
+    fn offer(&mut self, distance: i32, pos: ChunkPos) {
+        if self.len == self.chunks.len() {
+            if distance <= self.chunks[0].0 {
+                return;
+            }
+            self.chunks.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        let at = self.chunks[..self.len].partition_point(|&(kept, _)| kept <= distance);
+        self.chunks.copy_within(at..self.len, at + 1);
+        self.chunks[at] = (distance, pos);
+        self.len += 1;
+    }
+
+    /// The farthest chunk kept, which is kept no longer.
+    fn pop(&mut self) -> Option<ChunkPos> {
+        self.len = self.len.checked_sub(1)?;
+        Some(self.chunks[self.len].1)
     }
 }
 
@@ -627,7 +665,7 @@ impl Replica {
             }
         }
         neighbours[neighbour(0, 0, 0)] = index;
-        let columns = std::array::from_fn(|c| self.column(column_at(c)));
+        let columns = std::array::from_fn(|c| self.column(column_at(c), pos.y));
         self.tables.by_pos.insert(pos, index).expect("the index has room for every entry");
         self.tables.places[index as usize] = Some(pos);
         let entry = &mut self.tables.entries[index as usize];
@@ -745,9 +783,11 @@ impl Replica {
     /// wanted, and makes room for them by letting go the chunk farthest outside it.
     fn follow_view(&mut self) {
         let Some(mut view) = self.view else { return };
-        let mut changes = 0;
-        while changes < VIEW_CHANGES_PER_PUMP {
+        let (mut changes, mut looks) = (0, 0);
+        let mut outside = None;
+        while changes < VIEW_CHANGES_PER_PUMP && looks < VIEW_LOOKS_PER_PUMP {
             let Some(pos) = view.next() else { break };
+            looks += 1;
             if !pos.in_world() || self.entry_of(pos).is_some() {
                 continue;
             }
@@ -758,7 +798,14 @@ impl Replica {
                     // Records on their way to being free make the room without another chunk let go.
                     let room_is_coming = !self.tables.free_entries.is_empty()
                         && self.tables.free_columns.len() + self.dying_columns >= NEIGHBOUR_COLUMNS;
-                    if room_is_coming || !self.let_go_farthest(&view) {
+                    if room_is_coming {
+                        break;
+                    }
+                    // Nothing comes outside the window while it is followed, so one look finds
+                    // all the chunks this pump may let go.
+                    let outside = outside.get_or_insert_with(|| self.farthest_outside(&view));
+                    let Some(farthest) = outside.pop() else { break };
+                    if self.unwant(farthest).is_err() {
                         break;
                     }
                     changes += 1;
@@ -772,24 +819,27 @@ impl Replica {
         self.view = Some(view);
     }
 
-    /// Lets go the wanted chunk farthest outside the view's window; false when there is none, or
-    /// the server cannot be told yet.
-    fn let_go_farthest(&mut self, view: &View) -> bool {
-        let outside = self.tables.places.iter().flatten().filter(|&&pos| !view.holds(pos));
-        let Some(&farthest) = outside.max_by_key(|&&pos| view.distance(pos)) else { return false };
-        self.unwant(farthest).is_ok()
+    /// The wanted chunks farthest outside the view's window, as many as a pump may let go.
+    fn farthest_outside(&self, view: &View) -> Farthest {
+        let mut farthest = Farthest { chunks: [(0, ChunkPos::new(0, 0, 0)); VIEW_CHANGES_PER_PUMP], len: 0 };
+        for &pos in self.tables.places.iter().flatten().filter(|&&pos| !view.holds(pos)) {
+            farthest.offer(view.distance(pos), pos);
+        }
+        farthest
     }
 
-    /// The record of the chunk column at `pos`, made and its heights asked for if it is new.
-    fn column(&mut self, pos: ColumnPos) -> u32 {
+    /// The record of the chunk column at `pos`, for a chunk at height `y` in chunks lit from it,
+    /// made and its heights asked for if it is new.
+    fn column(&mut self, pos: ColumnPos, y: i32) -> u32 {
         if let Some(column) = self.tables.column_of.get(pos.key()) {
             let record = &mut self.tables.columns[column as usize];
             record.wanted_by += 1;
             record.life = Life::Wanted;
+            record.lit = (record.lit.0.min(y), record.lit.1.max(y));
             return column;
         }
         let column = self.tables.free_columns.pop().expect("the chunk's new columns were seen to have records");
-        self.tables.columns[column as usize] = Column::new(pos);
+        self.tables.columns[column as usize] = Column::new(pos, y);
         self.tables.heights[column as usize] = [SEEDED; AREA];
         self.tables.column_of.insert(pos.key(), column).expect("the index has room for every record");
         self.reconcile_column(column as usize);
@@ -1405,12 +1455,18 @@ impl Replica {
         }
         let reach = i32::from(MAX_LIGHT);
         let (low, high) = (changed.lowest.saturating_sub(reach), changed.highest.saturating_add(reach));
-        for index in 0..self.tables.entries.len() {
-            let entry = &self.tables.entries[index];
-            let (bottom, top) = (entry.pos.y << SHIFT, (entry.pos.y << SHIFT) + ((1 << SHIFT) - 1));
-            if entry.resident.is_some() && entry.columns.contains(&column) && top >= low && bottom <= high {
-                self.tables.entries[index].drawing.due = true;
-                self.list(u32::try_from(index).expect("the window is small"));
+        // Looked up where they can be rather than looked for among all the entries, which is the
+        // whole view: a join tops every column of it.
+        let Column { pos, lit, .. } = self.tables.columns[column as usize];
+        let (lowest, highest) = (lit.0.max(low >> SHIFT), lit.1.min(high >> SHIFT));
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [dx, dz] = neighbour_column_offset(c);
+            for y in lowest..=highest {
+                let Some(index) = self.entry_of(ChunkPos::new(pos.x + dx, y, pos.z + dz)) else { continue };
+                if self.tables.entries[index].resident.is_some() {
+                    self.tables.entries[index].drawing.due = true;
+                    self.list(u32::try_from(index).expect("the window is small"));
+                }
             }
         }
     }
@@ -1870,16 +1926,20 @@ mod tests {
     }
 
     #[test]
-    fn a_view_wider_than_it_is_tall_is_walked_whole_and_no_further() {
-        let mut view = view_of(MorkViewShape { horizontal: 3, vertical: 1, ..MorkViewShape::cube(0) });
-        let walked: Vec<_> = std::iter::from_fn(|| view.next()).collect();
-        assert_eq!(walked.len(), 7 * 7 * 3);
-        assert!(walked.iter().all(|&pos| view.holds(pos)));
-        assert!(walked.is_sorted_by_key(|&pos| view.distance(pos)), "nearest ring first");
-        let mut once = walked.clone();
-        once.sort();
-        once.dedup();
-        assert_eq!(once.len(), walked.len(), "no chunk is walked twice");
+    fn a_view_of_any_shape_is_walked_whole_and_no_further() {
+        for (horizontal, vertical) in [(3, 1), (1, 3), (4, 4)] {
+            let mut view = view_of(MorkViewShape { horizontal, vertical, ..MorkViewShape::cube(0) });
+            let walked: Vec<_> = std::iter::from_fn(|| view.next()).collect();
+            let (across, up) = (2 * horizontal as usize + 1, 2 * vertical as usize + 1);
+            assert_eq!(walked.len(), across * across * up);
+            assert!(walked.iter().all(|&pos| view.holds(pos)));
+            assert!(walked.is_sorted_by_key(|&pos| view.distance(pos)), "nearest ring first");
+            let mut once = walked.clone();
+            once.sort();
+            once.dedup();
+            assert_eq!(once.len(), walked.len(), "no chunk is walked twice");
+        }
+        let view = view_of(MorkViewShape { horizontal: 3, vertical: 1, ..MorkViewShape::cube(0) });
         assert!(!view.holds(ChunkPos::new(5, 2, -5)) && view.holds(ChunkPos::new(8, 1, -8)));
     }
 
