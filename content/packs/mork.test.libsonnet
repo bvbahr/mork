@@ -6,7 +6,7 @@ local pack = import '../lib/pack.libsonnet';
 local test(name) = ids.test + ':' + name;
 local block(colour, opaque=true, emission=0, solid=true) =
   { opaque: opaque, emission: emission, solid: solid, colour: colour };
-local body = {
+local habitus = {
   walk_speed: 5.0,
   ground_acceleration: 40.0,
   air_acceleration: 8.0,
@@ -45,12 +45,12 @@ local body = {
   'actors.json': {
     kinds: pack.keyed(ids.test, {
       // Numbered before the player's kind, so that nothing takes a player to be kind 0; small and
-      // slow, so that nothing takes every actor to have the player's body.
+      // slow, so that nothing takes every actor to have the player's habitus.
       crawler: {
         model: 'skelly.bestiary/bogling',
-        body: body { walk_speed: 2.0, step_height: 0.3, radius: 0.4, height: 0.8, eye_height: 0.6, reach: 1.0 },
+        habitus: habitus { walk_speed: 2.0, step_height: 0.3, radius: 0.4, height: 0.8, eye_height: 0.6, reach: 1.0 },
       },
-      player: { model: 'skelly.bestiary/shambler', body: body },
+      player: { model: 'skelly.bestiary/shambler', habitus: habitus },
     }),
     player: test('player'),
   },

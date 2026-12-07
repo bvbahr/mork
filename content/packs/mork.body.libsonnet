@@ -1,9 +1,9 @@
-// The player's body: the kind every player is (D-PEN2IMC2LDAPWBO2), apart from the monsters'.
+// The kind every player is (D-PEN2IMC2LDAPWBO2), apart from the monsters'.
 {
   actors: {
     player: {
       model: 'skelly.bestiary/shambler',
-      body: {
+      habitus: {
         walk_speed: 5.0,
         ground_acceleration: 40.0,
         air_acceleration: 8.0,

@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
-use mork_core::content::{MorkBody, ServerContent};
+use mork_core::content::{MorkHabitus, ServerContent};
 use mork_core::movement::{ActorState, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
@@ -515,7 +515,7 @@ impl Sim {
             Some(id) => self.characters.get(id).state(),
             None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
         };
-        let Some(actor) = self.actors.spawn(Actor { kind: options.bodies.player_kind(), state }) else {
+        let Some(actor) = self.actors.spawn(Actor { kind: options.habitus.player_kind(), state }) else {
             return gate.refuse();
         };
         let character = match character {
@@ -588,7 +588,7 @@ impl Sim {
         let client = &mut self.clients[seat];
         let Some(id) = client.actor else { return };
         let Some(Actor { kind, state }) = self.actors.get(id).copied() else { return };
-        let body = shared.options.bodies.of(kind).expect("an actor is only spawned of a kind the content has");
+        let habitus = shared.options.habitus.of(kind).expect("an actor is only spawned of a kind the content has");
         let [x, y, z] = state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if !self.residency.holds_around(ChunkPos::new(x, y, z)) {
@@ -603,24 +603,24 @@ impl Sim {
         // elsewhere.
         if let Some(build) = due.build {
             let told = ActorState { position: told_position(&state.position), ..state };
-            self.build(body, &told, build, shared);
+            self.build(habitus, &told, build, shared);
         }
-        let stepped = step(body, self.step_seconds, &state, due.intent, &self.residency);
+        let stepped = step(habitus, self.step_seconds, &state, due.intent, &self.residency);
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
         }
     }
 
-    /// Makes of the world what `actor`, of `body`, builds, where the rules every actor builds by
+    /// Makes of the world what `actor`, of `habitus`, builds, where the rules every actor builds by
     /// allow it and the store has room; what changes nothing is counted, by its reason.
-    fn build(&mut self, body: &MorkBody, actor: &ActorState, build: Build, shared: &Shared) {
+    fn build(&mut self, habitus: &MorkHabitus, actor: &ActorState, build: Build, shared: &Shared) {
         let options = &shared.options;
         let standing = self.actors.iter().map(|(_, _, other)| {
-            let body = options.bodies.of(other.kind).expect("an actor is only spawned of a kind the content has");
-            (body, &other.state)
+            let habitus = options.habitus.of(other.kind).expect("an actor is only spawned of a kind the content has");
+            (habitus, &other.state)
         });
         let residency = &self.residency;
-        let judged = judge(body, &options.blocks, build, actor, |at| residency.block(at), standing);
+        let judged = judge(habitus, &options.blocks, build, actor, |at| residency.block(at), standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
             Err(denied) => shared.stats.build_denied(denied),
             Ok(Err(EditError::StoreFull)) => shared.stats.build_unstored(),
@@ -924,7 +924,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
         let actor =
-            sim.actors.spawn(Actor { kind: options.bodies.player_kind(), state: spawn_state(players, 0, seed) });
+            sim.actors.spawn(Actor { kind: options.habitus.player_kind(), state: spawn_state(players, 0, seed) });
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
@@ -1001,7 +1001,7 @@ mod tests {
             let actors = (0..seats)
                 .map(|seat| {
                     let state = spawn_state(players, seat, seed);
-                    let actor = sim.actors.spawn(Actor { kind: options.bodies.player_kind(), state }).expect("room");
+                    let actor = sim.actors.spawn(Actor { kind: options.habitus.player_kind(), state }).expect("room");
                     (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
                     actor
                 })
@@ -1049,7 +1049,7 @@ mod tests {
         /// The look from the first player's eyes toward the point `towards` of the way from the
         /// middle of `from` to the middle of `to`.
         fn toward(&self, from: VoxelPos, to: VoxelPos, towards: f32) -> Look {
-            let eye = eyes(self.shared.options.bodies.player(), &self.first().position).expect("in the world");
+            let eye = eyes(self.shared.options.habitus.player(), &self.first().position).expect("in the world");
             let centre = |at: VoxelPos| MorkPosition::of_voxel_centre([at.x, at.y, at.z]);
             let point = centre(from).moved(centre(from).to(&centre(to)).map(|part| part * towards)).expect("near");
             Look::along(eye.to(&point)).expect("a direction")
@@ -1184,7 +1184,7 @@ mod tests {
                 let residency = &builders.sim.residency;
                 let told = told_position(&exact);
                 let options = &builders.shared.options;
-                let aimed = aim_from(options.bodies.player(), &options.blocks, &told, look, |at| residency.block(at));
+                let aimed = aim_from(options.habitus.player(), &options.blocks, &told, look, |at| residency.block(at));
                 let aimed = aimed.expect("the floor is in reach");
                 builders.run(Some(aimed.breaking()));
                 sent += 1;

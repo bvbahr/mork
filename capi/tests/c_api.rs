@@ -29,7 +29,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkBody, WorldContent};
+use mork_core::content::{ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, WorldContent};
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
@@ -97,7 +97,7 @@ fn config() -> MorkConfig {
         remote_carry_ms: 250,
         blocks: world().table(),
         worldgen: world().worldgen,
-        body: ActorsContent::load(&content_folder()).expect("the test pack's actors load").player_body(),
+        habitus: ActorsContent::load(&content_folder()).expect("the test pack's actors load").player_habitus(),
     }
 }
 
@@ -676,8 +676,8 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
     assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
-    let reaching = |reach| MorkConfig { body: MorkBody { reach, ..config().body }, ..config() };
-    assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the body is checked");
+    let reaching = |reach| MorkConfig { habitus: MorkHabitus { reach, ..config().habitus }, ..config() };
+    assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the habitus is checked");
     assert_eq!(footprint(&reaching(1e6)).err(), Some(MorkResult::BadArgument), "past the chunks around a player");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);

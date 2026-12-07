@@ -1,10 +1,10 @@
-// The monsters, each drawn as a model of an asset pack, with a body of the size its model is drawn
+// The monsters, each drawn as a model of an asset pack, with a habitus of the size its model is drawn
 // at and the speed its model's run is drawn for.
 {
   actors: {
     bogling: {
       model: 'skelly.bestiary/bogling',
-      body: {
+      habitus: {
         walk_speed: 2.8,
         ground_acceleration: 30.0,
         air_acceleration: 4.0,
@@ -20,7 +20,7 @@
     },
     gorehorn: {
       model: 'skelly.bestiary/gorehorn',
-      body: {
+      habitus: {
         walk_speed: 1.4,
         ground_acceleration: 20.0,
         air_acceleration: 2.0,

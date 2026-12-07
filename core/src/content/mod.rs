@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 mod actors;
 mod assets;
 mod blocks;
-mod body;
 mod client;
+mod habitus;
 mod refusals;
 mod server;
 mod ui;
@@ -21,8 +21,8 @@ mod worldgen;
 pub use actors::*;
 pub use assets::*;
 pub use blocks::*;
-pub use body::*;
 pub use client::*;
+pub use habitus::*;
 pub use refusals::*;
 pub use server::*;
 pub use ui::*;
@@ -118,7 +118,7 @@ fn entry_key(what: &str, key: &str) -> Result<(), String> {
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
 
-    use super::{ActorsContent, Content, MorkBody, WorldContent};
+    use super::{ActorsContent, Content, MorkHabitus, WorldContent};
     use crate::world::block::{MorkBlockId, MorkBlockTable};
 
     pub fn shipped() -> std::path::PathBuf {
@@ -139,9 +139,9 @@ pub(crate) mod tests_support {
         ActorsContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's actors load")
     }
 
-    /// The body of the test pack's player.
-    pub fn test_body() -> MorkBody {
-        test_actors().player_body()
+    /// The habitus of the test pack's player.
+    pub fn test_habitus() -> MorkHabitus {
+        test_actors().player_habitus()
     }
 
     /// The test pack's block `name`.
@@ -160,7 +160,7 @@ pub(crate) mod tests_support {
 
 #[cfg(test)]
 mod tests {
-    use super::tests_support::{shipped, test_body};
+    use super::tests_support::{shipped, test_habitus};
     use super::*;
 
     #[test]
@@ -177,25 +177,25 @@ mod tests {
     }
 
     #[test]
-    fn every_shipped_body_fits_the_chunks_held_around_an_actor() {
+    fn every_shipped_habitus_fits_the_chunks_held_around_an_actor() {
         let shipped = shipped();
-        let bodies = ActorsContent::load(&shipped).expect("the shipped actors load").bodies();
+        let habitus = ActorsContent::load(&shipped).expect("the shipped actors load").habitus();
         let server = ServerContent::load(&shipped).expect("the shipped server content loads");
-        assert!(bodies.check_for_tick(server.tick_hz).is_ok());
+        assert!(habitus.check_for_tick(server.tick_hz).is_ok());
     }
 
     #[test]
-    fn a_body_is_held_to_the_chunks_around_it_and_to_one_that_can_move() {
-        let body = test_body();
-        assert!(body.check_for_tick(30).is_ok());
-        assert!(body.check_for_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
-        let towering = MorkBody { height: 3.0, ..body };
+    fn a_habitus_is_held_to_the_chunks_around_it_and_to_one_that_can_move() {
+        let habitus = test_habitus();
+        assert!(habitus.check_for_tick(30).is_ok());
+        assert!(habitus.check_for_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
+        let towering = MorkHabitus { height: 3.0, ..habitus };
         assert!(towering.validate().is_ok());
-        assert!(MorkBody { step_height: 2.0, ..body }.validate().is_err(), "a step is below the knees");
-        assert!(MorkBody { walk_speed: 0.0, ..body }.validate().is_err());
-        assert!(MorkBody { reach: 6.0, ..body }.validate().is_ok());
-        assert!(MorkBody { reach: 7.0, ..body }.validate().is_err(), "past the chunks held around it");
-        assert!(MorkBody { reach: 0.0, ..body }.validate().is_err());
+        assert!(MorkHabitus { step_height: 2.0, ..habitus }.validate().is_err(), "a step is below the knees");
+        assert!(MorkHabitus { walk_speed: 0.0, ..habitus }.validate().is_err());
+        assert!(MorkHabitus { reach: 6.0, ..habitus }.validate().is_ok());
+        assert!(MorkHabitus { reach: 7.0, ..habitus }.validate().is_err(), "past the chunks held around it");
+        assert!(MorkHabitus { reach: 0.0, ..habitus }.validate().is_err());
     }
 
     #[test]

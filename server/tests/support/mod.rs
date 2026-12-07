@@ -21,7 +21,7 @@ use mork_capi::state::{
 use mork_capi::timings::MorkTiming;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{ActorsContent, ClientContent, Content, MorkBody, ServerContent, WorldContent};
+use mork_core::content::{ActorsContent, ClientContent, Content, MorkHabitus, ServerContent, WorldContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -60,9 +60,9 @@ fn actors() -> &'static ActorsContent {
     ACTORS.get_or_init(|| ActorsContent::load(&content_folder()).expect("the content's actors load"))
 }
 
-/// The body of the scenarios' players, from the content they run on.
-pub fn player_body() -> MorkBody {
-    actors().player_body()
+/// The habitus of the scenarios' players, from the content they run on.
+pub fn player_habitus() -> MorkHabitus {
+    actors().player_habitus()
 }
 
 /// The world of the content the scenarios run on.
@@ -200,7 +200,7 @@ impl ScriptedClient {
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: world().table(),
             worldgen: world().worldgen,
-            body: player_body(),
+            habitus: player_habitus(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
@@ -626,7 +626,7 @@ fn start_server_on(
         content,
         blocks: world().table(),
         worldgen: world().worldgen,
-        bodies: actors().bodies(),
+        habitus: actors().habitus(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

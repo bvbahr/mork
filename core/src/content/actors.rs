@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Content, MorkBody, PeerShared, entry_key};
+use super::{Content, MorkHabitus, PeerShared, entry_key};
 use crate::identity::{Identified, IdentityHasher};
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
 pub const MAX_ACTOR_KINDS: usize = 64;
 
 /// `actors.json`: the actor kinds, keyed `pack:name` and numbered by their rank among the keys
-/// (D-KXNRJ3JUHPPXMNEZ), each with its own body and drawn as a model of a skelly-assets pack.
+/// (D-KXNRJ3JUHPPXMNEZ), each with its own habitus and drawn as a model of a skelly-assets pack.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ActorsContent {
@@ -25,7 +25,7 @@ pub struct KindContent {
     /// What the kind is drawn as.
     pub model: KindModel,
     /// How an actor of the kind moves, how large it is, and where it sees and reaches from.
-    pub body: MorkBody,
+    pub habitus: MorkHabitus,
 }
 
 /// A model of an unpacked skelly-assets pack, written `pack/name` in content: each part one plain
@@ -50,20 +50,20 @@ impl TryFrom<String> for KindModel {
     }
 }
 
-/// Each kind's body by the kind's number, and which kind the players are, as plain data that a
+/// Each kind's habitus by the kind's number, and which kind the players are, as plain data that a
 /// server's options hold. Made only from validated content, so the players' kind is one of the
 /// kinds.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BodyTable {
+pub struct HabitusTable {
     kinds: usize,
     player: u8,
-    bodies: [MorkBody; MAX_ACTOR_KINDS],
+    habitus: [MorkHabitus; MAX_ACTOR_KINDS],
 }
 
-impl BodyTable {
-    /// The body of the kind numbered `kind`; `None` for a number no kind has.
-    pub fn of(&self, kind: u8) -> Option<&MorkBody> {
-        self.bodies[..self.kinds].get(usize::from(kind))
+impl HabitusTable {
+    /// The habitus of the kind numbered `kind`; `None` for a number no kind has.
+    pub fn of(&self, kind: u8) -> Option<&MorkHabitus> {
+        self.habitus[..self.kinds].get(usize::from(kind))
     }
 
     /// The number of the kind every player is.
@@ -71,16 +71,16 @@ impl BodyTable {
         self.player
     }
 
-    /// The body of the players' kind.
-    pub fn player(&self) -> &MorkBody {
-        &self.bodies[usize::from(self.player)]
+    /// The habitus of the players' kind.
+    pub fn player(&self) -> &MorkHabitus {
+        &self.habitus[usize::from(self.player)]
     }
 
     /// Whether every kind's actors can be held to the chunks around them at `tick_hz`
-    /// (`MorkBody::check_for_tick`); the first that cannot is named by its number.
+    /// (`MorkHabitus::check_for_tick`); the first that cannot is named by its number.
     pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {
-        self.bodies[..self.kinds].iter().enumerate().try_for_each(|(kind, body)| {
-            body.check_for_tick(tick_hz).map_err(|why| format!("actor kind {kind}: {why}"))
+        self.habitus[..self.kinds].iter().enumerate().try_for_each(|(kind, habitus)| {
+            habitus.check_for_tick(tick_hz).map_err(|why| format!("actor kind {kind}: {why}"))
         })
     }
 }
@@ -97,18 +97,18 @@ impl ActorsContent {
         u8::try_from(at).expect("a kind number is below MAX_ACTOR_KINDS")
     }
 
-    /// The body of the player's kind.
-    pub fn player_body(&self) -> MorkBody {
-        self.kinds[&self.player].body
+    /// The habitus of the player's kind.
+    pub fn player_habitus(&self) -> MorkHabitus {
+        self.kinds[&self.player].habitus
     }
 
-    /// Each kind's body by its number, and the player's kind.
-    pub fn bodies(&self) -> BodyTable {
-        let mut bodies = [self.player_body(); MAX_ACTOR_KINDS];
-        for (slot, kind) in bodies.iter_mut().zip(self.kinds.values()) {
-            *slot = kind.body;
+    /// Each kind's habitus by its number, and the player's kind.
+    pub fn habitus(&self) -> HabitusTable {
+        let mut habitus = [self.player_habitus(); MAX_ACTOR_KINDS];
+        for (slot, kind) in habitus.iter_mut().zip(self.kinds.values()) {
+            *slot = kind.habitus;
         }
-        BodyTable { kinds: self.kinds.len(), player: self.player_kind(), bodies }
+        HabitusTable { kinds: self.kinds.len(), player: self.player_kind(), habitus }
     }
 }
 
@@ -132,7 +132,7 @@ impl Content for ActorsContent {
         }
         for (key, kind) in &self.kinds {
             entry_key("actor kind", key)?;
-            kind.body.validate().map_err(|why| format!("actor kind {key}: {why}"))?;
+            kind.habitus.validate().map_err(|why| format!("actor kind {key}: {why}"))?;
         }
         if self.kinds.contains_key(&self.player) {
             Ok(())
@@ -146,7 +146,7 @@ impl Identified for ActorsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { kinds, player: _ } = self;
         // A kind is told by its number, which its key gives. What it is drawn as is its look, which
-        // is tuning (D-4LRBHAGACUTIZZP6), as its body is.
+        // is tuning (D-4LRBHAGACUTIZZP6), as its habitus is.
         into.texts(kinds.keys().map(String::as_str));
     }
 
@@ -154,10 +154,10 @@ impl Identified for ActorsContent {
         let Self { kinds, player } = self;
         into.text(player);
         for kind in kinds.values() {
-            let KindContent { model: KindModel { pack, name }, body } = kind;
+            let KindContent { model: KindModel { pack, name }, habitus } = kind;
             into.text(pack);
             into.text(name);
-            body.feed_tunable(into);
+            habitus.feed_tunable(into);
         }
     }
 }
@@ -166,8 +166,8 @@ impl Identified for ActorsContent {
 mod tests {
     use super::*;
 
-    /// A body that fits every bound, `walk_speed` aside.
-    fn body(walk_speed: f32) -> serde_json::Value {
+    /// A habitus that fits every bound, `walk_speed` aside.
+    fn habitus(walk_speed: f32) -> serde_json::Value {
         serde_json::json!({
             "walk_speed": walk_speed, "ground_acceleration": 40.0, "air_acceleration": 8.0, "gravity": 24.0,
             "jump_speed": 8.0, "terminal_speed": 50.0, "step_height": 0.6, "radius": 0.3, "height": 1.8,
@@ -183,7 +183,7 @@ mod tests {
             .iter()
             .map(|(key, model)| {
                 speed += 1.0;
-                ((*key).to_owned(), serde_json::json!({"model": model, "body": body(speed)}))
+                ((*key).to_owned(), serde_json::json!({"model": model, "habitus": habitus(speed)}))
             })
             .collect();
         ActorsContent::parse(&serde_json::json!({"kinds": kinds, "player": "t:player"}).to_string())
@@ -209,16 +209,16 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_has_a_body_of_its_own_by_its_number() {
+    fn each_kind_has_a_habitus_of_its_own_by_its_number() {
         let both = [("t:player", "p/shambler"), ("a:gore_horn", "p/gore_horn")];
         let parsed = actors(&both).expect("two kinds");
-        let bodies = parsed.bodies();
-        let speed = |kind| bodies.of(kind).map(|body| body.walk_speed);
+        let table = parsed.habitus();
+        let speed = |kind| table.of(kind).map(|habitus| habitus.walk_speed);
         assert_eq!((speed(0), speed(1), speed(2)), (Some(2.0), Some(1.0), None), "numbered by key, not by place");
-        assert_eq!((bodies.player_kind(), bodies.player().walk_speed), (1, 1.0), "the table knows the player's");
-        assert_eq!(parsed.player_body().walk_speed, 1.0);
-        let still = serde_json::json!({"model": "p/m", "body": body(0.0)});
+        assert_eq!((table.player_kind(), table.player().walk_speed), (1, 1.0), "the table knows the player's");
+        assert_eq!(parsed.player_habitus().walk_speed, 1.0);
+        let still = serde_json::json!({"model": "p/m", "habitus": habitus(0.0)});
         let still = serde_json::json!({"player": "t:player", "kinds": {"t:player": still}});
-        assert!(ActorsContent::parse(&still.to_string()).is_err(), "a body is held to the bounds of one");
+        assert!(ActorsContent::parse(&still.to_string()).is_err(), "a habitus is held to the bounds of one");
     }
 }

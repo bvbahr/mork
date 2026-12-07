@@ -4,7 +4,7 @@ use crate::identity::IdentityHasher;
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// How many chunks each way from its own an actor's step reads: its box and the step it takes are
-/// less than a chunk, which `MorkBody::check_for_tick` holds the content to.
+/// less than a chunk, which `MorkHabitus::check_for_tick` holds the content to.
 pub const STEP_REACH_CHUNKS: i32 = 1;
 
 /// The fastest any actor may move, in metres a second: past it a tick's step could leave the
@@ -22,15 +22,15 @@ pub const MAX_BODY_METRES: f32 = 4.0;
 #[allow(clippy::cast_precision_loss)] // 1 and 8
 pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
 
-/// An actor kind's body: how it walks, its size, its eyes and its reach, in metres and seconds.
-/// The client hands the core its player's (`MorkSettings::body` into `MorkConfig::body`), which
-/// steps the player as the server does and aims with the reach the server judges by, so the body
+/// An actor kind's habitus: its size, its eyes, its reach and how it moves, in metres and seconds.
+/// The client hands the core its player's (`MorkSettings::habitus` into `MorkConfig::habitus`), which
+/// steps the player as the server does and aims with the reach the server judges by, so the habitus
 /// is part of the content both peers share: a client whose values differed would predict a world
 /// the server does not make. Every value is tuning, which the full content digest covers.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct MorkBody {
+pub struct MorkHabitus {
     /// Top speed on foot, in metres a second.
     pub walk_speed: f32,
     /// How fast the speed on the ground approaches the wanted one, in metres a second each second.
@@ -57,9 +57,9 @@ pub struct MorkBody {
     pub reach: f32,
 }
 
-/// The least a speed, an acceleration or a gravity may be: a body that cannot move is no content.
+/// The least a speed, an acceleration or a gravity may be: a habitus that cannot move is no content.
 const LEAST_RATE: f32 = f32::MIN_POSITIVE;
-/// The most an acceleration or a gravity may be, in metres a second each second: past it a body
+/// The most an acceleration or a gravity may be, in metres a second each second: past it a habitus
 /// is at its speed within a tick.
 const MAX_ACCELERATION_METRES: f32 = 1000.0;
 /// The least an actor's box may be across, and so what its radius is held to, in metres.
@@ -71,7 +71,7 @@ fn ranged(name: &str, value: f32, least: f32, most: f32) -> Result<(), String> {
     if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
 }
 
-impl MorkBody {
+impl MorkHabitus {
     /// Whether the actors can be held to the chunks around them at `tick_hz`: what an actor moves
     /// in a tick, and its box, must fit the chunk it is in and the one beside it.
     pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {
@@ -103,7 +103,7 @@ impl MorkBody {
     }
 
     /// Feeds every value, each a tunable, into the identities of the actors content that holds the
-    /// body. Destructured without `..`, as `identity::Identified` asks, so that a field added does
+    /// habitus. Destructured without `..`, as `identity::Identified` asks, so that a field added does
     /// not compile until it is fed.
     pub fn feed_tunable(&self, into: &mut IdentityHasher) {
         let Self {
