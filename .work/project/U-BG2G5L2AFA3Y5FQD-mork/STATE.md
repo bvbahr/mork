@@ -85,3 +85,11 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: closed slice/dig (owner played two clients over the LAN); fit's sheet answered (far terrain good, 512); green-ci reviewed, fixes queued at the parallel limit
 - 2026-12-07 drive: parallel raised to 3 by the owner; green-ci's review fixes started
 - 2026-12-07 drive: owner: the default C client stays lean on sokol; richer clients come later on the C API (D-3HPAQES75JLJC2T7)
+- 2026-12-07 drive: merged task/green-ci (e5508b8); identity follow-ups done, in review; sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json for the forget flow, suite budget and terrain frame bound
+- 2026-12-07 drive: main green at e5508b8; started slice/content (merge main, then the owner's calls)
+- 2026-12-07 drive: fit's fixes green at 72892aa, in a Fable re-check; green-ci's trim (owner's calls) started
+- 2026-12-07 drive: owner: fit merges with its pump spike backlogged; the avatar is the skelly player doll (D-L5Z3CAXLHO5IQNRE, B-WLWEKLYAZ3VRUC53)
+- 2026-12-07 drive: queued slice/avatar (U-LZQRHTQUBT7L3MAF) for the next free slot (owner: full body in first person)
+- 2026-12-07 drive: green-ci's trim over budget on a slow runner (window smoke 31 s), re-dispatched; fit's re-check fixes started
+- 2026-12-07 drive: identity follow-ups green at 9b6b361, in a Fable re-check; avatar design pass started
+- 2026-12-08 drive: merged green-ci's trim (a965b2b) and closed green-ci; overarching review due once fit merges

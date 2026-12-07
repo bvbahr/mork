@@ -28,11 +28,15 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Queued for the next free slot: the identity worker fixes S1-S4 and the nits from the re-check, then CI, merge; then harvest and finalize, then slice/identity.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Worker at 976f299: abf864f Gate::give_up replaces withdraw and seat_asked gives up on join_patience_ms (3 new gate tests); bc1a0de key made under the pins lock, temp file and rename, no hard links, KeyError::NotPrivate names the folder, Pins::forget (2 new trust tests); e3bf7af APPDATA read wide and converted to UTF-8 (Windows cross-build in CI passes); 96802c1 mork_core_init takes a reason buffer, C API 12, the client prints why the key cannot be used (to stderr: startup fails before UI), client-test.sh exposed-key scenario; 976f299 changed-key screen gains Known servers with Forget this server and Back, then a forgotten screen, next join asks afresh; mork_core_forget_server, MorkResult_Pins; window UI test clicks the whole flow. Locally on rob1: capi and trust tests, UI tests (431 checks), headless client test, window UI test (5 scenarios), fmt, clippy -D warnings, C lint, shellcheck pass. CI 47932810658: check and windows pass, test stopped at the known debug red before the C client suites. Merged main e5508b8 as 020c274, CI 47934579681 running. Shots on the owner's sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json.
+- Fable review of 976f299 (2026-12-07): merge after fixes. Sound: give_up cannot seat after a timeout or leak a seat (notify keeps a permit); key made 0600 under the lock, checked, renamed, temp removed on every failure, closed before rename. Must-fix: the new client scenarios never ran on CI (the run died at the known red). Should-fix sent back: a failed forget is invisible; forget blocks the frame thread on file I/O (move it to the runtime like pin and judge); header docs short of the public-contract standard (forget's BadArgument and states, init's why left unwritten); APPDATA has no test, argv and is_directory still ANSI (take them wide too); naming: the new screen reuses 'known-servers', intent verb 'servers', duplicate constant, stale comment and labels; nits incl. FOLDER_LOCK to keys.lock.
+- Owner on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json (2026-12-07): the changed-key, Known servers and trust screens look and read right; Forget this server needs no further confirmation (the screen is the deliberate step, the trust question after it the safeguard).
+- CI 47934579681 at 020c274 (main merged): green; ok: exposed key named (linux and asan), ok: window UI forgot a changed key, was asked afresh and trusted, ok: window UI named a damaged known servers file; suite 109 s. Fixes at 9b6b361: 0fbd47c the Windows platform layer is UTF-8 throughout (argv via GetCommandLineW/CommandLineToArgvW in all three programs, is_directory and open_file wide, crash log path converted at install so the handler allocates nothing), client-test.sh non-ASCII player folder, opt-in wine APPDATA scenario (MORK_WINE=1, passed locally); 667993f keys.lock, gate docs; 9b6b361 forget runs on the runtime (view Forgetting, then Forgotten or Failed Pins; MorkResult_Pins removed), a failed forget shows the unusable screen naming the file (new window UI case, read-only folder), every why buffer written on every return (empty on success), forget's header lists states and results, stage and intent both known-server, one KNOWN_SERVER constant. CI 47937921547 at 9b6b361 green, all client and window UI ok lines, ui-test 431 and 434 checks; suite 120 s of 120. A Fable re-check is running.
+- Fable re-check of 0fbd47c..9b6b361 (2026-12-08): merge after one small fix, no must-fix. Verified: forget vs join gated by between_sessions, double forget and forget under a join BadState, queue full leaves the view and keeps the button, VISIT_FORGET ends on exactly one of Forgotten/Failed, shutdown mid-forget safe, why written before every early return, crash handler allocation-free, CommandLineToArgvW lifetime, no ANSI calls left, known-server naming. Should-fix: S1 forget_server (capi/src/state.rs:988-997) keeps the view's trust and refusal against their docs (reset as connect does, assert in c_api); S2 MorkFailure::Pins doc too narrow, MorkConnState::Failed and MorkView.failure undocumented; S3 why-on-success tested for 2 of 5 calls; S4 VISIT_FORGET has no deadline or forgetting label (a held keys.lock leaves a dead button). Nits: ui_test_main.c:518,588-589 wording; D-4SQBHPR4NLSROU5T clause for why written always; pin LC_ALL=C.UTF-8 for the wine run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,6 +45,23 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: a changed key stays a refusal; forgetting is a separate screen reached from it, never a one-click accept
+- [ ] decision: a key is made under the known-servers lock and placed by rename; a folder that cannot keep it private is refused, not worked around
+- [ ] decision: init says why it refused through a reason buffer, as settings loading does
+- [ ] learning: a windowed client that only joins quits only when given --shot; without it a test hangs to its timeout
+- [ ] learning: --ui-shots names each shot after the stage on screen, so a before and an after need their own stages
+- [ ] backlog: startup errors such as an unusable key reach only stderr, never the screen
+- [ ] backlog: on Windows, is_directory (GetFileAttributesA) and the command-line arguments are still ANSI
+- [ ] backlog: KeyError::NotPrivate has no test; it needs a filesystem without Unix modes
+- [x] backlog: forgetting a server does blocking file I/O on the API thread (fixed: forget runs on the runtime)
+- [ ] perf: no cost to a join; the gate gains one wake when a join is put back; forgetting is a rare small blocking write
+- [ ] decision: forget is a runtime command whose result comes back through the view, like pin and judge
+- [ ] decision: every C API call that takes why writes it on every return, an empty string on success
+- [ ] decision: the client's platform layer is UTF-8 throughout and meets Windows only through the wide calls
+- [ ] learning: wine resets APPDATA, so a test sets it inside wine cmd /c
+- [ ] learning: env.sh sourced from sh -c derives another build folder, since the build id hashes the checkout path
+- [ ] backlog: the wine APPDATA scenario is opt-in, so CI does not run it
+- [ ] backlog: client-test.sh reads client-killed.log before the backgrounded client creates it (harmless cannot-open line)
 
 ## Log
 - 2026-12-07 initialized

@@ -1,5 +1,6 @@
-//! The C API's refusals, called as C calls them. One test touches a live core: the API allows
-//! one per process, so those steps must not run beside each other.
+//! The C API's refusals, called as C calls them. The API allows one live core per process, so
+//! each test needs the process to itself: the suite's runner gives every test one
+//! (`.config/nextest.toml`), and a run of this binary by itself needs `--test-threads 1`.
 
 // The calls are the C API's, and C passes raw pointers.
 #![allow(unsafe_code)]
@@ -8,7 +9,6 @@ use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkUiSettings};
@@ -191,7 +191,6 @@ fn pump(core: *mut MorkCore) -> MorkResult {
 
 #[test]
 fn the_api_refuses_what_it_cannot_run_and_allows_one_core_at_a_time() {
-    let _turn = one_core_at_a_time();
     let (first, second) = (Block::new(), Block::new());
 
     for (what, (result, core), expected) in [
@@ -242,12 +241,6 @@ fn the_api_refuses_what_it_cannot_run_and_allows_one_core_at_a_time() {
     .expect("the thread ends");
     assert_eq!(from_elsewhere, (MorkResult::WrongThread, true, MorkResult::WrongThread));
     assert_eq!(shutdown(next), MorkResult::Ok);
-}
-
-/// Takes the process's one live core for a test, so tests that need one run one at a time.
-fn one_core_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    static TURN: Mutex<()> = Mutex::new(());
-    TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What a server's welcome needs to be, and nothing else: it greets one client and keeps it.
@@ -322,7 +315,6 @@ fn session_footprint(
 
 #[test]
 fn the_session_footprint_writes_on_success_only() {
-    let _turn = one_core_at_a_time();
     let core_block = Block::new();
     let (result, core) = core_block.init();
     assert_eq!(result, MorkResult::Ok);
@@ -375,7 +367,6 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
 
 #[test]
 fn the_session_calls_refuse_a_null_handle_another_thread_and_the_wrong_state() {
-    let _turn = one_core_at_a_time();
     let announcement = announcement();
     let core_block = Block::new();
     let (result, core) = core_block.init();
@@ -407,7 +398,6 @@ fn the_session_calls_refuse_a_null_handle_another_thread_and_the_wrong_state() {
 
 #[test]
 fn a_session_is_begun_held_and_ended_through_the_c_api() {
-    let _turn = one_core_at_a_time();
     let server = StubServer::start();
     let announcement = announcement();
     let core_block = Block::new();
@@ -482,7 +472,6 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
 
 #[test]
 fn connect_leaves_the_session_to_the_client() {
-    let _turn = one_core_at_a_time();
     let server = StubServer::start();
     let announcement = announcement();
     let core_block = Block::new();
@@ -526,7 +515,6 @@ fn connect_leaves_the_session_to_the_client() {
 
 #[test]
 fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
-    let _turn = one_core_at_a_time();
     let server = StubServer::start();
     let core_block = Block::new();
     let player = Player::new();
@@ -625,7 +613,6 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
 
 #[test]
 fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
-    let _turn = one_core_at_a_time();
     let server = StubServer::start();
     let announcement = announcement();
     let core_block = Block::new();
@@ -690,7 +677,6 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
 
 #[test]
 fn an_unusable_identity_folder_is_refused_at_init() {
-    let _turn = one_core_at_a_time();
     let core_block = Block::new();
     let player = Player::new();
     let none = MorkConfig { identity_dir: null(), ..config() };
@@ -722,7 +708,6 @@ fn an_unusable_identity_folder_is_refused_at_init() {
 
 #[test]
 fn a_join_no_server_answers_can_be_given_up() {
-    let _turn = one_core_at_a_time();
     // A socket that takes datagrams and answers none: a QUIC handshake to it never ends.
     let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("a local socket");
     let address = CString::new(silent.local_addr().expect("bound").to_string()).expect("no NUL in an address");
@@ -846,7 +831,6 @@ fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
 #[test]
 #[allow(clippy::too_many_lines)] // one story: load, open, act, end, release
 fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
-    let _turn = one_core_at_a_time();
     let (content, assets) = (content_dir(), assets_dir());
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
