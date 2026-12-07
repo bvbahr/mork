@@ -87,3 +87,6 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-07 drive: owner: the default C client stays lean on sokol; richer clients come later on the C API (D-3HPAQES75JLJC2T7)
 - 2026-12-07 drive: merged task/green-ci (e5508b8); identity follow-ups done, in review; sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/identity-forget/identity-forget.ask.json for the forget flow, suite budget and terrain frame bound
 - 2026-12-07 drive: main green at e5508b8; started slice/content (merge main, then the owner's calls)
+- 2026-12-07 drive: fit's fixes green at 72892aa, in a Fable re-check; green-ci's trim (owner's calls) started
+- 2026-12-07 drive: owner: fit merges with its pump spike backlogged; the avatar is the skelly player doll (D-L5Z3CAXLHO5IQNRE, B-WLWEKLYAZ3VRUC53)
+- 2026-12-07 drive: queued slice/avatar (U-LZQRHTQUBT7L3MAF) for the next free slot (owner: full body in first person)
