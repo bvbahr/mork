@@ -446,8 +446,9 @@ pub fn column_top(seed: u64, x: i32, z: i32, table: &MorkBlockTable) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::block::NAMES;
     use crate::world::chunk::air;
-    use crate::world::hash::chunk_hash;
+    use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
 
     fn chunk(seed: u64, pos: ChunkPos) -> Box<Blocks> {
         let mut out = air();
@@ -485,9 +486,10 @@ mod tests {
     }
 
     /// A box of 64 voxels a side, spanning terrain, caves and the first plot's building, hashes to
-    /// one pinned value on every platform and build: the contract of D-276Z5EFVMZJ73CIW. The
-    /// value was first computed by the chunk spike (spike/chunk-light, as of 06f11ca), which this
-    /// code is a port of.
+    /// one pinned value on every platform and build: the contract of D-276Z5EFVMZJ73CIW. It hashes
+    /// each block's name, never its number (D-KXNRJ3JUHPPXMNEZ), so that a block added to content,
+    /// which renumbers those after it, leaves the pin where it is while worldgen places the same
+    /// blocks.
     #[test]
     fn worldgen_is_pinned_across_builds() {
         const SIDE: i32 = 64;
@@ -512,7 +514,8 @@ mod tests {
                 }
             }
         }
-        // The spike hashed the blocks as little-endian u16s in the same order with the same function.
-        assert_eq!((WORLDGEN_VERSION, chunk_hash(world)), (1, 5_188_315_543_903_788_549));
+        // Each name and a NUL after it, so that no two lists of names run together alike.
+        let named = world.iter().flat_map(|&block| NAMES[usize::from(block)].bytes().chain([0]));
+        assert_eq!((WORLDGEN_VERSION, named.fold(OFFSET_BASIS, fnv1a_step)), (1, 16_109_051_194_194_092_965));
     }
 }
