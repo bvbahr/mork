@@ -15,12 +15,16 @@ use std::time::{Duration, Instant};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkPumpLimits, check_pump_limits, check_remote_easing};
+use mork_core::content::{
+    Content, MAX_THREADS, MAX_WORKER_THREADS, MorkPumpLimits, MovementContent, check_pump_limits, check_remote_easing,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
+use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
 use mork_core::replica::{ChunkView, MorkViewShape, MorkWorldStats, Replica, TooWide, WantError};
@@ -33,14 +37,14 @@ use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
-use mork_core::world::{ChunkPos, ColumnPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 13;
+pub const MORK_API_VERSION: u32 = 14;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -65,6 +69,9 @@ pub struct MorkConfig {
     pub local: MorkContentIdentity,
     /// Where a panic's report is appended besides stderr; null for nowhere. Read once, by init.
     pub crash_log_path: *const c_char,
+    /// The player's folder: their key, made there by init when there is none, and the servers
+    /// they trust. Read once, by init; the key itself never crosses the API.
+    pub identity_dir: *const c_char,
     /// How quickly the other players' actors close on where the server has them, and how long a
     /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
     pub remote_blend_per_second: u32,
@@ -74,6 +81,9 @@ pub struct MorkConfig {
     pub blocks: MorkBlockTable,
     /// How much of each kind of work a pump does; from `MorkSettings::pump`.
     pub pump: MorkPumpLimits,
+    /// How the player's body moves and where its eyes are, from `MorkSettings::movement`; the
+    /// content identity covers it, as the server judges builds by the same.
+    pub movement: MovementContent,
 }
 
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
@@ -160,6 +170,8 @@ pub enum MorkResult {
     /// The content held is not the content the session's world announces; release it and load
     /// that world's.
     OtherContent = 13,
+    /// The player's key in the identity folder could not be read, or could not be made there.
+    NoIdentity = 14,
 }
 
 /// Why a join was refused, as the core's `JoinRefusal` with a value for "not refused", so that a
@@ -216,6 +228,72 @@ pub enum MorkConnState {
     /// The join was refused: the view's `refusal` says why, and its `announcement` is what the
     /// server announced when it got that far. Nothing is wrong, and the client may connect again.
     Declined = 6,
+    /// The server proved a key no pin names: the view's `trust` shows it, and the join waits for
+    /// `mork_core_trust` to say whether the player trusts it.
+    Trusting = 7,
+    /// The join ended because the server's key is not trusted: the view's `trust` says why. The
+    /// client may connect again.
+    Untrusted = 8,
+    /// The server ended the session because the player joined it again from another client, which
+    /// plays their character now. The client may connect again, and take it back.
+    Replaced = 9,
+}
+
+/// What the view's `trust` is about.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MorkTrustVerdict {
+    None = 0,
+    /// The player is asked whether they trust the key `offered`.
+    Asked = 1,
+    /// The server offered a key other than the one `pinned` to its address, and was refused.
+    Changed = 2,
+    /// The player would not trust the key `offered`.
+    Refused = 3,
+}
+
+/// A key's text and its NUL. The text is the core's one form of a key, which the server's log and
+/// the player's known servers file show too, so the player compares them as they stand.
+pub const MORK_KEY_TEXT_BYTES: usize = 72;
+
+const _: () = assert!(MORK_KEY_TEXT_BYTES == KEY_TEXT_LEN + 1);
+
+/// The keys of the last trust verdict, as text; empty when there is none, and `pinned` empty
+/// unless the verdict is `Changed`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MorkTrust {
+    pub verdict: MorkTrustVerdict,
+    pub offered: [c_char; MORK_KEY_TEXT_BYTES],
+    pub pinned: [c_char; MORK_KEY_TEXT_BYTES],
+}
+
+impl MorkTrust {
+    const NONE: Self =
+        Self { verdict: MorkTrustVerdict::None, offered: [0; MORK_KEY_TEXT_BYTES], pinned: [0; MORK_KEY_TEXT_BYTES] };
+
+    fn of(verdict: Verdict, offer: Offer) -> Self {
+        Self {
+            verdict: match verdict {
+                Verdict::Asked => MorkTrustVerdict::Asked,
+                Verdict::Changed => MorkTrustVerdict::Changed,
+                Verdict::Refused => MorkTrustVerdict::Refused,
+            },
+            offered: key_text(Some(offer.offered)),
+            pinned: key_text(offer.pinned),
+        }
+    }
+}
+
+/// The key's text and its NUL; all NUL for none.
+fn key_text(key: Option<Fingerprint>) -> [c_char; MORK_KEY_TEXT_BYTES] {
+    let mut chars = [0; MORK_KEY_TEXT_BYTES];
+    if let Some(key) = key {
+        for (char, byte) in chars.iter_mut().zip(key.text()) {
+            *char = c_char::from_ne_bytes([byte]);
+        }
+    }
+    chars
 }
 
 /// Whether the client's session block is in the core's hands.
@@ -253,11 +331,68 @@ impl From<ChunkView> for MorkChunk {
     }
 }
 
+/// A block the player breaks or places: the voxel, in world voxel coordinates, and the look it was
+/// aimed along, as `MorkAim::look` gives it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkBuild {
+    pub at: [i32; 3],
+    /// The block to place, a solid one the world has; unread when breaking.
+    pub block: u16,
+    /// 1 to place `block` in the voxel, 0 to break what is there.
+    pub place: u8,
+    pub look: [i16; 3],
+}
+
+impl MorkBuild {
+    /// The build, when it says which of the two it is, looks somewhere and places a block that can
+    /// be placed.
+    pub fn checked(&self) -> Option<Build> {
+        let [x, y, z] = self.at;
+        let (at, look) = (VoxelPos::new(x, y, z), Look::new(self.look)?);
+        match self.place {
+            0 => Some(Build::Break { at, look }),
+            1 if build::placeable(self.block) => Some(Build::Place { at, block: self.block, look }),
+            _ => None,
+        }
+    }
+}
+
+/// What the player looks at within its reach.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkAim {
+    /// Whether a block is there; `hit` is its voxel, which a break takes.
+    pub hits: bool,
+    pub hit: [i32; 3],
+    /// Whether a block can be placed against the face looked at; `before` is the voxel it goes in.
+    /// Not where the player stands, which the server would refuse.
+    pub places: bool,
+    pub before: [i32; 3],
+    /// The look the aim was walked along, which the direction asked for is rounded to: a build
+    /// carries it, for the server to walk the same.
+    pub look: [i16; 3],
+}
+
+impl From<Option<Aim>> for MorkAim {
+    fn from(aim: Option<Aim>) -> Self {
+        let voxel = |at: VoxelPos| [at.x, at.y, at.z];
+        let Some(Aim { hit, before, look }) = aim else { return Self::default() };
+        Self {
+            hits: true,
+            hit: voxel(hit),
+            places: before.is_some(),
+            before: before.map_or([0; 3], voxel),
+            look: look.parts(),
+        }
+    }
+}
+
 /// What the server last said of the player's own actor, and of what became of the inputs sent.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkPlayer {
-    /// The server tick the state is as of; 0 before the server has said anything.
+    /// The server tick the state is as of; 0 before the server has said where the player is.
     pub tick: u64,
     pub position: MorkPosition,
     /// Metres a second.
@@ -300,6 +435,9 @@ pub struct MorkView {
     /// Why the join was refused (the client indexes the content's texts by it); `None` unless the
     /// state is `Declined`.
     pub refusal: MorkRefusal,
+    /// The server's key the player is asked about, or that ended the join; `None` unless the
+    /// state is `Trusting` or `Untrusted`.
+    pub trust: MorkTrust,
     /// Whether the core holds the block of a session; the client may reuse a block only when
     /// this is `Absent`.
     pub session: MorkSessionState,
@@ -338,9 +476,15 @@ pub struct CoreApi {
     actors: Actors,
     /// The sequence number of the last input sent, which the server applies in order.
     input_seq: u32,
+    /// The tick of the actors frame being heard, which the player's state is as of once the
+    /// frame's own actor has come too.
+    frame_tick: u64,
     timings: &'static Timings,
     blocks: MorkBlockTable,
     pump: MorkPumpLimits,
+    movement: MovementContent,
+    /// The player's known servers, until shutdown releases them with the rest of the heap.
+    pins: Option<Arc<Pins>>,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -351,7 +495,10 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    if config.blocks.fault().is_some() || check_pump_limits(&config.pump).is_err() {
+    if config.blocks.fault().is_some()
+        || check_pump_limits(&config.pump).is_err()
+        || config.movement.validate().is_err()
+    {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -379,12 +526,27 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
     text.to_str().ok().map(PathBuf::from)
 }
 
+/// The player's key and pins, from the folder the config names.
+///
+/// # Safety
+/// `config.identity_dir` must be null or a NUL-terminated string.
+unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), MorkResult> {
+    if config.identity_dir.is_null() {
+        return Err(MorkResult::BadArgument);
+    }
+    // SAFETY: non-null, and the caller promises a NUL-terminated string.
+    let text = unsafe { CStr::from_ptr(config.identity_dir) };
+    let folder = PathBuf::from(text.to_str().map_err(|_| MorkResult::BadArgument)?);
+    let player = Credential::load_or_create(&folder.join(PLAYER_KEY)).map_err(|_| MorkResult::NoIdentity)?;
+    Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
+}
+
 /// Starts a core in `block`. Whether one core at a time may live in the process is the C API's
 /// rule (`mork_core_init`); Rust tests run many.
 ///
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
-/// returned core is shut down.
+/// returned core is shut down; `config.identity_dir` must be null or a NUL-terminated string.
 pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, MorkResult> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
@@ -392,6 +554,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     if len < needed || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
         return Err(MorkResult::BadBlock);
     }
+    // SAFETY: the caller guarantees the config's string.
+    let (player, pins) = unsafe { identity(config) }?;
+    let pins = Arc::new(pins);
     let runtime = Builder::new_multi_thread()
         .worker_threads(config.net_threads as usize)
         .thread_name("mork-net")
@@ -427,12 +592,18 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             view: MorkView::idle(0),
             actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
             input_seq: 0,
+            frame_tick: 0,
             timings,
             blocks: config.blocks,
             pump: config.pump,
+            movement: config.movement,
+            pins: Some(pins.clone()),
         };
         addr_of_mut!((*at).api).write(api);
-        handle.spawn(client::drive(shared, Link { counters: link, conditions: Some(conditions), local: config.local }));
+        handle.spawn(client::drive(
+            shared,
+            Link { counters: link, conditions: Some(conditions), local: config.local, player: Arc::new(player), pins },
+        ));
     }
     Ok(core)
 }
@@ -494,6 +665,7 @@ impl CoreApi {
         // Dropping the runtime waits for its threads, so no task outlives the block.
         drop(self.runtime.take());
         self.link = None;
+        self.pins = None;
     }
 
     /// What the block of a session of this size must be like. A spec with actors needs the content
@@ -582,7 +754,9 @@ impl CoreApi {
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
-        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump));
+        let edits_shown = self.timings.edits_shown();
+        self.replica =
+            Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement) };
         self.view.session = MorkSessionState::Open;
@@ -657,16 +831,39 @@ impl CoreApi {
 
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
-    pub fn send_input(&mut self, tick: u64, input: MoveInput) -> Result<u32, MorkResult> {
+    /// `build` is the block the player breaks or places as that tick begins, if it does.
+    pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
         if self.view.state != MorkConnState::Connected {
             return Err(MorkResult::BadState);
         }
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input }) {
+        if !self.shared.send_command(Command::Input { seq, tick, input, build }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
         Ok(seq)
+    }
+
+    /// What the player aims at looking along the look nearest `direction` from its eyes, where the
+    /// server last said it stands, in the chunks held as the edits heard make them: what it would
+    /// break, and where it would place a block against it.
+    pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
+        let look = Look::along(direction).ok_or(MorkResult::BadArgument)?;
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        if self.view.player.tick == 0 {
+            return Err(MorkResult::BadState);
+        }
+        let block = |at: VoxelPos| {
+            let view = replica.chunk(at.chunk())?;
+            if let Some(heard) = replica.heard(at) {
+                return Some(heard);
+            }
+            // SAFETY: a held chunk's bytes are a whole chunk at its width, untouched until the next
+            // pump, which nothing here makes.
+            let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
+            Some(view.width.block(bytes, at.index()))
+        };
+        Ok(build::aim_from(&self.movement, &self.view.player.position, look, block))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.
@@ -724,7 +921,12 @@ impl CoreApi {
         if self.runtime.is_none()
             || !matches!(
                 self.view.state,
-                MorkConnState::Idle | MorkConnState::Closed | MorkConnState::Failed | MorkConnState::Declined
+                MorkConnState::Idle
+                    | MorkConnState::Closed
+                    | MorkConnState::Failed
+                    | MorkConnState::Declined
+                    | MorkConnState::Untrusted
+                    | MorkConnState::Replaced
             )
             || self.view.session != MorkSessionState::Absent
         {
@@ -740,9 +942,15 @@ impl CoreApi {
     }
 
     /// Leaves the session in an orderly way; the view shows `Closed` once the server has the goodbye.
-    /// A join still under way is given up, as a server may never answer it.
+    /// A join still under way is given up, as a server may never answer it, and so is one that
+    /// waits for the player to trust the server.
     pub fn disconnect(&mut self) -> MorkResult {
-        if self.runtime.is_none() || !matches!(self.view.state, MorkConnState::Connecting | MorkConnState::Connected) {
+        if self.runtime.is_none()
+            || !matches!(
+                self.view.state,
+                MorkConnState::Connecting | MorkConnState::Connected | MorkConnState::Trusting
+            )
+        {
             return MorkResult::BadState;
         }
         if !self.shared.send_command(Command::Disconnect) {
@@ -750,6 +958,25 @@ impl CoreApi {
         }
         self.view.state = MorkConnState::Closing;
         MorkResult::Ok
+    }
+
+    /// Answers the question of a `Trusting` view: a key trusted is pinned to the server's address
+    /// and the join goes on, `Connecting`; one not trusted ends it, `Untrusted`.
+    pub fn trust(&mut self, trusted: bool) -> MorkResult {
+        if self.runtime.is_none() || self.view.state != MorkConnState::Trusting {
+            return MorkResult::BadState;
+        }
+        if !self.shared.send_command(Command::Trust(trusted)) {
+            return MorkResult::QueueFull;
+        }
+        self.view.state = MorkConnState::Connecting;
+        MorkResult::Ok
+    }
+
+    /// The player's known servers file, as the identity folder the core was given names it; none
+    /// once the core is shut down.
+    pub fn known_servers(&self) -> Option<&std::path::Path> {
+        self.pins.as_deref().map(Pins::path)
     }
 
     /// Counts a duration the client measured, for the timing whose code it names. Only the
@@ -805,6 +1032,7 @@ impl CoreApi {
                 self.view.input_lead_ticks = input_lead_ticks;
                 self.view.player = MorkPlayer::default();
                 self.input_seq = 0;
+                self.frame_tick = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
                 if self.view.state != MorkConnState::Closing {
@@ -816,8 +1044,16 @@ impl CoreApi {
                 self.view.refusal = reason.into();
                 self.view.state = MorkConnState::Declined;
             }
+            // A question the client gave the join up at is not shown: the runtime takes the
+            // disconnect as the answer, and says the join is closed.
+            Event::Trust(Verdict::Asked) if self.view.state == MorkConnState::Closing => {}
+            Event::Trust(verdict) => {
+                self.view.trust = MorkTrust::of(verdict, self.shared.offered());
+                self.view.state =
+                    if verdict == Verdict::Asked { MorkConnState::Trusting } else { MorkConnState::Untrusted };
+            }
             Event::ActorsFrame { header, count } => {
-                self.view.player.tick = header.tick;
+                self.frame_tick = header.tick;
                 self.view.player.applied_seq = header.applied_seq;
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
@@ -827,12 +1063,13 @@ impl CoreApi {
                 let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
                 if let Some(own) = self.actors.on_actor(&wire, own) {
                     let player = &mut self.view.player;
-                    (player.position, player.velocity, player.grounded, player.yaw) =
-                        (own.position, own.velocity, own.grounded, own.yaw);
+                    (player.tick, player.position, player.velocity, player.grounded, player.yaw) =
+                        (self.frame_tick, own.position, own.velocity, own.grounded, own.yaw);
                     player.heading_radians = heading_radians(own.yaw);
                 }
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
+            Event::Replaced => self.view.state = MorkConnState::Replaced,
             Event::Failed(failure) => {
                 self.view.failure = failure;
                 self.view.state = MorkConnState::Failed;
@@ -864,6 +1101,7 @@ impl MorkView {
             player: MorkPlayer::default(),
             announcement: MorkAnnouncement::default(),
             refusal: MorkRefusal::None,
+            trust: MorkTrust::NONE,
             session: MorkSessionState::Absent,
             world: MorkWorldStats::default(),
             workers: MorkWorkerStats::default(),

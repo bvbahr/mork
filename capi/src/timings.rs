@@ -59,11 +59,14 @@ pub enum MorkTiming {
     UiScript = 16,
     /// A worker's column job, from its start to its end: one chunk column's tops found anew.
     ColumnJob = 17,
+    /// An edit of a held chunk, from its arrival in a pump to the pump that holds the chunk as
+    /// edited, by the wall clock: how soon a build shows in what the player aims at.
+    EditShown = 18,
 }
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 18] = [
+    pub(crate) const ALL: [Self; 19] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -82,6 +85,7 @@ impl MorkTiming {
         Self::Ui,
         Self::UiScript,
         Self::ColumnJob,
+        Self::EditShown,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -109,6 +113,7 @@ pub struct Timings {
     terrain_upload: Histogram,
     ui: Histogram,
     ui_script: Histogram,
+    edits_shown: Histogram,
 }
 
 impl Timings {
@@ -132,6 +137,11 @@ impl Timings {
         self.actors_pump.record(duration);
     }
 
+    /// Where the replica counts how soon its edits show.
+    pub fn edits_shown(&self) -> &Histogram {
+        &self.edits_shown
+    }
+
     /// Counts a duration the client measured; false for a timing the core measures itself. This is
     /// the one place that says which timings are the client's.
     pub fn record_clients(&self, timing: MorkTiming, duration: Duration) -> bool {
@@ -153,7 +163,8 @@ impl Timings {
             | MorkTiming::WorkerLatency
             | MorkTiming::ActorsPump
             | MorkTiming::MeshJob
-            | MorkTiming::ColumnJob => {
+            | MorkTiming::ColumnJob
+            | MorkTiming::EditShown => {
                 return false;
             }
         };
@@ -182,6 +193,7 @@ impl Timings {
             MorkTiming::ColumnJob => pool.topping(),
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,
+            MorkTiming::EditShown => self.edits_shown.summary(),
         }
     }
 }
@@ -211,6 +223,7 @@ mod tests {
             MorkTiming::ActorsPump,
             MorkTiming::MeshJob,
             MorkTiming::ColumnJob,
+            MorkTiming::EditShown,
         ];
         for timing in MorkTiming::ALL {
             let recorded = timings.record_clients(timing, Duration::from_micros(5));

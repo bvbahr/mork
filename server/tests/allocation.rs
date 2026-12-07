@@ -52,6 +52,10 @@ const SPANS: u32 = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// A height, in voxels, in the second chunk up, above the terrain of the places the walk edits.
 const ABOVE_GROUND: i32 = 30;
+/// Where a player looks to place a block: at the ground a step ahead of it.
+const LOOKING_DOWN: [f32; 3] = [0.6, -1.0, 0.0];
+/// Where a player looks to break the ground it stands on.
+const STRAIGHT_DOWN: [f32; 3] = [0.0, -1.0, 0.0];
 /// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
 /// its neighbours.
 const MESHED_EDGE: i32 = 3;
@@ -78,13 +82,18 @@ fn column(x: i32) -> Vec<ChunkPos> {
     (0..2).flat_map(|z| (0..2).map(move |y| ChunkPos::new(x, y, z))).collect()
 }
 
-/// A client that has joined and holds its first column.
+/// A client that has joined and holds its first column, and the chunk its player landed in, which
+/// it aims at the ground in.
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
     client.begin_world(&SPEC);
     walk_to(&mut client, 0);
+    let [x, y, z] = client.player().position.chunk;
+    let held = client.view().world.chunks_resident;
+    client.want(ChunkPos::new(x, y, z));
+    client.pump_until("the chunk it stands in", |view| view.world.chunks_resident == held + 1);
     client
 }
 
@@ -120,6 +129,16 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
     for client in &mut *clients {
         walk_to(client, x);
         floor = floor.min(group_live_bytes(Group::Network));
+    }
+    // Each player breaks the ground it stands on and places a block against the ground it looks
+    // at, which the sim judges and applies as it does the operator's.
+    for client in &mut *clients {
+        if let Some(ground) = client.aim(STRAIGHT_DOWN) {
+            client.build(ground.breaking());
+        }
+        if let Some(placing) = client.aim(LOOKING_DOWN).and_then(|aim| aim.placing(STONE)) {
+            client.build(placing);
+        }
     }
     let until = Instant::now() + SPAN;
     while Instant::now() < until {
@@ -187,6 +206,14 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
          the first span"
     );
     assert!(ticks > 0, "the server did not tick");
+    let stats = server.stats();
+    assert!(
+        stats.breaks_applied > 0 && stats.placings_applied > 0,
+        "the players did not both break and place: {} breaks and {} placings applied, {} builds ignored",
+        stats.breaks_applied,
+        stats.placings_applied,
+        stats.builds_ignored()
+    );
     for (client, from) in clients.iter_mut().zip(&started_at) {
         let [dx, _, dz] = from.to(&client.player().position);
         assert!(dx.hypot(dz) > 1.0, "a player that was told to walk for {SPANS} spans moved {} m", dx.hypot(dz));
@@ -208,8 +235,7 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     let _one = serialized();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&MESHED_SPEC);
     let window: Vec<ChunkPos> = (0..MESHED_EDGE)
         .flat_map(|x| (0..MESHED_EDGE).flat_map(move |y| (0..MESHED_EDGE).map(move |z| ChunkPos::new(x, y, z))))

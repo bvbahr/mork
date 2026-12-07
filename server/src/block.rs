@@ -176,10 +176,11 @@ mod tests {
     type Change = fn(&mut ServerContent);
 
     /// Each capacity that sizes the block, changed alone.
-    const CAPACITIES: [(&str, Change); 15] = [
+    const CAPACITIES: [(&str, Change); 16] = [
         ("chunk_answers_in_flight", |content| content.capacity.chunk_answers_in_flight += 1),
         ("loads_in_flight", |content| content.capacity.loads_in_flight += 1),
         ("actors", |content| content.capacity.actors += 1),
+        ("characters", |content| content.capacity.characters += 1),
         ("input_lead_ticks", |content| content.players.input_lead_ticks += 1),
         ("sim_horizontal_m", |content| content.world.sim_horizontal_m += CHUNK_EDGE_METRES),
         ("sim_vertical_m", |content| content.world.sim_vertical_m += CHUNK_EDGE_METRES),

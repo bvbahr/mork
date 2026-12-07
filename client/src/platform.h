@@ -13,6 +13,11 @@ void block_free(void *block);
 /* Whether `path` names a directory that exists. */
 bool is_directory(const char *path);
 
+/* The folder of the user's own data the game keeps its player's files in, written to `out`: the
+   player's key and the servers they trust. False when the system names no such folder, or its path
+   does not fit `capacity`. */
+bool player_folder(char *out, size_t capacity);
+
 void sleep_ms(unsigned milliseconds);
 
 constexpr uint64_t NANOS_PER_SECOND = 1000000000u;

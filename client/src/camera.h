@@ -57,9 +57,13 @@ void camera_path_start(CameraPath *path, uint64_t now_ms);
    position arithmetic. */
 bool camera_path_step(CameraPath *path, uint64_t now_ms, Camera *camera, int32_t *ended);
 
-/* Moves `camera` to the player's eyes, `eye_height` metres above its feet, looking level along the
-   way it faces; its lens stays as it was. False when the core refuses the position arithmetic. */
-bool camera_on_player(Camera *camera, const MorkPlayer *player, float eye_height);
+/* The unit vector the player looks along: the way it faces, `pitch` radians above level. */
+void camera_facing(const MorkPlayer *player, float pitch, float out[3]);
+
+/* Moves `camera` to the player's eyes, `eye_height` metres above its feet, looking along the way it
+   faces and `pitch` radians above level, short of straight up or down; its lens stays as it was.
+   False when the core refuses the position arithmetic. */
+bool camera_on_player(Camera *camera, const MorkPlayer *player, float eye_height, float pitch);
 
 /* Whether the path has held its last view. */
 bool camera_path_done(const CameraPath *path);

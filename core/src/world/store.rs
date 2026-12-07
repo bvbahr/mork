@@ -120,13 +120,14 @@ impl ChunkStore {
     }
 
     /// Sets the voxel. `Ok(None)` when it already holds `block`: nothing changed, so no version
-    /// was spent and nobody needs telling. The first edit of a chunk generates it into the
-    /// store's buffer with `generator`, which the caller owns so that no allocation is made here.
+    /// was spent and nobody needs telling. The first edit of a chunk has `unedited` fill the
+    /// store's buffer with the chunk as the terrain seed makes it, which the caller copies from
+    /// where it holds the chunk already or generates, so that no allocation is made here.
     pub fn edit(
         &mut self,
         at: VoxelPos,
         block: BlockId,
-        generator: &mut Generator,
+        unedited: impl FnOnce(&mut Blocks),
     ) -> Result<Option<EditEvent>, EditError> {
         let pos = at.chunk();
         if !pos.in_world() {
@@ -145,7 +146,7 @@ impl ChunkStore {
             }
             let slot = self.used;
             let buffer = self.chunks.get_mut(slot).ok_or(EditError::StoreFull)?;
-            generator.generate_chunk(self.terrain_seed, pos, &mut buffer.blocks);
+            unedited(&mut buffer.blocks);
             buffer.hash = chunk_hash(buffer.blocks.iter().copied());
             let tabled = u32::try_from(slot).map_err(|_| EditError::StoreFull)?;
             self.index.insert(pos, tabled).map_err(|_| EditError::StoreFull)?;
@@ -178,7 +179,25 @@ mod tests {
     }
 
     fn edit(store: &mut ChunkStore, at: VoxelPos, block: BlockId) -> Result<Option<EditEvent>, EditError> {
-        store.edit(at, block, &mut Generator::new())
+        store.edit(at, block, |blocks| Generator::new().generate_chunk(SEED, at.chunk(), blocks))
+    }
+
+    #[test]
+    fn a_first_edit_starts_from_the_copy_it_is_given_and_a_later_one_asks_for_none() {
+        let mut store = ChunkStore::new(SEED, 2);
+        let at = VoxelPos::new(3, 4, 5);
+        let held = generated_chunk(SEED, at.chunk());
+        let event =
+            store.edit(at, changing(at), |blocks| blocks.copy_from_slice(&*held)).expect("room").expect("a change");
+        let mut copy = air();
+        store.copy_edited(at.chunk(), &mut copy);
+        let mut expected = held.clone();
+        expected[at.index()] = changing(at);
+        assert_eq!(*copy, *expected);
+        assert_eq!(event.hash, chunk_hash(expected.iter().copied()));
+        let next = VoxelPos::new(4, 4, 5);
+        let again = store.edit(next, changing(next), |_| panic!("the chunk is in the store")).expect("room");
+        assert_eq!(again.map(|event| event.version), Some(2));
     }
 
     #[test]

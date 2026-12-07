@@ -73,3 +73,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-05 drive: merged and closed interest (the view follows the camera; tables in the session block; pump 0.96 ms p99 on rob1 for the shipped view walked at 16 m/s), worked inline at the owner's request
 - 2026-12-07 drive: started slice 6c dig and the design of slice 5b content
 - 2026-12-07 drive: content design reported; slice 5b held on the owner's calls (2026-12-07-content sheet); started slice 7 fit
+- 2026-12-07 drive: owner answered the content sheet; four decisions recorded, slice 5b content to execute, waiting for a slot after dig
+- 2026-12-07 drive: stopped for a harness restart at the owner's word; dig reviewed with fixes pending, fit part-way, content ready to start after dig; each unit's Next says where it stands
+- 2026-12-07 drive: resumed after the restart; owner chose line of sight and adjacency for builds (D-6YBFH3WEBI7SLHEA); dig fixes and fit restarted in their worktrees
+- 2026-12-07 drive: parallel raised to 3 by the owner; started slice 11a identity (U-MMOSMXR34JPKLIJE)

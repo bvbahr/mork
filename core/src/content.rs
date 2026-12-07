@@ -6,18 +6,19 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
+use crate::build::placeable;
 use crate::identity::{Identified, IdentityHasher};
 use crate::protocol::{JoinRefusal, MAX_DIGESTS};
 use crate::replica::MorkViewShape;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
-use crate::world::block::{MorkBlockLight, MorkBlockTable, NAMES};
-use crate::world::coords::CHUNK_EDGE_METRES;
+use crate::world::block::{BlockId, MorkBlockLight, MorkBlockTable, NAMES};
+use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use crate::world::light::MAX_LIGHT;
 use crate::world::mesh::COARSE_LEVELS;
 
@@ -43,6 +44,17 @@ pub const MIN_IDLE_TIMEOUT_MS: u32 = 2000;
 /// player's slot: ten minutes is already generous.
 pub const MAX_IDLE_TIMEOUT_MS: u32 = 600_000;
 
+/// A join waits for the sim's next tick, and the slowest tick the content allows is a second
+/// apart, so a shorter patience could give up a join the sim was about to take.
+pub const MIN_JOIN_PATIENCE_MS: u32 = 1000;
+
+/// A join waiting longer than this holds its gate and its client past any use: a player has long
+/// since given up on it.
+pub const MAX_JOIN_PATIENCE_MS: u32 = 60_000;
+
+/// A day of play: a longer threshold would let a stranger replace a player who has made the
+/// server their own.
+pub const MAX_KEEP_CHARACTER_AFTER_S: u32 = 86_400;
 /// The largest window edge, in pixels, that a graphics API takes.
 pub const MAX_WINDOW_EDGE: u32 = 16384;
 
@@ -153,6 +165,10 @@ pub const MAX_SLOTS: u32 = 1 << 14;
 /// subscriptions in the server's block, so this bounds that block.
 pub const MAX_PLAYERS: u32 = 64;
 
+/// The most characters a server keeps: the table is searched whole at every join, so it stays
+/// small enough for that to cost the sim nothing worth measuring.
+pub const MAX_CHARACTERS: u32 = 1 << 12;
+
 /// The deepest any one queue of the server's may be, for the same reason.
 pub const MAX_QUEUE_DEPTH: u32 = 1 << 12;
 
@@ -250,9 +266,18 @@ pub const MAX_SPEED_METRES: f32 = 64.0;
 /// around it however it stands.
 pub const MAX_BODY_METRES: f32 = 4.0;
 
+/// The farthest above its feet an actor may reach, its eyes' height and its reach together, in
+/// metres. Its line of sight reads only voxels it enters within its reach, so each holds a point
+/// within this of its feet and lies in the chunks a step holds around its own, however it stands in
+/// its own, which is where the sim reads what is there.
+#[allow(clippy::cast_precision_loss)] // 1 and 8
+pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
+
 /// `movement.json`: how an actor walks. `PeerShared`, because the client steps its own player with
 /// the same function the server does, to predict it, and a client whose values differed would
 /// predict a world the server does not make. Every value is tunable and none is structural.
+/// Plain data, so that the client hands the core the values its settings were loaded with.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MovementContent {
@@ -279,6 +304,9 @@ pub struct MovementContent {
     /// eyes are body geometry, the dig reach of 6c measures from them on the server, and the
     /// prediction of slice 8 needs one body on both sides.
     pub eye_height: f32,
+    /// How far from its eyes an actor breaks and places blocks, in metres. Shared, because the
+    /// client aims with the reach the server judges by.
+    pub reach: f32,
 }
 
 /// The least a speed, an acceleration or a gravity may be: a body that cannot move is no content.
@@ -326,6 +354,7 @@ impl Content for MovementContent {
         ranged("radius", self.radius, LEAST_RADIUS_METRES, MAX_BODY_METRES / 2.0)?;
         ranged("height", self.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?;
         ranged("eye_height", self.eye_height, 0.0, self.height)?;
+        ranged("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
         ranged("step_height", self.step_height, 0.0, self.height / 2.0)
     }
 }
@@ -343,6 +372,7 @@ impl Identified for MovementContent {
             radius: _,
             height: _,
             eye_height: _,
+            reach: _,
         } = self;
     }
 
@@ -358,6 +388,7 @@ impl Identified for MovementContent {
             radius,
             height,
             eye_height,
+            reach,
         } = self;
         for value in [
             walk_speed,
@@ -370,6 +401,7 @@ impl Identified for MovementContent {
             radius,
             height,
             eye_height,
+            reach,
         ] {
             into.f32(*value);
         }
@@ -562,6 +594,10 @@ pub struct ServerCapacityContent {
     pub operator_requests: u32,
     /// Actors the sim holds at once, the players' among them.
     pub actors: u32,
+    /// Characters the server keeps, one for every player who has joined it. A player new to a full
+    /// table takes the place of one not kept for good (`players.keep_character_after_s`), and is
+    /// refused with `JoinRefusal::ServerFull` only when every character is kept or played now.
+    pub characters: u32,
 }
 
 /// Where and how players enter the world and send their movement.
@@ -583,6 +619,19 @@ pub struct ServerPlayersContent {
     pub spawn_spacing_voxels: i32,
     /// How far above that column's terrain surface, in metres, so that the player lands.
     pub spawn_height_m: u32,
+    /// How long a character must have been played to be kept for good. Until then a player new to
+    /// a full table may take its place, so that keys made to join once cannot fill the table and
+    /// lock every new player out: filling it for good takes this long a stay for every character.
+    /// 0 keeps every character from its first join.
+    pub keep_character_after_s: u32,
+}
+
+impl ServerPlayersContent {
+    /// `keep_character_after_s` in ticks of `tick_hz`.
+    #[must_use]
+    pub fn keep_character_after_ticks(&self, tick_hz: u32) -> u64 {
+        u64::from(self.keep_character_after_s) * u64::from(tick_hz)
+    }
 }
 
 /// `server.json`: how this server runs (rates, threads, limits). Local: a client plays on a server
@@ -599,6 +648,10 @@ pub struct ServerContent {
     /// How long a session may be silent before the server counts it lost. Live clients are never
     /// silent, as they acknowledge every tick, so this is how fast a vanished one is noticed.
     pub idle_timeout_ms: u32,
+    /// How long a join may wait for its seat, from asking for one to the sim's answer: past it the
+    /// join is refused as one to a full server, so that a sim that cannot answer, or a takeover
+    /// that does not end, holds no gate and no client for longer.
+    pub join_patience_ms: u32,
     pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,
     pub players: ServerPlayersContent,
@@ -612,6 +665,7 @@ impl Content for ServerContent {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
         within("threads", self.threads, MAX_THREADS)?;
         between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)?;
+        between("join_patience_ms", self.join_patience_ms, MIN_JOIN_PATIENCE_MS, MAX_JOIN_PATIENCE_MS)?;
         let capacity = &self.capacity;
         within("capacity.players", capacity.players, MAX_PLAYERS)?;
         within("capacity.pending_joins", capacity.pending_joins, MAX_PLAYERS)?;
@@ -623,6 +677,7 @@ impl Content for ServerContent {
         within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_LOADS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
+        between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         between("world.view_horizontal_m", world.view_horizontal_m, 0, MAX_VIEW_METRES)?;
@@ -657,6 +712,7 @@ impl Content for ServerContent {
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
         between("players.spawn_height_m", players.spawn_height_m, 0, MAX_VIEW_METRES)?;
+        between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
         let last_x =
             i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
         let columns = [
@@ -824,6 +880,19 @@ pub fn check_remote_easing(blend_per_second: u32, carry_ms: u32) -> Result<(), S
 pub struct ControlsContent {
     /// How long a held turn key takes to turn the player once around, in milliseconds.
     pub full_turn_ms: u32,
+    /// The block the player places, by its name among the world's.
+    #[serde(deserialize_with = "block_named")]
+    pub place_block: BlockId,
+}
+
+/// A block by its name among the world's.
+fn block_named<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BlockId, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    NAMES
+        .iter()
+        .position(|known| *known == name)
+        .and_then(|id| BlockId::try_from(id).ok())
+        .ok_or_else(|| serde::de::Error::custom(format!("no block is named {name}")))
 }
 
 /// The quickest and the slowest a full turn may take, in milliseconds.
@@ -917,6 +986,10 @@ impl Content for ClientContent {
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
         check_pump_limits(&self.pump)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
+        if !placeable(self.controls.place_block) {
+            let name = NAMES.get(usize::from(self.controls.place_block)).copied().unwrap_or("of none the world has");
+            return Err(format!("controls.place_block {name} is no block a player can place"));
+        }
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -966,6 +1039,17 @@ pub struct ViewContent {
     /// Each block's colour, sRGB, keyed by its name; every block but air, which is not drawn.
     pub blocks: BTreeMap<String, [u8; 3]>,
     pub camera: CameraContent,
+    pub crosshair: CrosshairContent,
+}
+
+/// The mark at the middle of the picture, where the player's eyes aim.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CrosshairContent {
+    /// sRGB, while a block is in reach.
+    pub aimed: [u8; 3],
+    /// sRGB, while none is.
+    pub unaimed: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -1554,6 +1638,9 @@ mod tests {
         assert!(towering.validate().is_ok());
         assert!(MovementContent { step_height: 2.0, ..movement }.validate().is_err(), "a step is below the knees");
         assert!(MovementContent { walk_speed: 0.0, ..movement }.validate().is_err());
+        assert!(MovementContent { reach: 6.0, ..movement }.validate().is_ok());
+        assert!(MovementContent { reach: 7.0, ..movement }.validate().is_err(), "past the chunks held around it");
+        assert!(MovementContent { reach: 0.0, ..movement }.validate().is_err());
     }
 
     #[test]
@@ -1577,13 +1664,14 @@ mod tests {
     }
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
-        "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
+        "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
+        "actors": 4, "characters": 4}"#;
 
-    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4}"#;
+    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4, "keep_character_after_s": 600}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {capacity}, {world}, {PLAYERS}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, {capacity}, {world}, {PLAYERS}}}"#
         ))
     }
 
@@ -1599,6 +1687,7 @@ mod tests {
             capacity["capacity"][name] = value.into();
             if name == "players" {
                 capacity["capacity"]["actors"] = value.max(1).into();
+                capacity["capacity"]["characters"] = value.max(1).into();
             }
             let capacity = capacity.to_string();
             server_with(&capacity[1..capacity.len() - 1], 20, 5000, &world).is_ok()
@@ -1614,6 +1703,8 @@ mod tests {
         assert!(!checked("chunk_answers_in_flight", 0));
         assert!(checked("loads_in_flight", 1) && !checked("loads_in_flight", 0));
         assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
+        assert!(checked("characters", 2) && !checked("characters", 1), "every player has a character");
+        assert!(checked("characters", MAX_CHARACTERS) && !checked("characters", MAX_CHARACTERS + 1));
     }
 
     #[test]
@@ -1712,12 +1803,40 @@ mod tests {
     }
 
     #[test]
+    fn a_join_waits_a_bounded_while() {
+        let parses = |patience_ms: u32| {
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}}}"#,
+                world(1, 1, 1, 1)
+            );
+            ServerContent::parse(&json).is_ok()
+        };
+        assert!(parses(MIN_JOIN_PATIENCE_MS) && parses(MAX_JOIN_PATIENCE_MS));
+        assert!(!parses(MIN_JOIN_PATIENCE_MS - 1) && !parses(MAX_JOIN_PATIENCE_MS + 1));
+    }
+
+    #[test]
+    fn a_character_is_kept_for_good_after_at_most_a_day_of_play() {
+        let keeping = |seconds: u32| {
+            let players =
+                PLAYERS.replace(r#""keep_character_after_s": 600"#, &format!(r#""keep_character_after_s": {seconds}"#));
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                world(1, 1, 1, 1)
+            );
+            ServerContent::parse(&json).is_ok()
+        };
+        assert!(keeping(0) && keeping(MAX_KEEP_CHARACTER_AFTER_S));
+        assert!(!keeping(MAX_KEEP_CHARACTER_AFTER_S + 1));
+    }
+
+    #[test]
     fn every_seats_spawn_column_is_within_the_span_of_the_world() {
         let spawning = |spacing: i32| {
             let players =
                 PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -1738,7 +1857,7 @@ mod tests {
                            "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250,
                            "mesh_pages_per_column": [4, 2, 1]}},
-                "controls": {{"full_turn_ms": 2850}},
+                "controls": {{"full_turn_ms": 2850, "place_block": "brick"}},
                 "pump": {{"events": 1, "completions": 1, "view_changes": 1, "view_looks": 1, "held_looks": 1,
                           "mesh_looks": 1, "retries": 1}}}}"#
         ))
@@ -1762,6 +1881,29 @@ mod tests {
         );
         let fine = client_with(1280, "[0, 1, 0]", (40, 8), 8).expect("a client").world.session();
         assert_eq!(fine.mesh_pages, 13 * 13 * 4, "a view that ends before it is coarser is voxel by voxel");
+    }
+
+    #[test]
+    fn the_block_a_player_places_is_one_of_the_worlds_and_not_air() {
+        let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads");
+        assert_eq!(NAMES[usize::from(shipped.controls.place_block)], "brick");
+        let placing = |name: &str| -> Result<(), serde_json::Error> {
+            ClientContent {
+                controls: ControlsContent {
+                    place_block: serde_json::from_str::<ControlsContent>(&format!(
+                        r#"{{"full_turn_ms": 2850, "place_block": "{name}"}}"#
+                    ))?
+                    .place_block,
+                    ..shipped.controls
+                },
+                ..shipped
+            }
+            .validate()
+            .map_err(serde::de::Error::custom)
+        };
+        assert!(placing("lamp").is_ok());
+        assert!(placing("air").is_err(), "placing air would place nothing");
+        assert!(placing("gold").is_err(), "the world has no gold");
     }
 
     #[test]

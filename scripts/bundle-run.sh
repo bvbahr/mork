@@ -6,8 +6,8 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench frame frame-unsynced crowd ui-screen shot client-test world"
-measurements="bench frame frame-unsynced crowd ui-screen shot world"
+runs="bench frame frame-unsynced crowd dig ui-screen shot client-test world"
+measurements="bench frame frame-unsynced crowd dig ui-screen shot world"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
@@ -37,6 +37,7 @@ case "$run" in
     frame) script=frame.sh ;;
     frame-unsynced) script=frame-unsynced.sh ;;
     crowd) script=crowd.sh ;;
+    dig) script=dig.sh ;;
     ui-screen) script=ui-screen.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
     client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;

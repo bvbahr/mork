@@ -13,7 +13,7 @@ who records them on main; a branch that edits `.work/` grows a second copy of th
 
 ## Drive
 
-- parallel: 2
+- parallel: what the host can carry, which each host sets under `## Drive` in its untracked `CLAUDE.local.md`
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets
 - test: the unit's own suite as its plan names it (`mise run test`); measurements run on rob1, the reference machine, through `mise run deploy`
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project

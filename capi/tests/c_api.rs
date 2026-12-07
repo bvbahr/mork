@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
-use std::ffi::{CString, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
@@ -13,30 +13,41 @@ use std::time::{Duration, Instant};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkUiSettings};
 use mork_capi::state::{
-    MORK_API_VERSION, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint, MorkResult, MorkSessionState,
-    MorkView,
+    MORK_API_VERSION, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint, MorkResult,
+    MorkSessionState, MorkTrustVerdict, MorkView,
 };
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
-    mork_core_actors_pump, mork_core_actors_view, mork_core_chunk, mork_core_connect, mork_core_content_footprint,
-    mork_core_content_load, mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_init,
-    mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_session_begin, mork_core_session_end,
-    mork_core_session_footprint, mork_core_shutdown, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
+    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_chunk, mork_core_connect,
+    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_disconnect,
+    mork_core_footprint, mork_core_init, mork_core_known_servers, mork_core_load_ui, mork_core_look_from,
+    mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
     mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{BlocksContent, ClientContent, Content, MAX_DRAWN_ACTORS};
+use mork_core::content::{BlocksContent, ClientContent, Content, MAX_DRAWN_ACTORS, MovementContent};
+use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
+use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
 use mork_core::replica::MorkViewShape;
 use mork_core::session::MorkSessionSpec;
+use mork_test_support::Scratch;
 use tokio::runtime::{Builder, Runtime};
 
 /// What an out-param holds before a call, to see whether the call wrote it.
 const SENTINEL: usize = 0x05e4_71e1;
+
+/// The text the core wrote into an array, NUL-terminated.
+fn text_of(text: &[c_char]) -> String {
+    assert!(text.contains(&0), "the core ends its text with a NUL inside the array");
+    // SAFETY: NUL-terminated within the array, checked above.
+    unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().expect("the core writes UTF-8").to_string()
+}
 
 /// What the shipped content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
@@ -45,6 +56,30 @@ fn announcement() -> MorkAnnouncement {
 
 fn content_folder() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")
+}
+
+/// The player of the tests that join no server: a key in the target's temporary folder, made by
+/// the first run and read by the next, which no pin is ever written beside.
+fn idle_player() -> &'static CStr {
+    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
+        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-idle-player")).expect("no NUL in a path")
+    });
+    &FOLDER
+}
+
+/// A player of their own for a test that joins a server: a key, and the pins it is asked to
+/// write, in a folder removed after the test.
+struct Player {
+    _folder: Scratch,
+    dir: CString,
+}
+
+impl Player {
+    fn new() -> Self {
+        let folder = Scratch::new("c_api-player");
+        let dir = CString::new(folder.path().to_str().expect("a temporary folder's path is text")).expect("no NUL");
+        Self { _folder: folder, dir }
+    }
 }
 
 fn config() -> MorkConfig {
@@ -57,10 +92,12 @@ fn config() -> MorkConfig {
         link_seed: 0,
         local: announcement().content,
         crash_log_path: null(),
+        identity_dir: idle_player().as_ptr(),
         remote_blend_per_second: 12,
         remote_carry_ms: 250,
         blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
         pump: ClientContent::load(&content_folder()).expect("the shipped content loads").pump,
+        movement: MovementContent::load(&content_folder()).expect("the shipped content loads"),
     }
 }
 
@@ -80,6 +117,10 @@ impl Block {
 
     fn init(&self) -> (MorkResult, *mut MorkCore) {
         init(self.0, self.1.size(), &config())
+    }
+
+    fn init_as(&self, player: &Player) -> (MorkResult, *mut MorkCore) {
+        init(self.0, self.1.size(), &MorkConfig { identity_dir: player.dir.as_ptr(), ..config() })
     }
 }
 
@@ -188,26 +229,48 @@ fn one_core_at_a_time() -> std::sync::MutexGuard<'static, ()> {
 /// What a server's welcome needs to be, and nothing else: it greets one client and keeps it.
 struct StubServer {
     address: CString,
+    key: Fingerprint,
     _runtime: Runtime,
 }
 
 impl StubServer {
     fn start() -> Self {
         let runtime = Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
+        let credential = Credential::generate();
         let listener = {
             let _entered = runtime.enter();
-            Listener::bind(([127, 0, 0, 1], 0).into(), None, Duration::from_secs(10)).expect("a port")
+            Listener::bind(([127, 0, 0, 1], 0).into(), &credential, None, Duration::from_secs(10)).expect("a port")
         };
         let address = CString::new(listener.local_addr().to_string()).expect("no NUL in an address");
         runtime.spawn(async move {
-            let mut session = listener.accept().await.expect("a client").establish().await.expect("a session");
+            // A client that has yet to trust the server leaves before its control stream, and
+            // comes back once it does.
+            let mut session = loop {
+                if let Ok(session) = listener.accept().await.expect("a client").establish().await {
+                    break session;
+                }
+            };
             session.receive_hello().await.expect("a hello");
             session.announce(&announcement()).await.expect("an announcement");
             assert!(matches!(session.next_message().await, Ok(Message::Join)), "a join");
             session.welcome(30, 0, 1, 0, 8).await.expect("a welcome");
             while session.next_message().await.is_ok() {}
         });
-        Self { address, _runtime: runtime }
+        Self { address, key: credential.fingerprint(), _runtime: runtime }
+    }
+
+    /// Connects `core` to the server, trusts the key it is asked about, which must be the server's,
+    /// and waits for the welcome.
+    fn join(&self, core: *mut MorkCore) {
+        // SAFETY: a live handle, and a NUL-terminated address.
+        assert_eq!(unsafe { mork_core_connect(core, self.address.as_ptr()) }, MorkResult::Ok);
+        pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+        // SAFETY: the live core's view, read at once.
+        let trust = unsafe { &*mork_core_view(core) }.trust;
+        assert_eq!((trust.verdict, text_of(&trust.offered)), (MorkTrustVerdict::Asked, self.key.to_string()));
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { mork_core_trust(core, true) }, MorkResult::Ok);
+        pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
     }
 }
 
@@ -324,11 +387,11 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     let server = StubServer::start();
     let announcement = announcement();
     let core_block = Block::new();
-    let (result, core) = core_block.init();
+    let player = Player::new();
+    let (result, core) = core_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
-    // SAFETY: a live handle, and a NUL-terminated address.
-    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    server.join(core);
     let view = || {
         assert_eq!(pump(core), MorkResult::Ok);
         // SAFETY: the live core's view, read at once.
@@ -341,7 +404,6 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    until("the welcome", &|view| view.state == MorkConnState::Connected);
 
     let begin = |block: *mut u8, len: usize, spec: &MorkSessionSpec| {
         // SAFETY: the handle is live; the block is valid for `len` bytes or null; the pointers are references.
@@ -400,7 +462,8 @@ fn connect_leaves_the_session_to_the_client() {
     let server = StubServer::start();
     let announcement = announcement();
     let core_block = Block::new();
-    let (result, core) = core_block.init();
+    let player = Player::new();
+    let (result, core) = core_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let connect = || {
@@ -419,8 +482,7 @@ fn connect_leaves_the_session_to_the_client() {
             std::thread::sleep(Duration::from_millis(1));
         }
     };
-    assert_eq!(connect(), MorkResult::Ok);
-    until("the welcome", &|view| view.state == MorkConnState::Connected);
+    server.join(core);
     // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
     let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
     assert_eq!(begun, MorkResult::Ok);
@@ -436,6 +498,152 @@ fn connect_leaves_the_session_to_the_client() {
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
     assert_eq!(connect(), MorkResult::Ok, "connecting waits for the session to be gone, not for the world");
     assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
+    let _turn = one_core_at_a_time();
+    let server = StubServer::start();
+    let core_block = Block::new();
+    let player = Player::new();
+    let (result, core) = core_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let view = || {
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let trust = |trusted| {
+        // SAFETY: a live handle.
+        unsafe { mork_core_trust(core, trusted) }
+    };
+    let connect = || {
+        // SAFETY: a live handle, and a NUL-terminated address.
+        unsafe { mork_core_connect(core, server.address.as_ptr()) }
+    };
+    assert_eq!(trust(true), MorkResult::BadState, "nothing is asked before a join");
+
+    assert_eq!(connect(), MorkResult::Ok);
+    pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    assert_eq!(trust(false), MorkResult::Ok);
+    assert_eq!(trust(false), MorkResult::BadState, "a question is answered once");
+    pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
+    assert_eq!(
+        (view().trust.verdict, text_of(&view().trust.offered)),
+        (MorkTrustVerdict::Refused, server.key.to_string())
+    );
+    let pins = std::path::Path::new(player.dir.to_str().expect("text")).join(KNOWN_SERVERS);
+    assert!(!pins.exists(), "a key refused is not pinned");
+
+    // A key the player once trusted at the address, and the server now proves another.
+    let address = server.address.to_str().expect("text");
+    std::fs::write(&pins, format!("{address} {}\n", Fingerprint([7; 32]))).expect("the pins are written");
+    assert_eq!(connect(), MorkResult::Ok, "an untrusted server may be tried again");
+    pump_until(core, "the changed key", |view| view.state == MorkConnState::Untrusted);
+    let told = view().trust;
+    assert_eq!(
+        (told.verdict, text_of(&told.offered), text_of(&told.pinned)),
+        (MorkTrustVerdict::Changed, server.key.to_string(), Fingerprint([7; 32]).to_string())
+    );
+    assert_eq!(trust(true), MorkResult::BadState, "a changed key is refused, not asked about");
+
+    // A known servers file the player cannot be judged by: the join fails for it, and the core
+    // names the file to mend, whole or not at all.
+    std::fs::write(&pins, format!("{address} not a key\n")).expect("the pins are written");
+    assert_eq!(connect(), MorkResult::Ok);
+    pump_until(core, "the failure", |view| view.state == MorkConnState::Failed);
+    assert_eq!(view().failure, MorkFailure::Pins);
+    let mut named = [0 as c_char; 4096];
+    let whole = pins.to_str().expect("text").len() + 1;
+    // SAFETY: a live handle, and `named` holds at least `whole` bytes.
+    assert_eq!(unsafe { mork_core_known_servers(core, named.as_mut_ptr(), whole - 1) }, MorkResult::BadArgument);
+    assert_eq!(named[0], 0, "a refusal writes nothing");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_known_servers(core, named.as_mut_ptr(), whole) }, MorkResult::Ok);
+    assert_eq!(text_of(&named), pins.to_str().expect("text"));
+
+    std::fs::remove_file(&pins).expect("the pin is forgotten");
+    server.join(core);
+    let pinned = std::fs::read_to_string(&pins).expect("the key trusted is pinned");
+    assert_eq!(pinned, format!("{address} {}\n", server.key));
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
+    let _turn = one_core_at_a_time();
+    let server = StubServer::start();
+    let announcement = announcement();
+    let core_block = Block::new();
+    let player = Player::new();
+    let (result, core) = core_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+
+    let ahead = [0.0f32, 0.0, 1.0];
+    let untouched = MorkAim { hits: true, hit: [7; 3], places: true, before: [7; 3], look: [7; 3] };
+    let aim = |core: *mut MorkCore, direction: *const f32| {
+        let mut out = untouched;
+        // SAFETY: the handle is null or live; the pointers are null or references.
+        (unsafe { mork_core_aim(core, direction, &raw mut out) }, out)
+    };
+    let send = |build: *const MorkBuild| {
+        let mut seq = 0;
+        // SAFETY: the handle is live; the pointers are null or references.
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, build, &raw mut seq) }, seq)
+    };
+    assert_eq!(aim(null_mut(), ahead.as_ptr()), (MorkResult::BadArgument, untouched));
+    assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no world yet");
+    assert_eq!(send(null()), (MorkResult::BadState, 0), "no server to tell");
+
+    server.join(core);
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
+    assert_eq!(begun, MorkResult::Ok);
+
+    assert_eq!(aim(core, null()), (MorkResult::BadArgument, untouched), "no direction");
+    let none = [0.0f32; 3];
+    assert_eq!(aim(core, none.as_ptr()), (MorkResult::BadArgument, untouched), "a direction that is none");
+    // SAFETY: the handle is live, and the direction a reference.
+    let nowhere_to_write = unsafe { mork_core_aim(core, ahead.as_ptr(), null_mut()) };
+    assert_eq!(nowhere_to_write, MorkResult::BadArgument);
+    // The stub never says where the player is; the scripted clients aim once a server has.
+    assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no player placed");
+
+    let place = |block, place| MorkBuild { at: [1, 2, 3], block, place, look: [0, -1, 0] };
+    let placed = ClientContent::load(&content_folder()).expect("the shipped content loads").controls.place_block;
+    for (what, build) in [
+        ("a block the world has not", place(u16::MAX, 1)),
+        ("air placed", place(0, 1)),
+        ("neither a break nor a placing", place(placed, 2)),
+        ("a look that is none", MorkBuild { look: [0; 3], ..place(placed, 0) }),
+    ] {
+        assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
+    }
+    assert_eq!(send(null()), (MorkResult::Ok, 1));
+    let (placing, breaking) = (place(placed, 1), place(u16::MAX, 0));
+    assert_eq!(send(&raw const placing), (MorkResult::Ok, 2));
+    assert_eq!(send(&raw const breaking), (MorkResult::Ok, 3), "a break reads no block");
+    // SAFETY: the handle is live; the pointers are references but for the null `seq`.
+    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, null(), null_mut()) };
+    assert_eq!(no_seq, MorkResult::BadArgument);
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn an_unusable_identity_folder_is_refused_at_init() {
+    let _turn = one_core_at_a_time();
+    let core_block = Block::new();
+    let player = Player::new();
+    let none = MorkConfig { identity_dir: null(), ..config() };
+    assert_eq!(init(core_block.0, core_block.1.size(), &raw const none).0, MorkResult::BadArgument);
+    let folder = std::path::Path::new(player.dir.to_str().expect("text"));
+    std::fs::create_dir_all(folder).expect("the folder is made");
+    std::fs::write(folder.join(PLAYER_KEY), b"not a key").expect("the key is written");
+    assert_eq!(core_block.init_as(&player).0, MorkResult::NoIdentity);
 }
 
 #[test]
@@ -463,6 +671,9 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
     assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
+    let reaching = |reach| MorkConfig { movement: MovementContent { reach, ..config().movement }, ..config() };
+    assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "movement content is checked");
+    assert_eq!(footprint(&reaching(1e6)).err(), Some(MorkResult::BadArgument), "past the chunks around a player");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }
@@ -570,7 +781,8 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let server = StubServer::start();
     let announcement = announcement();
     let core_block = Block::new();
-    let (result, core) = core_block.init();
+    let player = Player::new();
+    let (result, core) = core_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let content_block = Block::of(&measured);
     let load = |len: usize| {
@@ -607,9 +819,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
             "the content block lives for one content identity, with actors or without"
         );
     }
-    // SAFETY: a live handle, and a NUL-terminated address.
-    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
-    pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
+    server.join(core);
 
     let at = MorkPosition { chunk: [0, 2, 0], offset: [4.0, 0.0, 4.0] };
     let spawn = |kind: u32| {

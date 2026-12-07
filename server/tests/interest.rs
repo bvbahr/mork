@@ -9,7 +9,6 @@ mod support;
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 
-use mork_capi::state::MorkConnState;
 use mork_core::replica::{MorkViewShape, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::LAMP;
@@ -63,8 +62,7 @@ fn serialized() -> MutexGuard<'static, ()> {
 
 fn joined(server: &Server, spec: &MorkSessionSpec) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(spec);
     client
 }

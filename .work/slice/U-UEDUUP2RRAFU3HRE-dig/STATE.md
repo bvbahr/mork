@@ -26,11 +26,24 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Merged. Task branch task/input-stream (Opus worker, own worktree): inputs on their own stream, builds judged from the position the client was told (0.013 % of honest builds denied today), Replica::block and placeable cleanups. Review, merge, then the owner plays two-player on the LAN (criterion 4; /opt/coding/share/mork/dig/play-two-players.md), which gates the close. The fit and identity branches must merge main (conflicts listed in /opt/coding/share/mork/fit/review-findings.md).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch slice/dig at 44c4a44 (4 commits): suite 94 s of 120 s, check 14 s of 60 s; logs and shots under /opt/coding/share/mork/dig/
+- Criterion 1 (rob1-world.log, release on rob1): 3 players clean and lossy, 22 of 22 builds applied, every client's chunk hashes agree, 22 chunks and columns refetched under loss; 8 players building every tick for 8 s, 1214 applied and 196 ignored, tick work p99 1.1 ms, no missed tick
+- Criterion 2: second-client-before.png, second-client-dug.png, second-client-built.png from a second window client watching a scripted first (llvmpipe, loopback); mouse controls not tried by a person
+- Criterion 3 (rob1-dig.log against rob1-frame.log, Radeon, stamped at 44c4a44): client CPU p99 1.17 ms of 8, largest system p99 0.49 ms of 3, GPU p99 6.4 ms of 14, server tick busy p99 1.17 ms and max 4.9 ms of 8; only 17 edits in 24 s, and rob1 was busy with other work
+- Criterion 4 is the owner's: two-player LAN session, commands in the worker's report
+- Review fixes, slice/dig at 505f88d (6 commits on 44c4a44): suite 94 s of 120 s, check 10 s; all ten findings fixed and the sight rule D-6YBFH3WEBI7SLHEA added; logs under /opt/coding/share/mork/dig/ named after-review
+- rob1 after the fixes: frame while building, tick busy p99/max 0.14/0.17 ms (1.15/4.9 before), generation work max 0.48 ms (5.2), frame CPU p99 1.73 ms of 8, GPU p99 6.4 ms of 14; 8 players building every tick, tick p99 1.0 ms; full desk plus first edits of fresh chunks, tick p99/max 2.8/3.3 ms with 31 of 31 applied (control with builds generating 5.2/7.8 ms)
+- Open: with 8 scripted players building every tick, 364 of 1298 builds are ignored, 151 as Unseen (about 11 % of honest aims); a static-terrain probe denied 1 of about 2340; unexplained, under re-review
+- Second review (Fable) of 44c4a44..505f88d: earlier findings closed; two must-fixes (the tick-budget world test passes with the fix reverted and is load-sensitive; the sight rule samples nine lines a face instead of the client's ray); /opt/coding/share/mork/dig/review2-findings.md
+- The 11 % Unseen is explained: the scripted players build every tick against a replica a tick behind; spaced 8 ticks apart none of 192 is Unseen, Empty, Taken or Floating (28 Occupied, placings into the player's own box)
+- Second-review fixes, slice/dig at be3f999 (9 commits on 505f88d): suite 93 s of 120 s, check 7 s; the input carries the client's quantised look (3 x i16) and the server walks that one ray, the sampling grid is gone; a deterministic test holds builds to no generation on the tick; logs named after-review2 under /opt/coding/share/mork/dig/
+- rob1 at be3f999: 8 players building every tick apply 1097 of 1216 (934 of 1298 before), Occupied 0 (95), Unseen 66 (151), tick p99 1.03 ms of 8, 145 kbit/s of 256; frame while building GPU p99 6.85 ms of 14, frame CPU p99 2.59 ms of 8, tick busy p99 0.28 ms; an edit shows in the replica in one frame (p99 17.4 ms), not 5-6 ticks
+- Open: single-player frame run applies 13 of 20; the denials are inputs waiting up to about 1.2 s behind chunk requests on the shared control stream while the view streams in (67 late inputs in one burst)
+- Third check (Fable) of 505f88d..be3f999: merge as is, no must-fix; merged to main as 083385a, suite on the merged result 100 s of 120 s
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,7 +52,31 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: the actors' view rows are grouped by kind and include remote players, so a client system never assumes its own actors come first (crowd.c glanced at other players)
+- [ ] learning: this host's mise config has no MORK_DEPLOY_HOST, so mise run deploy exits 2 until it is set
+- [ ] backlog: mouse look; looking is arrow keys only
+- [ ] backlog: highlight the aimed block
+- [ ] backlog: a build on a refused input is counted only as inputs_refused
+- [ ] backlog: the window client ends after visit.ticks unless --ticks is given; play should be open-ended
+- [ ] backlog: commit a two-client scenario script
+- [ ] backlog: (perf) a denser scripted build pattern in dig.sh to stress remesh and upload; B-F6MSKIKCY23PY5YI stays the tick's largest single cost at 5.0 ms
+- [ ] process: the suite hides the dig lines of passing tests, so scenario numbers show only in the rob1 world log
+- [ ] perf: tick and frame measured while editing; sim thread allocation-free with builds; one build per player per tick. Not done: prediction (slice 9). Gaps: first edit in an ungenerated chunk generates on the sim thread (B-F6MSKIKCY23PY5YI); dig.sh's load is light
+- [ ] decision: builds are judged by sampled sight within a voxel's tolerance, not the client's exact ray, since the server has no aim direction and positions lag a tick until prediction (pending the re-review)
+- [ ] learning: rob1 timing runs are dominated by other users' load bursts; read the stamp's others cpu-seconds before trusting a percentile
+- [ ] learning: under a decimal-comma locale awk compares /proc/loadavg as strings; use LC_ALL=C and add 0
+- [ ] backlog: the allocation test's network-heap floor check is flaky under heavy host load
+- [ ] backlog: close or narrow B-F6MSKIKCY23PY5YI: builds copy from the residency now, only the desk's first edit of an unheld chunk still generates, under its cap
+- [ ] decision: a build carries the client's quantised look as a direction (3 x i16), not angles, so client and server walk a bit-identical ray without libm
+- [ ] decision: the client's aim reads edits it has heard ahead of the chunk's rebuild
+- [ ] learning: the replica shows an edit within a frame; lag a player feels in building is inputs blocked behind chunk requests on the control stream; edit-shown and the server's inputs-late count are where to look
+- [ ] learning: the deploy console log keeps only some timing lines; worker-job, worker-latency, column-job and edit-shown are in the run's client log
+- [ ] backlog: (perf) inputs wait behind chunk requests on the control stream while a view streams in, about 1.2 s; give inputs their own path before slice 8
+- [ ] backlog: a C-side test of dig_rest; the client has no C harness for dig
+- [ ] perf: tick budgets hold on rob1 with one ray walk a build; edit-shown measured; not done: input latency during streaming; gap: the frame run's client CPU timings doubled against the earlier run, apparently machine state, to re-measure
+- [ ] decision: D-NQZOY45L24TQMRQ7 gains a sentence: inputs travel on their own stream so held wants never delay them
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
+- 2026-12-07 Opus review: no must-fix; ten findings, nine going into the branch, one (builds never fold) recorded on D-WOOMKLKSYA4SIZUH

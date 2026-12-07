@@ -3,11 +3,10 @@
 //! to measure; these hold that a join, a stamped input, the server's world and another client's view
 //! of it add up to a player that walks.
 
-mod support;
-
 use std::time::Duration;
 
-use mork_capi::state::{MorkConnState, MorkPlayer};
+use crate::support::{self, ScriptedClient, start_server, start_server_with, wait_for};
+use mork_capi::state::MorkPlayer;
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
@@ -15,7 +14,6 @@ use mork_core::world::VoxelPos;
 use mork_core::world::block::LAMP;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use mork_server::Server;
-use support::{ScriptedClient, start_server, start_server_with, wait_for};
 
 const TICK_HZ: u32 = 30;
 /// The wall's extent around the player's voxel: across, and from below the feet to above the head.
@@ -44,8 +42,7 @@ fn voxel_of(at: &MorkPosition) -> [i32; 3] {
 
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     client
 }
 

@@ -196,12 +196,21 @@ static void push_view(UiScript *script, const UiViewModel *view)
 {
     lua_State *L = script->L;
     if (script->view == LUA_NOREF || script->view_revision != view->revision) {
-        lua_createtable(L, 0, 5);
+        lua_createtable(L, 0, 8);
         set_string(L, "stage", UI_STAGE_NAMES[view->stage]);
         set_string(L, "address", view->address);
         if (view->stage == UI_STAGE_REFUSED) {
             set_string(L, "refusal", UI_REFUSAL_NAMES[view->refusal]);
             set_string(L, "reason", view->reason);
+        }
+        if (view->key[0] != '\0') {
+            set_string(L, "key", view->key);
+        }
+        if (view->pinned[0] != '\0') {
+            set_string(L, "pinned", view->pinned);
+        }
+        if (view->known_servers[0] != '\0') {
+            set_string(L, "knownServers", view->known_servers);
         }
         lua_pushnumber(L, (double)view->revision);
         lua_setfield(L, -2, "revision");

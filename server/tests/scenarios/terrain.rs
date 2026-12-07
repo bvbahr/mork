@@ -3,15 +3,13 @@
 //! edit arrives on, so the link's latency is not in it. And a chunk is drawn when its neighbours are
 //! refused after it arrives, as it would be had they arrived.
 
-mod support;
-
 use std::time::Duration;
 
+use crate::support::{ScriptedClient, start_server, start_server_with};
 use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
-use support::{ScriptedClient, start_server, start_server_with};
 
 const TICK_HZ: u32 = 30;
 /// The chunk at the surface where the shipped content's visit starts, and every chunk around it.
@@ -54,8 +52,7 @@ fn frames_until(client: &mut ScriptedClient, limit: u32, mut done: impl FnMut(&m
 fn an_edit_is_drawn_within_a_few_frames_of_its_arrival() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == mork_capi::state::MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&SPEC);
     for pos in window() {
         client.want(pos);
@@ -88,8 +85,7 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
     });
     let link = LinkConditions::new(WANT_LATENCY, 0.0, 1).expect("a valid link");
     let mut client = ScriptedClient::start(Some(link));
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == mork_capi::state::MorkConnState::Connected);
+    client.enter(server.local_addr());
     client.begin_world(&SPEC);
     client.want(CENTRE);
     client.view();

@@ -8,10 +8,17 @@
 /* What both clients do before the first frame: read the command line, install the crash log, and
    give the core the block it lives in. */
 
+constexpr size_t PLAYER_FOLDER_BYTES = 1024;
+
 typedef struct Options {
     const char *address;
     /* The folder client.json is read from. */
     const char *content_dir;
+    /* The player's folder: their key, which is who they are to every server, and the servers they
+       trust. The user's own unless --identity names another, as a test's player or a second
+       player on one machine needs. */
+    const char *identity_dir;
+    char default_identity_dir[PLAYER_FOLDER_BYTES];
     /* Where fatal signals and core panics leave their report; nullptr for nowhere. */
     const char *crash_log;
     /* Written by the windowed client once the visit is done; nullptr for none. */
@@ -24,9 +31,17 @@ typedef struct Options {
        separated and in order, each once such a button is up: the scenarios play the player's part
        with it. Nullptr for none. */
     const char *ui_clicks;
+    /* The folder the windowed client writes a shot of the UI to, as `<stage>.png`, as each of those
+       clicks presses its button; nullptr for none. */
+    const char *ui_shots_dir;
     /* Frames each of those buttons is left up before it is pressed, so that a run measures the UI
        with a screen up as long as it asks. */
     uint32_t ui_hold_frames;
+    /* Server ticks between the blocks the windowed client breaks, and between those it places, by
+       itself at what its player looks at: the scenarios play the player's part with them. 0 for
+       none. */
+    uint32_t break_every;
+    uint32_t place_every;
     /* Ticks a visit listens to; 0 leaves it to the content. */
     uint64_t ticks;
     uint32_t latency_ms;

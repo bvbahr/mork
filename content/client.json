@@ -12,7 +12,7 @@
     "remote_carry_ms": 250,
     "mesh_pages_per_column": [72, 21, 13]
   },
-  "controls": { "full_turn_ms": 2850 },
+  "controls": { "full_turn_ms": 2850, "place_block": "brick" },
   "pump": {
     "events": 256,
     "completions": 256,
