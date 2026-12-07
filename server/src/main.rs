@@ -1,9 +1,12 @@
 //! The server binary.
 //!
-//! `mork-server [--content DIR] [--listen ADDR] [--sessions N] [--link-latency-ms N]
+//! `mork-server [--content DIR] [--data DIR] [--listen ADDR] [--sessions N] [--link-latency-ms N]
 //!  [--link-loss-permille N] [--link-seed N] [--secret-seed N]`
 //!
 //! The secret seed is drawn at random unless `--secret-seed` or `MORK_SECRET_SEED` gives it.
+//!
+//! The data folder holds what the server keeps across its runs: its key, made on the first run,
+//! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
 //! Prints `listening ADDR` once it accepts, and its counters when it stops: on Ctrl-C, or after
 //! `--sessions` sessions have ended.
@@ -22,11 +25,16 @@ use std::time::Duration;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ActorsContent, BlocksContent, Content, MovementContent, ServerContent};
 use mork_core::net::LinkConditions;
+use mork_core::net::trust::Credential;
 use mork_server::{Server, ServerOptions};
 
 const DEFAULT_CONTENT: &str = "content";
-const FLAGS: [&str; 7] = [
+const DEFAULT_DATA: &str = "data";
+/// The server's key, in its data folder.
+const SERVER_KEY: &str = "server.key";
+const FLAGS: [&str; 8] = [
     "--content",
+    "--data",
     "--listen",
     "--sessions",
     "--link-latency-ms",
@@ -83,6 +91,12 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
     })
 }
 
+/// The server's key from its data folder, made there on the first run.
+fn identity(args: &[String]) -> Result<Credential, String> {
+    let data = option::<PathBuf>(args, "--data")?.unwrap_or_else(|| PathBuf::from(DEFAULT_DATA));
+    Credential::load_or_create(&data.join(SERVER_KEY)).map_err(|error| error.to_string())
+}
+
 /// The secret seed the environment names, for a server started where arguments are visible to others.
 fn environment_seed() -> Result<Option<u64>, String> {
     match std::env::var(SECRET_SEED_VARIABLE) {
@@ -106,14 +120,22 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let identity = match identity(&args) {
+        Ok(identity) => identity,
+        Err(why) => {
+            eprintln!("mork-server: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
     let announcement = options.announcement;
+    println!("key {}", identity.fingerprint());
     println!(
         "build {} packs {}",
         announcement.build().unwrap_or("unreadable"),
         announcement.pack_names().collect::<Vec<_>>().join(",")
     );
     println!("block {} bytes", mork_server::block_bytes(&options.content));
-    let server = match Server::start(options) {
+    let server = match Server::start(options, &identity) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("mork-server: cannot listen on {}: {error}", options.listen);

@@ -8,6 +8,7 @@
 
 mod actors;
 mod block;
+mod characters;
 mod desk;
 mod gate;
 mod generation;

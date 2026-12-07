@@ -6,7 +6,10 @@ pub mod conditioner;
 pub mod counters;
 pub mod server;
 mod socket;
+#[cfg(feature = "test-peers")]
+pub mod test_peers;
 mod tls;
+pub mod trust;
 
 use quinn::{Connection, ReadExactError, RecvStream, SendStream, VarInt};
 
@@ -31,6 +34,8 @@ pub enum MorkFailure {
     Protocol = 2,
     /// The connection broke after it was up.
     Transport = 3,
+    /// The servers the player trusts could not be read or written, so no server could be judged.
+    Pins = 4,
 }
 
 /// Anything that ends a session abnormally, with the failure to report.

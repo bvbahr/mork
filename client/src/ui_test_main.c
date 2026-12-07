@@ -501,17 +501,32 @@ static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
 
 /* --- the shipped mod ------------------------------------------------------------------------- */
 
+/* Keys in the core's text form, which the mod shows as it is given. */
+static const char OFFERED_KEY[] = "0ffe4ed0 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
+static const char PINNED_KEY[] = "000919ed 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
+static_assert(sizeof OFFERED_KEY == MORK_KEY_TEXT_BYTES && sizeof PINNED_KEY == MORK_KEY_TEXT_BYTES);
+
 static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revision)
 {
     UiViewModel view = { .revision = revision, .stage = stage, .refusal = refusal, .address = "203.0.113.7:4000" };
     if (stage == UI_STAGE_REFUSED) {
         snprintf(view.reason, sizeof view.reason, "the reason for %s", UI_REFUSAL_NAMES[refusal]);
     }
+    if (stage == UI_STAGE_TRUST || stage == UI_STAGE_CHANGED || stage == UI_STAGE_UNTRUSTED) {
+        snprintf(view.key, sizeof view.key, "%s", OFFERED_KEY);
+    }
+    if (stage == UI_STAGE_CHANGED) {
+        snprintf(view.pinned, sizeof view.pinned, "%s", PINNED_KEY);
+    }
+    if (stage == UI_STAGE_CHANGED || stage == UI_STAGE_KNOWN_SERVERS) {
+        snprintf(view.known_servers, sizeof view.known_servers, "%s", "/home/player/.local/share/mork/known_servers");
+    }
     return view;
 }
 
-/* A screen that ended the join: its text, and both buttons, which click to their intents. */
-static void check_ended(const UiViewModel *view, const char *text)
+/* A screen that asks the player to choose: its text, and the two buttons, which click to their
+   intents. */
+static void check_choice(const UiViewModel *view, const char *text, UiIntent first, UiIntent second)
 {
     const char *stage = UI_STAGE_NAMES[view->stage];
     check(rig_frame(view), "the shipped mod draws %s: %s", stage, ui_script_error(&rig));
@@ -519,10 +534,16 @@ static void check_ended(const UiViewModel *view, const char *text)
     check(count_ops(&rig_list, UI_DRAW_BUTTON) == 2, "%s has two buttons", stage);
     UiHostView drawn = { .list = &rig_list, .error = "" };
     check(imgui_frame(&drawn).interactive, "%s takes the player's input", stage);
-    check(imgui_click(&drawn, UI_INTENT_RETRY) == UI_INTENT_RETRY, "%s's retry, clicked, asks to retry", stage);
-    check(imgui_click(&drawn, UI_INTENT_QUIT) == UI_INTENT_QUIT, "%s's quit, clicked, asks to quit", stage);
+    check(imgui_click(&drawn, first) == first, "%s's %s, clicked, asks for it", stage, UI_INTENT_VERBS[first]);
+    check(imgui_click(&drawn, second) == second, "%s's %s, clicked, asks for it", stage, UI_INTENT_VERBS[second]);
     drawn.disabled = true;
-    check(imgui_click(&drawn, UI_INTENT_RETRY) == UI_INTENT_NONE, "%s greyed out asks for nothing", stage);
+    check(imgui_click(&drawn, first) == UI_INTENT_NONE, "%s greyed out asks for nothing", stage);
+}
+
+/* A screen that ended the join, which offers to try again or quit. */
+static void check_ended(const UiViewModel *view, const char *text)
+{
+    check_choice(view, text, UI_INTENT_RETRY, UI_INTENT_QUIT);
 }
 
 static void test_shipped_mod(void)
@@ -545,6 +566,18 @@ static void test_shipped_mod(void)
     }
     view = stage_view(UI_STAGE_FAILED, MorkRefusal_None, revision++);
     check_ended(&view, "ended");
+
+    view = stage_view(UI_STAGE_TRUST, MorkRefusal_None, revision++);
+    check_choice(&view, view.key, UI_INTENT_TRUST, UI_INTENT_LEAVE);
+    check(holds(&rig_list, UI_DRAW_TEXT, view.address), "trust names the server");
+    view = stage_view(UI_STAGE_CHANGED, MorkRefusal_None, revision++);
+    check_ended(&view, view.pinned);
+    check(holds(&rig_list, UI_DRAW_TEXT, view.key), "changed shows the key offered beside the one trusted");
+    check(holds(&rig_list, UI_DRAW_TEXT, view.known_servers), "changed names the file to mend");
+    view = stage_view(UI_STAGE_UNTRUSTED, MorkRefusal_None, revision++);
+    check_ended(&view, view.address);
+    view = stage_view(UI_STAGE_KNOWN_SERVERS, MorkRefusal_None, revision++);
+    check_ended(&view, view.known_servers);
 
     view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");

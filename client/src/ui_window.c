@@ -198,11 +198,22 @@ static UiStage stage_of(const Visit *visit)
     case VISIT_CONNECT:
     case VISIT_JOIN:
         return UI_STAGE_CONNECTING;
+    case VISIT_TRUST:
+        return UI_STAGE_TRUST;
     case VISIT_DONE:
-        if (visit_can_retry(visit)) {
-            return visit->refusal != MorkRefusal_None ? UI_STAGE_REFUSED : UI_STAGE_FAILED;
+        if (!visit_can_retry(visit)) {
+            return UI_STAGE_PLAYING;
         }
-        return UI_STAGE_PLAYING;
+        if (visit->trust.verdict == MorkTrustVerdict_Changed) {
+            return UI_STAGE_CHANGED;
+        }
+        if (visit->trust.verdict == MorkTrustVerdict_Refused) {
+            return UI_STAGE_UNTRUSTED;
+        }
+        if (visit->failure == MorkFailure_Pins) {
+            return UI_STAGE_KNOWN_SERVERS;
+        }
+        return visit->refusal != MorkRefusal_None ? UI_STAGE_REFUSED : UI_STAGE_FAILED;
     case VISIT_LISTEN:
     case VISIT_LEAVE:
         return UI_STAGE_PLAYING;
@@ -217,6 +228,15 @@ static void observe(UiWindow *ui, const Visit *visit)
     snprintf(now.address, sizeof now.address, "%s", visit->address);
     if (now.stage == UI_STAGE_REFUSED) {
         snprintf(now.reason, sizeof now.reason, "%s", visit->refusal_texts[visit->refusal].chars);
+    }
+    if (now.stage == UI_STAGE_TRUST || now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_UNTRUSTED) {
+        snprintf(now.key, sizeof now.key, "%s", visit->trust.offered);
+    }
+    if (now.stage == UI_STAGE_CHANGED) {
+        snprintf(now.pinned, sizeof now.pinned, "%s", visit->trust.pinned);
+    }
+    if (now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_KNOWN_SERVERS) {
+        snprintf(now.known_servers, sizeof now.known_servers, "%s", visit->known_servers);
     }
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;

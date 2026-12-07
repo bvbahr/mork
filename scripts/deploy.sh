@@ -89,8 +89,10 @@ mkdir -p -- "$logs"
 } | tr -d '\r' | tee "$logs/console.log"
 status=$(cat "$logs/status")
 
-# Only the shots may be missing: a run that makes none.
-remote "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar -czf - \"\$@\" -C .. provenance" \
+# Only the shots may be missing: a run that makes none. The folders the run's players and servers
+# keep their keys in stay behind whole, to be removed with the bundle: a private key, or a copy
+# left half written, is never carried off as a log.
+remote "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance" \
     | tar -xzf - -C "$logs" || true
 if [ ! -d "$logs/run" ]; then
     echo "deploy: the logs did not come back from $host" >&2

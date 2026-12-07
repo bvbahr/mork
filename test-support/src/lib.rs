@@ -7,9 +7,15 @@
 //! tests one at a time, since the process's counts are shared by every thread in it. A test that
 //! judges the server's kinds of thread apart names their prefixes with `name_groups` and reads
 //! each group's counts; the threads are told apart by name because the code under test starts them.
+//!
+//! `Scratch` is a folder a test writes into and that is removed after it.
 
 // An allocator is unsafe by its trait's contract; it only counts, and hands every call to the system's.
 #![allow(unsafe_code)]
+
+mod scratch;
+
+pub use scratch::Scratch;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

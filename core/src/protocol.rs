@@ -45,7 +45,7 @@ use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -92,12 +92,14 @@ pub enum CloseCode {
     Done = 0,
     /// The peer broke the protocol.
     Violation = 1,
+    /// The player joined the server again, from another client, which plays their character now.
+    Replaced = 2,
 }
 
 impl CloseCode {
     #[must_use]
     pub fn from_code(code: u64) -> Option<Self> {
-        [Self::Done, Self::Violation].into_iter().find(|known| u64::from(*known as u32) == code)
+        [Self::Done, Self::Violation, Self::Replaced].into_iter().find(|known| u64::from(*known as u32) == code)
     }
 }
 
@@ -1229,7 +1231,7 @@ mod tests {
 
     #[test]
     fn close_codes_round_trip_and_unknown_ones_are_none() {
-        for code in [CloseCode::Done, CloseCode::Violation] {
+        for code in [CloseCode::Done, CloseCode::Violation, CloseCode::Replaced] {
             assert_eq!(CloseCode::from_code(u64::from(code as u32)), Some(code));
         }
         assert_eq!(CloseCode::from_code(99), None);

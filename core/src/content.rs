@@ -41,6 +41,17 @@ pub const MIN_IDLE_TIMEOUT_MS: u32 = 2000;
 /// player's slot: ten minutes is already generous.
 pub const MAX_IDLE_TIMEOUT_MS: u32 = 600_000;
 
+/// A join waits for the sim's next tick, and the slowest tick the content allows is a second
+/// apart, so a shorter patience could give up a join the sim was about to take.
+pub const MIN_JOIN_PATIENCE_MS: u32 = 1000;
+
+/// A join waiting longer than this holds its gate and its client past any use: a player has long
+/// since given up on it.
+pub const MAX_JOIN_PATIENCE_MS: u32 = 60_000;
+
+/// A day of play: a longer threshold would let a stranger replace a player who has made the
+/// server their own.
+pub const MAX_KEEP_CHARACTER_AFTER_S: u32 = 86_400;
 /// The largest window edge, in pixels, that a graphics API takes.
 pub const MAX_WINDOW_EDGE: u32 = 16384;
 
@@ -148,6 +159,10 @@ pub const MAX_SLOTS: u32 = 8192;
 /// The most players a server holds places for: each has its queues, answer slots and
 /// subscriptions in the server's block, so this bounds that block.
 pub const MAX_PLAYERS: u32 = 64;
+
+/// The most characters a server keeps: the table is searched whole at every join, so it stays
+/// small enough for that to cost the sim nothing worth measuring.
+pub const MAX_CHARACTERS: u32 = 1 << 12;
 
 /// The deepest any one queue of the server's may be, for the same reason.
 pub const MAX_QUEUE_DEPTH: u32 = 1 << 12;
@@ -558,6 +573,10 @@ pub struct ServerCapacityContent {
     pub operator_requests: u32,
     /// Actors the sim holds at once, the players' among them.
     pub actors: u32,
+    /// Characters the server keeps, one for every player who has joined it. A player new to a full
+    /// table takes the place of one not kept for good (`players.keep_character_after_s`), and is
+    /// refused with `JoinRefusal::ServerFull` only when every character is kept or played now.
+    pub characters: u32,
 }
 
 /// Where and how players enter the world and send their movement.
@@ -579,6 +598,19 @@ pub struct ServerPlayersContent {
     pub spawn_spacing_voxels: i32,
     /// How far above that column's terrain surface, in metres, so that the player lands.
     pub spawn_height_m: u32,
+    /// How long a character must have been played to be kept for good. Until then a player new to
+    /// a full table may take its place, so that keys made to join once cannot fill the table and
+    /// lock every new player out: filling it for good takes this long a stay for every character.
+    /// 0 keeps every character from its first join.
+    pub keep_character_after_s: u32,
+}
+
+impl ServerPlayersContent {
+    /// `keep_character_after_s` in ticks of `tick_hz`.
+    #[must_use]
+    pub fn keep_character_after_ticks(&self, tick_hz: u32) -> u64 {
+        u64::from(self.keep_character_after_s) * u64::from(tick_hz)
+    }
 }
 
 /// `server.json`: how this server runs (rates, threads, limits). Local: a client plays on a server
@@ -595,6 +627,10 @@ pub struct ServerContent {
     /// How long a session may be silent before the server counts it lost. Live clients are never
     /// silent, as they acknowledge every tick, so this is how fast a vanished one is noticed.
     pub idle_timeout_ms: u32,
+    /// How long a join may wait for its seat, from asking for one to the sim's answer: past it the
+    /// join is refused as one to a full server, so that a sim that cannot answer, or a takeover
+    /// that does not end, holds no gate and no client for longer.
+    pub join_patience_ms: u32,
     pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,
     pub players: ServerPlayersContent,
@@ -608,6 +644,7 @@ impl Content for ServerContent {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
         within("threads", self.threads, MAX_THREADS)?;
         between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)?;
+        between("join_patience_ms", self.join_patience_ms, MIN_JOIN_PATIENCE_MS, MAX_JOIN_PATIENCE_MS)?;
         let capacity = &self.capacity;
         within("capacity.players", capacity.players, MAX_PLAYERS)?;
         within("capacity.pending_joins", capacity.pending_joins, MAX_PLAYERS)?;
@@ -617,6 +654,7 @@ impl Content for ServerContent {
         within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_LOADS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
+        between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         between("world.view_horizontal_m", world.view_horizontal_m, 0, MAX_VIEW_METRES)?;
@@ -651,6 +689,7 @@ impl Content for ServerContent {
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
         between("players.spawn_height_m", players.spawn_height_m, 0, MAX_VIEW_METRES)?;
+        between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
         let last_x =
             i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
         let columns = [
@@ -1499,13 +1538,13 @@ mod tests {
     }
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
-        "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4}"#;
+        "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4, "characters": 4}"#;
 
-    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4}"#;
+    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4, "keep_character_after_s": 600}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, {capacity}, {world}, {PLAYERS}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, {capacity}, {world}, {PLAYERS}}}"#
         ))
     }
 
@@ -1521,6 +1560,7 @@ mod tests {
             capacity["capacity"][name] = value.into();
             if name == "players" {
                 capacity["capacity"]["actors"] = value.max(1).into();
+                capacity["capacity"]["characters"] = value.max(1).into();
             }
             let capacity = capacity.to_string();
             server_with(&capacity[1..capacity.len() - 1], 20, 5000, &world).is_ok()
@@ -1533,6 +1573,8 @@ mod tests {
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
         assert!(checked("loads_in_flight", 1) && !checked("loads_in_flight", 0));
         assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
+        assert!(checked("characters", 2) && !checked("characters", 1), "every player has a character");
+        assert!(checked("characters", MAX_CHARACTERS) && !checked("characters", MAX_CHARACTERS + 1));
     }
 
     #[test]
@@ -1627,12 +1669,40 @@ mod tests {
     }
 
     #[test]
+    fn a_join_waits_a_bounded_while() {
+        let parses = |patience_ms: u32| {
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}}}"#,
+                world(1, 1, 1, 1)
+            );
+            ServerContent::parse(&json).is_ok()
+        };
+        assert!(parses(MIN_JOIN_PATIENCE_MS) && parses(MAX_JOIN_PATIENCE_MS));
+        assert!(!parses(MIN_JOIN_PATIENCE_MS - 1) && !parses(MAX_JOIN_PATIENCE_MS + 1));
+    }
+
+    #[test]
+    fn a_character_is_kept_for_good_after_at_most_a_day_of_play() {
+        let keeping = |seconds: u32| {
+            let players =
+                PLAYERS.replace(r#""keep_character_after_s": 600"#, &format!(r#""keep_character_after_s": {seconds}"#));
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                world(1, 1, 1, 1)
+            );
+            ServerContent::parse(&json).is_ok()
+        };
+        assert!(keeping(0) && keeping(MAX_KEEP_CHARACTER_AFTER_S));
+        assert!(!keeping(MAX_KEEP_CHARACTER_AFTER_S + 1));
+    }
+
+    #[test]
     fn every_seats_spawn_column_is_within_the_span_of_the_world() {
         let spawning = |spacing: i32| {
             let players =
                 PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()

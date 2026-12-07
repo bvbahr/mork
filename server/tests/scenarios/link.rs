@@ -2,14 +2,12 @@
 //! link conditioner in the core's transport making the link bad where a scenario asks for it. The
 //! assertions read the server's tick and bandwidth counters and the client's view.
 
-mod support;
-
 use std::time::Duration;
 
+use crate::support::{ScriptedClient, start_server, wait_for};
 use mork_capi::state::{MorkConnState, MorkView};
 use mork_core::net::LinkConditions;
 use mork_core::protocol::Message;
-use support::{ScriptedClient, start_server, wait_for};
 
 /// What a tick datagram's payload is, before the transport adds its headers.
 fn tick_payload_bytes() -> usize {
@@ -36,8 +34,7 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
 
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
     assert_eq!(client.view().server_tick_hz, TICK_HZ);
     client.pump_until("ten ticks", |view| view.ticks_received >= 10);
     // The handshake costs far more than a tick, so costs are read between two moments of steady state.
@@ -90,9 +87,9 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
     let server = start_server(TICK_HZ, link(1));
     let mut client = ScriptedClient::start(link(2));
 
-    client.connect(server.local_addr());
-    let joined_after = client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
-    // The handshake and the hello each cross the link twice, and each crossing costs the sender's latency.
+    let joined_after = client.enter(server.local_addr());
+    // The handshake and the hello each cross the link twice, and each crossing costs the sender's
+    // latency; a first join pays the handshake once more, after the player trusts the server.
     assert!(joined_after >= latency * 3, "joined in {joined_after:?} over a link of {latency:?} each way");
 
     client.pump_until("the server to tick on", |view| ticks_sent(view) >= TICKS_TO_SPAN);
@@ -113,8 +110,7 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
 fn a_client_that_quits_while_connected_still_says_goodbye() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
 
     // Shutting the core down is what closing the window does.
     drop(client);
@@ -130,8 +126,7 @@ fn a_client_that_quits_while_leaving_does_not_cut_its_goodbye_short() {
     let link = LinkConditions::new(Duration::from_millis(40), 0.0, 3);
     let server = start_server(TICK_HZ, link);
     let mut client = ScriptedClient::start(link);
-    client.connect(server.local_addr());
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.enter(server.local_addr());
 
     client.disconnect();
     assert_eq!(client.view().state, MorkConnState::Closing);

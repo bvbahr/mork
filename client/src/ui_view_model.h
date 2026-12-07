@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "mork_core.h"
+#include "visit.h"
 
 /* What the UI script is shown of the client: plain data the main thread fills, which the script's
    thread turns into the table its `ui` takes (content/ui/types.luau names its fields). */
@@ -13,9 +14,14 @@ typedef enum : uint8_t {
     UI_STAGE_CONNECTING, /* joining a server */
     UI_STAGE_REFUSED,    /* the server turned the join away, for `refusal` */
     UI_STAGE_FAILED,     /* the join ended without the server's word on why */
+    UI_STAGE_TRUST,      /* the server's `key` is new to the player, who is asked whether to trust it */
+    UI_STAGE_CHANGED,    /* the server offered `key`, not the `pinned` one the player trusted, and was refused */
+    UI_STAGE_UNTRUSTED,  /* the player would not trust the server's `key` */
+    /* the player's `known_servers` file could not be read or written, so no server could be judged */
+    UI_STAGE_KNOWN_SERVERS,
 } UiStage;
 
-constexpr int UI_STAGES = UI_STAGE_FAILED + 1;
+constexpr int UI_STAGES = UI_STAGE_KNOWN_SERVERS + 1;
 constexpr int UI_ADDRESS_BYTES = 64;
 
 typedef struct UiViewModel {
@@ -26,6 +32,12 @@ typedef struct UiViewModel {
     char address[UI_ADDRESS_BYTES];
     /* What the player is told of the refusal: content's text for it. */
     char reason[MORK_REFUSAL_TEXT_BYTES];
+    /* The server's key, at the stages about it, and the key the player trusted at its address,
+       when it changed; empty otherwise. Each is the core's text of the key. */
+    char key[MORK_KEY_TEXT_BYTES];
+    char pinned[MORK_KEY_TEXT_BYTES];
+    /* The player's known servers file, at the stages that ask them to mend it; empty otherwise. */
+    char known_servers[VISIT_PATH_BYTES];
 } UiViewModel;
 
 /* The names a script reads them by. */

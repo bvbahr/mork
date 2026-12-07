@@ -224,6 +224,7 @@ mod tests {
             spawn_z: 5,
             spawn_spacing_voxels: 40,
             spawn_height_m: 6,
+            keep_character_after_s: 0,
         };
         let state = spawn_state(&players, 0, 7);
         let height = state.position.chunk[1] as f32 * CHUNK_EDGE_METRES as f32 + state.position.offset[1];
@@ -241,6 +242,7 @@ mod tests {
             spawn_z: 5,
             spawn_spacing_voxels: 40,
             spawn_height_m: 6,
+            keep_character_after_s: 0,
         };
         let spawned = |seat| spawn_state(&players, seat, 7).position;
         assert_eq!(spawned(0), MorkPosition::of_voxel_centre([10, surface_height(7, 10, 5) + 13, 5]));

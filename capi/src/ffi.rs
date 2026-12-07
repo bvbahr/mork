@@ -234,7 +234,8 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 ///
 /// # Safety
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
-/// be null or valid, with a null or NUL-terminated `crash_log_path`; `out` null or valid for a write.
+/// be null or valid, with a null or NUL-terminated `crash_log_path` and `identity_dir`; `out` null
+/// or valid for a write.
 #[must_use = "a refusal means there is no core and `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_init(
@@ -293,8 +294,53 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
     unsafe { enter(core, |api| api.connect(address)) }
 }
 
+/// Answers a view in `MorkConnState_Trusting`: whether the player trusts the key the view's
+/// `trust.offered` names. A key trusted is pinned to the server's address, and the join goes on;
+/// one not trusted ends it in `MorkConnState_Untrusted`. `MorkResult_BadState` in any other state.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "a refusal means the question is still open"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: bool) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.trust(trusted)) }
+}
+
+/// Writes the path of the player's known servers file to `out`, NUL-terminated: the file the player
+/// is to mend by hand when it is damaged (`MorkFailure_Pins`) or holds a key they no longer trust.
+/// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` too small.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for writes of
+/// `capacity` bytes.
+#[must_use = "a refusal means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut c_char, capacity: usize) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe {
+        enter(core, |api| {
+            let Some(known_servers) = api.known_servers() else {
+                return MorkResult::BadState;
+            };
+            // The path came from the identity folder's text, so it is text.
+            let Some(path) = known_servers.to_str() else {
+                return MorkResult::BadArgument;
+            };
+            if out.is_null() || path.len() >= capacity {
+                return MorkResult::BadArgument;
+            }
+            // SAFETY: the caller promises `capacity` writable bytes, and `path.len() + 1 <= capacity`.
+            out.cast::<u8>().copy_from_nonoverlapping(path.as_ptr(), path.len());
+            out.add(path.len()).write(0);
+            MorkResult::Ok
+        })
+    }
+}
+
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done. A
-/// join still `MorkConnState_Connecting` is given up, as a server may never answer it.
+/// join still `MorkConnState_Connecting` is given up, as a server may never answer it, and so is
+/// one `MorkConnState_Trusting`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

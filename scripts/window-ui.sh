@@ -1,37 +1,106 @@
 #!/bin/sh
-# The windowed client's UI on a join the server refuses, under a virtual X server: `window-ui.sh`.
-# The base UI mod must show the refusal in the words of the client's content and offer retry and
-# quit; the client presses them as a player would, through the UI's input. Retry must join again,
-# to be refused again, and quit must end the client.
+# The windowed client's UI on joins that end before the world, under a virtual X server:
+# `window-ui.sh`. The client presses the base UI mod's buttons as a player would, through the UI's
+# input, and shoots each screen it presses one on into the run's window-ui-shots folder.
+# - A server whose content packs differ refuses the join: the screen must say why in the words of
+#   the client's content and offer retry and quit. Retry must join again, to be refused again, and
+#   quit must end the client.
+# - A server new to the player: the screen must ask whether to trust its key. Leaving must join
+#   nothing and offer to try again, which must ask again; trusting must join.
+# - Another server on that address, with a key of its own: the client must refuse it unasked, and
+#   the screen must say so and offer retry and quit.
+# - The player's known servers file, damaged: the screen must name it and offer retry and quit.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
 cd "$here"
+shots=$run_dir/window-ui-shots
+rm -rf -- "$shots"
+mkdir -p "$shots"
 
-skewed=$run_dir/window-ui-skewed-content
-skewed_content "$skewed"
+server_pid=""
+trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 
-server_log=$run_dir/window-ui-server.log
-server_log_fresh "$server_log"
-timeout 60 "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 2 --content "$skewed" > "$server_log" 2>&1 &
-server_pid=$!
-trap 'kill "$server_pid" 2> /dev/null || true' EXIT
-address=$(server_log_address "$server_log") || { echo "the server did not start:" >&2; cat "$server_log" >&2; exit 1; }
+# serve <name> <sessions> <address> [server arguments...]: starts a server with a key of its own on
+# <address>, logging to server_log. Sets server_pid and address.
+serve() {
+    server_log=$run_dir/window-ui-$1-server.log
+    server_log_fresh "$server_log"
+    sessions=$2 listen=$3 data=$(server_data "$server_log")
+    shift 3
+    timeout 60 "$(server_binary linux)" --listen "$listen" --sessions "$sessions" --data "$data" "$@" \
+        > "$server_log" 2>&1 &
+    server_pid=$!
+    address=$(server_log_address "$server_log") || { echo "the server did not start:" >&2; cat "$server_log" >&2; exit 1; }
+}
 
-log=$run_dir/window-ui-client.log
-status=0
-MORK_DISPLAY="" window_client "$log" 60 --ticks 10 --ui-clicks retry,quit "$address" || status=$?
+# ended <sessions line>: fails unless the server ended without failing, having counted its sessions so.
+ended() {
+    wait "$server_pid" || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+    server_pid=""
+    grep -q "^sessions: $1" "$server_log" \
+        || { echo "FAIL: the server did not count sessions: $1:" >&2; cat "$server_log" >&2; exit 1; }
+}
+
 fail() {
     echo "FAIL: $1:" >&2
     cat "$log" >&2
     exit 1
 }
-[ "$status" -eq 0 ] || fail "the client ended with status $status"
+
+# client <name> <client arguments...>: one windowed client, which must end well. Sets log.
+client() {
+    log=$run_dir/window-ui-$1-client.log
+    shift
+    status=0
+    MORK_DISPLAY="" window_client "$log" 60 --ui-shots "$shots" "$@" "$address" || status=$?
+    [ "$status" -eq 0 ] || fail "the client ended with status $status"
+}
+
+skewed=$run_dir/window-ui-skewed-content
+skewed_content "$skewed"
+serve refused 2 127.0.0.1:0 --content "$skewed"
+client refused --ticks 10 --ui-clicks trust,retry,quit
 [ "$(grep -c '^refused: .*content packs differ' "$log")" -eq 2 ] || fail "the client was not refused twice"
 grep -q '^ui: clicked retry' "$log" || fail "retry was not clicked"
 grep -q '^retrying the join' "$log" || fail "retry did not join again"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
-wait "$server_pid" || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
-grep -q '^sessions: started 2 clean 0 declined 2 lost 0' "$server_log" \
-    || { echo "FAIL: the server did not decline two joins:" >&2; cat "$server_log" >&2; exit 1; }
+ended 'started 2 clean 0 declined 2 lost 0'
 echo "ok: window UI refused, retried and quit"
+
+serve trusted 1 127.0.0.1:0
+client trusted --ticks 10 --ui-clicks leave,retry,trust --shot "$run_dir/window-ui-trusted.png"
+trusting_player=$(player_folder "$log")
+grep -q "^not trusting the server's key" "$log" || fail "leaving did not refuse the key"
+[ "$(grep -c "^the server's key is new to this player" "$log")" -eq 2 ] || fail "the player was not asked again"
+grep -q "^trusting the server's key" "$log" || fail "trusting did not take the key"
+grep -q '^joined' "$log" || fail "the client did not join once it trusted the server"
+# The refusal costs the server nothing: the connection closes before a session would start.
+ended 'started 1 clean 1 declined 0 lost 0'
+for stage in trust untrusted; do
+    [ -s "$shots/$stage.png" ] || fail "no shot of the $stage screen"
+done
+echo "ok: window UI asked to trust, left, was asked again and trusted"
+
+serve changed 1 "$address"
+# The later --identity is the one the client takes: the player who trusted the last server.
+client changed --ticks 10 --ui-clicks quit --identity "$trusting_player"
+grep -q "^the server's key changed: it offers" "$log" || fail "the client did not refuse the changed key"
+grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
+! grep -q '^joined' "$log" || fail "the client joined a server whose key changed"
+[ -s "$shots/changed.png" ] || fail "no shot of the changed screen"
+grep -qF "$trusting_player/known_servers" "$log" || fail "the client did not name the file to mend"
+echo "ok: window UI refused a changed key"
+
+# The same player's known servers file, damaged: no server can be judged, and the screen must name
+# the file to mend.
+echo "$address not a key" > "$trusting_player/known_servers"
+client known-servers --ticks 10 --ui-clicks quit --identity "$trusting_player"
+grep -qF "the servers this player trusts could not be read or written: $trusting_player/known_servers" "$log" \
+    || fail "the client did not name the damaged file"
+! grep -q '^joined' "$log" || fail "the client joined a server it could not judge"
+[ -s "$shots/known-servers.png" ] || fail "no shot of the known servers screen"
+kill "$server_pid"
+wait "$server_pid" 2> /dev/null || true
+server_pid=""
+echo "ok: window UI named a damaged known servers file"

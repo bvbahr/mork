@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-A short Fable re-check of 505f88d..be3f999 is running, also asked for the proper fix to inputs waiting behind chunk requests and whether it must land before the playable is handed over. Then suite on the merged result, merge and push, tell the owner to play (commands in /opt/coding/share/mork/dig/play-two-players.md). Criterion 4 gates the close.
+Merged. Task branch task/input-stream (Opus worker, own worktree): inputs on their own stream, builds judged from the position the client was told (0.013 % of honest builds denied today), Replica::block and placeable cleanups. Review, merge, then the owner plays two-player on the LAN (criterion 4; /opt/coding/share/mork/dig/play-two-players.md), which gates the close. The fit and identity branches must merge main (conflicts listed in /opt/coding/share/mork/fit/review-findings.md).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +43,7 @@ A short Fable re-check of 505f88d..be3f999 is running, also asked for the proper
 - Second-review fixes, slice/dig at be3f999 (9 commits on 505f88d): suite 93 s of 120 s, check 7 s; the input carries the client's quantised look (3 x i16) and the server walks that one ray, the sampling grid is gone; a deterministic test holds builds to no generation on the tick; logs named after-review2 under /opt/coding/share/mork/dig/
 - rob1 at be3f999: 8 players building every tick apply 1097 of 1216 (934 of 1298 before), Occupied 0 (95), Unseen 66 (151), tick p99 1.03 ms of 8, 145 kbit/s of 256; frame while building GPU p99 6.85 ms of 14, frame CPU p99 2.59 ms of 8, tick busy p99 0.28 ms; an edit shows in the replica in one frame (p99 17.4 ms), not 5-6 ticks
 - Open: single-player frame run applies 13 of 20; the denials are inputs waiting up to about 1.2 s behind chunk requests on the shared control stream while the view streams in (67 late inputs in one burst)
+- Third check (Fable) of 505f88d..be3f999: merge as is, no must-fix; merged to main as 083385a, suite on the merged result 100 s of 120 s
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -73,6 +74,7 @@ A short Fable re-check of 505f88d..be3f999 is running, also asked for the proper
 - [ ] backlog: (perf) inputs wait behind chunk requests on the control stream while a view streams in, about 1.2 s; give inputs their own path before slice 8
 - [ ] backlog: a C-side test of dig_rest; the client has no C harness for dig
 - [ ] perf: tick budgets hold on rob1 with one ray walk a build; edit-shown measured; not done: input latency during streaming; gap: the frame run's client CPU timings doubled against the earlier run, apparently machine state, to re-measure
+- [ ] decision: D-NQZOY45L24TQMRQ7 gains a sentence: inputs travel on their own stream so held wants never delay them
 
 ## Log
 - 2026-12-07 initialized

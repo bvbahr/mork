@@ -6,7 +6,7 @@ read_if:
   - a test bounds a time that the core's speed decides
 refs:
   - Cargo.toml
-  - server/tests/terrain.rs
+  - server/tests/scenarios/terrain.rs
 ---
 
 # D-UMDLUXUBCEDIXSMV mork-core builds optimised in every profile

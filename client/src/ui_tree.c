@@ -10,6 +10,8 @@ static const char ELLIPSIS[] = "...";
 const char *const UI_INTENT_VERBS[UI_INTENTS] = {
     [UI_INTENT_RETRY] = "retry",
     [UI_INTENT_QUIT] = "quit",
+    [UI_INTENT_TRUST] = "trust",
+    [UI_INTENT_LEAVE] = "leave",
 };
 
 typedef struct Bytes {
