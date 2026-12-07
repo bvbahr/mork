@@ -23,6 +23,15 @@ if [ -n "$unprefixed" ]; then
     echo "$unprefixed" >&2
     exit 1
 fi
+# A type's name too: a core type the header keeps is renamed in capi/cbindgen.toml.
+types=$(sed -nE 's/^typedef [^{]*[ *]([A-Za-z_][A-Za-z0-9_]*);$/\1/p; s/^\} ([A-Za-z_][A-Za-z0-9_]*);$/\1/p' "$header")
+unprefixed=$(printf '%s\n' "$types" | grep -vE '^Mork' || true)
+if [ -n "$unprefixed" ]; then
+    rm -f "$header"
+    echo "header: types without the Mork prefix would leak into C:" >&2
+    echo "$unprefixed" >&2
+    exit 1
+fi
 
 # A refusal nobody reads becomes a crash somewhere else, so the compiler must make the caller look
 # at everything a function returns.

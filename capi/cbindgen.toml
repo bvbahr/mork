@@ -30,7 +30,10 @@ prefix_with_name = true
 [export]
 # The timing codes travel as u32, as every enum from C does, so no signature names their type.
 include = ["MorkTiming"]
+# The core's own, which cbindgen sees through parse_deps, though no C signature names it.
+exclude = ["TopsChanged"]
 
-# Content the core keeps its Rust name for, given the header's prefix.
+# Types the core keeps its Rust names for, given the header's prefix.
 [export.rename]
 "BodyContent" = "MorkBody"
+"BlockId" = "MorkBlockId"

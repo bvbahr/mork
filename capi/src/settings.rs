@@ -99,7 +99,7 @@ pub struct MorkSettings {
     /// `reach` are metres.
     pub body: BodyContent,
     /// The block the player places.
-    pub place_block: u16,
+    pub place_block: BlockId,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.

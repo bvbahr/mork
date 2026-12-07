@@ -29,7 +29,7 @@ use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError}
 use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::MorkBlockTable;
+use mork_core::world::block::{BlockId, MorkBlockTable};
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
@@ -330,7 +330,7 @@ impl From<ChunkView> for MorkChunk {
 pub struct MorkBuild {
     pub at: [i32; 3],
     /// The block to place, a solid one the world has; unread when breaking.
-    pub block: u16,
+    pub block: BlockId,
     /// 1 to place `block` in the voxel, 0 to break what is there.
     pub place: u8,
     pub look: [i16; 3],
