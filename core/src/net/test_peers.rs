@@ -13,16 +13,17 @@ use super::{Failure, MorkFailure, read_message, socket, write_message};
 use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, actors_in};
 use crate::world::ChunkPos;
 
-/// A session whose client stopped reading its control stream. It stays open until it is dropped
-/// or the server closes it.
-pub struct Stalled {
+/// A session whose client asked for chunks and reads its control stream no more: the server's
+/// answers wait there in the window the client gave it, or back up behind a window too small for
+/// them. It stays open until it is dropped or the server closes it.
+pub struct Unread {
     connection: Connection,
     /// Held unread, so that the server's answers fill the window and stay there.
     _streams: (SendStream, RecvStream),
     _endpoint: Endpoint,
 }
 
-impl Stalled {
+impl Unread {
     /// How the server closed the session, once it has.
     pub fn closed_with(&self) -> Option<CloseCode> {
         match self.connection.close_reason()? {
@@ -52,14 +53,36 @@ pub async fn join_and_stall(
     player: &Credential,
     window: u32,
     wants: impl IntoIterator<Item = ChunkPos>,
-) -> Result<Stalled, Failure> {
+) -> Result<Unread, Failure> {
+    join_and_leave_unread(address, player, window, wants).await
+}
+
+/// A stream window larger than every answer a test asks for.
+const AMPLE_WINDOW: u32 = 1 << 30;
+
+/// Joins the server at `address` as `player` and asks for every chunk of `wants` whole, with room
+/// on the control stream for all their answers, which it never reads: the server sends them all.
+pub async fn join_and_want(
+    address: SocketAddr,
+    player: &Credential,
+    wants: impl IntoIterator<Item = ChunkPos>,
+) -> Result<Unread, Failure> {
+    join_and_leave_unread(address, player, AMPLE_WINDOW, wants).await
+}
+
+async fn join_and_leave_unread(
+    address: SocketAddr,
+    player: &Credential,
+    window: u32,
+    wants: impl IntoIterator<Item = ChunkPos>,
+) -> Result<Unread, Failure> {
     let mut transport = TransportConfig::default();
     transport.stream_receive_window(VarInt::from_u32(window));
     let mut welcomed = welcome(address, player, transport).await?;
     for pos in wants {
         write_message(&mut welcomed.send, &Message::Want { pos, full: true }, &mut welcomed.bytes).await?;
     }
-    Ok(Stalled {
+    Ok(Unread {
         connection: welcomed.connection,
         _streams: (welcomed.send, welcomed.recv),
         _endpoint: welcomed.endpoint,

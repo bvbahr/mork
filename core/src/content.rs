@@ -493,10 +493,10 @@ pub struct ServerWorldContent {
     /// edits makes the desk wait and never the tick overrun.
     pub desk_requests_per_tick: u32,
     /// The most answers the sim starts in a tick. Each seated client may start an equal part of
-    /// them; what the clients that want less leave is shared among those that want more. So a
-    /// lone client, or one joining among idle ones, is bounded by its answer slots
-    /// (`capacity.answers_in_flight`), not by this; but players who open their views together
-    /// would otherwise start all of theirs in one tick, which the tick's budget does not hold.
+    /// them; what is left is shared, round after round, among those that want more. So a lone
+    /// client, or one joining among idle ones, may start all of them, as far as its answer slots
+    /// (`capacity.answers_in_flight`) allow; but players who open their views together would
+    /// otherwise start all of theirs in one tick, which the tick's budget does not hold.
     pub answers_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,

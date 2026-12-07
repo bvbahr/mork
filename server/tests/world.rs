@@ -960,11 +960,12 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 }
 
 /// A player who joins a server where seven players are seated, their views open and drawn, opens
-/// the shipped view as one who joins it alone does: the answers a tick may start are shared among
-/// the clients that want them, not among those that hold a seat. The times are reported, not
-/// held to a ratio: the seven still mesh and pump in this process.
+/// the shipped view with no tick missed. How long that takes is reported beside a lone join's,
+/// for a run to compare: the answers a tick may start are shared among the clients that want
+/// them, not among those that hold a seat, so the two should be alike. They are not held to a
+/// ratio, since the seven still mesh and pump in this process.
 #[test]
-fn a_join_among_seven_idle_players_opens_its_view_as_a_lone_join_does() {
+fn a_join_among_seven_idle_players_misses_no_tick() {
     let server = start_server(TICK_HZ, None);
     let alone = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut []);
     server.stop();

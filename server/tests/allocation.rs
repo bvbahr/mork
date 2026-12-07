@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
 use mork_core::movement::MoveInput;
-use mork_core::net::test_peers::join_and_stall;
+use mork_core::net::test_peers::{join_and_stall, join_and_want};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{AIR, LAMP, STONE};
 use mork_core::world::sky::UNTOUCHED;
@@ -390,7 +390,7 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
 
     let before = owned_threads_allocations();
     let wanted = server.stats().chunks_served + wants().count() as u64;
-    let next = runtime.block_on(join_and_stall(address, &Player::new().key(), u32::MAX >> 2, wants()));
+    let next = runtime.block_on(join_and_want(address, &Player::new().key(), wants()));
     let _next = next.expect("joined");
     wait_for("the next client's answers", || server.stats().chunks_served, |&now| now == wanted);
     let after = owned_threads_allocations();
