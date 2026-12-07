@@ -742,9 +742,9 @@ pub struct ClientWorldContent {
     /// the actor, and walking on would only walk it through walls.
     pub remote_carry_ms: u32,
     /// Pages of quads (`session::PAGE_QUADS` a page) the meshes of one chunk column of the view
-    /// fill at full detail: measured on the shipped world, with room to spare, since what a mesh
-    /// takes is known only once it is built (D-VJ4AJBXXRDPTBKNA).
-    pub mesh_pages_per_column: u32,
+    /// fill at each level of detail, voxel by voxel first: measured on the shipped world, with room
+    /// to spare, since what a mesh takes is known only once it is built (D-VJ4AJBXXRDPTBKNA).
+    pub mesh_pages_per_column: [u32; COARSE_LEVELS + 1],
 }
 
 impl ClientWorldContent {
@@ -760,10 +760,19 @@ impl ClientWorldContent {
         columns_lighting(self.view.horizontal_m)
     }
 
-    /// The pages the meshes of the view's chunks fill.
+    /// The pages the meshes of the view's chunks fill: each column's at the level its distance on
+    /// the ground gives it, as none of its chunks is meshed finer than that.
     pub fn mesh_pages(&self) -> u32 {
-        let across = 2 * u64::from(reach_chunks(self.view.horizontal_m)) + 1;
-        u32::try_from(across * across * u64::from(self.mesh_pages_per_column)).unwrap_or(u32::MAX)
+        let shape = self.view.shape();
+        let outer_edges = shape.coarse_beyond.into_iter().chain([shape.horizontal]);
+        let (mut nearer, mut pages) = (0_u64, 0_u64);
+        for (edge, per_column) in outer_edges.zip(self.mesh_pages_per_column) {
+            let across = 2 * u64::from(edge.min(shape.horizontal)) + 1;
+            let columns = (across * across).max(nearer);
+            pages += (columns - nearer) * u64::from(per_column);
+            nearer = columns;
+        }
+        u32::try_from(pages).unwrap_or(u32::MAX)
     }
 
     /// What the client asks of a session: all of it follows from the view, so none of it can be
@@ -840,7 +849,9 @@ impl Content for ClientContent {
         within("the view's chunks", self.world.resident_chunks(), MAX_SLOTS - 1)?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks())?;
         within("the columns the view is lit from", self.world.columns(), MAX_SLOTS)?;
-        within("world.mesh_pages_per_column", self.world.mesh_pages_per_column, MAX_MESH_PAGES)?;
+        for pages in self.world.mesh_pages_per_column {
+            within("world.mesh_pages_per_column", pages, MAX_MESH_PAGES)?;
+        }
         within("the view's mesh pages", self.world.mesh_pages(), MAX_MESH_PAGES)?;
         between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
@@ -1656,7 +1667,8 @@ mod tests {
                 "world": {{"view": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
                            "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
-                           "remote_blend_per_second": 12, "remote_carry_ms": 250, "mesh_pages_per_column": 4}},
+                           "remote_blend_per_second": 12, "remote_carry_ms": 250,
+                           "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850}}}}"#
         ))
     }
@@ -1665,11 +1677,15 @@ mod tests {
     fn the_session_is_sized_from_the_view() {
         let world = client_with(1280, "[0, 1, 0]", (128, 48), 8).expect("a client").world;
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, lit from 35 by 35 columns.
+        // Coarser past 6 and 12 chunks: 13 by 13 columns voxel by voxel, then out to 25 by 25, then the rest.
         let spec = world.session();
-        assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (33 * 33 * 13, 35 * 35, 33 * 33 * 4));
+        let pages = 13 * 13 * 4 + (25 * 25 - 13 * 13) * 2 + (33 * 33 - 25 * 25);
+        assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (33 * 33 * 13, 35 * 35, pages));
         assert_eq!(world.view.shape(), MorkViewShape { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] });
         let near = client_with(1280, "[0, 1, 0]", (0, 0), 8).expect("a client").world.session();
         assert_eq!((near.resident_chunks, near.columns, near.mesh_pages), (1, 9, 4), "the chunk looked from alone");
+        let fine = client_with(1280, "[0, 1, 0]", (40, 8), 8).expect("a client").world.session();
+        assert_eq!(fine.mesh_pages, 11 * 11 * 4, "a view that ends before it is coarser is voxel by voxel");
     }
 
     #[test]
@@ -1683,7 +1699,7 @@ mod tests {
         assert!(slots.contains("the view's chunks"), "{slots}");
         let pages = |per_column: u32| {
             let content = view("[0, 1, 0]", 128, 48).expect("a client");
-            let world = ClientWorldContent { mesh_pages_per_column: per_column, ..content.world };
+            let world = ClientWorldContent { mesh_pages_per_column: [per_column; COARSE_LEVELS + 1], ..content.world };
             ClientContent { world, ..content }.validate()
         };
         assert!(pages(MAX_MESH_PAGES / (33 * 33)).is_ok());

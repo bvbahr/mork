@@ -10,7 +10,7 @@
     "remote_actors": 16,
     "remote_blend_per_second": 12,
     "remote_carry_ms": 250,
-    "mesh_pages_per_column": 72
+    "mesh_pages_per_column": [72, 21, 13]
   },
   "controls": { "full_turn_ms": 2850 }
 }
