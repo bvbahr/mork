@@ -1,0 +1,10 @@
+# The suite's Rust tests (scripts/test.sh). nextest runs each test in a process of its own, which is
+# why the suite uses it: a panic aborts its process (core/src/panic_hook.rs, D-WAITJHUJJGGWCIPM), and
+# in a process shared with the rest of its binary one failing test would end every test after it.
+
+[profile.default]
+# A failing test fails the run, but the rest still run, so the run names every failure.
+fail-fast = false
+# What needs reading: the tests that fail or run slow, and the summary.
+status-level = "slow"
+final-status-level = "slow"
