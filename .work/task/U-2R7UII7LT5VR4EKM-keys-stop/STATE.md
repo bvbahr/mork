@@ -56,3 +56,4 @@ Address the Fable review, then CI on the branch; the owner confirms in play.
 - 2026-12-09 cause found from the owner's server log (clean session end at 9.3 s) and reproduced by window-play.sh on the pristine client; fix and stop-report counters committed, CI 48177279158 green
 - 2026-12-09 visit stays rebuilt on task/doll-proportions' `stays` and `heard`, so the two units share one mechanism; window-play passes on rob1
 - 2026-12-09 Fable review addressed: a leave after a stay takes a fresh deadline, window-play waits for the playable mark and fails on a failed visit, the stop report drops `settled`, `played()` is `for_play()`, the records say a closed window ends clean
+- 2026-12-09 merged to main (merge/keys-stop, CI 48187851944 green; main's later records-only merge resolved B-2FX4)
