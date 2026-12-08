@@ -136,3 +136,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 overarching review 4's code comment fixes: the doll's ignored mob calls, set_motion's argument errors, figures.json's clip choice, the plan cites gone from the doll tests, the airborne hold, the trimmed manifest's sizes, the frame runs that share frames.sh
 - 2026-12-08 drive: overarching review 4 at 5bafd87 (review-overarching-2026-12-08e.md); merge count restarts
 - 2026-12-08 drive: merge 1 of 3 since the review at 5bafd87 (task/suite-stamp: wait-quiet, failures judged); its judged rob1 run starts
+- 2026-12-08 drive: overarching-4 answered (standing-key, dolls, judge-overruns, keep-both); started task/pitch (U-5RFFBTIRJM24MQII) and task/tick-waits (U-B4CUBGCUFJLCADF7)
