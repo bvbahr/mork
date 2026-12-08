@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -65,6 +65,7 @@ Review, then merge by the lead.
   assertion that it reaches MORK_MAX_ACTOR_KINDS cannot fail, so it was dropped.
 - Timeout: linux 23 → 24 min, the cold bound (1.5 × (14.9 + 0.75) min, the scenarios and the upload taking 44 s);
   2× the slowest warm run (10.0 min) is 20 min.
+- Merged to main as cfe2f47 after two Fable reviews; CI 48170512156 green on the merged result (linux, windows).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -73,14 +74,15 @@ Review, then merge by the lead.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: B-ZMJ5UBTQ43G7MLIE is half met: doll-close and a 30-actor crowd now draw on CI in the Scenarios step,
+- [x] backlog: B-ZMJ5UBTQ43G7MLIE is half met (noted on the item): doll-close and a 30-actor crowd now draw on CI in the Scenarios step,
   and a failed draw fails the run before merge; the frame scenario still runs only on rob1, and none of it is in the
   suite.
-- [ ] backlog (drop): the doll close-up naming its kind, which another agent records on main, is done on this branch.
-- [ ] perf: none; the Scenarios step draws under llvmpipe and judges no refresh, so its numbers measure nothing of the
+- [x] backlog (drop): B-XJETWKXIM5GP4IO6 dropped; the doll close-up naming its kind, which another agent records on main, is done on this branch.
+- [x] perf: none; the Scenarios step draws under llvmpipe and judges no refresh, so its numbers measure nothing of the
   GPU (D-NBONQOCRU2UWE2FN). It and the upload add a bounded time to the linux job, recorded against its timeout.
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 merged origin/main (91a8fed): MORK_API_VERSION set to 20, main's 19 plus this branch's field; doll-close's header takes main's gait wording
+- 2026-12-08 phase execute → finalize
