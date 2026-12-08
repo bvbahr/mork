@@ -13,8 +13,9 @@
 //!   shut-down handle is refused without being dereferenced, and so is a call from a thread
 //!   other than init's, which a flag of the thread tells and nothing in the block.
 //! - Everything from C is validated before Rust believes it: pointers for null, strings for UTF-8,
-//!   integers for range. Enums and `bool` never come in from C, as a value Rust's types forbid is
-//!   undefined behaviour.
+//!   integers for range. Enums never come in from C, as a value Rust's types forbid is undefined
+//!   behaviour, and no `bool` crosses the API either way: a flag is a `u8`, 0 or 1, and any other
+//!   value from C is refused.
 //! - An out-param is written only by `deliver`, on success, so a refused call leaves it as it was.
 //! - Nothing allocated by Rust is handed over except the view, which is borrowed from the client's
 //!   block and whose lifetime is in its own doc comment.
@@ -318,13 +319,19 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
 
 /// Answers a view in `MorkConnState_Trusting`: whether the player trusts the key the view's
 /// `trust.offered` names. A key trusted is pinned to the server's address, and the join goes on;
-/// one not trusted ends it in `MorkConnState_Untrusted`. `MorkResult_BadState` in any other state.
+/// one not trusted ends it in `MorkConnState_Untrusted`. `trusted` is 1 or 0; anything else is
+/// `MorkResult_BadArgument`. `MorkResult_BadState` in any other state.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
 #[must_use = "an error means the question is still open"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: bool) -> MorkResult {
+pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: u8) -> MorkResult {
+    let trusted = match trusted {
+        0 => false,
+        1 => true,
+        _ => return MorkResult::BadArgument,
+    };
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, |api| api.trust(trusted)) }
 }

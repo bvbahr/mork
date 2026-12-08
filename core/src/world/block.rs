@@ -16,16 +16,17 @@ pub const AIR: MorkBlockId = 0;
 /// own, which the terrain shader holds an array of.
 pub const MORK_BLOCK_KINDS: usize = 64;
 
-/// What one block is, as content says (`content::BlocksContent`).
+/// What one block is, as content says (`content::BlocksContent`). The flags are 0 or 1, as no
+/// `bool` crosses the C API; `MorkBlockTable::fault` refuses any other value.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkBlock {
-    /// Stops light, and hides the faces of the blocks behind it.
-    pub opaque: bool,
+    /// 1 when it stops light and hides the faces of the blocks behind it, else 0.
+    pub opaque: u8,
     /// The block-light level at the block itself; 0 for none.
     pub emission: u8,
-    /// Stops an actor walking, and is what a placed block rests against.
-    pub solid: bool,
+    /// 1 when it stops an actor walking and is what a placed block rests against, else 0.
+    pub solid: u8,
 }
 
 /// What every block id is, indexed by id: plain data, so that it crosses the C API from the
@@ -47,7 +48,7 @@ impl Default for MorkBlockTable {
 
 impl MorkBlockTable {
     pub fn opaque(&self, id: MorkBlockId) -> bool {
-        self.blocks[usize::from(id)].opaque
+        self.blocks[usize::from(id)].opaque != 0
     }
 
     pub fn emission(&self, id: MorkBlockId) -> u8 {
@@ -56,7 +57,7 @@ impl MorkBlockTable {
 
     /// Whether the block stops an actor; an id past the palette is no block and stops nothing.
     pub fn solid(&self, id: MorkBlockId) -> bool {
-        self.knows(id) && self.blocks[usize::from(id)].solid
+        self.knows(id) && self.blocks[usize::from(id)].solid != 0
     }
 
     /// Whether `id` is one of the palette's blocks, air included.
@@ -82,9 +83,14 @@ impl MorkBlockTable {
             return Some("air must be neither opaque, emitting nor solid".to_owned());
         }
         self.blocks[..kinds].iter().enumerate().find_map(|(id, block)| {
-            if block.emission > MAX_LIGHT {
+            if block.opaque > 1 || block.solid > 1 {
+                Some(format!(
+                    "block {id}'s flags are opaque {} and solid {}, where each is 0 or 1",
+                    block.opaque, block.solid
+                ))
+            } else if block.emission > MAX_LIGHT {
                 Some(format!("block {id}'s emission {} is past {MAX_LIGHT}", block.emission))
-            } else if block.opaque && block.emission > 0 {
+            } else if block.opaque != 0 && block.emission > 0 {
                 Some(format!("block {id} is opaque, so its emission would never leave it"))
             } else {
                 None

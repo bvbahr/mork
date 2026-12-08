@@ -200,11 +200,18 @@ fn pump(core: *mut MorkCore) -> MorkResult {
 #[test]
 fn the_api_refuses_what_it_cannot_run_and_allows_one_core_at_a_time() {
     let (first, second) = (Block::new(), Block::new());
+    let mut not_a_flag = config();
+    not_a_flag.blocks.blocks[1].opaque = 2;
 
     for (what, (result, core), expected) in [
         ("no block", init(null_mut(), 0, &config()), MorkResult::BadBlock),
         ("a block too small", init(first.0, 8, &config()), MorkResult::BadBlock),
         ("no config", init(first.0, first.1.size(), null()), MorkResult::BadArgument),
+        (
+            "a block's flag neither 0 nor 1",
+            init(first.0, first.1.size(), &raw const not_a_flag),
+            MorkResult::BadArgument,
+        ),
         (
             "another API version",
             init(first.0, first.1.size(), &MorkConfig { api_version: MORK_API_VERSION + 1, ..config() }),
@@ -294,7 +301,7 @@ impl StubServer {
         let trust = unsafe { &*mork_core_view(core) }.trust;
         assert_eq!((trust.verdict, text_of(&trust.offered)), (MorkTrustVerdict::Asked, self.key.to_string()));
         // SAFETY: a live handle.
-        assert_eq!(unsafe { mork_core_trust(core, true) }, MorkResult::Ok);
+        assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
         pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
     }
 }
@@ -540,12 +547,14 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
         // SAFETY: a live handle, and a NUL-terminated address.
         unsafe { mork_core_connect(core, server.address.as_ptr()) }
     };
-    assert_eq!(trust(true), MorkResult::BadState, "nothing is asked before a join");
+    assert_eq!(trust(1), MorkResult::BadState, "nothing is asked before a join");
 
     assert_eq!(connect(), MorkResult::Ok);
     pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
-    assert_eq!(trust(false), MorkResult::Ok);
-    assert_eq!(trust(false), MorkResult::BadState, "a question is answered once");
+    assert_eq!(trust(2), MorkResult::BadArgument, "an answer is 1 or 0");
+    assert_eq!(view().state, MorkConnState::Trusting, "and the question is still open");
+    assert_eq!(trust(0), MorkResult::Ok);
+    assert_eq!(trust(0), MorkResult::BadState, "a question is answered once");
     pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
     assert_eq!(
         (view().trust.verdict, text_of(&view().trust.offered)),
@@ -564,7 +573,7 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
         (told.verdict, text_of(&told.offered), text_of(&told.pinned)),
         (MorkTrustVerdict::Changed, server.key.to_string(), Fingerprint([7; 32]).to_string())
     );
-    assert_eq!(trust(true), MorkResult::BadState, "a changed key is refused, not asked about");
+    assert_eq!(trust(1), MorkResult::BadState, "a changed key is refused, not asked about");
 
     // The player forgets the server, deliberately, and is asked afresh, as on first use. The file
     // is the runtime's to change: the view says when it is done.
@@ -586,7 +595,7 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     assert_eq!(connect(), MorkResult::Ok);
     pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
     assert_eq!(forget(server.address.as_ptr()), MorkResult::BadState, "a join in flight is not forgotten under");
-    assert_eq!(trust(false), MorkResult::Ok);
+    assert_eq!(trust(0), MorkResult::Ok);
     pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
 
     // A known servers file the player cannot be judged by: the join fails for it, and the core
@@ -632,7 +641,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
 
     let ahead = [0.0f32, 0.0, 1.0];
-    let untouched = MorkAim { hits: true, hit: [7; 3], places: true, before: [7; 3], look: [7; 3] };
+    let untouched = MorkAim { hits: 1, hit: [7; 3], places: 1, before: [7; 3], look: [7; 3] };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
         // SAFETY: the handle is null or live; the pointers are null or references.

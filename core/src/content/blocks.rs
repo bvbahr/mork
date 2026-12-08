@@ -46,7 +46,7 @@ impl BlocksContent {
         };
         for (slot, (_, block)) in table.blocks.iter_mut().skip(usize::from(AIR) + 1).zip(self.in_id_order()) {
             let BlockContent { opaque, emission, solid, colour: _ } = *block;
-            *slot = MorkBlock { opaque, emission, solid };
+            *slot = MorkBlock { opaque: u8::from(opaque), emission, solid: u8::from(solid) };
         }
         table
     }

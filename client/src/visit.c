@@ -140,7 +140,7 @@ void visit_trust(Visit *visit, bool trusted)
     if (visit->stage != VISIT_TRUST) {
         return;
     }
-    if (mork_core_trust(visit->core, trusted) != MorkResult_Ok) {
+    if (mork_core_trust(visit->core, trusted ? 1 : 0) != MorkResult_Ok) {
         fail(visit, "the core gave an error for the answer about the server's key");
         return;
     }

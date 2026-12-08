@@ -31,7 +31,7 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Call 6: no bool across the C API. The look (view.json) waits for the owner's answer on which "look" changes, in a commit of its own, last.
+The look (view.json and its types), in its own commit, once the lead relays the owner's answer; then the prose sweep and the record lines for the lead; push and CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,6 +42,7 @@ Call 6: no bool across the C API. The look (view.json) waits for the owner's ans
 - Call 1, more (the lead, from the overarching review): a start the core gave an error for is `StartFailure::ConfigError` (`MorkStartFailure_ConfigError`, start_failures.json's `config_error`, the UI's "config-error"), and the client's stderr says "the core gave an error for …" where it said "the core refused …" (`erred` in actors_scene.c, `core_erred` in window_main.c). The GPU still refuses. Within the same `MORK_API_VERSION` 18. Local: `mise run check` passes; start failure, settings and decline tests pass.
 - Call 4, the process block: the block the core is initialised in is the process block wherever it was the core's or the client's block (`state.rs`, `ffi.rs` init, `timings.rs`, `ring.rs`, the start failure `NoMemory` and its stderr line; `process_block` in c_api.rs). Where "the client's block" meant another block it says which: the session block (`session.rs`), the content and session blocks (`capi/src/actors.rs`); `MorkFootprint` is what the core needs of any block the client lends it. Local: `mise run check` passes.
 - Call 5, the held volume: what the client holds of the world is its held volume, not a window (the replica's module doc, `look_from`, the pump limits' docs, `MorkResult::NoRoom`, `MorkSettings::session`, the replica's `expect`s and test names; `held_volume()` in the world and terrain scenarios, `held` in the allocation test). Where the replica's "window" was the box around the chunk looked from, it is the view distance (`ViewDistanceFrom`, interest.rs's `VIEW_DISTANCE_CHUNKS`). The sim's hold around a player (server/src/sim.rs, residency.rs) and the input lead, stream and pacing windows keep "window". Local: `mise run check` passes; the replica tests pass.
+- Call 6, no `bool` across the C API: `mork_core_trust` takes `trusted` as a `u8`, 1 or 0, and refuses anything else with `BadArgument` (the question stays open); `MorkBlock::opaque` and `solid` are `u8`, and `MorkBlockTable::fault` refuses a flag past 1, so init and the footprint refuse such a config. The flags the core writes are `u8` too, so that no `bool` crosses either way: `MorkAim::hits`/`places`, `MorkPlayer::grounded`. The ffi rules say so. No further API bump (18 already). Tests: `trust(2)` and a block flag of 2 in c_api.rs. Local: `mise run check` passes; the touched capi, core and content tests pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

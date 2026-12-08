@@ -368,7 +368,7 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     edit_window(&server);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     // Something to break straight below the player's eyes, whatever the terrain has there.
     let [x, y, z] = client.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move").voxel();
     let under = VoxelPos::new(x, y, z);
@@ -844,7 +844,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.enter(server.local_addr());
     }
     for player in &mut players {
-        player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+        player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     }
 
     // Joining holds every player while the ground around it comes in; the walk is judged on what
@@ -1075,7 +1075,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     client.begin_world(&spec);
     client.look_from(start, view_distance);
     client.take_input_latency();
@@ -1196,7 +1196,7 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
         assert!(started.elapsed() < STEP_LIMIT, "the players did not all land: {landed:?}");
         for (n, player) in players.iter_mut().enumerate() {
             let view = player.view();
-            let (state, on_ground) = (view.state, view.player.tick > 0 && view.player.grounded);
+            let (state, on_ground) = (view.state, view.player.tick > 0 && view.player.grounded != 0);
             match state {
                 MorkConnState::Trusting => player.trust(true),
                 MorkConnState::Connected => {
@@ -1285,7 +1285,7 @@ mod dig {
     fn joined(server: &Server, link: Option<LinkConditions>, centre: Option<ChunkPos>) -> (ScriptedClient, ChunkPos) {
         let mut client = ScriptedClient::start(link);
         client.enter(server.local_addr());
-        client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+        client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
         let [x, y, z] = client.player().position.chunk;
         let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
         client.begin_world(&SPEC);

@@ -394,12 +394,12 @@ impl MorkBuild {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkAim {
-    /// Whether a block is there; `hit` is its voxel, which a break takes.
-    pub hits: bool,
+    /// 1 when a block is there, else 0; `hit` is its voxel, which a break takes.
+    pub hits: u8,
     pub hit: [i32; 3],
-    /// Whether a block can be placed against the face looked at; `before` is the voxel it goes in.
-    /// Not where the player stands, which the server would refuse.
-    pub places: bool,
+    /// 1 when a block can be placed against the face looked at, else 0; `before` is the voxel it
+    /// goes in. Not where the player stands, which the server would refuse.
+    pub places: u8,
     pub before: [i32; 3],
     /// The look the aim was walked along, which the direction asked for is rounded to: a build
     /// carries it, for the server to walk the same.
@@ -411,9 +411,9 @@ impl From<Option<Aim>> for MorkAim {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
         let Some(Aim { hit, before, look }) = aim else { return Self::default() };
         Self {
-            hits: true,
+            hits: 1,
             hit: voxel(hit),
-            places: before.is_some(),
+            places: u8::from(before.is_some()),
             before: before.map_or([0; 3], voxel),
             look: look.parts(),
         }
@@ -429,7 +429,8 @@ pub struct MorkPlayer {
     pub position: MorkPosition,
     /// Metres a second.
     pub velocity: [f32; 3],
-    pub grounded: bool,
+    /// 1 when the player stood on something at the end of the last step, else 0.
+    pub grounded: u8,
     /// Which way the player faces, in 65536ths of a turn.
     pub yaw: u16,
     /// `yaw` in radians, the unit a view and the actors' poses take.
@@ -1118,7 +1119,7 @@ impl CoreApi {
                 if let Some(own) = self.actors.on_actor(&wire, own) {
                     let player = &mut self.view.player;
                     (player.tick, player.position, player.velocity, player.grounded, player.yaw) =
-                        (self.frame_tick, own.position, own.velocity, own.grounded, own.yaw);
+                        (self.frame_tick, own.position, own.velocity, u8::from(own.grounded), own.yaw);
                     player.heading_radians = heading_radians(own.yaw);
                 }
             }

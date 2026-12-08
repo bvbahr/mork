@@ -86,7 +86,7 @@ fn column(x: i32) -> Vec<ChunkPos> {
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     client.begin_world(&SPEC);
     walk_to(&mut client, 0);
     let [x, y, z] = client.player().position.chunk;

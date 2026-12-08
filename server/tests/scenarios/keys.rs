@@ -43,7 +43,7 @@ fn shown(text: &[c_char]) -> String {
 }
 
 fn landed(client: &mut ScriptedClient) -> MorkPlayer {
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     client.player()
 }
 
