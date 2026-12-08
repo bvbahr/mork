@@ -39,8 +39,7 @@ scenario and the crowd in the suite itself (B-ZMJ5UBTQ43G7MLIE); the windows job
 - Timeouts follow the rule above `jobs:` in ci.yml (L-KOS7KNWLXVIYVDF3).
 
 ## Next
-Dispatch ci.yml on the review's changes; record the artifact's compressed size and the upload's time, and re-check the
-timeout.
+Review, then merge by the lead.
 
 ## Evidence
 - Run 48155309428 (https://github.com/roobie/mork/actions/runs/48155309428), green on linux and windows, warm:
@@ -53,7 +52,13 @@ timeout.
   window-smoke.png, window-smoke-viewpoints/, window-ui-*.png, window-ui-shots/), 98 MB, in about four minutes from
   rob1. The doll close up and the crowd's near viewpoint were looked at: the doll stands, the crowd's dolls and mobs
   are drawn.
-- Timeout: linux 23 → 24 min, the cold bound (1.5 × (14.9 + 0.75) min); 2× the warm run is 19.6 min.
+- Run 48162525368 (https://github.com/roobie/mork/actions/runs/48162525368), the review's changes, green on linux
+  (10.0 min, warm) and windows: Scenarios 41 s (doll-close `actors: 1`, 167 frames, 4 untimed; crowd 30 actors, 351
+  frames, 4 untimed), Keep the shots 3 s; `shots-linux` compressed is 6.2 MB (it was 98 MB stored), and
+  `scripts/ci-shots.sh 48162525368 <folder>` fetched its 28 shots in 8 s; a second fetch into the same folder is
+  refused (exit 2). The close-up's `close` viewpoint shows the doll, now as the kind its set names.
+- Timeout: linux 23 → 24 min, the cold bound (1.5 × (14.9 + 0.75) min, the scenarios and the upload taking 44 s);
+  2× the slowest warm run (10.0 min) is 20 min.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

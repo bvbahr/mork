@@ -28,9 +28,9 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min) with the scenes and the
-    # shots' upload added since (0.75 min, run 48155309428); 2.4× the slowest warm run, that one
-    # (9.8 min).
+    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min) with the scenarios and the
+    # shots' upload added since (0.75 min, run 48162525368); 2.4× the slowest warm run, that one
+    # (10.0 min).
     timeout-minutes: 24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
