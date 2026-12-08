@@ -72,11 +72,12 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     assert!(stats.ended.sent_bytes >= tick_payload_bytes() as u64 * heard);
     assert!(stats.ended.age >= now.age.saturating_sub(then.age), "the connection ended younger than it was measured");
 
-    // The tick budget is a percentile: the loop's work fits its period at p99, and it starts on
-    // time at the median. Both are read from histograms, not derived from a total and a maximum.
+    // The tick budget is a percentile: the loop's work fits its period at p99 on the sim thread's
+    // CPU, and it starts on time at the median. Both are read from histograms, not derived from a
+    // total and a maximum. Every tick's work is counted on both clocks.
     let last = server.stop();
-    assert_eq!(last.busy.count(), last.ticks);
-    assert!(last.busy.percentile(0.99) < tick_period(), "p99 of a tick's work is {}", last.busy);
+    assert_eq!((last.busy_cpu.count(), last.busy_wall.count()), (last.ticks, last.ticks));
+    assert!(last.busy_cpu.percentile(0.99) < tick_period(), "p99 of a tick's CPU is {}", last.busy_cpu);
     assert!(last.lateness.percentile(0.5) < tick_period(), "median tick lateness is {}", last.lateness);
 }
 

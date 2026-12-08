@@ -1,7 +1,9 @@
 //! The server's counters: how the tick loop keeps its rate, how sessions end, and what the wire
 //! carries per connection. They are what the performance budgets are measured with: the tick
 //! budget is a percentile, so durations are histograms, and bandwidth is a rate per player, so
-//! bytes come with the time they were carried in.
+//! bytes come with the time they were carried in. A tick's work is counted twice: by the sim
+//! thread's CPU, which the tick budget is judged on, and by the wall clock, which also counts the
+//! sim's waits for a CPU and so tells how the host is keeping up (D-CBCY4M2MH23FPM7A).
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -12,6 +14,7 @@ use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
 use mork_core::protocol::Decline;
+use mork_core::thread_cpu;
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
@@ -36,11 +39,17 @@ pub struct ServerStats {
     pub ticks: u64,
     /// Ticks skipped because the loop fell a whole period or more behind.
     pub missed_ticks: u64,
-    /// How late ticks began, against their due time.
+    /// How late ticks began, against their due time, by the wall clock.
     pub lateness: Distribution,
-    /// How long each tick's work took.
-    pub busy: Distribution,
-    /// How long the generation threads took to build an answer or load a chunk for the sim.
+    /// The sim thread's CPU on each tick's work (`thread_cpu::CLOCK`): what the tick budget is
+    /// judged on. A tick whose CPU the system would not tell is not counted, so this counts fewer
+    /// than `ticks`.
+    pub busy_cpu: Distribution,
+    /// Each tick's work by the wall clock: its CPU and its waits for one, the host's health beside
+    /// `busy_cpu`.
+    pub busy_wall: Distribution,
+    /// How long the generation threads took to build an answer or load a chunk for the sim, by the
+    /// wall clock.
     pub world_work: Distribution,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
@@ -145,7 +154,8 @@ pub(crate) struct Counters {
     ticks: AtomicU64,
     missed_ticks: AtomicU64,
     lateness: Histogram,
-    busy: Histogram,
+    busy_cpu: Histogram,
+    busy_wall: Histogram,
     work: Histogram,
     want_pushbacks: AtomicU64,
     input_pushbacks: AtomicU64,
@@ -188,7 +198,8 @@ impl Default for Counters {
             ticks: AtomicU64::default(),
             missed_ticks: AtomicU64::default(),
             lateness: Histogram::default(),
-            busy: Histogram::default(),
+            busy_cpu: Histogram::default(),
+            busy_wall: Histogram::default(),
             work: Histogram::default(),
             want_pushbacks: AtomicU64::default(),
             input_pushbacks: AtomicU64::default(),
@@ -227,11 +238,15 @@ impl Default for Counters {
 }
 
 impl Counters {
-    pub(crate) fn record_tick(&self, lateness: Duration, busy: Duration, missed: u64) {
+    /// Counts a tick: `busy_cpu` is `None` when the system would not tell the sim thread's CPU.
+    pub(crate) fn record_tick(&self, lateness: Duration, busy_cpu: Option<Duration>, busy_wall: Duration, missed: u64) {
         self.ticks.fetch_add(1, Relaxed);
         self.missed_ticks.fetch_add(missed, Relaxed);
         self.lateness.record(lateness);
-        self.busy.record(busy);
+        if let Some(busy_cpu) = busy_cpu {
+            self.busy_cpu.record(busy_cpu);
+        }
+        self.busy_wall.record(busy_wall);
     }
 
     pub(crate) fn record_work(&self, duration: Duration) {
@@ -354,7 +369,8 @@ impl Counters {
             ticks: self.ticks.load(Relaxed),
             missed_ticks: self.missed_ticks.load(Relaxed),
             lateness: self.lateness.snapshot(),
-            busy: self.busy.snapshot(),
+            busy_cpu: self.busy_cpu.snapshot(),
+            busy_wall: self.busy_wall.snapshot(),
             world_work: self.work.snapshot(),
             want_pushbacks: self.want_pushbacks.load(Relaxed),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
@@ -400,9 +416,10 @@ impl Counters {
 impl std::fmt::Display for ServerStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "tick: ticks {} missed {}", self.ticks, self.missed_ticks)?;
-        writeln!(f, "tick lateness: {}", self.lateness)?;
-        writeln!(f, "tick busy: {}", self.busy)?;
-        writeln!(f, "generation work: {}", self.world_work)?;
+        writeln!(f, "tick lateness [wall]: {}", self.lateness)?;
+        writeln!(f, "tick busy [{}]: {}", thread_cpu::CLOCK, self.busy_cpu)?;
+        writeln!(f, "tick busy [wall]: {}", self.busy_wall)?;
+        writeln!(f, "generation work [wall]: {}", self.world_work)?;
         writeln!(
             f,
             "pressure: want pushbacks {} input pushbacks {} datagrams dropped {}",

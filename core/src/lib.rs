@@ -22,5 +22,6 @@ pub mod ring;
 pub mod session;
 pub mod shared;
 pub mod stack;
+pub mod thread_cpu;
 pub mod workers;
 pub mod world;
