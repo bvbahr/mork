@@ -1,8 +1,9 @@
-//! Stateful replicas through the same receive/advance/table path the client uses. These are not
-//! multi-client screenshots or proof of doll gait playback, which is not implemented yet.
+//! Stateful replicas through the same receive/advance/table path the client uses: two replicas fed the same
+//! snapshot stream derive the same doll state, input and palette every frame.
 
 use super::*;
 use mork_core::actors::arena::OwnedBlock;
+use mork_core::actors::compose::FigureInput;
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Figure;
@@ -73,8 +74,10 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
             ([3.0, 0.0, 0.0], false, 16384),
             ([3.0, -4.0, 0.0], false, 16384),
             ([0.0, 0.0, -2.0], true, 0),
+            ([2.0, 0.0, 0.5], true, 0),
             ([0.0, 0.0, 0.0], true, 32768),
         ];
+        let (mut airborne, mut turned) = (false, false);
         for (tick, (velocity, grounded, yaw)) in (0u64..).zip(stream) {
             state = ActorState { velocity, grounded, yaw, ..state };
             let remote = ActorWire { id: 1, incarnation: 0, kind, state };
@@ -97,13 +100,15 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 let bi = b.input_of(rigs, bh).expect("right input");
                 let speed = f64::from(velocity[0]).hypot(f64::from(velocity[2]));
                 assert_eq!(ai.speed, speed);
-                assert_eq!(ai.speed, bi.speed);
-                assert_eq!(ai.idle_time, bi.idle_time);
-                assert_eq!(ai.gait_phase, bi.gait_phase);
+                assert_eq!(ai, bi, "the derived doll state at tick {tick}");
+                let FigureInput::Doll(doll) = &ai.figure else { panic!("a doll's input") };
+                airborne |= doll.airborne > 0.0;
+                turned |= doll.lower_body_turn != 0.0;
                 assert_eq!(left.entries[0].told, right.entries[0].told);
             }
             state.position = state.position.moved(velocity.map(|v| v * 0.05)).expect("short step");
         }
+        assert!(airborne && turned, "the stream reaches the airborne fade and the lower-body turn");
     });
 }
 

@@ -28,13 +28,13 @@ pub fn read(path: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// The shipped player's configured doll roles; no production fallback is used by fixtures.
-pub fn doll_roles() -> mork_core::content::RoleMap {
+/// The shipped player's configured doll figure, its roles and tuning; no production fallback is used by fixtures.
+pub fn doll_figure() -> mork_core::content::FigureContent {
     use mork_core::content::{ActorsContent, Content, FiguresContent};
     let folder = mork_test_support::content::compiled("base");
     let actors = ActorsContent::load(&folder).expect("shipped actors");
     let mut figures = FiguresContent::load(&folder).expect("shipped figures");
-    figures.kinds.remove(&actors.player).expect("player figure").clips
+    figures.kinds.remove(&actors.player).expect("player figure")
 }
 
 /// A mob's body or clips file.

@@ -671,7 +671,7 @@ pub unsafe extern "C" fn mork_core_actor_set_locomotion(
 
 /// Starts the actor's attack, landing its hit `windup_seconds` from now, or at the attack clip's
 /// hit time when that is sooner; `windup_seconds` is at most `MORK_MAX_WINDUP_SECONDS`.
-/// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6). The call is the crowd bench's, and
+/// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6). The call is the crowd bench's, and
 /// leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 ///
 /// # Safety
@@ -688,7 +688,7 @@ pub unsafe extern "C" fn mork_core_actor_start_attack(
 }
 
 /// Starts the actor's flinch.
-/// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6). The call is the crowd bench's, and
+/// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6). The call is the crowd bench's, and
 /// leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 ///
 /// # Safety
@@ -702,7 +702,7 @@ pub unsafe extern "C" fn mork_core_actor_start_flinch(core: *mut MorkCore, actor
 
 /// Turns the actor's head toward `radians` from its heading, at its body's rate and within its
 /// body's limit.
-/// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6). The call is the crowd bench's, and
+/// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6). The call is the crowd bench's, and
 /// leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 ///
 /// # Safety

@@ -5,21 +5,22 @@
 //! `site/kinematics.mjs#boneTransforms` poses the doll. What a doll adds is each bone's bind, its eye, and the
 //! clips its roles name.
 //!
-//! The roles are the core's, since a mechanism reads them; which clip plays each is handed in as a `RoleMap`.
-//! Only the clips the map names are read and kept. Every fault is an error at load naming its file.
+//! The roles are the core's, since a mechanism reads them; which clip plays each, and how the locomotion layers
+//! are tuned, is handed in as the kind's `FigureContent`. Only the clips the map names are read and kept. Every
+//! fault is an error at load naming its file.
 
-use std::f64::consts::TAU;
 use std::fmt;
 use std::path::Path;
 
 use serde::Deserialize;
 
-pub use crate::content::{Airborne, ClipName, RoleMap};
+pub use crate::content::{Airborne, ClipName, FigureContent, LowerBodyContent, RoleMap};
 
 use super::arena::Arena;
 use super::files::{self, at};
 use super::manifest::DollFiles;
 use super::math::{IDENTITY_Q, Quat, Vec3, mul_mv, quat_to_mat};
+use super::motion::Support;
 use super::pose::{BoneXform, forward_kinematics};
 use super::raw;
 use super::rig::{
@@ -88,10 +89,8 @@ pub struct Eye {
 pub struct Gait<'a> {
     pub clip: PoseClip<'a>,
     pub speed_metres_per_second: f64,
-    /// Metres covered over one span of the clip.
+    /// Metres covered over one span of the clip, which one turn of the doll's gait phase plays.
     pub stride_metres: f64,
-    /// Gait phase over one span of the clip; the phase wraps at it, so it never grows coarse.
-    pub gait_period: f64,
 }
 
 /// The clips the roles play, resolved into the mob clips' shape, the gaits in the role map's order.
@@ -122,6 +121,16 @@ impl GaitBlend<'_> {
 }
 
 impl<'a> DollClips<'a> {
+    /// The clip the airborne pose plays for `support`: rising, falling, or landing once grounded; `None` where the
+    /// role holds, and the idle stands in.
+    pub fn airborne(&self, support: Support) -> Option<PoseClip<'a>> {
+        match support {
+            Support::Rising => self.rising,
+            Support::Falling => self.falling,
+            Support::Grounded => self.landing,
+        }
+    }
+
     /// Loading guarantees nonempty, strictly speed-ordered gaits; no search or fallback by clip name.
     pub fn gait_blend(&self, speed: f64) -> GaitBlend<'a> {
         let last = self.gaits.len() - 1;
@@ -134,6 +143,17 @@ impl<'a> DollClips<'a> {
     }
 }
 
+/// How the legs follow travel off the facing (`LowerBodyContent`), in the units the pump turns them in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LowerBody {
+    /// The bone that turns back, a child of the rig's root, whose twist allows `most`.
+    pub counter_bone: usize,
+    /// Radians either side of the facing.
+    pub most: f64,
+    /// Radians a second.
+    pub rate: f64,
+}
+
 #[derive(Clone, Copy)]
 pub struct Doll<'a> {
     pub name: &'a str,
@@ -142,23 +162,35 @@ pub struct Doll<'a> {
     pub rig: DollRig<'a>,
     pub eye: Eye,
     pub clips: DollClips<'a>,
+    /// Seconds the pose takes to fade into the airborne pose, and out of it on landing.
+    pub airborne_fade_seconds: f64,
+    pub lower_body: LowerBody,
 }
 
 impl<'a> Doll<'a> {
-    /// Loads the doll of `files` into `arena`, with the clips `roles` names.
-    pub fn load(arena: &Arena<'a>, files: &DollFiles, roles: &RoleMap) -> Result<Self, LoadError> {
+    /// Loads the doll of `files` into `arena`, with the clips and tuning `figure` names.
+    pub fn load(arena: &Arena<'a>, files: &DollFiles, figure: &FigureContent) -> Result<Self, LoadError> {
         let text = files::text(&files.rig)?;
         let rig: raw::DollRig = files::json(&files.rig, &text)?;
         let parts = arena.collect(files.parts.iter(), |part| arena.str(&part.model))?;
         let resolved = resolve_rig(arena, &files.rig, &rig, parts)?;
         let eye = read_eye(files, &rig, parts, &resolved)?;
-        let clips = read_clips(arena, files, &rig, &resolved.body, roles)?;
-        Ok(Self { name: arena.str(&files.name)?, parts, rig: resolved, eye, clips })
+        let clips = read_clips(arena, files, &rig, &resolved.body, &figure.clips)?;
+        let lower_body = read_lower_body(files, &resolved.body, &figure.lower_body)?;
+        Ok(Self {
+            name: arena.str(&files.name)?,
+            parts,
+            rig: resolved,
+            eye,
+            clips,
+            airborne_fade_seconds: f64::from(figure.airborne.fade_ms) / 1000.0,
+            lower_body,
+        })
     }
 
-    /// The bytes `load` places for `files` and `roles`.
-    pub fn footprint(files: &DollFiles, roles: &RoleMap) -> Result<usize, LoadError> {
-        Arena::measure(|arena| Doll::load(arena, files, roles).map(drop))
+    /// The bytes `load` places for `files` and `figure`.
+    pub fn footprint(files: &DollFiles, figure: &FigureContent) -> Result<usize, LoadError> {
+        Arena::measure(|arena| Doll::load(arena, files, figure).map(drop))
     }
 
     /// How high the eye stands above the ground in the idle's base frame, which stands the doll on its soles.
@@ -272,6 +304,33 @@ fn read_eye(files: &DollFiles, rig: &raw::DollRig, parts: &[&str], resolved: &Do
     Ok(Eye { bone, at: [site.at[0] + turned[0], site.at[1] + turned[1], site.at[2] + turned[2]] })
 }
 
+/// The lower body's counter bone found in `body`, a child of its root whose twist allows the turn: the counter
+/// turn is about the vertical, which in an upright figure is the bone's twist.
+fn read_lower_body(files: &DollFiles, body: &Body<'_>, content: &LowerBodyContent) -> Result<LowerBody, LoadError> {
+    let name = &content.counter_bone;
+    let fault = |why: fmt::Arguments<'_>| {
+        at(&files.rig, format_args!("doll {}: lower_body.counter_bone {name}: {why}", files.name))
+    };
+    let Some(counter_bone) = body.bone_index(name) else {
+        return Err(fault(format_args!("no bone of the rig")));
+    };
+    let bone = body.bones[counter_bone];
+    if bone.parent.is_none_or(|parent| body.bones[parent].parent.is_some()) {
+        return Err(fault(format_args!("not a child of the rig's root")));
+    }
+    let Some(joint) = bone.joint else {
+        return Err(fault(format_args!("states no joint limits")));
+    };
+    let most = f64::from(content.most_degrees);
+    let [least_twist, most_twist] = joint.twist;
+    if most > -least_twist || most > most_twist {
+        return Err(fault(format_args!(
+            "twists {least_twist} to {most_twist} degrees, short of lower_body.most_degrees {most}"
+        )));
+    }
+    Ok(LowerBody { counter_bone, most: most.to_radians(), rate: f64::from(content.degrees_per_second).to_radians() })
+}
+
 /// A motions file a role names, read once.
 struct MotionsFile<'f> {
     id: &'f str,
@@ -357,8 +416,15 @@ fn read_clips<'a>(
         let (path, raw) = pose_raw(role, name)?;
         resolve(path, role, name, &raw)
     };
+    // An airborne clip plays once from the moment its stage starts, and holds its last frame.
     let airborne = |role: &str, airborne: &Airborne| match airborne {
-        Airborne::Clip(name) => pose(role, name).map(Some),
+        Airborne::Clip(name) => {
+            let (path, raw) = pose_raw(role, name)?;
+            if raw.looping {
+                return Err(role_error(path, role, name, "a looping clip, where an airborne role plays once"));
+            }
+            resolve(path, role, name, &raw).map(Some)
+        }
         Airborne::Hold => Ok(None),
     };
     let idle = {
@@ -390,10 +456,12 @@ fn read_clips<'a>(
             return Err(role_error(path, role, name, "gait speeds must be distinct and strictly increasing"));
         }
         previous_speed = speed;
+        // A gait states its cycles, as a mob's walk does; the doll's phase turns once over the clip's whole
+        // span, whatever its cycles, so only that they are positive is held.
+        checked("cycles", cycles)?;
         Ok(Gait {
             speed_metres_per_second: speed,
             stride_metres: checked("strideMetres", stride)?,
-            gait_period: TAU * checked("cycles", cycles)?,
             clip: resolve(path, role, name, &raw)?,
         })
     })?;

@@ -19,6 +19,7 @@ use mork_capi::state::{
     MorkView,
 };
 use mork_capi::timings::MorkTiming;
+use mork_core::actors::compose::ActorInput;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
 use mork_core::content::{ActorsContent, ClientContent, Content, MorkHabitus, ServerContent, WorldContent};
@@ -50,9 +51,24 @@ fn crash_log_path() -> PathBuf {
 }
 
 /// The content the scenarios run on: the checkout's test set (D-4YGMDV6C6WHJW46H), unless the run
-/// says which, as `scripts/world.sh` has its budgets measured on the shipped content.
+/// says which, as `scripts/world.sh` has its budgets measured on the shipped content, or the test
+/// binary chose a set (`choose_content`).
 fn content_folder() -> PathBuf {
-    std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("test"), PathBuf::from)
+    CONTENT
+        .get_or_init(|| {
+            std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("test"), PathBuf::from)
+        })
+        .clone()
+}
+
+static CONTENT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Has every scenario of the process run on the compiled content set `set`, as a test binary whose
+/// scenarios all need it says before anything reads the content: a second choice, or one after the
+/// content was read, panics, as the content would differ between the peers of one process.
+pub fn choose_content(set: &str) {
+    let chosen = mork_test_support::content::compiled(set);
+    assert_eq!(CONTENT.get_or_init(|| chosen.clone()), &chosen, "the process's scenarios run on one content set");
 }
 
 /// The actors of the content the scenarios run on.
@@ -331,6 +347,15 @@ impl ScriptedClient {
         // SAFETY: the view is valid until the next actors call, and this reads it at once.
         let placements = unsafe { std::slice::from_raw_parts(view.placements, view.rows as usize) };
         placements.iter().map(|placement| placement.offset).collect()
+    }
+
+    /// What each other player's figure is composed from after a frame of the actors, as `others` steps it.
+    pub fn others_inputs(&mut self) -> Vec<ActorInput> {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
+        let actors = self.core().actors().expect("the core runs");
+        let rows = actors.view().expect("a session holds actors").rows as usize;
+        (0..rows).map(|row| actors.input_at(row).expect("a drawn row")).collect()
     }
 
     /// Ends the world session without waiting, and pumps until the core has given the block back.

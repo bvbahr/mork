@@ -68,6 +68,23 @@ pub fn blend(a: PoseRef<'_>, b: PoseRef<'_>, t: f64, out: &mut Pose<'_>) {
     }
 }
 
+/// `pose` moved toward `other` by `t`, as `blend` writes it from the two.
+pub fn blend_toward(pose: &mut Pose<'_>, other: PoseRef<'_>, t: f64) {
+    if t <= 0.0 {
+        return;
+    }
+    if t >= 1.0 {
+        pose.copy_from(other);
+        return;
+    }
+    for k in 0..3 {
+        pose.root[k] = pose.root[k] * (1.0 - t) + other.root[k] * t;
+    }
+    for (o, rb) in pose.rot.iter_mut().zip(other.rot) {
+        *o = quat_to_mat(&slerp(&mat_to_quat(o), &mat_to_quat(rb), t));
+    }
+}
+
 fn ease(easing: Easing, w: f64) -> f64 {
     match easing {
         Easing::Linear => w,

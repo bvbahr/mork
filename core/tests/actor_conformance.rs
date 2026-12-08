@@ -12,8 +12,8 @@ mod fixtures;
 use std::collections::BTreeMap;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::compose::{ActorInput, Scratch, flinch_side_for_id};
-use mork_core::actors::doll::{ClipName, Doll, RoleMap};
+use mork_core::actors::compose::{ActorInput, FigureInput, MobInput, Scratch, flinch_side_for_id};
+use mork_core::actors::doll::{ClipName, Doll};
 use mork_core::actors::layers::{FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, phase_for};
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{Mat3, clamp};
@@ -205,20 +205,23 @@ fn low_level_cases_match() {
 fn input_of(spec: &Value) -> ActorInput {
     let opt = |key: &str| spec.get(key).and_then(Value::as_f64);
     let required = |key: &str| opt(key).unwrap_or_else(|| panic!("{key} of {spec}"));
+    let mob = MobInput {
+        attack_windup: required("attackWindup"),
+        attack_windup_seconds: required("attackWindupSeconds"),
+        attack_wait: opt("attackWait"),
+        attack_cooldown: opt("attackCooldown"),
+        stance_weight: opt("stanceWeight"),
+        hit_flinch_time: opt("hitFlinchTime"),
+        head_yaw: required("headYaw"),
+    };
     ActorInput {
         id: spec.get("id").and_then(Value::as_u64).map(|id| u32::try_from(id).expect("a u32 id")),
         seed: required("seed"),
         gait_phase: required("gaitPhase"),
         speed: required("speed"),
         chasing: spec["chasing"].as_bool().expect("chasing"),
-        attack_windup: required("attackWindup"),
-        attack_windup_seconds: required("attackWindupSeconds"),
-        attack_wait: opt("attackWait"),
-        attack_cooldown: opt("attackCooldown"),
         idle_time: opt("idleTime"),
-        stance_weight: opt("stanceWeight"),
-        hit_flinch_time: opt("hitFlinchTime"),
-        head_yaw: required("headYaw"),
+        figure: FigureInput::Mob(mob),
     }
 }
 
@@ -236,7 +239,9 @@ fn orchestrated_humanoids_match() {
         let figure = &figures[case["mob"].as_str().expect("a mob")];
         let bones = figure.body.bones.len();
         let mut out = vec![BoneXform::IDENTITY; bones];
-        figure.compose(&input_of(&case["input"]), &mut scratch, &mut out);
+        let input = input_of(&case["input"]);
+        let FigureInput::Mob(mob) = &input.figure else { unreachable!("a mob's input") };
+        figure.compose(&input, mob, &mut scratch, &mut out);
         let world: Vec<f64> = out.iter().flat_map(|x| x.r.into_iter().chain(x.t)).collect();
         worst.check("bone transforms", case, &world, &case["expected"]["world"]);
         worst.check("root", case, &scratch.pose(bones).root, &case["expected"]["root"]);
@@ -271,10 +276,11 @@ fn with_doll<T>(pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce
         panic!("{pack}/{doll} is no doll of the placed manifest");
     };
     let files = manifest.doll_files(&assets, entry).expect("its files");
-    let roles = RoleMap { idle: ClipName::try_from(stance).expect("motions/clip"), ..fixtures::doll_roles() };
-    let mut block = OwnedBlock::new(Doll::footprint(&files, &roles).expect("the doll measures"));
+    let mut figure = fixtures::doll_figure();
+    figure.clips.idle = ClipName::try_from(stance).expect("motions/clip");
+    let mut block = OwnedBlock::new(Doll::footprint(&files, &figure).expect("the doll measures"));
     let arena: Arena<'_> = block.arena();
-    check(Doll::load(&arena, &files, &roles).unwrap_or_else(|e| panic!("{pack}/{doll}: {e}")))
+    check(Doll::load(&arena, &files, &figure).unwrap_or_else(|e| panic!("{pack}/{doll}: {e}")))
 }
 
 #[test]
@@ -288,7 +294,8 @@ fn doll_cases_match() {
             let kind = case["kind"].as_str().expect("a case kind");
             *kinds.entry(kind).or_default() += 1;
             // A case of no stance reads the configured idle, which it never poses.
-            let stance = case["clip"].as_str().map_or_else(|| fixtures::doll_roles().idle.to_string(), str::to_owned);
+            let stance =
+                case["clip"].as_str().map_or_else(|| fixtures::doll_figure().clips.idle.to_string(), str::to_owned);
             with_doll(pack, name, &stance, |doll| {
                 let body = &doll.rig.body;
                 let rest = vec![[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]; body.bones.len()];

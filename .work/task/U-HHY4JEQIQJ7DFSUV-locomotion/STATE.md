@@ -24,7 +24,7 @@ The assembled doll and loader are on main. Keep one actor table and one motion i
 
 
 ## Next
-Continue on task/avatar-gaits-inline from CI-green aaf9cdd: complete airborne hold/landing blends and lower-body turn/reverse with content-owned tuning, then the scripted multi-client proof. Review and integrate independently useful increments under normal gates; next main merge is 3 of 3 since eed9da3 and requires overarching review. The standing-shot owner judgement and localhost SSH issue do not block this code work.
+Code criteria are in on task/locomotion (built on task/avatar-gaits-inline). Open: shots from a second client on rob1 (needs a scripted walker driving a windowed watcher: no shot script drives a remote player today, see Harvest), the independent review, and the overarching review before the main merge (3 of 3 since eed9da3).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -35,6 +35,10 @@ Continue on task/avatar-gaits-inline from CI-green aaf9cdd: complete airborne ho
 - First playback increment implemented: DollClips selects neighbouring speed-authored gaits, Doll::compose_pose samples one normalized phase and blends by speed (idle below the lowest gait's authored speed), and the table advances that phase by distance over the blended stride only while grounded. No content-name branches or extra render path. Added authored-speed/midpoint pose tests and table distance/airborne-phase checks. No tests run on-host for this increment; CI is the validator. Airborne blend/transitions, turn/reverse and multi-client screenshots remain pending.
 - GH run 48134393265 caught manual_midpoint lint errors in the new gait tests before the Linux suite ran. Replaced arithmetic averages with f64::midpoint; no lint waiver and no on-host validation. Dispatching a fresh full CI run for the corrected source.
 - Corrected gait source aaf9cdd passed full GH CI 48135091821 (Linux check/test/assets and Windows cross-build). No on-host tests/clippy were used for this increment; CI caught and verified the test midpoint correction. This proves first gait blending/pacing only, not the remaining airborne/turn/reverse or owner visual criteria.
+- Airborne hold, lower-body turn and reverse, and the figure-state variant: content gains `airborne.fade_ms` and `lower_body {counter_bone, most_degrees, degrees_per_second}` per figure, validated to bounds in content and against the rig at load (counter bone is the root's child, has a joint whose twist covers `most_degrees`; airborne clips must not loop). ActorInput is reshaped (DESIGN section 2): shared motion fields plus `FigureInput::{Mob, Doll}`; the table holds `FigureState::{Mob, Doll}` per actor, so mob calls (attack, flinch, head yaw) act on mobs only and a doll ignores them. In the air the phase holds and one weight fades the pose to the support stage's clip (rising, falling, landing) at the content fade; the lower body turns at the root toward travel, eased at the content rate within `most_degrees`, the counter bone turning the body above back onto the facing; past 90+10 degrees off the facing the gait runs backwards (hysteresis REVERSE_SLACK).
+- Replicas: capi/src/remotes/tests.rs now compares the whole ActorInput (figure variant included) of two replicas per frame over a stream that strafes, jumps and backs away, and asserts the stream reaches a nonzero fade and turn.
+- Scenario: server/tests/doll.rs (content set test-doll) has a walker client driven idle, walk, jump, run, strafe and back on a laid floor, while a second client derives the walker's doll each tick: idle speed 0 and held phase; walk 1.496 and run 5.000 m/s with the phase advancing on the ground; jump rises, falls and lands with the phase held and the fade reaching 1, back to 0 after landing; strafe turns the legs 1.047 rad (the 60-degree limit); back runs the phase backwards with the turn returning to 0. Local shared-lock targeted runs: scenario 1/1, core doll 20/20, doll_gaits 4/4, actor_table 13/13, manifest 3/3, capi remotes 2/2, content figures 2/2; workspace clippy all targets -D warnings clean. Local doll conformance fails only on locally stale fixtures without dolls.json; CI regenerates them.
+- Shots from a second client: not produced. The existing doll-close/crowd scripts draw the crowd's scripted actors, not a remote player, so they show gait blending but not the second-client path.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -45,7 +49,12 @@ Continue on task/avatar-gaits-inline from CI-green aaf9cdd: complete airborne ho
 -->
 - [ ] perf: source-independent motion is fixed-size and allocation-free; actor-table allocation test passes. Per-frame travel uses stored velocity instead of facing trigonometry; horizontal speed uses hypot. No judged CPU/GPU timings claimed for this increment. Remaining gait/turn/airborne layers and eight-player measurement stay open under this task and slice step 7.
 - [ ] perf: gait selection is a slice search and uses existing scratch poses, with no new per-frame allocation or table. Interior speed blends add sampling/slerp work; endpoint gaits avoid the second sample. No timings claimed; allocation tests run in CI and the slice's eight-player rob1 measurements remain required (formal deploy currently blocked by localhost SSH authentication).
+- [ ] backlog: a shot script where a scripted walker (the scenario's inputs) drives a player while a windowed client watches it and shoots viewpoints: the second-client visual evidence for this step and for slice step 7.
+- [ ] perf: a doll in the air samples one more clip and blends once more (one slerp pass per bone); the lower-body turn is two matrix products per doll. No per-frame allocation; no timings claimed. Measure with the slice's eight-player run on rob1.
+- [ ] decision: pronates stays unhandled here: the lower-body twist limit is checked at load against the counter bone's joint, so no runtime joint-limit layer (layers.rs) was added; pronation belongs to whoever adds joint-limit layers.
+- [ ] process: the test world's terrain falls away from the seat, so a walking scenario lays its own floor through Server::edit; a scenario helper for a flat pad would save the next one.
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
+- 2026-12-08 airborne hold, lower-body turn/reverse, figure-state variant, multi-client scenario
