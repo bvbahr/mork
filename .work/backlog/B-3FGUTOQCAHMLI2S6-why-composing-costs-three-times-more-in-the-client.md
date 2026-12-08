@@ -9,3 +9,4 @@ On rob1, composing 300 actors takes 0.73 ms p50 in the bench but 2.4 ms in the c
 
 ## Notes
 perf. Profile the client's pump on rob1 before optimising the composer itself; then consider composing across workers and reduced-rate posing for distant actors.
+- The client's figure is wall time (capi/src/timings.rs); re-read it on thread CPU (B-3NCM2M2I7ER7NRNT) before looking for a cause in the code.

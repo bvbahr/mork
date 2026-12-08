@@ -1,6 +1,6 @@
 #!/bin/sh
-# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware, the CPU
-# governor and how busy the machine was. A result without a complete stamp is not a measurement, so
+# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware and how busy
+# the machine was, with the CPU governor (D-4DCUEZRCVRYPM5K4, L-B4FDU6J4UGHQGRBS). A result without a complete stamp is not a measurement, so
 # a script reports its numbers only after `end` succeeds, and deploy fails a measurement whose logs
 # hold no complete stamp.
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
@@ -52,16 +52,21 @@ die() { echo "stamp: $*" >&2; exit 1; }
 in_checkout() { [ "$(git -C "$here" rev-parse --show-toplevel 2> /dev/null)" = "$here" ]; }
 
 # The checkout's identity: the one place it is worked out. `changes` is the tree of the files as
-# they are, tracked and untracked, made in a throwaway index so that nothing but their content
-# counts (not the times of the files, not what the real index has staged), and `clean` when that tree is the commit's own.
+# they are, tracked and untracked, made in a throwaway index so that the result depends on their
+# content alone (not on what the real index has staged), and `clean` when that tree is the commit's own.
 identity() {
     commit=$(git -C "$here" rev-parse HEAD)
     name=$(printf %s "$commit" | cut -c1-10)
     index=$(mktemp -d)
     trap 'rm -f "$index/index"; rmdir "$index"' EXIT
     # The throwaway index starts as a copy of the real one, so that the files git already knows are
-    # not hashed again, and only the changed ones are written to the repository.
-    cp "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null || true
+    # not hashed again, and only the changed ones are written to the repository. The copy keeps the
+    # index's modification time (-p): git trusts a file whose cached stat matches its entry unless the
+    # file is no older than the index, so a fresh time would hide a same-size edit made in the second
+    # git recorded for the file. A copy that fails, or has no index to copy, starts empty instead:
+    # every file is hashed, which is slower and as right.
+    cp -p "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null \
+        || rm -f "$index/index"
     tree=$(
         export GIT_INDEX_FILE="$index"/index
         git -C "$here" add -A && git -C "$here" write-tree
