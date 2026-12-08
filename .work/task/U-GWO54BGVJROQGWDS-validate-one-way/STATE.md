@@ -65,3 +65,4 @@ CI on task/validate-one-way; then the lead fixes the record refs (Harvest), assi
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 coded; merged origin/main at 1725724; MORK_API_VERSION 22 pending the lead's number
+- 2026-12-09 CI run 48178368854 failed to compile: generic between moved its bounds; T is Copy now. Targeted cargo test -p mork-core --lib content:: passes (32)

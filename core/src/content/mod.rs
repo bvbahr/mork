@@ -95,7 +95,7 @@ pub trait Content: DeserializeOwned {
 }
 
 /// Fails with the reason when `value` is outside `least..=most`, whether a count or a measure.
-fn between<T: PartialOrd + std::fmt::Display>(name: &str, value: T, least: T, most: T) -> Result<(), String> {
+fn between<T: Copy + PartialOrd + std::fmt::Display>(name: &str, value: T, least: T, most: T) -> Result<(), String> {
     if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
 }
 
