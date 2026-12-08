@@ -16,6 +16,7 @@ pub mod glb;
 pub mod layers;
 pub mod manifest;
 pub mod math;
+pub mod motion;
 pub mod pose;
 pub mod position;
 mod raw;

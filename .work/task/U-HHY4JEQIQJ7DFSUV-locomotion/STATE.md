@@ -16,18 +16,19 @@ success_criteria:
 A doll moves by its gaits: the derived motion replaces table::Locomotion, with gaits, the airborne hold, the lower-body turn and reverse, fed by remotes
 
 ## Scope
-In: TODO
-Out: TODO
+In: replicated-state motion input, table/remotes integration, doll gaits, airborne hold, lower-body turn and reverse; deterministic replica tests and scripted multi-client evidence.
+Out: pitch, action, first-person anchoring, and selecting the unresolved doll clip-map source.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The assembled doll and loader are on main. Keep one actor table and one motion input for dolls and mobs. The clip-map source remains an owner decision; source-independent derivation and transport-to-table wiring can advance without it. Work is inline in mork2; do not use the copied worktrees pointing at mork.
 
 
 ## Next
-Work inline in this checkout on source-independent motion derivation and the table/remotes path. Replace the old speed-plus-heading input without selecting a clip-map source; keep remaining gait/turn/blend layers and visual proof open. The former delegated-work quota blocker no longer applies.
+Validate and review the source-independent Motion input on task/avatar-motion-inline: preserve replicated velocity separately from facing and retain ground contact. Remaining: feed support into figure playback, gait/airborne/turn/reverse layers, source decision, replica/scenario proof and owner shots. No claim that the doll walks yet.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Source-independent increment: Motion::from_state preserves velocity, facing and ground contact; Table and Remotes now use it rather than reconstruct travel from speed/facing. Scripted crowd C ABI remains an adapter, with invalid input refused before mutation. Local shared-lock targeted tests: motion 5/5, actor_table 10/10, c_api 17/17 serial. Actor-table/C API inputs reused the pinned content/assets/fixtures under build/110e7de7b286 while compiling this branch in mork2's own target. Clippy all targets for core/capi passed before the final replica test; formatting/diff check clean. Inline self-review: finite values, widened speed magnitude, stale handles, unchanged-on-error, separate facing/travel and no allocations covered; no independent review claimed. This is input groundwork, not completed gait playback or multi-client visual evidence.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -36,6 +37,7 @@ Work inline in this checkout on source-independent motion derivation and the tab
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: source-independent motion is fixed-size and allocation-free; actor-table allocation test passes. Per-frame travel uses stored velocity instead of facing trigonometry; horizontal speed uses hypot. No judged CPU/GPU timings claimed for this increment. Remaining gait/turn/airborne layers and eight-player measurement stay open under this task and slice step 7.
 
 ## Log
 - 2026-12-08 initialized

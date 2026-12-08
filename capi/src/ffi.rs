@@ -35,8 +35,9 @@ use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::time::Duration;
 
+use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::table::{Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView};
+use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::MoveInput;
@@ -663,9 +664,9 @@ pub unsafe extern "C" fn mork_core_actor_set_locomotion(
     chasing: u8,
 ) -> MorkResult {
     let Some(chasing) = flag(chasing) else { return MorkResult::BadArgument };
-    let locomotion = Locomotion { speed, heading, chasing };
+    let Some(motion) = Motion::walking(speed, heading, chasing) else { return MorkResult::BadArgument };
     // SAFETY: the caller guarantees the handle.
-    unsafe { with_actors(core, |actors| actors.set_locomotion(actor, locomotion)) }
+    unsafe { with_actors(core, |actors| actors.set_motion(actor, motion)) }
 }
 
 /// Starts the actor's attack, landing its hit `windup_seconds` from now, or at the attack clip's
