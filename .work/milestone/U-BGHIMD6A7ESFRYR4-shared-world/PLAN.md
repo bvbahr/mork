@@ -10,13 +10,13 @@ budget on rob1, 11 content holds the values).
 ## Wave A — foundations and the riskiest unknown
 
 ### 0. workers — spike: core workers writing into client-owned blocks
-As a spike under `spike/`, answered by D-AHGQ7ATNXARUGNTS. Chunk and mesh output lands in client-owned slots from the core's
+A spike, answered by D-AHGQ7ATNXARUGNTS. Chunk and mesh output lands in client-owned slots from the core's
 workers, with per-slot state, variable-size output and cancellation on disconnect. It runs first because
 streaming and meshing in slices 3 and 4 are built on its answer.
 Done when: the pattern is recorded as a decision, with its costs on rob1.
 
 ### 1. foundation — the repo the game grows in
-From B-2J4566HC3KNGT5M5. A Cargo workspace for the core and the server, the C client and the generated header,
+A Cargo workspace for the core and the server, the C client and the generated header,
 laid out as the stack decisions say (D-EXHBTKQYWWCHTYMC, D-25NNWIRHCCKJBMSL). mise tasks (setup, build, run,
 test, check, shot, bench), a pre-commit check with a time budget, CI on Linux with the Windows cross-build, the
 pillars rewritten for C and Rust, the skelly-assets pin verified by tag, manifest and pack digests. The
@@ -27,14 +27,14 @@ drives a scripted client against a real server, also under loss.
 Done when: CI is green on a clean clone; the scenario test runs in the suite; `mise run check` stays in budget.
 
 ### 2. budgets — decision task
-From B-7527E3UPP5BZY33U. The owner settles what frame rob1 must hold; the budgets are recorded as a decision:
+The owner settles what frame rob1 must hold; the budgets are recorded as a decision:
 client frame (CPU, GPU), server tick, memory per process and session, bandwidth per player, startup and join.
 Each names how it is measured, with slice 1's counters.
 Done when: the decision is recorded and the founding spikes' rob1 numbers are placed against it.
 
 ### 3. composer — actors posed in the real core [5]
 The composer moves from spike to core, held to the skelly-assets fixtures (D-BRIC4XEFD4VCJ7SO), with the
-allocation reconcile (B-E4CTA5RAP3AJ5DP3) and the skelly pin (B-3TZH7QINFNQMNZCG). Clients draw posed
+allocation reconcile and the skelly pin. Clients draw posed
 humanoids. Starts once slice 1 lands; independent of the world.
 Done when: conformance holds in CI; a client draws composed humanoids within budget on rob1.
 
@@ -51,12 +51,12 @@ The owner split slices 5, 6 and 11 so each part is judged and budgeted on its ow
 
 ### 5a. handshake — identity and version before play [4] (parallel with 4)
 The server announces build id, protocol version, worldgen version, both content identities (D-2SMYAVH65PNJUJ37)
-and pack list on join; a client refuses version skew with a message (B-2L4LMHKG57WACNU5). Refusal reasons
+and pack list on join; a client refuses version skew with a message. Refusal reasons
 reach the player through the view. The announcement lands first, so the world drops its stub.
 Done when: scenario tests cover match, each skew and refusal with reasons.
 
 ### 5b. content — the pipeline and base content [11] (after 5a)
-Builds the content block and its footprint (D-VJ4AJBXXRDPTBKNA). Base content compiled through the declarative
+The content block and its footprint (D-VJ4AJBXXRDPTBKNA) were left open when it closed (B-H7WQF7SAJOMQ55JR). Base content compiled through the declarative
 pipeline (D-4YGMDV6C6WHJW46H) holds the block palette (D-KXNRJ3JUHPPXMNEZ, D-4LRBHAGACUTIZZP6), worldgen's role
 table and shape numbers (D-QM2KRIGLVLWDQP7E, D-4E4CXEBLW34HYYGO) and the actor kinds. The spawn kit and the
 glowstick enter content in slice 10 and the zombie's perception values in slice 12, each with its reader (owner,
@@ -77,7 +77,7 @@ Done when: the wanted volume is drawn, no main-thread system passes 3 ms while c
 terrain's GPU time in the views the scenario suite flies.
 
 ### 6a2. interest — the view follows the camera (after 6a and reshape)
-Interest follows the camera with an un-want message and server unsubscription (B-A5F2GN3MT54BPDXG); the replica
+Interest follows the camera with an un-want message and server unsubscription; the replica
 recycles chunk and mesh slots by distance under a fixed high-water, its tables in the session block
 (B-YPZKNWQ6F4WOIWVI holds the worker scratch still outside).
 Done when: a view walking a straight line holds its footprint, with no allocation after freeze.
@@ -90,7 +90,7 @@ Done when: a scenario test shows a roof built above the interest volume darkenin
 ### 6b. walk — actors, input and server movement [1] (after 3 and 4)
 Players are posed actors under the same rules as every actor (D-PEN2IMC2LDAPWBO2). Movement is a tick-stepped
 core function of state, input and chunks, simulated by the server, not yet predicted, so slice 8 only adds
-prediction. On the reshaped server (B-MUUEVTDCI6YLCOR6).
+prediction. On the reshaped server (D-NQZOY45L24TQMRQ7).
 Done when: scenario tests walk scripted players against voxel collision; two players see each other move.
 
 ### 6c. dig — break and place; the first playable [1, 2] (after 6a and 6b)
@@ -108,7 +108,7 @@ Done when: the far view holds the terrain budget on rob1 in the views the scenar
 
 ### ui. ui-host — the script UI host and its first screen (after 5a)
 The Luau host (D-XWZZ4ZLC54CTEBWR) enters the real client with one screen: connect, refusal and the trust
-prompt, with the allowlist trimmed to what that screen uses (B-E22JOKLODDRRMYLI). The base UI is a mod from here
+prompt, with the allowlist trimmed to what that screen uses. The base UI is a mod from here
 on, so no C screen is written to be thrown away (owner, 2026-12-04).
 Done when: the screen shows every refusal reason 5a and 11a produce, and the adversarial checks hold in the client.
 
@@ -118,7 +118,7 @@ Done when: under 100 ms and 2 % loss the corrections are measured, and the owner
 
 ### 9. predict-build [2, 3] (after 8)
 Break and place as predicted actions that the server acknowledges or refuses (reach, occupancy, unloaded
-chunk), with rollback.
+chunk, and a break or placing out of the eye's sight, D-6YBFH3WEBI7SLHEA), with rollback.
 Done when: scenario tests cover acknowledge, refuse and roll back; two players building under impairment stay
 in sync.
 
@@ -135,7 +135,7 @@ Done when: night shots with and without the glowstick pass the never-darker chec
 A stable server key, a client keypair that identifies the player, servers trusted on first use
 (D-PGXHPDFUMPM7NPDX), which is when the crypto provider is revisited (D-2ALCNHCOIESHETD5); the core's prompt
 path and the pin store come here, and the base UI mod's screen gains its trust states (first use, changed key,
-refused). The character's position and kit survive a reconnect.
+refused). The character's position survives a reconnect; its kit does once slice 10 gives it items.
 Done when: scenario tests cover reconnect, a changed server key and a refused trust, the last driven through the
 screen, with shots.
 

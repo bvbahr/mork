@@ -6,9 +6,9 @@ owner:
   - claude
 created: 2026-12-08
 success_criteria:
-  - The join's refusal is 'declined' everywhere (wire, connection state, stats, C API, UI stage, content file and its types; JoinRefusal, refusals.json, UI_STAGE_REFUSED follow); 'refusal' is a want the server will not answer; build::Denied stays; capi::Refusal (a C API call that did not succeed) takes a name that is neither
+  - The join's refusal is 'declined' everywhere (wire, connection state, stats, C API, UI stage, content file and its types; JoinRefusal, content/local/refusals.libsonnet (compiled refusals.json), UI_STAGE_REFUSED follow); 'refusal' is a want the server will not answer; build::Denied stays; capi::Refusal (a C API call that did not succeed) takes a name that is neither
   - 'The player''s key folder is ''player'': --player, player_dir, NoPlayerKey and their kin; ''identity'' keeps only content and build identity'
-  - '''view'' stays for the C API''s borrowed snapshot and the UI''s view model; the named camera ones are viewpoints; view.json and its types are the look; the chunk volume is the view distance (view_horizontal_m and kin)'
+  - '''view'' stays for the C API''s borrowed snapshot and the UI''s view model; the named camera ones are viewpoints; content/local/view.libsonnet (compiled view.json) and its types are the look (owner call: look-word); the chunk volume is the view distance (view_horizontal_m and kin)'
   - The memory block has one name, the process block (not core block or the client's block); the voxel's block keeps its name
   - The client's held volume is the held volume, not a window (replica and its docs)
   - 'bool no longer crosses the C API: trusted in mork_core_trust and opaque in MorkBlockTable are u8, checked like every other input; MORK_API_VERSION bumps'
@@ -45,3 +45,4 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Log
 - 2026-12-08 initialized
+- 2026-12-08 records sweep 2: criteria name the content sources, content/local/*.libsonnet

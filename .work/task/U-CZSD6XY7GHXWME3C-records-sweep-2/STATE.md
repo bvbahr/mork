@@ -46,3 +46,4 @@ Records hold only why plus cues; superseded text is replaced, not amended; one t
 - 2026-12-08 part 1 and part 2 record fixes applied to decisions and learnings
 - 2026-12-08 backlog curated: merges, drops, retitles, stale notes, empty Notes filled
 - 2026-12-08 code findings recorded as backlog: B-KJRQ, B-F6YT, B-UZSG, B-MAD5, B-RP6Q, B-AIOM, B-I7UW, B-B5CA, B-NGDY, B-HDOS, B-TGJ3; folded into B-PNP4, B-BCBM, B-62M6, B-GE4I
+- 2026-12-08 unit docs: suite-stamp, naming-calls, project and shared-world logs, shared-world PLAN.md, avatar Next, review-doc-fixes' checklist

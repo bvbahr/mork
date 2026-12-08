@@ -7,7 +7,7 @@ owner:
 created: 2026-12-08
 success_criteria:
   - The stamp records the CPU governor (scaling_governor of every core; says when cores differ); a run whose governor is unknown is refused like an unknown GPU, one off powersave is flagged
-  - Off CI, scripts/test.sh stamps the whole suite's run and, beside 'the suite took N s of the 120 s', prints the other processes' share of the machine's CPU during it, the governor and whether it held the rob1 lock exclusively; the run is judged void (neither pass nor fail, its own exit status or line) when the share is over 7 %, the lock was not exclusive or the governor is unknown
+  - Off CI, scripts/test.sh stamps the whole suite's run and, beside 'the suite took N s of the 120 s', prints the other processes' share of the machine's CPU during it, the governor and whether it held the rob1 lock exclusively; a run not under the lock held exclusively is unmeasured and its time left unjudged; a measured run is judged void (neither pass nor fail, its own exit status or line) when the share is over 7 % or the governor is unknown or not powersave
   - The 7 % threshold lives in one place (mise.toml beside TEST_BUDGET_SECONDS) and the decision is cited where it is applied
   - CI green; one rob1 run of the whole suite under flock -x by the lead, its lines in Evidence
 ---
@@ -39,7 +39,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on the review fixes; then the lead's rob1 run, `flock -x /home/agent1/scratch/mork/rob1.lock mise run test` (rob1's mise config names that file as MORK_MEASURE_LOCK), its last lines into Evidence.
+Held for one judged rob1 run (owner call: quiet-rob1): the first measured run was ruined by another project's load outside the rob1 lock. Then the lead's `flock -x /home/agent1/scratch/mork/rob1.lock mise run test` (rob1's mise config names that file as MORK_MEASURE_LOCK), its last lines into Evidence, and finalize (owner call: suite-stamp-close).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,14 +57,14 @@ CI on the review fixes; then the lead's rob1 run, `flock -x /home/agent1/scratch
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: B-AHDLGENGYCIIONZC can judge every measurement by `stamp.sh share`, as budget_judge does the suite's
+- [x] backlog: B-AHDLGENGYCIIONZC can judge every measurement by `stamp.sh share`, as budget_judge does the suite's (in B-AHDL's Notes)
 - [ ] backlog: servers that the window and client scripts kill without waiting for still count as other processes in the suite's stamp (Xvfb no longer does); if a rob1 run is voided by them, wait for them in the scripts
 - [ ] learning: mawk reads `>` in a printf's argument list as an output redirection; a comparison there needs parentheses
 - [ ] decision: D-4DCUEZRCVRYPM5K4's refs gain scripts/stamp.sh, which computes the share and the governor it judges by
 - [ ] perf: no runtime surface; the stamp adds a few sysfs reads and one more begin/end (two top samples, about a second) outside the counted steps' commands but inside the suite's wall time. Gap: the share counts the run's own unwaited servers as others (backlog above); Xvfb, 2.6 CPU-seconds a suite, is now the run's own
-- [ ] - [ ] backlog: a measured run whose tests fail stops before its judgement, so a failure under heavy outside load reads as a plain fail; judge the load on every measured run's exit, failure included, and say a failure under more than the limit is not evidence against the code
-- [ ] - [ ] backlog: the rob1 lock covers only mork; other projects' agents on this host (skelly's vitest) load it during a measured run; the owner decides whether a host-wide lock or a quiet window is the way
-- [ ] - [ ] backlog: a_join_among_seven_idle_players_misses_no_tick and the roof test's missed_ticks fail under a loaded host (load 11 on 8 threads); their wall-time asserts measure the scheduler (L-2F3F3OPZ7SQ2PKS6), like the tick-budget question with the owner
+- [ ] backlog: a measured run whose tests fail stops before its judgement, so a failure under heavy outside load reads as a plain fail; judge the load on every measured run's exit, failure included, and say a failure under more than the limit is not evidence against the code
+- [ ] backlog: the rob1 lock covers only mork; other projects' agents on this host (skelly's vitest) load it during a measured run (owner call: quiet-rob1)
+- [x] backlog: a_join_among_seven_idle_players_misses_no_tick and the roof test's missed_ticks fail under a loaded host (load 11 on 8 threads); their wall-time asserts measure the scheduler (L-2F3F3OPZ7SQ2PKS6): in B-LCRKFUSRH743OFQ5, which absorbed B-YTLFD7BIR44M42EC
 
 ## Log
 - 2026-12-08 initialized
@@ -72,3 +72,4 @@ CI on the review fixes; then the lead's rob1 run, `flock -x /home/agent1/scratch
 - 2026-12-08 governor in the stamp, the share in `others`, the suite stamped and judged off CI (exit 3 void)
 - 2026-12-08 an empty scaling_governor reads as a core naming none (unknown)
 - 2026-12-08 review fixes (Fable at 412b55e, lead's calls A1, A2): unmeasured runs not judged; void off powersave; stamp.sh owns reading its parts and the unrounded share; others clamped at none; online threads; Xvfb started and waited for by window_client
+- 2026-12-08 records sweep 2: criterion 2 worded as the lead's calls A1 and A2 have it; held for a judged rob1 run; Harvest lines de-duplicated against B-LCRK and B-AHDL
