@@ -14,7 +14,7 @@ refs:
 # D-AJ7XTDFRVXWW5TVH A client that did not start says why in content's words and exits nonzero
 
 ## Context
-The windowed client can fail before any session: the player's key unusable, no memory for its blocks, its config refused, the core not started. It showed the core's own English and, once the player pressed Quit, exited 0 like a played visit.
+The windowed client can fail before any session: the player's key unusable, no memory for its blocks, an error for its config, the core not started. It showed the core's own English and, once the player pressed Quit, exited 0 like a played visit.
 
 ## Decision
 - The words the player sees for each start failure are content (start_failures.json, one entry per cause), as the join's declined reasons are; the core's detailed words go to the client's log. The result code is shown only where it is all the player can pass on.

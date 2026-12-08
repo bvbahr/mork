@@ -3,7 +3,7 @@ status: accepted
 date: 2026-12-04
 read_if:
   - you convert between voxels and metres
-  - you size a view, a reach or a speed in metres
+  - you size a view distance, a reach or a speed in metres
 refs:
   - core/src/actors/position.rs
 ---
@@ -20,4 +20,4 @@ A voxel is 0.5 m, as in skelly, so a chunk's edge is 8 m and the world's 2048 vo
 skelly's humanoid packs are rigged against that scale, and its play was tuned at it; a different scale would resize every rig, reach and speed the assets assume.
 
 ## Consequences
-The 128 m view (D-CBCY4M2MH23FPM7A) is 16 chunks out. A change of scale is structural and refuses every save.
+The 128 m view distance (D-CBCY4M2MH23FPM7A) is 16 chunks out. A change of scale is structural and refuses every save.

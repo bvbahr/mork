@@ -7,9 +7,9 @@ owner:
 created: 2026-12-04
 success_criteria:
   - Two clients and one server on a LAN share a generated cubic-chunk world, streamed as seed plus edits with hash checks
-  - Players break and place blocks with predicted actions that the server acknowledges or refuses, and every client sees the result
+  - Players break and place blocks with predicted actions that the server acknowledges or denies, and every client sees the result
   - Own movement and block actions are predicted against voxel collision, and feel is measured under 100 ms latency with 2 % loss
-  - The server announces its build id, protocol version, content identity and pack list; a client refuses version skew with a message, and with a mismatched cache refuses or refetches before play
+  - The server announces its build id, protocol version, content identity and pack list; a join with version skew is declined with a message, and a client with a mismatched cache refuses or refetches before play
   - The zombie is posed by the composer in the core, held to conformance fixtures generated from skelly-assets' JavaScript
   - One zombie perceives players (light-aware) and chases them, simulated by the server
   - Night is pitch black without light sources and moonlit blue under open sky; the spawn kit's glowstick comes from content

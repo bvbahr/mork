@@ -3,7 +3,7 @@ status: accepted
 date: 2026-12-04
 read_if:
   - you change the join, the handshake messages or the ALPN
-  - you add a reason a join is refused
+  - you add a reason a join is declined
 refs:
   - core/src/protocol.rs
   - server/src/server.rs
@@ -16,7 +16,7 @@ refs:
 The protocol version travelled only in the ALPN, so a skewed peer looked like a server that could not be reached. The first cut also let a client decline content skew only after the server had admitted it, which counted the session clean and would spend a slot.
 
 ## Decision
-The client's hello carries the core's protocol version; the server answers with its announcement or a refusal; the client then joins or declines with a code; only a join is admitted. Refusals are codes in the C API, appended and never renumbered, whose text the client takes from its own content. The ALPN moves whenever the layout of these first messages does, held by a golden test.
+The client's hello carries the core's protocol version; the server answers with its announcement or declines the join; the client then joins or declines with a code; only a join is admitted. Declines are codes in the C API, appended and never renumbered, whose text the client takes from its own content. The ALPN moves whenever the layout of these first messages does, held by a golden test.
 
 ## Why
 A player told no must learn why, and an operator must see skew: both need a reason on the wire before anything is spent on the session. Text from client content lets modders and translators word it, and the server never needs the player's language.

@@ -18,12 +18,12 @@ A server keeps a character for each player who joined it (D-PGXHPDFUMPM7NPDX), i
 
 ## Decision
 - The table's capacity is content, within a mechanism limit (MAX_CHARACTERS); it stays 256 for LAN play until slice 11b revisits it (owner, 2026-12-07).
-- A character played longer than content's keep threshold is kept for good. A player new to a full table takes the place of the least played character that no seat plays and that is not yet kept, and is refused when there is none. The owner kept this rule (owner, sheet 2026-12-07-identity-content).
+- A character played longer than content's keep threshold is kept for good. A player new to a full table takes the place of the least played character that no seat plays and that is not yet kept, and is declined when there is none. The owner kept this rule (owner, sheet 2026-12-07-identity-content).
 
 ## Why
 Capacity is a value an operator may want different, so it is content. Replacing only characters that were barely played turns a flood of fresh keys from seconds into hours of play on every seat, and the least played go first so the players who stayed longest keep theirs. At 256 the table is searched whole at a join for nothing worth measuring, so an index waits.
 
 ## Consequences
-- A table full of kept characters refuses every new player until slice 11b adds a way out (B-DE4D5UEPTLYUSUCU).
+- A table full of kept characters declines every new player until slice 11b adds a way out (B-DE4D5UEPTLYUSUCU).
 - A character's lookup index waits for 11b or a larger capacity (B-XRNK5LCMMLDOPWP2).
 - An operator allowlist is the longer-term bound on who may make a character (B-5WCZVCAMZCNGNNJI).

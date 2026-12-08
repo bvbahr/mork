@@ -84,7 +84,7 @@ pitch.**
   server's state with the same function).
 - Prediction: the derivation takes a state and an action, so slice 8 feeds it the predicted own state, slice 9 a
   locally started action. This slice already starts the **own** action at the click (the build the walk hands the
-  server) and ignores the server's echo for the own actor; a refused build still plays its swing, intended.
+  server) and ignores the server's echo for the own actor; a denied build still plays its swing, intended.
 - One rule for every actor (D-PEN2IMC2LDAPWBO2): the derived motion is kind-independent and **replaces** `Locomotion`
   (`table.rs:25`) as the table's per-actor input; `ActorInput` (`compose.rs:14`) is reshaped to take it rather than a
   second input type being added. Each figure maps it to clips. The crowd's direct calls (`set_locomotion`,

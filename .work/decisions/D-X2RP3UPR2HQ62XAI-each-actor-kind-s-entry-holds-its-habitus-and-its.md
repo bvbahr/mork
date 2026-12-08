@@ -20,7 +20,7 @@ refs:
 Movement, size, eyes and reach were one movement content file that every actor shared, though only players were stepped. Monster kinds differ in all of them, and the server judges each actor's steps, aim and placing by them. The owner chose on the 2026-12-07-identity-content sheet to key them per kind now rather than when monsters step, since pre-pre-alpha owes no save compatibility (D-D6P6OYIFXHKOTV7Z).
 
 ## Decision
-An actor kind's entry holds its habitus (its size, eyes, reach and movement) and its model, named with the skelly-assets pack it comes from. There is no shared movement file. The server keeps one habitus per kind in a fixed table sized by the most kinds content may declare, and steps, aims and refuses placing for each actor by its own kind's. The players' kind is named in content and is one of the kinds. Every value of a habitus and the model are tuning: the full digest covers them, the structural identity does not.
+An actor kind's entry holds its habitus (its size, eyes, reach and movement) and its model, named with the skelly-assets pack it comes from. There is no shared movement file. The server keeps one habitus per kind in a fixed table sized by the most kinds content may declare, and steps, aims and denies placing for each actor by its own kind's. The players' kind is named in content and is one of the kinds. Every value of a habitus and the model are tuning: the full digest covers them, the structural identity does not.
 The word is habitus (owner, 2026-12-08): body already names the composer's rig, the skelly.body pack and the first-person own body, so the new meaning takes a word the reader learns from its doc rather than assumes.
 
 ## Why
