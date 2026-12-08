@@ -42,6 +42,8 @@ pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
+/// `MorkSettings::crowd_kind` for a crowd of mixed kinds: a number no kind has.
+pub const MORK_CROWD_MIXED: u32 = 0xFFFF_FFFF;
 
 const _: () = {
     assert!(MORK_UI_MAX_WINDOW_FRAMES == mork_core::content::MAX_UI_WINDOW_FRAMES);
@@ -141,6 +143,8 @@ pub struct MorkSettings {
     pub habitus: MorkHabitus,
     /// The block the player places.
     pub place_block: MorkBlockId,
+    /// The number of the kind every actor of the client's crowd is, or `MORK_CROWD_MIXED`.
+    pub crowd_kind: u32,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -279,25 +283,26 @@ impl MorkSettings {
         let declines = DeclineContent::load(folder)?;
         let start_failures = StartFailureContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
-        let habitus = ActorsContent::load(folder)?.player_habitus();
+        let actors = ActorsContent::load(folder)?;
         let world = WorldContent::load(folder)?;
         let view = ViewContent::load(folder)?;
-        Self::from_content(&client, &declines, &start_failures, local, habitus, &world, &view)
+        Self::from_content(&client, &declines, &start_failures, local, &actors, &world, &view)
             .map_err(|error| ContentError::Invalid(format!("{}: {error}", folder.join(ClientContent::FILE).display())))
     }
 
-    /// Fails when the client's content and the world's disagree: when the block the player places
-    /// is none the world has a player place.
+    /// Fails when the client's content and the rest disagree: when the block the player places is
+    /// none the world has a player place, or the crowd's kind is none of the actor kinds.
     fn from_content(
         content: &ClientContent,
         declines: &DeclineContent,
         start_failures: &StartFailureContent,
         local: MorkContentIdentity,
-        habitus: MorkHabitus,
+        actors: &ActorsContent,
         world: &WorldContent,
         view: &ViewContent,
     ) -> Result<Self, String> {
         let place_block = content.place_block(&world.blocks)?;
+        let crowd_kind = content.crowd_kind(actors)?.map_or(MORK_CROWD_MIXED, u32::from);
         let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
         for decline in Decline::all() {
             decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
@@ -317,8 +322,9 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
-            habitus,
+            habitus: actors.player_habitus(),
             place_block,
+            crowd_kind,
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
@@ -438,6 +444,15 @@ mod tests {
         let settings = shipped();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
         assert_ne!(settings.local, MorkContentIdentity::default());
+    }
+
+    #[test]
+    fn the_shipped_crowd_mixes_its_kinds_and_the_doll_close_up_names_the_players() {
+        assert_eq!(shipped().crowd_kind, MORK_CROWD_MIXED);
+        let folder = mork_test_support::content::compiled("doll-close");
+        let settings = MorkSettings::load(&folder).expect("the doll close-up's client content loads");
+        let actors = ActorsContent::load(&folder).expect("the doll close-up's actors load");
+        assert_eq!(settings.crowd_kind, u32::from(actors.player_kind()));
     }
 
     #[test]

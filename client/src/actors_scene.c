@@ -33,7 +33,7 @@ bool actors_scene_possible(const Options *options)
 }
 
 bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
-                       uint32_t remotes, const MorkViewSettings *view)
+                       uint32_t kind, uint32_t remotes, const MorkViewSettings *view)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
@@ -63,7 +63,7 @@ bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *option
     report_mark("content-load", loading_ns);
     scene->content_bytes = footprint.bytes;
     report_block_frozen("content", scene->content_bytes);
-    return crowd_alloc(&scene->crowd, count);
+    return crowd_alloc(&scene->crowd, count, kind);
 }
 
 /* The renderer is made to the table's palette row, which only a session's view gives. */

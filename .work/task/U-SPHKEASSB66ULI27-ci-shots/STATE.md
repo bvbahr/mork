@@ -19,7 +19,8 @@ CI keeps the software-drawn shots its tests make as run artifacts, so shot evide
 ## Scope
 In: the linux job keeps every PNG under the run folder as the artifact `shots-linux`, failed runs' too; a CI step
 draws the doll close up and a small crowd under the software renderer for their shots; scripts/ci-shots.sh fetches a
-run's shots; the linux timeout re-measured.
+run's shots; the linux timeout re-measured. From the Fable review: the doll close-up names the kind it draws
+(client.json's `crowd_kind`, resolved to `MorkSettings::crowd_kind`), as CI now keeps its shot as doll evidence.
 Out: the scripted-walker shot (a later task; it writes its PNGs under the run folder and is kept unchanged); the frame
 scenario and the crowd in the suite itself (B-ZMJ5UBTQ43G7MLIE); the windows job, which draws nothing.
 
@@ -31,14 +32,19 @@ scenario and the crowd in the suite itself (B-ZMJ5UBTQ43G7MLIE); the windows job
   MORK_SOFTWARE_RENDER=1, judge no refresh, and need the suite's builds, content and unpacked assets. Each writes
   `<name>.png` and `<name>-viewpoints/`. The crowd runs 30 actors for 300 ticks, as the doll-mesh shot did, not its
   300-actor stress default: CI wants the shot, not the measurement.
+- The client writes its PNGs uncompressed (client/src/png.h), so the artifact takes the upload's default compression.
+- The doll close-up showed the doll only because crowd.c's hash gave actor 0 the player's kind among three. Its set now
+  names the kind (`crowd_kind`, the base's player), states the count once (`world.actors: 1`, not doll-close.sh's
+  `--actors`), and bundle-run.sh no longer lists it among the measurements.
 - Timeouts follow the rule above `jobs:` in ci.yml (L-KOS7KNWLXVIYVDF3).
 
 ## Next
-Review, then merge by the lead.
+Dispatch ci.yml on the review's changes; record the artifact's compressed size and the upload's time, and re-check the
+timeout.
 
 ## Evidence
 - Run 48155309428 (https://github.com/roobie/mork/actions/runs/48155309428), green on linux and windows, warm:
-  Scenes 43 s (doll-close, 165 frames, 4 untimed; crowd 30 actors, 296 frames, 4 untimed; llvmpipe under Xvfb),
+  the scenarios 43 s (doll-close, 165 frames, 4 untimed; crowd 30 actors, 296 frames, 4 untimed; llvmpipe under Xvfb),
   Keep the shots 2 s, 28 PNGs. The linux job took 9.8 min. The upload's root was the build folder, so every
   path carried the checkout's hash folder; the next commit roots it at the run folder.
 - Run 48158376265 (https://github.com/roobie/mork/actions/runs/48158376265), green on linux (9.1 min, warm) and
@@ -56,12 +62,12 @@ Review, then merge by the lead.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: shrink the shots: 28 PNGs come to 98 MB, mostly full-size 2560x1440 software-drawn frames, and take
-  minutes to fetch; a shot size from content for CI, or keeping only the viewpoints, would cut it.
-- [ ] backlog: B-ZMJ5UBTQ43G7MLIE is half met: doll-close and a 30-actor crowd now draw on CI in the Scenes step, a
-  red draw path fails the run before merge; the frame scenario still runs only on rob1, and none of it is in the suite.
-- [ ] perf: none; the Scenes step draws under llvmpipe and judges no refresh, so its numbers measure nothing of the
-  GPU (D-NBONQOCRU2UWE2FN). It adds 0.75 min to the linux job, recorded against its timeout.
+- [ ] backlog: B-ZMJ5UBTQ43G7MLIE is half met: doll-close and a 30-actor crowd now draw on CI in the Scenarios step,
+  and a failed draw fails the run before merge; the frame scenario still runs only on rob1, and none of it is in the
+  suite.
+- [ ] backlog (drop): the doll close-up naming its kind, which another agent records on main, is done on this branch.
+- [ ] perf: none; the Scenarios step draws under llvmpipe and judges no refresh, so its numbers measure nothing of the
+  GPU (D-NBONQOCRU2UWE2FN). It and the upload add a bounded time to the linux job, recorded against its timeout.
 
 ## Log
 - 2026-12-08 initialized

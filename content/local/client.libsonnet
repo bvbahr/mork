@@ -14,6 +14,8 @@ local ids = import '../packs.libsonnet';
     "remote_carry_ms": 250,
     "mesh_pages_per_column": [72, 21, 13]
   },
+  // The crowd's actors mix every kind; a scenario of one kind names it here.
+  "crowd_kind": null,
   "controls": { "full_turn_ms": 2850, "place_block": ids.buildingBlocks + ":brick" },
   "pump": {
     "events": 256,

@@ -1,8 +1,8 @@
 use serde::Deserialize;
 
 use super::{
-    BlocksContent, Content, KEPT_RING_METRES, Local, MAX_THREADS, between, chunks_in_reach, columns_lighting,
-    entry_key, reach_chunks, within,
+    ActorsContent, BlocksContent, Content, KEPT_RING_METRES, Local, MAX_THREADS, between, chunks_in_reach,
+    columns_lighting, entry_key, reach_chunks, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
@@ -244,6 +244,9 @@ pub struct ClientContent {
     pub window: WindowContent,
     pub visit: VisitContent,
     pub world: ClientWorldContent,
+    /// The kind every actor of the client's own crowd (`world.actors`) is, keyed as in
+    /// `actors.json`; null mixes the kinds. A scenario that shows one kind names it.
+    pub crowd_kind: Option<String>,
     pub controls: ControlsContent,
     pub pump: MorkPumpLimits,
 }
@@ -281,6 +284,9 @@ impl Content for ClientContent {
         check_pump_limits(&self.pump)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         entry_key("controls.place_block", &self.controls.place_block)?;
+        if let Some(kind) = &self.crowd_kind {
+            entry_key("crowd_kind", kind)?;
+        }
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
@@ -305,6 +311,15 @@ impl ClientContent {
             .filter(|&id| blocks.table().placeable(id))
             .ok_or_else(|| format!("controls.place_block {name} is no block a player can place"))
     }
+
+    /// The number of the kind the crowd is among `actors`, which the client's content is checked
+    /// against when both are loaded; `None` for a crowd of mixed kinds.
+    pub fn crowd_kind(&self, actors: &ActorsContent) -> Result<Option<u8>, String> {
+        self.crowd_kind
+            .as_deref()
+            .map(|key| actors.kind_number(key).ok_or_else(|| format!("crowd_kind {key} is not one of the actor kinds")))
+            .transpose()
+    }
 }
 
 #[cfg(test)]
@@ -324,6 +339,7 @@ mod tests {
                            "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250,
                            "mesh_pages_per_column": [4, 2, 1]}},
+                "crowd_kind": null,
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_looks": 1, "held_looks": 1,
                           "mesh_looks": 1, "retries": 1}}}}"#
@@ -377,6 +393,20 @@ mod tests {
         assert!(placing("t:mist").is_err(), "nothing rests against what is not solid");
         assert!(placing("t:gold").is_err(), "the world has no gold");
         assert!(placing("air").is_err(), "placing air would place nothing");
+    }
+
+    #[test]
+    fn the_crowds_kind_is_one_of_the_actor_kinds_or_none_for_a_mix() {
+        let shipped_client = ClientContent::load(&shipped()).expect("the shipped client content loads");
+        let actors = ActorsContent::load(&shipped()).expect("the shipped actors load");
+        let crowd = |kind: Option<&str>| {
+            let content = ClientContent { crowd_kind: kind.map(str::to_owned), ..shipped_client.clone() };
+            content.validate().and_then(|()| content.crowd_kind(&actors))
+        };
+        assert_eq!(crowd(None), Ok(None));
+        assert_eq!(crowd(Some(&actors.player)), Ok(Some(actors.player_kind())));
+        assert!(crowd(Some("t:nobody")).is_err(), "no kind is keyed so");
+        assert!(crowd(Some("not a key")).is_err());
     }
 
     #[test]

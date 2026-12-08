@@ -19,7 +19,7 @@ two copies of it that drift apart (owner, 2026-12-08).
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets
 - test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only when it runs under the host's measurement lock held exclusively (`flock -x <the file MORK_MEASURE_LOCK names> mise run test`; exit 3 is a void run, to be run again: `scripts/test.sh`); measurements run on rob1, the reference machine, through `mise run deploy`
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
-- review: the unit's `## Evidence`, with shots and logs linked through dert
+- review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept 7 days, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
 - integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches
 
 ## Performance is accounted for in every unit
