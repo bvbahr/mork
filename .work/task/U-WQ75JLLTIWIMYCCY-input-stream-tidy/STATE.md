@@ -39,12 +39,13 @@ Fable review of f4b529d..1740857 (merged as 72421a5), should-fixes:
 
 
 ## Next
-Opus coder on task/input-stream-tidy, based on merge/fit (fit's merge with main).
+Once task/ci-budget is on main: merge main in, CI, merge (this lands fit's merge too); then finalize fit and this task.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Worker at cec764d (on merge/fit, main merged as c7d4746; tidy 6cd30d8): pump_current reads ServerStats::last_tick() and pumps until every player heard it; one pump_for(clients, span, each) in allocation.rs (stand_for gone, play_span folded in); Inputs::next returns a Move (moved into core) and holds the first-byte check and decode together, carry_inputs' dead arm and move_of gone; refused_as_a_breach's doc; InputWriter::finish/reset return Result. CI 47949706853 green, linux and windows, 372 tests, suite 115 s (this run includes fit's merge, which went 122 and 126 s on its own two runs). Fable review running; if sound, merging this branch lands fit's merge too.
 - Fable review (2026-12-08): merge as is. last_tick() == Clock.tick (no off-by-one; after an overrun it names the last skipped period, so the >= wait ends a tick later), pump_current bounded by STEP_LIMIT, breach handling unchanged, the heap test's floors still like for like. Should-fixes sent: core's type named Input (not Move) with the server's words aligned, last_tick's doc, a long line.
+- Should-fixes at 4031a59 (records eea3d75): core's type is Input, the server says input throughout (lane.inputs, input_room, Sim::take_inputs, ServerStats::input_pushbacks), last_tick's and pump_current's docs follow Clock.tick, session.rs rewrapped. CI 47951968872: every step passed (372/372, Rust 74.9 s) but the suite took 138 s of 120: red on the budget alone, which task/ci-budget splits per the owner's call.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
