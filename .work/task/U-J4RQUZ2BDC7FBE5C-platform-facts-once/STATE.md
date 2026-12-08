@@ -33,12 +33,30 @@ Out: code changes. Each move is its own backlog item or unit once the owner call
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Fable review of DESIGN.md, then its answers in DESIGN.md; then the owner's call on a dert sheet (lead).
+The owner's two calls (DESIGN.md, Risks: option A as the rule; the worker job timings' clock) go on a dert sheet
+(the lead). Then the follow-up work becomes backlog items or units.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: DESIGN.md holds the history (commits 2eb3401, 9470756, e3bf7af, 0fbd47c; review 5 finding 2), a
+  23-row inventory, the root cause, options A-D and one recommendation. No CI run bears on it: nothing has drifted
+  yet.
+- Probe: cbindgen 0.29.4 on a scratch crate skips `&str`, `&CStr` and byte-string constants, and maps a
+  `#[cfg(windows)]` integer to `#if defined(_WIN32)` with `[defines]`.
+- Criterion 2: Fable's review (2026-12-09): no blockers, 6 should-fix findings and 4 nits, all applied. They are
+  answered in DESIGN.md's Review section.
 
 ## Harvest
+- [ ] decision: contract facts are the core's and the client asks through the C API; forced copies (the thread CPU
+  reader, the monotonic clock, the wide calls) are named and pinned by meaning. This reads D-EXHB's "C owns
+  platform" through D-WAIT's first bullet.
+- [ ] backlog: the core names each timing and its clock (`mork_core_timing_info`, `MorkText`, a count constant);
+  report.c's tables and THREAD_CPU_CLOCK go; the server prints the core's `wall`. Closes B-SPP6; lands before or
+  with B-3NCM.
+- [ ] backlog: `mork_core_player_folder`, with `NoPlayerFolder`; platform.c's folder and environment code goes;
+  D-CSBQ's refs follow.
+- [ ] backlog: one XDG helper in the core for the player folder and tools/assets' cache (the relative-path rule).
+- [ ] backlog: the owner's call on the worker job timings' clock (amend D-NBON, or widen B-3NCM).
+- perf: no performance surface. This is a design; the proposed calls run once per report or once at start.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -49,3 +67,4 @@ Fable review of DESIGN.md, then its answers in DESIGN.md; then the owner's call 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 design: inventory, root cause, options, recommendation; Fable review answered
