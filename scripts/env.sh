@@ -11,7 +11,7 @@ include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 deps_dir=$out/deps
 run_dir=$out/run
-# The pinned skelly-assets packs, unpacked for the client to load (`mork-assets unpack`).
+# The pinned asset packs of skelly-assets, unpacked for the client to load (`mork-assets unpack`).
 assets_dir=$out/assets
 # The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
 content_root=$out/content
@@ -121,7 +121,7 @@ window_client() {
     # would not be asked.
     window_player=$(player_folder "$window_log")
     rm -rf -- "$window_player"
-    # The actors it draws are loaded from the unpacked packs. A later --content or --assets in the
+    # The actors it draws are loaded from the unpacked asset packs. A later --content or --assets in the
     # arguments is the one the client takes.
     window_content=$(content_dir base) || return 1
     set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"

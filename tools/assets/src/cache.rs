@@ -192,18 +192,18 @@ mod tests {
     #[test]
     fn a_download_is_verified_stored_by_digest_and_not_fetched_twice() {
         let cache = Cache::new(scratch("hit"));
-        let file = file_with(b"pack");
-        let first = cache.ensure(&file, || Ok(b"pack".to_vec())).expect("downloads");
-        assert_eq!(first, b"pack");
+        let file = file_with(b"asset pack");
+        let first = cache.ensure(&file, || Ok(b"asset pack".to_vec())).expect("downloads");
+        assert_eq!(first, b"asset pack");
         assert!(cache.path_of(&file).starts_with(cache.root.join(&file.sha256)));
         let second = cache.ensure(&file, || panic!("the cache should answer")).expect("hits");
-        assert_eq!(second, b"pack");
+        assert_eq!(second, b"asset pack");
     }
 
     #[test]
     fn a_download_with_the_wrong_digest_is_refused_and_not_stored() {
         let cache = Cache::new(scratch("bad"));
-        let file = file_with(b"pack");
+        let file = file_with(b"asset pack");
         let result = cache.ensure(&file, || Ok(b"tampered".to_vec()));
         assert!(matches!(result, Err(CacheError::Digest { .. })));
         assert_eq!(cache.cached(&file).expect("reads"), None);
@@ -212,12 +212,12 @@ mod tests {
     #[test]
     fn a_cached_file_that_changed_on_disk_is_caught_and_fetched_again() {
         let cache = Cache::new(scratch("rot"));
-        let file = file_with(b"pack");
-        cache.ensure(&file, || Ok(b"pack".to_vec())).expect("downloads");
+        let file = file_with(b"asset pack");
+        cache.ensure(&file, || Ok(b"asset pack".to_vec())).expect("downloads");
         std::fs::write(cache.path_of(&file), b"rotten").expect("writes");
         assert!(matches!(cache.cached(&file), Err(CacheError::Digest { .. })));
-        assert_eq!(cache.ensure(&file, || Ok(b"pack".to_vec())).expect("repairs"), b"pack");
-        assert_eq!(cache.cached(&file).expect("reads"), Some(b"pack".to_vec()));
+        assert_eq!(cache.ensure(&file, || Ok(b"asset pack".to_vec())).expect("repairs"), b"asset pack");
+        assert_eq!(cache.cached(&file).expect("reads"), Some(b"asset pack".to_vec()));
     }
 
     #[test]

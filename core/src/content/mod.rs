@@ -102,26 +102,29 @@ fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
     between(name, value, 1, most)
 }
 
-/// The longest key of a content entry, its pack and its name together.
+/// The longest key of a content entry, its content pack and its name together.
 pub const MAX_KEY_BYTES: usize = 64;
 
-/// Whether `key` names an entry as `pack:name` (D-KXNRJ3JUHPPXMNEZ): a pack id of lowercase
+/// Whether `key` names an entry as `<content pack>:<name>` (D-KXNRJ3JUHPPXMNEZ): a content pack id of lowercase
 /// letters, digits, dots and dashes, and a name of lowercase letters, digits and underscores, so
-/// that keys sort alike everywhere and a pack id is a folder name.
+/// that keys sort alike everywhere and a content pack id is a folder name.
 fn entry_key(what: &str, key: &str) -> Result<(), String> {
-    let pack_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-');
+    let content_pack_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-');
     let name_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
-    let keyed = key.split_once(':').is_some_and(|(pack, name)| {
-        !pack.is_empty() && !name.is_empty() && pack.chars().all(pack_char) && name.chars().all(name_char)
+    let keyed = key.split_once(':').is_some_and(|(content_pack, name)| {
+        !content_pack.is_empty()
+            && !name.is_empty()
+            && content_pack.chars().all(content_pack_char)
+            && name.chars().all(name_char)
     });
     if keyed && key.len() <= MAX_KEY_BYTES {
         Ok(())
     } else {
-        Err(format!("{what} {key:?} is not pack:name of at most {MAX_KEY_BYTES} bytes"))
+        Err(format!("{what} {key:?} is not <content pack>:<name> of at most {MAX_KEY_BYTES} bytes"))
     }
 }
 
-/// What the core's own tests read of the base set and of the test pack.
+/// What the core's own tests read of the base set and of the test content pack.
 #[cfg(test)]
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
@@ -133,28 +136,29 @@ pub(crate) mod tests_support {
         mork_test_support::content::compiled("base")
     }
 
-    /// The test pack's world, which tests of mechanisms run on so that tuning the base set
+    /// The test content pack's world, which tests of mechanisms run on so that tuning the base set
     /// moves none of them.
     pub fn test_world() -> &'static WorldContent {
         static WORLD: OnceLock<WorldContent> = OnceLock::new();
         WORLD.get_or_init(|| {
-            WorldContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's world loads")
+            WorldContent::load(&mork_test_support::content::compiled("test"))
+                .expect("the test content pack's world loads")
         })
     }
 
-    /// The test pack's actors.
+    /// The test content pack's actors.
     pub fn test_actors() -> ActorsContent {
-        ActorsContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's actors load")
+        ActorsContent::load(&mork_test_support::content::compiled("test")).expect("the test content pack's actors load")
     }
 
-    /// The habitus of the test pack's player.
+    /// The habitus of the test content pack's player.
     pub fn test_habitus() -> MorkHabitus {
         test_actors().player_habitus()
     }
 
-    /// The test pack's block `name`.
+    /// The test content pack's block `name`.
     pub fn test_block(name: &str) -> MorkBlockId {
-        test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
+        test_world().blocks.id(&format!("mork.test:{name}")).expect("the test content pack has the block")
     }
 
     pub fn base_world() -> WorldContent {

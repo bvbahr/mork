@@ -2,7 +2,7 @@
 // tuning the base set moves no pinned test, and public CI has content should the base set's content
 // packs stay private. It depends on no other content pack.
 local ids = import '../packs.libsonnet';
-local pack = import '../lib/pack.libsonnet';
+local contentPack = import '../lib/pack.libsonnet';
 local test(name) = ids.test + ':' + name;
 local block(colour, opaque=true, emission=0, solid=true) =
   { opaque: opaque, emission: emission, solid: solid, colour: colour };
@@ -21,9 +21,9 @@ local habitus = {
 };
 
 {
-  // This pack's actors are mobs, so no doll presentation entry is permitted.
+  // This content pack's actors are mobs, so no doll presentation entry is permitted.
   'figures.json': { kinds: {} },
-  'blocks.json': pack.keyed(ids.test, {
+  'blocks.json': contentPack.keyed(ids.test, {
     stone: block([128, 128, 128]),
     dirt: block([120, 90, 60]),
     brick: block([150, 70, 55]),
@@ -45,7 +45,7 @@ local habitus = {
     shape: { overhang: 32, cave_skin: 8, subsoil_depth: 3, plot_margin: 8, storey: 8, foundation: 6 },
   },
   'actors.json': {
-    kinds: pack.keyed(ids.test, {
+    kinds: contentPack.keyed(ids.test, {
       // Numbered before the player's kind, so that nothing takes a player to be kind 0; small and
       // slow, so that nothing takes every actor to have the player's habitus.
       crawler: {

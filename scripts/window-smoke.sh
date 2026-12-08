@@ -24,7 +24,7 @@ rm -rf -- "$run_dir/window-smoke-viewpoints"
 viewpoints=$run_dir/window-smoke-viewpoints
 mkdir -p "$viewpoints"
 status=0
-# The later --assets is the one the client takes, over the unpacked packs window_client names.
+# The later --assets is the one the client takes, over the unpacked asset packs window_client names.
 MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 --shot "$run_dir/window-smoke.png" --viewpoint-shots "$viewpoints" \
     --content "$short_view_distance" --assets "$run_dir/no-assets" "$address" || status=$?
 [ "$status" -eq 0 ] || { echo "FAIL: the window client without assets failed:" >&2; cat "$log" >&2; exit 1; }

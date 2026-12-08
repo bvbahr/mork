@@ -117,7 +117,7 @@ if [ "$variant" = windows ]; then
     echo "ok: APPDATA named in more than ASCII"
 fi
 
-# A server whose content packs differ from the client's declines the join, and the player is told
+# A server whose asset packs differ from the client's declines the join, and the player is told
 # why in the words of the client's content, not that the connection failed. The server counts the
 # decline by its reason, and nothing else.
 start_server declined 1 "$(content_dir skewed)"
@@ -127,12 +127,12 @@ timeout 60 $runner "$client" --content "$base" --player "$(player declined)" --t
 status=$?
 set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a declined join ended with status $status, not 1" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^declined: .*content packs differ' \
+tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^declined: .*asset packs differ' \
     || { echo "FAIL: the client was not told why it was declined:" >&2; cat "$run_dir/client-declined.log" >&2; exit 1; }
 stop_server 1 0 1 0
 grep -q '^declined by reason: .* structural 1 ' "$server_log" \
     || { echo "FAIL: the server did not count the structural decline:" >&2; cat "$server_log" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^server: build .*, packs .*skelly.skewed' \
+tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^server: build .*, asset packs .*skelly.skewed' \
     || { echo "FAIL: the client did not say which server declined it:" >&2; exit 1; }
 echo "ok: declined join"
 

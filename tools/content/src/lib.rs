@@ -89,11 +89,11 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     let actors = ActorsContent::load(folder).map_err(text)?;
     FiguresContent::load(folder).map_err(text)?.check_kinds(&actors)?;
     let assets = AssetsContent::load(folder).map_err(text)?;
-    if let Some(model) = actors.models().find(|model| !assets.packs.contains(&model.pack)) {
+    if let Some(model) = actors.models().find(|model| !assets.asset_packs.contains(&model.asset_pack)) {
         return Err(format!(
-            "{}: model {}/{} is of a pack the assets do not name",
+            "{}: model {}/{} is of an asset pack the assets do not name",
             folder.display(),
-            model.pack,
+            model.asset_pack,
             model.name
         ));
     }

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 fn files() -> DollFiles {
     let assets = mork_test_support::assets::unpacked();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let model = KindModel::try_from("skelly.body/player".to_owned()).expect("pack/name");
+    let model = KindModel::try_from("skelly.body/player".to_owned()).expect("<asset pack>/<name>");
     let Ok(Drawn::Doll(doll)) = manifest.resolve(&model, &["skelly.body".to_owned()]) else {
         panic!("the player is a doll of skelly.body");
     };
@@ -505,10 +505,11 @@ fn a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault() {
 fn the_base_set_loads() {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
     let actors = ActorsContent::load(&content).expect("the base actors content loads");
-    let packs = AssetsContent::load(&content).expect("the base assets content loads");
+    let assets_content = AssetsContent::load(&content).expect("the base assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let figures = FiguresContent::load(&content).expect("base figures");
-    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every base kind is in the release");
+    let files =
+        manifest.kind_files(&assets, &actors, &assets_content, &figures).expect("every base kind is in the release");
     let started = Instant::now();
     let bytes = Rigs::footprint(&files).expect("the base kinds load");
     println!("the base kinds measured in {:?}: {bytes} bytes", started.elapsed());

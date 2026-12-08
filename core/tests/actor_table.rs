@@ -34,10 +34,11 @@ const F32_TOLERANCE: f64 = 1e-6;
 fn files() -> Vec<KindFiles> {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
     let actors = ActorsContent::load(&content).expect("the base actors content loads");
-    let packs = AssetsContent::load(&content).expect("the base assets content loads");
+    let assets_content = AssetsContent::load(&content).expect("the base assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let figures = FiguresContent::load(&content).expect("base figures");
-    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every base kind is in the release");
+    let files =
+        manifest.kind_files(&assets, &actors, &assets_content, &figures).expect("every base kind is in the release");
     files
         .into_iter()
         .map(|files| match files {

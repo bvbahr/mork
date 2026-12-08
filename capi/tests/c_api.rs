@@ -54,7 +54,7 @@ fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(&content_folder()).expect("the test content announces")
 }
 
-/// The test pack under the base set's local files, which the core's mechanisms are tested on.
+/// The test content pack under the base set's local files, which the core's mechanisms are tested on.
 fn content_folder() -> std::path::PathBuf {
     mork_test_support::content::compiled("test")
 }
@@ -99,7 +99,7 @@ fn config() -> MorkConfig {
         blocks: world().table(),
         worldgen: world().worldgen,
         pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,
-        habitus: ActorsContent::load(&content_folder()).expect("the test pack's actors load").player_habitus(),
+        habitus: ActorsContent::load(&content_folder()).expect("the test content pack's actors load").player_habitus(),
     }
 }
 
@@ -817,11 +817,11 @@ fn the_content_footprint_explains_an_error() {
     assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
 }
 
-/// The test content with only `packs` listed and its actor kinds changed by `change`, in a folder of its own, and the
-/// key `change` returns.
+/// The test content with only `asset_packs` listed and its actor kinds changed by `change`, in a folder of its own,
+/// and the key `change` returns.
 fn content_with(
     scratch: &mork_test_support::Scratch,
-    packs: &[&str],
+    asset_packs: &[&str],
     change: impl FnOnce(&mut serde_json::Value) -> String,
 ) -> (CString, String) {
     let content = content_folder();
@@ -829,7 +829,7 @@ fn content_with(
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
     let mut assets = read("assets.json");
-    assets["packs"] = serde_json::json!(packs);
+    assets["asset_packs"] = serde_json::json!(asset_packs);
     std::fs::write(scratch.path().join("assets.json"), assets.to_string()).expect("writes assets.json");
     std::fs::write(scratch.path().join("figures.json"), read("figures.json").to_string()).expect("writes figures.json");
     let mut actors = read("actors.json");
@@ -853,9 +853,9 @@ fn refused(content: &CString) -> String {
 
 #[test]
 fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model() {
-    let reason_with = |model: &str, packs: &[&str]| {
+    let reason_with = |model: &str, asset_packs: &[&str]| {
         let scratch = mork_test_support::Scratch::new("capi-kind-model");
-        let (content, key) = content_with(&scratch, packs, |actors| {
+        let (content, key) = content_with(&scratch, asset_packs, |actors| {
             let (key, kind) = actors["kinds"].as_object_mut().expect("kinds").iter_mut().next().expect("a kind");
             kind["model"] = serde_json::json!(model);
             key.clone()
@@ -870,13 +870,15 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
     );
     let (key, why) = reason("skelly.body/bogling");
     assert!(
-        why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in pack skelly.bestiary")),
+        why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in asset pack skelly.bestiary")),
         "{why}"
     );
     let (key, why) = reason_with("skelly.body/player", &["skelly.bestiary"]);
     assert_eq!(
         why,
-        format!("actor kind {key}: model skelly.body/player is in pack skelly.body, which the assets do not list")
+        format!(
+            "actor kind {key}: model skelly.body/player is in asset pack skelly.body, which the assets do not list"
+        )
     );
 }
 
@@ -1032,7 +1034,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let mut kinds = 0;
     // SAFETY: the handle is live and `kinds` valid for a write.
     assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::Ok);
-    let actors = ActorsContent::load(&content_folder()).expect("the test pack's actors load");
+    let actors = ActorsContent::load(&content_folder()).expect("the test content pack's actors load");
     assert_eq!(kinds as usize, actors.kinds.len());
     let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
     // SAFETY: as above.

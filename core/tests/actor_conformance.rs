@@ -261,20 +261,20 @@ fn walk_and_idle_are_reached_by_the_cases() {
     assert!(any(&|i| i.get("stanceWeight").is_none()), "derived stance weight");
 }
 
-/// The doll `doll` of `pack` from the unpacked release, posing `stance` as its idle, handed to `check`: the stance is
-/// the role map's only clip the cases read, so the configured map has its idle swapped.
-fn with_doll<T>(pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> T {
+/// The doll `doll` of `asset_pack` from the unpacked release, posing `stance` as its idle, handed to `check`: the
+/// stance is the role map's only clip the cases read, so the configured map has its idle swapped.
+fn with_doll<T>(asset_pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> T {
     let assets = mork_test_support::assets::unpacked();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let model = KindModel::try_from(format!("{pack}/{doll}")).expect("pack/name");
-    let Ok(Drawn::Doll(entry)) = manifest.resolve(&model, &[pack.to_owned()]) else {
-        panic!("{pack}/{doll} is no doll of the placed manifest");
+    let model = KindModel::try_from(format!("{asset_pack}/{doll}")).expect("<asset pack>/<name>");
+    let Ok(Drawn::Doll(entry)) = manifest.resolve(&model, &[asset_pack.to_owned()]) else {
+        panic!("{asset_pack}/{doll} is no doll of the placed manifest");
     };
     let files = manifest.doll_files(&assets, entry).expect("its files");
     let roles = RoleMap { idle: ClipName::try_from(stance).expect("motions/clip"), ..fixtures::doll_roles() };
     let mut block = OwnedBlock::new(Doll::footprint(&files, &roles).expect("the doll measures"));
     let arena: Arena<'_> = block.arena();
-    check(Doll::load(&arena, &files, &roles).unwrap_or_else(|e| panic!("{pack}/{doll}: {e}")))
+    check(Doll::load(&arena, &files, &roles).unwrap_or_else(|e| panic!("{asset_pack}/{doll}: {e}")))
 }
 
 #[test]
@@ -283,13 +283,14 @@ fn doll_cases_match() {
     let mut worst = Worst::default();
     let mut kinds = BTreeMap::<&str, usize>::new();
     for doll in dolls.as_array().expect("dolls") {
-        let (pack, name) = (doll["pack"].as_str().expect("a pack"), doll["doll"].as_str().expect("a doll"));
+        let (asset_pack, name) =
+            (doll["assetPack"].as_str().expect("an asset pack"), doll["doll"].as_str().expect("a doll"));
         for case in doll["cases"].as_array().expect("cases") {
             let kind = case["kind"].as_str().expect("a case kind");
             *kinds.entry(kind).or_default() += 1;
             // A case of no stance reads the configured idle, which it never poses.
             let stance = case["clip"].as_str().map_or_else(|| fixtures::doll_roles().idle.to_string(), str::to_owned);
-            with_doll(pack, name, &stance, |doll| {
+            with_doll(asset_pack, name, &stance, |doll| {
                 let body = &doll.rig.body;
                 let rest = vec![[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]; body.bones.len()];
                 let rest = PoseRef { root: [0.0; 3], rot: &rest };

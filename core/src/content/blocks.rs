@@ -6,7 +6,7 @@ use super::{Content, PeerShared, entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MORK_BLOCK_KINDS, MorkBlock, MorkBlockId, MorkBlockTable};
 
-/// `blocks.json`: the blocks a world is made of, keyed `pack:name`. A block's id is its rank among
+/// `blocks.json`: the blocks a world is made of, keyed `<content pack>:<name>`. A block's id is its rank among
 /// the keys plus one (D-KXNRJ3JUHPPXMNEZ), so adding one is a content change alone. Peer-shared:
 /// the server's perception and every client's picture must agree on what each id is.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -136,7 +136,7 @@ mod tests {
                 let block = blocks.values().next().expect("a block").clone();
                 blocks.insert(key.to_owned(), block);
             });
-            assert!(keyed.is_err(), "{key} is no pack:name");
+            assert!(keyed.is_err(), "{key} is no <content pack>:<name>");
         }
         let crowded = with(|blocks| {
             let block = blocks.values().next().expect("a block").clone();

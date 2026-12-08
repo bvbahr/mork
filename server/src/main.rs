@@ -8,7 +8,7 @@
 //! The data folder holds what the server keeps across its runs: its key, made on the first run,
 //! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
-//! Prints what it is (its key, build, packs and block) as it starts, `listening ADDR` once it
+//! Prints what it is (its key, build, asset packs and block) as it starts, `listening ADDR` once it
 //! accepts, and its counters when it stops: on Ctrl-C, or after `--sessions` sessions have ended.
 
 #![forbid(unsafe_code)]
@@ -129,9 +129,9 @@ fn main() -> ExitCode {
     let announcement = options.announcement;
     println!("key {}", key.fingerprint());
     println!(
-        "build {} packs {}",
+        "build {} asset packs {}",
         announcement.build().unwrap_or("unreadable"),
-        announcement.pack_names().collect::<Vec<_>>().join(",")
+        announcement.asset_pack_names().collect::<Vec<_>>().join(",")
     );
     println!("block {} bytes", mork_server::block_bytes(&options.content));
     let server = match Server::start(options, &key) {
