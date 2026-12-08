@@ -4,7 +4,8 @@ use super::{Content, PeerShared};
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES};
 use crate::identity::{Identified, IdentityHasher};
 
-/// `assets.json`: the release the art comes from and the packs and models the game wants of it.
+/// `assets.json`: the release the art comes from and the packs the game wants of it; which of their
+/// models a kind is drawn as is the kind's (`KindContent::model`).
 /// The server announces its packs, and the content identities cover all of it. `PeerShared`: a
 /// world is made of what the packs hold.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -12,7 +13,6 @@ use crate::identity::{Identified, IdentityHasher};
 pub struct AssetsContent {
     pub release: String,
     pub packs: Vec<String>,
-    pub models: Vec<String>,
 }
 
 impl Content for AssetsContent {
@@ -43,15 +43,14 @@ impl Content for AssetsContent {
 
 impl Identified for AssetsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { packs, release: _, models: _ } = self;
+        let Self { packs, release: _ } = self;
         // The names stand in for what the packs hold until slice 5c hashes the contents: a world
         // made with other packs is another world, and a name is all that can say so before then.
         into.texts(packs.iter().map(String::as_str));
     }
 
     fn feed_tunable(&self, into: &mut IdentityHasher) {
-        let Self { release, models, packs: _ } = self;
+        let Self { release, packs: _ } = self;
         into.text(release);
-        into.texts(models.iter().map(String::as_str));
     }
 }

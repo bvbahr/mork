@@ -11,6 +11,7 @@ pub mod arena;
 pub mod compose;
 pub mod glb;
 pub mod layers;
+pub mod manifest;
 pub mod math;
 pub mod pose;
 pub mod position;

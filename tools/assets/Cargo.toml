@@ -8,6 +8,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The content types and the manifest lookup are the core's, so the release check and the client's
+# load read assets.json and find a kind's model the one way.
+mork-core = { path = "../../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
