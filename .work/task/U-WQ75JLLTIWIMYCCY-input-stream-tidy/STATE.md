@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -55,6 +55,7 @@ Main merged in (task/ci-budget among it) and CI green: merge (this lands fit's m
 - Should-fixes at 4031a59 (records eea3d75): core's type is Input, the server says input throughout (lane.inputs, input_room, Sim::take_inputs, ServerStats::input_pushbacks), last_tick's and pump_current's docs follow Clock.tick, session.rs rewrapped. CI 47951968872: every step passed (372/372, Rust 74.9 s) but the suite took 138 s of 120: red on the budget alone, which task/ci-budget splits per the owner's call.
 - Main merged in (ci-budget, identity-followups, the inputs scenario's race fix, the datagram ceiling): conflicts in capi/src/settings.rs (imports: both the pump limits and the start failures), capi/src/state.rs (MORK_API_VERSION 16, one past main's 13 and the branch's 15, with main's doc; EVENTS_PER_PUMP stays gone for fit's content-set pump limits). PROTOCOL_VERSION stays main's 12: the branch left the wire alone.
 - CI run 47959328503 on the merge 7a06b19: success, linux and windows; check 16 s of 60, nextest 376 passed in 66.4 s, the counted steps 80 s of their 105 s budget, the whole suite 118 s of the 120 s rob1 holds it to.
+- Main merged in at 7a06b19 (MORK_API_VERSION 16); CI 47959328503 green: check 16 of 60 s, counted 80 of 105 s, whole suite 118 s. Merged to main as 210b31e, landing slice/fit.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -73,3 +74,4 @@ Main merged in (task/ci-budget among it) and CI green: merge (this lands fit's m
 - 2026-12-08 the four should-fixes done on task/input-stream-tidy, from merge/fit with main merged in
 - 2026-12-08 review's should-fixes: the core type named `Input` and the server's words for it aligned; last_tick's doc covers a skipped period
 - 2026-12-08 main merged in (task/ci-budget); MORK_API_VERSION 16
+- 2026-12-08 phase execute → finalize

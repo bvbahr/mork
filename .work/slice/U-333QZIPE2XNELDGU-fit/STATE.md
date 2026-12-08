@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -86,3 +86,4 @@ Fit worker merging origin/main (the trim conflicts in server/tests/scenarios/ter
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 approach: four vertices a quad as an instanced strip, then coarse cells of 2 and 4 voxels past 48 m and 96 m; a coarse cell is solid if any voxel in it is, and a face toward another chunk is hidden only by that chunk's real voxels, so levels cannot crack
+- 2026-12-08 phase execute → finalize
