@@ -105,3 +105,4 @@ stress run.
 - 2026-12-08 box-height hold gone (owner: keep 1.8 m, accept the clip); only the rob1 bench remains held
 - 2026-12-08 owner answered standing-close-assembly (mork2 shelf, 20:20Z) = changes: "hard to see, but it seems like its proportions are wrong wrt the terrain?"; the shot showed the doll above the terrain, not grounded (a voxel is 0.5 m, so a 1.8 m doll is about 3.6 voxels); hold lifted
 - 2026-12-08 deploy to localhost restored (owner's standing key); formal rob1 runs go through mise run deploy again
+- 2026-12-08 standing-close: a test holds the drawn doll's soles on the floor it stands on and its height to the box (server/tests/doll.rs)

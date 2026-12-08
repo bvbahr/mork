@@ -1,6 +1,7 @@
 //! A player drawn as the doll, watched by a second client: a scripted walker stands, walks, runs, jumps,
 //! strafes and backs away against a real server, and the watcher's core derives the walker's doll from the
-//! snapshots it hears, as the C client draws it. Its own binary, because every scenario here runs on the
+//! snapshots it hears, as the C client draws it; standing, the walker is drawn with its soles on the floor
+//! the server stands it on, as tall as the box it moves as. Its own binary, because every scenario here runs on the
 //! test set with its player drawn as the doll (content/sets/test-doll.jsonnet), and a process runs on one
 //! content set.
 
@@ -10,6 +11,7 @@ use std::f64::consts::{PI, TAU};
 
 use mork_core::actors::compose::{CommonInput, DollInput, FigureInput};
 use mork_core::actors::motion::Support;
+use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
@@ -84,7 +86,8 @@ const ACROSS: std::ops::RangeInclusive<i32> = -2..=5;
 const AHEAD: std::ops::RangeInclusive<i32> = -6..=28;
 const HEADROOM: std::ops::RangeInclusive<i32> = 1..=4;
 
-fn lay_floor(server: &Server, walker: &mut ScriptedClient) {
+/// Lays the floor; the top face of the floor voxel under the walker, where it stands.
+fn lay_floor(server: &Server, walker: &mut ScriptedClient) -> MorkPosition {
     let feet = walker.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move");
     let [x, y, z] = feet.voxel();
     let layer = |up: i32| -> Vec<VoxelPos> {
@@ -92,6 +95,47 @@ fn lay_floor(server: &Server, walker: &mut ScriptedClient) {
     };
     support::fill(server, &layer(0), support::rock());
     support::fill(server, &HEADROOM.flat_map(layer).collect::<Vec<_>>(), AIR);
+    MorkPosition::of_voxel_centre([x, y, z]).moved([0.0, VOXEL_METRES / 2.0, 0.0]).expect("a short move")
+}
+
+/// How far the drawn doll's soles may lie from the floor the server stands the player on: the idle's base frame
+/// stands the doll on its soles (core/src/actors/doll.rs, `Doll::standing_eye_height`), and movement keeps the
+/// box a millimetre's skin off the face it rests on (core/src/movement.rs, `SKIN`).
+const SOLE_SLACK_METRES: f32 = 0.01;
+/// How far the drawn doll's height may lie from the box the player moves as. The doll stands 1.83 m, its crown
+/// 3 cm above the 1.8 m box, which the owner kept, accepting the doll's head through a ceiling it brushes
+/// (slice/avatar DESIGN section 4).
+const HEIGHT_SLACK_METRES: f32 = 0.05;
+
+#[test]
+fn a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box() {
+    support::choose_content("test-doll");
+    let server = start_server(TICK_HZ, None);
+    let mut walker = join(&server);
+    let mut watcher = join(&server);
+    let floor = lay_floor(&server, &mut walker);
+    wait_for("the watcher to see the walker", || watched(&mut watcher), Option::is_some);
+    drive(&mut walker, &mut watcher, STILL, 20);
+    // The drawn walker eases toward where the server has it; it is measured once it is there.
+    wait_for(
+        "the watcher to draw the walker where the server has it",
+        || {
+            let told = watcher.player().position.to(&walker.player().position);
+            let drawn = watcher.others()[0];
+            (0..3).map(|axis| (drawn[axis] - told[axis]).abs()).fold(0.0, f32::max)
+        },
+        |gap| *gap < 1e-4,
+    );
+    let ground = watcher.player().position.to(&floor)[1];
+    let [[soles, crown]] = watcher.others_heights()[..] else { panic!("one other player") };
+    let (height, box_height) = (crown - soles, support::player_habitus().height);
+    println!("soles {:.4} m off the floor; the doll {height:.4} m tall, its box {box_height} m", soles - ground);
+    assert!((soles - ground).abs() <= SOLE_SLACK_METRES, "the soles stand on the floor: {soles} against {ground}");
+    assert!(
+        (height - box_height).abs() <= HEIGHT_SLACK_METRES,
+        "the doll is as tall as the box it moves as: {height} m against {box_height} m"
+    );
+    server.stop();
 }
 
 #[test]
