@@ -36,10 +36,11 @@ Work through the lists in the review: record or drop each, replace stale decisio
 
 
 ## Next
-Worker sweeping the records per the review report; owner's sheet drive-calls/2026-12-08-overarching.ask.json holds the calls it leaves.
+Sweeping by theme: decision fixes and refs, learnings, backlog drops/merges/narrowings, TODO whys, new code-finding items, F19 riff.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Supersessions: D-7RVPLTDD2HBAZ6VM by D-KLDRXVXUNT5YLWRL (UI is Luau; sim surfaces JSON/CEL and no pushed code unchanged), D-SBD2YLMUDS6ZXK2L by D-SC4FSQVV67QKFLLA (CI is ci.yml on GitHub, pushed on main and dispatched per branch; steps counted, not builds; the private-content premise kept, open with the owner). Citing records repointed (D-4YGM, D-VJ4A, D-XWZZ). Unit docs: project Scope and shared-world Out say Luau; shared-world's spike/ line says deleted (verified: spike/ gone at cfe6e8a, 7b8d807, d20dc92). Left: moddable's criterion 3 (owner's sheet, old-items).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
