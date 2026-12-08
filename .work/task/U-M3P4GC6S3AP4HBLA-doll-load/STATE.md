@@ -66,6 +66,8 @@ the owner's doll-clips answer, then step 8.
 - Footprint: the player doll with the test's map (idle, four gaits, airborne held, two melee strikes) places
   879,104 bytes (`Doll::footprint`); a map's own clips change it.
 - Perf: the doll loads in about 15-22 ms unoptimized here (the rig, the things index and two motions files parsed).
+- CI: step 1 (0c78bd7) green in run 47985990623 (its linux job rerun after the 15-minute job limit cut its
+  pinned-assets step); steps 1-6 (c01a6b4) green in run 47991353378.
 - Perf: the placed manifest is 4.55 MB and parses in about 50 ms (`core/tests/manifest.rs`, opt-level 2, this host),
   once per content load, on the client's first-frame path (budget 3 s, measured at task 2).
 
