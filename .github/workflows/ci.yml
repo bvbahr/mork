@@ -26,7 +26,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     # Twice the slowest warm run of 2026-12-08 (9.6 min), so it holds a routine fixtures-cache miss (14.2 min).
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System packages
@@ -38,14 +38,11 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           github_token: ${{ github.token }}
-          cache: false
       - name: Locate the cargo target
         run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
-          prefix-key: cold-probe
-          save-if: false
       # Making the actor fixtures fetches and prepares skelly and skelly-assets, about four minutes on a
       # runner, so a set is cached under the key scripts/fixtures.sh keeps one on, which reads the
       # compiled content.
@@ -57,7 +54,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MORK_BUILD }}/*/fixtures
-          key: cold-probe-actor-fixtures-${{ env.FIXTURES_KEY }}
+          key: actor-fixtures-${{ env.FIXTURES_KEY }}
       - name: Check
         run: mise run check
       # MORK_CI holds the suite to its CI budget, which counts every step it runs but the
@@ -73,19 +70,16 @@ jobs:
   windows:
     runs-on: ubuntu-24.04
     # Twice the slowest warm run of 2026-12-08 (4.1 min): warm runs alone swung 2.4-4.1 min.
-    timeout-minutes: 45
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           github_token: ${{ github.token }}
-          cache: false
       - name: Locate the cargo target
         run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
-          prefix-key: cold-probe
-          save-if: false
       - name: Cross-build for Windows
         run: mise run build-windows
