@@ -98,3 +98,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: avatar's task 0 (datagram ceiling) started; identity's on-screen startup failure in a Fable check
 - 2026-12-08 drive: input-stream tidy started (B-RX4RYV6EPQ253CC6)
 - 2026-12-08 drive: startup-failure screen checked (merge as is, should-fixes queued); owner sheet for exit status, startup wording and the CI budget
+- 2026-12-08 drive: merged identity follow-ups' startup-screen fixes (c94010a); the task awaits the owner's two calls. Merges since the review was due: input-stream, green-ci, green-ci trim, identity follow-ups x2: the overarching review starts now at c94010a

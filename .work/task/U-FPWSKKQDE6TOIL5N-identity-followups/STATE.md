@@ -1,6 +1,7 @@
 ---
 phase: execute
 parent: U-MMOSMXR34JPKLIJE
+awaiting: owner
 owner:
   - BR
   - claude
@@ -28,7 +29,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Owner's calls on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-08-startup-budget.ask.json (exit status after an unstarted quit; startup wording in content). Queued for the next free slot: the identity worker fixes the check's should-fixes (and applies the calls), then CI, merge, finalize, slice/identity.
+Owner's calls on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-08-startup-budget.ask.json: exit status after a not-started quit; startup wording in content. Apply them, then finalize this task and slice/identity.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,6 +40,7 @@ Owner's calls on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/dr
 - Fable re-check of 0fbd47c..9b6b361 (2026-12-08): merge after one small fix, no must-fix. Verified: forget vs join gated by between_sessions, double forget and forget under a join BadState, queue full leaves the view and keeps the button, VISIT_FORGET ends on exactly one of Forgotten/Failed, shutdown mid-forget safe, why written before every early return, crash handler allocation-free, CommandLineToArgvW lifetime, no ANSI calls left, known-server naming. Should-fix: S1 forget_server (capi/src/state.rs:988-997) keeps the view's trust and refusal against their docs (reset as connect does, assert in c_api); S2 MorkFailure::Pins doc too narrow, MorkConnState::Failed and MorkView.failure undocumented; S3 why-on-success tested for 2 of 5 calls; S4 VISIT_FORGET has no deadline or forgetting label (a held keys.lock leaves a dead button). Nits: ui_test_main.c:518,588-589 wording; D-4SQBHPR4NLSROU5T clause for why written always; pin LC_ALL=C.UTF-8 for the wine run.
 - Re-check fixes at 6a9170c (main merged as 4bc0d6f): S1 forget starts the view afresh, trust None after Forgotten and failed forget (c_api); S2 failure docs; S3 why tests for load_settings, load_ui, content_load; S4 forget has the join's 30 s deadline, a forgetting stage with no button, retry waits for the core; nits; the non-ASCII folder folded into every visit (one server fewer). CI 47942012413 green, linux and windows, all client and window UI ok lines, ui-test 435/438 checks; suite 110 s. Merged to main as 3181748; main CI 47943664276 dispatched. Criterion 2 not met: the loose-permission reason reaches stderr only, not the screen; the worker is making the windowed client show startup failures.
 - Startup failures on screen at 40d32ec: the UI opens before host_open, HostRefusal carries whether it is the key and the reason, crash log installed by both mains after the command line; stages key-unusable and not-started; window-ui.sh scenario ok and ui-test 450 checks; CI 47946849948 green, suite 106 s. Shot: key-unusable.png on the owner's sheet. Fable check: merge as is; should-fix: act() relies on a zeroed Visit (honour only Quit when unstarted); the reason can be cut at 1024 on screen, the bare 256 duplicates REASON_CAPACITY; docs say 'the core's words' for client literals; term collisions (HostRefusal vs the join refusal, unstarted vs not-started, UNUSABLE vs KEY_UNUSABLE); address empty at the new stages; window-ui.sh's ok line overclaims.
+- Should-fixes at 303fb80 (main merged as aaf8d35): not_started_frame honours only Quit; the reason as lines split at '; ' and at the line limit (ui_tree_line_fits), one REASON_CAPACITY in launch.h sizing START_REASON_BYTES; docs say core's words or the client's; HostFailure / start_failure / fail(), 'not started' everywhere, KNOWN_SERVERS_UNUSABLE/_ADVICE; address documented empty at the new stages and not rendered; window-ui.sh's ok line says what it checks; ui-test 452 checks incl. a 1012-byte folder. CI 47951526376 green, suite 112 s. Merged to main as c94010a (main had only records since 3e691bb, so the branch's run covers it).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
