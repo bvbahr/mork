@@ -44,7 +44,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Owner sheet drive-calls/2026-12-09-doll-scale (block-scale, door-height), Fable-checked. Coder fixing the stale actor placements behind side.png (Fable review of task/doll-proportions).
+Coder fixing the stale actor placements behind side.png (Fable review of task/doll-proportions); then Fable re-check and merge.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -102,3 +102,4 @@ Owner sheet drive-calls/2026-12-09-doll-scale (block-scale, door-height), Fable-
 - 2026-12-08 box-height hold gone (owner: keep 1.8 m, accept the clip); only the rob1 bench remains held
 - 2026-12-08 owner answered standing-close-assembly (mork2 shelf, 20:20Z) = changes: "hard to see, but it seems like its proportions are wrong wrt the terrain?"; the shot showed the doll above the terrain, not grounded (a voxel is 0.5 m, so a 1.8 m doll is about 3.6 voxels); hold lifted
 - 2026-12-08 deploy to localhost restored (owner's standing key); formal rob1 runs go through mise run deploy again
+- 2026-12-08 owner, drive-calls/2026-12-09-doll-scale: block-scale = keep-half-metre (D-IBHNQ4KHH6FS5FEP stands; the close-up misled), door-height = raise-doors (B-VWSFZWE4EIOCVC45)
