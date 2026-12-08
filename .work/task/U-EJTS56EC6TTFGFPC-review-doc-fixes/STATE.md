@@ -25,8 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Starts once slice/fit and slice/content are on main. Also from the owner's sheet (2026-12-08): PILLARS' check-before-commit sentence says 'once setup ran; CI enforces' and mise run setup sets core.hooksPath .githooks (pending the owner's answer on local check cost in worktrees); PILLARS.md:50 'every commit keeps .work/ current' follows AGENTS.md's ruling (a branch edits only its own unit's documents).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -6,10 +6,12 @@ Work here runs through dev-proc (`.work/`). These rules add to it.
 
 `PILLARS.md` holds the rules every change is held to, with the reasons. Read it before changing code.
 
-## Unit records live on main
+## Where unit records are edited
 
-`.work/` is edited on main only. An agent working on another branch reports its evidence and harvest to the lead,
-who records them on main; a branch that edits `.work/` grows a second copy of the record that drifts from the first.
+A branch edits its own unit's documents (`STATE.md`, `DESIGN.md`, `PLAN.md`) in the same commits as the code they
+describe, so the evidence travels with the change. Everything else under `.work/` (decisions, learnings, the backlog,
+other units) is edited on main by the lead, from what the branch's agent reports: two branches editing one record grow
+two copies of it that drift apart (owner, 2026-12-08).
 
 ## Drive
 
@@ -18,7 +20,7 @@ who records them on main; a branch that edits `.work/` grows a second copy of th
 - test: the unit's own suite as its plan names it (`mise run test`); measurements run on rob1, the reference machine, through `mise run deploy`
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert
-- integrate: merge to main once the branch tip builds and passes and an Opus review is addressed; push main and prune merged branches
+- integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches
 
 ## Performance is accounted for in every unit
 
