@@ -31,7 +31,7 @@ typedef struct UiWindow {
     /* Why the core did not start, which is shown in place of any visit, in the content's words for
        it, and the player's folder, once ui_window_show_not_started says so. */
     bool not_started;
-    HostFailure start_failure;
+    HostFailure host_failure;
     const MorkText *start_failure_texts;
     const char *player_folder;
     /* The last frame's: where its buttons were, whether the player's input is the UI's, the

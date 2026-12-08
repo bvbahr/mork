@@ -428,7 +428,7 @@ static void check_names(const char *types, const char *start, const char *end, c
 }
 
 /* content/ui/types.luau restates the client's names for scripts to be checked against: the
-   stages, refusals, verbs and tags must be the client's, no more and no fewer. */
+   stages, refusals, start failures, verbs and tags must be the client's, no more and no fewer. */
 static void test_types(const char *content_dir)
 {
     char path[LINE_BYTES];

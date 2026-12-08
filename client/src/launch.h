@@ -78,9 +78,9 @@ typedef struct Host {
    (start_failures.json, MorkSettings.start_failure_texts), the core's own on stderr. */
 typedef struct HostFailure {
     MorkStartFailure kind;
-    /* What the core answered, when the failure is its answer, for the player to pass on;
-       MorkResult_Ok otherwise. The player's folder, for MorkStartFailure_KeyUnusable, is the
-       options' identity_dir. */
+    /* What the core answered, where that code is all the player can pass on of why
+       (MorkStartFailure_ConfigRefused, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
+       The player's folder, for MorkStartFailure_KeyUnusable, is the options' identity_dir. */
     MorkResult result;
 } HostFailure;
 

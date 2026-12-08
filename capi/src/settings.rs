@@ -67,6 +67,7 @@ pub enum MorkStartFailure {
 }
 
 impl MorkStartFailure {
+    /// A const fn, not `From`, so that the assertion below can hold the codes equal at compile time.
     const fn from_start(failure: StartFailure) -> Self {
         match failure {
             StartFailure::KeyUnusable => Self::KeyUnusable,

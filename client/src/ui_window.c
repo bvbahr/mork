@@ -231,8 +231,8 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
 /* Why the core did not start, as the view model shows it. */
 static UiViewModel not_started(const UiWindow *ui)
 {
-    MorkStartFailure kind = ui->start_failure.kind;
-    UiViewModel now = { .stage = UI_STAGE_NOT_STARTED, .start_failure = kind, .start_result = ui->start_failure.result };
+    MorkStartFailure kind = ui->host_failure.kind;
+    UiViewModel now = { .stage = UI_STAGE_NOT_STARTED, .start_failure = kind, .start_result = ui->host_failure.result };
     snprintf(now.start_reason, sizeof now.start_reason, "%s", ui->start_failure_texts[kind].chars);
     if (kind == MorkStartFailure_KeyUnusable) {
         snprintf(now.player_folder, sizeof now.player_folder, "%s", ui->player_folder);
@@ -283,7 +283,7 @@ void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const 
                                 const char *player_folder)
 {
     ui->not_started = true;
-    ui->start_failure = *failure;
+    ui->host_failure = *failure;
     ui->start_failure_texts = start_failure_texts;
     ui->player_folder = player_folder;
 }

@@ -691,7 +691,7 @@ fn an_unusable_identity_folder_is_refused_at_init() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // The player is told what is wrong with which file, and what to do about it.
+        // The client's log is told what is wrong with which file, and what mends it.
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("the mode is set");
         let (result, _, why) = init_explained(&core_block, &player);
         assert_eq!(result, MorkResult::NoIdentity);
