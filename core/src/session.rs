@@ -27,7 +27,7 @@
 //!   retired mesh's pages back.
 //! - The thread roles are types: `ApiSide` for the one API thread, `WorkerSide` for the workers.
 
-// Slot payloads are raw memory in the client's block, shared with the workers.
+// Slot payloads are raw memory in the session block, shared with the workers.
 #![allow(unsafe_code)]
 
 use std::mem::size_of;

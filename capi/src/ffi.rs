@@ -235,7 +235,7 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
     unsafe { deliver(out, state::footprint(config)) }
 }
 
-/// Initialises the core inside the client's block, starts its runtime and stores its handle in
+/// Initialises the core inside the process block, starts its runtime and stores its handle in
 /// `out`, which is written only on `MorkResult_Ok`. One core lives per process: a second init
 /// before the first is shut down is `MorkResult_AlreadyLive`. The calling thread becomes the only
 /// one that may call the API. `why` is written as `mork_core_load_settings` writes it: on

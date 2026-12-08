@@ -65,7 +65,7 @@ struct Held {
 }
 
 /// The actors of a core: the kinds once content is loaded, and the table while a session with
-/// actors is open. Both borrow the client's blocks, which the client keeps until it is told it may
+/// actors is open. Both borrow the content and session blocks, which the client keeps until it is told it may
 /// have them back.
 pub struct Actors {
     /// How the other players are drawn following the server, from the client's content.

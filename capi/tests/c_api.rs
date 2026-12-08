@@ -323,8 +323,8 @@ fn session_footprint(
 
 #[test]
 fn the_session_footprint_writes_on_success_only() {
-    let core_block = Block::new();
-    let (result, core) = core_block.init();
+    let process_block = Block::new();
+    let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
     let announcement = announcement();
     let footprint = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("the spec is accepted");
@@ -376,8 +376,8 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
 #[test]
 fn the_session_calls_refuse_a_null_handle_another_thread_and_the_wrong_state() {
     let announcement = announcement();
-    let core_block = Block::new();
-    let (result, core) = core_block.init();
+    let process_block = Block::new();
+    let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let (block, len) = (session.0, session.1.size());
@@ -408,9 +408,9 @@ fn the_session_calls_refuse_a_null_handle_another_thread_and_the_wrong_state() {
 fn a_session_is_begun_held_and_ended_through_the_c_api() {
     let server = StubServer::start();
     let announcement = announcement();
-    let core_block = Block::new();
+    let process_block = Block::new();
     let player = Player::new();
-    let (result, core) = core_block.init_as(&player);
+    let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     server.join(core);
@@ -482,9 +482,9 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
 fn connect_leaves_the_session_to_the_client() {
     let server = StubServer::start();
     let announcement = announcement();
-    let core_block = Block::new();
+    let process_block = Block::new();
     let player = Player::new();
-    let (result, core) = core_block.init_as(&player);
+    let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let connect = || {
@@ -524,9 +524,9 @@ fn connect_leaves_the_session_to_the_client() {
 #[test]
 fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     let server = StubServer::start();
-    let core_block = Block::new();
+    let process_block = Block::new();
     let player = Player::new();
-    let (result, core) = core_block.init_as(&player);
+    let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let view = || {
         // SAFETY: the live core's view, read at once.
@@ -625,9 +625,9 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
 fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let server = StubServer::start();
     let announcement = announcement();
-    let core_block = Block::new();
+    let process_block = Block::new();
     let player = Player::new();
-    let (result, core) = core_block.init_as(&player);
+    let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
 
@@ -688,30 +688,30 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
 
 #[test]
 fn an_unusable_player_folder_is_refused_at_init() {
-    let core_block = Block::new();
+    let process_block = Block::new();
     let player = Player::new();
     let none = MorkConfig { player_dir: null(), ..config() };
-    assert_eq!(init(core_block.0, core_block.1.size(), &raw const none).0, MorkResult::BadArgument);
+    assert_eq!(init(process_block.0, process_block.1.size(), &raw const none).0, MorkResult::BadArgument);
     let folder = std::path::Path::new(player.dir.to_str().expect("text"));
     let key = folder.join(PLAYER_KEY);
     std::fs::create_dir_all(folder).expect("the folder is made");
     std::fs::write(&key, b"not a key").expect("the key is written");
-    assert_eq!(core_block.init_as(&player).0, MorkResult::NoPlayerKey, "no reason is asked for");
+    assert_eq!(process_block.init_as(&player).0, MorkResult::NoPlayerKey, "no reason is asked for");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         // The client's log is told what is wrong with which file, and what mends it.
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("the mode is set");
-        let (result, _, why) = init_explained(&core_block, &player);
+        let (result, _, why) = init_explained(&process_block, &player);
         assert_eq!(result, MorkResult::NoPlayerKey);
         assert!(why.contains(key.to_str().expect("text")) && why.contains("holds no key"), "{why}");
         std::fs::remove_file(&key).expect("the key is removed");
-        let (result, core, why) = init_explained(&core_block, &player);
+        let (result, core, why) = init_explained(&process_block, &player);
         assert_eq!(result, MorkResult::Ok, "a key is made");
         assert_eq!(why, "", "a start has nothing to explain, and says so");
         assert_eq!(shutdown(core), MorkResult::Ok);
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("the mode is set");
-        let (result, _, why) = init_explained(&core_block, &player);
+        let (result, _, why) = init_explained(&process_block, &player);
         assert_eq!(result, MorkResult::NoPlayerKey);
         assert!(why.contains(&format!("chmod 600 {}", key.display())), "{why}");
     }
@@ -722,8 +722,8 @@ fn a_join_no_server_answers_can_be_given_up() {
     // A socket that takes datagrams and answers none: a QUIC handshake to it never ends.
     let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("a local socket");
     let address = CString::new(silent.local_addr().expect("bound").to_string()).expect("no NUL in an address");
-    let core_block = Block::new();
-    let (result, core) = core_block.init();
+    let process_block = Block::new();
+    let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
     // SAFETY: a live handle, and a NUL-terminated address.
     assert_eq!(unsafe { mork_core_connect(core, address.as_ptr()) }, MorkResult::Ok);
@@ -877,9 +877,9 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
 
     let server = StubServer::start();
     let announcement = announcement();
-    let core_block = Block::new();
+    let process_block = Block::new();
     let player = Player::new();
-    let (result, core) = core_block.init_as(&player);
+    let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let content_block = Block::of(&measured);
     let load = |len: usize| {

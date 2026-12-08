@@ -3,7 +3,7 @@
 //! own systems; the client times its own and hands the core the durations, so one histogram
 //! mechanism serves both languages and lives in the process block.
 
-// The timings are made in their place in the client's block.
+// The timings are made in their place in the process block.
 #![allow(unsafe_code)]
 
 use std::time::Duration;

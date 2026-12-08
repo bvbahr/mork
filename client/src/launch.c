@@ -217,7 +217,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     }
     host->block = block_alloc(footprint.bytes, footprint.alignment);
     if (host->block == nullptr) {
-        fprintf(stderr, "no memory for the core's block\n");
+        fprintf(stderr, "no memory for the process block\n");
         failure->kind = MorkStartFailure_NoMemory;
         return false;
     }

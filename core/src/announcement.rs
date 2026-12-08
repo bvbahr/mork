@@ -19,7 +19,8 @@ pub const MORK_MAX_PACKS: usize = 8;
 /// The field a pack name sits in: its text, at most 32 bytes, and at least one NUL.
 pub const MORK_PACK_NAME_BYTES: usize = 33;
 
-/// A fixed-size record, so that it lives in the core's blocks and crosses the C API as plain data.
+/// A fixed-size record, so that it lives in the blocks the client lends the core and crosses the
+/// C API as plain data.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkAnnouncement {

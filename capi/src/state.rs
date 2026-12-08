@@ -1,6 +1,7 @@
 //! The core's process state and the state machine `pump` advances. The state the two threads
-//! share lives inside the block the client hands to init; the runtime and the transport, which
-//! allocate as tokio and quinn do, are owned from that block and freed by `shutdown`.
+//! share lives inside the process block, which the client hands to init; the runtime and the
+//! transport, which allocate as tokio and quinn do, are owned from that block and freed by
+//! `shutdown`.
 
 // The state is placed in, and read back from, memory the client owns.
 #![allow(unsafe_code)]
@@ -135,7 +136,8 @@ pub struct MorkTerrain {
     pub live_count: u32,
 }
 
-/// What the core needs from the client's block.
+/// What the core needs of a block the client lends it: the process block, a session block or a
+/// content block.
 #[repr(C)]
 pub struct MorkFootprint {
     pub bytes: usize,
@@ -479,7 +481,7 @@ pub struct MorkView {
     pub pumps: u64,
 }
 
-/// Opaque to C. Lives at the start of the client's block.
+/// Opaque to C. Lives at the start of the process block.
 ///
 /// The runtime holds a shared reference to `shared` for as long as the core lives, and the API
 /// thread works on `api`. They are separate fields, and the API is only ever borrowed through
@@ -692,7 +694,7 @@ impl CoreApi {
             // A worker that panicked has already aborted the process.
             let _ = worker.join();
         }
-        // SAFETY: the pool lives in the client's block, which is freed without running drops, so
+        // SAFETY: the pool lives in the process block, which is freed without running drops, so
         // its heap parts are released here. The workers are joined and the session is over, so
         // nothing uses the pool again; `runtime` being taken below guards a second shutdown.
         unsafe { std::ptr::drop_in_place(self.pool_at.as_ptr()) };

@@ -10,7 +10,7 @@ use super::{Content, Local, check_player_text};
 pub enum StartFailure {
     /// The player's key cannot be used: it could not be read or made, or others may read it.
     KeyUnusable = 1,
-    /// There was no memory for the core's block.
+    /// There was no memory for the process block.
     NoMemory = 2,
     /// The core gave an error for the config the client's content asked for.
     ConfigError = 3,
