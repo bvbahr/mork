@@ -66,7 +66,7 @@ static bool check(MorkResult result, const char *what)
     return true;
 }
 
-bool crowd_alloc(Crowd *crowd, uint32_t count)
+bool crowd_alloc(Crowd *crowd, uint32_t count, uint32_t kind)
 {
     memset(crowd, 0, sizeof *crowd);
     crowd->actors = calloc(count, sizeof *crowd->actors);
@@ -77,6 +77,7 @@ bool crowd_alloc(Crowd *crowd, uint32_t count)
         return false;
     }
     crowd->count = count;
+    crowd->kind = kind;
     return true;
 }
 
@@ -104,7 +105,11 @@ bool crowd_spawn(Crowd *crowd, MorkCore *core, MorkPosition corner)
     for (uint32_t i = 0; i < count; i++) {
         CrowdActor *actor = &crowd->actors[i];
         uint32_t state = 0x9e3779b9u * (i + 1);
+        /* Drawn either way, so that a crowd of one kind moves as the mixed one of its count. */
         uint32_t kind = (uint32_t)(uniform(&state) * (float)kinds);
+        if (crowd->kind != MORK_ACTOR_KIND_MIXED) {
+            kind = crowd->kind;
+        }
         float x = ((float)(i % columns) + 0.5f) * scenario.spacing + between(&state, -scenario.jitter, scenario.jitter);
         float z = ((float)(i / columns) + 0.5f) * scenario.spacing + between(&state, -scenario.jitter, scenario.jitter);
         MorkPosition at = {};

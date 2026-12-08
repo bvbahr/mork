@@ -28,8 +28,10 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min); 2.4× the slowest warm one (9.6 min).
-    timeout-minutes: 23
+    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min) with the scenarios and the
+    # shots' upload added since (44 s, run 48162525368); 2.4× the slowest warm run, that one
+    # (10.0 min).
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System packages
@@ -41,8 +43,15 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           github_token: ${{ github.token }}
-      - name: Locate the cargo target
-        run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
+      # The run folder is scripts/env.sh's run_dir, which the shots are kept from. Each value is
+      # assigned before it is written, so that a failed lookup stops the step rather than write a
+      # path from nothing.
+      - name: Locate the cargo target and the run folder
+        run: |
+          target=$(mise exec -- printenv CARGO_TARGET_DIR)
+          out=$(mise exec -- printenv MORK_OUT)
+          echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$target")" >> "$GITHUB_ENV"
+          echo "RUN_DIR=$out/run" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
@@ -69,6 +78,31 @@ jobs:
           MORK_CI: "1"
       - name: Pinned assets
         run: mise run assets -- --remote
+      # The scenarios the suite leaves out, drawn for their shots on what the suite built and
+      # unpacked: the doll close up, and the crowd at 30 actors, enough for a shot; its 300-actor
+      # stress default stays on rob1. A failed draw fails the job, though the step is outside the
+      # suite and its budget; B-ZMJ5UBTQ43G7MLIE moves the scenarios into test.sh. Under the
+      # software renderer frames.sh judges no refresh, but its check that the GPU timed all but 5%
+      # of the frames holds: the doll, the tighter case, had 4 of 167 untimed (2.4%) in run
+      # 48162525368.
+      - name: Scenarios
+        run: |
+          mise exec -- scripts/doll-close.sh
+          mise exec -- scripts/crowd.sh 30 300
+        env:
+          MORK_SOFTWARE_RENDER: "1"
+      # Every shot the job drew, a failed run's too: each PNG under the run folder, laid out as there,
+      # so a step that writes its shots there has them kept without changing this one.
+      # scripts/ci-shots.sh fetches them. A cancelled or timed-out run's shots are not kept, nor those
+      # of a job that stopped before the run folder was located.
+      - name: Keep the shots
+        if: ${{ !cancelled() && env.RUN_DIR != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ github.job }}
+          path: ${{ env.RUN_DIR }}/**/*.png
+          if-no-files-found: warn
+          retention-days: 7
 
   windows:
     runs-on: ubuntu-24.04
@@ -79,8 +113,11 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           github_token: ${{ github.token }}
+      # Assigned before it is written, as in the linux job.
       - name: Locate the cargo target
-        run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
+        run: |
+          target=$(mise exec -- printenv CARGO_TARGET_DIR)
+          echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$target")" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
