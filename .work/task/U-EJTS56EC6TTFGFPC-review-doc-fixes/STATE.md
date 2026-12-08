@@ -81,12 +81,13 @@ Paths and lines are as the reviews read them at 50f3a70 (R2) or earlier (R1, re-
 
 
 ## Next
-CI on the branch; then the lead's review and merge. The owner's rulings (2026-12-08) are applied in PILLARS.md and mise.toml: CI is the gate and the hook runs where a clone enables it, so setup does not set it; a branch edits only its own unit's documents.
+The lead's review and merge; CI on the branch is green. The owner's rulings (2026-12-08) are applied in PILLARS.md and mise.toml: CI is the gate and the hook runs where a clone enables it, so setup does not set it; a branch edits only its own unit's documents.
 
 ## Evidence
 - Every Scope item is fixed; none was moot or wrong at main 3242ec0 (naming-calls moved lines, not findings).
 - Dead ids: a scan of every `[BDLU]-` id cited outside `.work/` (and `riff/`) against the record files and unit folders names none that does not exist; before the fixes it named exactly the nine the Scope lists.
 - Locally, under the rob1 lock held shared: `cargo fmt --check` and `cargo clippy --workspace --all-targets` clean; `scripts/lint-c.sh` exit 0. Nothing else built or run.
+- CI green on 809aaa3 (run 47980433500, linux and windows): check took 15 s of its 60 s budget; the suite but its drawn steps took 79 s of its 105 s budget; the whole suite took 120 s (judged on rob1, not on CI).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
