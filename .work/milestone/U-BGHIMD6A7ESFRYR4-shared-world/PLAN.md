@@ -19,7 +19,7 @@ Done when: the pattern is recorded as a decision, with its costs on rob1.
 A Cargo workspace for the core and the server, the C client and the generated header,
 laid out as the stack decisions say (D-EXHBTKQYWWCHTYMC, D-25NNWIRHCCKJBMSL). mise tasks (setup, build, run,
 test, check, shot, bench), a pre-commit check with a time budget, CI on Linux with the Windows cross-build, the
-pillars rewritten for C and Rust, the skelly-assets pin verified by tag, manifest and pack digests. The
+pillars rewritten for C and Rust, the skelly-assets pin verified by tag, manifest and asset-pack digests. The
 instruments every later slice needs from its first test: a link conditioner (latency, loss) in the core's
 transport, server tick and bandwidth counters, and a client crash log.
 Vertical: a server and a client that connect over QUIC and exit, and the first headless scenario test, which
@@ -51,7 +51,7 @@ The owner split slices 5, 6 and 11 so each part is judged and budgeted on its ow
 
 ### 5a. handshake — identity and version before play [4] (parallel with 4)
 The server announces build id, protocol version, worldgen version, both content identities (D-2SMYAVH65PNJUJ37)
-and pack list on join; a join with version skew is declined with a message. Decline reasons
+and list of asset packs on join; a join with version skew is declined with a message. Decline reasons
 reach the player through the view. The announcement lands first, so the world drops its stub.
 Done when: scenario tests cover match, each skew and decline with reasons.
 
@@ -64,7 +64,7 @@ glowstick enter content in slice 10 and the zombie's perception values in slice 
 2026-12-07).
 Done when: a new block added in content needs no code change; tuning a value keeps the structural identity.
 
-### 5c. cache — content cache and pack fetch [4] (after 5b)
+### 5c. cache — content cache and asset-pack fetch [4] (after 5b)
 A client keeps a cache keyed by digest that it refetches or refuses on mismatch; where a missing asset pack comes
 from is decided at its start. The content block's remainder comes here (owner, 2026-12-08): the other peer-shared
 content moves into the block (B-H7WQF7SAJOMQ55JR), and shared content is identified and checked by construction
@@ -79,7 +79,7 @@ neighbours (D-F63WDL4UOI764WSK), skylight from the seed's column tops, block lig
 block names until 5b takes them over. The world draws to a 720p target. Split from one slice when its reading
 showed the light data, interest and full view each depend on work not yet done.
 Done when: the wanted volume is drawn, no main-thread system passes 3 ms while chunks arrive, and rob1 reports
-terrain's GPU time in the views the scenario suite flies.
+terrain's GPU time from the viewpoints the scenario suite flies.
 
 ### 6a2. interest — the view follows the camera (after 6a and reshape)
 Interest follows the camera with an un-want message and server unsubscription; the replica
@@ -109,7 +109,7 @@ The view reaches 128 m horizontally and 48 m vertically (D-CBCY4M2MH23FPM7A): co
 runs of a page drawn only when a face may point at the eye (D-ZNEPML7YU2PGJMU4), and slots and mesh pages derived
 from the view. At full detail the view is about three times the spike's measured 6.4 ms, so this slice is where
 terrain meets 7 ms.
-Done when: the far view holds the terrain budget on rob1 in the views the scenario suite flies.
+Done when: the far view holds the terrain budget on rob1 from the viewpoints the scenario suite flies.
 
 ### ui. ui-host — the script UI host and its first screen (after 5a)
 The Luau host (D-XWZZ4ZLC54CTEBWR) enters the real client with one screen: connect, decline and the trust

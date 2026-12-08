@@ -21,4 +21,4 @@ Stepping against a missing chunk would trap or misplace a walker in ways that de
 
 ## Consequences
 - The sim's vertical reach must exceed one chunk, or walkers are held at every vertical chunk edge whatever the load rate; content refuses less.
-- The shipped reach (16 m vertical) grows the sim's hold around each player from 75 to 125 chunks; with it, eight diverging walkers on rob1 were held on none of 2400 walking ticks.
+- The sim's reach is larger than what a step waits for, so it loads ground ahead of walkers: the base set's (16 m vertical) grows it from 75 to 125 chunks around each player, and with it eight diverging walkers on rob1 were held on none of 2400 walking ticks.

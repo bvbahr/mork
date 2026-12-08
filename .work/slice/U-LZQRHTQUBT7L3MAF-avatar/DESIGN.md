@@ -43,17 +43,17 @@ no ground fit runs. Doll clip frames have the mob pose clips' shape (root plus q
 (`pose::sample_clip`) is shared. The owner declined an assembled-doll export: dressing seats worn pieces on the same
 bones by the same `bind` data (`bind.wears.rest`), so one assembler serves the bare doll and the dressed one.
 
-**The kind's model.** On main a kind's entry holds its model as `pack/name` (`KindModel`,
+**The kind's model.** On main a kind's entry holds its model as `<asset pack>/<name>` (`KindModel`,
 `core/src/content/actors.rs`) beside its habitus (`MorkHabitus`, `core/src/content/habitus.rs`), and both are tuning:
 `ActorsContent::feed_structural` hashes only the kind keys, so a model is covered by the full digest and not by the
 structural identity (D-X2RP3UPR2HQ62XAI). The doll is named the same way: the player kind's model becomes
 `'skelly.body/player'`. No tagged form: whether a name is a mob or a doll is the pinned manifest's to say, in its
 `models` entries of kind `mob` and its `dolls` entries, and restating it in content would be a second copy.
 
-A name found as a mob loads a `Humanoid`, one found as a doll loads a doll; a name in neither, in both, or in a pack
+A name found as a mob loads a `Humanoid`, one found as a doll loads a doll; a name in neither, in both, or in an asset pack
 the assets do not list is an error. The integrated loader uses `Manifest::resolve` and `Manifest::kind_files`
 (`core/src/actors/manifest.rs`); fetch uses the same resolution. `tools/assets/src/unpack.rs` places the pinned,
-trimmed manifest beside the packs. `AssetsContent` is shared by the tools and runtime, without a second model list.
+trimmed manifest beside the asset packs. `AssetsContent` is shared by the tools and runtime, without a second model list.
 This replaces the former layout-derived paths and duplicated assets type (B-PNP4AKH5PAA6JZVW, completed).
 The pin and shared assets content include `skelly.body`.
 
@@ -251,7 +251,7 @@ Public contract (D-3HPAQES75JLJC2T7): a client draws rows; it never drives playe
 Each task is a child unit of this slice on a branch of its own; PLAN.md holds each one's criteria, and task 1's scope and test plan.
 
 0. **datagram** (done, merged 2fc2d07): the ceiling from the transport.
-1. **doll-load:** the manifest beside the packs and every kind resolved from it; `skelly.body` pinned; the doll
+1. **doll-load:** the manifest beside the asset packs and every kind resolved from it; `skelly.body` pinned; the doll
    reference found; rig, eye and mapped clips resolved; every fault an error at load.
 2. **doll-mesh:** the assembler; the player kind drawn as the idle doll; eye height, box height, the load check;
    crowd bench and load time measured.
