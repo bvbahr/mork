@@ -428,6 +428,7 @@ impl std::fmt::Display for ServerStats {
             self.want_pushbacks, self.input_pushbacks, self.datagrams_dropped
         )?;
         writeln!(f, "inputs: late {} refused {}", self.inputs_late, self.inputs_refused)?;
+        writeln!(f, "residency: steps held {} load overruns {}", self.steps_held, self.load_overruns)?;
         writeln!(
             f,
             "sessions: started {} clean {} declined {} lost {} replaced {}; characters replaced {}",
