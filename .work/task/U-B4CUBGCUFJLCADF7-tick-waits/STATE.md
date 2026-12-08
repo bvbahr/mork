@@ -29,10 +29,13 @@ Out: changing the sim's waits themselves, or the content's load rate (B-2FX4KSGV
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI run on task/tick-waits decides; a scenario with overruns on a runner is reported, not loosened.
+Finalize: the criteria hold (Evidence).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: commit 66adf5e. assert_tick_budget asserts `load_overruns == 0` and `missed_ticks == 0`; its ten callers (world.rs nine, scenarios/link.rs one) all take it, and none needs another bound (Context).
+- Criterion 2: D-CBCY4M2MH23FPM7A's Consequences say the waits are held by `load_overruns` and `missed_ticks` in the budget helper, citing the owner's call; refs gain server/src/residency.rs#wait_built beside the helper and ServerStats. `dev-proc check` ok.
+- Criterion 3: CI run 48165987087 green, linux (check and the suite, the ten scenarios included) and windows (the cross-build): no scenario had a load overrun or a missed tick on the runner.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -46,3 +49,4 @@ CI run on task/tick-waits decides; a scenario with overruns on a runner is repor
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 assert_tick_budget holds load_overruns and missed_ticks to zero; D-CBCY4M2MH23FPM7A amended
+- 2026-12-08 CI green on linux and windows (run 48165987087)
