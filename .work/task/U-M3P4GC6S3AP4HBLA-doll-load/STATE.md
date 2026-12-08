@@ -32,7 +32,7 @@ Out: PLAN.md's Out list; playback layers and visual acceptance.
 
 
 ## Next
-Use GitHub Actions as validator: push task/avatar-clip-content-inline, dispatch ci.yml, wait at 60-second intervals and fix any failures. No further on-host validation runs; reserve local execution for required rob1 measurements. Review the diff, integrate on green, then harvest and finalize doll-load without treating it as completed playback or standing-doll acceptance.
+Integrate CI-green typed clip content, then harvest the existing pronates follow-up and manifest-resolution decision, account for the already-owned startup gap, and finalize this loader task. Playback and closer standing evidence remain separate active tasks.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -96,6 +96,7 @@ Use GitHub Actions as validator: push task/avatar-clip-content-inline, dispatch 
   motions files parsed), measured at task 2 against the first-frame budget of 3 s.
 - Inline clip-map investigation: Manifest::kind_files embeds RoleMap::interim for all dolls; Doll::read_clips already takes explicit roles, validates rig/clip kinds and gait metadata, and resolves into the arena. core::content::Content provides typed Local loading with validation; no new animation framework is needed. Recommend per-kind typed content, no duplicated asset frames/speed/stride, explicit hold, and a D-BRIC amendment limited to doll selection. Require peer-shared scope before authoritative posed hits; primitive fixtures do not prove orchestration. Owner question answered on mork2 shelf avatar-inline/avatar.ask.json; approval still pending.
 - Implemented approved typed FiguresContent in core/src/content/figures.rs, Local and keyed by actor kind; role types have one definition there. Manifest resolution requires complete doll coverage, rejects unknown/non-doll entries and receives explicit roles; production RoleMap::interim removed. Shipped selections live in the body pack; test-pack mobs have no figure entries. Compiler validates the schema/kind keys; asset load validates clip names/kinds/rigs and strictly increasing distinct gait speeds. Unique resolved gaits are bounded by available asset clips, without an arbitrary extra gait cap. Added schema, coverage, duplicate/order/speed, Local identity and C API failure tests. Before the owner's GH-first reminder, local targeted tests passed (figures schema, content identity, doll, manifest, actor-table, C API) and core/capi/content all-target clippy passed. Full fixture and cross-platform validation now belongs to CI.
+- CI 48126996103 passed source 763636e: Linux check/test/pinned-assets and Windows cross-build. Inline self-review checked schema ownership, Local identity exclusion, manifest coverage, explicit holds, gait uniqueness/order, no production fallback and unchanged per-frame path. The source change is ready for integration; no independent code-review claim.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
