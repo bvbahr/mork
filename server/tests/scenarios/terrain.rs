@@ -20,7 +20,7 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// Frames before the first meshes are counted as stuck.
 const SETTLE_FRAMES: u32 = 600;
 
-fn window() -> impl Iterator<Item = ChunkPos> {
+fn held_volume() -> impl Iterator<Item = ChunkPos> {
     let span = -RADIUS..=RADIUS;
     span.clone().flat_map(move |dx| {
         let span = span.clone();
@@ -50,10 +50,10 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
     // The centre's answer is on its way back before the neighbours are asked for, so it is held and
     // waits for them before their refusals arrive.
     std::thread::sleep(2 * WANT_LATENCY);
-    for pos in window().filter(|pos| *pos != CENTRE) {
+    for pos in held_volume().filter(|pos| *pos != CENTRE) {
         client.want(pos);
     }
     client.frames_until(FRAME, SETTLE_FRAMES, |client| client.mesh_version(CENTRE).is_some());
-    let off_the_layer = window().filter(|pos| pos.y != CENTRE.y).count();
+    let off_the_layer = held_volume().filter(|pos| pos.y != CENTRE.y).count();
     assert_eq!(client.view().world.wants_refused as usize, off_the_layer, "every neighbour off the layer was refused");
 }

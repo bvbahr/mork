@@ -267,10 +267,10 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
     client.begin_world(&MESHED_SPEC);
-    let window: Vec<ChunkPos> = (0..MESHED_EDGE)
+    let held: Vec<ChunkPos> = (0..MESHED_EDGE)
         .flat_map(|x| (0..MESHED_EDGE).flat_map(move |y| (0..MESHED_EDGE).map(move |z| ChunkPos::new(x, y, z))))
         .collect();
-    for &pos in &window {
+    for &pos in &held {
         client.want(pos);
     }
 
@@ -284,8 +284,8 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
         std::thread::sleep(PUMP_INTERVAL);
     };
     let started = Instant::now();
-    while !window.iter().all(|&pos| client.mesh_version(pos).is_some()) {
-        assert!(started.elapsed() < MESHED_WITHIN, "the window was not meshed");
+    while !held.iter().all(|&pos| client.mesh_version(pos).is_some()) {
+        assert!(started.elapsed() < MESHED_WITHIN, "the held volume was not meshed");
         pump(&mut client);
     }
     let centre = ChunkPos::new(1, 1, 1);
@@ -323,7 +323,7 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     }
     println!(
         "the client meshed {} chunks and an edit over {pumped} pumps, which made {allocations} allocations",
-        window.len()
+        held.len()
     );
     assert_eq!(allocations, 0, "the client's pumps allocated");
 }

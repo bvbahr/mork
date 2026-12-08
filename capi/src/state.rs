@@ -171,7 +171,7 @@ pub enum MorkResult {
     WrongThread = 9,
     /// The client does not hold that chunk.
     NotHeld = 10,
-    /// The window or the block has no room for what was asked.
+    /// The held volume or the block has no room for what was asked.
     NoRoom = 11,
     /// The handle's actor is gone, or the handle never named one.
     StaleHandle = 12,

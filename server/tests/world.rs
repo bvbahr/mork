@@ -1,8 +1,8 @@
-//! The world scenarios: several scripted clients stream a window of the server's world, the server
-//! edits it, and every client must end up holding exactly the server's chunks, clean link or lossy.
-//! Agreement is judged on hashes of the voxels each client really holds, not on what it was told.
-//! The bandwidth and tick figures are printed for the unit's evidence and asserted against the
-//! budgets (D-CBCY4M2MH23FPM7A).
+//! The world scenarios: several scripted clients stream a held volume of the server's world, the
+//! server edits it, and every client must end up holding exactly the server's chunks, clean link or
+//! lossy. Agreement is judged on hashes of the voxels each client really holds, not on what it was
+//! told. The bandwidth and tick figures are printed for the unit's evidence and asserted against
+//! the budgets (D-CBCY4M2MH23FPM7A).
 
 mod support;
 
@@ -25,7 +25,7 @@ use mork_server::Server;
 use support::{Latency, STEP_LIMIT, ScriptedClient, start_server, start_server_with, wait_for};
 
 const CLIENTS: usize = 3;
-/// A window of chunks: wide enough to stream a burst, small enough to keep the suite short.
+/// The held volume: wide enough to stream a burst, small enough to keep the suite short.
 const SIDE: i32 = 4;
 const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
@@ -51,7 +51,7 @@ const EDITS_IN_ONE_TICK: i32 = 3;
 const SAMPLE_EVERY: Duration = Duration::from_millis(20);
 const STEADY_SPAN: Duration = Duration::from_secs(1);
 
-fn window() -> Vec<ChunkPos> {
+fn held_volume() -> Vec<ChunkPos> {
     (0..SIDE).flat_map(|x| (0..SIDE).flat_map(move |z| (0..HEIGHT).map(move |y| ChunkPos::new(x, y, z)))).collect()
 }
 
@@ -72,14 +72,14 @@ fn edit_together(server: &Server, voxels: impl IntoIterator<Item = VoxelPos>) ->
     })
 }
 
-/// Joins `client` to `server`, asks for the whole window, and waits until it holds it.
+/// Joins `client` to `server`, asks for the whole held volume, and waits until it holds it.
 fn join_and_stream(client: &mut ScriptedClient, server: &Server) {
     client.enter(server.local_addr());
     client.begin_world(&SPEC);
-    for pos in window() {
+    for pos in held_volume() {
         client.want(pos);
     }
-    client.pump_until("every chunk", |view| view.world.chunks_resident as usize == window().len());
+    client.pump_until("every chunk", |view| view.world.chunks_resident as usize == held_volume().len());
 }
 
 struct Scenario {
@@ -101,16 +101,16 @@ impl Scenario {
         for client in &mut self.clients {
             client.enter(self.server.local_addr());
             client.begin_world(&SPEC);
-            for pos in window() {
+            for pos in held_volume() {
                 client.want(pos);
             }
         }
-        for pos in window() {
+        for pos in held_volume() {
             self.truth.insert(pos, self.server.chunk_state(pos));
         }
     }
 
-    /// Pumps every client until each holds every chunk of the window as the server has it, and
+    /// Pumps every client until each holds every chunk of the held volume as the server has it, and
     /// samples the server's sending rate while it waits.
     fn settle(&mut self, what: &str) -> Duration {
         let started = Instant::now();
@@ -120,7 +120,7 @@ impl Scenario {
                 client.view();
             }
             let agreed = self.clients.iter_mut().all(|client| {
-                window().into_iter().all(|pos| client.held(pos) == Some((self.truth[&pos], self.truth[&pos].hash)))
+                held_volume().into_iter().all(|pos| client.held(pos) == Some((self.truth[&pos], self.truth[&pos].hash)))
             });
             if agreed {
                 return started.elapsed();
@@ -137,10 +137,10 @@ impl Scenario {
         }
     }
 
-    /// Edits one voxel in each of the first `count` chunks of the window.
+    /// Edits one voxel in each of the first `count` chunks of the held volume.
     fn edit_chunks(&mut self, count: usize, salt: i32) -> usize {
         let mut applied = 0;
-        for pos in window().into_iter().step_by(window().len() / count).take(count) {
+        for pos in held_volume().into_iter().step_by(held_volume().len() / count).take(count) {
             let edit = self.server.edit(voxel_in(pos, salt), support::lamp()).expect("the edit is allowed");
             if let Some(edit) = edit {
                 self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
@@ -178,13 +178,13 @@ impl Scenario {
     /// Runs the whole script and returns what it measured, for the caller to judge.
     fn run(&mut self) -> Measured {
         self.join_and_want();
-        let streamed_in = self.settle("streaming the window");
+        let streamed_in = self.settle("streaming the held volume");
         let mut edits = self.edit_chunks(12, 0);
         self.settle("the first edits");
         // The same chunks again: each is now at version 1 on every client, so these edits chain.
         edits += self.edit_chunks(12, 1);
         self.settle("the second edits");
-        edits += self.edit_chunk_in_one_tick(window()[0], 2);
+        edits += self.edit_chunk_in_one_tick(held_volume()[0], 2);
         self.settle("the edits made within one tick");
         for (pos, state) in &self.truth {
             assert_eq!(self.server.chunk_state(*pos), *state, "the scenario's own books and the server disagree");
@@ -196,8 +196,8 @@ impl Scenario {
             let (world, workers) = (view.world, view.workers);
             (applied, refetches, differing) =
                 (applied + world.edits_applied, refetches + world.refetches, differing + world.digests_differing);
-            assert_eq!(world.chunks_resident as usize, window().len());
-            assert_eq!(world.wants_refused, 0, "the window is inside the world and the limits");
+            assert_eq!(world.chunks_resident as usize, held_volume().len());
+            assert_eq!(world.wants_refused, 0, "the held volume is inside the world and the limits");
             // No chunk came out with a hash other than the server's, and none was malformed.
             assert_eq!((workers.mismatched, workers.failed), (0, 0), "{workers:?}");
         }
@@ -224,7 +224,7 @@ impl Scenario {
         println!(
             "world: {} chunks x {CLIENTS} clients streamed in {:?}; peak {} kbit/s, steady {} kbit/s; \
              tick work {}; off-tick work {}; edits {} applied by clients {}, refetches {}, digests differing {}",
-            window().len(),
+            held_volume().len(),
             measured.streamed_in,
             self.peak_kbit,
             measured.steady,
@@ -277,13 +277,13 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     join_and_stream(&mut client, &server);
 
     let stats = server.stats();
-    assert!(stats.want_pushbacks > 0, "a ring of one held a window of wants without ever being full");
+    assert!(stats.want_pushbacks > 0, "a ring of one held a held volume of wants without ever being full");
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
-/// Edits every chunk of the window, so that each is answered whole and so paced.
+/// Edits every chunk of the held volume, so that each is answered whole and so paced.
 fn edit_window(server: &Server) {
-    for pos in window() {
+    for pos in held_volume() {
         server.edit(voxel_in(pos, 0), support::lamp()).expect("the edit is allowed");
     }
 }
@@ -308,7 +308,7 @@ fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pa
 }
 
 /// Answers that carry blocks wait for a chunk buffer while the others go on without one: a
-/// window of edited chunks is still served whole through a single buffer.
+/// held volume of edited chunks is still served whole through a single buffer.
 #[test]
 fn edited_chunks_are_served_through_fewer_buffers_than_answers() {
     let server = start_server_with(TICK_HZ, None, |mut content| {
@@ -338,7 +338,7 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     let mut leaves = ScriptedClient::start(None);
     leaves.enter(server.local_addr());
     leaves.begin_world(&SPEC);
-    for pos in window() {
+    for pos in held_volume() {
         leaves.want(pos);
     }
     leaves.pump_until("the ring to fill", |_| server.stats().want_pushbacks > 0);
@@ -374,7 +374,7 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     let under = VoxelPos::new(x, y, z);
     server.edit(under, support::lamp()).expect("the edit is allowed");
     client.begin_world(&SPEC);
-    for pos in window() {
+    for pos in held_volume() {
         client.want(pos);
     }
     client.pump_until("the ring of wants to fill", |_| server.stats().want_pushbacks > 0);
@@ -390,8 +390,8 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
 
     let stats = server.stats();
     assert!(
-        (client.view().world.chunks_resident as usize) < window().len(),
-        "the window arrived before the inputs were applied, so nothing was held back"
+        (client.view().world.chunks_resident as usize) < held_volume().len(),
+        "the held volume arrived before the inputs were applied, so nothing was held back"
     );
     assert_eq!((stats.inputs_late, stats.inputs_refused), (0, 0), "an input waited behind the chunk asks");
     assert_eq!(stats.breaks_applied, 1, "the break was not applied: {:?}", stats.denials().collect::<Vec<_>>());
@@ -409,7 +409,7 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
     });
     let mut client = ScriptedClient::start(None);
     join_and_stream(&mut client, &server);
-    let pos = window()[0];
+    let pos = held_volume()[0];
     let started = Instant::now();
     let mut next = 0;
     while server.stats().datagrams_dropped == 0 {
@@ -437,7 +437,7 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
 #[test]
 fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
     let server = start_server(TICK_HZ, None);
-    let chunks: Vec<ChunkPos> = window().into_iter().take(INBOX_BUFFERS + 4).collect();
+    let chunks: Vec<ChunkPos> = held_volume().into_iter().take(INBOX_BUFFERS + 4).collect();
     for pos in &chunks {
         server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
@@ -473,7 +473,7 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
         content
     });
     // Only edited chunks are answered whole, and so paced.
-    let chunks = window();
+    let chunks = held_volume();
     for pos in &chunks {
         server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
@@ -522,7 +522,7 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
     }
-    let chunks = window();
+    let chunks = held_volume();
     for pos in &chunks[..LIMIT + 2] {
         greedy.want(*pos);
     }
@@ -1016,7 +1016,7 @@ mod drawn {
     /// Frames before the meshes are counted as stuck.
     const SETTLE_FRAMES: u32 = 600;
 
-    fn window() -> impl Iterator<Item = ChunkPos> {
+    fn held_volume() -> impl Iterator<Item = ChunkPos> {
         let span = -RADIUS..=RADIUS;
         span.clone().flat_map(move |dx| {
             let span = span.clone();
@@ -1032,10 +1032,10 @@ mod drawn {
         let mut client = ScriptedClient::start(None);
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
-        for pos in window() {
+        for pos in held_volume() {
             client.want(pos);
         }
-        client.frames_until(FRAME, SETTLE_FRAMES, |client| window().all(|pos| client.mesh_version(pos).is_some()));
+        client.frames_until(FRAME, SETTLE_FRAMES, |client| held_volume().all(|pos| client.mesh_version(pos).is_some()));
         assert!(client.live_pages() > 0, "the surface has faces to draw");
 
         let at = VoxelPos::new(CENTRE.x * 16 + 5, CENTRE.y * 16 + 5, CENTRE.z * 16 + 5);

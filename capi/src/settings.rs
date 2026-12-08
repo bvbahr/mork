@@ -122,7 +122,7 @@ pub struct MorkSettings {
     pub net_threads: u32,
     /// Goes into `MorkConfig::worker_threads`.
     pub worker_threads: u32,
-    /// What the client asks of a session: the window of chunks it holds, the spare slots and the
+    /// What the client asks of a session: the held volume of chunks, the spare slots and the
     /// actors it draws.
     pub session: MorkSessionSpec,
     /// The room for other players' actors the session's table needs besides its own actors, for a

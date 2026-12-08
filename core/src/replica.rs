@@ -16,13 +16,14 @@
 //! changed in them, a range of heights, says which held chunks are lit differently and so due a
 //! new mesh: a roof above everything the client holds darkens what lies below it.
 //!
-//! The client holds a window of the world and no more: a chunk it lets go gives its slot, its mesh
-//! pages and its part in the columns back, and the server is told, so that it follows the chunk no
-//! longer (B-A5F2GN3MT54BPDXG). A job under way for something let go is an orphan: it is told not
-//! to bother, and its completion only gives back what it held. The window follows where the
-//! client looks from: the chunks around that are wanted nearest first, and when there is no room
-//! for one, the chunk farthest outside the window is let go. Room beyond the window is therefore
-//! chunks kept behind, which a client that turns back finds still held.
+//! What the client holds of the world is its held volume, and no more: a chunk it lets go gives its
+//! slot, its mesh pages and its part in the columns back, and the server is told, so that it
+//! follows the chunk no longer (B-A5F2GN3MT54BPDXG). A job under way for something let go is an
+//! orphan: it is told not to bother, and its completion only gives back what it held. The held
+//! volume follows where the client looks from: the chunks around that are wanted nearest first, and
+//! when there is no room for one, the chunk farthest outside the view distance is let go. Room
+//! beyond the view distance is therefore chunks kept behind, which a client that turns back finds
+//! still held.
 //!
 //! Everything here runs on the API thread. The tables are laid in the session block when a
 //! session begins (D-VJ4AJBXXRDPTBKNA), which is loading, not play: playing allocates nothing.
@@ -824,7 +825,7 @@ impl Replica {
             self.retire_mesh(mesh.slot);
             self.stats.chunks_meshed -= 1;
         }
-        let own = u32::try_from(index).expect("the window is small");
+        let own = u32::try_from(index).expect("the held volume is small");
         for (n, other) in
             entry.neighbours.into_iter().enumerate().filter(|&(_, other)| other != NO_ENTRY && other != own)
         {
@@ -850,7 +851,8 @@ impl Replica {
         Ok(())
     }
 
-    /// Says where the client looks from, and how many chunks each way it sees: the window follows,
+    /// Says where the client looks from, and how many chunks each way it sees: the held volume
+    /// follows,
     /// a bounded part of the way each pump. A client that looks from somewhere leaves wanting and
     /// letting go to the replica.
     pub fn look_from(&mut self, centre: ChunkPos, view_distance: MorkViewDistance) -> Result<(), TooWide> {
@@ -912,12 +914,12 @@ impl Replica {
             && drawing.mesh.is_some_and(|mesh| self.api.mesh(mesh.slot).quads == 0);
         if (drawing.mesh.is_some() || drawing.job.is_some()) && !shows_nothing {
             self.tables.entries[index].drawing.due = true;
-            self.list(u32::try_from(index).expect("the window is small"));
+            self.list(u32::try_from(index).expect("the held volume is small"));
         }
     }
 
-    /// Takes the window a bounded step towards the view distance: wants the nearest chunks of it
-    /// not yet wanted, and makes room for them by letting go the chunk farthest outside it.
+    /// Takes the held volume a bounded step towards the view distance: wants the nearest chunks of
+    /// it not yet wanted, and makes room for them by letting go the chunk farthest outside it.
     fn follow_view_distance(&mut self) {
         let Some(mut view_distance) = self.view_distance else { return };
         let (mut changes, mut looks) = (0, 0);
@@ -938,8 +940,8 @@ impl Replica {
                     if room_is_coming {
                         break;
                     }
-                    // Nothing comes outside the window while it is followed, so one look finds
-                    // all the chunks this pump may let go.
+                    // Nothing comes outside the view distance while it is followed, so one look
+                    // finds all the chunks this pump may let go.
                     let outside = outside.get_or_insert_with(|| self.farthest_outside(&view_distance));
                     let Some(farthest) = outside.pop() else { break };
                     if self.unwant(farthest).is_err() {
@@ -1402,7 +1404,7 @@ impl Replica {
 
     /// Lists the entry's work, which found no room, to be tried again.
     fn retry(&mut self, index: usize) {
-        self.tables.retry_entries.put(u32::try_from(index).expect("the window is small"));
+        self.tables.retry_entries.put(u32::try_from(index).expect("the held volume is small"));
     }
 
     /// Gives `job` a free slot and a worker; false, with the work listed to be tried again, when
@@ -1422,7 +1424,7 @@ impl Replica {
             // The job reads the chunk it edits, which may be let go before it is done.
             self.tables.pins[job.source as usize] += 1;
         }
-        self.tables.owner[slot as usize] = u32::try_from(index).expect("the window is small");
+        self.tables.owner[slot as usize] = u32::try_from(index).expect("the held volume is small");
         let target = ChunkState { version: job.version, hash: job.expected_hash };
         self.tables.entries[index].inflight = Some(Inflight { slot, target, edit });
         true
@@ -1484,7 +1486,7 @@ impl Replica {
             self.next_to_mesh = 0;
         }
         for _ in 0..self.limits.mesh_looks {
-            // In the order listed, which is nearest first as the window fills.
+            // In the order listed, which is nearest first as the held volume fills.
             let Some(&index) = self.tables.meshing.as_slice().get(self.next_to_mesh) else { break };
             self.next_to_mesh += 1;
             self.tables.entries[index as usize].drawing.listed = false;
@@ -1562,7 +1564,7 @@ impl Replica {
         for column in job.columns {
             self.tables.columns[column as usize].pins += 1;
         }
-        self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the window is small");
+        self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the held volume is small");
         let drawing = &mut self.tables.entries[index].drawing;
         (drawing.job, drawing.due, drawing.level) = (Some(mesh), false, level);
         Ok(())
@@ -1616,7 +1618,7 @@ impl Replica {
             }
         }
         if self.tables.entries[index].drawing.due {
-            self.list(u32::try_from(index).expect("the window is small"));
+            self.list(u32::try_from(index).expect("the held volume is small"));
         }
     }
 
@@ -1687,7 +1689,7 @@ impl Replica {
                 let due = entry.resident.is_some() && relit.is_some_and(|(low, high)| (low..=high).contains(&y));
                 entry.drawing.due |= due;
                 if std::mem::take(&mut entry.drawing.awaits_columns) || due {
-                    self.list(u32::try_from(index).expect("the window is small"));
+                    self.list(u32::try_from(index).expect("the held volume is small"));
                 }
             }
         }
@@ -1824,7 +1826,7 @@ mod tests {
         replica_of(&SPEC)
     }
 
-    /// Room for a window that reaches one chunk each way, with three chunks kept behind it.
+    /// Room for a held volume that reaches one chunk each way, with three chunks kept behind it.
     const VIEW_DISTANCE_SPEC: MorkSessionSpec =
         MorkSessionSpec { resident_chunks: 30, spare_slots: 1, actors: 0, columns: 30, mesh_pages: 8 };
 
@@ -2251,19 +2253,20 @@ mod tests {
     }
 
     #[test]
-    fn the_window_follows_the_view_distance_and_lets_go_the_farthest_when_it_is_out_of_room() {
+    fn the_held_volume_follows_the_view_distance_and_lets_go_the_farthest_when_it_is_out_of_room() {
         let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
         replica.look_from(ORIGIN, MorkViewDistance::cube(1)).expect("the view distance fits");
         replica.advance();
         assert_eq!(wanted(&replica), cube(ORIGIN, 1));
         assert_eq!(replica.stats().view_distance_chunks, 27);
 
-        // A step along x: nine chunks come into the window, and three entries are free for them.
+        // A step along x: nine chunks come into the view distance, and three entries are free for
+        // them.
         let stepped = ChunkPos::new(1, 0, 0);
         replica.look_from(stepped, MorkViewDistance::cube(1)).expect("the view distance fits");
         replica.advance();
         let held = wanted(&replica);
-        assert!(cube(stepped, 1).iter().all(|pos| held.contains(pos)), "the window is wanted whole");
+        assert!(cube(stepped, 1).iter().all(|pos| held.contains(pos)), "the view distance is wanted whole");
         assert_eq!(
             held.len(),
             VIEW_DISTANCE_SPEC.resident_chunks as usize,
@@ -2315,7 +2318,7 @@ mod tests {
         assert_eq!(
             narrow.look_from(ORIGIN, MorkViewDistance::cube(1)),
             Err(TooWide),
-            "the window is lit from 25 columns"
+            "the held volume is lit from 25 columns"
         );
     }
 

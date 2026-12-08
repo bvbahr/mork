@@ -197,11 +197,11 @@ pub struct MorkPumpLimits {
     pub events: u32,
     /// Jobs the workers finished, taken.
     pub completions: u32,
-    /// Chunks wanted or let go as the window follows the view distance.
+    /// Chunks wanted or let go as the held volume follows the view distance.
     pub view_distance_changes: u32,
-    /// Chunks of the window looked at, whether wanted then or found held: once the view distance
-    /// moves,
-    /// the walk from its centre finds most of the window held before it finds what is new.
+    /// Chunks of the view distance looked at, whether wanted then or found held: once the view
+    /// distance moves, the walk from its centre finds most of the view distance held before it
+    /// finds what is new.
     pub view_distance_looks: u32,
     /// Chunks held looked at again once the view distance has moved, for the level each is meshed
     /// at and for what the view distance is said to hold.
