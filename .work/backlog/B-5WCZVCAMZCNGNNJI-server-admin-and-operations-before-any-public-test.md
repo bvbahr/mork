@@ -9,3 +9,4 @@ A server anyone can join needs a config file, an allowlist and bans, admin inten
 
 ## Notes
 From the founding review's negative space (riff review-1, Lens 3), never recorded until the records sweep of 2026-12-08. Before the first public test; the desk (server/src/desk.rs) is the operator's channel today.
+- identity: an operator allowlist is also the longer-term bound on who may create a character; keep_character_after_s only slows a flood of fresh keys.
