@@ -25,7 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Starts once slice/fit and slice/content are on main. Also from the owner's sheet (2026-12-08): PILLARS' check-before-commit sentence says 'once setup ran; CI enforces' and mise run setup sets core.hooksPath .githooks (pending the owner's answer on local check cost in worktrees); PILLARS.md:50 'every commit keeps .work/ current' follows AGENTS.md's ruling (a branch edits only its own unit's documents).
+Starts once slice/fit and slice/content are on main. From the owner (2026-12-08): PILLARS' check-before-commit sentence says the hook runs where a clone enables it (git config core.hooksPath .githooks, as the hook's header says) and CI is the gate; on rob1 CI is the gate and the hook stays off, so setup does not set it. PILLARS.md:50 'every commit keeps .work/ current' follows AGENTS.md's ruling (a branch edits only its own unit's documents).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
