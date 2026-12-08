@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -96,11 +96,11 @@ The lead's review and merge; CI on the branch is green. The owner's rulings (202
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: an overdue input that carries a build keeps its place in the player's queue (`server/src/pilot.rs#receive`), but `input_room` (`server/src/sim.rs`) sizes the queue for one overdue input; a burst of overdue builds from a stalled client fills it and the rest are refused as for a full queue. Size the room for it, or say why refusing them is right.
-- [ ] backlog: an attack wind-up longer than the clip's `hit_at` hits at `hit_at`, before the wind-up ends (`core/src/actors/compose.rs#attack_clip_time`). The comments now say so; if the wind-up is meant to hold the hit back, the clip should wait instead.
-- [ ] backlog: the windowed client accepts `--crash-test` and ignores it (`client/src/launch.c`); refuse it there, or move it out of the shared options (R1 B5's other fix).
-- [ ] decision: a UI button's `id` is optional, as the host names an id-less button by its path (`client/src/ui_tree.c`), and `content/ui/types.luau` now says so (R1 G9); the lead to confirm or reverse.
-- [ ] perf: no performance surface: comment, doc and message changes only, and one private field renamed.
+- [x] backlog: an overdue input that carries a build keeps its place in the player's queue (`server/src/pilot.rs#receive`), but `input_room` (`server/src/sim.rs`) sizes the queue for one overdue input; a burst of overdue builds from a stalled client fills it and the rest are refused as for a full queue. Size the room for it, or say why refusing them is right. → B-JJEYQYX6YGNPH5B3
+- [x] backlog: an attack wind-up longer than the clip's `hit_at` hits at `hit_at`, before the wind-up ends (`core/src/actors/compose.rs#attack_clip_time`). The comments now say so; if the wind-up is meant to hold the hit back, the clip should wait instead. → B-MMTFZ3LIG2S426CI
+- [x] backlog: the windowed client accepts `--crash-test` and ignores it (`client/src/launch.c`); refuse it there, or move it out of the shared options (R1 B5's other fix). → B-XCZPWK7FPDMTRAYQ
+- [x] decision: a UI button's `id` is optional, as the host names an id-less button by its path (`client/src/ui_tree.c`), and `content/ui/types.luau` now says so (R1 G9); the lead to confirm or reverse. → D-MFPLED3C5NFV6EVX
+- [x] perf: no performance surface: comment, doc and message changes only, and one private field renamed.
 
 ## Log
 - 2026-12-08 initialized
@@ -113,3 +113,4 @@ The lead's review and merge; CI on the branch is green. The owner's rulings (202
 - 2026-12-08 capi: C1's lib.rs sentence, C6, B4, E20's ffi.rs, F1, F2, F4, F6, F10 (5e90b9d)
 - 2026-12-08 client, content and tools: the dead ids, C7's tools/assets, B2's tools/content, B5, G1-G9, R2 F1-F4 (809aaa3); CI green on it (3a37812)
 - 2026-12-08 the Fable review approved; its fixes: PILLARS says documents where it means a branch's, MorkView.trust's doc names forget, protocol.rs's trailing bytes, three nits and four re-wrapped paragraphs
+- 2026-12-08 phase execute → finalize
