@@ -115,3 +115,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: merged task/review-doc-fixes (8325d09) and closed it; merge 2 of 3 since the review at 50f3a70
 - 2026-12-08 drive: merged task/ci-timeouts (39c7445) and closed it; merge 3 of 3 since the review at 50f3a70: overarching review 3 due
 - 2026-12-08 drive: overarching review 3 at 55ec36f (review-overarching-2026-12-08c.md beside shared-world); the count restarts: 0 of 3 since the review at 55ec36f; its rob1 run void (outside load 15), re-run waits for a quiet host
+- 2026-12-08 drive: merged task/doll-load's step 1 (B-PNP4's first half); merge 1 of 3 since the review at 55ec36f
