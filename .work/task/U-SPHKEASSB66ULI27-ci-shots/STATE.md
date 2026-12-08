@@ -34,13 +34,19 @@ scenario and the crowd in the suite itself (B-ZMJ5UBTQ43G7MLIE); the windows job
 - Timeouts follow the rule above `jobs:` in ci.yml (L-KOS7KNWLXVIYVDF3).
 
 ## Next
-Dispatch ci.yml on the artifact rooted at the run folder and fetch its shots with ci-shots.sh.
+Review, then merge by the lead.
 
 ## Evidence
 - Run 48155309428 (https://github.com/roobie/mork/actions/runs/48155309428), green on linux and windows, warm:
   Scenes 43 s (doll-close, 165 frames, 4 untimed; crowd 30 actors, 296 frames, 4 untimed; llvmpipe under Xvfb),
   Keep the shots 2 s, 28 PNGs. The linux job took 9.8 min. The upload's root was the build folder, so every
   path carried the checkout's hash folder; the next commit roots it at the run folder.
+- Run 48158376265 (https://github.com/roobie/mork/actions/runs/48158376265), green on linux (9.1 min, warm) and
+  windows: artifact `shots-linux` rooted at the run folder, 28 PNGs. `scripts/ci-shots.sh 48158376265 <folder>`
+  fetched them into <folder>/shots-linux/ (crowd.png, crowd-viewpoints/, doll-close.png, doll-close-viewpoints/,
+  window-smoke.png, window-smoke-viewpoints/, window-ui-*.png, window-ui-shots/), 98 MB, in about four minutes from
+  rob1. The doll close up and the crowd's near viewpoint were looked at: the doll stands, the crowd's dolls and mobs
+  are drawn.
 - Timeout: linux 23 → 24 min, the cold bound (1.5 × (14.9 + 0.75) min); 2× the warm run is 19.6 min.
 
 ## Harvest
@@ -50,6 +56,12 @@ Dispatch ci.yml on the artifact rooted at the run folder and fetch its shots wit
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: shrink the shots: 28 PNGs come to 98 MB, mostly full-size 2560x1440 software-drawn frames, and take
+  minutes to fetch; a shot size from content for CI, or keeping only the viewpoints, would cut it.
+- [ ] backlog: B-ZMJ5UBTQ43G7MLIE is half met: doll-close and a 30-actor crowd now draw on CI in the Scenes step, a
+  red draw path fails the run before merge; the frame scenario still runs only on rob1, and none of it is in the suite.
+- [ ] perf: none; the Scenes step draws under llvmpipe and judges no refresh, so its numbers measure nothing of the
+  GPU (D-NBONQOCRU2UWE2FN). It adds 0.75 min to the linux job, recorded against its timeout.
 
 ## Log
 - 2026-12-08 initialized
