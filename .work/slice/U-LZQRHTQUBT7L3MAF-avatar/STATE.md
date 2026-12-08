@@ -19,11 +19,14 @@ success_criteria:
 Players are drawn as skelly-assets' player doll (D-L5Z3CAXLHO5IQNRE), animated by what they do, and each player sees their own full body in first person.
 
 ## Scope
-In: the tasks of DESIGN.md, in order: 0 datagram ceiling (done), 1 doll-load, 2 doll-mesh, 3 locomotion, 4 pitch, 5 action, 6 first-person, 7 measure; 1 starts once slice/content is on main (it reshapes kinds).
+In: the tasks of DESIGN.md, in order (PLAN.md): 0 datagram ceiling (done), 1 doll-load, 2 doll-mesh, 3 locomotion, 4 pitch, 5 action, 6 first-person, 7 measure; task 1 takes in B-PNP4AKH5PAA6JZVW (one assets type, the release check per kind).
 Out: dressing (a later slice), mouse look, third-person view, the downlink budget (B-2A7BOWBMRMBGMAOP).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Slice/content is on main: each kind's entry holds its habitus and its model, `pack/name`, both tuning (D-X2RP3UPR2HQ62XAI, `core/src/content/{actors,habitus}.rs`); the player kind is `content/packs/mork.body.libsonnet`'s, drawn as the shambler, eye height 1.6.
+- The core reads mobs only, by skelly-assets' layout (`KindFiles::in_pack`); the doll needs a rig reader and an assembler in the core (D-L5Z3CAXLHO5IQNRE, amended 2026-12-08), and the release manifest at load (DESIGN section 0).
+- Must stay true: one table and one instanced draw per kind (D-BRIC4XEFD4VCJ7SO, L-DKE6PW55RUZ5O5UH); state not events on the wire (D-X64KZJS6PXJEYSZI); the C client never parses content; the suite under its budget.
+- Resources: skelly-assets v0.16.0 (the pin) and issues 497-499 asked of it; skelly's first-person body as prior art; rob1 for measurement.
 
 ### Origin
 Promoted from backlog: B-WLWEKLYAZ3VRUC53 A player avatar: the skelly player doll, animated by what the player does
@@ -32,18 +35,18 @@ Promoted from backlog: B-WLWEKLYAZ3VRUC53 A player avatar: the skelly player dol
 Players are drawn as the shambler stand-in; the two-player session of slice 13 should show real players.
 
 ### Notes
-Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5IQNRE). Proposed as a shared-world slice after content (which keys the player kind's model and body) and before 13: the player kind's own model; animation states (idle, walk, jump, dig, place) driven by server movement and builds, the same on every client; first-person body or arms; eight-player budget on rob1. Out: held items (slice 10), a third-person camera unless the owner wants one. Open for the owner: arms only or full body in first person; third-person view; any clips to request from skelly-assets.
+Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5IQNRE). Proposed as a shared-world slice after content (which keys the player kind's model and body) and before 13: the player kind's own model; animation states (idle, walk, jump, dig, place) driven by server movement and builds, the same on every client; first-person body or arms; eight-player budget on rob1. Out: held items (slice 10), a third-person camera unless the owner wants one. Settled since: the full body in first person (criterion 3), no third-person view (Scope), clips requested of skelly-assets (497-499, Evidence).
 
 
 ## Next
-Fold in before task 1 the second overarching review's avatar items (review-overarching-2026-12-08b.md beside shared-world): part 2 item 8 (D-BRIC's amendment for the doll's clips, owner call: doll-clips) and item 9 (DESIGN §0's model against D-X2RP3UPR2HQ62XAI); part 2's unit-docs bullets for slice/avatar STATE and avatar DESIGN.md (habitus not body, the fired gate, the empty Harvest, +4 B, D-L5Z3's amended Why, habitus.rs, eye height 1.708 against the shipped 1.6, the tagged model form, the answered owner list); part 4 C5-C9.
+Held for the owner's doll-clips call (DESIGN section 1: content maps role to clip and D-BRIC4XEFD4VCJ7SO is amended, recommended; or code maps it). Task 1 (PLAN.md) is ready: its steps 1-6 do not depend on the call, so a coder may start them now; step 7 reads the map from the source the owner picks. Also open for the owner: the box height (1.85 recommended), and whether the slice closes on the interim jump and place clips.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Design pass (Opus, 2026-12-08): DESIGN.md. The player doll is five part models on a 50-bone rig with its own clips (doll.locomotion, doll.melee), not a mob: the core gains a rig reader, a doll assembler and a doll figure. Clips exist for idle, walk, run, jab; jump/fall/land/place missing. Locomotion derived per client from replicated state; pitch and action added to the wire (+3 B an actor). First person: the camera at the gameplay eye, the own body shifted so its eye sits on it, head and neck hidden by a per-row region mask. Estimates: 0.2 ms pump for 9 dolls, about 1 ms GPU.
+- Design pass (Opus, 2026-12-08): DESIGN.md. The player doll is five part models on a 50-bone rig with its own clips (doll.locomotion, doll.melee), not a mob: the core gains a rig reader, a doll assembler and a doll figure. Clips exist for idle, walk, run, jab; jump/fall/land/place missing. Locomotion derived per client from replicated state; pitch and action added to the wire (+4 B an actor after the review, 34 B). First person: the camera at the gameplay eye, the own body shifted so its eye sits on it, head and neck hidden by a per-row region mask. Estimates: 0.2 ms pump for 9 dolls, about 1 ms GPU.
 - Fable review of DESIGN.md (2026-12-08): build after amendments. Verified against v0.16.0 (manifest sha matches the pin): five parts on the 50-bone rig revision 15, no usable mob form (parts lack the COLOR_0/TEXCOORD_1 glb.rs needs), 14,914 triangles, clip speeds and strides, no jump/fall/land/place, wire 962 B ceiling and 31 -> 28 actors, QUIC floor 1150-1162 B. Must-amend: the shipped rig has no eye (only the bust's eye anchors, 1.708 m); three-axis anchoring floats the feet (run root 12.6 cm a stride, about 20 cm looking down), needs a vertical policy and a sole-height sweep; D-L5Z3CAXLHO5IQNRE's Why is false (a second rig, clip format and conformance set are needed); the near-plane test radius is the corner distance (~0.17 m); a path camera must not drag the own body (explicit nullable first-person eye). Should-amends on the mask, time base, datagram ceiling as its own first task, naming against Locomotion/ActorInput, content scope of presentation fields, fixtures, earlier measurement. Sheet revised (doll-form question added, shift-doll option removed); designer amending.
 - DESIGN.md amended per the review (2026-12-08): eye from the bust's eye anchors (1.708 m), request to export it; own body anchored horizontally, soles on the ground, camera up to ~0.21 m above the posed eye, sweep asserts sole height; near-plane test at the corner radius (expects near_m 0.05); an explicit nullable first-person eye in the pump; head and neck hidden by collapsing their palette bones (region mask deferred to dressing); one frame-dt clock, actions re-anchored per snapshot; derived motion replaces Locomotion, 'pitch layer', BREAK/PLACE tags, doll a figure variant in the one table; presentation-only fields in a client-local file; tasks 0 datagram, 1 doll-load, 2 doll-mesh, 3 locomotion, 4 pitch, 5 action, 6 first-person, 7 measure.
-- Owner's calls (avatar sheet, 2026-12-08): keep the doll, assembled in the core (D-L5Z3CAXLHO5IQNRE amended); content's eye height raised to the doll's 1.708 m with a test that they agree; clips requested from skelly-assets (issues 497 jump/fall/land, 498 place and dig, 499 the eye exported with the rig) and built meanwhile with the interims; pitch and action on the wire with the datagram ceiling from the transport; walk_speed stays 5 m/s, the run paced by distance (owner: the speed must be tunable, growing by skill later; backlogged); bare doll now, dressing a later slice. The name 'body' for content's per-kind movement, size, eye and reach is back with the owner (conflicts with the composer's Body, the skelly.body pack and the first-person own body).
+- Owner's calls (avatar sheet, 2026-12-08): keep the doll, assembled in the core (D-L5Z3CAXLHO5IQNRE amended); content's eye height raised to the doll's 1.708 m with a test that they agree; clips requested from skelly-assets (issues 497 jump/fall/land, 498 place and dig, 499 the eye exported with the rig) and built meanwhile with the interims; pitch and action on the wire with the datagram ceiling from the transport; walk_speed stays 5 m/s, the run paced by distance (owner: the speed must be tunable, growing by skill later; backlogged); bare doll now, dressing a later slice. The name for content's per-kind movement, size, eye and reach went back to the owner, who named it the habitus (D-X2RP3UPR2HQ62XAI).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -52,6 +55,16 @@ Fold in before task 1 the second overarching review's avatar items (review-overa
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-BRIC4XEFD4VCJ7SO amended for the doll's clips, if the owner picks A on doll-clips (the text is in the designer's report)
+- [ ] decision: D-BRIC4XEFD4VCJ7SO's fixture line, if task 1 finds no reference that poses the doll
+- [ ] decision: D-X64KZJS6PXJEYSZI gains the consequence that an actor's last build travels as state, its kind and age in ticks, not as an event (task 5)
+- [ ] decision: a kind's model is resolved in the pinned release manifest, as a mob or a doll, and mork no longer copies skelly-assets' layout (task 1)
+- [ ] decision: a kind drawn as a doll whose eye height is more than 1 cm from the doll's standing eye fails at load (task 2)
+- [ ] decision: D-L5Z3CAXLHO5IQNRE gains refs to the doll reader and assembler once they exist (tasks 1-2)
+- [ ] backlog: the crowd's direct actor calls (`mork_core_actor_set_locomotion`, `_start_attack`, `_start_flinch`, `_set_head_yaw`) leave the public header once the server drives mobs (slice 12); due before task 3 merges
+- [ ] backlog: hide the own head and neck in the eye pass only, not every pass, once slice 10's flashlight casts shadows from the eye
+- [ ] perf: open until task 7
 
 ## Log
 - 2026-12-07 initialized
+- 2026-12-08 the owner's avatar calls and the second overarching review's avatar items folded into DESIGN.md; PLAN.md written with task 1 ready; held for doll-clips
