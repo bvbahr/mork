@@ -79,10 +79,10 @@ jobs:
       - name: Pinned assets
         run: mise run assets -- --remote
       # The scenarios the suite leaves out, drawn for their shots on what the suite built and
-      # unpacked: the doll close up, the doll as another player stands it beside blocks of known size,
-      # and the crowd at 30 actors, enough for a shot; its 300-actor
-      # stress default stays on rob1. A failed draw fails the job, though the step is outside the
-      # suite and its budget; B-ZMJ5UBTQ43G7MLIE moves the scenarios into test.sh. Under the
+      # unpacked: the doll close up, the doll as another player stands it beside blocks of known
+      # size, and the crowd at 30 actors, enough for a shot; its 300-actor stress default stays on
+      # rob1. A failed draw fails the job, though the step is outside the suite and its budget;
+      # B-ZMJ5UBTQ43G7MLIE moves the scenarios into test.sh. Under the
       # software renderer frames.sh judges no refresh, but its check that the GPU timed all but 5%
       # of the frames holds: the doll, the tighter case, had 4 of 167 untimed (2.4%) in run
       # 48162525368.

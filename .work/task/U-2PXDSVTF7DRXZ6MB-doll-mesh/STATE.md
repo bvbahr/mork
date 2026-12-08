@@ -48,8 +48,8 @@ Owner answered standing-close = changes (proportions against the terrain). Diagn
 doll is as designed for D-IBHNQ4KHH6FS5FEP's 0.5 m voxel and stands on its floor in play; the close-up floated it
 about 25 to 33 m above terrain that lay 30 to 60 m off. CI on task/doll-proportions, then the grounded shots on a new
 sheet on mork's shelf with the owner's calls: the voxel's size, and the generated doors' 1.5 m against the 1.8 m box.
-Merged task/ci-shots (U-SPHKEASSB66ULI27) for its CI shots; that branch merges to main first. Eight-player animated
-proof remains slice task 7, not this 300-actor stress run.
+The scenarios run on ci-shots' mechanism, now on main. Eight-player animated proof remains slice task 7, not this
+300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -102,12 +102,21 @@ proof remains slice task 7, not this 300-actor stress run.
   (server/tests/doll.rs#a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box).
 - Grounded shot: scripts/doll-grounded.sh (content/sets/doll-grounded.jsonnet) has a headless player join first and
   land on a level pad of the shipped seed, voxel column (-29, -48), terraces one and two voxels up along -x; the
-  windowed client draws it from eye height (1.708 m) 4 and 5 m off, in CI's Scenarios step.
+  windowed client draws it from eye height (1.708 m) 4 and 5 m off, in CI's Scenarios step. One `frames_set` runs the
+  server and both clients on the set (scripts/frames.sh). A crowd of none allocates room for one
+  (client/src/crowd.c#crowd_alloc): a portability fix, as C lets calloc(0) answer NULL and qsort and bsearch want
+  valid pointers; glibc answers non-NULL, so nothing failed.
 - CI green at 3b633af (origin/main be76cba merged): https://github.com/roobie/mork/actions/runs/48178522078; its shots
-  fetched with scripts/ci-shots.sh, doll-grounded-viewpoints/corner.png and side.png: the doll's feet on the grass of
-  the pad, the one- and two-voxel steps behind it. In side.png the doll stands nearer the camera and off its axis
-  (about 2.8 m deep, 2.7 m to the side, where 5 m on the axis was aimed); corner.png puts it where it was aimed.
-  Not explained yet; the grounding holds in both.
+  fetched with scripts/ci-shots.sh. corner.png: the doll's feet on the grass of the pad, the one- and two-voxel steps
+  behind it. side.png drew the doll 2.8 m from where it stands: a client defect. The visit left the session on the
+  frame it turned playable, which is the frame the camera's path starts, so the actors were never pumped again and
+  every later viewpoint drew the first viewpoint's eye-relative placements (an offset of (-2.8, -0.8, -2.8) m, the
+  corner's eye to the side's). doll-close's side.png showed no doll for the same reason.
+- The fix: a visit that has heard its ticks stays while its client says so, its time limit no longer running
+  (client/src/visit.h#Visit `stays`); the windowed client keeps the session while it draws actors and its camera flies
+  the path (client/src/window_main.c#stays_for_path). frames_run fails a run with a viewpoint shot after the session
+  ended (scripts/frames.sh); window-smoke, with no actors, still shoots its viewpoints after the session, so terrain
+  culling without one stays tested.
 
 ## Harvest
 - [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
@@ -115,7 +124,8 @@ proof remains slice task 7, not this 300-actor stress run.
 - [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
 - [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
 - [ ] backlog or owner: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; on the standing-close sheet.
-- [ ] backlog: crowd.c spawns its actors at the visit centre chunk's corner, ungrounded; shots of it float.
+- [x] backlog: B-CIRWSNYZCCMJIJB7 notes that frames_watched is the first half of its walker/watcher mechanism, and that
+  doll-close retires once the scripted walker gives grounded gait evidence.
 - [x] backlog: layout-aware bundle preparation recorded as B-YJRF3UB7MTJKWC56. Localhost SSH authentication is a host prerequisite for further formal deploy measurements, not a code fallback to add.
 
 ## Log
@@ -132,3 +142,4 @@ proof remains slice task 7, not this 300-actor stress run.
 - 2026-12-08 standing-close: a test holds the drawn doll's soles on the floor it stands on and its height to the box (server/tests/doll.rs)
 - 2026-12-08 standing-close diagnosed: scale as designed, the close-up floated; the grounded shot (scripts/doll-grounded.sh) on CI, over task/ci-shots
 - 2026-12-08 CI green at 3b633af; the grounded shots fetched
+- 2026-12-08 review (Fable): side.png was the client drawing actors from a session it had left; the windowed client keeps the session until its path is flown; one frames_set; one EXIT trap owner (stop_on_exit)

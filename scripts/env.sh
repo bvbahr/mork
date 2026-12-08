@@ -46,6 +46,15 @@ server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
 # The optimised world scenarios are a third artefact, with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 
+# stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so; the
+# one owner of the script's EXIT trap among the helpers here.
+stopped_on_exit=""
+stop_on_exit() {
+    stopped_on_exit="$stopped_on_exit $1"
+    # shellcheck disable=SC2086 # the list is words
+    trap 'kill $stopped_on_exit 2> /dev/null || true' EXIT
+}
+
 # server_start <log> [seconds [set [sessions]]]: starts the Linux server on a free local port, logging
 # to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
 # has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
@@ -63,7 +72,7 @@ server_start() {
             --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
     fi
     server_pid=$!
-    trap 'kill "$server_pid" 2> /dev/null || true' EXIT
+    stop_on_exit "$server_pid"
     address=$(server_log_address "$1") && return 0
     echo "the server did not start" >&2
     cat "$1" >&2

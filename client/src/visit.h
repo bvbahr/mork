@@ -54,6 +54,11 @@ typedef struct Visit {
     bool first_chunk;
     bool near_meshed;
     bool playable;
+    /* Whether the visit has heard the ticks it listens to and can play: the waits on the server are over. */
+    bool heard;
+    /* Set by the client that drives the visit, for as long as it still draws from the session: a visit that
+       has heard its ticks keeps the session, and the time limit, which is for the waits, no longer runs. */
+    bool stays;
     /* The session's block, while the client has given it to the core or not yet freed it. */
     void *session_block;
     uint64_t session_bytes;

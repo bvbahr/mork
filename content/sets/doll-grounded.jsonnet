@@ -4,13 +4,14 @@
 // level pad of the shipped world's terrain seed, voxel column (-29, -48), whose top face is at -34.5 m, with
 // terraces one and two voxels higher from four and seven voxels along -x. Viewpoints are in world metres: the
 // doll's column centre is (-14.25, -23.75), and its eye 1.708 m over the pad is at -32.792 m.
+// These numbers hold for the base set's terrain seed and the doll's rig: a change to either moves them.
 local base = import 'base.jsonnet';
 local overlay = import '../lib/overlay.libsonnet';
 
 overlay.change(base, {
   'server.json': {
-    // The watched player's client is stopped, not ended, once the view is shot: its session is counted lost
-    // sooner, so the run does not wait the shipped while for it.
+    // The watched player's headless client has no orderly stop, so it is stopped once the view is shot: its
+    // session is counted lost sooner, so the run does not wait the shipped while for it.
     idle_timeout_ms: 2000,
     players: { spawn_x: -29, spawn_z: -48 },
   },

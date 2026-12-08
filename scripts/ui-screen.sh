@@ -21,18 +21,11 @@ cd "$here"
 stamp=$run_dir/ui-screen.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
-skewed=$(content_dir skewed)
 server_log=$run_dir/ui-screen-server.log
-server_log_fresh "$server_log"
 # Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
 # start's slack.
 guard=$((frames_guard_base_seconds + 2 * frames / 30))
-server_key=$(server_data "$server_log")
-timeout "$guard" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$skewed" \
-    --data "$server_key" > "$server_log" 2>&1 &
-server_pid=$!
-trap 'kill "$server_pid" 2> /dev/null || true' EXIT
-address=$(server_log_address "$server_log") || { echo "the server did not start:" >&2; cat "$server_log" >&2; exit 1; }
+server_start "$server_log" "$guard" skewed
 
 log=$run_dir/ui-screen-client.log
 fail() {

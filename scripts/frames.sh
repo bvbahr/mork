@@ -13,10 +13,14 @@
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it, and
 # its stamp says so. A software renderer on a real display is refused too.
 #
-# Two settings, set before the call, change the run's world: frames_server_set names the content set the
-# server runs on (base by default), and frames_watched=1 has a headless player join first, idle where the
-# server spawns it, so that the windowed client draws it as another player; it is stopped once the
-# windowed client is done, and the server waits for its session to be counted lost.
+# Two settings, set before the call, change the run's world: frames_set names the content set the server
+# and every client of the run take (base by default), and frames_watched=1 has a headless player join first,
+# idle where the server spawns it, so that the windowed client draws it as another player. The headless
+# client has no orderly stop: it is stopped once the windowed client is done, and the server waits for its
+# session to be counted lost after the set's idle_timeout_ms.
+#
+# Every viewpoint is shot while the session is held: the actors are placed about the camera's eye by the
+# session's pump, which a shot after the session ended would not show.
 
 # Enough frames at any refresh rate for the 99th percentile to rest on more than a handful.
 frames_standing_ticks=600
@@ -86,15 +90,15 @@ frames_watched_ticks=1000000
 
 # frames_watched_join: starts the watched headless player against the server at $address, and returns
 # once it has joined, so that it takes the first seat. Sets frames_watched_pid; it is stopped when the
-# script exits, with the server.
+# script exits.
 frames_watched_join() {
     frames_watched_log=$run_dir/$frames_name-watched.log
     frames_watched_player=$(player_folder "$frames_watched_log")
     rm -rf -- "$frames_watched_player"
-    timeout "$frames_guard" "$(client_binary linux)" --content "$(content_dir base)" --player "$frames_watched_player" \
+    timeout "$frames_guard" "$(client_binary linux)" --content "$frames_content" --player "$frames_watched_player" \
         --ticks "$frames_watched_ticks" "$address" > "$frames_watched_log" 2>&1 &
     frames_watched_pid=$!
-    trap 'kill "$frames_watched_pid" "$server_pid" 2> /dev/null || true' EXIT
+    stop_on_exit "$frames_watched_pid"
     for _ in $(seq "$((frames_watched_join_seconds * 10))"); do
         grep -q '^joined: ' "$frames_watched_log" && return 0
         kill -0 "$frames_watched_pid" 2> /dev/null || break
@@ -120,9 +124,10 @@ frames_run() {
     "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
     frames_guard=$((frames_guard_base_seconds + frames_ticks))
+    frames_content=$(content_dir "${frames_set:-base}")
     frames_sessions=1
     [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
-    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "${frames_server_set:-base}" "$frames_sessions"
+    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "${frames_set:-base}" "$frames_sessions"
     [ "${frames_watched:-0}" != 1 ] || frames_watched_join
 
     frames_client_log=$run_dir/$frames_name-client.log
@@ -139,7 +144,7 @@ frames_run() {
     mkdir -p "$frames_viewpoints"
     frames_status=0
     window_client "$frames_client_log" "$frames_guard" --ui-clicks trust --ticks "$frames_ticks" --shot "$run_dir/$frames_name.png" \
-        --viewpoint-shots "$frames_viewpoints" "$@" "$address" || frames_status=$?
+        --viewpoint-shots "$frames_viewpoints" --content "$frames_content" "$@" "$address" || frames_status=$?
     if [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
@@ -159,6 +164,9 @@ frames_run() {
     done
     set +f
     IFS=$frames_old_ifs
+    grep -q '^shot: viewpoint ' "$frames_client_log" || frames_fail "the client shot no viewpoint"
+    ! grep -q '^shot: viewpoint .*, session ended$' "$frames_client_log" \
+        || frames_fail "a viewpoint was shot after the session ended, its actors placed about an earlier eye"
 
     # `timing gpu [gpu timer]: ... <counted> counted` and `untimed gpu frames: <untimed> of <frames>`.
     frames_gpu_counted=$(awk '/^timing gpu \[/ { print $(NF - 1) }' "$frames_client_log")

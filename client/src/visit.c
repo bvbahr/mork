@@ -29,6 +29,7 @@ static void begin(Visit *visit)
     visit->first_chunk = false;
     visit->near_meshed = false;
     visit->playable = false;
+    visit->heard = false;
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
     visit->joined = false;
@@ -311,6 +312,10 @@ static void listen_step(Visit *visit, const MorkView *view)
     if (view->ticks_received < visit->ticks_wanted || !visit->playable) {
         return;
     }
+    visit->heard = true;
+    if (visit->stays) {
+        return;
+    }
     visit_log(visit, "heard %" PRIu64 " ticks, up to server tick %" PRIu64 ", holding %" PRIu32 " chunks",
               view->ticks_received, view->last_server_tick, view->world.chunks_resident);
     if (mork_core_session_end(visit->core) != MorkResult_Ok || mork_core_disconnect(visit->core) != MorkResult_Ok) {
@@ -330,8 +335,10 @@ void visit_step(Visit *visit)
         return;
     }
     /* The time limit is for the waits on the server and on the player's files: the player answers
-       in their own time. */
-    if (visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST && now_ms() > visit->deadline_ms) {
+       in their own time, and a visit that has heard its ticks waits on nothing while it stays. */
+    bool waiting = visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST
+                && !(visit->stage == VISIT_LISTEN && visit->heard);
+    if (waiting && now_ms() > visit->deadline_ms) {
         if (visit->stage == VISIT_FORGET) {
             unforgotten(visit, " in time");
         } else {
