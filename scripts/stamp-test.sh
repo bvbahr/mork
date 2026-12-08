@@ -1,7 +1,8 @@
 #!/bin/sh
 # Proves that the stamp's enforcement bites: each way a stamp can be wrong must make stamp.sh fail,
 # and the line the client prints for its GPU must be one the stamp accepts. Then that the suite's
-# judgement of its own run (budget.sh's budget_judge) voids each run that does not count.
+# judgement of its own run (budget.sh's budget_judge) voids each measured run that does not count,
+# and leaves an unmeasured one unjudged.
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"

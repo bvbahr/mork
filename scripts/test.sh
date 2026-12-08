@@ -1,8 +1,7 @@
 #!/bin/sh
-# The suite: Rust unit and scenario tests, the UI mods' type check, then the C client against a
-# real server and the UI host on its hostile scripts, plain and under ASan+UBSan. MORK_WINE=1 adds
-# the Windows build under wine, which needs wine installed. Everything is built first, outside the
-# time budget. Which steps the budget holds depends on where the suite runs:
+# The suite: the steps below, each named where it runs. MORK_WINE=1 adds the Windows build under
+# wine, which needs wine installed. Everything is built first, outside the time budget. Which steps
+# the budget holds depends on where the suite runs:
 # - Off CI, the run carries a stamp, and only a measured run has its time judged against
 #   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on rob1, the reference
 #   machine: at each overarching review and each milestone measure, the lead runs

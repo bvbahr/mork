@@ -1,10 +1,11 @@
 #!/bin/sh
 # Builds the core, its header, the server and the clients: `build.sh [linux|asan|windows]`.
 #   linux    zig cc, glibc floor from env.sh
-#   asan     system gcc with ASan+UBSan, headless client only: zig cc ships UBSan but cannot
+#   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
-# Client outputs: `client` (headless) and, except under asan, `client-window` (sokol). The build also
+# Client outputs: `client` (headless) and `ui-test` in every variant, `client-window` (sokol) except
+# under asan, and the server's `world-test` under linux. The build also
 # records the code it was made from beside the client and the server, which the stamps of the runs
 # name (stamp.sh); a build that does not finish leaves none.
 set -eu
