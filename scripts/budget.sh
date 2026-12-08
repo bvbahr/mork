@@ -71,7 +71,7 @@ budget_finish() { budget_hold "$1" "$budget_spent" "$2"; }
 # nothing. A lock taken by a flock(1) that has since exited, as `exec 9> <file>; flock 9` takes it in
 # the caller's shell, is listed under that flock's pid, so it reads as none. /proc/locks names the
 # file by the device of its file system and its inode: the device stat reports is that one on ext4,
-# where rob1 keeps the lock, but not on a btrfs subvolume, where every lock would read as none.
+# where the build host keeps the lock, but not on a btrfs subvolume, where every lock would read as none.
 budget_lock_held() {
     budget_lock_file=$(stat -L -c '%Hd %Ld %i' "$1" 2> /dev/null | awk '{ printf "%02x:%02x:%s", $1, $2, $3 }')
     [ -n "$budget_lock_file" ] || { echo none; return; }
@@ -162,9 +162,9 @@ budget_wait_quiet() {
 # budget_stamp_end <stamp> <pid> <status> <client log> <render path>: ends a run's stamp for its
 # judgement, <status> being the one the run would exit with. A run that drew names the GPU its
 # client logged and the render path; a run that failed before its client named a GPU drew nothing
-# it can name, and is stamped as headless. A stamp refused for an unknown CPU governor is the
-# machine's doing, which budget_judge weighs; any other failure to end it is the run's own, and fails
-# this.
+# it can name, and is stamped as headless. A stamp refused for an unknown CPU governor or power line
+# is the machine's doing, which budget_judge weighs; any other failure to end it is the run's own,
+# and fails this.
 budget_stamp_end() {
     if [ "$3" -eq 0 ] || grep -qs '^gpu ' "$4"; then
         set -- "$1" "$2" draws "$4" "$5"
@@ -172,9 +172,11 @@ budget_stamp_end() {
         set -- "$1" "$2" headless
     fi
     "${here:?budget_stamp_end needs env.sh}/scripts/stamp.sh" end "$@" && return 0
-    case $("$here/scripts/stamp.sh" part "$1" governor) in
-        unknown*) return 0 ;;
-    esac
+    for budget_machine_part in governor power; do
+        case $("$here/scripts/stamp.sh" part "$1" "$budget_machine_part") in
+            unknown*) return 0 ;;
+        esac
+    done
     echo "the run could not end its stamp" >&2
     return 1
 }

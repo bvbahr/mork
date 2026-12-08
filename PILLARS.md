@@ -95,11 +95,20 @@ so that a moved tag, a changed download or a content edit that outruns the pin i
 surprise in play; a moved tag is caught by `fetch --remote`, which CI runs. Downloads are cached by
 digest (`tools/assets`), so a hit needs no network and one release never overwrites another's files.
 
+## One reference machine
+
+A number means something only beside the machine it ran on, so every performance budget of the
+game is judged on one machine, the reference machine, and a measurement taken anywhere else is a
+data point, not a judgement; the suite's time is the cycle's, judged where the cycle runs (below). Records, docs and code call it by that term and never by its name, which `AGENTS.md`'s
+Drive alone gives, so that moving it is one edit there and a decision, not a sweep. A measurement
+runs there from a bundle built on the build host (`scripts/deploy.sh`), under the machine's
+measurement lock, and its stamp says what the machine was doing (`scripts/stamp.sh`).
+
 ## The cycle stays lean
 
 A suite that is long is run less, so the suite has a budget that counts the tests and not the builds
 before them. A time means something only beside the load it ran under, so the whole suite is judged
-on rob1, the reference machine, at each overarching review and each milestone measure. Only a
+on the build host, where the cycle runs, at each overarching review and each milestone measure. Only a
 measured run's time is judged. It waits for a quiet host before it starts, and one whose conditions
 make its time or its failure mean nothing is void and run again. A shared runner's speed swings the
 software-drawn steps most, so CI's budget leaves them out and holds the rest, and a slow runner
