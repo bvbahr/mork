@@ -14,14 +14,25 @@ success_criteria:
 # task/validate-one-way
 
 ## Purpose
-Content values say they are invalid in one shape: a `validate` method returning `Result<(), String>`, composed with `?`, the caller adding where the value sits. One way of doing one thing is a pillar.
+Content values say they are invalid in one shape, and "check" stays the pump's word: a content struct validates itself with `validate(&self) -> Result<(), String>`, a check against another value is `validate_against_<that>`, a bare value has a free `validate_<noun>`, and the caller adds where the value sits. One way of doing one thing is a pillar.
 
 ## Scope
-In: `fault()` on `MorkBlockTable`, `MorkShape` and `MorkWorldgen` becomes `validate`; `check_pump_limits` becomes `MorkPumpLimits::validate`; `check_remote_easing` becomes `MorkRemoteEasing::validate`, which needs the two easing values as one `repr(C)` struct (`world.remote_easing` in `client.json`, `MorkSettings::remote_easing`, `MorkConfig::remote_easing`); `check_player_text` becomes `PlayerText::validate` on a newtype the decline and start-failure texts hold; `check_for_tick` becomes `validate_against_tick`; `entry_key` and `file_name` become `validate_entry_key` and `validate_file_name`; `ranged` folds into a generic `between`; `capi/src/state.rs` and `server/src/server.rs` chain the checks with `and_then`.
-Out: other `check_*` methods of the same kind (Harvest); records whose refs name the old symbols, which the lead edits on main.
+In:
+- `fault()` becomes `MorkBlockTable::validate`, `MorkShape::validate` (naming its own fields; callers add `shape.`) and `MorkWorldgen::validate_against_blocks`.
+- `check_pump_limits` becomes `MorkPumpLimits::validate`.
+- `check_remote_easing` becomes `MorkRemoteEasing::validate`. The two easing values are a data clump of the same standing as `MorkPumpLimits` and `MorkHabitus`, so they become one `repr(C)` record through `client.json` (`world.remote_easing`), `MorkSettings` and `MorkConfig`. The key moves once, to its final name: `blend_per_s`, as `stream_kbit_per_s` (B-FJ3OAWGDSWTJT5DB), and `carry_ms`.
+- `check_player_text` becomes the free `validate_player_text`, as `validate_entry_key`; the texts stay `String`.
+- `check_for_tick` becomes `validate_against_tick`; `entry_key` and `file_name` become `validate_entry_key` and `validate_file_name`; `ranged` folds into one generic `between`.
+- `check_kinds` becomes `DollsContent::validate_against_actors`, `UiContent::check_source` the free `validate_script_source`, `Doll::check_eye` `validate_eye_height` (keeping `LoadError`).
+- The C API validates through `MorkConfig::validate`, thread ranges included, mapped once to `BadArgument`; the server validates in three `map_err(refused)?` lines.
+
+Out:
+- `capi/src/actors.rs#check_session`: it judges a session block's size against a spec, not a content value, and returns a `MorkResult`.
+- `turn_rate_degrees_per_second` in `dolls.json`, which spells the second out where the other keys abbreviate it (B-FJ3OAWGDSWTJT5DB).
+- Records and other units' docs whose refs name the old symbols: the lead edits them on main.
 
 ## Context & constraints
-A refactor: behaviour and error messages stay, but for the names that change (`world.remote_easing.blend_per_second`, `world.remote_easing.carry_ms`). The C ABI changes (`MorkConfig`, `MorkSettings`), so `MORK_API_VERSION` moves; the lead assigns the number (22 tentatively, as task/naming-calls-2 takes 21).
+A refactor: behaviour stays, and every message keeps its words but for the easing's key (`world.remote_easing.blend_per_s`, `world.remote_easing.carry_ms`). The C ABI changes (`MorkConfig`, `MorkSettings`), so `MORK_API_VERSION` moves; the branch carries 22, and the lead assigns the number at merge.
 
 ### Origin
 Promoted from backlog: B-62M65JDQVDYBTNON One way for content values to say they are invalid
@@ -40,14 +51,14 @@ From the overarching reviews of 2026-12-08 (part 3; the second's P10 widened it)
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on task/validate-one-way; then the lead fixes the record refs (Harvest), assigns MORK_API_VERSION, and finalizes.
+CI on the head after the Fable review's fixes; then the lead edits the records named in Harvest at merge, assigns MORK_API_VERSION, and finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- One shape: `rg '\bfault\(|check_pump_limits|check_remote_easing|check_player_text|check_for_tick|\branged\b|\bentry_key\b'` over the code finds none (the one `fault(` left is a local closure in `core/src/actors/doll.rs`). `MorkBlockTable::validate`, `MorkShape::validate`, `MorkWorldgen::validate`, `MorkPumpLimits::validate`, `MorkRemoteEasing::validate`, `PlayerText::validate`, `MorkHabitus::validate_against_tick`, `HabitusTable::validate_against_tick`, `validate_entry_key`, `validate_file_name`, and one generic `between` in `core/src/content/mod.rs`.
-- `capi/src/state.rs#footprint` and `server/src/server.rs#start` chain the checks with `and_then` into one `map_err`; `core/src/session.rs` reads `validate().is_ok()`.
-- CI: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) on the branch merged with origin/main at 1725724.
-- Messages: every one is kept word for word (the pump's and the easing's now say their field and the caller adds `pump.` and `world.remote_easing.`; the player texts' caller adds `the text for {what:?} is`), except the easing's, whose key moved to `world.remote_easing.{blend_per_second,carry_ms}`.
+- One shape: `rg '\bfault\(|check_pump_limits|check_remote_easing|check_player_text|check_for_tick|\branged\b|\bentry_key\b|\bfile_name\(|check_kinds|check_source|check_eye|remote_blend|blend_per_second'` over the code (not `.work`) finds only `file_name()` of `std` (`core/tests/doll.rs`, `core/src/net/trust.rs`) and a local closure `fault` in `core/src/actors/doll.rs`; `check_session` stays, as Scope says.
+- The C API: `capi/src/state.rs#validate` on `MorkConfig`, called once in `footprint` with one `map_err`; `server/src/server.rs#start` three `map_err(refused)?` lines; `core/src/session.rs` reads `validate().is_ok()` and `validate_against_blocks(table).is_ok()`.
+- Messages: the pump's, the easing's and the shape's methods name their own fields and the callers add `pump.`, `world.remote_easing.`, `shape.`, so the pump's and the shape's read as before; the player texts', the keys', the file names', the UI script's, the doll kinds' and the eye height's are unchanged.
+- Earlier CI: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) before the review's fixes.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,9 +67,8 @@ CI on task/validate-one-way; then the lead fixes the record refs (Harvest), assi
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: more checks of the same kind under `check_*`: `FiguresContent::check_kinds` (`core/src/content/figures.rs`, dolls after naming-calls-2), `UiContent::check_source` (`core/src/content/ui.rs`), `Doll::check_eye` (`core/src/actors/doll.rs`, returns `LoadError`); `capi/src/actors.rs#check_session` returns a `MorkResult` and may rightly differ
-- [ ] decision: a content value validates itself with a `validate` method returning `Result<(), String>` that names its own fields, the caller adding where it sits; a bare value (a key, a file name, a number) has a free `validate_*` or `between`/`within` helper; a value with context names it in the method (`validate_against_tick`)
-- [ ] backlog (records, lead on main): refs to fix: D-4SQBHPR4NLSROU5T `core/src/world/block.rs#fault` → `#validate` and its text `MorkBlockTable::fault` → `MorkBlockTable::validate`; D-H5IHV2IDAGC7ZF3S `core/src/content/client.rs#check_pump_limits` → `#MorkPumpLimits`; D-KXNRJ3JUHPPXMNEZ `core/src/content/mod.rs#entry_key` → `#validate_entry_key`
+- [ ] decision: one way to say a content value is invalid. (1) A content struct checks itself with `validate(&self) -> Result<(), String>`, no arguments; its message names only its own fields and the caller adds the prefix. (2) A check that needs another value is `validate_against_<that>(&self, that)`. (3) A bare value (a key, a file name, a text, bytes) has a free `validate_<noun>(what, value)` returning the whole message; numbers use `between` or `within`. (4) A typed bare value validates on construction through `serde(try_from)` and has no validate. (5) "check" is the pump's word and names no validation. (6) Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`). (7) C API entry points map any Err to `MorkResult::BadArgument`. Not a content value, so outside the rule: `capi/src/actors.rs#check_session`, which judges a session block's size. Why: one way of doing one thing (PILLARS); a data clump such as the easing pair takes a record of its own, as `MorkPumpLimits` and `MorkHabitus` do. refs: `core/src/content/mod.rs#Content`, `#between`, `#validate_entry_key`, `core/src/content/habitus.rs#validate_against_tick`
+- [ ] backlog (records, lead on main at merge): D-4SQBHPR4NLSROU5T line 12 `core/src/world/block.rs#fault` → `#validate`, line 25 `MorkBlockTable::fault` → `MorkBlockTable::validate`; D-H5IHV2IDAGC7ZF3S delete line 9 (`#check_pump_limits`; line 8 already names `MorkPumpLimits`); D-KXNRJ3JUHPPXMNEZ line 11 → `#validate_entry_key`; D-2A5WZM4ZFZPHHUAU line 10 `doll.rs#check_eye` → `#validate_eye_height`; B-BCBM5NPZW5TPH7GH line 14 `mod.rs#entry_key` → `#validate_entry_key`; B-I7UWNYQ6KRCGTOBA lines 8 and 12 `check_for_tick` → `validate_against_tick`; B-FJ3OAWGDSWTJT5DB lines 8 and 11: `remote_blend_per_second` is now `world.remote_easing.blend_per_s`, so drop it from the list, and add `turn_rate_degrees_per_second` (`dolls.json`), which spells out the second; B-GE4IO7DBECSNTNTK line 14 `check_kinds` → `validate_against_actors`; task/doll-mesh STATE line 23 `Doll::check_eye` → `Doll::validate_eye_height`
 - [ ] perf: none: a refactor of load- and start-time checks; no path a frame or a tick runs changed
 - [ ] process: the worktree guard refuses a Bash call that chains `cd` with git or a heredoc script; plain separate calls work
 
@@ -68,3 +78,4 @@ CI on task/validate-one-way; then the lead fixes the record refs (Harvest), assi
 - 2026-12-08 coded; merged origin/main at 1725724; MORK_API_VERSION 22 pending the lead's number
 - 2026-12-09 CI run 48178368854 failed to compile: generic between moved its bounds; T is Copy now. Targeted cargo test -p mork-core --lib content:: passes (32)
 - 2026-12-09 CI run 48182619282 green: linux 9m55s, windows 2m36s
+- 2026-12-09 the Fable review's fixes: merged origin/main (a334563), PlayerText dropped, check_kinds/check_source/check_eye renamed, validate_against_blocks, MorkConfig::validate, blend_per_s
