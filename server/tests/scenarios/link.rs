@@ -74,7 +74,8 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
 
     // The tick budget is a percentile: the loop's work fits it at p99 on the sim thread's CPU, and
     // the tick starts on time at the median. Both are read from histograms, not derived from a total
-    // and a maximum. Every tick's work is counted by the wall clock too.
+    // and a maximum. The sim's own waits, which that clock leaves out, are held beside it: no load
+    // waited for and no tick skipped. Every tick's work is counted by the wall clock too.
     let last = server.stop();
     assert_tick_budget(&last, TICK_HZ);
     assert_eq!(last.busy_wall.count(), last.ticks);

@@ -839,8 +839,9 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     }
 
-    // Joining holds every player while the ground around it comes in; the walk is judged on what
-    // it asks of the sim beyond that.
+    // Joining holds every player while the ground around it comes in; the walk's held steps are
+    // judged on what it asks of the sim beyond that. The tick budget holds the joins' loads, as the
+    // walk's, to none waited for.
     wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
     let start: Vec<_> = players.iter_mut().map(|player| player.player().position).collect();
     let before = server.stats();

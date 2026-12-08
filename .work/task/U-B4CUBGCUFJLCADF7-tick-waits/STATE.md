@@ -21,9 +21,10 @@ In: server/tests/support/mod.rs#assert_tick_budget holds `load_overruns` and `mi
 Out: changing the sim's waits themselves, or the content's load rate (B-2FX4KSGVN4YCPKWC); a rob1 measurement.
 
 ## Context & constraints
-- Every caller judged: none deliberately outruns loading. The generation threads take loads before any other job (server/src/generation.rs, Jobs::push), so the join storms (eight view distances at once, a join among seven) do not delay them; the eight walkers already assert `held_walking == 0` on the claim that the content's loads keep ahead of diverging walkers, which zero overruns makes exact. The edit-only and link scenarios load only what joining needs. So zero is the bound for all; no named exception.
+- Every caller judged: none deliberately outruns loading, so zero is the bound for all; no named exception. Zero overruns holds by throughput: 6 loads a tick on 2 generation threads (content/local/server.libsonnet) against a 2-period deadline (66 ms at 30 Hz), with a chunk's generation held to WORLD_WORK_P99_LIMIT (8 ms p99 release) by the world scenario (D-EPAZAW7B2F6GAWUE: a higher load rate makes overruns likelier). Loads go before answers (server/src/generation.rs, Queue::push), but a build already running is not preempted, so a load can wait one answer's build. The load rate itself is not settled: B-2FX4KSGVN4YCPKWC's sweep is open. The walkers' `held_walking == 0` is a separate claim, that the rate keeps ahead of diverging walkers.
+- `load_overruns == 0` is a new wall-time bound (a wall deadline, on threads sharing cores with the scenario's clients); noted on B-LCRKFUSRH743OFQ5 and in the decision.
 - `missed_ticks` was already held to zero by all nine world.rs callers, by hand after the helper; link.rs did not hold it. It still holds, and now lives in the helper.
-- The desk's lock: the sim's `Desk::take` is a try_lock and never waits; its `reply` locks against callers' brief queue operations. No counter sees it; a wait long enough to matter skips a period, which `missed_ticks` counts.
+- The desk's lock: the sim's `Desk::take` is a try_lock and never waits; its `reply` waits only on callers' queue pushes. No judged counter sees a shorter wait: `missed_ticks` counts only a tick that ends a whole period past due (server/src/sim.rs, Clock::end), about 66 ms at 30 Hz; lateness and busy_wall see it, reported only. So a desk wait is held under that threshold, short by construction.
 
 
 ## Next
@@ -50,3 +51,4 @@ Finalize: the criteria hold (Evidence).
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 assert_tick_budget holds load_overruns and missed_ticks to zero; D-CBCY4M2MH23FPM7A amended
 - 2026-12-08 CI green on linux and windows (run 48165987087)
+- 2026-12-08 review (Fable) wording fixes: the desk wait's real bound, why zero overruns holds, the new wall-time bound noted on B-LCRKFUSRH743OFQ5; ServerStats' report gap noted on B-2FX4KSGVN4YCPKWC
