@@ -43,14 +43,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
-      # Making the actor fixtures fetches and prepares skelly and skelly-assets, about two minutes and
-      # a gigabyte; the set depends only on what scripts/fixtures.sh keys a kept set on, which the key names.
-      - name: Locate node
-        run: echo "NODE_VERSION=$(mise exec -- node --version)" >> "$GITHUB_ENV"
+      # Making the actor fixtures fetches and prepares skelly and skelly-assets, about four minutes on a
+      # runner, so a set is cached under the key scripts/fixtures.sh keeps one on, which reads the
+      # compiled content.
+      - name: Key the actor fixtures
+        run: |
+          mise exec -- scripts/content.sh
+          key=$(mise exec -- scripts/fixtures.sh --key)
+          echo "FIXTURES_KEY=$key" >> "$GITHUB_ENV"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MORK_BUILD }}/*/fixtures
-          key: actor-fixtures-${{ env.NODE_VERSION }}-${{ hashFiles('tools/fixtures/**', 'scripts/fixtures.sh', 'content/**') }}
+          key: actor-fixtures-${{ env.FIXTURES_KEY }}
       - name: Check
         run: mise run check
       # MORK_CI holds the suite to its CI budget, which counts every step it runs but the
