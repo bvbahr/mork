@@ -17,16 +17,24 @@ success_criteria:
 CI keeps the software-drawn shots its tests make as run artifacts, so shot evidence comes from GitHub Actions, not rob1 (owner: GH Actions over local CPU).
 
 ## Scope
-In: TODO
-Out: TODO
+In: the linux job keeps every PNG under the run folder as the artifact `shots-linux`, failed runs' too; a CI step
+draws the doll close up and a small crowd under the software renderer for their shots; scripts/ci-shots.sh fetches a
+run's shots; the linux timeout re-measured.
+Out: the scripted-walker shot (a later task; it writes its PNGs under the run folder and is kept unchanged); the frame
+scenario and the crowd in the suite itself (B-ZMJ5UBTQ43G7MLIE); the windows job, which draws nothing.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- The suite's drawn steps, window-smoke and window-ui, already run on CI under Xvfb (llvmpipe) and write their shots
+  under the run folder (scripts/env.sh's run_dir): window-smoke.png, window-smoke-viewpoints/, window-ui-shots/ and
+  window-ui-{trusted,forget}.png. ui-test and client-test draw nothing.
+- doll-close and crowd are frames_run scenarios (scripts/frames.sh): without MORK_DISPLAY they need
+  MORK_SOFTWARE_RENDER=1, judge no refresh, and need the suite's builds, content and unpacked assets. Each writes
+  `<name>.png` and `<name>-viewpoints/`. The crowd runs 30 actors for 300 ticks, as the doll-mesh shot did, not its
+  300-actor stress default: CI wants the shot, not the measurement.
+- Timeouts follow the rule above `jobs:` in ci.yml (L-KOS7KNWLXVIYVDF3).
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Push, dispatch ci.yml, read the added steps' time and re-set the linux timeout; fetch the run's shots with ci-shots.sh.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
