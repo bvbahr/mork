@@ -69,8 +69,11 @@ static bool check(MorkResult result, const char *what)
 bool crowd_alloc(Crowd *crowd, uint32_t count, uint32_t kind)
 {
     memset(crowd, 0, sizeof *crowd);
-    crowd->actors = calloc(count, sizeof *crowd->actors);
-    crowd->glances = calloc(count, sizeof *crowd->glances);
+    /* A crowd of none, beside other players only, still holds arrays: calloc may answer none for an empty
+       one, and qsort and bsearch want valid ones even when they are empty. */
+    size_t room = count > 0 ? count : 1;
+    crowd->actors = calloc(room, sizeof *crowd->actors);
+    crowd->glances = calloc(room, sizeof *crowd->glances);
     if (crowd->actors == nullptr || crowd->glances == nullptr) {
         fprintf(stderr, "crowd: no memory for %u actors\n", (unsigned)count);
         crowd_free(crowd);

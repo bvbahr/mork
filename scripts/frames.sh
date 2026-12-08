@@ -1,6 +1,6 @@
-# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, ui-screen.sh), sourced
-# after env.sh: one visit in the windowed client against a local server, judged under D-NBONQOCRU2UWE2FN's gates
-# and reported under the run's stamp.
+# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh,
+# ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
+# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp.
 #
 # frames_run <name> <ticks> <synced|unsynced> [client arguments...]
 #
@@ -12,6 +12,11 @@
 # A run on a real display needs MORK_DISPLAY; a run without one falls back to a software renderer,
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it, and
 # its stamp says so. A software renderer on a real display is refused too.
+#
+# Two settings, set before the call, change the run's world: frames_server_set names the content set the
+# server runs on (base by default), and frames_watched=1 has a headless player join first, idle where the
+# server spawns it, so that the windowed client draws it as another player; it is stopped once the
+# windowed client is done, and the server waits for its session to be counted lost.
 
 # Enough frames at any refresh rate for the 99th percentile to rest on more than a handful.
 frames_standing_ticks=600
@@ -74,6 +79,32 @@ frames_p50() {
         "$frames_client_log"
 }
 
+# How long the watched player has to join, in seconds.
+frames_watched_join_seconds=30
+# Ticks the watched player asks for: more than any run lasts, as it is stopped, not ended.
+frames_watched_ticks=1000000
+
+# frames_watched_join: starts the watched headless player against the server at $address, and returns
+# once it has joined, so that it takes the first seat. Sets frames_watched_pid; it is stopped when the
+# script exits, with the server.
+frames_watched_join() {
+    frames_watched_log=$run_dir/$frames_name-watched.log
+    frames_watched_player=$(player_folder "$frames_watched_log")
+    rm -rf -- "$frames_watched_player"
+    timeout "$frames_guard" "$(client_binary linux)" --content "$(content_dir base)" --player "$frames_watched_player" \
+        --ticks "$frames_watched_ticks" "$address" > "$frames_watched_log" 2>&1 &
+    frames_watched_pid=$!
+    trap 'kill "$frames_watched_pid" "$server_pid" 2> /dev/null || true' EXIT
+    for _ in $(seq "$((frames_watched_join_seconds * 10))"); do
+        grep -q '^joined: ' "$frames_watched_log" && return 0
+        kill -0 "$frames_watched_pid" 2> /dev/null || break
+        sleep 0.1
+    done
+    echo "the watched player did not join within $frames_watched_join_seconds s:" >&2
+    cat "$frames_watched_log" >&2
+    exit 1
+}
+
 frames_run() {
     frames_name=$1 frames_ticks=$2 frames_sync=$3
     shift 3
@@ -89,7 +120,10 @@ frames_run() {
     "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
     frames_guard=$((frames_guard_base_seconds + frames_ticks))
-    server_start "$run_dir/$frames_name-server.log" "$frames_guard"
+    frames_sessions=1
+    [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
+    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "${frames_server_set:-base}" "$frames_sessions"
+    [ "${frames_watched:-0}" != 1 ] || frames_watched_join
 
     frames_client_log=$run_dir/$frames_name-client.log
     case "$frames_sync" in
@@ -110,6 +144,10 @@ frames_run() {
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
     [ "$frames_status" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$frames_status"; }
+    if [ "${frames_watched:-0}" = 1 ]; then
+        kill "$frames_watched_pid" 2> /dev/null || true
+        wait "$frames_watched_pid" 2> /dev/null || true
+    fi
     wait "$server_pid"
 
     frames_old_ifs=$IFS

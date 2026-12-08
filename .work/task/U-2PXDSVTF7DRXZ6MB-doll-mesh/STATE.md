@@ -44,10 +44,12 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Owner answered standing-close = changes (proportions against the terrain). Check the doll's assembled height against
-VOXEL_METRES, then show a grounded doll beside blocks of known size (the server/tests/doll.rs floor, or a second-client
-shot drawn on CI) on a new sheet on mork's shelf. Eight-player animated proof remains slice task 7, not this 300-actor
-stress run.
+Owner answered standing-close = changes (proportions against the terrain). Diagnosed (Evidence, standing-close): the
+doll is as designed for D-IBHNQ4KHH6FS5FEP's 0.5 m voxel and stands on its floor in play; the close-up floated it
+about 25 to 33 m above terrain that lay 30 to 60 m off. CI on task/doll-proportions, then the grounded shots on a new
+sheet on mork's shelf with the owner's calls: the voxel's size, and the generated doors' 1.5 m against the 1.8 m box.
+Merged task/ci-shots (U-SPHKEASSB66ULI27) for its CI shots; that branch merges to main first. Eight-player animated
+proof remains slice task 7, not this 300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -86,12 +88,29 @@ stress run.
 - rob1 crowd 300/600 via flock -x /home/agent1/scratch/mork/rob1.lock mise run deploy, 2026-12-08: exit 0, complete stamp, Radeon VERDE on :0, powersave, outside CPU 3.1% (below 7%). Provenance f3efc743b3-bded071c (uncommitted docs only). Actors-pump wall p50 808-815 us/p99 2784-2815 us; GPU actors p50 23040-23295 us/p99 23552-23728 us. Stress baseline, NOT eight-player proof or comparable to the old mob-only crowd. First frame 5162.183 ms exceeds 3 s, launch-to-init 4421.236 ms; content footprint 44.291 ms/load 11.152 ms, content block 2658688 bytes. Cold-start gap remains B-PYQWHCN7EXOY4HQR. Logs/stamp/viewpoint shots shelved at avatar/doll-mesh-2026-12-08; no owner visual acceptance claimed.
 - Added doll-close content overlay and deploy/bundle run for isolated close/side assembly shots. Reuses existing crowd spawn/renderer with one seeded player doll and explicitly labels scripted idle-pose movement; changes only local camera/window/render settings and actor count, not shared content. No on-host tests run for this increment; GitHub Actions validates it before rob1 visual capture.
 - Closer evidence captured from source 1eff1bd after GitHub CI 48130432720 passed (Linux/Windows). Deploy build succeeded but SSH localhost failed with permission denied; direct rob1 capture under the exclusive lock then produced isolated close/side PNGs using the same binaries. Visual evidence only: scripted idle pose above terrain, not grounded gameplay, gait proof or a valid deploy measurement. New owner sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json. Original avatar-inline sheet applied: clip source implemented and closer evidence delivered.
+- Standing-close, the size: the rig's bind boxes over the idle's base root (0.8379 m) stand the doll from its soles at
+  0 m to its crown at 1.828 m (3.66 voxels of 0.5 m), its eye at 1.708 m (3.42 voxels), hands 0.76 m across; the box
+  is 1.8 m by 0.6 m (3.6 by 1.2 voxels), its step 0.6 m, its jump's peak 1.33 m. A 1.8 m person 3.6 blocks tall is
+  D-IBHNQ4KHH6FS5FEP's scale (skelly's block), not an error; a Minecraft-like reading (1.8 blocks) would need a 1 m
+  voxel, the owner's call. Generated doors are 3 voxels (1.5 m), lower than the box (core/src/world/worldgen.rs).
+- Standing-close, the floating: doll-close spawns the crowd at the visit centre chunk's corner, y 8 m, ungrounded;
+  the terrain about the origin tops at -25.5 m (an overhang at -15 m), and what the shot showed behind the doll lay 30
+  to 60 m off, so far blocks looked small beside a doll 7 m from the camera. The camera (fov 50, 7 m) distorts
+  nothing; the shot lacked near terrain. In play a remote doll is placed at the server's position, its feet.
+- The drawn doll stands on its floor, as tall as its box: a watcher's posed mesh of the standing walker, placed as the
+  actor shader places it, within 1 cm of the floor's top and 5 cm of 1.8 m
+  (server/tests/doll.rs#a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box).
+- Grounded shot: scripts/doll-grounded.sh (content/sets/doll-grounded.jsonnet) has a headless player join first and
+  land on a level pad of the shipped seed, voxel column (-29, -48), terraces one and two voxels up along -x; the
+  windowed client draws it from eye height (1.708 m) 4 and 5 m off, in CI's Scenarios step.
 
 ## Harvest
 - [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
 - [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
 - [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
 - [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
+- [ ] backlog or owner: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; on the standing-close sheet.
+- [ ] backlog: crowd.c spawns its actors at the visit centre chunk's corner, ungrounded; shots of it float.
 - [x] backlog: layout-aware bundle preparation recorded as B-YJRF3UB7MTJKWC56. Localhost SSH authentication is a host prerequisite for further formal deploy measurements, not a code fallback to add.
 
 ## Log
@@ -106,3 +125,4 @@ stress run.
 - 2026-12-08 owner answered standing-close-assembly (mork2 shelf, 20:20Z) = changes: "hard to see, but it seems like its proportions are wrong wrt the terrain?"; the shot showed the doll above the terrain, not grounded (a voxel is 0.5 m, so a 1.8 m doll is about 3.6 voxels); hold lifted
 - 2026-12-08 deploy to localhost restored (owner's standing key); formal rob1 runs go through mise run deploy again
 - 2026-12-08 standing-close: a test holds the drawn doll's soles on the floor it stands on and its height to the box (server/tests/doll.rs)
+- 2026-12-08 standing-close diagnosed: scale as designed, the close-up floated; the grounded shot (scripts/doll-grounded.sh) on CI, over task/ci-shots
