@@ -653,12 +653,28 @@ pub fn tick_busy(stats: &ServerStats) -> String {
     format!("tick busy [{}] {}, [wall] {}", thread_cpu::CLOCK, stats.busy_cpu, stats.busy_wall)
 }
 
-/// Holds the ticks' work of a server ticking at `tick_hz` to the budget, on the sim thread's CPU,
-/// which must have been read on every tick: an instrument that went quiet fails the run
-/// (D-NBONQOCRU2UWE2FN). The wall clock is reported, not judged: beside the scenario's own clients
-/// it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6), and the sim's own waits for a chunk
-/// load or the desk's lock. The budget itself is judged on rob1's Linux (D-NBONQOCRU2UWE2FN), where
-/// the thread CPU clock is fine; Windows counts it only at each scheduler tick.
+/// Holds the ticks of a server ticking at `tick_hz` to the budget (D-CBCY4M2MH23FPM7A) on the sim
+/// thread's CPU, which must have been read on every tick, as an instrument that went quiet fails the
+/// run (D-NBONQOCRU2UWE2FN).
+///
+/// That clock leaves out the sim's own waits, so they are held apart (owner, 2026-12-08): a wait for
+/// a load the generation threads had not finished when it fell due (`load_overruns`,
+/// `Residency::keep`) is held to none, and no tick may be skipped (`missed_ticks`). A wait for the
+/// desk's lock is held only under that threshold, a tick ending a whole period late, and is short
+/// by construction: `Desk::take` is a `try_lock`, and `Desk::reply` waits only on callers' pushes.
+///
+/// No load overrun is the bound for every scenario, the walkers and the join storms too, as the
+/// threads keep ahead of the loads: the content's loads a tick across its generation threads,
+/// each a chunk's generation (held to `WORLD_WORK_P99_LIMIT` in the world scenarios), well inside
+/// the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every answer (`Queue::push`),
+/// though it may wait for an answer a thread is already building. Both counters are wall-time
+/// bounds, the load's deadline running on threads that share the cores with the scenario's own
+/// clients (B-LCRKFUSRH743OFQ5).
+///
+/// The wall clock of the tick's work is reported, not judged in its percentile: beside the
+/// scenario's own clients it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6). The budget
+/// itself is judged on rob1's Linux (D-NBONQOCRU2UWE2FN), where the thread CPU clock is fine;
+/// Windows counts it only at each scheduler tick.
 pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
     assert_eq!(
         stats.busy_cpu.count(),
@@ -668,6 +684,8 @@ pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
     );
     let (p99, limit) = (stats.busy_cpu.percentile(0.99), tick_p99_limit(tick_hz));
     assert!(p99 <= limit, "tick p99 is {p99:?}, over {limit:?}: {}", tick_busy(stats));
+    assert_eq!(stats.load_overruns, 0, "the sim waited for loads the threads had not finished: {}", tick_busy(stats));
+    assert_eq!(stats.missed_ticks, 0, "the sim skipped ticks: {}", tick_busy(stats));
 }
 
 /// A server on a free local port with the given tick rate and link conditions.
