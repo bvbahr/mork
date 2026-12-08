@@ -49,12 +49,12 @@ fn gait_selection_clamps_and_interpolates_the_authored_speeds_and_strides() {
         let last = gaits.last().expect("gaits");
         assert_eq!(doll.clips.gait_blend(last.speed_metres_per_second * 2.0).stride_metres(), last.stride_metres);
         for pair in gaits.windows(2) {
-            let speed = (pair[0].speed_metres_per_second + pair[1].speed_metres_per_second) / 2.0;
+            let speed = pair[0].speed_metres_per_second.midpoint(pair[1].speed_metres_per_second);
             let selected = doll.clips.gait_blend(speed);
             assert_eq!(selected.lower.speed_metres_per_second, pair[0].speed_metres_per_second);
             assert_eq!(selected.upper.speed_metres_per_second, pair[1].speed_metres_per_second);
             assert!((selected.weight - 0.5).abs() < 1e-12);
-            assert!((selected.stride_metres() - (pair[0].stride_metres + pair[1].stride_metres) / 2.0).abs() < 1e-12);
+            assert!((selected.stride_metres() - pair[0].stride_metres.midpoint(pair[1].stride_metres)).abs() < 1e-12);
         }
     });
 }
@@ -87,7 +87,7 @@ fn authored_speeds_sample_their_own_clip_and_intermediate_speeds_share_one_phase
                 sample_clip(&pair[1].clip, cursor, &mut b);
                 blend(a.as_ref(), b.as_ref(), 0.5, &mut expected);
                 let input = ActorInput {
-                    speed: (pair[0].speed_metres_per_second + pair[1].speed_metres_per_second) / 2.0,
+                    speed: pair[0].speed_metres_per_second.midpoint(pair[1].speed_metres_per_second),
                     gait_phase: cursor * TAU,
                     ..ActorInput::default()
                 };
