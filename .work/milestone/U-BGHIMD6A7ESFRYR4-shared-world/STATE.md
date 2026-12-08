@@ -72,3 +72,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-08 slice/identity U-MMOSMXR34JPKLIJE delivered and closed (slice 11a); its follow-ups U-FPWSKKQDE6TOIL5N closed
 - 2026-12-08 slice/content (U-XYQ6EMFPBXXITYE5) closed: content compiled from Jsonnet sets, blocks and actor kinds keyed and numbered by sorted name, each kind with its habitus and model, overlays for test content and variants; the content block, identity by construction and pack-content hashing stay open (B-H7WQF7SAJOMQ55JR, B-GE4IO7DBECSNTNTK, 5c)
 - 2026-12-08 closings not logged when they happened (records sweep 2): slice/dig, slice/fit, task/datagram-ceiling and task/ci-budget delivered and closed; task/suite-stamp merged (69ca542) and held for a judged rob1 run
+- 2026-12-08 task/records-sweep-2 (U-CZSD6XY7GHXWME3C) delivered and closed: review 2's record fixes on main, its code findings backlogged, review-doc-fixes' checklist written; its calls wait on the owner's sheet
