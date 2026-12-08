@@ -17,7 +17,8 @@ the wire, under the datagram ceiling from the transport (task 0); `walk_speed` s
 (a speed that varies at run time is B-ONQ5L45WEYABRBDH); the bare doll now, dressing a later slice; content's per-kind
 movement, size, eye and reach is the kind's habitus (D-X2RP3UPR2HQ62XAI).
 
-Open: **doll-clips** (section 1): the owner asked whether the choice hides tech debt; no option is approved yet.
+Settled, avatar-inline sheet (2026-12-08): typed per-kind clip content and the scoped D-BRIC amendment after
+sol-6 review. The standing crowd shot needs a closer isolated replacement; it is not assembly acceptance.
 Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m player box and accept ceiling clipping; the slice may close
 on interim clips. Measured runs wait for low outside load, retaining the existing validity checks.
 
@@ -60,9 +61,11 @@ at v0.16.0.
 
 **Presentation content.** What only drawing reads goes in a client-local content file, `figures.json`, keyed by kind,
 `Local` scope (`core/src/content/mod.rs#Local`), so tuning it never moves the handshake: the gaits and their order, the
-pitch shares, cross-fade times, the action's bone subtree, the first-person hides and, if doll-clips goes to content,
-the role-to-clip map. A kind drawn as a doll without an entry, or an entry for a kind that is not a doll, is an error
-at load. It moves to peer-shared scope when the server poses actors (hits). "Figure" is the code's word for a kind's
+pitch shares, cross-fade times, the action's bone subtree, the first-person hides and the role-to-clip map.
+A kind drawn as a doll without an entry, or an entry for an unknown kind or one that is not a doll, is an error
+at load. Local content is excluded from both identities: before ANY authoritative server posing consumes this
+selection (including perception, not only hits), it must move to peer-shared scope, covered by the full digest and
+identity tests. "Figure" is the code's word for a kind's
 poser (`Kind::figure`, `core/src/actors/rigs.rs`).
 
 ## 1. Clips: what exists, what is missing, and who chooses
@@ -85,24 +88,20 @@ airborne role names either a clip or the hold, so a missing clip is never a sile
 roles name the new clips.
 
 **The roles** are the core's: what the derived motion (section 2) can ask for, idle, the gaits, rising, falling,
-landing, break and place. Code owns the set because a mechanism reads it; which clip plays for each is the open call.
+landing, break and place. Code owns the set because a mechanism reads it; typed per-kind content selects the clips.
 
-**doll-clips (pending the owner).** D-BRIC4XEFD4VCJ7SO says clips are chosen by role "as the reference picks them,
-never by content names". Mob clip files group clips by role, so the reference can pick; doll motions files have no role
-groups, so something must name the doll's clip for each role.
+**doll-clips (approved, avatar-inline sheet).** Reuse the existing content and doll loaders. The kind's keyed
+`figures.json` entry names each role, including an explicit clip or `hold` for every airborne role. Remove the
+hardcoded production map. Do not duplicate asset frames, speeds or strides, or introduce an animation interpreter.
+The schema must reject unknown/missing entries and roles; resolution must check selected names, rigs and clip kinds.
+Gaits must be nonempty, bounded by the playback mechanism, unique, and strictly ordered by distinct positive speeds;
+positive stride and looping metadata come from the assets. Parsing and cross-file resolution need failure tests.
+These are implementation requirements, not a claim that today's loader enforces all of them.
 
-- **A. Content maps role to clip; amend D-BRIC (recommended).** The kind's `figures.json` entry names a clip per role
-  (`'doll_locomotion/walk'`, the gaits as a list, `'hold'` for an airborne role without a clip), checked at load: each
-  name is a clip of a motions file whose rig is the doll's, and a gait has a speed and a stride. D-BRIC's clip line
-  then says a mob's clips are picked as the reference picks them and a doll's are named by the client's figures
-  content, never by code. Taking 497 and 498 is a pin bump and a content edit; a modder remaps a role without code, as
-  PILLARS asks of a choice a designer might want different.
-- **B. Code maps role to clip; D-BRIC unchanged.** A table in the core's doll module names the clip per role as
-  skelly's `playerFigure.ts` picks them, so the reference still picks. Every new clip is a code edit and a modder
-  cannot remap; `figures.json` keeps the rest of its fields.
-
-The two differ in one function, the source the doll's clip resolution reads its map from; the role set, resolution at
-load into the content block, the errors at load and every layer are the same.
+D-BRIC retains reference role selection for mobs and permits validated per-kind content selection for dolls.
+Primitive doll fixtures remain; mob fixtures do not prove doll selection or playback orchestration, which need
+mork's own tests. The peer-sharing gate in Presentation content applies before any authoritative posing uses this.
+Independent motion mechanisms, tests, review/integration and evidence preparation do not wait on a source choice.
 
 ## 2. How animation state reaches clients
 
@@ -270,7 +269,8 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 
 ## For the owner
 
-To resolve: the owner's tech-debt question about doll-clips (section 1), then the map-source decision.
+Clip selection is approved as typed content (section 1). Provide the requested closer isolated standing-doll shot;
+assembly judgement remains open.
 The box stays 1.8 m and criterion 2 permits interim motions, per the owner's overarching-2 answers.
 To judge in play (task 7): no head bob, cadence at 5 m/s, look-down lean, strafing legs; shots of first person (ahead,
 down, walking, digging, placing) and of another player idle, walking, running, airborne, digging, placing.

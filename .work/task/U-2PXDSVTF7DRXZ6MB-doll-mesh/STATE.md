@@ -1,5 +1,4 @@
 ---
-awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -44,7 +43,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Await owner's standing-doll evidence judgement on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/avatar.ask.json, question standing-doll. The busy crowd shot may need a closer isolated replacement. Rob1 baseline and cold-start gap are recorded; harvest remains before finalization.
+Prepare a closer isolated standing-doll shot: owner chose closer on avatar-inline at 2026-12-08T17:44:07Z. Evidence preparation is actionable, not owner-blocked. Then request judgement of the new shot; the crowd shot was not accepted as assembly proof. Keep startup and eight-player proof separate.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
