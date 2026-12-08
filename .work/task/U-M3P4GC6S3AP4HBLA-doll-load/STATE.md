@@ -30,7 +30,7 @@ Out: PLAN.md's Out list; the role map's source (step 7's map, pending the owner'
 
 
 ## Next
-Held for the doll-clips map-source decision. Owner answered overarching-2 on 2026-12-08 with "is there some hidden tech debt here?", selecting neither option. Investigate the existing role map, reference contract and typed content path, then answer with evidence before requesting approval; do not treat the question as consent. Step 7 replaces RoleMap::interim. Merged to main with doll-mesh as baf49ad.
+Held for owner approval of typed per-kind clip content after the inline debt investigation. Review sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/avatar.ask.json, question doll-clips-after-investigation. No map-source approval assumed. Work now runs inline; the earlier Opus quota is no longer a blocker.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -92,6 +92,7 @@ Held for the doll-clips map-source decision. Owner answered overarching-2 on 202
   50 ms a parse (opt-level 2, this host); the placed copy, 73 KB, takes about 1.3 ms unoptimized
   (`core/tests/manifest.rs`). The doll loads in about 15-22 ms unoptimized (the rig, the things index and two
   motions files parsed), measured at task 2 against the first-frame budget of 3 s.
+- Inline clip-map investigation: Manifest::kind_files embeds RoleMap::interim for all dolls; Doll::read_clips already takes explicit roles, validates rig/clip kinds and gait metadata, and resolves into the arena. core::content::Content provides typed Local loading with validation; no new animation framework is needed. Recommend per-kind typed content, no duplicated asset frames/speed/stride, explicit hold, and a D-BRIC amendment limited to doll selection. Require peer-shared scope before authoritative posed hits; primitive fixtures do not prove orchestration. Owner question answered on mork2 shelf avatar-inline/avatar.ask.json; approval still pending.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

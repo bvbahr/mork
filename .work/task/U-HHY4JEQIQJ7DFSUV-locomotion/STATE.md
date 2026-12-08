@@ -24,7 +24,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Resume the prepared Opus coder brief in /home/agent1/scratch/mork/U-HHY4JEQIQJ7DFSUV/brief.md, worktree .claude/worktrees/avatar-locomotion, branch task/avatar-locomotion. Attempted session e0da063c hit the weekly limit before work and was stopped; reset reported 21:00 Europe/Stockholm. No implementation or tests yet; another model requires owner approval under CLAUDE.local.md. Advance source-independent motion derivation without deciding doll-clips.
+Work inline in this checkout on source-independent motion derivation and the table/remotes path. Replace the old speed-plus-heading input without selecting a clip-map source; keep remaining gait/turn/blend layers and visual proof open. The former delegated-work quota blocker no longer applies.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

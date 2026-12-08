@@ -43,7 +43,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Crowd and first-frame measurement captured on rob1; inspect shelved viewpoint shots with owner, harvest assembly learnings and bundle-staleness gap, and account for cold-start gap B-PYQWHCN7EXOY4HQR before finalizing. Owner already chose 1.8 m box. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
+Await owner's standing-doll evidence judgement on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/avatar.ask.json, question standing-doll. The busy crowd shot may need a closer isolated replacement. Rob1 baseline and cold-start gap are recorded; harvest remains before finalization.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
