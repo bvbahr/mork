@@ -54,7 +54,7 @@ fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(&content_folder()).expect("the test content announces")
 }
 
-/// The test pack under the shipped local files, which the core's mechanisms are tested on.
+/// The test pack under the base set's local files, which the core's mechanisms are tested on.
 fn content_folder() -> std::path::PathBuf {
     mork_test_support::content::compiled("test")
 }
@@ -893,8 +893,7 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
     });
     let base = mork_test_support::content::compiled("base");
     let figures: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(base.join("figures.json")).expect("shipped figures"))
-            .expect("JSON");
+        serde_json::from_str(&std::fs::read_to_string(base.join("figures.json")).expect("base figures")).expect("JSON");
     let doll = figures["kinds"].as_object().expect("kinds").values().next().expect("doll figure");
     std::fs::write(scratch.path().join("figures.json"), serde_json::json!({"kinds": {&key: doll}}).to_string())
         .expect("test doll figure");

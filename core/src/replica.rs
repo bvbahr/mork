@@ -1806,7 +1806,7 @@ impl Replica {
 mod tests {
     use super::*;
     use crate::announcement::MorkAnnouncement;
-    use crate::content::tests_support::shipped_pump;
+    use crate::content::tests_support::base_pump;
     use crate::session::{
         BLOCK_ALIGNMENT, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, Session, footprint, page_header,
     };
@@ -1862,7 +1862,7 @@ mod tests {
         // SAFETY: the session is never freed. No worker serves it unless a test starts one.
         pool.attach(unsafe { session.as_ref() });
         let edits_shown = Box::leak(Box::new(Histogram::default()));
-        (Replica::new(shared, pool, api, 1, spec, shipped_pump(), edits_shown), &*pool)
+        (Replica::new(shared, pool, api, 1, spec, base_pump(), edits_shown), &*pool)
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.

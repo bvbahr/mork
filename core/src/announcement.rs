@@ -163,24 +163,23 @@ impl MorkAnnouncement {
 mod tests {
     use super::*;
 
-    fn shipped() -> MorkAnnouncement {
-        MorkAnnouncement::of_this_build(&crate::content::tests_support::shipped())
-            .expect("the shipped content announces")
+    fn base() -> MorkAnnouncement {
+        MorkAnnouncement::of_this_build(&crate::content::tests_support::base()).expect("the base set announces")
     }
 
     #[test]
     fn this_builds_announcement_is_well_formed_and_agrees_with_itself() {
-        let announcement = shipped();
+        let announcement = base();
         assert!(announcement.is_well_formed());
         assert_eq!(announcement.disagreement(&announcement), None);
         assert!(announcement.pack_names().eq(["skelly.bestiary", "skelly.body"]));
-        let blocks = BlocksContent::load(&crate::content::tests_support::shipped()).expect("the shipped blocks load");
+        let blocks = BlocksContent::load(&crate::content::tests_support::base()).expect("the base blocks load");
         assert_eq!(announcement.block_kinds, blocks.table().kinds);
     }
 
     #[test]
     fn each_disagreement_is_named_in_the_order_a_peer_can_still_be_understood() {
-        let ours = shipped();
+        let ours = base();
         let skewed = |change: fn(&mut MorkAnnouncement)| {
             let mut theirs = ours;
             change(&mut theirs);
@@ -201,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_record_no_build_makes_is_not_well_formed() {
-        let well = shipped();
+        let well = base();
         let broken = |change: fn(&mut MorkAnnouncement)| {
             let mut announcement = well;
             change(&mut announcement);

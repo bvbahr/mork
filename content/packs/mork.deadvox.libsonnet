@@ -1,4 +1,4 @@
-// The product: the packs it is made of, in load order, as the content files they compile to.
+// The base set's content packs, in load order, as the content files they compile to.
 local ids = import '../packs.libsonnet';
 local pack = import '../lib/pack.libsonnet';
 

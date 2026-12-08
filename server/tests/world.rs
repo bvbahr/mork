@@ -1069,7 +1069,7 @@ const PUMP_P99_LIMIT: Duration =
 /// The client's view distance, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
 /// the stream within its burst and the server's tick within its budget. `scripts/world.sh` runs it
-/// on the shipped content, where the budgets are measured.
+/// on the base set, where the budgets are measured.
 #[test]
 fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let (spec, start, view_distance) = support::client_view_distance();

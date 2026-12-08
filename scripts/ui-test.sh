@@ -1,6 +1,6 @@
 #!/bin/sh
 # The UI host's own tests for a variant: `ui-test.sh [linux|asan|windows]`. They hold the host to the
-# hostile scripts of client/tests/ui, check the shipped mod's every screen, and refuse every global
+# hostile scripts of client/tests/ui, check the base mod's every screen, and refuse every global
 # Luau's builtins name; under ASan they also count what the UI allocates once started, which must be
 # nothing. Windows runs under wine.
 set -eu

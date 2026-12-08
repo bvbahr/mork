@@ -28,11 +28,11 @@ export const UNPACKED = required('MORK_ASSETS', 'the unpacked assets, with the p
 const manifest = JSON.parse(fs.readFileSync(path.join(UNPACKED, 'manifest.json'), 'utf8'));
 
 /**
- * The shipped kinds' models in the kinds' number order, as the shipped content names them, each `[pack, name]`. A
+ * The base kinds' models in the kinds' number order, as the base set names them, each `[pack, name]`. A
  * kind's number is its key's rank, and the keys are ASCII, so the default sort, by UTF-16 code units, ranks them as
  * the core does.
  */
-const contentDir = required('MORK_CONTENT', 'the compiled shipped content');
+const contentDir = required('MORK_CONTENT', 'the compiled base content');
 const content = JSON.parse(fs.readFileSync(path.join(contentDir, 'actors.json'), 'utf8'));
 const models = Object.keys(content.kinds)
   .sort()

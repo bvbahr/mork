@@ -26,7 +26,7 @@ server_pid=""
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 
 # serve <name> <sessions> <address> [content set]: starts a server with a key of its own on
-# <address>, on the shipped content unless a set says otherwise, logging to server_log. Sets
+# <address>, on the base set unless a set says otherwise, logging to server_log. Sets
 # server_pid and address.
 serve() {
     server_log=$run_dir/window-ui-$1-server.log

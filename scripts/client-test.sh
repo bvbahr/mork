@@ -21,9 +21,9 @@ runner=""
 client=$(client_binary "$variant")
 server=$(server_binary "$variant")
 # Every server unless a scenario says otherwise, and every client a scenario starts itself, runs on
-# the shipped content.
-shipped=$(content_dir base)
-# A visit ends once the client holds all its view distance, and the shipped view distance takes
+# the base set.
+base=$(content_dir base)
+# A visit ends once the client holds all its view distance, and the base set's view distance takes
 # longer to fill than these scenarios, which are about how a session starts and ends, have: they
 # see a short one.
 short_view_distance=$(content_dir short-view-distance)
@@ -45,7 +45,7 @@ player() { echo "$run_dir/spieler-äö-日本/$1-player"; }
 logged_key() { tr -d '\r' < "$1" | sed -n 's/^key //p'; }
 
 # start_server <name> [sessions [content folder [address]]]: serves that many sessions (one by
-# default), then exits, on the shipped content unless a folder says otherwise, on a free local port
+# default), then exits, on the base set unless a folder says otherwise, on a free local port
 # unless an address says otherwise. Each name is a server with a key of its own. Sets server_pid,
 # server_log and server_addr.
 start_server() {
@@ -53,7 +53,7 @@ start_server() {
     server_log_fresh "$server_log"
     server_key=$(server_data "$server_log")
     # shellcheck disable=SC2086 # the runner is a command or empty
-    timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$shipped}" \
+    timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$base}" \
         --data "$server_key" > "$server_log" 2>&1 &
     server_pid=$!
     server_addr=$(server_log_address "$server_log") && return 0
@@ -123,7 +123,7 @@ fi
 start_server declined 1 "$(content_dir skewed)"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --player "$(player declined)" --ticks 10 "$server_addr" > "$run_dir/client-declined.log" 2>&1
+timeout 60 $runner "$client" --content "$base" --player "$(player declined)" --ticks 10 "$server_addr" > "$run_dir/client-declined.log" 2>&1
 status=$?
 set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a declined join ended with status $status, not 1" >&2; exit 1; }
@@ -139,10 +139,10 @@ echo "ok: declined join"
 # Another server on the address of one the player trusted, with a key of its own: the client must
 # refuse it before joining, and tell the player both keys, in the very text each server's log gives
 # its own. Nothing asks them, so it ends at once.
-start_server changed 1 "$shipped" "$trusted_addr"
+start_server changed 1 "$base" "$trusted_addr"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --player "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
+timeout 60 $runner "$client" --content "$base" --player "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
 status=$?
 set -e
 kill "$server_pid"
@@ -163,7 +163,7 @@ if [ "$variant" != windows ]; then
     cp "$(player clean)/player.key" "$exposed/player.key"
     chmod 644 "$exposed/player.key"
     set +e
-    timeout 60 "$client" --content "$shipped" --player "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
+    timeout 60 "$client" --content "$base" --player "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
     status=$?
     set -e
     [ "$status" -ne 0 ] || { echo "FAIL: a client with an exposed key ended well" >&2; exit 1; }
@@ -175,14 +175,14 @@ fi
 
 # Two clients end abruptly mid-visit, then a third visits cleanly: the server must count the two
 # sessions lost, not fail, and still serve. Its content notices a silent session in seconds, not
-# the shipped content's, so that the suite does not wait for it.
+# the base set's, so that the suite does not wait for it.
 crash_log=$run_dir/crash.log
 start_server abrupt 3 "$(content_dir scenario)"
 
 # The crash must end the process abnormally and leave a record.
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --player "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
+timeout 60 $runner "$client" --content "$base" --player "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
 status=$?
 set -e
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
@@ -192,7 +192,7 @@ echo "ok: crash log"
 # A client that never says goodbye and never gets to write a report.
 killed_log=$run_dir/client-killed.log
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --player "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
+timeout 60 $runner "$client" --content "$base" --player "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
 killed_pid=$!
 for _ in $(seq 100); do
     tr -d '\r' < "$killed_log" | grep -q '^joined' && break

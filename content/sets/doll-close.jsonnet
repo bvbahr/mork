@@ -1,4 +1,4 @@
-// Assembly evidence only: the existing crowd's first seeded actor is the shipped player doll.
+// Assembly evidence only: the existing crowd's first seeded actor is the base player doll.
 // Its pose remains idle while the crowd moves/turns it; this is not grounded-gameplay evidence.
 local base = import 'base.jsonnet';
 local overlay = import '../lib/overlay.libsonnet';

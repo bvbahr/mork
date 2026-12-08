@@ -110,7 +110,7 @@ pub struct ClientWorldContent {
     /// the actor, and walking on would only walk it through walls.
     pub remote_carry_ms: u32,
     /// Pages of quads (`session::PAGE_QUADS` a page) the meshes of one chunk column of the view
-    /// distance fill at each level of detail, voxel by voxel first: measured on the shipped world,
+    /// distance fill at each level of detail, voxel by voxel first: measured on the base world,
     /// with room to spare, since what a mesh takes is known only once it is built
     /// (D-VJ4AJBXXRDPTBKNA).
     pub mesh_pages_per_column: [u32; COARSE_LEVELS + 1],
@@ -309,7 +309,7 @@ impl ClientContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
 
     /// A client that looks from `centre` and sees `view_distance` metres on the ground and up and
@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn the_block_a_player_places_is_one_of_the_worlds_and_solid() {
-        let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads");
+        let base = ClientContent::load(&base()).expect("the base client content loads");
         let solid = super::super::BlockContent { opaque: true, emission: 0, solid: true, colour: [0; 3] };
         let blocks = BlocksContent {
             blocks: [
@@ -368,8 +368,8 @@ mod tests {
         };
         let placing = |name: &str| {
             let content = ClientContent {
-                controls: ControlsContent { place_block: name.to_owned(), ..shipped.controls.clone() },
-                ..shipped.clone()
+                controls: ControlsContent { place_block: name.to_owned(), ..base.controls.clone() },
+                ..base.clone()
             };
             content.validate().and_then(|()| content.place_block(&blocks))
         };
@@ -425,11 +425,11 @@ mod tests {
 
     #[test]
     fn a_pump_does_some_of_each_work_and_no_more_than_it_can() {
-        let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads").pump;
-        assert!(check_pump_limits(&shipped).is_ok());
-        assert!(check_pump_limits(&MorkPumpLimits { mesh_looks: 0, ..shipped }).is_err(), "nothing would be meshed");
-        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP, ..shipped }).is_ok());
-        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP + 1, ..shipped }).is_err());
-        assert!(check_pump_limits(&MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..shipped }).is_err());
+        let base = ClientContent::load(&base()).expect("the base client content loads").pump;
+        assert!(check_pump_limits(&base).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { mesh_looks: 0, ..base }).is_err(), "nothing would be meshed");
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP, ..base }).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP + 1, ..base }).is_err());
+        assert!(check_pump_limits(&MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..base }).is_err());
     }
 }

@@ -76,3 +76,4 @@ The owner's calls of sheets 2 and 3, recorded in D-WBK5FRXWG7ZVCJJW, for the nam
 - 2026-12-08 records follow the calls on main: decisions, learnings, backlog and open units' docs; D-4SQBHPR4NLSROU5T carries the no-bool rule; harvest backlog B-J2UKKBPN2QHK5ZDR, B-3VBG523NB37VQMDO (needs: owner)
 - 2026-12-08 overarching review 3: the calls and the verb rule recorded as D-WBK5FRXWG7ZVCJJW; CI evidence names the jobs linux and windows (R3-A1, R3-D1)
 - 2026-12-08 the owner's calls of sheets 2 and 3 (base, qualified packs, nested server extents, the sim's reach, the pump's checks; view.json keeps its name) recorded in D-WBK5FRXWG7ZVCJJW; criteria and Next take them as the coder's next work
+- 2026-12-08 base-name: "base" for the base set in code, tests, scripts and content comments; "shipped" stays for builds, bundles and a skelly release's files (branch task/naming-calls-2, as task/naming-calls is held by a stale worktree)

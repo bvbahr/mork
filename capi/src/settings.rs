@@ -418,9 +418,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shipped_ui_names_its_script_and_hands_over_its_text() {
+    fn the_base_ui_names_its_script_and_hands_over_its_text() {
         let folder = mork_test_support::content::compiled("base");
-        let (settings, source) = MorkUiSettings::load(&folder).expect("the shipped UI content loads");
+        let (settings, source) = MorkUiSettings::load(&folder).expect("the base UI content loads");
         assert_eq!(settings.script_bytes as usize, source.len());
         assert!(settings.script_keeps_bytes < settings.script_heap_bytes);
         let name: Vec<u8> =
@@ -428,14 +428,14 @@ mod tests {
         assert!(name.ends_with(b".luau"));
     }
 
-    fn shipped() -> MorkSettings {
+    fn base() -> MorkSettings {
         let folder = mork_test_support::content::compiled("base");
-        MorkSettings::load(&folder).expect("the shipped client content loads")
+        MorkSettings::load(&folder).expect("the base client content loads")
     }
 
     #[test]
-    fn the_shipped_content_becomes_settings() {
-        let settings = shipped();
+    fn the_base_content_becomes_settings() {
+        let settings = base();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
         assert_ne!(settings.local, MorkContentIdentity::default());
     }
@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn every_decline_code_indexes_its_own_nul_terminated_text() {
-        let settings = shipped();
+        let settings = base();
         assert_eq!(settings.decline_texts[0], MorkText::EMPTY);
         for decline in Decline::all() {
             let text = &settings.decline_texts[MorkDecline::from(decline) as usize];
@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn every_start_failure_code_indexes_its_own_nul_terminated_text() {
-        let settings = shipped();
+        let settings = base();
         assert_eq!(settings.start_failure_texts[0], MorkText::EMPTY);
         for failure in StartFailure::all() {
             let text = &settings.start_failure_texts[MorkStartFailure::from_start(failure) as usize];

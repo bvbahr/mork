@@ -121,7 +121,7 @@ fn entry_key(what: &str, key: &str) -> Result<(), String> {
     }
 }
 
-/// What the core's own tests read of the shipped content and of the test pack.
+/// What the core's own tests read of the base set and of the test pack.
 #[cfg(test)]
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
@@ -129,11 +129,11 @@ pub(crate) mod tests_support {
     use super::{ActorsContent, ClientContent, Content, MorkHabitus, MorkPumpLimits, WorldContent};
     use crate::world::block::{MorkBlockId, MorkBlockTable};
 
-    pub fn shipped() -> std::path::PathBuf {
+    pub fn base() -> std::path::PathBuf {
         mork_test_support::content::compiled("base")
     }
 
-    /// The test pack's world, which tests of mechanisms run on so that tuning the shipped content
+    /// The test pack's world, which tests of mechanisms run on so that tuning the base set
     /// moves none of them.
     pub fn test_world() -> &'static WorldContent {
         static WORLD: OnceLock<WorldContent> = OnceLock::new();
@@ -157,42 +157,42 @@ pub(crate) mod tests_support {
         test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
     }
 
-    pub fn shipped_world() -> WorldContent {
-        WorldContent::load(&shipped()).expect("the shipped world content loads")
+    pub fn base_world() -> WorldContent {
+        WorldContent::load(&base()).expect("the base world content loads")
     }
 
-    pub fn shipped_blocks() -> MorkBlockTable {
-        shipped_world().table()
+    pub fn base_blocks() -> MorkBlockTable {
+        base_world().table()
     }
 
-    pub fn shipped_pump() -> MorkPumpLimits {
-        ClientContent::load(&shipped()).expect("the shipped client content loads").pump
+    pub fn base_pump() -> MorkPumpLimits {
+        ClientContent::load(&base()).expect("the base client content loads").pump
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::tests_support::{shipped, test_habitus};
+    use super::tests_support::{base, test_habitus};
     use super::*;
 
     #[test]
-    fn the_shipped_content_is_valid() {
-        let ui = UiContent::load(&shipped()).expect("the shipped UI content loads");
-        assert!(ui.script_source(&shipped()).is_ok());
-        assert!(ServerContent::load(&shipped()).is_ok());
-        assert!(ClientContent::load(&shipped()).is_ok());
-        assert!(ActorsContent::load(&shipped()).is_ok());
-        let world = WorldContent::load(&shipped());
+    fn the_base_set_is_valid() {
+        let ui = UiContent::load(&base()).expect("the base UI content loads");
+        assert!(ui.script_source(&base()).is_ok());
+        assert!(ServerContent::load(&base()).is_ok());
+        assert!(ClientContent::load(&base()).is_ok());
+        assert!(ActorsContent::load(&base()).is_ok());
+        let world = WorldContent::load(&base());
         assert!(world.is_ok(), "{world:?}");
-        let view = ViewContent::load(&shipped());
+        let view = ViewContent::load(&base());
         assert!(view.is_ok(), "{view:?}");
     }
 
     #[test]
-    fn every_shipped_habitus_fits_the_chunks_held_around_an_actor() {
-        let shipped = shipped();
-        let table = ActorsContent::load(&shipped).expect("the shipped actors load").habitus_table();
-        let server = ServerContent::load(&shipped).expect("the shipped server content loads");
+    fn every_base_habitus_fits_the_chunks_held_around_an_actor() {
+        let base = base();
+        let table = ActorsContent::load(&base).expect("the base actors load").habitus_table();
+        let server = ServerContent::load(&base).expect("the base server content loads");
         assert!(table.check_for_tick(server.tick_hz).is_ok());
     }
 

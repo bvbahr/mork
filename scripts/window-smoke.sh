@@ -1,5 +1,5 @@
 #!/bin/sh
-# The windowed client's visit on the shipped content without unpacked assets, under a virtual X
+# The windowed client's visit on the base set without unpacked assets, under a virtual X
 # server: `window-smoke.sh`. Content that asks for actors must not make the assets a requirement of
 # every client; one that has none leaves the actors out, says so, and visits as before. The camera
 # flies content's viewpoints once the short session has ended, and each viewpoint's shot checks
@@ -10,8 +10,8 @@ set -eu
 mkdir -p "$run_dir"
 cd "$here"
 
-# The software renderer draws the shipped view distance a few frames a second, and the core takes
-# chunks in a bounded batch a frame, so the client visits a short view distance: the shipped content
+# The software renderer draws the base set's view distance a few frames a second, and the core takes
+# chunks in a bounded batch a frame, so the client visits a short view distance: the base set
 # with only the view distance made short.
 short_view_distance=$(content_dir short-view-distance)
 # Shots after the session that each show another viewpoint: one may be of where the camera

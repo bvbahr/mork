@@ -1,6 +1,6 @@
 //! The player doll loads from the pinned release: its rig, its eye and the clips a role map names, and every
 //! fault in those files is an error at load naming the file. Its kind assembles its mesh on the rig and checks its
-//! eye against the kind's. Reader tests own their role map; kind tests read the shipped figures content.
+//! eye against the kind's. Reader tests own their role map; kind tests read the base figures content.
 
 mod fixtures;
 
@@ -272,7 +272,7 @@ fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T)
     rigs
 }
 
-/// The standing eye of the shipped doll, as the reference figures it (PLAN.md step 1).
+/// The standing eye of the base doll, as the reference figures it (PLAN.md step 1).
 const STANDING_EYE: f64 = 1.7079;
 
 /// Every vertex the assembler seats lies in the box the rig ships for its bone's part, and every triangle still
@@ -500,18 +500,18 @@ fn a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault() {
     }
 }
 
-/// The shipped content's kinds load, the player as the doll at the eye it states.
+/// The base set's kinds load, the player as the doll at the eye it states.
 #[test]
-fn the_shipped_set_loads() {
+fn the_base_set_loads() {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
-    let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
+    let actors = ActorsContent::load(&content).expect("the base actors content loads");
+    let packs = AssetsContent::load(&content).expect("the base assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let figures = FiguresContent::load(&content).expect("shipped figures");
-    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
+    let figures = FiguresContent::load(&content).expect("base figures");
+    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every base kind is in the release");
     let started = Instant::now();
-    let bytes = Rigs::footprint(&files).expect("the shipped kinds load");
-    println!("the shipped kinds measured in {:?}: {bytes} bytes", started.elapsed());
+    let bytes = Rigs::footprint(&files).expect("the base kinds load");
+    println!("the base kinds measured in {:?}: {bytes} bytes", started.elapsed());
     let player = usize::from(actors.player_kind());
     load_kinds(&files, |rigs| {
         let Figure::Doll(doll) = rigs.kinds[player].figure else { panic!("the player is drawn as the doll") };
@@ -519,5 +519,5 @@ fn the_shipped_set_loads() {
         assert!((eye - doll.standing_eye_height()).abs() <= EYE_SLACK_METRES, "{eye}");
         assert_eq!(rigs.max_bones, doll.rig.body.bones.len(), "the doll is the largest rig");
     })
-    .expect("the shipped kinds load");
+    .expect("the base kinds load");
 }

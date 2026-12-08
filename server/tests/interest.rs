@@ -28,7 +28,7 @@ const STEP_LIMIT: Duration = Duration::from_secs(30);
 const RADIUS: u32 = 3;
 const VIEW_DISTANCE_CHUNKS: u32 = (2 * RADIUS + 1).pow(3);
 const VIEW_DISTANCE_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
-/// Meshed at every level, each over a share of the view distance like the shipped one's, so that
+/// Meshed at every level, each over a share of the view distance like the base one's, so that
 /// each step meshes chunks again at the level they come to, and keeps others at theirs across a
 /// border.
 const VIEW_DISTANCE: MorkViewDistance = MorkViewDistance { coarse_beyond: [1, 2], ..MorkViewDistance::cube(RADIUS) };

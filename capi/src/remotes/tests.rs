@@ -15,8 +15,8 @@ const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset
 fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) {
     let content = mork_test_support::content::compiled("base");
     let assets = mork_test_support::assets::unpacked();
-    let actors = ActorsContent::load(&content).expect("shipped actors");
-    let packs = AssetsContent::load(&content).expect("shipped packs");
+    let actors = ActorsContent::load(&content).expect("base actors");
+    let packs = AssetsContent::load(&content).expect("base packs");
     let figures = FiguresContent::load(&content).expect("figures");
     let files =
         Manifest::load(&assets).expect("manifest").kind_files(&assets, &actors, &packs, &figures).expect("kind files");

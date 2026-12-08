@@ -1,4 +1,4 @@
-//! The actor table with the shipped kinds, the real mobs and the player doll: its blocks hold exactly what was
+//! The actor table with the base kinds, the real mobs and the player doll: its blocks hold exactly what was
 //! measured, its f32 palette is the f64 composer's, its placements follow the chunk arithmetic, and a pump allocates
 //! nothing.
 
@@ -29,15 +29,15 @@ fn allocations_in(run: impl FnOnce()) -> u64 {
 /// The f32 palette against the f64 bone transforms it is converted from.
 const F32_TOLERANCE: f64 = 1e-6;
 
-/// The shipped kinds: the mobs as the fixtures hold them, the composer's palette being checked against their
+/// The base kinds: the mobs as the fixtures hold them, the composer's palette being checked against their
 /// conformance, and the player doll from the release.
 fn files() -> Vec<KindFiles> {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
-    let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
+    let actors = ActorsContent::load(&content).expect("the base actors content loads");
+    let packs = AssetsContent::load(&content).expect("the base assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let figures = FiguresContent::load(&content).expect("shipped figures");
-    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
+    let figures = FiguresContent::load(&content).expect("base figures");
+    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every base kind is in the release");
     files
         .into_iter()
         .map(|files| match files {
@@ -47,13 +47,13 @@ fn files() -> Vec<KindFiles> {
         .collect()
 }
 
-/// The number of the shipped kind drawn as a doll.
+/// The number of the base kind drawn as a doll.
 fn doll_kind(rigs: &Rigs<'_>) -> u32 {
     let at = rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("the player doll");
     u32::try_from(at).expect("a kind number")
 }
 
-/// The first shipped kind drawn as a mob, and its humanoid.
+/// The first base kind drawn as a mob, and its humanoid.
 fn first_mob<'a>(rigs: &Rigs<'a>) -> (u32, Humanoid<'a>) {
     rigs.kinds
         .iter()

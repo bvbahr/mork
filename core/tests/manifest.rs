@@ -1,5 +1,5 @@
 //! Every kind's files come from the pinned release's manifest, which the asset tool places beside the
-//! packs it unpacks: the shipped mobs resolve to files that are there, and the player doll to its rig,
+//! packs it unpacks: the base mobs resolve to files that are there, and the player doll to its rig,
 //! its parts and its motions.
 
 use std::path::Path;
@@ -41,13 +41,12 @@ fn figures_cover_dolls_only_and_do_not_invent_kinds() {
 }
 
 #[test]
-fn the_shipped_kinds_resolve_to_their_files_in_their_pack() {
+fn the_base_kinds_resolve_to_their_files_in_their_pack() {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the shipped actors load");
-    let packs = AssetsContent::load(&content).expect("the shipped assets load");
-    let figures = FiguresContent::load(&content).expect("shipped figures");
-    let files =
-        manifest().kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
+    let actors = ActorsContent::load(&content).expect("the base actors load");
+    let packs = AssetsContent::load(&content).expect("the base assets load");
+    let figures = FiguresContent::load(&content).expect("base figures");
+    let files = manifest().kind_files(&assets, &actors, &packs, &figures).expect("every base kind is in the release");
     for (model, files) in actors.models().zip(&files) {
         let paths: Vec<&Path> = match files {
             KindFiles::Mob(mob) => {

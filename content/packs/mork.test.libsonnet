@@ -1,6 +1,6 @@
 // What tests of mechanisms run on (D-4YGMDV6C6WHJW46H): a world and actors of their own, so that
-// tuning the shipped content moves no pinned test, and public CI has content when the product's
-// stays private. It depends on no other pack.
+// tuning the base set moves no pinned test, and public CI has content should the base set's content
+// packs stay private. It depends on no other content pack.
 local ids = import '../packs.libsonnet';
 local pack = import '../lib/pack.libsonnet';
 local test(name) = ids.test + ':' + name;

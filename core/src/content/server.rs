@@ -340,7 +340,7 @@ impl Content for ServerContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
     use crate::world::coords::CHUNK_EDGE_METRES;
 
@@ -413,12 +413,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_view_distance_is_followed_whole() {
-        let shipped = ServerContent::load(&shipped()).expect("the shipped server content loads");
+    fn the_base_view_distance_is_followed_whole() {
+        let base = ServerContent::load(&base()).expect("the base server content loads");
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them.
-        assert_eq!(shipped.world.max_subscriptions(), 35 * 35 * 13);
-        assert_eq!(shipped.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
-        let near = ServerWorldContent { view_distance_horizontal_m: 1, view_distance_vertical_m: 0, ..shipped.world };
+        assert_eq!(base.world.max_subscriptions(), 35 * 35 * 13);
+        assert_eq!(base.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
+        let near = ServerWorldContent { view_distance_horizontal_m: 1, view_distance_vertical_m: 0, ..base.world };
         assert_eq!(near.max_subscriptions(), 25, "a view distance reaches whole chunks, and 1 m reaches into the next");
     }
 

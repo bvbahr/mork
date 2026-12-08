@@ -50,7 +50,7 @@ fn crash_log_path() -> PathBuf {
 }
 
 /// The content the scenarios run on: the checkout's test set (D-4YGMDV6C6WHJW46H), unless the run
-/// says which, as `scripts/world.sh` has its budgets measured on the shipped content.
+/// says which, as `scripts/world.sh` has its budgets measured on the base set.
 fn content_folder() -> PathBuf {
     std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("test"), PathBuf::from)
 }
