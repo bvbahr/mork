@@ -111,3 +111,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: merged slice/content (cf945b0) and closed it; fit, identity and content are all on main; task/naming-calls under way; the overarching review is due
 - 2026-12-08 drive: overarching review 2 at 50f3a70 (review-overarching-2026-12-08b.md, four Fable reviewers); owner sheet drive-calls/2026-12-08-overarching-2.ask.json; record fixes in task/records-sweep-2 (U-CZSD6XY7GHXWME3C); the merge count restarts: 0 of 3 since the review at 50f3a70
 - 2026-12-08 drive: merges since 513e90f: datagram-ceiling 1, ci-budget 2, inputs-scenario-lost 3, then identity-followups, input-stream-tidy with fit, suite-stamp, content; review 2 at 50f3a70
+- 2026-12-08 drive: merged task/naming-calls (3242ec0; all calls but the look, held for the owner's sheet); merge 1 of 3 since the review at 50f3a70; records follow the new words (in progress); task/review-doc-fixes started
