@@ -55,22 +55,23 @@ const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 4 * 3 + 8 * 2 + 1 + MORK
 /// The smallest UDP payload every QUIC path carries (RFC 9000, section 14), which is quinn's
 /// initial MTU and the floor its path MTU discovery never goes below.
 const QUIC_MIN_UDP_PAYLOAD_BYTES: usize = 1200;
-/// A 1-RTT packet's bytes besides its frames, at their most: the flags byte, the destination
-/// connection id at the longest QUIC allows (20 bytes; the client chooses the id the server sends
-/// to, and quinn's own are 8), the packet number at its longest (4, which quinn reserves for any
-/// packet number) and the AEAD tag (16 in every QUIC cipher suite).
-const QUIC_PACKET_OVERHEAD_BYTES: usize = 1 + 20 + 4 + 16;
+/// A 1-RTT packet's short header and tag, at their most: the flags byte, the destination connection
+/// id at the longest QUIC allows (20 bytes; the client chooses the id the server sends to, and
+/// quinn's own are 8), the packet number at its longest (4, which quinn reserves for any packet
+/// number) and the AEAD tag (16 in every QUIC cipher suite).
+const QUIC_SHORT_HEADER_OVERHEAD_BYTES: usize = 1 + 20 + 4 + 16;
 /// A DATAGRAM frame's bytes besides its payload, as quinn bounds them: the frame type and the
 /// payload's length as a variable-length integer of at most 8 bytes.
 const QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES: usize = 1 + 8;
 
 /// The most bytes a datagram the server sends takes: what quinn lets one datagram carry
 /// (`Connection::max_datagram_size`, quinn-proto 0.11) on any path, whatever connection id the
-/// client chose, 1150. Quinn refuses a larger one, which the server cannot tell from a connection
-/// that is gone. Every datagram message is bounded by it, so a fixed buffer of this size holds any
-/// of them.
+/// client chose, 1150, as long as the client takes DATAGRAM frames of this many bytes and the
+/// frame's overhead (its `max_datagram_frame_size`, 1159; this core's client takes 65535). Quinn
+/// refuses a larger one, which the server cannot tell from a connection that is gone. Every
+/// datagram message is bounded by it, so a fixed buffer of this size holds any of them.
 pub const MAX_DATAGRAM_BYTES: usize =
-    QUIC_MIN_UDP_PAYLOAD_BYTES - QUIC_PACKET_OVERHEAD_BYTES - QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES;
+    QUIC_MIN_UDP_PAYLOAD_BYTES - QUIC_SHORT_HEADER_OVERHEAD_BYTES - QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES;
 
 /// The bytes of a `Digests` or a `ColumnDigests` before its digests: the tag and the count.
 const DIGESTS_HEADER_BYTES: usize = 1 + 1;

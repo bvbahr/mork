@@ -345,6 +345,7 @@ dependencies = [
  "bytes",
  "mork-test-support",
  "quinn",
+ "quinn-proto",
  "rcgen",
  "ring",
  "rustls",

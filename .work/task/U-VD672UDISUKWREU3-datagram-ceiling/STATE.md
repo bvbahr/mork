@@ -33,7 +33,8 @@ actor arrays are not heap.
 
 
 ## Next
-Review (Fable) of task/datagram-ceiling at 525645c; CI green.
+CI on the review's fixes; then merge (the review said merge after fixes). The downlink-budget point (a full `Actors`
+of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owner's, not changed here.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,9 +42,12 @@ Review (Fable) of task/datagram-ceiling at 525645c; CI green.
   (quinn's own 8-byte ids give 1162); `MAX_DIGESTS` 40 → 47, `MAX_ACTORS` 31 → 37 (33 at the avatar's 34-byte record);
   const asserts hold `MAX_ACTORS >= 31` and both counts within their count byte. Protocol 11 → 12.
 - Real connection (`net::server::tests::a_connection_from_a_client_carries_a_datagram_of_the_ceiling_whole`, the
-  core's `Listener` and a `socket::open` client endpoint with `client_config`): `max_datagram_size()` >= the ceiling,
-  and a `Ticker::send` of a ceiling-sized datagram arrives whole. With the ceiling raised by 13 locally it fails with
-  "a connection carries datagrams of 1162 bytes", matching the derivation for 8-byte ids.
+  core's `Listener` and a client endpoint with `client_config` and 20-byte connection ids): right after the handshake,
+  at the 1200-byte MTU floor, `max_datagram_size()` equals the ceiling exactly, and a `Ticker::send` of a ceiling-sized
+  datagram arrives whole; 30 of 30 local runs pass. Before the review's fix the test used quinn's 8-byte ids, and with
+  the ceiling raised by 13 it failed with "a connection carries datagrams of 1162 bytes", matching the derivation.
+- The ceiling's precondition is stated (protocol.rs, `Ticker::send`): the client must take DATAGRAM frames of 1159
+  bytes (`max_datagram_frame_size`); this core's client takes 65535, a client taking less is forgotten as gone.
 - `protocol::tests::every_datagram_message_at_its_fullest_fits_a_datagram`: tick, full actors, edit, full digests,
   column edit and full column digests fit; one more actor or digest does not.
 - Server block (shipped content, 8 seats, `mork-server` prints it): 32,455,988 → 32,550,196 bytes (+94,208 = 8 seats ×
@@ -71,3 +75,5 @@ Review (Fable) of task/datagram-ceiling at 525645c; CI green.
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 ceiling from the transport, counts derived, real-connection test; protocol 12
 - 2026-12-08 CI 47949787285 green, suite 109 s of 120
+- 2026-12-08 Fable review: merge after fixes; fixed the stale count comment, stated the frame-size precondition, the
+  test pins the ceiling exactly with 20-byte ids, `QUIC_SHORT_HEADER_OVERHEAD_BYTES`
