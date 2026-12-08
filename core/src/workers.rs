@@ -5,8 +5,8 @@
 //! anything to the client itself.
 //!
 //! The queue is one lock on purpose: at realistic job costs it scaled near-linearly on rob1 (see
-//! the decision), and it cannot lose a wake-up. Everything here lives in the process block, so a
-//! request allocates nothing.
+//! the decision), and it cannot lose a wake-up. The queue lives in the process block and each
+//! worker's scratch is allocated when it starts, so a request allocates nothing.
 
 // The session is reached through a pointer, valid while jobs are in flight.
 #![allow(unsafe_code)]

@@ -1,9 +1,10 @@
 //! The wire protocol (D-X64KZJS6PXJEYSZI). A session is one QUIC connection:
 //!
 //! - the control stream (reliable, ordered): the client's `Hello`, `Join` or its own `Declined`,
-//!   `Want`s and `Unwant`s and `Bye`; the server's `Announce`, `Welcome` or `Declined`, and the `ChunkState` that
-//!   answers each `Want`, as `ColumnState` answers each `WantColumn`: the heights sky light starts
-//!   from, which a roof above everything a client holds still changes. An `Unwant` or an
+//!   its wants and unwants of chunks and columns, and `Bye`; the server's `Announce`, `Welcome` or
+//!   `Declined`, and the `ChunkState` or `Refused` that answers each `Want`, as `ColumnState` or
+//!   `ColumnRefused` answers each `WantColumn`: the heights sky light starts from, which a roof
+//!   above everything a client holds still changes. An `Unwant` or an
 //!   `UnwantColumn` ends what a want began and has no answer: the stream is ordered, so a want
 //!   that follows it begins anew. A join runs
 //!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
@@ -21,9 +22,9 @@
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
 //! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
 //! which says all of it again. Inputs are reliable and ordered as well: they are few and small, and
-//! one that arrived out of order or not at all would be a different walk. A message is a tag byte and a body
-//! whose length the tag fixes, except `ChunkState`, `ColumnState` and `Actors`, whose trailing
-//! length is in their bodies and bounded.
+//! one that arrived out of order or not at all would be a different walk. A message is a tag byte
+//! and a body whose length the tag fixes, followed by trailing bytes whose length some bodies
+//! state and the tag bounds (`Tag::trailing_len`).
 //!
 //! The protocol version travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
 //! another version is answered with `Declined`, a reason it can show, where a refused ALPN could
@@ -104,7 +105,7 @@ pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR
 const _: () = assert!(MAX_ACTORS >= 31, "eight players and the mobs around them fit one datagram");
 const _: () = assert!(MAX_ACTORS <= u8::MAX as usize, "an actor count is a byte");
 
-/// An offset in a chunk is sent in steps of this many metres, a velocity in steps of its own:
+/// An offset in a chunk is sent in this many steps a metre, a velocity in steps of its own:
 /// finer than a client can show, so a snapshot places an actor within a tenth of a millimetre.
 const OFFSET_STEPS_PER_METRE: f32 = 8192.0;
 const VELOCITY_STEPS_PER_METRE: f32 = 256.0;
@@ -263,8 +264,9 @@ pub enum Message {
         input: MoveInput,
         build: Option<Build>,
     },
-    /// The join declined, by the server to a `Hello` it cannot serve or by the client to an
-    /// `Announce` it cannot play on; whoever sends it ends the connection after it.
+    /// The join declined: by the server to a `Hello` it cannot serve or a `Join` it has no seat for,
+    /// or by the client to an `Announce` it cannot play on; whoever sends it ends the connection
+    /// after it.
     Declined {
         reason: Decline,
     },

@@ -439,7 +439,7 @@ pub struct MorkPlayer {
     /// and the tick it took effect at: later than the one it was stamped for if it came late.
     pub applied_seq: u32,
     pub applied_tick: u64,
-    /// The last input the server refused, as stamped too far ahead.
+    /// The last input the server refused, as stamped too far ahead or for a full queue.
     pub refused_seq: u32,
 }
 
@@ -469,8 +469,8 @@ pub struct MorkView {
     /// Why the join was declined (the client indexes the content's texts by it); `None` unless the
     /// state is `Declined`.
     pub decline: MorkDecline,
-    /// The server's key the player is asked about, or that ended the join; `None` unless the
-    /// state is `Trusting` or `Untrusted`.
+    /// The server's key the player is asked about, or that ended the join; `None` until a join
+    /// meets a key to judge, and kept until the next join or forget starts (B-FVALZ2VEDEBN2Q7K).
     pub trust: MorkTrust,
     /// Whether the core holds the block of a session; the client may reuse a block only when
     /// this is `Absent`.

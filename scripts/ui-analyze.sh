@@ -13,7 +13,7 @@ analyzer_dir=$out/luau-analyze
 analyzer=$analyzer_dir/luau-analyze
 
 if [ "${1:-}" = build ]; then
-    [ -f "$deps_dir/luau/CLI/src/Analyze.cpp" ] || { echo "ui-analyze: no Luau in $deps_dir; run \`mise run setup\`" >&2; exit 1; }
+    [ -f "$deps_dir/luau/CLI/src/Analyze.cpp" ] || { echo "ui-analyze: no Luau in $deps_dir; run scripts/deps.sh" >&2; exit 1; }
     cmake -S "$deps_dir/luau" -B "$analyzer_dir" -DCMAKE_BUILD_TYPE=Release -DLUAU_BUILD_TESTS=OFF > /dev/null
     cmake --build "$analyzer_dir" --target Luau.Analyze.CLI -j "$(nproc)" > /dev/null
     exit 0

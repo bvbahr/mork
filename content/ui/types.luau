@@ -22,7 +22,7 @@ export type StartFailure = "key-unusable" | "no-memory" | "config-error" | "core
 
 export type ViewModel = {
     stage: Stage,
-    -- The server being joined, as the player gave it; empty at the stages where the game did not
+    -- The server being joined, as the player gave it; empty at the stage where the game did not
     -- start, as it joins none.
     address: string,
     -- Which decline, and the words the content has for it, when the server turned the player away.
@@ -54,7 +54,7 @@ export type Size = {number}
 export type Node =
     {tag: "window", title: string, id: string?, anchor: Anchor?, offset: Size?, size: Size?, children: {Node | false}?}
     | {tag: "text", text: string, wrap: number?}
-    | {tag: "button", id: string, label: string, onClick: Intent?, disabled: boolean?}
+    | {tag: "button", id: string?, label: string, onClick: Intent?, disabled: boolean?}
     | {tag: "row", children: {Node | false}?}
     | {tag: "separator"}
     | {tag: "space", height: number?}

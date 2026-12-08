@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn a_wall_stops_an_actor_and_it_slides_along_it() {
-        // A wall across z = 6 m, two metres tall.
+        // A wall across z = 6 m, 2.5 m tall.
         let mut scene = floor();
         scene.solid.push(([-64, 8, 12], [64, 12, 12]));
         let state = run(&scene, standing_at(4.0, 4.0), FORWARD, 60);

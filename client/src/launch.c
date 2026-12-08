@@ -149,7 +149,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
-                        "[--break-every TICKS] [--place-every TICKS] [--crash-test] "
+                        "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--actors N] ADDRESS\n",
                 argv[0]);
         return false;

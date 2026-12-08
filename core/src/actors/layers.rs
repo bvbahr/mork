@@ -10,8 +10,8 @@ use super::rig::{Body, Oscillator, OverlayClip, Pose};
 /// How far the ground fit's smooth minimum may undershoot: metres, times ln of the near-tied corners.
 pub const GROUND_SMOOTHING: f64 = 0.006;
 
-/// The idle oscillator's phase from a seed and its salt. The seed must be stable for an actor (its handle
-/// index), or its idle differs between machines.
+/// The idle oscillator's phase from a seed and its salt. The seed must be stable for an actor (its spawn
+/// seed), or its idle differs between machines.
 pub fn phase_for(seed: f64, salt: f64) -> f64 {
     let h = (seed * 12.9898 + salt * 78.233).sin() * 43_758.545_3;
     (h - h.floor()) * 2.0 * PI

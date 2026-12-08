@@ -83,8 +83,8 @@ const DECLINE_PATIENCE: Duration = Duration::from_secs(2);
 pub enum SessionEnd {
     /// The client said goodbye.
     Clean,
-    /// The join was declined, by the server at the hello or by the client on the announcement; no
-    /// place in the world was taken.
+    /// The join was declined, by the server at the hello or at the join when it has no seat, or by
+    /// the client on the announcement; no place in the world was taken.
     Declined(Decline),
     /// The connection broke or the client broke the protocol.
     Lost,
@@ -95,8 +95,8 @@ pub enum SessionEnd {
 /// What one connection has carried on the wire since its QUIC handshake, with the time base that
 /// turns it into a rate. The QUIC handshake is left out: it is paid once per join, and its
 /// certificates, counted in a rate, would overstate what playing costs, which is what the
-/// bandwidth budget is about. The Hello and the Welcome that follow it are counted: they are
-/// a few hundred bytes, against the kilobytes a second of play.
+/// bandwidth budget is about. The join's messages that follow it are counted: they are a few
+/// hundred bytes, against the kilobytes a second of play.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Traffic {
     pub sent_bytes: u64,
@@ -136,7 +136,7 @@ struct Meter {
 }
 
 impl Meter {
-    /// Starts metering a connection whose QUIC handshake is done, before Hello and Welcome.
+    /// Starts metering a connection whose QUIC handshake is done, before the join's messages.
     fn new(connection: Connection) -> Self {
         let stats = connection.stats();
         Self {
@@ -217,9 +217,8 @@ impl Session {
         self.send(&Message::Announce { announcement: *announcement }).await.map(drop)
     }
 
-    /// Welcomes the client, telling it the tick rate and the tick it joins on. The caller makes
-    /// the ticker known to the tick loop before it reads that tick, so the client hears every tick
-    /// after it and none before.
+    /// Welcomes the client, telling it the tick rate and the tick it joins on: the tick the sim
+    /// admitted it on, so the client hears every tick after it and none before.
     pub async fn welcome(
         &mut self,
         tick_hz: u32,

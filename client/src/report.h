@@ -18,9 +18,9 @@ void report_mark(const char *name, uint64_t since_ns);
 /* The wall time from the process's start to now. */
 void report_launch_mark(const char *name);
 
-/* A memory block of `bytes` the client gave the core is now fixed for its life: prints it, the
-   sum of the blocks the core holds, and what the process holds resident. The client has one core,
-   so the sum is the process's. */
+/* A memory block of `bytes` the client set aside, for the core or for the UI host, is now fixed for
+   its life: prints it, the sum of the blocks so fixed, and what the process holds resident. The
+   client has one core and one UI host, so the sum is the process's. */
 void report_block_frozen(const char *block, uint64_t bytes);
 /* A block of `bytes` is the client's again. */
 void report_block_freed(uint64_t bytes);

@@ -1,9 +1,10 @@
 //! A table from chunk positions to small values, of a capacity fixed when it is made: the server's
-//! per-client subscriptions and its edited chunks, and the client's chunks and columns, are looked
-//! up by position in tables that must never grow (D-PSG42SGCEEZ762OS). The server's own their
-//! memory; the client's are laid in the block it lends (D-VJ4AJBXXRDPTBKNA). Open addressing at no more than half full, so a lookup is a
-//! probe or two, and a removal that moves the entries behind it back, so no tombstones. The hash is fixed, so a table
-//! behaves the same in every run (D-276Z5EFVMZJ73CIW).
+//! per-client subscriptions, its edited chunks and the sim's hold, and the client's chunks and
+//! columns, are looked up by position in tables that must never grow (D-PSG42SGCEEZ762OS). The
+//! server's own their memory; the client's are laid in the block it lends (D-VJ4AJBXXRDPTBKNA).
+//! Open addressing at no more than half full, so a lookup is a probe or two, and a removal that
+//! moves the entries behind it back, so no tombstones. The hash is fixed, so a table behaves the
+//! same in every run (D-276Z5EFVMZJ73CIW).
 
 use std::marker::PhantomData;
 use std::ops::DerefMut;

@@ -1,6 +1,6 @@
 //! A whole chunk as it travels (D-XKHGXTMKAA3T5NQO): a format byte, then either every block as a
 //! little-endian `u16`, or runs of equal blocks as (block, count) pairs, whichever is smaller. The
-//! store and the save hold the chunk whole; the encoding is a choice of each message.
+//! store holds the chunk whole, as a save is to; the encoding is a choice of each message.
 
 use super::block::MorkBlockId;
 use super::chunk::Blocks;

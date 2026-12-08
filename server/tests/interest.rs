@@ -1,4 +1,4 @@
-//! The view distance follows the camera (B-A5F2GN3MT54BPDXG): a client that looks from somewhere
+//! The view distance follows the camera: a client that looks from somewhere
 //! new wants the chunks around it and lets go those left behind, and the server follows what it
 //! lets go no longer. A view distance walked in a straight line stays within the session it was
 //! sized with: the chunks, the columns and the mesh pages it holds stay bounded, and its pumps

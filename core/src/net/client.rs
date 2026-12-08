@@ -280,7 +280,7 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
     Ok(Joining::Welcomed(Joined { connection, send, recv, inputs, scratch }))
 }
 
-/// Turns the server's answers on the control stream into events until the stream ends.
+/// Turns the server's answers on the control stream into events until the connection ends.
 async fn read_answers(
     shared: &'static Shared,
     mut recv: quinn::RecvStream,
@@ -291,7 +291,8 @@ async fn read_answers(
     loop {
         match read_frame(&mut recv, &mut frame).await {
             Ok(()) => {}
-            // The stream ending is the connection's business, which the datagram side reports.
+            // The connection ending is the datagram side's to report; a stream that ends while it
+            // lives is a breach (`read_exact`).
             Err(Failure(MorkFailure::Transport)) => return Ok(()),
             Err(failure) => return Err(failure),
         }

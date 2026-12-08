@@ -352,7 +352,8 @@ pub(crate) struct Sim {
 
 /// How many inputs a player's queue holds: one for every tick from now to the end of the lead
 /// window, and the one overdue input that stands for all the others, which are replaced by it as
-/// they come or folded into it while the player is held.
+/// they come or folded into it while the player is held. An overdue input that carries a build
+/// keeps its place instead (`Pilot::receive`), and one that finds the queue full is refused.
 fn input_room(content: &ServerContent) -> usize {
     content.players.input_lead_ticks as usize + 2
 }
@@ -1079,7 +1080,7 @@ mod tests {
         assert_eq!(late, early, "tick for tick");
     }
 
-    /// Players spawned together on the shipped world, so that one voxel is within the reach of all,
+    /// Players spawned together on the test set's world, so that one voxel is within the reach of all,
     /// and landed; every input of theirs builds what the test says.
     struct Builders {
         shared: Arc<Shared>,
@@ -1424,7 +1425,7 @@ mod tests {
         // seat 1 in a later round.
         assert_eq!(started_per_tick(BUDGET, SLOTS, &[8, 40, 0])[0], [8, 12, 0]);
         // At the third tick seats 2 and 3 run out of answer slots in the rounds after the first;
-        // what they leave goes to seat 0, ahead of them in the order from seat 3.
+        // what they leave goes to seat 0, which comes between them in the order from seat 3.
         assert_eq!(started_per_tick(BUDGET, 20, &[40, 0, 40, 40])[2], [8, 0, 6, 6]);
     }
 

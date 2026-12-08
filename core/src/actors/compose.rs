@@ -13,7 +13,8 @@ use super::rig::{Humanoid, OverlayClip, Pose, PoseRef};
 /// What the game says about one actor this frame.
 #[derive(Clone, Debug, Default)]
 pub struct ActorInput {
-    /// Handle index of the actor; it also picks the flinch side. Without one, `seed` drives the idle.
+    /// The actor's spawn seed, stable for it; it also picks the flinch side. Without one, `seed`
+    /// drives the idle.
     pub id: Option<u32>,
     pub seed: f64,
     /// Radians of gait phase walked.
@@ -72,8 +73,8 @@ fn attack_elapsed(input: &ActorInput) -> Option<f64> {
     (input.attack_windup > 0.0).then_some(input.attack_windup_seconds - input.attack_windup)
 }
 
-/// How far into the attack clip the actor is, if it still is. The wind-up ends on the hit, so a short wind-up
-/// starts the clip part way through.
+/// How far into the attack clip the actor is, if it still is. A wind-up shorter than the clip's `hit_at` ends on
+/// the hit, so it starts the clip part way through; a longer one starts it at its beginning, and hits at `hit_at`.
 pub fn attack_clip_time(input: &ActorInput, clip: &OverlayClip<'_>) -> Option<f64> {
     let elapsed = attack_elapsed(input)?;
     let hit_at = clip.hit_at.expect("an attack clip states when it hits");

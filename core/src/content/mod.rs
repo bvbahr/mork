@@ -1,7 +1,7 @@
 //! The values the client and the server run on, read from content so a mod or a test changes them
 //! without a code edit. Code owns what a value may be at most; content owns what it is. Both
-//! sides load through the core, so one validation stands for them, and a server running inside
-//! the client (single-player) reads the same files.
+//! sides load through the core, so one validation stands for them, and single-player, which starts
+//! the same server as the client's child process (D-B55FU43Y54ZJ5EEM), will read the same files.
 
 use std::path::Path;
 

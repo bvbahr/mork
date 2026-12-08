@@ -9,7 +9,8 @@ use super::arena::Arena;
 use super::glb::Mesh;
 use super::rig::{Humanoid, LoadError, positive};
 
-/// The most bones a rig may have: a palette row holds this many transforms for every kind.
+/// The most bones a rig may have. A palette row holds as many transforms as the loaded rig with the
+/// most bones (`Rigs::max_bones`).
 pub const MAX_BONES: usize = 64;
 
 /// Where one kind's files are.

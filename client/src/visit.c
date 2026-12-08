@@ -27,7 +27,7 @@ static void begin(Visit *visit)
     visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
     visit->connect_ns = 0;
     visit->first_chunk = false;
-    visit->near_drawn = false;
+    visit->near_meshed = false;
     visit->playable = false;
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
@@ -298,8 +298,8 @@ static void listen_step(Visit *visit, const MorkView *view)
         report_mark("connect-to-first-chunk", visit->connect_ns);
     }
     const MorkWorldStats *world = &view->world;
-    if (!visit->near_drawn && world->near_chunks > 0 && world->near_meshed >= world->near_chunks) {
-        visit->near_drawn = true;
+    if (!visit->near_meshed && world->near_chunks > 0 && world->near_meshed >= world->near_chunks) {
+        visit->near_meshed = true;
         report_mark("connect-to-near-view", visit->connect_ns);
     }
     /* Playable until slice 6 says more: every chunk within the view distance is in. */

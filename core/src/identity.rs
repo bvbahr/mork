@@ -36,7 +36,8 @@ const fn padded(text: &[u8]) -> [u8; MORK_BUILD_ID_BYTES] {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkContentIdentity {
-    /// What stored data and generation depend on: saves and the content cache are keyed by it.
+    /// What stored data and generation depend on: saves and a content cache, when they come, are
+    /// keyed by it.
     pub structural: u64,
     /// Every value, structural and tunable: the handshake compares it.
     pub full: u64,

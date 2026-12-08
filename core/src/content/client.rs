@@ -18,7 +18,8 @@ pub const MAX_WORKER_THREADS: u32 = 8;
 pub const MAX_WINDOW_EDGE: u32 = 16384;
 
 /// The most slots a session block holds, resident and spare together: room for the view distance
-/// a frame is budgeted for (D-CBCY4M2MH23FPM7A), 128 m by 48 m each way, which is 14157 chunks.
+/// a frame is budgeted for (D-CBCY4M2MH23FPM7A), 128 m by 48 m each way, which is 14157 chunks,
+/// and 15925 with the ring a session keeps around it.
 /// The workers' queues are sized by it whatever the view distance, so it is no larger than that
 /// view distance needs.
 pub const MAX_SLOTS: u32 = 1 << 14;
@@ -386,8 +387,8 @@ mod tests {
         assert!(view_distance("[0, 1000000, 0]", 0, 0).is_err(), "above the world");
         assert!(view_distance(&format!("[{}, 1, 0]", i32::MAX), 8, 8).is_err(), "past the world's edge");
         assert!(view_distance("[0, 1, 0]", WORLD_HEIGHT_METRES + 1, 8).is_err());
-        let slots =
-            view_distance("[0, 1, 0]", 512, 48).expect_err("129 by 129 by 13 chunks are more than a session's slots");
+        let slots = view_distance("[0, 1, 0]", 512, 48)
+            .expect_err("131 by 131 by 13 chunks, with the ring, are more than a session's slots");
         assert!(slots.contains("the view distance's chunks"), "{slots}");
         let pages = |per_column: u32| {
             let content = view_distance("[0, 1, 0]", 128, 48).expect("a client");

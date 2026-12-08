@@ -1,6 +1,6 @@
 # The only angle-bracket headers the client's own sources may include: the C standard library,
-# the platform's few system interfaces, and the graphics headers the screenshot readback, the GPU report and its
-# timer queries need.
+# the platform's few system interfaces, and the graphics headers the screenshot readback, the GPU
+# report and its timer queries, and the terrain's storage blocks need.
 # Anything else gets added here on purpose, in review.
 errno.h
 inttypes.h

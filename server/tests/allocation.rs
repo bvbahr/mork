@@ -2,8 +2,8 @@
 //! thread: the sim and the generation threads allocate nothing once the server has started, in
 //! steady ticks and across a client leaving and another taking its seat; the network runtime, which
 //! lives on tokio's and quinn's heap, does not grow it. The allocations the network runtime still
-//! makes are not hidden: quinn's on every datagram received (B-QT3VLXEBVDOZI5X5) and the copy of
-//! every datagram sent into a `Bytes` (B-KW4EBVR2F5X5OMTY) are what the control counts.
+//! makes are not hidden: quinn's on every datagram received and the copy of
+//! every datagram sent into a `Bytes` are what the control counts (B-7YKVF46JR7RUJEPJ).
 
 mod support;
 

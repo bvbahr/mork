@@ -192,6 +192,7 @@ impl ScriptedClient {
             net_threads: 1,
             worker_threads: 2,
             link_latency_ms: link.map_or(0, |link| u32::try_from(link.latency.as_millis()).expect("a short latency")),
+            // A loss is a share, 0 to 1, so its permille is 0 to 1000.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
             link_seed: link.map_or(0, |link| link.seed),

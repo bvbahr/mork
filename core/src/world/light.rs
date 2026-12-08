@@ -5,8 +5,8 @@
 //! So the light of a voxel is a function of the blocks within `MAX_LIGHT` voxels of it and of the
 //! column tops there, and nothing else: no light is carried from chunk to chunk, a chunk is lit
 //! from its neighbourhood alone, any time, in any order, and gets the same light however its
-//! neighbours came. A `LightVolume` lights one chunk's neighbourhood, and is the sim's light model:
-//! the mesh and the server's perception read the same values.
+//! neighbours came. A `LightVolume` lights one chunk's neighbourhood, and is the sim's light model,
+//! so that the mesh and, once it reads light, the server's perception read the same values.
 
 use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::coords::{AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VoxelPos, column_index, local_xyz};
@@ -185,8 +185,9 @@ impl LightVolume {
         self.flood_blocks(table);
     }
 
-    /// Every open voxel above its column's top is full. Only those beside a voxel that is not can
-    /// spread anything: below the top's own height, or with a lower neighbour column beside them.
+    /// Every open voxel above its column's top is full. Only those that may have a darker voxel
+    /// beside them spread anything: the one just above the top, and those no higher than the
+    /// highest top of the columns beside it.
     fn flood_sky(&mut self) {
         self.wave.clear();
         let y0 = self.min_y();
@@ -329,7 +330,7 @@ mod tests {
         for (c, top) in tops.iter_mut().enumerate() {
             *top = 8 + (c % 5) as i32;
         }
-        // Over the centre a roof above the volume, but for one open shaft.
+        // Over the centre a roof inside the volume, above the centre chunk, but for one open shaft.
         let mut cave = [40; AREA];
         cave[3] = NO_TOP;
         let mut volume = LightVolume::new();

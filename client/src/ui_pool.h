@@ -22,7 +22,8 @@ bool ui_pool_init(UiPool *pool, void *region, size_t bytes);
 void ui_pool_reset(UiPool *pool);
 
 void *ui_pool_alloc(UiPool *pool, size_t bytes);
-/* Moves to a new allocation, never growing in place; nullptr, the old one kept, when it fails. */
+/* Stays in place when the allocation already fits, else moves to a new one, never growing in
+   place; nullptr, the old one kept, when it fails. */
 void *ui_pool_realloc(UiPool *pool, void *old, size_t bytes);
 void ui_pool_free(UiPool *pool, void *allocation);
 

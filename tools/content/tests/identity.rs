@@ -1,5 +1,5 @@
 //! Which change of content moves which identity (D-2SMYAVH65PNJUJ37, D-4LRBHAGACUTIZZP6): tuning a
-//! value keeps the structural identity, by which saves and caches are kept, and changes the full
+//! value keeps the structural identity, by which saves and caches are to be kept, and changes the full
 //! digest, which the handshake compares; a change of what stored data or generation depends on
 //! moves the structural identity. Each change is an overlay of the test set stating only itself.
 
@@ -44,7 +44,7 @@ fn a_structural_change_moves_the_structural_identity() {
     let scratch = Scratch::new("identity-structural");
     let base = identities(&scratch, "base", "{}");
     let structural = [
-        // Where sky light starts, which a saved column's heights follow.
+        // Where sky light starts, which a column's heights follow.
         ("opaque", "{ 'blocks.json': { 'mork.test:lamp': { opaque: true, emission: 0 } } }"),
         // A block first by name renumbers every block after it.
         (

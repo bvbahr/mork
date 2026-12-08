@@ -1,4 +1,4 @@
-//! The authoritative server (D-GB2UEMPM6DXPL7LQ), reshaped by D-NQZOY45L24TQMRQ7: a sim thread that
+//! The authoritative server (D-B55FU43Y54ZJ5EEM), reshaped by D-NQZOY45L24TQMRQ7: a sim thread that
 //! keeps the tick rate and alone touches the world, a fixed pool that generates chunks, and the
 //! network runtime that carries bytes between the connections and each client's lane. Everything
 //! the content's capacities size is allocated once, at start. Safe Rust only; the unsafe boundary

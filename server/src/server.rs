@@ -48,9 +48,9 @@ pub struct ServerOptions {
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
     pub stop_after_sessions: Option<u64>,
-    /// Never leaves the server: loot, spawns and container contents are placed from it. It is
-    /// not content, because content is shared; the one who starts the server gives it, or lets
-    /// it be drawn at random.
+    /// Never leaves the server: loot, spawns and container contents are to be placed from it, and
+    /// nothing reads it yet. It is not content, because content is shared; the one who starts the
+    /// server gives it, or lets it be drawn at random.
     pub secret_seed: u64,
     /// What the server tells every client that joins about its build and content; the world's
     /// palette is the one it names. The server's own is `MorkAnnouncement::of_this_build`; a test

@@ -26,7 +26,8 @@ typedef struct Walk {
     bool held[WALK_KEYS];
     /* The facing, in turns from +z toward +x. */
     float turns;
-    /* How far above level the player looks, in turns. The server is not told: it moves no one. */
+    /* How far above level the player looks, in turns. It moves no one, so the server hears of it
+       only in a build's look. */
     float pitch_turns;
     /* How fast the keys turn the player, in turns a second; from the content. */
     float turn_rate;

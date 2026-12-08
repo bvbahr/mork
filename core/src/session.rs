@@ -9,7 +9,7 @@
 //! - the mesh pages: a `[i32; 4]` header each (the chunk's position and how many of the page's
 //!   quads are its), a link each to the next page of the same mesh, the free page stack, and the
 //!   pages' quads, `PAGE_QUADS` each. The client mirrors headers and quads on the GPU one to one,
-//!   so a page is drawn from where it is (B-O4KTBHGBSXQ62DL2);
+//!   so a page is drawn from where it is;
 //! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
@@ -918,8 +918,7 @@ impl WorkerSide<'_> {
         unsafe { &mut *self.session.tops(column) }
     }
 
-    /// The heights a column job was requested with, and the range of tops it moved, which it says
-    /// before it finishes.
+    /// The heights a column job was requested with; the range of tops it moved is `set_changed`'s.
     ///
     /// # Safety
     /// The record is Writing and owned by the calling worker.
