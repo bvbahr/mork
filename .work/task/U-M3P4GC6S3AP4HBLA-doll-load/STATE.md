@@ -118,3 +118,4 @@ Held for the doll-clips map-source decision. Owner answered overarching-2 on 202
 - 2026-12-08 review: main merged (step 1 merged as f298e7b); the manifest trimmed at unpack; MobFiles, Bind::node,
   a part's name; one file reader, one bone resolver; criterion 2 tested at load; faults and role names in errors
 - 2026-12-08 step 8 in part (on task/doll-mesh, at its review): the doll's rest, stance and eye cases against the reference
+- 2026-12-08 Doll-clips investigation brief prepared at /home/agent1/scratch/mork/U-M3P4GC6S3AP4HBLA/brief.md in worktree avatar-clips-audit. Opus session f97e0765 hit its weekly limit before work and was stopped; no findings claimed. Retry after reset or owner-approved model substitution.

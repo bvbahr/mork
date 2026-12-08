@@ -43,7 +43,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Measure the rob1 crowd bench and first frame once outside load is below the existing validity limit, holding the measurement lock exclusively; void runs remain invalid and must be repeated. Owner's overarching-2 answers (2026-12-08): keep the 1.8 m box and accept clipping; wait for low load rather than an owner-scheduled quiet window. Merged to main as baf49ad.
+Crowd and first-frame measurement captured on rob1; inspect shelved viewpoint shots with owner, harvest assembly learnings and bundle-staleness gap, and account for cold-start gap B-PYQWHCN7EXOY4HQR before finalizing. Owner already chose 1.8 m box. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -79,6 +79,7 @@ Measure the rob1 crowd bench and first frame once outside load is below the exis
   conformance 5, manifest 2, c_api 17 (serial) pass.
 - CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
 - CI green at f2a58f7 (the review's changes): https://github.com/roobie/mork/actions/runs/48004072205.
+- rob1 crowd 300/600 via flock -x /home/agent1/scratch/mork/rob1.lock mise run deploy, 2026-12-08: exit 0, complete stamp, Radeon VERDE on :0, powersave, outside CPU 3.1% (below 7%). Provenance f3efc743b3-bded071c (uncommitted docs only). Actors-pump wall p50 808-815 us/p99 2784-2815 us; GPU actors p50 23040-23295 us/p99 23552-23728 us. Stress baseline, NOT eight-player proof or comparable to the old mob-only crowd. First frame 5162.183 ms exceeds 3 s, launch-to-init 4421.236 ms; content footprint 44.291 ms/load 11.152 ms, content block 2658688 bytes. Cold-start gap remains B-PYQWHCN7EXOY4HQR. Logs/stamp/viewpoint shots shelved at avatar/doll-mesh-2026-12-08; no owner visual acceptance claimed.
 
 ## Harvest
 - [ ] backlog: a walking doll slides in its idle until the gait layer (task 3); the crowd shows it.
@@ -90,6 +91,7 @@ Measure the rob1 crowd bench and first frame once outside load is below the exis
   mesh about 1.49 MB, 29,828 vertices of 44 bytes and 44,742 indices), measured in 37 ms on the debug build; palette rows
   grow from the mobs' 18 bones (216 floats) to the doll's 50 (600); the crowd's software run pumped 30 actors at p50 102 us (not a measurement:
   rob1's runs are the owner's).
+- [ ] backlog: deploy accepted a stale .unpacked marker without the manifest or skelly.body and failed at client load; running the current asset unpack fixed the local inputs. Bundle preparation should validate/refresh the unpack layout, not merely test marker existence.
 
 ## Log
 - 2026-12-08 initialized

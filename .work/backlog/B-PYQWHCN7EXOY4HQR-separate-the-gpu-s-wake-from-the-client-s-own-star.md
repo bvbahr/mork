@@ -10,3 +10,4 @@ Launch to first frame is 4.27 s on rob1 against 3 s, about 4.2 s of it the Radeo
 ## Notes
 perf. Mark the context's creation apart from the client's own start, then start the GPU's wake at launch, in parallel with the rest of startup, and measure what is left.
 - identity and fit read 4.29 s and 4.3-5.2 s on rob1, mostly the cold wake.
+- Avatar doll-mesh crowd on rob1, 2026-12-08, f3efc743b3-bded071c: first frame 5162.183 ms, launch-to-init 4421.236 ms, content footprint 44.291 ms/load 11.152 ms. Full evidence on dert shelf avatar/doll-mesh-2026-12-08/drive-crowd-retry.log. Outside CPU 3.1%, powersave, Radeon; the cold-start budget remains unmet.

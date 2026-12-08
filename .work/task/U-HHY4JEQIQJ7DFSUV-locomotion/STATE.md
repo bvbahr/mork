@@ -24,8 +24,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Resume the prepared Opus coder brief in /home/agent1/scratch/mork/U-HHY4JEQIQJ7DFSUV/brief.md, worktree .claude/worktrees/avatar-locomotion, branch task/avatar-locomotion. Attempted session e0da063c hit the weekly limit before work and was stopped; reset reported 21:00 Europe/Stockholm. No implementation or tests yet; another model requires owner approval under CLAUDE.local.md. Advance source-independent motion derivation without deciding doll-clips.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
