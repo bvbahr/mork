@@ -33,6 +33,10 @@ Owner's call recorded (drive-calls/2026-12-09-api-version): now, E, renamed to d
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: DESIGN.md, Problem (evidence from main's history: 18 merges moved the version, 15 collisions, 10 same-number of which 2 committed stale, 5 conflicting), Root cause, options A-F, Approach (E).
+- Criterion 2: DESIGN.md, Review answers each finding of the Fable review (5d90811).
+- Criterion 3: the owner's call (drive-calls/2026-12-09-api-version) recorded in DESIGN.md and the Log; the follow-up is implemented here rather than as a backlog item.
+- Local checks (flock -s rob1.lock), 2026-12-09: scripts/header.sh stamps `#define MORK_API_DIGEST 1380057348u` before `#endif  /* MORK_CORE_H */`, the only MORK_API define in the header; cbindgen's raw output has cksum 1380057348, and its log says `Skip mork-capi::MORK_API_DIGEST - (Unsupported expression. Expr::Macro …env…)`; `cargo test -p mork-capi --test c_api -- digest the_api_gives_an_error` 2 passed (unstamped, digest 0); `MORK_API_DIGEST=abc cargo check -p mork-capi` fails "MORK_API_DIGEST is not a decimal u32", a decimal compiles; shellcheck of header.sh and build.sh clean.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

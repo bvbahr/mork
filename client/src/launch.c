@@ -192,7 +192,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
     char why[CORE_WHY_BYTES] = "";
     MorkConfig config = {
-        .api_version = MORK_API_VERSION,
+        .api_digest = MORK_API_DIGEST,
         .net_threads = settings->net_threads,
         .worker_threads = settings->worker_threads,
         .link_latency_ms = options->latency_ms,
