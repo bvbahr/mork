@@ -59,6 +59,7 @@ of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owne
 - Owner, 2026-12-08: the 256 kbit/s downlink is a placeholder estimate (D-CBCY4M2MH23FPM7A says so); the ceiling merges, and setting the budget from a target connection with a test is backlog. Not reachable before mobs.
 - CI 47951979963 at 5e490f2 (the review's fixes, main merged): success, linux and windows; nextest 350 of 350 passed
   (61.6 s), the suite 112 s of its 120 s budget, check 17 s of 60.
+- Main's CI at 08a1954 (the merge plus records): 349/350, one scenario saw a session end lost (inputs_out_of_order..., sessions_ended_lost 1); under task/inputs-scenario-lost (U-FPYII22GSJIMAZQZ). The task closes once that is understood.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
