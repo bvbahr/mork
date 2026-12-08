@@ -31,7 +31,7 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Push and CI on calls 1 to 7. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The record lines are in the report, for the lead.
+Calls 1 to 7 pushed, CI green. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The record lines are in the report, for the lead.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,6 +44,7 @@ Push and CI on calls 1 to 7. Held: the look (view.json and its types), in a comm
 - Call 5, the held volume: what the client holds of the world is its held volume, not a window (the replica's module doc, `look_from`, the pump limits' docs, `MorkResult::NoRoom`, `MorkSettings::session`, the replica's `expect`s and test names; `held_volume()` in the world and terrain scenarios, `held` in the allocation test). Where the replica's "window" was the box around the chunk looked from, it is the view distance (`ViewDistanceFrom`, interest.rs's `VIEW_DISTANCE_CHUNKS`). The sim's hold around a player (server/src/sim.rs, residency.rs) and the input lead, stream and pacing windows keep "window". Local: `mise run check` passes; the replica tests pass.
 - Call 6, no `bool` across the C API: `mork_core_trust` takes `trusted` as a `u8`, 1 or 0, and refuses anything else with `BadArgument` (the question stays open); `MorkBlock::opaque` and `solid` are `u8`, and `MorkBlockTable::fault` refuses a flag past 1, so init and the footprint refuse such a config. The flags the core writes are `u8` too, so that no `bool` crosses either way: `MorkAim::hits`/`places`, `MorkPlayer::grounded`. The ffi rules say so. No further API bump (18 already). Tests: `trust(2)` and a block flag of 2 in c_api.rs. Local: `mise run check` passes; the touched capi, core and content tests pass.
 - Call 7, prose follows: PILLARS says a flag crosses the C API as a byte, never a `bool`, and that the core lends views into the blocks the client lent it; identity.rs says a build id is never a reason to decline. A sweep of comments, docs, content and scripts for the old words of calls 1 to 6 finds none left but the judgement sites in the report. Records are listed for the lead, not edited.
+- CI 47972958805 at d77e12f (calls 1 to 7): green (check, test, windows); `check took 18 s of its 60 s budget`, `the suite took 123 s of the 120 s it is held to on rob1`, `the suite but its drawn steps took 82 s of its 105 s budget`; the runner's governor is flagged (L-B4FDU6J4UGHQGRBS), so its timings do not compare with the budgets.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
