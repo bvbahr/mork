@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -43,13 +44,7 @@ Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-- The review's changes are in; the lead's merge.
-- Held for the lead: the rob1 crowd bench and first frame, which the lead runs once the host can be kept quiet (owner
-  call quiet-rob1), the crowd's kinds drawn uniformly from every shipped kind, dolls included (client/src/crowd.c):
-  `flock -x /home/agent1/scratch/mork/rob1.lock mise run build && flock -x /home/agent1/scratch/mork/rob1.lock scripts/crowd.sh 300 600`
-  (the crowd bench) and `flock -x /home/agent1/scratch/mork/rob1.lock mise run frame` (the first frame).
-- Held for the owner: box height stays 1.8 (1.85 is the open ask); the role map's source and the figures.json entry
-  (doll-load step 7 replaces RoleMap::interim).
+Held: the box height (owner, avatar-close sheet question player-box-height) and the rob1 crowd bench and first frame (owner call quiet-rob1; the lead runs them on a host kept quiet). Merged to main as baf49ad.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its

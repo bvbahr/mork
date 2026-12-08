@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -29,11 +30,7 @@ Out: PLAN.md's Out list; the role map's source (step 7's map, pending the owner'
 
 
 ## Next
-Steps 1 to 6 committed with the review's changes, the motions reader and clip resolution behind `RoleMap`; step 7's
-map source waits on the owner's doll-clips answer, and with it step 8's cases of the clips the roles play. Step 8's
-role-map-independent cases are landed (Evidence). Task 2 removed the doll stub in `capi/src/actors.rs#kind_files` and
-the `is a doll, which is not drawn yet` case of
-`a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model`.
+Held for the owner's doll-clips answer (sheet drive-calls/2026-12-08-overarching-2, http://192.168.9.73:8765/_/s/gx6tle2km7): step 7's role-map source replaces RoleMap::interim. Merged to main with doll-mesh as baf49ad.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
