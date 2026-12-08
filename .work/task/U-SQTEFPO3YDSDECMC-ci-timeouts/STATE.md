@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -69,17 +69,18 @@ Cold run: 47986580723 on scratch commit 9f4f4e7 (reverted by f199b86), with rust
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
+     - [x] learning .work/learnings/L-KOS7KNWLXVIYVDF3-a-ci-timeout-set-before-runs-exist-goes-stale-as-t.md: …   → record learning
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done: both CI timeouts set from measured cold and warm runs; windows went down, 15 to 9 min, and linux went up, 15 to 23 min, because a green run came within 49 s of the old limit and a cold run took 14.9 min; the fixtures cache now keyed exactly, so a content edit that leaves the actors alone no longer costs a 4-minute fetch. Not done: linux's job is about 2 min of suite inside 8-15 min, the rest builds and the reference fetch. Gaps: the two backlog items below.
-- [ ] backlog (perf): the gcc `-fanalyzer` UI build takes 94-132 s on every linux run, uncached; the largest fixed cost in the job after the Rust build.
-- [ ] backlog (perf): the windows job's rust-cache covers little: a cold cross-build (185 s, 47986580723) was no slower than warm ones (142-248 s); find what it restores and whether the cross target's build is in it.
-- [ ] learning: the 15-minute linux timeout was within 49 s of a green run (47976275533): a timeout set before runs exist goes stale as the job grows. Re-measure the timeouts when the job grows.
+- [x] perf: done: both CI timeouts set from measured cold and warm runs; windows went down, 15 to 9 min, and linux went up, 15 to 23 min, because a green run came within 49 s of the old limit and a cold run took 14.9 min; the fixtures cache now keyed exactly, so a content edit that leaves the actors alone no longer costs a 4-minute fetch. Not done: linux's job is about 2 min of suite inside 8-15 min, the rest builds and the reference fetch. Gaps: the two backlog items below.
+- [x] backlog (perf) B-JIGSNOXCL7GQDU6Q: the gcc `-fanalyzer` UI build takes 94-132 s on every linux run, uncached; the largest fixed cost in the job after the Rust build.
+- [x] backlog (perf) B-WXOJH5O4LP5HKW5M: the windows job's rust-cache covers little: a cold cross-build (185 s, 47986580723) was no slower than warm ones (142-248 s); find what it restores and whether the cross target's build is in it.
+- [x] learning L-KOS7KNWLXVIYVDF3: the 15-minute linux timeout was within 49 s of a green run (47976275533): a timeout set before runs exist goes stale as the job grows. Re-measure the timeouts when the job grows.
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 timeouts set (linux 20, windows 9) and -Wl,-O1 dropped; CI 47984464710 green
 - 2026-12-08 review should-fixes: fixtures cache keyed exactly, auto-image-base dropped, cold run measured (47986580723); linux 23, windows 9; CI 47988831246 green
+- 2026-12-08 phase execute → finalize

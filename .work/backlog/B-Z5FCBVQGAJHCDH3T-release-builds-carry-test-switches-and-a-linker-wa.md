@@ -10,3 +10,4 @@ MORK_PLAIN_UDP, a switch for wine's missing socket options, ships in the client 
 ## Notes
 Make test switches compile-time or test-only, as the UI spike did for its unguarded-library switch; clean the linker flags when the toolchain allows.
 - identity: --ui-clicks ships in client-window; compiling it out needs a separate test build of the windowed client.
+- The linker warning is done (task/ci-timeouts drops -Wl,--disable-auto-image-base in scripts/zig-cc.sh); the test switches remain.
