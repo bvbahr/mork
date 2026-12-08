@@ -30,8 +30,8 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
 ## Context & constraints
 - One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
   which the C API and the tests call.
-- The role map is the interim core/src/actors/doll.rs#RoleMap::interim, the owner's DESIGN section 1 interims, in that
-  one place until doll-load step 7 replaces it.
+- The role map is the kind's figures content (core/src/content/figures.rs#RoleMap), approved on the avatar-inline sheet;
+  it names the owner's DESIGN section 1 interims until skelly-assets 497 and 498 ship.
 - A doll takes the C API's mob calls: locomotion moves it; an attack and a flinch are dropped at the pump and a head
   target kept but never turned toward (core/src/actors/table.rs#Actor::advance) until its layers come (tasks 3 to 6).
   The calls' docs say so, in the header too (capi/src/ffi.rs); they are the crowd bench's, and leave the public header

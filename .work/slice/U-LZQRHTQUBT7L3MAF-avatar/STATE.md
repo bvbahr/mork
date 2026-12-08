@@ -63,7 +63,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-BRIC4XEFD4VCJ7SO amended for the doll's clips, if the owner picks A on doll-clips (the text is in the designer's report)
+- [x] decision: D-BRIC4XEFD4VCJ7SO amended for the doll's clips (owner approved typed per-kind content on the avatar-inline sheet)
 - [ ] decision: D-BRIC4XEFD4VCJ7SO's fixture line, if task 1 finds no reference that poses the doll
 - [ ] decision: D-X64KZJS6PXJEYSZI gains the consequence that an actor's last build travels as state, its kind and age in ticks, not as an event (task 5)
 - [ ] decision: a kind's model is resolved in the pinned release manifest, as a mob or a doll, and mork no longer copies skelly-assets' layout (task 1)
