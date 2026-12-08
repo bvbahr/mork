@@ -14,7 +14,7 @@ success_criteria:
 # task/api-version-bumps
 
 ## Purpose
-Stack retrospective, friction 1: the C/Rust boundary is versioned by hand. MORK_API_VERSION is a counter bumped by hand, and parallel branches take the same number (2026-12-08/09: three branches took 22). Find whether the version can be derived, checked or assigned so parallel branches stop colliding, without weakening what the version guards.
+Stack retrospective, friction 1: the C/Rust boundary is versioned by hand. MORK_API_VERSION is a counter bumped by hand, and parallel branches take the same number (2026-12-08/09: three branches took 19, and two hold 22). Find whether the version can be derived, checked or assigned so parallel branches stop colliding, without weakening what the version guards.
 
 ## Scope
 In: MORK_API_VERSION, how it is chosen, checked and read (capi, scripts/header.sh, the C client, tests); its relation to PROTOCOL_VERSION; one recommendation, with the follow-up as a backlog item or unit.
@@ -29,7 +29,7 @@ Out: code changes (investigation only); the wire's PROTOCOL_VERSION and the othe
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md holds the evidence, root cause, four options and the recommendation (A: the version is the header's cksum, checked by header.sh). Next: a Fable review of DESIGN.md, answered in it; then the owner's call on a dert sheet (A, and whether doc comments count in the checksum, and keeping the name), recorded; then the follow-up as a backlog item or task.
+DESIGN.md holds the evidence, root cause, options A-F, the Fable review answered (its Review section) and the recommendation, E: the build stamps the header's cksum into the header and the library. Next: the owner's three questions (DESIGN.md, Review) on a dert sheet, recorded; then the follow-up as a backlog item or task.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,11 +41,12 @@ DESIGN.md holds the evidence, root cause, four options and the recommendation (A
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the C API's version is the generated header's checksum, checked where the header is made; no one assigns it (after the owner's call)
-- [ ] learning: two branches that move a counter to the same value merge cleanly in git, so a hand counter on parallel branches collides silently (751c35b, 534e43e, 585606b)
-- [ ] backlog: PROTOCOL_VERSION has the same friction, smaller (3 settling merges, one silent); the wire has no generated artifact to hash, so it needs its own remedy
+- [ ] decision: the C API's version is the generated header's checksum, stamped by the build into the header and the library; no one assigns it, nothing is committed (after the owner's call). "Version" then names one derived tag and three hand counters (PROTOCOL_VERSION, WORLDGEN_VERSION, STRUCTURAL_SCHEMA)
+- [ ] learning: two branches that move a counter to the same value merge cleanly in git; 10 of MORK_API_VERSION's 15 collisions did, 2 of them committed stale (751c35b, 534e43e)
+- [ ] backlog: PROTOCOL_VERSION has the same friction with higher stakes: 3 collisions, all same-number and clean in git, one committed stale (751c35b); its check fires for real between separate builds and the build id is not compared (core/src/announcement.rs), so colliding branches would talk and misread; the wire has no generated artifact to hash, so it needs its own remedy
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 DESIGN.md: evidence from main's history (15 settling merges, 3 silent, 1 live), root cause, options A-D, recommendation A
+- 2026-12-09 Fable review answered in DESIGN.md: evidence restated (10 same-number, 5 conflicting; 18 merges), recommendation E (build-stamped checksum) over A, option F added, owner questions written

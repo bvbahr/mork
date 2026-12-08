@@ -9,15 +9,14 @@ take the same number, and the lead hands numbers out in merge order.
 
 ### Evidence
 
-Read from the history on 2026-12-09 (main at e56d85e). The scripts are scratch files:
-`U-5S3TCUXKA77RGVJD-walk.sh` (each change on main's first-parent line), `-merges.sh` (each merge
-into main) and `-renumber.sh` (every merge in the repo where both sides had moved the number since
-their base).
+Read from the history on 2026-12-09 (main at e56d85e). The scripts are scratch files in the
+session scratchpad: `U-5S3TCUXKA77RGVJD-walk.sh` (each change on main's first-parent line),
+`-merges.sh` (each merge into main) and `-renumber.sh` (every merge in the repo where both sides had
+moved the number since their base).
 
-**How often.** Main went from 1 to 21 in five days (2026-12-04 to 12-09) over 19 merges that
-moved it. 15 merges, branch catch-ups included, met a number the other side had also moved, and a
-16th collision is live: `task/pitch` and `task/validate-one-way` both hold 22 on a main of 21.
-Commits that took the same step from the same value on different branches:
+**How often.** Main went from 1 to 21 in five days (2026-12-04 to 12-09), and 18 merges moved it.
+15 merges, branch catch-ups included, met a number the other side had also moved. One more
+collision is live: `task/pitch` and `task/validate-one-way` both hold 22 while main is at 21.
 
 | step | branches that took it |
 |---|---|
@@ -29,32 +28,37 @@ Commits that took the same step from the same value on different branches:
 | 18 → 19 | naming-calls (98bfbc2), locomotion (4fa540e), ci-shots (a1b8a0e) |
 | 21 → 22 | pitch (fe31d79), validate-one-way (ef69de1) |
 
-The collisions come in bursts that track how many branches run at once: one or two a day under
+The collisions come in bursts that follow how many branches run at once: one or two a day under
 serial slices, three per number on 2026-12-08/09 under `parallel: 4`.
 
-**How it was caught.** Not by any tool. Two different numbers on one line make a git conflict, so
-a person settles it. The same number on both sides merges cleanly, and git keeps it, so two
-different ABIs then share one number. That happened three times:
+**How it was caught.** The 15 settling merges split two ways:
 
-- 751c35b (sky catching up with walk): both 7, kept 7; cc23754 "Version the wire and the C API
-  past walk's" moved it to 8 a minute later, PROTOCOL_VERSION with it (it had collided the same
-  way, 6 and 6).
-- 534e43e (pitch catching up with ci-shots): both 20, kept 20; 64deb50 moved it to 21 by hand,
-  "main is at 20 since task/ci-shots; 21 is its plus one". naming-calls-2 had taken 21 meanwhile,
-  so fe31d79 moved pitch to 22, which validate-one-way had taken too.
-- 585606b (naming-calls-2 catching up with ci-shots): "ci-shots took 20 on main and this branch's
-  renames had 20, so git kept 20 cleanly"; the merge set 21 by hand.
+- **10 had the same number on both sides.** git merges two identical edits of a line cleanly, so
+  none of them conflicted. In 8 the merger saw it and set a new number inside the merge (a0d0c17,
+  cf4f58d, 0607156, 19fa120, aa61246, 4c290a4, 585606b, fe31d79). In 2 the merge kept the shared
+  number and was committed stale, and a later commit fixed it: 751c35b (both 7) by cc23754 "Version
+  the wire and the C API past walk's", and 534e43e (both 20) by 64deb50.
+- **5 had different numbers** and conflicted in git, so a person had to settle the line
+  (313d5e8, 033774d, 7a06b19, 80aa8e7, 59d038c).
 
-Each was caught by the agent reading the number, and nothing would have caught a miss: the version
-check cannot fire inside this repo (below). A forgotten bump is invisible the same way: nothing
-compares the number with the header.
+No tool caught any of them. Each was caught because an agent read the number, and nothing would
+have caught a miss: the version check cannot fire inside this repo (below). A forgotten bump is
+invisible the same way, because nothing compares the number with the header.
 
-**What it cost.** No defect shipped. The cost is attention and churn: a catch-up merge that must
-be read for the number, a renumbering commit or merge note per collision (cc23754, 64deb50,
-fe31d79, 79b74de → ef69de1 within validate-one-way), the lead's merge-order assignment, and
-numbers quoted in records and commit messages that are stale by the next merge (locomotion's
-STATE says "API version 19"). pitch alone held 19, 20, 21 and 22. CI was not rerun only for a
-number: each renumbering rode a catch-up merge that needed its own run anyway.
+**What it cost.** No defect shipped. The cost is attention and churn:
+- every catch-up merge has to be read for the number;
+- each collision needs a renumbering, in the merge or in a commit after it (cc23754, 64deb50,
+  fe31d79, and 79b74de → ef69de1 within validate-one-way);
+- the lead assigns numbers in merge order;
+- records and commit messages quote numbers that are stale by the next merge (locomotion's STATE
+  says "API version 19").
+
+pitch alone held 19, 20, 21 and 22. No CI run was spent only on a number: each renumbering rode a
+catch-up merge that needed its own run anyway.
+
+**How often the header text moves.** 107 non-merge commits touched `capi/src` against the 18
+version changes, and `capi/src/ffi.rs` alone carries 263 `///` lines, which cbindgen copies into
+the header. This matters to any option that derives the value from the header's text.
 
 ### What the version guards, and who reads it
 
@@ -67,176 +71,286 @@ number: each renumbering rode a catch-up merge that needed its own run anyway.
   `server/tests/support/mod.rs` passes it through. Neither cares about the value.
 - **The header**: the constant is a literal in capi, so cbindgen writes it as `#define
   MORK_API_VERSION n` (L-MBYDBFPQBMMOMQMV). `parse_deps` brings mork-core's `repr(C)` types into the
-  same header, so a change in core's types is an API change too, which makes "did I touch the
-  API?" hard to judge by hand.
+  same header, so a change in core's types is an API change too. That makes "did I touch the API?"
+  hard to judge by hand.
 - **The server's handshake does not read it.** The server and the core link mork-core in Rust;
   what crosses processes is `PROTOCOL_VERSION`, with the worldgen version, the content identity and
   the build id (`core/src/announcement.rs`).
 
-In this repo the check can never fire: every C binary links exactly one Rust static library
-(D-25NNWIRHCCKJBMSL), and `scripts/build.sh` regenerates the header (`scripts/header.sh`) and
-builds the library from the same checkout before any C compiles. The header and the library
-cannot come from different sources. The check matters only to a client compiled against one
-header and linked to a library built from another: a replacement client on a prebuilt core
-(D-3HPAQES75JLJC2T7), which does not exist yet. For that reader the version needs three
-properties: it differs whenever the header differs, it is equal when the header is equal, and the
-init check reports a mismatch. Whether the number is ordered or readable does not matter to it,
-and the check never orders versions.
+In this repo the check can never fire. Every C binary links exactly one Rust static library
+(D-25NNWIRHCCKJBMSL), and `scripts/build.sh` regenerates the header (`scripts/header.sh`) and builds
+the library from the same checkout before any C compiles, so the header and the library cannot
+come from different sources. The check matters only to a client compiled against one header and
+linked to a library built from another: a replacement client on a prebuilt core
+(D-3HPAQES75JLJC2T7), which does not exist yet. That reader needs three things from the version:
+it differs whenever the header differs, it is equal when the header is equal, and init reports a
+mismatch. Whether the number is ordered or readable does not matter to it, and the check never
+orders versions.
 
-### PROTOCOL_VERSION is a different thing
+### PROTOCOL_VERSION is a different thing, with higher stakes
 
 It versions the wire between a client's core and a server, both Rust, compared in the hello and
-the announcement (`core/src/protocol.rs`, `core/src/announcement.rs`), and the player sees its
-decline. `MORK_API_VERSION` versions the in-process seam between C and Rust. They often move in
-one feature (cc23754, pitch), but neither implies the other: the naming calls renamed the header
-and left the wire alone, and the datagram ceiling changed the wire and left the header alone. The
-protocol counter has the same friction, smaller: 3 settling merges against the API's 15, one of
-them silent (751c35b). It cannot be derived the same way, because the wire is hand-written codecs
-with no generated artifact to hash. It is out of scope here (Harvest).
+the announcement (`core/src/protocol.rs`, `core/src/announcement.rs`). `MORK_API_VERSION` versions
+the in-process seam between C and Rust. They often move in one feature (cc23754, pitch), but
+neither implies the other: the naming calls renamed the header and left the wire alone, and the
+datagram ceiling changed the wire and left the header alone.
+
+The protocol counter has the same friction, less often but with more at stake. It collided in 3
+merges (751c35b, 19fa120, f4b529d). All three had the same number on both sides and merged cleanly
+in git, and 751c35b was committed stale. Its check does fire: client and server are separate
+processes, often separate builds. The build id is not compared ("a build is not compared",
+`core/src/announcement.rs`, the disagreement test). So two builds from colliding branches would
+agree to talk and misread each other's messages. It cannot be derived the way the C API can,
+because the wire is hand-written codecs with no generated artifact to hash. It is out of scope here
+(Harvest).
 
 ## Root cause
 
 Two things combine:
 
-1. **The number is a name the author picks, but what it names is decided at merge.** A branch
-   cannot know its ABI's final position in main's order, because that depends on which branches
-   merge first. Any ordered counter written on a branch is therefore a guess, and parallel
-   branches guess alike.
+1. **The author picks the number, but its place is decided at merge.** A branch cannot know where
+   its ABI lands in main's order, because that depends on which branches merge first. Any ordered
+   counter written on a branch is a guess, and parallel branches guess alike.
 2. **Nothing ties the number to what it describes.** The header is generated from the source on
    every build, so the source is the truth, and the counter is a second, hand-kept copy of one
    fact about it ("which header is this?"). D-25NNWIRHCCKJBMSL refused to commit the header for
-   this reason: a copy drifts. The counter is such a copy, with no check, so neither a collision
-   nor a forgotten bump is caught.
+   this reason: a copy drifts. The counter is such a copy, with no check.
 
 It was a counter because the foundation (67713c6, 2026-12-04) needed a version on day one, and a
 counter is the smallest thing that works for one branch. D-4SQBHPR4NLSROU5T and
-B-CIGVZOGUCJ4RVU6V already name "an ABI digest instead of a hand-bumped MORK_API_VERSION" as the
-replacement, deferred to the first release. With four parallel branches, the cost has arrived
-before the release.
+B-CIGVZOGUCJ4RVU6V already name "an ABI digest instead of a hand-bumped MORK_API_VERSION", deferred
+to the first release. With four parallel branches, the cost has arrived first.
 
-When the ABI changes, the header text changes, and that is all that must change with it. Every
-item the rule names (a record's layout, a constant, a type, a function's signature, an enum's
-values) is in the header, because the header is what a C compiler sees. A change the header does
-not show, such as a field whose meaning changes under the same name and type, is a contract change
-only through its doc comment, which the header also carries (`documentation` is on by default;
-D-3HPAQES75JLJC2T7 makes the header the documented contract).
+When the ABI changes, the header text changes, and nothing else must change with it. Every item the
+rule names (a record's layout, a constant, a type, a function's signature, an enum's values) is in
+the header, because the header is what a C compiler sees. A field whose meaning changes under the
+same name and type is a contract change only through its doc comment, which the header also
+carries (D-3HPAQES75JLJC2T7 makes the header the documented contract).
 
 ## Approach
 
-**Derive the version from the header, and check it where the header is made.** (Option A below.)
+**The build stamps the version: it is the generated header's checksum, put into the header and the
+library by the build that makes both.** (Option E below.) Nothing is committed, nothing is pasted,
+and no one assigns a number. `MORK_BUILD_ID` already reaches the core this way (`core/build.rs`,
+`core/src/identity.rs#BUILD_ID`).
 
-- `MORK_API_VERSION` stays a literal in `capi/src/state.rs`, because cbindgen exports only literals
-  (L-MBYDBFPQBMMOMQMV). Its value becomes the header's checksum: POSIX `cksum` (CRC-32, already
-  used by `scripts/build.sh`) of the generated header with its own `#define MORK_API_VERSION` line
-  removed. Removing that one line keeps the value from depending on itself.
-- `scripts/header.sh`, which every build and `mise run check` (through `scripts/lint-c.sh`) run,
-  computes the checksum after its other checks and compares it with the value in the header. A
-  mismatch removes the header and fails, as its other checks do, and prints the line to write:
-  `header: the C API changed; set MORK_API_VERSION in capi/src/state.rs to <n>`. The build does not
-  write the source itself: a build that edits what it builds from would make the check pass on
-  whatever it found.
-- The rest stays: the field `api_version`, `MorkResult_VersionMismatch`, the equality check in
-  `footprint`, and the C client's line. The C contract is unchanged: pass the header's constant,
-  get an error on disagreement.
+1. **`scripts/header.sh`** runs cbindgen and its checks as now. It then takes `cksum` of the
+   header (POSIX CRC-32, already used by `scripts/build.sh`). It refuses a value of 0, which stands
+   for an unstamped library. Before the include guard's closing `#endif` it inserts the define,
+   with its doc comment:
 
-The sketch of the check, for the coder (not run):
+   ```c
+   /* The version of what crosses the C API: this header's checksum, taken by the build that made
+      it and the core beside it. A client built against another header gets
+      MorkResult_VersionMismatch at init. */
+   #define MORK_API_VERSION 3735928559u
+   ```
 
-```sh
-# The version is the header's own checksum, so a client and a core built from different headers
-# always disagree, and parallel branches never pick the same number for different APIs.
-stated=$(sed -nE 's/^#define MORK_API_VERSION ([0-9]+)$/\1/p' "$header")
-derived=$(grep -v '^#define MORK_API_VERSION ' "$header" | cksum | cut -d' ' -f1)
-if [ "$stated" != "$derived" ]; then
-    rm -f "$header"
-    echo "header: the C API changed; set MORK_API_VERSION in capi/src/state.rs to $derived" >&2
-    exit 1
-fi
-```
+   The `u` suffix makes it an `unsigned int` in C at any value. Because the checksum is taken
+   before the line is inserted, the value never depends on itself.
+2. **`scripts/build.sh`** reads the value from the header it has just generated and exports it as
+   `MORK_API_VERSION` beside `MORK_BUILD_ID`, for the one `cargo build` that makes the static
+   library. The header stays the only place the value comes from.
+3. **`capi/build.rs`** (new, like `core/build.rs`) passes the variable through with
+   `cargo::rerun-if-env-changed` and `cargo::rustc-env`. Plain cargo, clippy and test do not stamp,
+   so the value is 0 there.
+4. **`capi/src/state.rs`**: `pub const MORK_API_VERSION: u32 = stamp(env!("MORK_API_VERSION"));`,
+   where `stamp` is a small `const fn` that parses the decimal and fails to compile on anything
+   else. cbindgen skips this constant (checked below), so the define comes only from header.sh.
+5. **An unstamped library fails closed.** Its version is 0, and a stamped header never is, so a C
+   client linked against a plain-cargo library always gets `VersionMismatch`. Rust callers (the
+   capi and server tests) read the same constant as the library, so they agree with it either way.
+6. **Tests**: `capi/tests/c_api.rs` sends `MORK_API_VERSION.wrapping_add(1)` (the value can be
+   `u32::MAX`) and `!MORK_API_VERSION` in place of 0, because 0 is the unstamped value itself.
+7. **Docs and records**:
+   - the comment at `capi/src/state.rs#MORK_API_VERSION` and `capi/src/ffi.rs`
+     (`mork_core_footprint`);
+   - PILLARS.md, "The core's C API is a contract": "The header is generated by every build, which
+     stamps it and the core with the header's checksum as `MORK_API_VERSION`; init refuses a
+     client whose header differs, so the two sides cannot disagree without saying so";
+   - D-4SQBHPR4NLSROU5T's consequence "an ABI digest … are backlog" loses the digest;
+   - B-CIGVZOGUCJ4RVU6V's note is split: the digest is done, while pinned code values and a
+     release-time compatibility scheme stay;
+   - a decision record says why (Harvest).
 
-What this does to the three cases:
+What this does to the cases in the evidence:
+- Two branches that change the API differently each build their own value, and nothing in git
+  conflicts, because there is no line.
+- A merge builds its own header and its own value.
+- A forgotten bump cannot happen.
+- A stale value cannot be committed, because none is committed.
 
-- **Two branches change the API differently** from one base: their checksums differ, so the line
-  conflicts in git. The merger takes either side, the build prints the right value, and writing it
-  settles the conflict. No one assigns numbers, and merge order does not matter.
-- **Two branches make the same change**: same header, same checksum, a clean merge, and a correct
-  one.
-- **A forgotten update, or a stale value after a clean merge** (one side changed docs, the other a
-  type): the merged header matches neither side's checksum, so check and build fail on the branch
-  before CI, and CI fails if they ran nowhere else.
+Checked against cbindgen 0.29.4's source (`src/bindgen/ir/constant.rs`, `Literal::load`, read
+through crawl4AI; the pin in mise.toml):
+- A const whose value is a call reads the callee as a tuple-struct name and then loads the
+  argument. `env!(..)` is a macro expression, which `load` answers with "Unsupported
+  expression". cbindgen logs that as a skip and writes nothing, so it agrees with
+  L-MBYDBFPQBMMOMQMV.
+- An integer literal gets a C suffix only from a Rust suffix (`u32` → `u`, `u64` → `ull`, `i64` →
+  `ll`) or when it does not fit `i64` (`ull`). A bare `3735928559` would print bare, and C would
+  type it `long`. That is harmless for `.api_version = MORK_API_VERSION`, but it is why header.sh
+  writes the `u` itself.
 
-The change is small and one coder can make it in one commit: header.sh's check; the literal set to
-the current checksum; the comment at `capi/src/state.rs#MORK_API_VERSION` and `capi/src/ffi.rs`
-(`mork_core_footprint`); `capi/tests/c_api.rs` sends `MORK_API_VERSION.wrapping_add(1)`, because
-the value can now be `u32::MAX`; PILLARS.md's "The core's C API is a contract" says the version is the
-header's checksum; D-4SQBHPR4NLSROU5T's consequence and B-CIGVZOGUCJ4RVU6V's note on the digest
-are settled; a decision record says why (Harvest).
+The coder confirms both on the first generated header: header.sh's existing `#define` scan, and
+one `MORK_API_VERSION` define with a `u` suffix.
+
+E keeps what D-25NNWIRHCCKJBMSL and D-4SQBHPR4NLSROU5T ask of the header: it is generated by every
+build and never committed, and no copy of it, or of a fact about it, is committed either. The
+version becomes a build parameter of the library, as the build id already is, and nothing builds a
+C binary except build.sh.
 
 ## Alternatives considered
 
-**A. Checksum of the generated header, committed as the literal and checked by header.sh.**
-Chosen. Cost: about 10 lines of shell, one literal, the doc and record edits above; no new tool
-(cksum is POSIX and already used) and nothing measurable added to a build, since the header is
-generated anyway. Removes: number assignment, the lead's merge-order rule, silent same-number
-merges, forgotten bumps, stale numbers in records (a checksum invites no one to quote it). Risks:
-any change to the header's text moves it, doc comments and a cbindgen upgrade included, so the line
-conflicts a little more often than the ABI changes, and a replacement client is told "mismatch"
-after a doc-only change (acceptable for an equality check before any release; the open question
-below offers the stricter form). A 32-bit checksum lets two different headers share a value once
-in about 4 billion pairs, far below the human error it replaces. The value cannot say "newer" or
-"older", which nothing reads today.
+**E. The build stamps the checksum into the header and the library.** Chosen; see Approach.
+- *Cost*: a post-edit of one line in header.sh, a read and an export in build.sh, a 5-line
+  `capi/build.rs`, a small `const fn`. The library's version becomes a build parameter, and an
+  unstamped build fails closed. A changed header recompiles capi and its dependents, as a changed
+  build id recompiles the core.
+- *Removes*: number assignment, the lead's merge-order rule, every collision (no line to merge),
+  forgotten bumps, stale numbers in records. It also removes the hazard A has with the cbindgen pin
+  (below), because both sides always come from one build.
+- *Risks*: none of A's conflicts; the doc-comment question is moot, because nobody handles the
+  value.
+- *Loses*: an API change no longer shows as a diff. That is a release-time property; see A.
+
+**A. The checksum committed as capi's literal, checked by header.sh.** Recommended in the first
+draft; lost to E.
+- *Cost*: about 10 lines of shell, one literal, the same doc edits.
+- *Its merit*: an API change shows as a one-line diff, which a reviewer of a released API wants.
+- *Why it lost*:
+  - It contradicts root cause 2: the literal is a committed copy of a fact about the uncommitted
+    header, and its check catches only a forgotten paste.
+  - It does not remove the collisions; it turns all 15 into git conflicts, each settled by
+    building and pasting the printed value. Doc comments move the value (263 doc lines in
+    ffi.rs, 107 commits to capi/src against 18 version changes), so the line would conflict far
+    more often than today.
+  - Its catch is later than it looks here: coders validate on CI, the pre-commit hook is opt-in and
+    not set in this clone (`core.hooksPath` unset), and a clean auto-merge runs no hook, so a stale
+    value is found on CI, not before.
+  - The committed value would be the output of the pinned cbindgen. The pin holds only under mise,
+    and `scripts/env.sh` supports running outside it. A would need header.sh to refuse any other
+    cbindgen; E has no such hazard.
+- A's tripwire is worth reconsidering at the first release, with B-CIGVZOGUCJ4RVU6V's compatibility
+  scheme.
 
 **B. Keep the counter; a CI check that fails when the header changed without a bump; a written
-merge-time rule.** CI would generate the header at the merge base as well and compare. Cost: a
-second cbindgen run on a second checkout in CI, the rule in AGENTS.md, and the lead still assigns
-numbers. Removes the forgotten bump. Does not remove the collision: two branches that both bumped
-from 18 to 19 each pass against their base, merge cleanly at 19, and the check on main sees "header
-changed and number changed" relative to the base before them. Catching that needs the check to
-compare against main's previous header on every merge, which is A's guarantee with more machinery.
-Lost.
+merge-time rule.** CI would also generate the header at the merge base and compare.
+- *Cost*: a second cbindgen run on a second checkout in CI, the rule in AGENTS.md, and the lead
+  still assigns numbers.
+- *Removes*: the forgotten bump.
+- *Lost*: it does not remove the collision. Two branches that both went from 18 to 19 each pass
+  against their base and merge cleanly at 19, as 10 of the 15 did.
 
 **C. Drop the number for a layout handshake** (the client passes `sizeof` and `offsetof` of each
-`repr(C)` record, or a table of them, and the core compares). Cost: a new API surface listed by
-hand per type, which is itself a hand copy that drifts. It guards less than today: enum values,
-constants, a function's arguments and a field's meaning have no size. A renamed field with the
-same layout passes, which is harmless in binary but is what a replacement client trips over when
-it recompiles. Lost: it weakens what the version guards.
+`repr(C)` record and the core compares).
+- *Cost*: new API surface, listed by hand per type, which is itself a hand copy that drifts.
+- *Lost*: it guards less than today. Enum values, constants, a function's arguments and a field's
+  meaning have no size.
 
 **D. Keep the counter with a written rule** ("take main's value plus one at catch-up; the lead
-renumbers at merge"). Cost: nothing to build. Removes nothing; it writes down what the lead already
-does. It keeps the silent same-number merge (three cases) and the forgotten bump, and it scales
-with parallelism, which is rising. Lost: it is a shortcut whose cost grows with the drive.
+renumbers at merge").
+- *Cost*: nothing to build.
+- *Removes*: nothing; it writes down what the lead already does.
+- *Lost*: it keeps the 10 clean same-number merges, 2 of them committed stale, and the forgotten
+  bump, and it grows with parallelism.
 
-Considered and set aside inside A:
+**F. Delete the version until the first release.** The check cannot fire in this repo today, so
+removing the field, the result code and the check costs nothing at run time.
+- *Lost under D-3HPAQES75JLJC2T7*: the C API is held now to the standard of a public contract that
+  a client we did not write must be able to build on. A seam with no version is not that. Removing
+  the version and adding it back later changes `MorkConfig` and the results twice. E keeps the
+  guard for less than F's churn.
 
-- *Computing the checksum in Rust* (a capi `build.rs` running cbindgen as a library) would let the
-  Rust side compute the value itself without a committed literal. It adds cbindgen and its parser to
-  every build's dependencies (D-4DCUEZRCVRYPM5K4) and moves header generation out of the scripts
-  D-25NNWIRHCCKJBMSL chose, and the value would still have to reach the header, which cbindgen
-  only writes from literals. Two places would compute one hash. Lost.
-- *A layout hash over `size_of`/`align_of` in a const fn*: needs a hand list of types and misses
-  enum values and signatures, as C does. Lost.
-- *Renaming the constant to a digest* (`MORK_API_DIGEST`, `api_digest`): more exact, since the
-  value is no longer counted. It renames a C field and a result code for every client, and
-  "version" already means an equality-compared tag in this repo's other three versions, so A keeps
-  the name. This is an owner call on words (D-WBK5FRXWG7ZVCJJW).
+Set aside inside E and A:
+- *Computing the checksum in Rust* (a capi `build.rs` running cbindgen as a library): it adds
+  cbindgen and its parser to every build (D-4DCUEZRCVRYPM5K4), moves header generation out of
+  the scripts D-25NNWIRHCCKJBMSL chose, and two places would compute one hash.
+- *A layout hash over `size_of`/`align_of` in a const fn*: it needs a hand list of types and misses
+  enum values and signatures, as C does.
+- *Renaming the constant to a digest* (`MORK_API_DIGEST`, `api_digest`): see owner question 3.
 
 ## Risks & open questions
 
-- **Doc comments in the checksum (owner call).** A hashes the header as generated, comments
-  included, so a doc-only edit moves the version. The alternative strips comments before hashing,
-  through a second cbindgen run with `documentation = false` or a filter over cbindgen's `/* */`
-  layout, so that only what a compiler sees counts. Lean: keep the comments in. The header is the
-  documented contract (D-3HPAQES75JLJC2T7), a comment that changes meaning is a contract change,
-  and one rule with no filter is the simpler mechanism. Before a release a false mismatch costs
-  nothing.
-- **Releases.** When the API is "stable once nailed", replacement clients may want compatibility
-  across additive changes, which neither a counter nor a checksum gives today (both are equality).
-  That is a release-time design, B-CIGVZOGUCJ4RVU6V's "at the first release", and A does not close
-  it off: a release number can sit beside the checksum.
+- **A plain-cargo static library cannot serve a C client.** This is intended, since it fails
+  closed. Nothing links one today: the C test and the clients link build.sh's library, and
+  `lint-c.sh` compiles C without linking. A future path that links C must stamp too.
+- **Releases.** A replacement client may want compatibility across additive changes once the API
+  is "stable once nailed" (D-3HPAQES75JLJC2T7). Neither a counter nor a checksum gives that, since
+  both are compared for equality. It stays a release-time design in B-CIGVZOGUCJ4RVU6V, together
+  with pinned code values and A's reviewable diff. E does not close it off: a release number can
+  sit beside the checksum.
+- **The live collision.** pitch and validate-one-way both hold 22. The lead settles that one by
+  hand; whichever catches up after E lands drops its number.
 - **cbindgen upgrades** reformat the header and move the value. That is correct (the text a client
-  compiles against changed), and it happens with the pinned upgrade in mise.toml, in one commit.
-- **The live collision.** pitch and validate-one-way both hold 22 now. The lead settles that one by
-  hand. If A lands first, the next catch-up of each takes the derived value instead.
-- **cksum's portability.** It is POSIX and runs where header.sh runs (Linux hosts and CI; the
-  Windows job cross-builds on Linux). It gives the same CRC everywhere, which a `sha256sum` cut
-  would also give, but `cksum` already prints a decimal `u32`.
+  compiles against changed), and both sides move together under E.
+
+## Review
+
+The Fable review of the first draft (2026-12-09, through the lead) agreed with the diagnosis and
+the direction and rejected recommendation A as written. Each finding:
+
+1. **High, option E missed: accepted.** E is now the Approach, and A is an alternative weighed
+   against it. I checked the plumbing against `core/build.rs` and `scripts/build.sh`, and checked
+   in cbindgen 0.29.4's `Literal::load` that it skips a const whose value is a call on `env!`. A
+   contradicted root cause 2, and its merit (a reviewable diff) moves to the release with
+   B-CIGVZOGUCJ4RVU6V.
+2. **High, A's cost understated: accepted.**
+   - The evidence is restated: 18 merges moved the version, not 19; the 15 collisions are 10 with
+     the same number (2 committed stale, 8 fixed inside the merge, 585606b among them, so it was
+     not silent) and 5 that conflicted.
+   - A turns all 15 into conflicts with a paste, and doc comments move it: 263 `///` lines in
+     ffi.rs, 107 commits against 18 changes.
+   - "Fails on the branch before CI" was false and is gone: the hook is opt-in and unset here, and
+     a clean merge runs none.
+   - STATE's purpose said three branches took 22; two hold it, and STATE now says so.
+3. **Medium, the pinned cbindgen as committed truth under A: accepted.** It is part of why A
+   lost. E has no such hazard, because the header and the library always come from one build.
+4. **Medium, records: accepted.**
+   - E commits no fingerprint, so it needs no argument under D-25NNWIRHCCKJBMSL or
+     D-4SQBHPR4NLSROU5T, and the Approach says so.
+   - B-CIGVZOGUCJ4RVU6V's note is split: the digest is done, while code-value pinning and the
+     release compatibility scheme stay.
+   - D-3HPAQES75JLJC2T7's "stable once nailed" is kept in Risks.
+5. **Low, details: accepted.**
+   - The test sends `!MORK_API_VERSION` instead of 0, which E needs anyway because 0 is the
+     unstamped value.
+   - cbindgen prints an unsuffixed literal above `i32::MAX` bare, which C types `long`, so
+     header.sh writes the `u` suffix itself.
+   - The rewording of PILLARS.md's paragraph is given in the Approach.
+6. **Low, delete the version until release: accepted** as option F, rejected under
+   D-3HPAQES75JLJC2T7.
+
+The lead's further notes:
+- **The PROTOCOL_VERSION backlog item: accepted.** All three of its collisions had the same
+  number on both sides and merged cleanly in git, and one was committed stale. Its check fires
+  for real between processes, and the build id is not compared, so its stakes are higher. The
+  Harvest item says so.
+- **The decision record: accepted.** "Version" now names one derived tag (`MORK_API_VERSION`) and
+  three hand counters (`PROTOCOL_VERSION`, `WORLDGEN_VERSION`, `STRUCTURAL_SCHEMA`).
+- **Doc comments in the checksum** are the lead's detail and moot under E.
+
+### Questions for the owner
+
+1. **Act now, or wait for the first release?**
+   - *Now (recommended).* 15 collisions in five days, 2 of them committed stale, and the rate
+     grows with parallel branches. E costs about 20 lines and removes the friction. B-CIGVZOGUCJ4RVU6V
+     deferred the digest on the foundation's day, before the drive ran four branches at once.
+   - *At the first release.* No defect has shipped, and the check cannot fire inside this repo.
+     Meanwhile the lead keeps assigning numbers by hand, every catch-up is read for the number, and
+     stale values can still be committed.
+2. **Stamped by the build (E) or committed and checked (A)?**
+   - *E now (recommended).* Nothing to merge, paste or keep equal: the build that makes the header
+     makes the library. It needs no exception to "the header is never committed", and it does not
+     depend on which cbindgen ran.
+   - *A.* An API change shows as a one-line diff, which a released API's reviewers want. But all
+     15 collisions become git conflicts settled by a paste, doc edits move the value, a stale value
+     is caught only on CI, and the committed value depends on the pinned cbindgen. Worth
+     reconsidering as a tripwire at the first release.
+3. **Keep the word "version" for a checksum?**
+   - *Keep (recommended).* The C contract does not change (pass the header's constant, get
+     `VersionMismatch` on disagreement), and "version" already names an equality-compared tag in
+     this repo's other versions. The decision record says that "version" now names one derived tag
+     and three hand counters.
+   - *Rename to digest* (`MORK_API_DIGEST`, `api_digest`, `DigestMismatch`). This is more exact,
+     but it renames a field and a result code in the C API, and every record that quotes them,
+     for no change in behaviour.
