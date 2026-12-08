@@ -73,9 +73,9 @@ pub struct MorkShape {
 }
 
 impl MorkShape {
-    /// Why worldgen cannot draw these shapes, if it cannot: a number outside what its arithmetic
-    /// holds.
-    pub fn fault(&self) -> Option<String> {
+    /// Fails with the reason when worldgen cannot draw these shapes: a number outside what its
+    /// arithmetic holds.
+    pub fn validate(&self) -> Result<(), String> {
         let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation } = *self;
         [
             ("overhang", overhang, 1..=64),
@@ -90,26 +90,26 @@ impl MorkShape {
         ]
         .into_iter()
         .find(|(_, value, bounds)| !bounds.contains(value))
-        .map(|(name, value, bounds)| format!("shape.{name} {value} is outside {bounds:?}"))
+        .map_or(Ok(()), |(name, value, bounds)| Err(format!("{name} {value} is outside {bounds:?}")))
     }
 }
 
 impl MorkWorldgen {
-    /// Why generating cannot place what this names, if it cannot: a role that is no block of
-    /// `table`'s, walls to choose from that are none or more than are held, or a shape out of
+    /// Fails with the reason when generating cannot place what this names: a role that is no block
+    /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
-    pub fn fault(&self, table: &MorkBlockTable) -> Option<String> {
+    pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
         let Self { surface, subsoil, rock, slab, window, lamp, walls, wall_kinds, shape } = *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         if !(1..=MORK_MAX_WALLS).contains(&wall_kinds) {
-            return Some(format!("{wall_kinds} kinds of wall are outside 1..={MORK_MAX_WALLS}"));
+            return Err(format!("{wall_kinds} kinds of wall are outside 1..={MORK_MAX_WALLS}"));
         }
         let mut placed =
             [surface, subsoil, rock, slab, window, lamp].into_iter().chain(walls[..wall_kinds].iter().copied());
-        placed
-            .find(|&id| !table.knows(id))
-            .map(|id| format!("block {id} is not in the palette"))
-            .or_else(|| shape.fault())
+        if let Some(id) = placed.find(|&id| !table.knows(id)) {
+            return Err(format!("block {id} is not in the palette"));
+        }
+        shape.validate().map_err(|why| format!("shape.{why}"))
     }
 }
 

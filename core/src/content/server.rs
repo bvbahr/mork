@@ -286,7 +286,7 @@ impl Content for ServerContent {
         between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
-        world.view_distance.check("world.view_distance", 0)?;
+        world.view_distance.validate().map_err(|why| format!("world.view_distance.{why}"))?;
         within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
@@ -295,7 +295,10 @@ impl Content for ServerContent {
         // Each seat's part of it is at least an answer, so no client waits on the others.
         between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
-        world.sim_reach.check("world.sim_reach", 1)?;
+        // The sim reaches at least a metre each way, where an extent may reach none.
+        between("world.sim_reach.horizontal_m", world.sim_reach.horizontal_m, 1, WORLD_HEIGHT_METRES)?;
+        between("world.sim_reach.vertical_m", world.sim_reach.vertical_m, 1, WORLD_HEIGHT_METRES)?;
+        world.sim_reach.validate().map_err(|why| format!("world.sim_reach.{why}"))?;
         let (_, vertical_reach) = world.sim_reach_chunks();
         if vertical_reach <= STEP_REACH_CHUNKS {
             return Err(format!(
@@ -312,7 +315,7 @@ impl Content for ServerContent {
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         between("world.load_ticks", world.load_ticks, 1, MAX_LOAD_TICKS)?;
-        world.interest.check("world.interest", 0)?;
+        world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;

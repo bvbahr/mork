@@ -237,7 +237,7 @@ impl Manifest {
         dolls: &DollsContent,
     ) -> Result<Vec<KindFiles>, String> {
         dolls.validate()?;
-        dolls.check_kinds(actors)?;
+        dolls.validate_against_actors(actors)?;
         actors
             .kinds
             .iter()
