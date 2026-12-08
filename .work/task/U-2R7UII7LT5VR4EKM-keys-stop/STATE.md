@@ -18,19 +18,25 @@ success_criteria:
 The owner's keys stopped about 9 s into mise run run: the window client ran its visit as a timed probe and left the session while being played (owner's report, drive-calls/2026-12-08-keys-stop).
 
 ## Scope
-In: TODO
-Out: TODO
+In: the windowed client's visit staying in the world while played (neither --shot nor --ticks); a drawn suite step that holds it; steps held and load overruns in the server's stop report.
+Out: an in-game quit (closing the window is the player's way out, and it ends the session clean); the allocation test's build flake (backlog below).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The visit was a timed probe in both mains: once playable and its ticks heard (content `visit.ticks`, 20) it ended the session. task/doll-proportions, not yet on main, adds the same mechanism for the camera path: `Visit.stays`, set by the driving client each frame, and `heard`; this unit takes its visit.c and visit.h hunks verbatim, so there is one notion of a visit that stays, and sets `stays` for a played window. Whichever lands second sets `app.visit.stays = played() || stays_for_path();`.
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Address the Fable review, then CI on the branch; the owner confirms in play.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Cause, from the owner's server log (dert drop 20261208-220909-b80af5f9/play-server.log, build 7a9e076): `sessions: started 1 clean 1 declined 0 lost 0`, `connections: ended 1 ... in 9270 ms`, `tick: ticks 330 missed 0`. The client said goodbye about 9 s in; with --sessions 1 the server then stopped. The sim was healthy (tick busy p99 0.39 ms); the one late input is not involved.
+- Before (pristine client, window-play.sh on rob1): `mark connect-to-playable: 606.115 ms`, `heard 20 ticks, up to server tick 216, holding 125 chunks`, `visit-result OK`, `FAIL: the played client's visit left the world`, status 1.
+- After (rob1): `mark connect-to-playable: 450.974 ms`, `ok: the played window client stayed in the world`; again after the change to the shared `stays` flag.
+- After the review's fixes (rob1): `ok: the played window client stayed in the world, playable after 193.185 ms, held 2 s`, the whole script 7.2 s, no client, X server or server left behind.
+- CI 48177279158 (first form of the fix, VISIT_STAYS; its report line still printed `settled`, since dropped): linux and windows green; `--- window play: 8 s`, `ok: the played window client stayed in the world`; the stop report's `residency: steps held 6 load overruns 0 settled true`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,7 +45,14 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: L-YRNJK3TXR3K7JSKU updated on this branch: a run with neither --shot nor --ticks is for play and its visit stays; it ends at a quit (clean) or at its timeout (lost)
+- [ ] backlog: a played window has no in-game quit, only closing the window (which ends clean through mork_core_shutdown's goodbye), and no test holds that clean end: window-play.sh ends its client by a signal, which the server counts lost
+- [ ] backlog: allocation's steady_ticks test failed on CI 48170350947 (task/naming-calls-2, no behaviour change) with "4 breaks and 0 placings applied, 3 builds ignored" (server/tests/allocation.rs:241); passes on main 7a9e076; a flake in the scripted client's builds, not this unit's cause (that client has no visit)
+- [ ] perf: no performance surface in the fix; the suite gains the drawn step window play, which waits for the playable mark and then holds the content's ticks plus a second (about 3 s on rob1), counted in rob1's 120 s suite budget and outside CI's
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 cause found from the owner's server log (clean session end at 9.3 s) and reproduced by window-play.sh on the pristine client; fix and stop-report counters committed, CI 48177279158 green
+- 2026-12-09 visit stays rebuilt on task/doll-proportions' `stays` and `heard`, so the two units share one mechanism; window-play passes on rob1
+- 2026-12-09 Fable review addressed: a leave after a stay takes a fresh deadline, window-play waits for the playable mark and fails on a failed visit, the stop report drops `settled`, `played()` is `for_play()`, the records say a closed window ends clean
