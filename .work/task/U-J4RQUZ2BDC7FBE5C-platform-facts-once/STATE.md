@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -54,7 +54,7 @@ Finalize-ready. The lead records the Harvest's texts below on main and closes th
 Exact texts for the lead. B-SPP6YLLTA6QMKTXC was merged into B-3NCM2M2I7ER7NRNT by the curation. Step 1 takes over
 that item's label note, so the lead drops the note from B-3NCM when step 1 is recorded.
 
-- [ ] decision:
+- [x] decision:
 
   ```
   ---
@@ -108,7 +108,7 @@ that item's label note, so the lead drops the note from B-3NCM when step 1 is re
   - Revisit if the C API ever has to stand without a core, which no client does today.
   ```
 
-- [ ] backlog (step 1):
+- [x] backlog (step 1):
 
   ```
   ---
@@ -147,7 +147,7 @@ that item's label note, so the lead drops the note from B-3NCM when step 1 is re
     - capi/src/ffi.rs#mork_core_timing_info joins its refs.
   ```
 
-- [ ] backlog (step 2):
+- [x] backlog (step 2):
 
   ```
   ---
@@ -184,7 +184,7 @@ that item's label note, so the lead drops the note from B-3NCM when step 1 is re
       folder is the core's (mork_core_player_folder)".
   ```
 
-- [ ] backlog (step 3):
+- [x] backlog (step 3):
 
   ```
   ---
@@ -207,7 +207,7 @@ that item's label note, so the lead drops the note from B-3NCM when step 1 is re
     way it is ordered after task/api-version-bumps (the digest, owner-approved 2026-12-09).
   ```
 
-- [ ] learning:
+- [x] learning:
 
   ```
   ---
@@ -243,3 +243,4 @@ that item's label note, so the lead drops the note from B-3NCM when step 1 is re
 - 2026-12-09 design: inventory, root cause, options, recommendation; Fable review answered
 - 2026-12-09 owner: rule = core-owns (option A), drive-calls/2026-12-09-platform-facts; the lead settled call 2 by
   widening B-3NCM (b866189); the Harvest's texts are written out for the lead; finalize-ready
+- 2026-12-09 phase execute → finalize
