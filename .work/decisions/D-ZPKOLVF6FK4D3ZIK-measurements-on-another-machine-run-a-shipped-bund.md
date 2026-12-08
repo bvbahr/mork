@@ -9,6 +9,7 @@ refs:
   - scripts/bundle.sh
   - scripts/bundle-run.sh
   - scripts/play.sh
+  - client/src/gpu.c#gpu_report
 ---
 
 # D-ZPKOLVF6FK4D3ZIK Measurements on another machine run a shipped bundle on its real display
@@ -23,4 +24,4 @@ Runs on the target ship a bundle built here, laid out like a built checkout, wit
 A measurement should time the machine, not its build, and say exactly which binaries it timed. A software-rendered frame says nothing about the GPU the budget is for. Keeping host names out of the repo keeps it publishable (B-6K6IQMTBLIKOY6JC).
 
 ## Consequences
-New runs are added to bundle-run.sh's list. On rob1 the display is on the Intel iGPU, so a run meant for the Radeon needs DRI_PRIME=1 in its environment (L-DVZIEHVJRWR6FUZY). The client does not yet log its GL renderer (B-IONVWBZVQJMDDAOV).
+New runs are added to bundle-run.sh's list. On rob1 the display is on the Intel iGPU, so a run meant for the Radeon needs DRI_PRIME=1 in its environment (L-DVZIEHVJRWR6FUZY). The client logs the GPU it draws on, and the stamp refuses a drawing run whose GPU is unknown.

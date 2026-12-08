@@ -4,7 +4,9 @@ date: 2026-12-04
 read_if:
   - you add an actor kind or an activity tier
   - you store, spawn or address actors
+  - you replicate or save actors
 refs:
+  - core/src/actors/table.rs
 supersedes:
   - D-IIQJMHS2Y7SOJCDB
 ---
@@ -12,7 +14,7 @@ supersedes:
 # D-JVZKFAZKHJMQBQBJ Actors are plain data in fixed tables, with activity tiers by distance in the interest volume
 
 ## Context
-Skelly's unloaded zombies became regional hordes. mork adds multiplayer, verticality (basements, storeys, mountains) and a target of hundreds of actors smooth on turd1.
+Skelly's unloaded zombies became regional hordes. mork adds multiplayer, verticality (basements, storeys, mountains) and a target of hundreds of actors smooth on the reference machine (D-RT4GMB2MWNBOLGCO).
 
 ## Decision
 - Actors live in a hand-rolled ECS with a fixed set of mechanisms: each mechanism is a fixed-capacity table keyed by generational actor handle, and systems run in one explicit order. A content kind selects mechanisms and their values; a new mechanism is code. No archetype ECS library.

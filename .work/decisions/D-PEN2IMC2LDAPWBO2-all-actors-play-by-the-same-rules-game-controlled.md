@@ -5,6 +5,8 @@ read_if:
   - you add a rule, damage or hit handling that differs for players
   - you touch lag compensation, griefing or friendly fire
 refs:
+  - server/src/actors.rs
+  - core/src/movement.rs
 ---
 
 # D-PEN2IMC2LDAPWBO2 All actors play by the same rules, game-controlled or player-controlled; player-versus-player is allowed

@@ -6,7 +6,6 @@ read_if:
   - you consider the UAL doll or UAL's clips
   - you load, assemble or dress the player doll
 refs:
-  - core/src/actors/rig.rs
 ---
 
 # D-L5Z3CAXLHO5IQNRE The player is drawn as skelly-assets' player doll, posed with skelly's own clips
