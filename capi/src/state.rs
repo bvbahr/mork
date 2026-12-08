@@ -17,7 +17,9 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{Content, MAX_THREADS, MAX_WORKER_THREADS, MovementContent, check_remote_easing};
+use mork_core::content::{
+    Content, MAX_THREADS, MAX_WORKER_THREADS, MorkPumpLimits, MovementContent, check_pump_limits, check_remote_easing,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -25,8 +27,10 @@ use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
-use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError};
-use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
+use mork_core::replica::{ChunkView, MorkViewShape, MorkWorldStats, Replica, TooWide, WantError};
+use mork_core::session::{
+    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
+};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::{MorkBlockTable, placeable};
@@ -42,10 +46,7 @@ use crate::timings::{MorkTiming, Timings};
 
 /// The version of what crosses the C API: any change to it, a record's layout, a constant or a
 /// type the header gives, bumps it, so that a client built against another is refused at init.
-pub const MORK_API_VERSION: u32 = 13;
-
-/// Events handled per pump: bounded synchronous work.
-const EVENTS_PER_PUMP: usize = 64;
+pub const MORK_API_VERSION: u32 = 16;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -80,15 +81,22 @@ pub struct MorkConfig {
     /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
     /// covers it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
+    /// How much of each kind of work a pump does; from `MorkSettings::pump`.
+    pub pump: MorkPumpLimits,
     /// How the player's body moves and where its eyes are, from `MorkSettings::movement`; the
     /// content identity covers it, as the server judges builds by the same.
     pub movement: MovementContent,
 }
 
-/// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
-/// voxels and in metres, which place a quad's chunk-local corners: named again here as literals
-/// because the header takes constants from this crate alone.
+/// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
+/// facings and the facings each run has a bit for (`session::page_header`), the words of one quad
+/// (`world::mesh::Quad`), and a chunk's edge in voxels and in metres, which place a quad's
+/// chunk-local corners: named again here as literals because the header takes constants from this
+/// crate alone.
 pub const MORK_PAGE_QUADS: usize = 64;
+pub const MORK_RUN_QUADS: usize = 16;
+pub const MORK_PAGE_COUNT_BITS: u32 = 7;
+pub const MORK_FACES: u32 = 6;
 pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
@@ -98,6 +106,9 @@ pub const MORK_YAW_STEPS: u32 = 65536;
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
+    assert!(MORK_RUN_QUADS == RUN_QUADS);
+    assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
+    assert!(MORK_FACES as usize == FACES);
     assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
     assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
@@ -110,7 +121,7 @@ const _: () = {
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
     pub page_count: u32,
-    /// A page's chunk position and its quad count, four `i32` a page.
+    /// A page's chunk position, and its quad count with its runs' facings above it, four `i32` a page.
     pub page_headers: *const i32,
     /// Each page's quads, `MORK_PAGE_QUADS` of `MORK_QUAD_WORDS` words each.
     pub pages: *const u32,
@@ -497,6 +508,7 @@ pub struct CoreApi {
     frame_tick: u64,
     timings: &'static Timings,
     blocks: MorkBlockTable,
+    pump: MorkPumpLimits,
     movement: MovementContent,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
@@ -510,7 +522,10 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    if config.blocks.fault().is_some() || config.movement.validate().is_err() {
+    if config.blocks.fault().is_some()
+        || check_pump_limits(&config.pump).is_err()
+        || config.movement.validate().is_err()
+    {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -609,6 +624,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             frame_tick: 0,
             timings,
             blocks: config.blocks,
+            pump: config.pump,
             movement: config.movement,
             pins: Some(pins.clone()),
         };
@@ -768,7 +784,8 @@ impl CoreApi {
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
         let edits_shown = self.timings.edits_shown();
-        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, edits_shown));
+        self.replica =
+            Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement) };
         self.view.session = MorkSessionState::Open;
@@ -829,13 +846,13 @@ impl CoreApi {
         }
     }
 
-    /// Says where the client looks from and how many chunks each way it sees; the chunks it
-    /// holds follow, a part of the way each pump.
-    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) -> MorkResult {
+    /// Says where the client looks from and how far it sees; the chunks it holds follow, a part
+    /// of the way each pump.
+    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) -> MorkResult {
         let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) else {
             return MorkResult::BadState;
         };
-        match replica.look_from(centre, radius) {
+        match replica.look_from(centre, shape) {
             Ok(()) => MorkResult::Ok,
             Err(TooWide) => MorkResult::NoRoom,
         }
@@ -1028,7 +1045,7 @@ impl CoreApi {
 
     fn pump_untimed(&mut self) {
         self.view.pumps += 1;
-        for _ in 0..EVENTS_PER_PUMP {
+        for _ in 0..self.pump.events {
             let Some(event) = self.shared.poll_event() else {
                 break;
             };

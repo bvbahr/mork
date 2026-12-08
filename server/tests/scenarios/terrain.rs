@@ -35,7 +35,8 @@ const WANT_LATENCY: Duration = Duration::from_millis(100);
 
 #[test]
 fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
-    // A view of no metres follows one chunk, so every want past the first is refused.
+    // A view of no metres follows one chunk and the ring kept around it, so every want past the
+    // centre's layer is refused.
     let server = start_server_with(TICK_HZ, None, |mut content| {
         (content.world.view_horizontal_m, content.world.view_vertical_m) = (0, 0);
         content
@@ -53,5 +54,6 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
         client.want(pos);
     }
     client.frames_until(FRAME, SETTLE_FRAMES, |client| client.mesh_version(CENTRE).is_some());
-    assert_eq!(client.view().world.wants_refused, 26, "every neighbour was refused");
+    let off_the_layer = window().filter(|pos| pos.y != CENTRE.y).count();
+    assert_eq!(client.view().world.wants_refused as usize, off_the_layer, "every neighbour off the layer was refused");
 }

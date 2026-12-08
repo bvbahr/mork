@@ -34,6 +34,7 @@ use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
+use mork_core::replica::MorkViewShape;
 use mork_core::session::MorkSessionSpec;
 use mork_test_support::Scratch;
 use tokio::runtime::{Builder, Runtime};
@@ -95,6 +96,7 @@ fn config() -> MorkConfig {
         remote_blend_per_second: 12,
         remote_carry_ms: 250,
         blocks: BlocksContent::load(&content_folder()).expect("the shipped content loads").table(),
+        pump: ClientContent::load(&content_folder()).expect("the shipped content loads").pump,
         movement: MovementContent::load(&content_folder()).expect("the shipped content loads"),
     }
 }
@@ -359,7 +361,7 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
             ("end", mork_core_session_end(core)),
             ("want", mork_core_want_chunk(core, 0, 0, 0)),
             ("unwant", mork_core_unwant_chunk(core, 0, 0, 0)),
-            ("look", mork_core_look_from(core, 0, 0, 0, 0)),
+            ("look", mork_core_look_from(core, 0, 0, 0, MorkViewShape::cube(0))),
             ("chunk", mork_core_chunk(core, 0, 0, 0, &raw mut chunk)),
         ]
     }
@@ -449,7 +451,7 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     assert_eq!(want(0, 0, 0), MorkResult::Ok);
     let look = |radius| {
         // SAFETY: the handle is live.
-        unsafe { mork_core_look_from(core, 0, 0, 0, radius) }
+        unsafe { mork_core_look_from(core, 0, 0, 0, MorkViewShape::cube(radius)) }
     };
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_unwant_chunk(core, 0, 0, 1) }, MorkResult::Ok, "not wanted is let go already");

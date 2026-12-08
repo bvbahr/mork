@@ -27,6 +27,7 @@ static void begin(Visit *visit)
     visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
     visit->connect_ns = 0;
     visit->first_chunk = false;
+    visit->near_drawn = false;
     visit->playable = false;
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
@@ -48,7 +49,6 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->spec = settings->session;
     visit->refusal_texts = settings->refusal_texts;
     visit->asks_trust = asks_trust;
-    visit->radius = settings->visit_radius;
     if (mork_core_known_servers(core, visit->known_servers, sizeof visit->known_servers) != MorkResult_Ok) {
         visit_log(visit, "the player's known servers file has a path too long to show");
     }
@@ -228,7 +228,8 @@ static void forget_step(Visit *visit, const MorkView *view)
 static bool look(Visit *visit)
 {
     const int32_t *centre = visit->centre;
-    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->radius) != MorkResult_Ok) {
+    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view)
+        != MorkResult_Ok) {
         fail(visit, "the core refused the view");
         return false;
     }
@@ -267,8 +268,10 @@ static bool open_session(Visit *visit, const MorkView *view)
     }
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
-    visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way",
-              visit->session_bytes, visit->radius);
+    MorkViewShape seen = visit->settings->visit_view;
+    visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
+                     " up and down",
+              visit->session_bytes, seen.horizontal, seen.vertical);
     return look(visit);
 }
 
@@ -293,6 +296,11 @@ static void listen_step(Visit *visit, const MorkView *view)
     if (!visit->first_chunk && view->world.chunks_resident > 0) {
         visit->first_chunk = true;
         report_mark("connect-to-first-chunk", visit->connect_ns);
+    }
+    const MorkWorldStats *world = &view->world;
+    if (!visit->near_drawn && world->near_chunks > 0 && world->near_meshed >= world->near_chunks) {
+        visit->near_drawn = true;
+        report_mark("connect-to-near-view", visit->connect_ns);
     }
     /* Playable until slice 6 says more: every chunk the view shows is in. */
     if (!visit->playable && view->world.view_chunks > 0 && view->world.view_resident >= view->world.view_chunks) {

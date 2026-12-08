@@ -7,11 +7,12 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MovementContent, RefusalContent, StartFailure,
-    StartFailureContent, UiContent, UiLookContent, ViewContent,
+    BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MorkPumpLimits, MovementContent,
+    RefusalContent, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::JoinRefusal;
+use mork_core::replica::MorkViewShape;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{MorkBlockTable, NAMES};
 use mork_core::world::light::MAX_LIGHT;
@@ -34,6 +35,7 @@ pub const MORK_START_FAILURE_TEXTS: usize = 5;
 pub const MORK_BLOCK_KINDS: usize = 9;
 pub const MORK_MAX_VIEWS: usize = 8;
 pub const MORK_VIEW_NAME_BYTES: usize = 32;
+pub const MORK_COARSE_LEVELS: usize = 2;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
@@ -46,6 +48,7 @@ const _: () = {
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_VIEWS == mork_core::content::MORK_MAX_VIEWS);
     assert!(MORK_VIEW_NAME_BYTES == mork_core::content::MORK_VIEW_NAME_BYTES);
+    assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
     assert!(MORK_MAX_PACKS == mork_core::announcement::MORK_MAX_PACKS);
     assert!(MORK_PACK_NAME_BYTES == mork_core::announcement::MORK_PACK_NAME_BYTES);
@@ -139,11 +142,11 @@ pub struct MorkSettings {
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
     pub visit_ticks: u32,
     pub visit_timeout_ms: u32,
-    /// The cube of chunks a visit sees: the chunk it looks from first, in chunk coordinates, and
-    /// the chunks on each side of the one it looks from. The content check has made sure it fits
-    /// the session and, around the first, the world.
+    /// The chunks a visit sees: the chunk it looks from first, in chunk coordinates, and how far
+    /// from the one it looks from. `session` is sized from that view, and the content check has
+    /// made sure it lies, around the first, inside the world.
     pub visit_centre: [i32; 3],
-    pub visit_radius: u32,
+    pub visit_view: MorkViewShape,
     /// What this client is: goes into `MorkConfig::local`.
     pub local: MorkContentIdentity,
     /// What the player is told when a join is refused, indexed by the view's `refusal` code.
@@ -154,6 +157,8 @@ pub struct MorkSettings {
     /// What each block is to light: goes into `MorkConfig::blocks`.
     pub blocks: MorkBlockTable,
     pub view: MorkViewSettings,
+    /// How much of each kind of work a pump does: goes into `MorkConfig::pump`.
+    pub pump: MorkPumpLimits,
 }
 
 /// A view the scripted camera holds.
@@ -292,13 +297,7 @@ impl MorkSettings {
         Self {
             net_threads: content.net_threads,
             worker_threads: content.worker_threads,
-            session: MorkSessionSpec {
-                resident_chunks: content.world.resident_chunks,
-                spare_slots: content.world.spare_slots,
-                actors: content.world.actors,
-                columns: content.world.columns,
-                mesh_pages: content.world.mesh_pages,
-            },
+            session: content.world.session(),
             remote_actors: content.world.remote_actors,
             remote_blend_per_second: content.world.remote_blend_per_second,
             remote_carry_ms: content.world.remote_carry_ms,
@@ -311,13 +310,14 @@ impl MorkSettings {
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
             visit_timeout_ms: content.visit.timeout_ms,
-            visit_centre: content.visit.chunks.centre,
-            visit_radius: content.visit.chunks.radius,
+            visit_centre: content.visit.centre,
+            visit_view: content.world.view.shape(),
             local,
             refusal_texts,
             start_failure_texts,
             blocks,
             view: MorkViewSettings::from_content(view),
+            pump: content.pump,
         }
     }
 }

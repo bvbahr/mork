@@ -319,9 +319,13 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
         scratch.volume.lay(n, session.width().blocks(unsafe { side.payload(source) }), table);
     }
     scratch.quads.clear();
+    // A chunk none of whose voxels shows a face shows none coarser either.
     if Mesher::has_faces(&scratch.volume) {
         scratch.volume.flood(table);
-        scratch.mesher.mesh(&scratch.volume, &mut scratch.quads);
+        match job.level as usize {
+            0 => scratch.mesher.mesh(&scratch.volume, &mut scratch.quads),
+            level => scratch.mesher.mesh_coarse(&scratch.volume, level, &mut scratch.quads),
+        }
     }
     if side.store_mesh(mesh, job.pos, &scratch.quads, &mut scratch.pages) { Outcome::Built } else { Outcome::Failed }
 }

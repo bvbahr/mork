@@ -17,6 +17,8 @@ use super::tls::server_config;
 use super::trust::{Credential, Fingerprint};
 use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, write_message};
 use crate::announcement::MorkAnnouncement;
+use crate::build::Build;
+use crate::movement::MoveInput;
 use crate::protocol::{CloseCode, JoinRefusal, Message, Tag};
 
 pub struct Listener {
@@ -302,20 +304,36 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// The client's next message on its input stream, waiting first for it to open the stream.
-    /// A message is read in several awaits, so a call must not be cancelled while the stream is
-    /// still wanted: what it had read would be lost. Fails with `Transport` once the connection
-    /// ends, and with `Protocol` for anything a stream of whole inputs cannot be: another message,
-    /// refused at its tag before its body is read, an input that does not decode, or the stream's
-    /// end, whether the client finished it or reset it.
-    pub async fn next(&mut self) -> Result<Message, Failure> {
+    /// The client's next input, waiting first for it to open the stream. That the stream carries
+    /// inputs only is held here alone. An input is read in several awaits, so a call must not be
+    /// cancelled while the stream is still wanted: what it had read would be lost. Fails with
+    /// `Transport` once the connection ends, and with `Protocol` for anything a stream of whole
+    /// inputs cannot be: another message, refused at its tag before its body is read, an input
+    /// that does not decode, or the stream's end, whether the client finished it or reset it.
+    pub async fn next(&mut self) -> Result<Input, Failure> {
         let stream = match &mut self.stream {
             Some(stream) => stream,
             None => self.stream.insert(self.connection.accept_uni().await?),
         };
         read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
-        Message::decode(&self.frame).ok_or(Failure(MorkFailure::Protocol))
+        match Message::decode(&self.frame) {
+            Some(Message::Input { seq, tick, input, build }) => Ok(Input { seq, tick, input, build }),
+            _ => Err(Failure(MorkFailure::Protocol)),
+        }
     }
+}
+
+/// An input as the server reads it off the input stream: what a client's player wants for a tick,
+/// as the client stamped it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Input {
+    /// Counts the client's inputs from 1; the sim applies them in this order.
+    pub seq: u32,
+    /// The tick the input was made for.
+    pub tick: u64,
+    pub input: MoveInput,
+    /// The block the player breaks or places as that tick begins.
+    pub build: Option<Build>,
 }
 
 /// Sends datagrams to one client, and can say what the connection has carried.

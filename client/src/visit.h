@@ -41,17 +41,17 @@ typedef struct Visit {
     /* Whether a server new to the player waits for the player's answer (visit_trust), or is
        trusted on first use without a question, as a client nobody watches must. */
     bool asks_trust;
-    /* The chunk the visit looks from, and how many chunks each way it sees. */
+    /* The chunk the visit looks from. */
     int32_t centre[3];
-    uint32_t radius;
     uint64_t deadline_ms;
-    /* When the client asked to connect, for the marks of its first chunk and of when it could
-       play, which is once it holds every chunk its view shows. */
+    /* When the client asked to connect, for the marks of its first chunk, of when it has drawn the
+       near view, and of when it could play, which is once it holds every chunk its view shows. */
     uint64_t connect_ns;
     /* When the player was asked whether to trust the server: the time they take to answer is
        theirs, not the join's, so the marks leave it out. */
     uint64_t asked_ns;
     bool first_chunk;
+    bool near_drawn;
     bool playable;
     /* The session's block, while the client has given it to the core or not yet freed it. */
     void *session_block;
