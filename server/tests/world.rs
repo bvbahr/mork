@@ -18,7 +18,6 @@ use mork_core::net::LinkConditions;
 use mork_core::replica::{MorkViewShape, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
-use mork_core::world::block::LAMP;
 use mork_core::world::coords::{VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -67,7 +66,7 @@ fn edit_together(server: &Server, voxels: impl IntoIterator<Item = VoxelPos>) ->
     std::thread::scope(|scope| {
         let edits: Vec<_> = voxels
             .into_iter()
-            .map(|at| scope.spawn(move || server.edit(at, LAMP).expect("the edit is allowed")))
+            .map(|at| scope.spawn(move || server.edit(at, support::lamp()).expect("the edit is allowed")))
             .collect();
         edits.into_iter().filter_map(|edit| edit.join().expect("an edit does not panic")).collect()
     })
@@ -142,7 +141,7 @@ impl Scenario {
     fn edit_chunks(&mut self, count: usize, salt: i32) -> usize {
         let mut applied = 0;
         for pos in window().into_iter().step_by(window().len() / count).take(count) {
-            let edit = self.server.edit(voxel_in(pos, salt), LAMP).expect("the edit is allowed");
+            let edit = self.server.edit(voxel_in(pos, salt), support::lamp()).expect("the edit is allowed");
             if let Some(edit) = edit {
                 self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
                 applied += 1;
@@ -285,7 +284,7 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
 /// Edits every chunk of the window, so that each is answered whole and so paced.
 fn edit_window(server: &Server) {
     for pos in window() {
-        server.edit(voxel_in(pos, 0), LAMP).expect("the edit is allowed");
+        server.edit(voxel_in(pos, 0), support::lamp()).expect("the edit is allowed");
     }
 }
 
@@ -373,7 +372,7 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     // Something to break straight below the player's eyes, whatever the terrain has there.
     let [x, y, z] = client.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move").voxel();
     let under = VoxelPos::new(x, y, z);
-    server.edit(under, LAMP).expect("the edit is allowed");
+    server.edit(under, support::lamp()).expect("the edit is allowed");
     client.begin_world(&SPEC);
     for pos in window() {
         client.want(pos);
@@ -440,7 +439,7 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
     let server = start_server(TICK_HZ, None);
     let chunks: Vec<ChunkPos> = window().into_iter().take(INBOX_BUFFERS + 4).collect();
     for pos in &chunks {
-        server.edit(voxel_in(*pos, 0), LAMP).expect("the edit is allowed");
+        server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
     let mut client = ScriptedClient::start(None);
     let visit = |client: &mut ScriptedClient| {
@@ -476,7 +475,7 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     // Only edited chunks are answered whole, and so paced.
     let chunks = window();
     for pos in &chunks {
-        server.edit(voxel_in(*pos, 0), LAMP).expect("the edit is allowed");
+        server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
@@ -563,15 +562,16 @@ fn in_a_row(n: i32) -> VoxelPos {
 /// edit of a chunk never edited has the chunk generated first, and that is the worst of them.
 #[test]
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
-    use mork_core::world::block::{AIR, STONE};
+    use mork_core::world::block::AIR;
 
     /// Edits a pass makes: enough for a mean, and few, since each waits for a tick of its own.
     const EDITS: i32 = 64;
-    const PASSES: [(&str, PassVoxel, u16); 4] = [
-        ("a fresh chunk each", in_a_fresh_chunk, STONE),
-        ("first placing in a row", in_a_row, STONE),
+    let rock = support::rock();
+    let passes: [(&str, PassVoxel, u16); 4] = [
+        ("a fresh chunk each", in_a_fresh_chunk, rock),
+        ("first placing in a row", in_a_row, rock),
         ("taking away", in_a_row, AIR),
-        ("placing again", in_a_row, STONE),
+        ("placing again", in_a_row, rock),
     ];
     let share = TICK_P99_LIMIT / support::desk_requests_per_tick();
 
@@ -583,7 +583,7 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
         let busy = server.stats().busy;
         (busy.total(), busy.count())
     };
-    for (what, voxel, block) in PASSES {
+    for (what, voxel, block) in passes {
         let ((before, ticks_before), started) = (read(&server), Instant::now());
         for n in 0..EDITS {
             server.edit(voxel(n), block).expect("the edit is allowed");
@@ -604,9 +604,8 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
 /// together so that they share ticks.
 #[test]
 fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
-    use mork_core::world::block::STONE;
-
     const ROUNDS: i32 = 12;
+    let rock = support::rock();
     let at_once = i32::try_from(support::desk_requests_per_tick()).expect("a small cap");
     let server = start_server(TICK_HZ, None);
     for round in 0..ROUNDS {
@@ -614,7 +613,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
             for n in 0..at_once {
                 let at = in_a_fresh_chunk(round * at_once + n);
                 let server = &server;
-                scope.spawn(move || server.edit(at, STONE).expect("the edit is allowed"));
+                scope.spawn(move || server.edit(at, rock).expect("the edit is allowed"));
             }
         });
     }
@@ -632,7 +631,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
 /// and deltas of the column heights alone.
 mod roof {
     use mork_core::world::ColumnPos;
-    use mork_core::world::block::{AIR, STONE};
+    use mork_core::world::block::AIR;
     use mork_core::world::sky::UNTOUCHED;
 
     use super::*;
@@ -739,7 +738,7 @@ mod roof {
 
         let sent = |server: &Server| server.stats().connections[0].sent_bytes;
         let (before, started) = (sent(&server), Instant::now());
-        lay_roof(&server, STONE);
+        lay_roof(&server, support::rock());
         let edited = started.elapsed();
         let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started, None);
         let roof_bytes = sent(&server) - before;
@@ -769,7 +768,7 @@ mod roof {
         let jobs = |client: &mut ScriptedClient| (client.column_timing(), client.mesh_timing());
         let (columns_before, meshes_before) = jobs(&mut client);
         let started = Instant::now();
-        server.edit(VoxelPos::new(0, ROOF_Y, 0), STONE).expect("the edit is allowed");
+        server.edit(VoxelPos::new(0, ROOF_Y, 0), support::rock()).expect("the edit is allowed");
         settled_light(&mut client, &server, "one voxel of roof", started, None);
         let (columns_after, meshes_after) = jobs(&mut client);
         // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.
@@ -904,9 +903,9 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
 #[test]
 fn eight_players_opening_their_views_at_once_keep_the_tick_rate() {
     const PLAYERS: usize = 8;
-    // The shipped view's levels and kept ring over a view small enough for eight clients in one
+    // The client's view's levels and kept ring over a view small enough for eight clients in one
     // process, which still asks for several times the answers each may have in flight.
-    let (spec, start, shape) = support::shipped_view_with(|client| {
+    let (spec, start, shape) = support::client_view_with(|client| {
         (client.world.view.horizontal_m, client.world.view.vertical_m) = (40, 24);
     });
     let server = start_server(TICK_HZ, None);
@@ -939,10 +938,10 @@ fn eight_players_opening_their_views_at_once_keep_the_tick_rate() {
     assert_eq!(stats.missed_ticks, 0);
 }
 
-/// Enters the server at `address` as `joining`, opens the shipped view and pumps it, and `idle`,
+/// Enters the server at `address` as `joining`, opens the client's view and pumps it, and `idle`,
 /// until the view is drawn: says how long that took from the start of the join.
 fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [ScriptedClient]) -> Duration {
-    let (spec, start, shape) = support::shipped_view();
+    let (spec, start, shape) = support::client_view();
     let started = Instant::now();
     joining.enter(address);
     joining.begin_world(&spec);
@@ -961,7 +960,7 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 }
 
 /// A player who joins a server where seven players are seated, their views open and drawn, opens
-/// the shipped view with no tick missed. How long that takes is reported beside a lone join's,
+/// the client's view with no tick missed. How long that takes is reported beside a lone join's,
 /// for a run to compare: the answers a tick may start are shared among the clients that want
 /// them, not among those that hold a seat, so the two should be alike. They are not held to a
 /// ratio, since the seven still mesh and pump in this process.
@@ -972,7 +971,7 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
     server.stop();
 
     let server = start_server(TICK_HZ, None);
-    let (spec, start, shape) = support::shipped_view_with(|client| {
+    let (spec, start, shape) = support::client_view_with(|client| {
         (client.world.view.horizontal_m, client.world.view.vertical_m) = (40, 24);
     });
     let mut idle: Vec<ScriptedClient> = (0..7).map(|_| ScriptedClient::start(None)).collect();
@@ -986,7 +985,7 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
     let among = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut idle);
     let stats = server.stop();
     println!(
-        "join among idle: the shipped view drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
+        "join among idle: the view drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
          seven idle players began, over {} ticks; tick work {} against a budget of {TICK_P99_LIMIT:?}",
         stats.ticks - ticks_before,
         stats.busy
@@ -1000,7 +999,7 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
 mod drawn {
     use super::*;
 
-    /// The chunk at the surface where the shipped content's visit starts, and every chunk around it.
+    /// The chunk at the surface where the content's visit starts, and every chunk around it.
     const CENTRE: ChunkPos = ChunkPos::new(0, 0, 0);
     const RADIUS: i32 = 1;
     const SPEC: MorkSessionSpec =
@@ -1038,7 +1037,7 @@ mod drawn {
         assert!(client.live_pages() > 0, "the surface has faces to draw");
 
         let at = VoxelPos::new(CENTRE.x * 16 + 5, CENTRE.y * 16 + 5, CENTRE.z * 16 + 5);
-        let edit = server.edit(at, LAMP).expect("the edit is allowed").expect("the voxel was not a lamp");
+        let edit = server.edit(at, support::lamp()).expect("the edit is allowed").expect("the voxel was not a lamp");
         client.frames_until(FRAME, SETTLE_FRAMES, |client| {
             client.held(CENTRE).is_some_and(|(state, _)| state.version >= edit.version)
         });
@@ -1054,7 +1053,7 @@ mod drawn {
 
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
-/// How far the shipped view is walked, in chunks, and the frames each chunk of the way takes: a
+/// How far the client's view is walked, in chunks, and the frames each chunk of the way takes: a
 /// chunk in half a second is some three times as fast as a player walks, so that play asks less
 /// of the stream and the workers than this does.
 const WALKED_CHUNKS: i32 = 6;
@@ -1064,12 +1063,13 @@ const FRAMES_PER_CHUNK: u32 = 30;
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 
-/// The view the shipped client has, walked in a straight line: the chunks of each step arrive
+/// The client's view, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
-/// the stream within its burst and the server's tick within its budget.
+/// the stream within its burst and the server's tick within its budget. `scripts/world.sh` runs it
+/// on the shipped content, where the budgets are measured.
 #[test]
-fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
-    let (spec, start, shape) = support::shipped_view();
+fn the_client_view_walked_in_a_straight_line_holds_the_budgets() {
+    let (spec, start, shape) = support::client_view();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
@@ -1156,7 +1156,7 @@ fn the_shipped_view_walked_in_a_straight_line_holds_the_budgets() {
         stats.inputs_late,
         stats.inputs_refused,
     );
-    assert_eq!(world.wants_refused, 0, "the server follows what the shipped view wants");
+    assert_eq!(world.wants_refused, 0, "the server follows what the client's view wants");
     assert!(world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns);
     assert!(world.chunks_let_go > 0, "the walk left chunks behind");
     let pump_p99 = Duration::from_micros(pump.p99_high_us);
@@ -1212,17 +1212,17 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
     Joined { welcomed: welcomed.into_iter().flatten().collect(), landed: landed.into_iter().flatten().collect() }
 }
 
-/// The block's bytes for the shipped content with `more` added to its capacities for players, the
+/// The block's bytes for the content with `more` added to its capacities for players, the
 /// actors they play and the characters kept for them.
 fn block_with(more_seats: u32, more_characters: u32) -> usize {
-    let mut content = support::shipped_server_content();
+    let mut content = support::server_content();
     content.capacity.players += more_seats;
     content.capacity.actors += more_seats;
     content.capacity.characters += more_characters;
     mork_server::block_bytes(&content)
 }
 
-/// What a join costs the shipped server's players: as strangers, who are asked about its key and
+/// What a join costs the server's players: as strangers, who are asked about its key and
 /// connect again once they trust it, and as players it knows, who come back to their characters.
 /// The server's memory for them is in its block, sized from its capacities, which is reported
 /// beside it per seat and per character kept.

@@ -25,15 +25,15 @@ mkdir -p "$shots"
 server_pid=""
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 
-# serve <name> <sessions> <address> [server arguments...]: starts a server with a key of its own on
-# <address>, logging to server_log. Sets server_pid and address.
+# serve <name> <sessions> <address> [content set]: starts a server with a key of its own on
+# <address>, on the shipped content unless a set says otherwise, logging to server_log. Sets
+# server_pid and address.
 serve() {
     server_log=$run_dir/window-ui-$1-server.log
     server_log_fresh "$server_log"
-    sessions=$2 listen=$3 data=$(server_data "$server_log")
-    shift 3
-    timeout 60 "$(server_binary linux)" --listen "$listen" --sessions "$sessions" --data "$data" "$@" \
-        > "$server_log" 2>&1 &
+    sessions=$2 listen=$3 data=$(server_data "$server_log") content=$(content_dir "${4:-base}")
+    timeout 60 "$(server_binary linux)" --listen "$listen" --sessions "$sessions" --data "$data" \
+        --content "$content" > "$server_log" 2>&1 &
     server_pid=$!
     address=$(server_log_address "$server_log") || { echo "the server did not start:" >&2; cat "$server_log" >&2; exit 1; }
 }
@@ -68,9 +68,7 @@ client() {
     client_ending 0 "$@"
 }
 
-skewed=$run_dir/window-ui-skewed-content
-skewed_content "$skewed"
-serve refused 2 127.0.0.1:0 --content "$skewed"
+serve refused 2 127.0.0.1:0 skewed
 client refused --ticks 10 --ui-clicks trust,retry,quit
 [ "$(grep -c '^refused: .*content packs differ' "$log")" -eq 2 ] || fail "the client was not refused twice"
 grep -q '^ui: clicked retry' "$log" || fail "retry was not clicked"

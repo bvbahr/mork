@@ -42,10 +42,11 @@ use crate::actors::arena::Arena;
 use crate::announcement::MorkAnnouncement;
 use crate::content::MAX_SLOTS;
 use crate::replica::Tables;
-use crate::world::block::{BlockId, MorkBlockTable};
+use crate::world::block::{MorkBlockId, MorkBlockTable};
 use crate::world::light::{ColumnTops, NEIGHBOUR_COLUMNS, NEIGHBOURS};
 use crate::world::mesh::Quad;
 use crate::world::sky::Heights;
+use crate::world::worldgen::MorkWorldgen;
 use crate::world::{ChunkPos, VoxelWidth};
 
 /// Block alignment the client must provide; the cache-line size covers every field.
@@ -106,7 +107,7 @@ impl MorkSessionSpec {
 /// Why a session block was not set up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitError {
-    /// The spec, the announcement or the block table cannot work.
+    /// The spec, the announcement, the block table or the worldgen cannot work.
     BadSpec,
     /// The block is too small or not aligned.
     BadBlock,
@@ -181,7 +182,7 @@ pub struct Job {
     /// `Install`: how many bytes of the inbox buffer are the chunk.
     pub input_len: u32,
     pub edit_index: u16,
-    pub edit_block: BlockId,
+    pub edit_block: MorkBlockId,
 }
 
 /// What a worker is asked to light and mesh in a mesh slot: a chunk, from its neighbourhood.
@@ -395,6 +396,7 @@ pub struct Session {
     width: VoxelWidth,
     kinds: u32,
     table: MorkBlockTable,
+    worldgen: MorkWorldgen,
     /// How many pages the free stack holds; the stack is the bottom of its region.
     free_pages: Mutex<u32>,
     layout: Layout,
@@ -468,10 +470,12 @@ impl Session {
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
         table: &MorkBlockTable,
+        worldgen: &MorkWorldgen,
     ) -> Result<NonNull<Session>, InitError> {
         let Some((layout, width)) = announcement
             .voxel_width()
-            .filter(|_| table.fault().is_none())
+            .filter(|_| table.fault().is_none() && table.kinds == announcement.block_kinds)
+            .filter(|_| worldgen.fault(table).is_none())
             .and_then(|width| Some((layout(spec, width)?, width)))
         else {
             return Err(InitError::BadSpec);
@@ -502,6 +506,7 @@ impl Session {
                 width,
                 kinds: announcement.block_kinds,
                 table: *table,
+                worldgen: *worldgen,
                 free_pages: Mutex::new(spec.mesh_pages),
                 layout,
             });
@@ -530,9 +535,14 @@ impl Session {
         self.kinds
     }
 
-    /// What each block is to light.
+    /// What each block is.
     pub fn table(&self) -> &MorkBlockTable {
         &self.table
+    }
+
+    /// What the session's terrain is generated from, besides its seed.
+    pub fn worldgen(&self) -> &MorkWorldgen {
+        &self.worldgen
     }
 
     /// Record `index` of a region of `count` records of `T` at `offset`.
@@ -806,7 +816,7 @@ impl ApiSide {
     }
 
     /// The block of the voxel at `index` of the slot's chunk; `None` while the slot holds none.
-    pub fn chunk_block(&self, slot: u32, index: usize) -> Option<BlockId> {
+    pub fn chunk_block(&self, slot: u32, index: usize) -> Option<MorkBlockId> {
         let ticket = self.ticket(Task::Chunk(slot));
         let holds = ticket.handoff.load(Relaxed) == Handoff::Delivered as u32
             && self.state(Task::Chunk(slot)) == SlotState::Ready;
@@ -995,13 +1005,15 @@ mod tests {
 
     /// A session of `SPEC` in a block of its own, and the block's layout to free it with.
     fn session() -> (ApiSide, *mut u8, AllocLayout) {
-        let announcement = palette(9);
+        let world = crate::content::tests_support::test_world();
+        let table = world.table();
+        let announcement = palette(table.kinds);
         let size = footprint(&SPEC, &announcement).expect("accepted");
         let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and freed only by the test that made it.
-        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &MorkBlockTable::default()) };
+        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &table, &world.worldgen) };
         // SAFETY: the one handle, and the block outlives it.
         (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
     }

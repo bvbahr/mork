@@ -18,7 +18,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
 use mork_core::content::{
-    Content, MAX_THREADS, MAX_WORKER_THREADS, MorkPumpLimits, MovementContent, check_pump_limits, check_remote_easing,
+    MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, check_pump_limits, check_remote_easing,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -33,10 +33,11 @@ use mork_core::session::{
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::{MorkBlockTable, placeable};
+use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
+use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
@@ -46,7 +47,7 @@ use crate::timings::{MorkTiming, Timings};
 
 /// The version of what crosses the C API: any change to it, a record's layout, a constant or a
 /// type the header gives, bumps it, so that a client built against another is refused at init.
-pub const MORK_API_VERSION: u32 = 16;
+pub const MORK_API_VERSION: u32 = 17;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -78,14 +79,17 @@ pub struct MorkConfig {
     /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
     pub remote_blend_per_second: u32,
     pub remote_carry_ms: u32,
-    /// What each block is to light, from `MorkSettings::blocks`; the content identity in `local`
-    /// covers it, so it is the table of every world this client joins.
+    /// What each block id is (whether it stops light and actors, the light it makes) and how many
+    /// ids the palette has, from `MorkSettings::blocks`; the content identity in `local` covers
+    /// it, so it is the table of every world this client joins.
     pub blocks: MorkBlockTable,
+    /// What the world's generator places, from `MorkSettings::worldgen`; covered by `local` too.
+    pub worldgen: MorkWorldgen,
     /// How much of each kind of work a pump does; from `MorkSettings::pump`.
     pub pump: MorkPumpLimits,
-    /// How the player's body moves and where its eyes are, from `MorkSettings::movement`; the
-    /// content identity covers it, as the server judges builds by the same.
-    pub movement: MovementContent,
+    /// How the player's habitus moves and where its eyes are, from `MorkSettings::habitus`; the content
+    /// identity covers it, as the server judges builds by the same.
+    pub habitus: MorkHabitus,
 }
 
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
@@ -364,21 +368,21 @@ impl From<ChunkView> for MorkChunk {
 pub struct MorkBuild {
     pub at: [i32; 3],
     /// The block to place, a solid one the world has; unread when breaking.
-    pub block: u16,
+    pub block: MorkBlockId,
     /// 1 to place `block` in the voxel, 0 to break what is there.
     pub place: u8,
     pub look: [i16; 3],
 }
 
 impl MorkBuild {
-    /// The build, when it says which of the two it is, looks somewhere and places a block that can
-    /// be placed.
+    /// The build, when it says which of the two it is and looks somewhere; whether its block can
+    /// be placed is the world's to say (`CoreApi::send_input`).
     pub fn checked(&self) -> Option<Build> {
         let [x, y, z] = self.at;
         let (at, look) = (VoxelPos::new(x, y, z), Look::new(self.look)?);
         match self.place {
             0 => Some(Build::Break { at, look }),
-            1 if placeable(self.block) => Some(Build::Place { at, block: self.block, look }),
+            1 => Some(Build::Place { at, block: self.block, look }),
             _ => None,
         }
     }
@@ -508,8 +512,10 @@ pub struct CoreApi {
     frame_tick: u64,
     timings: &'static Timings,
     blocks: MorkBlockTable,
+    worldgen: MorkWorldgen,
     pump: MorkPumpLimits,
-    movement: MovementContent,
+    /// The player's habitus, which the player aims with.
+    habitus: MorkHabitus,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
 }
@@ -522,10 +528,8 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    if config.blocks.fault().is_some()
-        || check_pump_limits(&config.pump).is_err()
-        || config.movement.validate().is_err()
-    {
+    let world_fault = config.blocks.fault().is_some() || config.worldgen.fault(&config.blocks).is_some();
+    if world_fault || check_pump_limits(&config.pump).is_err() || config.habitus.validate().is_err() {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -624,8 +628,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             frame_tick: 0,
             timings,
             blocks: config.blocks,
+            worldgen: config.worldgen,
             pump: config.pump,
-            movement: config.movement,
+            habitus: config.habitus,
             pins: Some(pins.clone()),
         };
         addr_of_mut!((*at).api).write(api);
@@ -774,7 +779,7 @@ impl CoreApi {
             return fits;
         }
         // SAFETY: from the caller.
-        let session = match unsafe { Session::init(block, len, spec, &announcement, &self.blocks) } {
+        let session = match unsafe { Session::init(block, len, spec, &announcement, &self.blocks, &self.worldgen) } {
             Ok(session) => session,
             Err(InitError::BadSpec) => return MorkResult::BadArgument,
             Err(InitError::BadBlock) => return MorkResult::BadBlock,
@@ -860,8 +865,14 @@ impl CoreApi {
 
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
-    /// `build` is the block the player breaks or places as that tick begins, if it does.
+    /// `build` is the block the player breaks or places as that tick begins, if it does; placing
+    /// a block this world's players cannot place is refused as `BadArgument`.
     pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
+        if let Some(Build::Place { block, .. }) = build
+            && !self.blocks.placeable(block)
+        {
+            return Err(MorkResult::BadArgument);
+        }
         if self.view.state != MorkConnState::Connected {
             return Err(MorkResult::BadState);
         }
@@ -882,7 +893,7 @@ impl CoreApi {
         if self.view.player.tick == 0 {
             return Err(MorkResult::BadState);
         }
-        Ok(build::aim_from(&self.movement, &self.view.player.position, look, |at| replica.block(at)))
+        Ok(build::aim_from(&self.habitus, &self.blocks, &self.view.player.position, look, |at| replica.block(at)))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.

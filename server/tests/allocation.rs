@@ -14,7 +14,7 @@ use mork_capi::state::MorkConnState;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::{join_and_stall, join_and_want};
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::{AIR, LAMP, STONE};
+use mork_core::world::block::AIR;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{Server, threads};
@@ -134,8 +134,8 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
     // The operator edits a chunk both clients follow; the sim applies it and tells them. A stone
     // high above the ground also raises a height, so that the column's change, its digest and its
     // heights' encoding are made too.
-    server.edit(VoxelPos::new(3 + x, 5, 7), LAMP).expect("the edit is allowed").expect("the voxel changes");
-    server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), STONE).expect("the edit is allowed");
+    server.edit(VoxelPos::new(3 + x, 5, 7), support::lamp()).expect("the edit is allowed").expect("the voxel changes");
+    server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), support::rock()).expect("the edit is allowed");
     assert_ne!(server.column_state(ColumnPos::new(0, 0)), UNTOUCHED, "a stone above the ground moved a height");
     // Taking it away finds the top below it again, which the sim does by reading what it holds.
     server.edit(VoxelPos::new(3 + x, ABOVE_GROUND, 7), AIR).expect("the edit is allowed");
@@ -151,7 +151,7 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
         if let Some(ground) = client.aim(STRAIGHT_DOWN) {
             client.build(ground.breaking());
         }
-        if let Some(placing) = client.aim(LOOKING_DOWN).and_then(|aim| aim.placing(STONE)) {
+        if let Some(placing) = client.aim(LOOKING_DOWN).and_then(|aim| aim.placing(support::rock())) {
             client.build(placing);
         }
     }
@@ -289,7 +289,10 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
         pump(&mut client);
     }
     let centre = ChunkPos::new(1, 1, 1);
-    let edit = server.edit(VoxelPos::new(21, 21, 21), LAMP).expect("the edit is allowed").expect("the voxel changes");
+    let edit = server
+        .edit(VoxelPos::new(21, 21, 21), support::lamp())
+        .expect("the edit is allowed")
+        .expect("the voxel changes");
     while client.mesh_version(centre).is_none_or(|version| version < edit.version) {
         assert!(started.elapsed() < MESHED_WITHIN, "the edit was not meshed");
         pump(&mut client);
@@ -297,7 +300,7 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     // A stone above the ground raises a height, which the client applies and lights its chunks
     // from anew: the column's change is applied, and found by a worker, and the chunks remeshed.
     let column = ColumnPos::new(1, 1);
-    server.edit(VoxelPos::new(21, ABOVE_GROUND + 16, 21), STONE).expect("the edit is allowed");
+    server.edit(VoxelPos::new(21, ABOVE_GROUND + 16, 21), support::rock()).expect("the edit is allowed");
     let raised = server.column_state(column);
     assert_ne!(raised, UNTOUCHED, "a stone above the ground moved a height");
     while client.column_state(column) != Some(raised) {

@@ -6,16 +6,6 @@
   "fog": { "start_m": 80, "end_m": 128 },
   "light": { "falloff": 0.8, "floor": 0.04, "occluded": 0.55, "faces": [0.8, 0.8, 0.5, 1.0, 0.65, 0.65] },
   "actor_light": { "sun": 0.9, "sky_below": 0.18, "sky_above": 0.38 },
-  "blocks": {
-    "stone": [128, 128, 132],
-    "dirt": [121, 85, 58],
-    "grass": [96, 140, 64],
-    "brick": [150, 70, 55],
-    "concrete": [170, 170, 165],
-    "glass": [180, 210, 225],
-    "spawn-kit": [220, 180, 40],
-    "lamp": [255, 240, 200]
-  },
   "camera": {
     "near_m": 0.1,
     "travel_ms": 2500,

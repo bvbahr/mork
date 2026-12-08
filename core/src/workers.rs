@@ -278,7 +278,9 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
     let job = session.job(slot);
     let width = session.width();
     match job.kind {
-        JobKind::Generate => scratch.generator.generate_chunk(job.seed, job.pos, &mut scratch.blocks),
+        JobKind::Generate => {
+            scratch.generator.generate_chunk(session.worldgen(), job.seed, job.pos, &mut scratch.blocks);
+        }
         JobKind::Install => {
             let parcel = Parcel { buffer: job.source, len: job.input_len };
             // SAFETY: the API thread handed the parcel over with this job and frees it only after
@@ -338,7 +340,8 @@ fn find_tops(side: &WorkerSide, session: &Session, column: u32, scratch: &mut Sc
     let found = match job.mode {
         ColumnMode::Edit => *held,
         ColumnMode::Fresh | ColumnMode::Reseed => {
-            scratch.generator.column_tops(job.seed, job.x, job.z, session.table(), &mut scratch.blocks)
+            let (worldgen, table) = (session.worldgen(), session.table());
+            scratch.generator.column_tops(worldgen, job.seed, job.x, job.z, table, &mut scratch.blocks)
         }
     };
     side.set_changed(column, lay_heights(held, &found, heights, job.mode == ColumnMode::Fresh));

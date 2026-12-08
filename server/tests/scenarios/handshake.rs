@@ -3,7 +3,7 @@
 //! client can join again afterwards.
 
 use crate::support::{
-    ScriptedClient, shipped_announcement, start_server, start_server_announcing, start_server_with, wait_for,
+    ScriptedClient, content_announcement, start_server, start_server_announcing, start_server_with, wait_for,
 };
 use mork_capi::state::{MorkConnState, MorkRefusal};
 use mork_core::announcement::MorkAnnouncement;
@@ -28,7 +28,7 @@ fn a_client_that_agrees_is_welcomed_and_told_what_the_server_is() {
     assert_eq!(join(&mut client, &server), MorkConnState::Connected);
 
     let view = client.view();
-    assert_eq!(view.announcement, shipped_announcement());
+    assert_eq!(view.announcement, content_announcement());
     assert_eq!(view.announcement.build_id, BUILD_ID);
     assert_eq!(view.refusal, MorkRefusal::None);
     // The session block is sized from the announcement the view holds.
@@ -36,10 +36,10 @@ fn a_client_that_agrees_is_welcomed_and_told_what_the_server_is() {
     client.end_world();
 }
 
-/// Joins as the shipped content with `skew` applied to what the server announces, and returns the
+/// Joins as the content, with `skew` applied to what the server announces, and returns the
 /// view's refusal and what the view then holds of the announcement.
 fn refused_for_server_skew(skew: fn(&mut MorkAnnouncement)) -> (MorkRefusal, MorkAnnouncement) {
-    let mut announced = shipped_announcement();
+    let mut announced = content_announcement();
     skew(&mut announced);
     let server = start_server_announcing(&announced);
     let mut client = ScriptedClient::start(None);
@@ -52,7 +52,7 @@ fn refused_for_server_skew(skew: fn(&mut MorkAnnouncement)) -> (MorkRefusal, Mor
 fn a_server_of_another_worldgen_version_is_refused_with_its_reason() {
     let (refusal, seen) = refused_for_server_skew(|server| server.worldgen_version += 1);
     assert_eq!(refusal, MorkRefusal::WorldgenVersion);
-    assert_eq!(seen.worldgen_version, shipped_announcement().worldgen_version + 1, "the view shows what was announced");
+    assert_eq!(seen.worldgen_version, content_announcement().worldgen_version + 1, "the view shows what was announced");
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn a_server_of_other_values_is_refused_with_its_reason() {
 
 #[test]
 fn a_server_of_another_build_is_joined_all_the_same() {
-    let mut announced = shipped_announcement();
+    let mut announced = content_announcement();
     announced.build_id = [b'f'; BUILD_ID.len()];
     announced.build_id[BUILD_ID.len() - 1] = 0;
     let server = start_server_announcing(&announced);
@@ -82,7 +82,7 @@ fn a_server_of_another_build_is_joined_all_the_same() {
 #[test]
 fn a_client_of_another_protocol_version_is_declined_by_the_server_at_its_hello() {
     let server = start_server(TICK_HZ, None);
-    let old = shipped_announcement().protocol_version - 1;
+    let old = content_announcement().protocol_version - 1;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
 
     let answer = runtime.block_on(client::hello_as_version(server.local_addr(), old));
@@ -98,7 +98,7 @@ fn a_client_of_another_protocol_version_is_declined_by_the_server_at_its_hello()
 
 #[test]
 fn a_server_of_another_protocol_version_declines_a_client_that_speaks_ours() {
-    let mut announced = shipped_announcement();
+    let mut announced = content_announcement();
     announced.protocol_version += 1;
     let server = start_server_announcing(&announced);
     let mut client = ScriptedClient::start(None);
@@ -132,8 +132,8 @@ fn a_full_server_refuses_a_join_with_its_reason_and_a_freed_seat_is_taken_again(
 #[test]
 fn a_declined_client_may_join_another_server_and_a_refused_one_counts_the_reason() {
     let skewed = start_server_announcing(&MorkAnnouncement {
-        worldgen_version: shipped_announcement().worldgen_version + 1,
-        ..shipped_announcement()
+        worldgen_version: content_announcement().worldgen_version + 1,
+        ..content_announcement()
     });
     let right = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);

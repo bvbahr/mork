@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use mork_core::replica::{MorkViewShape, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::LAMP;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::{Server, threads};
 use mork_test_support::{CountingAllocator, Group, GroupNames, group_allocations, name_groups, thread_allocations};
@@ -39,7 +38,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     columns: WINDOW_COLUMNS + 2 * (2 * RADIUS + 3),
     mesh_pages: 1024,
 };
-/// Where the walk starts, a chunk above the ground of the shipped world, and how far along x it goes.
+/// Where the walk starts, a chunk above the ground of the world, and how far along x it goes.
 const START: ChunkPos = ChunkPos::new(0, 1, 0);
 const WALKED_CHUNKS: i32 = 24;
 /// How far the view leaps each time in the run that follows the walk, in chunks, and how many
@@ -131,8 +130,12 @@ fn a_chunk_let_go_is_followed_no_longer() {
 
     // An edit of the chunk let go is told to nobody; one of the chunk kept arrives as before.
     let edits_before = client.view().world.edits_applied;
-    server.edit(VoxelPos::new(4 * 16 + 3, 5, 3), LAMP).expect("the edit is allowed").expect("the voxel changes");
-    let edit = server.edit(VoxelPos::new(3, 5, 3), LAMP).expect("the edit is allowed").expect("the voxel changes");
+    server
+        .edit(VoxelPos::new(4 * 16 + 3, 5, 3), support::lamp())
+        .expect("the edit is allowed")
+        .expect("the voxel changes");
+    let edit =
+        server.edit(VoxelPos::new(3, 5, 3), support::lamp()).expect("the edit is allowed").expect("the voxel changes");
     client.pump_until("the edit of the chunk kept", |view| view.world.edits_applied > edits_before);
     assert_eq!(client.held(kept).map(|(state, _)| state.version), Some(edit.version));
     assert_eq!(client.view().world.edits_applied, edits_before + 1, "only the chunk kept was told of");

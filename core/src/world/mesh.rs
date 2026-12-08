@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use super::block::{AIR, BlockId};
+use super::block::{AIR, MorkBlockId};
 use super::coords::{EDGE, VOLUME, local_xyz};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 
@@ -40,7 +40,7 @@ pub struct Corner {
 }
 
 impl Quad {
-    fn new(origin: [usize; 3], face: usize, (w, h): (usize, usize), block: BlockId, corners: [Corner; 4]) -> Self {
+    fn new(origin: [usize; 3], face: usize, (w, h): (usize, usize), block: MorkBlockId, corners: [Corner; 4]) -> Self {
         let position = origin[0] | origin[1] << 5 | origin[2] << 10;
         let shape = face << 15 | (w - 1) << 18 | (h - 1) << 22;
         let ao = corners.iter().enumerate().fold(0, |ao, (k, c)| ao | u32::from(c.ao) << (2 * k));
@@ -61,8 +61,8 @@ impl Quad {
         ((self.0[0] >> 18 & 15) as usize + 1, (self.0[0] >> 22 & 15) as usize + 1)
     }
 
-    pub fn block(self) -> BlockId {
-        (self.0[1] & 0xffff) as BlockId
+    pub fn block(self) -> MorkBlockId {
+        (self.0[1] & 0xffff) as MorkBlockId
     }
 
     pub fn corner(self, k: usize) -> Corner {
@@ -219,7 +219,7 @@ impl Mesher {
                     grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v)),
                     face,
                     size,
-                    (key >> 16) as BlockId,
+                    (key >> 16) as MorkBlockId,
                     [corner; 4],
                 ));
                 u += w;
@@ -356,7 +356,7 @@ impl Grid {
 struct Cell {
     /// The block the cell is drawn as: its topmost opaque one, which is what is seen of far ground
     /// from above, else its topmost one; `AIR` when it holds none.
-    block: BlockId,
+    block: MorkBlockId,
     /// Every voxel of the cell is that block.
     uniform: bool,
     /// Every voxel of the cell is opaque.
@@ -396,7 +396,7 @@ impl Cell {
 
     /// Whether the cell, voxels of another chunk, hides all of a face of `block` laid against it:
     /// those voxels are what that chunk draws, or less than it draws.
-    fn hides(self, block: BlockId) -> bool {
+    fn hides(self, block: MorkBlockId) -> bool {
         self.full || self.uniform && self.block == block
     }
 }
@@ -404,7 +404,7 @@ impl Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::shipped_blocks;
+    use crate::content::tests_support::test_world;
     use crate::world::ChunkPos;
     use crate::world::chunk::air;
     use crate::world::coords::{SHIFT, local_xyz};
@@ -413,18 +413,23 @@ mod tests {
 
     /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
     fn generated(seed: u64, centre: ChunkPos) -> (LightVolume, Vec<Quad>) {
-        let table = shipped_blocks();
+        let (table, worldgen) = (test_world().table(), test_world().worldgen);
         let mut generator = Generator::new();
         let mut scratch = air();
         let tops: [_; NEIGHBOUR_COLUMNS] = std::array::from_fn(|c| {
             let (dx, dz) = ((c % 3) as i32 - 1, (c / 3) as i32 - 1);
-            generator.column_tops(seed, centre.x + dx, centre.z + dz, &table, &mut scratch)
+            generator.column_tops(&worldgen, seed, centre.x + dx, centre.z + dz, &table, &mut scratch)
         });
         let mut volume = LightVolume::new();
         volume.begin(centre, std::array::from_fn(|c| &tops[c]));
         for n in 0..NEIGHBOURS {
             let [dx, dy, dz] = neighbour_offset(n);
-            generator.generate_chunk(seed, ChunkPos::new(centre.x + dx, centre.y + dy, centre.z + dz), &mut scratch);
+            generator.generate_chunk(
+                &worldgen,
+                seed,
+                ChunkPos::new(centre.x + dx, centre.y + dy, centre.z + dz),
+                &mut scratch,
+            );
             volume.lay(n, scratch.iter().copied(), &table);
         }
         volume.flood(&table);
@@ -456,7 +461,7 @@ mod tests {
     /// Chunks with terrain, caves, a building with lamps, and the open sky above a slope.
     fn scenes() -> Vec<(u64, ChunkPos)> {
         let seed = 5;
-        let building = crate::world::worldgen::plot_building(seed, 0, 0).expect("a building");
+        let building = crate::world::worldgen::plot_building(&test_world().worldgen, seed, 0, 0).expect("a building");
         let inside = ChunkPos::new(building.min_x >> SHIFT, (building.base + 3) >> SHIFT, building.min_z >> SHIFT);
         let surface = crate::world::worldgen::surface_height(seed, 40, 40);
         vec![

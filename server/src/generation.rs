@@ -13,7 +13,7 @@ use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::store::ChunkState;
-use mork_core::world::worldgen::Generator;
+use mork_core::world::worldgen::{Generator, MorkWorldgen};
 
 use crate::block::Shared;
 use crate::lane::{Answer, AnswerKind, Lane, Phase};
@@ -132,7 +132,7 @@ impl Workshop {
 
 /// A generation thread's whole life.
 pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
-    let seed = shared.options.content.world.terrain_seed;
+    let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
     while let Some(job) = shared.jobs.next(shared) {
         let started = Instant::now();
         match job {
@@ -141,7 +141,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
                 let slot = &lane.answers[answer as usize];
                 // One the client let go of while it waited is passed on unbuilt.
                 if !slot.is_dropped() {
-                    build(&mut workshop, seed, &mut slot.answer(), lane);
+                    build(&mut workshop, worldgen, seed, &mut slot.answer(), lane);
                     shared.stats.record_work(started.elapsed());
                 }
                 // On to the wire at once; the sim learns what it needs when the slot comes back to it.
@@ -149,7 +149,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
                 lane.wake.notify_one();
             }
             Job::Load { slot } => {
-                shared.loads.build(slot as usize, &mut workshop.generator, seed);
+                shared.loads.build(slot as usize, &mut workshop.generator, worldgen, seed);
                 shared.stats.record_work(started.elapsed());
             }
         }
@@ -157,10 +157,10 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
 }
 
 /// Makes the answer's state, and the encoding of the blocks it carries, as its kind says.
-fn build(workshop: &mut Workshop, seed: u64, answer: &mut Answer, lane: &Lane) {
+fn build(workshop: &mut Workshop, worldgen: &MorkWorldgen, seed: u64, answer: &mut Answer, lane: &Lane) {
     match answer.kind {
         AnswerKind::Generate { full } => {
-            workshop.generator.generate_chunk(seed, answer.pos, &mut workshop.blocks);
+            workshop.generator.generate_chunk(worldgen, seed, answer.pos, &mut workshop.blocks);
             answer.state = ChunkState { version: 0, hash: chunk_hash(workshop.blocks.iter().copied()) };
             if full {
                 let mut chunk = lane.chunk(answer.chunk.expect("an answer that carries blocks has a buffer"));

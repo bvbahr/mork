@@ -5,12 +5,12 @@
 
 use std::cell::RefCell;
 
-use super::block::{BlockId, KINDS};
+use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::coords::{ChunkPos, VOLUME, VoxelPos};
 use super::hash::chunk_hash;
 use super::table::PosTable;
-use super::worldgen::{Generator, block_at};
+use super::worldgen::{Generator, MorkWorldgen, block_at};
 
 const _: () = assert!(VOLUME <= 1 << 16, "an edit names its voxel in sixteen bits");
 
@@ -28,7 +28,7 @@ pub struct EditEvent {
     pub pos: ChunkPos,
     pub version: u32,
     pub index: u16,
-    pub block: BlockId,
+    pub block: MorkBlockId,
     pub hash: u64,
 }
 
@@ -47,15 +47,15 @@ thread_local! {
 
 /// Chunk `pos` of the terrain seed's world, as generated. Safe from any thread, and allocating:
 /// for tests and tools, not for the server's threads, which generate into buffers of their own.
-pub fn generated_chunk(terrain_seed: u64, pos: ChunkPos) -> Box<Blocks> {
+pub fn generated_chunk(worldgen: &MorkWorldgen, terrain_seed: u64, pos: ChunkPos) -> Box<Blocks> {
     let mut blocks = air();
-    GENERATOR.with_borrow_mut(|generator| generator.generate_chunk(terrain_seed, pos, &mut blocks));
+    GENERATOR.with_borrow_mut(|generator| generator.generate_chunk(worldgen, terrain_seed, pos, &mut blocks));
     blocks
 }
 
 /// The state of an unedited chunk: version zero and the hash of what the terrain seed makes of it.
-pub fn generated_state(terrain_seed: u64, pos: ChunkPos) -> ChunkState {
-    ChunkState { version: 0, hash: chunk_hash(generated_chunk(terrain_seed, pos).iter().copied()) }
+pub fn generated_state(worldgen: &MorkWorldgen, terrain_seed: u64, pos: ChunkPos) -> ChunkState {
+    ChunkState { version: 0, hash: chunk_hash(generated_chunk(worldgen, terrain_seed, pos).iter().copied()) }
 }
 
 struct Edited {
@@ -66,6 +66,9 @@ struct Edited {
 
 pub struct ChunkStore {
     terrain_seed: u64,
+    worldgen: MorkWorldgen,
+    /// How many block ids the palette has: an edit to one past them is refused.
+    kinds: u32,
     /// Where each edited chunk is in `chunks`.
     index: PosTable<u32>,
     /// A buffer for each chunk the store may hold; the first `used` hold one.
@@ -74,10 +77,13 @@ pub struct ChunkStore {
 }
 
 impl ChunkStore {
-    /// A store with room for `capacity` edited chunks, all allocated now.
-    pub fn new(terrain_seed: u64, capacity: usize) -> Self {
+    /// A store with room for `capacity` edited chunks, all allocated now, of the world `worldgen`
+    /// makes from `terrain_seed` out of a palette of `kinds` ids.
+    pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, kinds: u32, capacity: usize) -> Self {
         Self {
             terrain_seed,
+            worldgen,
+            kinds,
             index: PosTable::new(capacity),
             chunks: (0..capacity).map(|_| Edited { version: 0, hash: 0, blocks: air() }).collect(),
             used: 0,
@@ -91,6 +97,10 @@ impl ChunkStore {
 
     pub fn terrain_seed(&self) -> u64 {
         self.terrain_seed
+    }
+
+    pub fn worldgen(&self) -> &MorkWorldgen {
+        &self.worldgen
     }
 
     pub fn edited_chunks(&self) -> usize {
@@ -107,8 +117,9 @@ impl ChunkStore {
     }
 
     /// The block at `at` as the world has it now, edits included.
-    pub fn block(&self, at: VoxelPos) -> BlockId {
-        self.edited(at.chunk()).map_or_else(|| block_at(self.terrain_seed, at), |chunk| chunk.blocks[at.index()])
+    pub fn block(&self, at: VoxelPos) -> MorkBlockId {
+        self.edited(at.chunk())
+            .map_or_else(|| block_at(&self.worldgen, self.terrain_seed, at), |chunk| chunk.blocks[at.index()])
     }
 
     /// Copies the edited chunk `pos` into `out`, and says which state that is: the copy a worker
@@ -126,14 +137,14 @@ impl ChunkStore {
     pub fn edit(
         &mut self,
         at: VoxelPos,
-        block: BlockId,
+        block: MorkBlockId,
         unedited: impl FnOnce(&mut Blocks),
     ) -> Result<Option<EditEvent>, EditError> {
         let pos = at.chunk();
         if !pos.in_world() {
             return Err(EditError::OutOfWorld);
         }
-        if u32::from(block) >= KINDS {
+        if u32::from(block) >= self.kinds {
             return Err(EditError::UnknownBlock);
         }
         let index = at.index();
@@ -141,7 +152,7 @@ impl ChunkStore {
         let slot = if let Some(slot) = self.index.get(pos) {
             slot as usize
         } else {
-            if block_at(self.terrain_seed, at) == block {
+            if block_at(&self.worldgen, self.terrain_seed, at) == block {
                 return Ok(None);
             }
             let slot = self.used;
@@ -168,25 +179,39 @@ impl ChunkStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::block::{AIR, STONE};
+    use crate::content::tests_support::{test_block, test_world};
+    use crate::world::block::AIR;
     use crate::world::codec;
 
     const SEED: u64 = 9;
 
-    /// A block that differs from what the seed makes at `at`.
-    fn changing(at: VoxelPos) -> BlockId {
-        if block_at(SEED, at) == STONE { AIR } else { STONE }
+    fn worldgen() -> MorkWorldgen {
+        test_world().worldgen
     }
 
-    fn edit(store: &mut ChunkStore, at: VoxelPos, block: BlockId) -> Result<Option<EditEvent>, EditError> {
-        store.edit(at, block, |blocks| Generator::new().generate_chunk(SEED, at.chunk(), blocks))
+    fn kinds() -> u32 {
+        test_world().table().kinds
+    }
+
+    fn store(capacity: usize) -> ChunkStore {
+        ChunkStore::new(SEED, worldgen(), kinds(), capacity)
+    }
+
+    /// A block that differs from what the seed makes at `at`.
+    fn changing(at: VoxelPos) -> MorkBlockId {
+        let stone = test_block("stone");
+        if block_at(&worldgen(), SEED, at) == stone { AIR } else { stone }
+    }
+
+    fn edit(store: &mut ChunkStore, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {
+        store.edit(at, block, |blocks| Generator::new().generate_chunk(&worldgen(), SEED, at.chunk(), blocks))
     }
 
     #[test]
     fn a_first_edit_starts_from_the_copy_it_is_given_and_a_later_one_asks_for_none() {
-        let mut store = ChunkStore::new(SEED, 2);
+        let mut store = store(2);
         let at = VoxelPos::new(3, 4, 5);
-        let held = generated_chunk(SEED, at.chunk());
+        let held = generated_chunk(&worldgen(), SEED, at.chunk());
         let event =
             store.edit(at, changing(at), |blocks| blocks.copy_from_slice(&*held)).expect("room").expect("a change");
         let mut copy = air();
@@ -202,18 +227,18 @@ mod tests {
 
     #[test]
     fn untouched_chunks_are_not_stored_and_are_version_zero() {
-        let store = ChunkStore::new(SEED, 2);
+        let store = store(2);
         let pos = ChunkPos::new(1, 0, 1);
         assert_eq!(store.edited_state(pos), None);
-        assert_eq!(generated_state(SEED, pos).version, 0);
+        assert_eq!(generated_state(&worldgen(), SEED, pos).version, 0);
         assert_eq!(store.edited_chunks(), 0);
     }
 
     #[test]
     fn an_edit_versions_the_chunk_and_changes_its_hash() {
-        let mut store = ChunkStore::new(SEED, 2);
+        let mut store = store(2);
         let at = VoxelPos::new(3, 4, 5);
-        let before = generated_state(SEED, at.chunk());
+        let before = generated_state(&worldgen(), SEED, at.chunk());
         let event = edit(&mut store, at, changing(at)).expect("in the world").expect("a change");
         assert_eq!((event.pos, event.version), (at.chunk(), 1));
         assert_ne!(event.hash, before.hash);
@@ -222,9 +247,9 @@ mod tests {
 
     #[test]
     fn setting_what_is_already_there_spends_no_version_and_no_buffer() {
-        let mut store = ChunkStore::new(SEED, 1);
+        let mut store = store(1);
         let at = VoxelPos::new(0, 0, 0);
-        assert_eq!(edit(&mut store, at, block_at(SEED, at)), Ok(None));
+        assert_eq!(edit(&mut store, at, block_at(&worldgen(), SEED, at)), Ok(None));
         assert_eq!(store.edited_state(at.chunk()), None);
         assert_eq!(store.edited_chunks(), 0);
         // The only buffer is still there for an edit that does change something.
@@ -234,7 +259,7 @@ mod tests {
 
     #[test]
     fn an_edited_chunk_copies_out_as_the_state_it_reports() {
-        let mut store = ChunkStore::new(SEED, 2);
+        let mut store = store(2);
         let at = VoxelPos::new(-1, -1, -1);
         let block = changing(at);
         let event = edit(&mut store, at, block).expect("in the world").expect("a change");
@@ -244,21 +269,24 @@ mod tests {
         let mut bytes = Vec::new();
         codec::encode(&copy, &mut bytes);
         let mut decoded = air();
-        codec::decode(&bytes, KINDS, &mut decoded).expect("decodes");
+        codec::decode(&bytes, kinds(), &mut decoded).expect("decodes");
         assert_eq!(chunk_hash(decoded.iter().copied()), state.hash);
         assert_eq!(decoded[at.index()], block);
     }
 
     #[test]
     fn edits_outside_the_world_or_the_palette_or_the_store_are_refused() {
-        let mut store = ChunkStore::new(SEED, 1);
+        let mut store = store(1);
         let top = VoxelPos::new(0, super::super::coords::MAX_Y, 0);
-        assert_eq!(edit(&mut store, top, STONE), Err(EditError::OutOfWorld));
+        assert_eq!(edit(&mut store, top, test_block("stone")), Err(EditError::OutOfWorld));
         let origin = VoxelPos::new(0, 0, 0);
-        assert_eq!(edit(&mut store, origin, BlockId::try_from(KINDS).expect("small")), Err(EditError::UnknownBlock));
+        assert_eq!(
+            edit(&mut store, origin, MorkBlockId::try_from(kinds()).expect("small")),
+            Err(EditError::UnknownBlock)
+        );
         let at = |x| VoxelPos::new(x * 16, 0, 0);
         assert!(edit(&mut store, at(0), changing(at(0))).is_ok());
         assert_eq!(edit(&mut store, at(1), changing(at(1))), Err(EditError::StoreFull));
-        assert_eq!(edit(&mut store, at(1), block_at(SEED, at(1))), Ok(None), "a no-op needs no room");
+        assert_eq!(edit(&mut store, at(1), block_at(&worldgen(), SEED, at(1))), Ok(None), "a no-op needs no room");
     }
 }

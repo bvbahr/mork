@@ -1,7 +1,7 @@
 //! The chunk hash, written out so no digest depends on std or the platform (D-276Z5EFVMZJ73CIW):
 //! the server and every client must get the same value for the same blocks.
 
-use super::block::BlockId;
+use super::block::MorkBlockId;
 
 pub const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -12,8 +12,8 @@ pub const fn fnv1a_step(hash: u64, byte: u8) -> u64 {
 }
 
 /// FNV-1a over the blocks as little-endian `u16`s, whatever width a store keeps them in.
-pub fn chunk_hash(blocks: impl IntoIterator<Item = BlockId>) -> u64 {
-    blocks.into_iter().flat_map(BlockId::to_le_bytes).fold(OFFSET_BASIS, fnv1a_step)
+pub fn chunk_hash(blocks: impl IntoIterator<Item = MorkBlockId>) -> u64 {
+    blocks.into_iter().flat_map(MorkBlockId::to_le_bytes).fold(OFFSET_BASIS, fnv1a_step)
 }
 
 #[cfg(test)]

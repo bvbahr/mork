@@ -38,7 +38,7 @@ use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES, MorkAnnouncement
 use crate::build::{Build, Look};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MoveInput};
-use crate::world::block::BlockId;
+use crate::world::block::MorkBlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
 use crate::world::light::NO_TOP;
@@ -918,7 +918,7 @@ impl Message {
                 pos: reader.pos()?,
                 version: reader.u32()?,
                 index: reader.u16()?,
-                block: BlockId::from_le_bytes(reader.array()?),
+                block: MorkBlockId::from_le_bytes(reader.array()?),
                 hash: reader.u64()?,
             }),
             Tag::Digests => {
@@ -1033,7 +1033,7 @@ mod tests {
                 input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, jump: true },
                 build: Some(Build::Place {
                     at: VoxelPos::new(i32::MIN, -1, i32::MAX),
-                    block: BlockId::MAX,
+                    block: MorkBlockId::MAX,
                     look: Look::new([i16::MIN, 0, i16::MAX]).expect("a look"),
                 }),
             },

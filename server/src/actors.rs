@@ -1,4 +1,4 @@
-//! The actors the sim holds: the players' bodies today, and whatever else walks the world when
+//! The actors the sim holds: the players today, and whatever else walks the world when
 //! mobs arrive. One table of a fixed capacity, whose slot numbers are the ids clients are told
 //! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
 
@@ -11,7 +11,7 @@ use mork_core::world::worldgen::surface_height;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Actor {
-    /// Which of the actors content's kinds it is drawn as.
+    /// Its kind's number in the actors content: the habitus it moves by and the model it is drawn as.
     pub(crate) kind: u8,
     pub(crate) state: ActorState,
 }
@@ -142,10 +142,15 @@ mod tests {
     use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
     use super::*;
+    use crate::block::test_options;
 
+    /// A player `x` m along from the origin.
     fn walker(x: f32) -> Actor {
         let position = MorkPosition { chunk: [0; 3], offset: [x, 0.0, 0.0] };
-        Actor { kind: 0, state: ActorState { position, ..ActorState::default() } }
+        Actor {
+            kind: test_options(|_| {}).habitus_table.player_kind(),
+            state: ActorState { position, ..ActorState::default() },
+        }
     }
 
     #[test]

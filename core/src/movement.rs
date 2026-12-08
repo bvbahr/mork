@@ -9,7 +9,7 @@
 //! makes walls slide and keeps a fall from tunnelling through a thin floor at any speed.
 
 use crate::actors::position::MorkPosition;
-use crate::content::MovementContent;
+use crate::content::MorkHabitus;
 use crate::world::coords::{EDGE, VOXEL_METRES};
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
@@ -62,9 +62,9 @@ pub fn heading_radians(yaw: u16) -> f32 {
     f32::from(yaw) * (std::f32::consts::TAU / YAW_STEPS as f32)
 }
 
-/// An actor's box in a frame whose origin is its chunk's low corner: `position` is where it stands,
+/// An actor's collider: its box, in a frame whose origin is its chunk's low corner: `position` is where it stands,
 /// in metres, and may lie outside the chunk while a step is worked out.
-struct Body<'a, S> {
+struct Collider<'a, S> {
     solids: &'a S,
     /// World voxel coordinates of the frame's origin.
     origin: [i32; 3],
@@ -72,7 +72,7 @@ struct Body<'a, S> {
     height: f32,
 }
 
-impl<S: Solids> Body<'_, S> {
+impl<S: Solids> Collider<'_, S> {
     /// The box's extent along `axis`: below the position and above it.
     fn reach(&self, axis: usize) -> (f32, f32) {
         if axis == Y { (0.0, self.height) } else { (self.radius, self.radius) }
@@ -187,47 +187,46 @@ fn approach(value: f32, target: f32, by: f32) -> f32 {
 }
 
 /// The horizontal velocity an input asks for, in metres a second.
-fn wanted_velocity(movement: &MovementContent, input: MoveInput) -> [f32; 2] {
+fn wanted_velocity(habitus: &MorkHabitus, input: MoveInput) -> [f32; 2] {
     let (forward, strafe) = (f32::from(input.forward) / 127.0, f32::from(input.strafe) / 127.0);
     let strength = forward.hypot(strafe).max(1.0);
     let (sin, cos) = heading_radians(input.yaw).sin_cos();
-    let speed = movement.walk_speed / strength;
+    let speed = habitus.walk_speed / strength;
     [(sin * forward + cos * strafe) * speed, (cos * forward - sin * strafe) * speed]
 }
 
-/// One tick of `state` under `input`: `dt` seconds in the voxels `solids` describes. An actor that
-/// cannot be placed (a position outside the world's numbers) stays where it is.
+/// One tick of `state`, an actor of `habitus`, under `input`: `dt` seconds in the voxels `solids`
+/// describes. An actor that cannot be placed (a position outside the world's numbers) stays where
+/// it is.
 #[must_use]
-pub fn step<S: Solids>(
-    movement: &MovementContent,
-    dt: f32,
-    state: &ActorState,
-    input: MoveInput,
-    solids: &S,
-) -> ActorState {
+pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput, solids: &S) -> ActorState {
     let chunk = state.position.chunk;
     let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
-    let body =
-        Body { solids, origin: chunk.map(|c| c.wrapping_mul(edge)), radius: movement.radius, height: movement.height };
+    let collider = Collider {
+        solids,
+        origin: chunk.map(|c| c.wrapping_mul(edge)),
+        radius: habitus.radius,
+        height: habitus.height,
+    };
     let mut velocity = state.velocity;
 
-    let wanted = wanted_velocity(movement, input);
-    let acceleration = if state.grounded { movement.ground_acceleration } else { movement.air_acceleration };
+    let wanted = wanted_velocity(habitus, input);
+    let acceleration = if state.grounded { habitus.ground_acceleration } else { habitus.air_acceleration };
     velocity[X] = approach(velocity[X], wanted[0], acceleration * dt);
     velocity[Z] = approach(velocity[Z], wanted[1], acceleration * dt);
     if state.grounded && input.jump {
-        velocity[Y] = movement.jump_speed;
+        velocity[Y] = habitus.jump_speed;
     }
-    velocity[Y] = (velocity[Y] - movement.gravity * dt).max(-movement.terminal_speed);
+    velocity[Y] = (velocity[Y] - habitus.gravity * dt).max(-habitus.terminal_speed);
 
     let mut position = state.position.offset;
-    let step_height = state.grounded.then_some(movement.step_height);
+    let step_height = state.grounded.then_some(habitus.step_height);
     for axis in [X, Z] {
-        if body.walk(&mut position, axis, velocity[axis] * dt, step_height) {
+        if collider.walk(&mut position, axis, velocity[axis] * dt, step_height) {
             velocity[axis] = 0.0;
         }
     }
-    let stopped = body.slide(&mut position, Y, velocity[Y] * dt);
+    let stopped = collider.slide(&mut position, Y, velocity[Y] * dt);
     let grounded = stopped && velocity[Y] <= 0.0;
     if stopped {
         velocity[Y] = 0.0;
@@ -243,8 +242,6 @@ pub fn step<S: Solids>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::Content;
-    use std::path::Path;
 
     const DT: f32 = 1.0 / 30.0;
 
@@ -265,8 +262,8 @@ mod tests {
         Scene { solid: vec![([-64, -64, -64], [64, 7, 64])] }
     }
 
-    fn movement() -> MovementContent {
-        MovementContent::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../content")).expect("shipped movement")
+    fn habitus() -> MorkHabitus {
+        crate::content::tests_support::test_habitus()
     }
 
     const FLOOR_Y: f32 = 4.0;
@@ -278,9 +275,9 @@ mod tests {
     }
 
     fn run(scene: &impl Solids, mut state: ActorState, input: MoveInput, ticks: u32) -> ActorState {
-        let movement = movement();
+        let habitus = habitus();
         for _ in 0..ticks {
-            state = step(&movement, DT, &state, input, scene);
+            state = step(&habitus, DT, &state, input, scene);
         }
         state
     }
@@ -300,11 +297,11 @@ mod tests {
 
     #[test]
     fn an_actor_walks_at_the_walk_speed() {
-        let movement = movement();
+        let habitus = habitus();
         let state = run(&floor(), standing_at(4.0, 1.0), FORWARD, 30);
         let walked = metres(&state)[Z] - 1.0;
-        let ramp = movement.walk_speed * movement.walk_speed / (2.0 * movement.ground_acceleration);
-        assert!((walked - (movement.walk_speed - ramp)).abs() < 0.2, "walked {walked} m in a second");
+        let ramp = habitus.walk_speed * habitus.walk_speed / (2.0 * habitus.ground_acceleration);
+        assert!((walked - (habitus.walk_speed - ramp)).abs() < 0.2, "walked {walked} m in a second");
     }
 
     #[test]
@@ -312,7 +309,7 @@ mod tests {
         let diagonal = MoveInput { forward: 127, strafe: 127, ..FORWARD };
         let state = run(&floor(), standing_at(4.0, 4.0), diagonal, 60);
         let [vx, _, vz] = state.velocity;
-        assert!((vx.hypot(vz) - movement().walk_speed).abs() < 1e-3);
+        assert!((vx.hypot(vz) - habitus().walk_speed).abs() < 1e-3);
     }
 
     #[test]
@@ -328,8 +325,8 @@ mod tests {
         let mut scene = floor();
         scene.solid.push(([-64, 8, 12], [64, 12, 12]));
         let state = run(&scene, standing_at(4.0, 4.0), FORWARD, 60);
-        assert!(metres(&state)[Z] < 6.0 - movement().radius + 0.01, "stopped by the wall");
-        assert!(metres(&state)[Z] > 6.0 - movement().radius - 0.05, "right up to it");
+        assert!(metres(&state)[Z] < 6.0 - habitus().radius + 0.01, "stopped by the wall");
+        assert!(metres(&state)[Z] > 6.0 - habitus().radius - 0.05, "right up to it");
         assert_eq!(state.velocity[Z], 0.0);
 
         let aslant = MoveInput { forward: 127, strafe: -127, ..FORWARD };
@@ -368,10 +365,10 @@ mod tests {
         scene.solid.push(([-64, -64, -64], [64, 7, 4]));
         scene.solid.push(([-64, -64, 5], [64, -20, 64]));
         let mut state = standing_at(4.0, 1.0);
-        let movement = movement();
+        let habitus = habitus();
         let mut fell = false;
         for _ in 0..120 {
-            state = step(&movement, DT, &state, FORWARD, &scene);
+            state = step(&habitus, DT, &state, FORWARD, &scene);
             fell |= !state.grounded;
         }
         assert!(fell, "off the edge there was a fall");
@@ -399,24 +396,24 @@ mod tests {
         let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.99, 0.0, 0.0] };
         let state = ActorState { position: edge, velocity: [1.0, 0.0, 0.0], ..ActorState::default() };
         let east = MoveInput { forward: 127, strafe: 0, yaw: 16384, jump: false };
-        let stepped = step(&movement(), DT, &state, east, &Scene { solid: vec![] });
+        let stepped = step(&habitus(), DT, &state, east, &Scene { solid: vec![] });
         assert_eq!((stepped.position, stepped.velocity), (state.position, [0.0; 3]));
         assert_eq!(stepped.yaw, east.yaw);
     }
 
     #[test]
     fn a_jump_rises_by_what_the_jump_speed_and_gravity_make_of_it() {
-        let movement = movement();
+        let habitus = habitus();
         let mut state = standing_at(4.0, 4.0);
         let jump = MoveInput { jump: true, ..MoveInput::default() };
-        state = step(&movement, DT, &state, jump, &floor());
+        state = step(&habitus, DT, &state, jump, &floor());
         assert!(!state.grounded);
         let mut top = metres(&state)[Y];
         for _ in 0..60 {
-            state = step(&movement, DT, &state, MoveInput::default(), &floor());
+            state = step(&habitus, DT, &state, MoveInput::default(), &floor());
             top = top.max(metres(&state)[Y]);
         }
-        let apex = movement.jump_speed * movement.jump_speed / (2.0 * movement.gravity);
+        let apex = habitus.jump_speed * habitus.jump_speed / (2.0 * habitus.gravity);
         assert!((top - FLOOR_Y - apex).abs() < 0.2, "rose {} m, expected {apex}", top - FLOOR_Y);
         assert!(state.grounded, "and came down");
     }
@@ -426,10 +423,10 @@ mod tests {
         let mut scene = floor();
         scene.solid.push(([-64, 12, -64], [64, 12, 64]));
         let jump = MoveInput { jump: true, ..MoveInput::default() };
-        let mut state = step(&movement(), DT, &standing_at(4.0, 4.0), jump, &scene);
+        let mut state = step(&habitus(), DT, &standing_at(4.0, 4.0), jump, &scene);
         for _ in 0..30 {
-            state = step(&movement(), DT, &state, MoveInput::default(), &scene);
-            assert!(metres(&state)[Y] + movement().height <= 6.0 + 1e-3, "the head stays under the ceiling");
+            state = step(&habitus(), DT, &state, MoveInput::default(), &scene);
+            assert!(metres(&state)[Y] + habitus().height <= 6.0 + 1e-3, "the head stays under the ceiling");
         }
     }
 

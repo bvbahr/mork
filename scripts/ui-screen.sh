@@ -21,8 +21,7 @@ cd "$here"
 stamp=$run_dir/ui-screen.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
-skewed=$run_dir/ui-screen-skewed-content
-skewed_content "$skewed"
+skewed=$(content_dir skewed)
 server_log=$run_dir/ui-screen-server.log
 server_log_fresh "$server_log"
 # Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the

@@ -1,0 +1,275 @@
+use serde::Deserialize;
+
+use super::{Content, Local, MAX_VIEW_METRES, MAX_WINDOW_EDGE, WindowContent, between, within};
+use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
+use crate::world::light::MAX_LIGHT;
+
+/// The most views a scripted camera flies.
+pub const MORK_MAX_VIEWS: usize = 8;
+/// The field a view's name sits in, its NUL included; the name also names the view's shot file.
+pub const MORK_VIEW_NAME_BYTES: usize = 32;
+/// The vertical fields of view content may ask for, in degrees: past these a picture is a slit or
+/// a fisheye.
+const FOV_Y_DEGREES: std::ops::RangeInclusive<f32> = 20.0..=120.0;
+/// The farthest fog may reach, in metres: no view reaches farther, so a fog past it hides nothing.
+#[expect(clippy::cast_precision_loss, reason = "the view's metres are exact in an f32")]
+const MAX_FOG_METRES: f32 = MAX_VIEW_METRES as f32;
+/// The camera's near plane, in metres: past a quarter of a voxel an eye that stands against a wall
+/// sees through it, and below a centimetre the depth buffer loses what lies near the fog's end.
+const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;
+/// The steepest a view may look up or down, in degrees, at a view or on the way between two: a
+/// camera looking straight up or down has no way that is right.
+const MAX_PITCH_DEGREES: f32 = 85.0;
+
+/// `view.json`: how the client shows the world: the resolution it draws it at, the air and light
+/// it is seen through, and the views a scripted camera flies. Local: how one
+/// client shows the world is no other peer's concern.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ViewContent {
+    /// The world is drawn at this size and scaled to the window; the UI draws at the window's.
+    pub render: WindowContent,
+    /// sRGB: what the window shows around the world's picture where their shapes differ.
+    pub letterbox: [u8; 3],
+    pub fov_y_degrees: f32,
+    pub sky: SkyContent,
+    pub fog: FogContent,
+    pub light: LightCurveContent,
+    pub actor_light: ActorLightContent,
+    pub camera: CameraContent,
+    pub crosshair: CrosshairContent,
+}
+
+/// The mark at the middle of the picture, where the player's eyes aim.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CrosshairContent {
+    /// sRGB, while a block is in reach.
+    pub aimed: [u8; 3],
+    /// sRGB, while none is.
+    pub unaimed: [u8; 3],
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SkyContent {
+    /// sRGB; the fog fades to it too.
+    pub colour: [u8; 3],
+    /// How bright the sky is, of `MAX_LIGHT`: sky light is seen scaled by it.
+    pub level: u8,
+    /// The direction the sun shines from, which lights the actors; the terrain is lit by its
+    /// light levels alone.
+    pub sun: [f32; 3],
+}
+
+impl SkyContent {
+    /// `sun` as a unit vector; `None` when it has no length to divide by, which validation refuses.
+    #[must_use]
+    pub fn sun_direction(&self) -> Option<[f32; 3]> {
+        let length = self.sun.iter().map(|d| d * d).sum::<f32>().sqrt();
+        length.is_normal().then(|| self.sun.map(|d| d / length))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FogContent {
+    /// Where the fog starts and where it hides everything, in metres from the eye.
+    pub start_m: f32,
+    pub end_m: f32,
+}
+
+/// What light looks like on a face: a level `falloff` times as bright as the one above it, and
+/// nothing darker than `floor`, of full brightness; a corner shut in by blocks `occluded` times as
+/// bright as an open one; and each face, in `-x, +x, -y, +y, -z, +z` order, scaled by its share
+/// of `faces`, so that the sides of a block tell apart under the same light.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LightCurveContent {
+    pub falloff: f32,
+    pub floor: f32,
+    pub occluded: f32,
+    pub faces: [f32; 6],
+}
+
+/// What light looks like on an actor, of full brightness: `sun` on a face square to the sun, and
+/// the sky's from `sky_below` on a face looking down to `sky_above` on one looking up. Actors are
+/// lit by the sun and sky, not by the terrain's light levels.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ActorLightContent {
+    pub sun: f32,
+    pub sky_below: f32,
+    pub sky_above: f32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CameraContent {
+    /// Metres from the eye to the nearest that is drawn; the farthest is the fog's end.
+    pub near_m: f32,
+    /// How long the camera takes from one view to the next.
+    pub travel_ms: u32,
+    pub views: Vec<ViewPointContent>,
+}
+
+/// A view the camera holds: where the eye is and what it looks at, in metres from the world's
+/// origin, and for how long.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ViewPointContent {
+    pub name: String,
+    pub eye_m: [f64; 3],
+    pub target_m: [f64; 3],
+    pub hold_ms: u32,
+}
+
+impl Content for ViewContent {
+    const FILE: &'static str = "view.json";
+    type Scope = Local;
+
+    fn validate(&self) -> Result<(), String> {
+        within("render.width", self.render.width, MAX_WINDOW_EDGE)?;
+        within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
+        if !FOV_Y_DEGREES.contains(&self.fov_y_degrees) {
+            return Err(format!("fov_y_degrees {} is outside {FOV_Y_DEGREES:?}", self.fov_y_degrees));
+        }
+        between("sky.level", u32::from(self.sky.level), 0, u32::from(MAX_LIGHT))?;
+        let fog = self.fog;
+        if !(0.0 <= fog.start_m && fog.start_m < fog.end_m && fog.end_m <= MAX_FOG_METRES) {
+            return Err(format!(
+                "fog from {} m to {} m is not a range within 0..={MAX_FOG_METRES}",
+                fog.start_m, fog.end_m
+            ));
+        }
+        if !NEAR_METRES.contains(&self.camera.near_m) {
+            return Err(format!("camera.near_m {} is outside {NEAR_METRES:?}", self.camera.near_m));
+        }
+        if self.sky.sun_direction().is_none() {
+            return Err(format!("sky.sun {:?} is not a direction", self.sky.sun));
+        }
+        let light = self.light;
+        if !(light.falloff > 0.0 && light.falloff <= 1.0 && (0.0..1.0).contains(&light.floor)) {
+            return Err(format!(
+                "light.falloff {} or light.floor {} is outside (0, 1] or [0, 1)",
+                light.falloff, light.floor
+            ));
+        }
+        let share = |scale: f32| scale > 0.0 && scale <= 1.0;
+        if !share(light.occluded) || !light.faces.into_iter().all(share) {
+            return Err(format!(
+                "light.occluded {} or light.faces {:?} has a scale outside (0, 1]",
+                light.occluded, light.faces
+            ));
+        }
+        let actor = self.actor_light;
+        if ![actor.sun, actor.sky_below, actor.sky_above].iter().all(|scale| (0.0..=1.0).contains(scale)) {
+            return Err(format!(
+                "actor_light.sun {}, sky_below {} or sky_above {} is outside [0, 1]",
+                actor.sun, actor.sky_below, actor.sky_above
+            ));
+        }
+        let views = &self.camera.views;
+        if !(1..=MORK_MAX_VIEWS).contains(&views.len()) {
+            return Err(format!("camera.views holds {} views, outside 1..={MORK_MAX_VIEWS}", views.len()));
+        }
+        let mut aims = Vec::with_capacity(views.len());
+        for view in views {
+            let named = (1..MORK_VIEW_NAME_BYTES).contains(&view.name.len())
+                && view.name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+            if !named {
+                return Err(format!(
+                    "view {:?} is not a name of a-z, 0-9 and '-' shorter than {MORK_VIEW_NAME_BYTES}",
+                    view.name
+                ));
+            }
+            let (Some(eye), Some(target)) =
+                (MorkPosition::at_metres(view.eye_m), MorkPosition::at_metres(view.target_m))
+            else {
+                return Err(format!("view {} lies outside the world", view.name));
+            };
+            let aim = eye.to(&target);
+            if aim.iter().any(|d| d.abs() > MAX_MOVE_METRES) || aim.iter().all(|d| *d == 0.0) {
+                return Err(format!("view {} looks at itself, or at a point too far to aim at", view.name));
+            }
+            if steepest_pitch_degrees(aim, aim) > MAX_PITCH_DEGREES {
+                return Err(format!("view {} looks steeper than {MAX_PITCH_DEGREES} degrees up or down", view.name));
+            }
+            aims.push(aim);
+        }
+        // The camera travels from each view to the next, its aim moving straight between theirs.
+        for (at, pair) in aims.windows(2).enumerate() {
+            if steepest_pitch_degrees(pair[0], pair[1]) > MAX_PITCH_DEGREES {
+                return Err(format!(
+                    "the camera may look steeper than {MAX_PITCH_DEGREES} degrees up or down on its way from view {} to {}",
+                    views[at].name,
+                    views[at + 1].name
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// At least as steep as the steepest an aim moving straight from `from` to `to` looks up or down,
+/// in degrees: its rise at its steepest over its level reach at its shortest. An aim with no level
+/// reach along the way looks straight up or down, or, with no length, nowhere a camera can be
+/// placed to look, and counts as straight up or down.
+fn steepest_pitch_degrees(from: [f32; 3], to: [f32; 3]) -> f32 {
+    const STRAIGHT_UP_OR_DOWN_DEGREES: f32 = 90.0;
+    let level = |aim: [f32; 3]| [aim[0], aim[2]];
+    let ([ax, az], [bx, bz]) = (level(from), level(to));
+    // The level reach nearest the eye along the way, where the aim is nearest straight up or down.
+    let (dx, dz) = (bx - ax, bz - az);
+    let along = dx * dx + dz * dz;
+    let t = if along > 0.0 { (-(ax * dx + az * dz) / along).clamp(0.0, 1.0) } else { 0.0 };
+    let reach = (ax + t * dx).hypot(az + t * dz);
+    if reach == 0.0 {
+        return STRAIGHT_UP_OR_DOWN_DEGREES;
+    }
+    let rise = from[1].abs().max(to[1].abs());
+    rise.atan2(reach).to_degrees()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests_support::shipped;
+    use super::*;
+
+    /// The camera's right is level and square to its aim, which an aim straight up or down, or no
+    /// aim at all, does not give.
+    #[test]
+    fn every_view_and_the_way_between_them_has_an_aim_that_is_not_straight_up_or_down() {
+        let shipped = std::fs::read_to_string(shipped().join(ViewContent::FILE)).expect("the shipped view");
+        let views = |views: serde_json::Value| {
+            let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+            values["camera"]["views"] = views;
+            ViewContent::parse(&values.to_string())
+        };
+        let view = |eye: [f64; 3], target: [f64; 3]| serde_json::json!({ "name": "v", "eye_m": eye, "target_m": target, "hold_ms": 1 });
+        assert!(views(serde_json::json!([view([0.0, 10.0, 0.0], [1.0, 0.0, 1.0])])).is_ok());
+        assert!(views(serde_json::json!([view([0.0, 10.0, 0.0], [0.0, 0.0, 0.0])])).is_err(), "straight down");
+        assert!(views(serde_json::json!([view([0.0, 0.0, 0.0], [0.0, 10.0, 0.5])])).is_err(), "nearly straight up");
+        assert!(views(serde_json::json!([view([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])])).is_err(), "no aim");
+        let level = |x: f64| view([0.0, 10.0, 0.0], [x, 0.0, 10.0]);
+        assert!(views(serde_json::json!([level(-10.0), level(10.0)])).is_ok());
+        let turning = views(serde_json::json!([
+            view([0.0, 10.0, 0.0], [10.0, 0.0, 0.0]),
+            view([0.0, 10.0, 0.0], [-10.0, 0.0, 0.0])
+        ]));
+        assert!(turning.is_err(), "the way from one view to the other passes straight down");
+        let level_from = |eye_x: f64, target_x: f64| view([eye_x, 0.0, 0.0], [target_x, 0.0, 0.0]);
+        let reversing = views(serde_json::json!([level_from(0.0, 10.0), level_from(10.0, 0.0)]));
+        assert!(reversing.is_err(), "the way from one view to the other passes an aim of no length");
+        let shipped = ViewContent::parse(&shipped).expect("the shipped view");
+        let near =
+            |near_m| ViewContent { camera: CameraContent { near_m, ..shipped.camera.clone() }, ..shipped.clone() };
+        assert!(near(0.0).validate().is_err() && near(1.0).validate().is_err());
+        let sun = |sun| ViewContent { sky: SkyContent { sun, ..shipped.sky }, ..shipped.clone() };
+        assert!(sun([0.0; 3]).validate().is_err() && sun([f32::NAN, 1.0, 0.0]).validate().is_err());
+        let actor_sun =
+            |sun| ViewContent { actor_light: ActorLightContent { sun, ..shipped.actor_light }, ..shipped.clone() };
+        assert!(actor_sun(-0.1).validate().is_err() && actor_sun(1.1).validate().is_err());
+        assert!(actor_sun(f32::NAN).validate().is_err());
+    }
+}

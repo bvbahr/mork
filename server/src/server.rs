@@ -9,13 +9,14 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MovementContent, ServerContent};
+use mork_core::content::{HabitusTable, ServerContent};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
-use mork_core::world::block::{BlockId, MorkBlockTable};
+use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
+use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
@@ -34,13 +35,15 @@ const STOP_PATIENCE: Duration = Duration::from_secs(2);
 pub struct ServerOptions {
     pub listen: SocketAddr,
     pub content: ServerContent,
-    /// What light passes: the server keeps the heights sky light starts from, and a block's
-    /// opacity decides them. It is the clients' blocks content, which both read alike.
+    /// What each block is: the server keeps the heights sky light starts from, which a block's
+    /// opacity decides, and judges builds and walking by which blocks are solid. It is the
+    /// clients' blocks content, which both read alike.
     pub blocks: MorkBlockTable,
-    /// How actors walk, which the clients that predict their own player share.
-    pub movement: MovementContent,
-    /// The actors content's number of the kind players are drawn as.
-    pub player_kind: u8,
+    /// What the terrain is generated from, besides its seed.
+    pub worldgen: MorkWorldgen,
+    /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
+    /// the clients that predict and aim for their own player share the player's.
+    pub habitus_table: HabitusTable,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
@@ -72,11 +75,14 @@ pub struct Server {
 
 impl Server {
     /// Starts the server, which proves to every client that it holds the key of `identity`.
+    /// Options the content's own checks refuse are refused here too, before anything starts: a
+    /// palette, a worldgen or a habitus the code cannot run.
     pub fn start(options: ServerOptions, identity: &Credential) -> io::Result<Self> {
-        options
-            .movement
-            .check_for_tick(options.content.tick_hz)
-            .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
+        let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
+        if let Some(why) = options.blocks.fault().or_else(|| options.worldgen.fault(&options.blocks)) {
+            return Err(refused(why));
+        }
+        options.habitus_table.check_for_tick(options.content.tick_hz).map_err(refused)?;
         let Block { shared, sim, workshops } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
@@ -115,16 +121,16 @@ impl Server {
 
     /// Sets a voxel in the world, at the sim's next tick, and tells the clients that hold its
     /// chunk. `Ok(None)` when the voxel already had that block.
-    pub fn edit(&self, at: VoxelPos, block: BlockId) -> Result<Option<EditEvent>, EditError> {
+    pub fn edit(&self, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {
         self.shared.desk.edit(at, block)
     }
 
     /// The state the server holds a chunk in; an unedited chunk costs a generation.
     pub fn chunk_state(&self, pos: ChunkPos) -> ChunkState {
-        self.shared
-            .desk
-            .edited_state(pos)
-            .unwrap_or_else(|| generated_state(self.shared.options.content.world.terrain_seed, pos))
+        self.shared.desk.edited_state(pos).unwrap_or_else(|| {
+            let options = &self.shared.options;
+            generated_state(&options.worldgen, options.content.world.terrain_seed, pos)
+        })
     }
 
     /// The state the server holds a column's heights in: untouched while no edit has changed one.
@@ -198,4 +204,29 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
         }
     }
     listener.close().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block::test_options;
+
+    /// Why `options` do not start a server, which they must not.
+    fn refusal(options: &ServerOptions) -> String {
+        let refused = Server::start(*options, &Credential::generate()).err().expect("the options are refused");
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        refused.to_string()
+    }
+
+    #[test]
+    fn options_the_content_s_own_checks_refuse_start_nothing() {
+        let mut palette = test_options(|_| {});
+        palette.blocks.kinds = 0;
+        assert!(refusal(&palette).contains("kinds of block"));
+        let mut worldgen = test_options(|_| {});
+        worldgen.worldgen.wall_kinds = 0;
+        assert!(refusal(&worldgen).contains("wall"));
+        let slow = test_options(|content| content.tick_hz = 1);
+        assert!(refusal(&slow).contains("actor kind"));
+    }
 }

@@ -8,7 +8,7 @@
 //! neighbours came. A `LightVolume` lights one chunk's neighbourhood, and is the sim's light model:
 //! the mesh and the server's perception read the same values.
 
-use super::block::{AIR, BlockId, MorkBlockTable};
+use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::coords::{AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VoxelPos, column_index, local_xyz};
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
@@ -81,7 +81,7 @@ pub const fn volume_index(x: usize, y: usize, z: usize) -> usize {
 /// allocates nothing.
 pub struct LightVolume {
     centre: ChunkPos,
-    ids: Vec<BlockId>,
+    ids: Vec<MorkBlockId>,
     opaque: Vec<bool>,
     light: Vec<Light>,
     /// Column tops by `x + SIDE * z`.
@@ -142,7 +142,7 @@ impl LightVolume {
     }
 
     /// Lays neighbour `n`'s blocks in, in voxel order.
-    pub fn lay(&mut self, n: usize, blocks: impl Iterator<Item = BlockId>, table: &MorkBlockTable) {
+    pub fn lay(&mut self, n: usize, blocks: impl Iterator<Item = MorkBlockId>, table: &MorkBlockTable) {
         let [dx, dy, dz] = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
         for (i, id) in blocks.take(VOLUME).enumerate() {
             let (x, y, z) = local_xyz(i);
@@ -157,7 +157,7 @@ impl LightVolume {
         (self.centre.y - 1) << SHIFT
     }
 
-    pub fn id(&self, v: usize) -> BlockId {
+    pub fn id(&self, v: usize) -> MorkBlockId {
         self.ids[v]
     }
 
@@ -283,13 +283,10 @@ impl LightVolume {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::block::{GLASS, LAMP, MorkBlockLight, STONE};
+    use crate::content::tests_support::{test_block, test_world};
 
     fn table() -> MorkBlockTable {
-        let mut table = MorkBlockTable::default();
-        table.blocks[usize::from(STONE)] = MorkBlockLight { opaque: true, emission: 0 };
-        table.blocks[usize::from(LAMP)] = MorkBlockLight { opaque: false, emission: 14 };
-        table
+        test_world().table()
     }
 
     /// The light at `v` by its definition: the brightest of every source less the shortest open
@@ -339,13 +336,14 @@ mod tests {
         let columns = std::array::from_fn(|c| if c == 4 { &cave } else { &tops });
         volume.begin(ChunkPos::new(0, 1, 0), columns);
         // The centre chunk: stone with a pocket of air holding a lamp, and a glass pane.
+        let (lamp, glass, stone) = (test_block("lamp"), test_block("glass"), test_block("stone"));
         let blocks = (0..VOLUME).map(|i| {
             let (x, y, z) = local_xyz(i);
             match (x, y, z) {
-                (4..=9, 2..=7, 4..=9) if (x, y, z) == (6, 3, 6) => LAMP,
+                (4..=9, 2..=7, 4..=9) if (x, y, z) == (6, 3, 6) => lamp,
                 (4..=9, 2..=7, 4..=9) => AIR,
-                (_, 12.., _) => GLASS,
-                _ => STONE,
+                (_, 12.., _) => glass,
+                _ => stone,
             }
         });
         volume.lay(neighbour(0, 0, 0), blocks, &table);

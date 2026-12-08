@@ -1,4 +1,6 @@
 #!/bin/sh
 #MISE description="Fetch the pinned skelly-assets into the cache and verify them; --remote also checks the tag"
 set -eu
-exec cargo run --quiet --release -p mork-assets -- fetch "$@"
+. "$(dirname "$0")/../scripts/env.sh"
+"$here/scripts/content.sh"
+exec cargo run --quiet --release -p mork-assets -- fetch "$(content_dir base)" "$@"

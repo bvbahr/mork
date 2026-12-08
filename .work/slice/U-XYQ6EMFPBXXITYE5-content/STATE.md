@@ -42,7 +42,7 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-Merge origin/main once fit lands (held on the owner's budget call), CI, merge last; then finalize with the harvest and the record fixes.
+The lead merges to main last and finalizes with the harvest and the record fixes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,6 +53,9 @@ Merge origin/main once fit lands (held on the owner's budget call), CI, merge la
 - Owner on the name (avatar sheet comment and chat, 2026-12-08): 'body' collides with the composer's Body, the skelly.body pack and the first-person own body; physique and physicalBody weighed; habitus chosen. Worker renaming.
 - Review fixes at 3281fb7 (CI 47944193738 green, 104 s) and the habitus rename at 63e10fc (CI 47946978378 green, linux and windows, 109 s): MorkHabitus (defined once in its doc), HabitusTable, core/src/content/habitus.rs, MorkSettings/MorkConfig/CoreApi .habitus, kinds {model, habitus} in mork.bestiary, mork.body and mork.test; no remaining 'body' means the habitus. Lead's naming answers: one type MorkHabitus; the pack mork.body stays (mirrors skelly.body); movement.rs's box becomes Collider; the table getter habitus_table().
 - Naming calls at 863b945: movement.rs's box is Collider, the table getter habitus_table() and ServerOptions.habitus_table, player_habitus() for the one; CI 47949115859 green, linux and windows, 108 s. Waiting on fit's landing to merge main.
+- Merged origin/main d2e52fe (fit, the input stream tidy, identity's start failures). Main's core/src/content.rs changes carried into the split modules: the view sized from client.json's world.view (ClientViewContent, MorkPumpLimits, check_pump_limits in client.rs; KEPT_RING_METRES, answers_per_tick, chunk_answers_in_flight in server.rs); StartFailure and StartFailureContent in core/src/content/start_failures.rs; MORK_TEXT_BYTES and check_player_text in core/src/content/player_text.rs, shared by refusals and start failures; content/start_failures.json as content/local/start_failures.libsonnet in common.libsonnet; small-view set overlays world.view; far-view set and frame-far.sh dropped as main dropped them; start_failures threaded through MorkSettings::from_content, which derives place_block itself; MORK_API_VERSION 17; tools/content validates start failures and checks kept chunks and columns against what the server lets a client follow. Locally: clippy and fmt clean, 356 of 371 targeted tests pass (12 need fixtures not built here; one, a_join_among_seven_idle_players_misses_no_tick, timed out at its 20 s step limit under a host load of 17 and passed alone).
+- CI on the merge (80aa8e7, run 47962502180) failed on linux only: main's exposed-key scenario started its client without --content, which the Jsonnet content folder no longer serves; 1009e8902 starts it, and the APPDATA one, on the compiled shipped set. CI 47964875994 green, linux and windows: check 21 s of 60, the suite but its drawn steps 83 s of 105.
+- Fable review of the merge (80aa8e7, 1009e89): faithful, no must-fix. Its should-fix and nits at f9e7246: reach_chunks, KEPT_RING_METRES, chunks_in_reach and columns_lighting in core/src/content/reach.rs, owned by neither side; the kept-versus-followed rule only in tools/content (core's duplicate test dropped); the APPDATA visit on the small view; test wording (the test content, the client's view). Merged origin/main (the suite stamp) at 256be46, no conflicts. CI 47967596132 green, linux and windows: check 15 s of 60, the suite but its drawn steps 80 s of 105.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -75,6 +78,9 @@ Merge origin/main once fit lands (held on the owner's budget call), CI, merge la
 - [ ] decision: fix D-2A5WZM4ZFZPHHUAU's ref to core/src/content/body.rs#BodyContent
 - [ ] decision: a kind's model is tunable (nothing stored depends on it), as a block's colour is (D-4LRBHAGACUTIZZP6); a kind's model names its asset pack
 - [ ] lead at finalize: fix refs and texts in D-2A5WZM4ZFZPHHUAU, D-4CXQJOFPTWSCCYRH, D-6SOY4R5SXJMLFWWL, D-NQZOY45L24TQMRQ7, D-2SMYAVH65PNJUJ37; supersede D-VAPE6NASTUK2KL6Y by D-4YGMDV6C6WHJW46H; PILLARS.md:20; drop B-CSKQYWQYZW6VO6XB and B-JL7IMI3R6XCKTFPP as done
+- [ ] learning: a client or server started without --content finds no client.json or server.json: content/ holds Jsonnet now, so every script passes a compiled set (main's exposed-key and APPDATA scenarios broke on it)
+- [ ] backlog: a_join_among_seven_idle_players_misses_no_tick hits its 20 s debug step limit under host load (17); passes alone
+- [ ] decision: (naming, for the owner) the module shared by refusals and start failures is core/src/content/player_text.rs, after check_player_text; MorkSettings::from_content derives place_block itself
 - [ ] decision: a kind's size, eyes, reach and movement are its habitus (owner, 2026-12-08: a term the reader learns from its doc rather than assumes); body keeps its other meanings (the composer's rig, the skelly.body pack, the first-person own body)
 
 ## Log

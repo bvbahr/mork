@@ -7,7 +7,9 @@
 //!
 //! Only terrain is placed from the terrain seed that clients receive (D-FM5HROUS7T3JWQNK).
 
-use super::block::{AIR, BRICK, BlockId, CONCRETE, DIRT, GLASS, GRASS, LAMP, MorkBlockTable, STONE};
+use serde::Deserialize;
+
+use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
 use super::light::{ColumnTops, NO_TOP};
@@ -17,16 +19,98 @@ use super::light::{ColumnTops, NO_TOP};
 /// Raise it with every change of the terrain, and so with the value `worldgen_is_pinned_across_builds` pins.
 pub const WORLDGEN_VERSION: u32 = 1;
 
-/// Half-height of the band around the surface where 3D noise carves overhangs.
-const OVERHANG: i32 = 32;
-/// Caves start this far below the surface, so the ground keeps a skin.
-const CAVE_SKIN: i32 = 8;
-/// Building plots are 128 voxels (64 m) square; at most one building per plot.
+/// Building plots are 128 voxels (64 m) square; at most one building per plot. A chunk's plots
+/// are cached on the assumption that it touches at most four, so this is mechanism, not content.
 const PLOT_SHIFT: u32 = 7;
-const PLOT_MARGIN: i32 = 8;
-/// One storey is 8 voxels (4 m), slab included.
-const STOREY: i32 = 8;
-const FOUNDATION: i32 = 6;
+
+/// The most blocks the walls role lists.
+pub const MORK_MAX_WALLS: usize = 4;
+
+/// What terrain is made of and how its shapes are sized, resolved from content
+/// (D-4E4CXEBLW34HYYGO): the block that fills each of worldgen's roles, and the shape numbers.
+/// Plain data, so that it crosses the C API from the client's content to the session generating
+/// its chunks; generators are made before content is known and are handed it per call.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkWorldgen {
+    /// The top voxel of open ground.
+    pub surface: MorkBlockId,
+    /// The ground under the surface, `subsoil_depth` deep.
+    pub subsoil: MorkBlockId,
+    /// The ground below the subsoil.
+    pub rock: MorkBlockId,
+    /// A building's foundation and the slab of each storey.
+    pub slab: MorkBlockId,
+    /// The windows in a building's walls, a band of them on each storey.
+    pub window: MorkBlockId,
+    /// Hangs from some storeys' ceilings.
+    pub lamp: MorkBlockId,
+    /// What a building's walls may be built of; each building's plot picks one.
+    pub walls: [MorkBlockId; MORK_MAX_WALLS],
+    /// How many of `walls` are blocks, from 1.
+    pub wall_kinds: u32,
+    pub shape: MorkShape,
+}
+
+/// The numbers worldgen's shapes are sized by, in voxels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkShape {
+    /// Half-height of the band around the surface where 3D noise carves overhangs.
+    pub overhang: i32,
+    /// Caves start this far below the surface, so the ground keeps a skin.
+    pub cave_skin: i32,
+    /// How deep the subsoil goes under the surface voxel.
+    pub subsoil_depth: i32,
+    /// The least gap between a building and the edge of its plot.
+    pub plot_margin: i32,
+    /// One storey's height, slab included.
+    pub storey: i32,
+    /// How deep a building's slab goes below its ground floor.
+    pub foundation: i32,
+}
+
+impl MorkShape {
+    /// Why worldgen cannot draw these shapes, if it cannot: a number outside what its arithmetic
+    /// holds.
+    pub fn fault(&self) -> Option<String> {
+        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation } = *self;
+        [
+            ("overhang", overhang, 1..=64),
+            ("cave_skin", cave_skin, 1..=64),
+            ("subsoil_depth", subsoil_depth, 1..=16),
+            // The widest building, 39 voxels, fits a plot inside its margins.
+            ("plot_margin", plot_margin, 0..=32),
+            // A storey holds a door three voxels high, windows on its fourth to sixth voxels, and
+            // a lamp above them.
+            ("storey", storey, 7..=32),
+            ("foundation", foundation, 0..=32),
+        ]
+        .into_iter()
+        .find(|(_, value, bounds)| !bounds.contains(value))
+        .map(|(name, value, bounds)| format!("shape.{name} {value} is outside {bounds:?}"))
+    }
+}
+
+impl MorkWorldgen {
+    /// Why generating cannot place what this names, if it cannot: a role that is no block of
+    /// `table`'s, walls to choose from that are none or more than are held, or a shape out of
+    /// bounds.
+    pub fn fault(&self, table: &MorkBlockTable) -> Option<String> {
+        let Self { surface, subsoil, rock, slab, window, lamp, walls, wall_kinds, shape } = *self;
+        let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
+        if !(1..=MORK_MAX_WALLS).contains(&wall_kinds) {
+            return Some(format!("{wall_kinds} kinds of wall are outside 1..={MORK_MAX_WALLS}"));
+        }
+        let mut placed =
+            [surface, subsoil, rock, slab, window, lamp].into_iter().chain(walls[..wall_kinds].iter().copied());
+        placed
+            .find(|&id| !table.knows(id))
+            .map(|id| format!("block {id} is not in the palette"))
+            .or_else(|| shape.fault())
+    }
+}
 
 // Salts keep the noise fields independent.
 const SALT_BROAD: u64 = 1;
@@ -180,7 +264,8 @@ pub struct Building {
     pub base: i32,
     /// The roof slab's y.
     pub roof: i32,
-    wall: BlockId,
+    pub storeys: i32,
+    wall: MorkBlockId,
     plot_hash: u64,
 }
 
@@ -189,40 +274,37 @@ impl Building {
         (self.min_x..self.max_x).contains(&x) && (self.min_z..self.max_z).contains(&z)
     }
 
-    pub fn storeys(&self) -> i32 {
-        (self.roof - self.base) / STOREY
-    }
-
     /// The block this building puts at `v`, or `None` where it leaves the terrain alone. Assumes
     /// `v` is inside the footprint.
-    fn block(&self, seed: u64, v: VoxelPos) -> Option<BlockId> {
-        if v.y < self.base - FOUNDATION || v.y > self.roof {
+    fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
+        let &MorkWorldgen { slab, window, lamp, shape: MorkShape { storey, foundation, .. }, .. } = worldgen;
+        if v.y < self.base - foundation || v.y > self.roof {
             return None;
         }
         let ry = v.y - self.base;
-        if ry < 0 || ry % STOREY == 0 {
-            return Some(CONCRETE);
+        if ry < 0 || ry % storey == 0 {
+            return Some(slab);
         }
         let on_x = v.x == self.min_x || v.x == self.max_x - 1;
         let on_z = v.z == self.min_z || v.z == self.max_z - 1;
-        let in_storey = ry % STOREY;
+        let in_storey = ry % storey;
         if on_x || on_z {
             if on_x && on_z {
                 return Some(self.wall);
             }
             let along = if on_x { v.z - self.min_z } else { v.x - self.min_x };
             let mid_x = (self.min_x + self.max_x) / 2;
-            if v.z == self.min_z && ry < STOREY && (1..=3).contains(&ry) && (mid_x - 1..=mid_x).contains(&v.x) {
+            if v.z == self.min_z && ry < storey && (1..=3).contains(&ry) && (mid_x - 1..=mid_x).contains(&v.x) {
                 return Some(AIR);
             }
             if (3..=5).contains(&in_storey) && along % 4 != 0 && along % 4 != 3 {
-                return Some(GLASS);
+                return Some(window);
             }
             return Some(self.wall);
         }
         let centre = (v.x == (self.min_x + self.max_x) / 2) && (v.z == (self.min_z + self.max_z) / 2);
-        if centre && in_storey == STOREY - 1 && mix(seed, SALT_LAMP, self.plot_hash as i32, ry / STOREY, 0) & 1 == 0 {
-            return Some(LAMP);
+        if centre && in_storey == storey - 1 && mix(seed, SALT_LAMP, self.plot_hash as i32, ry / storey, 0) & 1 == 0 {
+            return Some(lamp);
         }
         Some(AIR)
     }
@@ -230,7 +312,8 @@ impl Building {
 
 /// The building on plot (`px`, `pz`), if any: about half the plots have one, a quarter of those a
 /// tower.
-pub fn plot_building(seed: u64, px: i32, pz: i32) -> Option<Building> {
+pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Option<Building> {
+    let &MorkWorldgen { walls, wall_kinds, shape: MorkShape { plot_margin, storey, .. }, .. } = worldgen;
     let h = mix(seed, SALT_PLOT, px, 0, pz);
     if h % 100 >= 50 {
         return None;
@@ -239,41 +322,49 @@ pub fn plot_building(seed: u64, px: i32, pz: i32) -> Option<Building> {
     let width = 12 + ((h >> 8) % 28) as i32;
     let depth = 12 + ((h >> 16) % 28) as i32;
     let storeys = if (h >> 24).is_multiple_of(4) { 10 + ((h >> 28) % 21) as i32 } else { 1 + ((h >> 28) % 4) as i32 };
-    let min_x = (px << PLOT_SHIFT) + PLOT_MARGIN + ((h >> 36) % (plot - 2 * PLOT_MARGIN - width) as u64) as i32;
-    let min_z = (pz << PLOT_SHIFT) + PLOT_MARGIN + ((h >> 46) % (plot - 2 * PLOT_MARGIN - depth) as u64) as i32;
+    let min_x = (px << PLOT_SHIFT) + plot_margin + ((h >> 36) % (plot - 2 * plot_margin - width) as u64) as i32;
+    let min_z = (pz << PLOT_SHIFT) + plot_margin + ((h >> 46) % (plot - 2 * plot_margin - depth) as u64) as i32;
     let base = surface_height(seed, min_x + width / 2, min_z + depth / 2);
-    let wall = if (h >> 56) & 1 == 0 { BRICK } else { CONCRETE };
     Some(Building {
         min_x,
         min_z,
         max_x: min_x + width,
         max_z: min_z + depth,
         base,
-        roof: base + storeys * STOREY,
-        wall,
+        roof: base + storeys * storey,
+        storeys,
+        wall: walls[((h >> 56) % u64::from(wall_kinds)) as usize],
         plot_hash: h,
     })
 }
 
-pub fn building_at(seed: u64, x: i32, z: i32) -> Option<Building> {
-    plot_building(seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
+pub fn building_at(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32) -> Option<Building> {
+    plot_building(worldgen, seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
 }
 
 /// Terrain without buildings, given the column's surface height and the voxel's 3D noise fields
 /// (evaluated only where needed, so the chunk path and the voxel path agree).
 fn terrain(
+    worldgen: &MorkWorldgen,
     v: VoxelPos,
     surface: i32,
     overhang: impl FnOnce() -> u32,
     caves: impl FnOnce() -> (u32, u32, u32),
-) -> BlockId {
-    if v.y > surface + OVERHANG {
+) -> MorkBlockId {
+    let &MorkWorldgen {
+        surface: top,
+        subsoil,
+        rock,
+        shape: MorkShape { subsoil_depth, cave_skin, overhang: band, .. },
+        ..
+    } = worldgen;
+    if v.y > surface + band {
         return AIR;
     }
-    if v.y >= surface - OVERHANG && 4 * (surface - v.y) + overhang() as i32 - 128 <= 0 {
+    if v.y >= surface - band && 4 * (surface - v.y) + overhang() as i32 - 128 <= 0 {
         return AIR;
     }
-    if v.y < surface - CAVE_SKIN {
+    if v.y < surface - cave_skin {
         let (a, b, cavern) = caves();
         if ((a as i32 - 128).abs() < 10 && (b as i32 - 128).abs() < 10) || cavern > 200 {
             return AIR;
@@ -281,20 +372,21 @@ fn terrain(
     }
     let depth = surface - v.y;
     if depth < 1 {
-        GRASS
-    } else if depth < 4 {
-        DIRT
+        top
+    } else if depth <= subsoil_depth {
+        subsoil
     } else {
-        STONE
+        rock
     }
 }
 
 /// The generated block at `v`: the definition every other path must agree with.
-pub fn block_at(seed: u64, v: VoxelPos) -> BlockId {
-    if let Some(block) = building_at(seed, v.x, v.z).and_then(|b| b.block(seed, v)) {
+pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId {
+    if let Some(block) = building_at(worldgen, seed, v.x, v.z).and_then(|b| b.block(worldgen, seed, v)) {
         return block;
     }
     terrain(
+        worldgen,
         v,
         surface_height(seed, v.x, v.z),
         || noise3(seed, SALT_OVERHANG, v, OVERHANG_SHIFT),
@@ -309,8 +401,9 @@ pub fn block_at(seed: u64, v: VoxelPos) -> BlockId {
 }
 
 /// The highest y anything can generate at in column (`x`, `z`).
-fn column_bound(surface: i32, building: Option<Building>) -> i32 {
-    building.map_or(surface + OVERHANG, |b| b.roof.max(surface + OVERHANG))
+fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building>) -> i32 {
+    let ground = surface + worldgen.shape.overhang;
+    building.map_or(ground, |b| b.roof.max(ground))
 }
 
 /// Reusable state for generating chunks: the noise lattices and the per-column fields. A worker
@@ -350,7 +443,7 @@ impl Generator {
     }
 
     /// Fills the per-column fields for the chunk column (`cx`, `cz`); plots are looked up once each.
-    fn columns(&mut self, seed: u64, cx: i32, cz: i32) {
+    fn columns(&mut self, worldgen: &MorkWorldgen, seed: u64, cx: i32, cz: i32) {
         let (x0, z0) = (cx << SHIFT, cz << SHIFT);
         let mut plots: [(i32, i32, Option<Building>); 4] = [(i32::MIN, i32::MIN, None); 4];
         for z in 0..EDGE {
@@ -360,21 +453,21 @@ impl Generator {
                 // A chunk is narrower than a plot, so it touches at most four plots.
                 let slot = (((plot.0 - (x0 >> PLOT_SHIFT)) & 1) | ((plot.1 - (z0 >> PLOT_SHIFT)) & 1) << 1) as usize;
                 if (plots[slot].0, plots[slot].1) != plot {
-                    plots[slot] = (plot.0, plot.1, plot_building(seed, plot.0, plot.1));
+                    plots[slot] = (plot.0, plot.1, plot_building(worldgen, seed, plot.0, plot.1));
                 }
                 let building = plots[slot].2.filter(|b| b.contains_column(wx, wz));
                 let surface = surface_height(seed, wx, wz);
                 let c = column_index(x, z);
                 self.surface[c] = surface;
                 self.building[c] = building;
-                self.bound[c] = column_bound(surface, building);
+                self.bound[c] = column_bound(worldgen, surface, building);
             }
         }
     }
 
     /// Writes the terrain seed's chunk `pos` into `out`.
-    pub fn generate_chunk(&mut self, seed: u64, pos: ChunkPos, out: &mut Blocks) {
-        self.columns(seed, pos.x, pos.z);
+    pub fn generate_chunk(&mut self, worldgen: &MorkWorldgen, seed: u64, pos: ChunkPos, out: &mut Blocks) {
+        self.columns(worldgen, seed, pos.x, pos.z);
         let y0 = pos.voxel(0).y;
         if self.bound.iter().all(|&b| b < y0) {
             out.fill(AIR);
@@ -382,7 +475,7 @@ impl Generator {
         }
         self.overhang.fill(seed, pos);
         let max_surface = self.surface.iter().copied().max().unwrap_or(0);
-        let caves = y0 < max_surface - CAVE_SKIN;
+        let caves = y0 < max_surface - worldgen.shape.cave_skin;
         if caves {
             self.tunnel_a.fill(seed, pos);
             self.tunnel_b.fill(seed, pos);
@@ -393,8 +486,9 @@ impl Generator {
                 for x in 0..EDGE {
                     let v = pos.voxel(local_index(x, y, z));
                     let c = column_index(x, z);
-                    let block = self.building[c].and_then(|b| b.block(seed, v)).unwrap_or_else(|| {
+                    let block = self.building[c].and_then(|b| b.block(worldgen, seed, v)).unwrap_or_else(|| {
                         terrain(
+                            worldgen,
                             v,
                             self.surface[c],
                             || self.overhang.sample(v),
@@ -412,19 +506,20 @@ impl Generator {
     /// highest bound down until every column has met one. `scratch` is overwritten.
     pub fn column_tops(
         &mut self,
+        worldgen: &MorkWorldgen,
         seed: u64,
         cx: i32,
         cz: i32,
         table: &MorkBlockTable,
         scratch: &mut Blocks,
     ) -> ColumnTops {
-        self.columns(seed, cx, cz);
+        self.columns(worldgen, seed, cx, cz);
         let highest = self.bound.iter().copied().max().unwrap_or(MIN_Y).min(MAX_Y - 1);
         let mut tops = [NO_TOP; AREA];
         let mut open = AREA;
         let mut pos = ChunkPos::new(cx, highest >> SHIFT, cz);
         while open > 0 && pos.in_world() {
-            self.generate_chunk(seed, pos, scratch);
+            self.generate_chunk(worldgen, seed, pos, scratch);
             for (c, top) in tops.iter_mut().enumerate().filter(|(_, top)| **top == NO_TOP) {
                 if let Some(y) = (0..EDGE).rev().find(|&y| table.opaque(scratch[c | y << (2 * SHIFT)])) {
                     *top = pos.voxel(0).y + y as i32;
@@ -438,60 +533,66 @@ impl Generator {
 }
 
 /// The generated top of one voxel column, voxel by voxel: the definition `column_tops` must agree with.
-pub fn column_top(seed: u64, x: i32, z: i32, table: &MorkBlockTable) -> i32 {
-    let highest = column_bound(surface_height(seed, x, z), building_at(seed, x, z)).min(MAX_Y - 1);
-    (MIN_Y..=highest).rev().find(|&y| table.opaque(block_at(seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
+pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, table: &MorkBlockTable) -> i32 {
+    let building = building_at(worldgen, seed, x, z);
+    let highest = column_bound(worldgen, surface_height(seed, x, z), building).min(MAX_Y - 1);
+    (MIN_Y..=highest).rev().find(|&y| table.opaque(block_at(worldgen, seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::tests_support::{shipped_blocks, shipped_world};
     use crate::world::chunk::air;
-    use crate::world::hash::chunk_hash;
+    use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
 
-    fn chunk(seed: u64, pos: ChunkPos) -> Box<Blocks> {
+    fn chunk(worldgen: &MorkWorldgen, seed: u64, pos: ChunkPos) -> Box<Blocks> {
         let mut out = air();
-        Generator::new().generate_chunk(seed, pos, &mut out);
+        Generator::new().generate_chunk(worldgen, seed, pos, &mut out);
         out
     }
 
     #[test]
     fn chunk_path_matches_voxel_path() {
+        let worldgen = shipped_world().worldgen;
         let seed = 11;
         for pos in [ChunkPos::new(0, 0, 0), ChunkPos::new(-1, -1, 2), ChunkPos::new(3, -2, -5)] {
-            let blocks = chunk(seed, pos);
+            let blocks = chunk(&worldgen, seed, pos);
             for (i, &block) in blocks.iter().enumerate() {
-                assert_eq!(block, block_at(seed, pos.voxel(i)), "at {:?}", pos.voxel(i));
+                assert_eq!(block, block_at(&worldgen, seed, pos.voxel(i)), "at {:?}", pos.voxel(i));
             }
         }
     }
 
     #[test]
     fn column_tops_match_the_voxel_scan() {
-        let table = crate::content::tests_support::shipped_blocks();
+        let (table, worldgen) = (shipped_blocks(), shipped_world().worldgen);
         let seed = 5;
         let mut scratch = air();
         // A plain column, and one under the first plot's building.
-        let building = plot_building(seed, 0, 0).expect("plot 0 0 has a building with seed 5");
+        let building = plot_building(&worldgen, seed, 0, 0).expect("plot 0 0 has a building with seed 5");
         for (cx, cz) in [(1, -2), (building.min_x >> SHIFT, building.min_z >> SHIFT)] {
-            let tops = Generator::new().column_tops(seed, cx, cz, &table, &mut scratch);
+            let tops = Generator::new().column_tops(&worldgen, seed, cx, cz, &table, &mut scratch);
             for z in (0..EDGE).step_by(3) {
                 for x in (0..EDGE).step_by(3) {
                     let (wx, wz) = ((cx << SHIFT) + x as i32, (cz << SHIFT) + z as i32);
-                    assert_eq!(tops[column_index(x, z)], column_top(seed, wx, wz, &table), "at {wx} {wz}");
+                    assert_eq!(tops[column_index(x, z)], column_top(&worldgen, seed, wx, wz, &table), "at {wx} {wz}");
                 }
             }
         }
     }
 
     /// A box of 64 voxels a side, spanning terrain, caves and the first plot's building, hashes to
-    /// one pinned value on every platform and build: the contract of D-276Z5EFVMZJ73CIW. The
-    /// value was first computed by the chunk spike (spike/chunk-light, as of 06f11ca), which this
-    /// code is a port of.
+    /// one pinned value on every platform and build: the contract of D-276Z5EFVMZJ73CIW. It hashes
+    /// each block's name, never its number (D-KXNRJ3JUHPPXMNEZ), so that a block added to content,
+    /// which renumbers those after it, leaves the pin where it is while worldgen places the same
+    /// blocks.
     #[test]
     fn worldgen_is_pinned_across_builds() {
         const SIDE: i32 = 64;
         let seed = 0x5eed;
+        let world_content = shipped_world();
+        let worldgen = world_content.worldgen;
         let mut generator = Generator::new();
         let mut out = air();
         let mut world = vec![AIR; (SIDE * SIDE * SIDE) as usize];
@@ -503,7 +604,7 @@ mod tests {
                     let pos =
                         VoxelPos::new(base.x + cx * EDGE as i32, base.y + cy * EDGE as i32, base.z + cz * EDGE as i32)
                             .chunk();
-                    generator.generate_chunk(seed, pos, &mut out);
+                    generator.generate_chunk(&worldgen, seed, pos, &mut out);
                     for (i, &block) in out.iter().enumerate() {
                         let v = pos.voxel(i);
                         let (x, y, z) = (v.x - base.x, v.y - base.y, v.z - base.z);
@@ -512,7 +613,9 @@ mod tests {
                 }
             }
         }
-        // The spike hashed the blocks as little-endian u16s in the same order with the same function.
-        assert_eq!((WORLDGEN_VERSION, chunk_hash(world)), (1, 5_188_315_543_903_788_549));
+        // Each name and a NUL after it, so that no two lists of names run together alike.
+        let by_id = world_content.names();
+        let bytes = world.iter().flat_map(|&block| by_id[usize::from(block)].bytes().chain([0]));
+        assert_eq!((WORLDGEN_VERSION, bytes.fold(OFFSET_BASIS, fnv1a_step)), (1, 77_264_413_951_882_021));
     }
 }

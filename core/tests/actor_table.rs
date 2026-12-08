@@ -11,7 +11,6 @@ use mork_core::actors::rigs::{KindFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, Table};
 use mork_core::content::{ActorsContent, Content};
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
-use std::path::Path;
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
@@ -28,9 +27,9 @@ const F32_TOLERANCE: f64 = 1e-6;
 
 /// The shipped kinds, which the fixtures hold the meshes of.
 fn files() -> Vec<KindFiles> {
-    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+    let content = mork_test_support::content::compiled("base");
     let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
-    actors.kinds.iter().map(|name| KindFiles::flat(&fixtures::mobs(), name)).collect()
+    actors.models().map(|model| KindFiles::flat(&fixtures::mobs(), &model.name)).collect()
 }
 
 const FAR: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };

@@ -108,7 +108,7 @@ impl Block {
         let content = &options.content;
         Self {
             shared: Arc::new(Shared::new(options)),
-            sim: Sim::new(content, options.blocks),
+            sim: Sim::new(content, options.blocks, options.worldgen),
             workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect(),
         }
     }
@@ -123,27 +123,42 @@ fn workshops_bytes(world: &ServerWorldContent) -> usize {
     world.generation_threads as usize * (size_of::<Workshop>() + Workshop::heap_bytes())
 }
 
-/// Options of the shipped content, as `change` leaves it.
+/// The test pack's world, which the server's tests of mechanisms run on.
 #[cfg(test)]
-pub(crate) fn shipped_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
-    use std::path::Path;
+pub(crate) fn test_world() -> &'static mork_core::content::WorldContent {
+    static WORLD: std::sync::OnceLock<mork_core::content::WorldContent> = std::sync::OnceLock::new();
+    WORLD.get_or_init(|| {
+        let folder = mork_test_support::content::compiled("test");
+        mork_core::content::WorldContent::load(&folder).expect("the test pack's world loads")
+    })
+}
 
+/// The test pack's block `name`.
+#[cfg(test)]
+pub(crate) fn test_block(name: &str) -> mork_core::world::block::MorkBlockId {
+    test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
+}
+
+/// Options of the test content, as `change` leaves it.
+#[cfg(test)]
+pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
     use mork_core::announcement::MorkAnnouncement;
-    use mork_core::content::{BlocksContent, Content, MovementContent};
+    use mork_core::content::{ActorsContent, Content};
 
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
-    let mut content = ServerContent::load(&folder).expect("the shipped content loads");
+    let folder = mork_test_support::content::compiled("test");
+    let mut content = ServerContent::load(&folder).expect("the test content loads");
     change(&mut content);
+    let actors = ActorsContent::load(&folder).expect("the test pack's actors load");
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
-        blocks: BlocksContent::load(&folder).expect("the shipped blocks load").table(),
-        movement: MovementContent::load(&folder).expect("the shipped movement loads"),
-        player_kind: 0,
+        blocks: test_world().table(),
+        worldgen: test_world().worldgen,
+        habitus_table: actors.habitus_table(),
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,
-        announcement: MorkAnnouncement::of_this_build(&folder).expect("the shipped content announces"),
+        announcement: MorkAnnouncement::of_this_build(&folder).expect("the test content announces"),
     }
 }
 
@@ -152,7 +167,7 @@ mod tests {
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
-    use super::shipped_options as options;
+    use super::test_options as options;
     use super::*;
 
     #[global_allocator]
