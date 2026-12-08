@@ -2,10 +2,12 @@
 created: 2026-12-08
 ---
 
-# B-5MJ655G37MPYXPNP Perf: the tick-full-of-edits test sits near its 8 ms bound on rob1
+# B-5MJ655G37MPYXPNP Perf: a tick of fresh-chunk edits sits near its 8 ms bound on rob1
 
 ## Why
-a_tick_full_of_edits_to_fresh_chunks_holds_the_budget (server/tests/world.rs) sits near its 8 ms limit on rob1: 2.5 to 8.1 ms over 40 ticks, and one run failed at 8.13 ms. A test that close to its bound flakes, and a real regression hides among the flakes.
+The desk's cap of 24 requests a tick (D-6SOY4R5SXJMLFWWL) was sized so a tick of edits that each generate a fresh chunk stays under the 8 ms tick p99, at 7.3 ms on rob1 then. a_tick_full_of_edits_to_fresh_chunks_holds_the_budget (server/tests/world.rs) has since read 2.5 to 8.1 ms over 40 ticks, and one run failed at 8.13 ms. A test that close to its bound flakes, and a real regression hides among the flakes.
 
 ## Notes
-perf. Seen during slice identity, on a path identity does not touch. Find what the worst tick spends (generation of fresh chunks under edits) before moving the bound.
+perf. Merged from B-F6MSKIKCY23PY5YI and B-JSYFN2YQEJG2PN7A's desk-cap bullet.
+- The cost is the desk's first edit of a chunk the sim does not hold, which generates it on the sim thread under the cap (rob1: p50 about 70 us, p99 about 280 us a chunk; builds copy from the sim-resident chunks, server/src/residency.rs). Generating it on the pool before the edit applies takes it off the tick.
+- The 8.1 ms came from a loaded host; find what the worst tick spends on a quiet rob1 before moving the cap or the bound. Re-measure when generation or the reference host changes. (owner call: desk-cap, tick-clock)

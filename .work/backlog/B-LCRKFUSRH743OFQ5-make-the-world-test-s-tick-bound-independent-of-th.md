@@ -2,10 +2,13 @@
 created: 2026-12-04
 ---
 
-# B-LCRKFUSRH743OFQ5 Make the world test's tick bound independent of the Cargo profile
+# B-LCRKFUSRH743OFQ5 World tests' wall-time bounds hold only on an unloaded host and the optimised profile
 
 ## Why
-Some world-test bounds hold in a debug build only because mork-core and mork-server are optimised in dev (D-RST3TMLDWCF77PJZ); a bound coupled to the profile breaks silently when the profile changes.
+Some world-test bounds measure the host rather than the code. Several hold in a debug build only because mork-core and mork-server are optimised in dev (D-RST3TMLDWCF77PJZ), and several fail under load the test does not own; a bound coupled to the profile breaks silently when the profile changes, and one that fails under outside load teaches people to rerun and can block a merge.
 
 ## Notes
-server/tests/world.rs: the tick bounds of the multi-client tests (several clients meshing beside the server; one edit queues 27 mesh jobs) and world::an_edit_costs_the_tick_no_more_than_its_share_of_the_budget (an edit's tick share) hold in debug only with the optimised packages. Bound each test by what it owns, or move its bound to the release run on rob1 as the edit-drawn frame bound was (green-ci, 2026-12-07).
+Merged from B-YTLFD7BIR44M42EC and task/suite-stamp's Harvest line on the loaded rob1 run.
+- server/tests/world.rs: the tick bounds of the multi-client tests (several clients meshing beside the server; one edit queues 27 mesh jobs) and an_edit_costs_the_tick_no_more_than_its_share_of_the_budget hold in debug only with the optimised packages.
+- a_join_among_seven_idle_players_misses_no_tick gave up at STEP_LIMIT (server/tests/support/mod.rs) under a host load of 17 (slice/content's merge, debug) and again at load 11 on rob1 (suite-stamp's first measured run), where the roof test also read missed_ticks 1; both passed alone. Their wall-time asserts measure the scheduler (L-2F3F3OPZ7SQ2PKS6, L-EDBQ3FABVUVCSD5K): the eight in-process clients' meshing starved of CPU is the first suspect.
+Bound each test by what it owns, or move its bound to the release run on rob1 as the edit-drawn frame bound was (green-ci, 2026-12-07). (owner call: tick-clock)

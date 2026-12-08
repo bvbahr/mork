@@ -1,11 +1,13 @@
 ---
-created: 2026-12-04
+
 ---
 
-# B-GE4IO7DBECSNTNTK Make shared content identified by construction, not by remembering to feed it
+# B-GE4IO7DBECSNTNTK Make shared content identified and checked by construction, not by remembering to feed it
 
 ## Why
-TODO: the need or problem, and who has it.
+A peer that leaves a shared content file out of the identity joins a server whose content differs without either side saying so, and a cross-file rule that only the compiler checks is skipped by a peer loading a folder the compiler never saw. Both rest today on lists kept by hand: a new PeerShared file compiles without Identified, MorkAnnouncement::of_this_build (core/src/announcement.rs) feeds each content by hand, and tools/content's validate lists every Content type by hand too.
 
 ## Notes
-The handshake's Scope trait keeps local files out of the identities, but a new PeerShared file compiles without Identified, and of_this_build must remember to feed it. In slice 5b, load every shared file through one function that also feeds the identities, and move pack names out of the structural identity once pack contents are hashed.
+- The handshake's Scope trait keeps local files out of the identities. Load every shared file through one function that also feeds the identities, and move pack names out of the structural identity once pack contents are hashed.
+- Widened by the second overarching review of 2026-12-08 (part 3, P11): core owns one "load and check a whole folder" function that tools/content calls and each peer calls for the parts it reads. The cross-file rule that a kind's model pack is among the assets' packs lives only in tools/content/src/lib.rs (validate); it moves there. the_shipped_content_is_valid and every_shipped_habitus_fits (core/src/content/mod.rs) repeat a subset of what content.sh enforces on every set and go with it.
+- Its home was slice 5b, which closed without it. (owner call: content-block)

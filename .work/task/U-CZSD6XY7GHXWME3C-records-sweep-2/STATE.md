@@ -44,3 +44,4 @@ Records hold only why plus cues; superseded text is replaced, not amended; one t
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 part 1 and part 2 record fixes applied to decisions and learnings
+- 2026-12-08 backlog curated: merges, drops, retitles, stale notes, empty Notes filled
