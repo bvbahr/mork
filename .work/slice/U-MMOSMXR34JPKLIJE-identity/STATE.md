@@ -90,3 +90,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 owner answered 2026-12-07-identity-content: full table as built with a way out in 11b (asked why capacity is not larger), data folder, forget-this-server on the known-servers screen, no recovery, one key, newest wins
 - 2026-12-07 drive: the follow-up work runs as task/identity-followups U-FPWSKKQDE6TOIL5N; after it, record the decisions and finalize
+- 2026-12-08 task/identity-followups U-FPWSKKQDE6TOIL5N closed: its fixes merged as ac4a77b, harvest at 4065e07
