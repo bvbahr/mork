@@ -7,10 +7,8 @@ use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
-use mork_core::build::Build;
 use mork_core::content::ServerCapacityContent;
-use mork_core::movement::MoveInput;
-use mork_core::net::server::{Ticker, Traffic};
+use mork_core::net::server::{Input, Ticker, Traffic};
 use mork_core::protocol::{
     ActorWire, ActorsHeader, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors,
     encode_column_digests, encode_digests,
@@ -18,6 +16,7 @@ use mork_core::protocol::{
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec::MAX_ENCODED_BYTES;
+use mork_core::world::sky::MAX_HEIGHTS_BYTES;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos};
 use tokio::sync::Notify;
@@ -36,20 +35,6 @@ pub(crate) enum Want {
     NoChunk(ChunkPos),
     /// The client has let the column's heights go.
     NoColumn(ColumnPos),
-}
-
-/// What a client's player wants for a tick, as the client stamped it. These come on a stream of
-/// their own into a ring of their own, so that chunk asks waiting for an answer slot never hold a
-/// step back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Move {
-    /// Counts the client's inputs from 1; the sim applies them in this order.
-    pub(crate) seq: u32,
-    /// The tick the input was made for.
-    pub(crate) tick: u64,
-    pub(crate) input: MoveInput,
-    /// The block the player breaks or places as that tick begins.
-    pub(crate) build: Option<Build>,
 }
 
 /// What a message is written into: a slice that shortens as it is written.
@@ -154,14 +139,34 @@ pub(crate) enum AnswerKind {
     ColumnRefused(Refusal),
 }
 
-/// The contents of an answer slot: the chunk's blocks, built in place, and its encoding.
+/// The contents of an answer slot: what the answer says, and the bytes it carries. Most answers
+/// carry no blocks, so those that do borrow one of the lane's chunk buffers.
 pub(crate) struct Answer {
     /// What the answer is of; for a column's, the chunk at the column's key.
     pub(crate) pos: ChunkPos,
     pub(crate) kind: AnswerKind,
     pub(crate) state: ChunkState,
+    /// A column's heights, encoded by the sim.
+    pub(crate) heights: Vec<u8>,
+    /// The chunk buffer the answer is built in, for a kind that carries blocks.
+    pub(crate) chunk: Option<u32>,
+}
+
+/// A chunk's blocks and their encoding, lent to one answer at a time: whoever holds the answer
+/// holds the buffer.
+pub(crate) struct ChunkBuffer {
     pub(crate) blocks: Box<Blocks>,
-    pub(crate) payload: Vec<u8>,
+    pub(crate) encoded: Vec<u8>,
+}
+
+impl ChunkBuffer {
+    fn new() -> Self {
+        Self { blocks: air(), encoded: Vec::with_capacity(MAX_ENCODED_BYTES) }
+    }
+
+    const fn bytes() -> usize {
+        size_of::<Mutex<Self>>() + size_of::<Blocks>() + MAX_ENCODED_BYTES
+    }
 }
 
 /// One chunk answer in flight. The phase says whose it is, so the lock around its contents is
@@ -188,10 +193,14 @@ impl AnswerSlot {
                 pos: ChunkPos::new(0, 0, 0),
                 kind: AnswerKind::Edited,
                 state: ChunkState { version: 0, hash: 0 },
-                blocks: air(),
-                payload: Vec::with_capacity(MAX_ENCODED_BYTES),
+                heights: Vec::with_capacity(MAX_HEIGHTS_BYTES),
+                chunk: None,
             }),
         }
+    }
+
+    const fn bytes() -> usize {
+        size_of::<Self>() + MAX_HEIGHTS_BYTES
     }
 
     pub(crate) fn phase(&self) -> Phase {
@@ -228,17 +237,21 @@ impl AnswerSlot {
 pub(crate) struct Lane {
     /// Network task to sim: the chunks the client asks for.
     pub(crate) wants: Spsc<Want>,
-    /// Network task to sim: what the client's player wants.
-    pub(crate) moves: Spsc<Move>,
+    /// Network task to sim: the client's inputs, what its player wants for each tick. These come
+    /// on a stream of their own into a ring of their own, so that chunk asks waiting for an answer
+    /// slot never hold an input back.
+    pub(crate) inputs: Spsc<Input>,
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
     pub(crate) outbox: Spsc<Datagram>,
     pub(crate) answers: Box<[AnswerSlot]>,
+    /// The buffers the answers that carry blocks are built in, which the sim lends.
+    pub(crate) chunks: Box<[Mutex<ChunkBuffer>]>,
     /// There is something for the network task: datagrams or a deliverable answer.
     pub(crate) wake: Notify,
     /// The sim has taken from a ring, so a network task holding one of its asks back may try
     /// again. One each, as each has a waiter of its own and a notification wakes only one.
     pub(crate) want_room: Notify,
-    pub(crate) move_room: Notify,
+    pub(crate) input_room: Notify,
     /// The client is gone: set by its network task once it has let go of the lane, and read by
     /// the sim first, ahead of the ring, which may be full of asks no one will ever answer.
     left: AtomicBool,
@@ -254,12 +267,13 @@ impl Lane {
     pub(crate) fn new(capacity: &ServerCapacityContent) -> Self {
         Self {
             wants: Spsc::new(capacity.input_ring as usize),
-            moves: Spsc::new(capacity.input_ring as usize),
+            inputs: Spsc::new(capacity.input_ring as usize),
             outbox: Spsc::new(capacity.outbox as usize),
             answers: (0..capacity.answers_in_flight).map(|_| AnswerSlot::new()).collect(),
+            chunks: (0..capacity.chunk_answers_in_flight).map(|_| Mutex::new(ChunkBuffer::new())).collect(),
             wake: Notify::new(),
             want_room: Notify::new(),
-            move_room: Notify::new(),
+            input_room: Notify::new(),
             left: AtomicBool::new(false),
             superseded: AtomicBool::new(false),
             superseding: Notify::new(),
@@ -271,9 +285,15 @@ impl Lane {
     pub(crate) fn bytes(capacity: &ServerCapacityContent) -> usize {
         size_of::<Self>()
             + Spsc::<Want>::bytes(capacity.input_ring as usize)
-            + Spsc::<Move>::bytes(capacity.input_ring as usize)
+            + Spsc::<Input>::bytes(capacity.input_ring as usize)
             + Spsc::<Datagram>::bytes(capacity.outbox as usize)
-            + capacity.answers_in_flight as usize * (size_of::<AnswerSlot>() + size_of::<Blocks>() + MAX_ENCODED_BYTES)
+            + capacity.answers_in_flight as usize * AnswerSlot::bytes()
+            + capacity.chunk_answers_in_flight as usize * ChunkBuffer::bytes()
+    }
+
+    /// The chunk buffer `at`, for whoever holds the answer it is lent to.
+    pub(crate) fn chunk(&self, at: u32) -> MutexGuard<'_, ChunkBuffer> {
+        self.chunks[at as usize].lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
     fn ticker(&self) -> MutexGuard<'_, Option<Ticker>> {

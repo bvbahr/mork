@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "crash_log.h"
 #include "platform.h"
 #include "report.h"
 
@@ -13,7 +12,6 @@
 #define DEFAULT_CONTENT_DIR "content"
 /* Where `mork-assets unpack` is asked to put the packs beside a bundled client. */
 #define DEFAULT_ASSETS_DIR "assets"
-constexpr size_t REASON_CAPACITY = 256;
 
 static bool parse_number(const char *text, uint64_t *out)
 {
@@ -184,12 +182,15 @@ uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
     return options->ticks != 0 ? options->ticks : settings->visit_ticks;
 }
 
-bool host_open(Host *host, const Options *options, const MorkSettings *settings)
+/* What the core says of a key it cannot use, which may name the player's folder twice: in words,
+   and in the command that mends it. */
+constexpr size_t CORE_WHY_BYTES = 2 * PLAYER_FOLDER_BYTES + REASON_CAPACITY;
+
+bool host_open(Host *host, const Options *options, const MorkSettings *settings, HostFailure *failure)
 {
     memset(host, 0, sizeof *host);
-    if (options->crash_log != nullptr) {
-        crash_log_install(options->crash_log);
-    }
+    *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
+    char why[CORE_WHY_BYTES] = "";
     MorkConfig config = {
         .api_version = MORK_API_VERSION,
         .net_threads = settings->net_threads,
@@ -204,28 +205,33 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings)
         .remote_carry_ms = settings->remote_carry_ms,
         .blocks = settings->blocks,
         .worldgen = settings->worldgen,
+        .pump = settings->pump,
         .habitus = settings->habitus,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);
     if (sized != MorkResult_Ok) {
         fprintf(stderr, "the core refused the config (result %u)\n", (unsigned)sized);
+        *failure = (HostFailure){ .kind = MorkStartFailure_ConfigRefused, .result = sized };
         return false;
     }
     host->block = block_alloc(footprint.bytes, footprint.alignment);
     if (host->block == nullptr) {
         fprintf(stderr, "no memory for the core's block\n");
+        failure->kind = MorkStartFailure_NoMemory;
         return false;
     }
-    MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core);
-    if (started == MorkResult_NoIdentity) {
-        fprintf(stderr, "the player's key in %s cannot be read or made\n", options->identity_dir);
-        host_close(host);
-        return false;
-    }
+    MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core, why, sizeof why);
     if (started != MorkResult_Ok) {
-        fprintf(stderr, "the core did not start (result %u)\n", (unsigned)started);
         host_close(host);
+        if (started == MorkResult_NoIdentity) {
+            fprintf(stderr, "the player's key cannot be used: %s\n", why);
+            failure->kind = MorkStartFailure_KeyUnusable;
+        } else {
+            fprintf(stderr, "the core did not start (result %u)%s%s\n", (unsigned)started, why[0] != '\0' ? ": " : "",
+                    why);
+            *failure = (HostFailure){ .kind = MorkStartFailure_CoreNotStarted, .result = started };
+        }
         return false;
     }
     host->block_bytes = footprint.bytes;

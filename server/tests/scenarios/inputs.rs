@@ -19,8 +19,9 @@ fn input(seq: u32, tick: u64) -> Message {
     Message::Input { seq, tick, input: MoveInput::default(), build: None }
 }
 
-/// Joins a server, misbehaves on the input stream as `misbehave` says, and checks that the server
-/// ends that session alone, as a breach, while a stranger still joins and plays.
+/// Joins a server beside a stranger, misbehaves on the input stream as `misbehave` says, and
+/// checks that the server closes that session as a breach and frees its seat alone, while the
+/// stranger, who joined first, still hears the ticks.
 fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
     let server = start_server(TICK_HZ, None);
     let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
@@ -47,7 +48,7 @@ fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
 fn an_input_stream_the_client_resets_ends_its_session() {
     refused_as_a_breach(async |hostile| {
         hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
-        hostile.reset();
+        hostile.reset().expect("reset");
     });
 }
 
@@ -55,7 +56,7 @@ fn an_input_stream_the_client_resets_ends_its_session() {
 fn an_input_stream_the_client_finishes_ends_its_session() {
     refused_as_a_breach(async |hostile| {
         hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
-        hostile.finish();
+        hostile.finish().expect("finished");
     });
 }
 
@@ -93,7 +94,7 @@ fn an_input_stream_half_a_message_long_ends_its_session_when_it_ends() {
     refused_as_a_breach(async |hostile| {
         let bytes = input(1, hostile.joined_tick).encode();
         hostile.send_bytes(&bytes[..bytes.len() / 2]).await.expect("sent");
-        hostile.finish();
+        hostile.finish().expect("finished");
     });
 }
 
@@ -111,7 +112,7 @@ async fn applied_until(hostile: &InputWriter, seq: u32) -> Vec<u32> {
 fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_on() {
     let server = start_server(TICK_HZ, None);
     let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
-    let heard = runtime.block_on(async {
+    let (heard, stats) = runtime.block_on(async {
         let mut hostile = join_with_inputs(server.local_addr(), &Player::new().key()).await.expect("joined");
         let tick = hostile.joined_tick;
         // A number that goes back is a repeat, and a tick before an earlier input's is late; one
@@ -122,10 +123,11 @@ fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_o
         let mut heard = tokio::time::timeout(PATIENCE, applied_until(&hostile, 6)).await.expect("6 applied");
         hostile.send(&input(8, tick)).await.expect("sent");
         heard.extend(tokio::time::timeout(PATIENCE, applied_until(&hostile, 8)).await.expect("8 applied"));
-        heard
+        // Read while the hostile client is still connected: dropping it leaves without a goodbye,
+        // which the server counts as a session lost.
+        (heard, server.stats())
     });
     assert!(heard.iter().all(|seq| [0, 5, 6, 8].contains(seq)), "applied what the sim drops or refuses: {heard:?}");
-    let stats = server.stats();
     assert_eq!(stats.inputs_refused, 1, "the input stamped past the lead");
     assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();

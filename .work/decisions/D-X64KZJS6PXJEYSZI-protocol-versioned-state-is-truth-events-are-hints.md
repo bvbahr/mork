@@ -5,6 +5,8 @@ read_if:
   - you design a network message, replication, persistence or a client cache
   - you consider an event log as stored truth
 refs:
+  - core/src/protocol.rs
+  - core/src/replica.rs
 ---
 
 # D-X64KZJS6PXJEYSZI Protocol: versioned state is truth, events are hints; derived data never networked or saved

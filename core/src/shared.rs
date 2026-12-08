@@ -30,6 +30,9 @@ pub enum Command {
     Disconnect,
     /// The player's answer to `Event::Trust(Verdict::Asked)`: whether they trust the server's key.
     Trust(bool),
+    /// Forget the key pinned to an address, between sessions: `Event::Forgotten` says it is done,
+    /// and `Event::Failed(MorkFailure::Pins)` that the pins could not be read or written.
+    Forget(SocketAddr),
     /// Ask the server for a chunk, and its edits from then on.
     Want {
         pos: ChunkPos,
@@ -79,6 +82,8 @@ pub enum Event {
     Closed,
     /// The server ended the session for a later join of the same player, from another client.
     Replaced,
+    /// The key pinned to the address a `Command::Forget` named is forgotten, if there was one.
+    Forgotten,
     Failed(MorkFailure),
     /// The server's answer to a `Want`: the chunk's state, and the whole chunk when it sent one.
     ChunkState {

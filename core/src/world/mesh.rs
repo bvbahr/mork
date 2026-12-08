@@ -9,6 +9,8 @@
 //! it, which is where the sim reads the face's light, and so is any blend of the corners: a face
 //! is never drawn darker than the sim (D-DN5S2O3ILYK6OQWP).
 
+use std::ops::Range;
+
 use super::block::{AIR, MorkBlockId};
 use super::coords::{EDGE, VOLUME, local_xyz};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
@@ -73,7 +75,15 @@ pub struct Mesher {
     /// One slice's faces that may merge, by `u + EDGE * v`: the block, light and ambient occlusion
     /// their corners share, and a bit saying a face is there; 0 for none.
     mask: Vec<u64>,
+    /// A coarse mesh's cells: the chunk's own and those around them.
+    cells: Vec<Cell>,
 }
+
+/// How many steps coarser than every voxel a chunk can be meshed, each doubling a cell's edge.
+pub const COARSE_LEVELS: usize = 2;
+
+/// The most cells a coarse mesh is made of: the finest coarse level's, and the ones around them.
+const MAX_CELLS: usize = (EDGE / 2 + 2).pow(3);
 
 impl Default for Mesher {
     fn default() -> Self {
@@ -92,7 +102,7 @@ fn shows(volume: &LightVolume, voxel: usize, front: usize) -> bool {
 
 impl Mesher {
     pub fn new() -> Self {
-        Self { mask: vec![0; EDGE * EDGE] }
+        Self { mask: vec![0; EDGE * EDGE], cells: Vec::with_capacity(MAX_CELLS) }
     }
 
     /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
@@ -175,31 +185,219 @@ impl Mesher {
                 }
             }
         }
-        // Greedy merge of the faces whose corners agree.
-        for v in 0..EDGE {
+        self.merge(Grid::FINE, (axis, ua, va), positive, layer, out);
+    }
+
+    /// Merges greedily the faces of one slice of `grid` that the mask holds, whose corners agree.
+    fn merge(
+        &mut self,
+        grid: Grid,
+        (axis, ua, va): (usize, usize, usize),
+        positive: bool,
+        layer: usize,
+        out: &mut Vec<Quad>,
+    ) {
+        let face = 2 * axis + usize::from(positive);
+        for v in 0..grid.cells {
             let mut u = 0;
-            while u < EDGE {
+            while u < grid.cells {
                 let key = self.mask[u + EDGE * v];
                 if key == 0 {
                     u += 1;
                     continue;
                 }
-                let w = (u..EDGE).take_while(|&x| self.mask[x + EDGE * v] == key).count();
-                let h = (v..EDGE)
+                let w = (u..grid.cells).take_while(|&x| self.mask[x + EDGE * v] == key).count();
+                let h = (v..grid.cells)
                     .take_while(|&y| self.mask[u + EDGE * y..u + w + EDGE * y].iter().all(|&k| k == key))
                     .count();
                 for y in v..v + h {
                     self.mask[u + EDGE * y..u + w + EDGE * y].fill(0);
                 }
                 let corner = Corner { light: (key >> 8) as u8, ao: key as u8 & 3 };
-                let mut o = [0; 3];
-                o[axis] = layer + usize::from(positive);
-                o[ua] = u;
-                o[va] = v;
-                out.push(Quad::new(o, face, (w, h), (key >> 16) as MorkBlockId, [corner; 4]));
+                let size = (w * grid.edge, h * grid.edge);
+                out.push(Quad::new(
+                    grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v)),
+                    face,
+                    size,
+                    (key >> 16) as MorkBlockId,
+                    [corner; 4],
+                ));
                 u += w;
             }
         }
+    }
+
+    /// Meshes the centre chunk of `volume`, lit, into `out`, which it clears first, `level` steps
+    /// coarser than every voxel: for terrain too far off for its voxels to be told apart, at a
+    /// fraction of the quads.
+    ///
+    /// A cell that holds any block is drawn whole, so what is drawn holds every voxel that is
+    /// there. A face towards another chunk is left out only where that chunk's voxels against it
+    /// hide all of it, whatever that chunk is meshed as. Together they leave no gap between two
+    /// chunks meshed at any two levels: where one shows a face, the other is drawn at least as far.
+    ///
+    /// A face is as bright as the brightest voxel that light passes in its cell and in front of
+    /// it, the faces it stands for being lit from those.
+    pub fn mesh_coarse(&mut self, volume: &LightVolume, level: usize, out: &mut Vec<Quad>) {
+        assert!((1..=COARSE_LEVELS).contains(&level), "level {level} is not a coarse one");
+        out.clear();
+        let grid = Grid::coarse(level);
+        self.cells.clear();
+        let around = grid.cells + 2;
+        // Along an axis: the chunk's own cells, between the one layer of voxels that the chunks
+        // before and after it lay against it, which is all of them that a face of this chunk meets.
+        let span = |cell: usize| match cell {
+            0 => CENTRE - 1..CENTRE,
+            last if last == around - 1 => CENTRE + EDGE..CENTRE + EDGE + 1,
+            own => CENTRE + (own - 1) * grid.edge..CENTRE + own * grid.edge,
+        };
+        for (y, z, x) in (0..around).flat_map(|y| (0..around).flat_map(move |z| (0..around).map(move |x| (y, z, x)))) {
+            self.cells.push(Cell::of(volume, [span(x), span(y), span(z)]));
+        }
+        for (axis, ua, va) in AXES {
+            for positive in [false, true] {
+                for layer in 0..grid.cells {
+                    self.coarse_slice(grid, (axis, ua, va), positive, layer, out);
+                }
+            }
+        }
+    }
+
+    fn coarse_slice(
+        &mut self,
+        grid: Grid,
+        (axis, ua, va): (usize, usize, usize),
+        positive: bool,
+        layer: usize,
+        out: &mut Vec<Quad>,
+    ) {
+        let face = 2 * axis + usize::from(positive);
+        let around = grid.cells + 2;
+        let step = [1, around * around, around].map(usize::cast_signed);
+        let normal = if positive { step[axis] } else { -step[axis] };
+        let (du, dv) = (step[ua], step[va]);
+        // The cell in front of the chunk's first or last layer is another chunk's.
+        let front_is_outside = layer == if positive { grid.cells - 1 } else { 0 };
+        self.mask.fill(0);
+        for v in 0..grid.cells {
+            for u in 0..grid.cells {
+                let mut c = [1; 3];
+                c[axis] += layer;
+                c[ua] += u;
+                c[va] += v;
+                let own_at = c[0] + around * (c[2] + around * c[1]);
+                let front_at = own_at.wrapping_add_signed(normal);
+                let (own, front) = (self.cells[own_at], self.cells[front_at]);
+                let hidden = if front_is_outside { front.hides(own.block) } else { front.block != AIR };
+                if own.block == AIR || hidden {
+                    continue;
+                }
+                let lit = brighter(own.light, front.light);
+                let corner = |(cu, cv): (isize, isize)| {
+                    let side_u = self.cells[front_at.wrapping_add_signed(cu * du)];
+                    let side_v = self.cells[front_at.wrapping_add_signed(cv * dv)];
+                    let diagonal = self.cells[front_at.wrapping_add_signed(cu * du + cv * dv)];
+                    let (ou, ov, od) = (side_u.block != AIR, side_v.block != AIR, diagonal.block != AIR);
+                    let ao = if ou && ov { 0 } else { 3 - u8::from(ou) - u8::from(ov) - u8::from(od) };
+                    let seen = [(side_u, !ou), (side_v, !ov), (diagonal, !(od || ou && ov))];
+                    let light =
+                        seen.into_iter().filter(|(_, open)| *open).fold(lit, |light, (q, _)| brighter(light, q.light));
+                    Corner { light, ao }
+                };
+                let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
+                if corners.iter().all(|c| *c == corners[0]) {
+                    let Corner { light, ao } = corners[0];
+                    self.mask[u + EDGE * v] =
+                        u64::from(own.block) << 16 | u64::from(light) << 8 | u64::from(ao) | 1 << 40;
+                } else {
+                    let origin = grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
+                    out.push(Quad::new(origin, face, (grid.edge, grid.edge), own.block, corners));
+                }
+            }
+        }
+        self.merge(grid, (axis, ua, va), positive, layer, out);
+    }
+}
+
+/// The brighter of two lights, sky and block light each on its own.
+fn brighter(a: u8, b: u8) -> u8 {
+    (a & 0x0f).max(b & 0x0f) | (a & 0xf0).max(b & 0xf0)
+}
+
+/// What a chunk is meshed on: its voxels, or cells of several.
+#[derive(Clone, Copy)]
+struct Grid {
+    /// A cell's edge, in voxels.
+    edge: usize,
+    /// How many cells lie along the chunk's edge.
+    cells: usize,
+}
+
+impl Grid {
+    const FINE: Self = Self { edge: 1, cells: EDGE };
+
+    const fn coarse(level: usize) -> Self {
+        Self { edge: 1 << level, cells: EDGE >> level }
+    }
+
+    /// Where a quad starts, in voxels: at `layer` along `axis` and at cells `u` and `v` along the
+    /// two axes its face spans.
+    fn origin(self, axis: usize, layer: usize, (ua, u): (usize, usize), (va, v): (usize, usize)) -> [usize; 3] {
+        let mut origin = [0; 3];
+        origin[axis] = layer * self.edge;
+        origin[ua] = u * self.edge;
+        origin[va] = v * self.edge;
+        origin
+    }
+}
+
+/// A cell of a coarse mesh: a cube of voxels drawn as one block.
+#[derive(Clone, Copy)]
+struct Cell {
+    /// The block the cell is drawn as: its topmost opaque one, which is what is seen of far ground
+    /// from above, else its topmost one; `AIR` when it holds none.
+    block: MorkBlockId,
+    /// Every voxel of the cell is that block.
+    uniform: bool,
+    /// Every voxel of the cell is opaque.
+    full: bool,
+    /// The brightest light among the voxels of the cell that light passes.
+    light: u8,
+}
+
+impl Cell {
+    /// The cell of the volume's voxels within `spans`, along x, y and z.
+    fn of(volume: &LightVolume, [xs, ys, zs]: [Range<usize>; 3]) -> Self {
+        let first = volume.id(volume_index(xs.start, ys.start, zs.start));
+        let mut cell = Self { block: AIR, uniform: true, full: true, light: 0 };
+        let mut topmost_opaque = None;
+        let mut topmost = None;
+        for (y, z, x) in ys.rev().flat_map(|y| {
+            zs.clone().flat_map({
+                let xs = &xs;
+                move |z| xs.clone().map(move |x| (y, z, x))
+            })
+        }) {
+            let voxel = volume_index(x, y, z);
+            let (block, opaque) = (volume.id(voxel), volume.opaque(voxel));
+            cell.uniform &= block == first;
+            cell.full &= opaque;
+            if !opaque {
+                cell.light = brighter(cell.light, volume.light(voxel));
+            }
+            if block != AIR {
+                topmost = topmost.or(Some(block));
+                topmost_opaque = topmost_opaque.or(opaque.then_some(block));
+            }
+        }
+        cell.block = topmost_opaque.or(topmost).unwrap_or(AIR);
+        cell
+    }
+
+    /// Whether the cell, voxels of another chunk, hides all of a face of `block` laid against it:
+    /// those voxels are what that chunk draws, or less than it draws.
+    fn hides(self, block: MorkBlockId) -> bool {
+        self.full || self.uniform && self.block == block
     }
 }
 
@@ -309,6 +507,150 @@ mod tests {
                     let shows =
                         volume.id(voxel) != AIR && !volume.opaque(front) && volume.id(front) != volume.id(voxel);
                     assert_eq!(drawn[i * 6 + face], u8::from(shows), "{centre:?} voxel {x} {y} {z} face {face}");
+                }
+            }
+        }
+    }
+
+    /// The mesh of the volume's centre chunk at `level`, 0 being every voxel.
+    fn meshed(volume: &LightVolume, level: usize) -> Vec<Quad> {
+        let mut quads = Vec::with_capacity(MAX_QUADS);
+        match level {
+            0 => Mesher::new().mesh(volume, &mut quads),
+            coarse => Mesher::new().mesh_coarse(volume, coarse, &mut quads),
+        }
+        quads
+    }
+
+    /// The voxels of the cell that holds the voxel at `at`, in the volume's coordinates, when its
+    /// chunk is meshed at `level`: cells start at their chunk's corner.
+    fn cell_voxels(at: [usize; 3], level: usize) -> impl Iterator<Item = usize> {
+        let edge = 1 << level;
+        let corner = at.map(|c| c / edge * edge);
+        (0..edge).flat_map(move |y| {
+            (0..edge)
+                .flat_map(move |z| (0..edge).map(move |x| volume_index(corner[0] + x, corner[1] + y, corner[2] + z)))
+        })
+    }
+
+    /// Whether the voxel at `at` is drawn as solid when its chunk is meshed at `level`.
+    fn drawn_solid(volume: &LightVolume, at: [usize; 3], level: usize) -> bool {
+        cell_voxels(at, level).any(|voxel| volume.id(voxel) != AIR)
+    }
+
+    /// The unit squares, by `u + EDGE * v`, that the quads of `face` lying `along` the face's axis cover.
+    fn covered(quads: &[Quad], face: usize, along: usize) -> Vec<bool> {
+        let (axis, ua, va) = AXES[face / 2];
+        let mut covered = vec![false; EDGE * EDGE];
+        for quad in quads.iter().filter(|quad| quad.face() == face && quad.origin()[axis] == along) {
+            let (w, h) = quad.size();
+            for (u, v) in (0..h).flat_map(|v| (0..w).map(move |u| (quad.origin()[ua] + u, quad.origin()[va] + v))) {
+                covered[u + EDGE * v] = true;
+            }
+        }
+        covered
+    }
+
+    #[test]
+    fn chunks_meshed_at_any_two_levels_leave_no_gap_between_them() {
+        for (seed, centre) in scenes() {
+            for (axis, ua, va) in AXES {
+                let mut next = [centre.x, centre.y, centre.z];
+                next[axis] += 1;
+                let (near, _) = generated(seed, centre);
+                let (far, _) = generated(seed, ChunkPos::new(next[0], next[1], next[2]));
+                for (near_level, far_level) in
+                    (0..=COARSE_LEVELS).flat_map(|a| (0..=COARSE_LEVELS).map(move |b| (a, b)))
+                {
+                    // The faces each chunk shows the other, on the plane between them.
+                    let near_faces = covered(&meshed(&near, near_level), 2 * axis + 1, EDGE);
+                    let far_faces = covered(&meshed(&far, far_level), 2 * axis, 0);
+                    for (u, v) in (0..EDGE).flat_map(|v| (0..EDGE).map(move |u| (u, v))) {
+                        // Both sides of the plane as the near chunk's volume holds them.
+                        let mut at = [CENTRE; 3];
+                        at[ua] += u;
+                        at[va] += v;
+                        let (mut last, mut first) = (at, at);
+                        last[axis] += EDGE - 1;
+                        first[axis] += EDGE;
+                        let near_solid = drawn_solid(&near, last, near_level);
+                        let far_solid = drawn_solid(&near, first, far_level);
+                        let what = format!("{centre:?} axis {axis} levels {near_level} {far_level} at {u} {v}");
+                        assert!(!near_solid || far_solid || near_faces[u + EDGE * v], "the near side is open: {what}");
+                        assert!(!far_solid || near_solid || far_faces[u + EDGE * v], "the far side is open: {what}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_coarse_mesh_draws_every_cell_that_holds_a_block_and_closes_it() {
+        for (seed, centre) in scenes() {
+            let (volume, fine) = generated(seed, centre);
+            for level in 1..=COARSE_LEVELS {
+                let quads = meshed(&volume, level);
+                assert!(!quads.is_empty() && quads.len() < fine.len(), "{centre:?} level {level}: {}", quads.len());
+                for face in 0..6 {
+                    let (axis, ua, va) = AXES[face / 2];
+                    // Inside the chunk: a face wherever a drawn cell meets one that is not drawn.
+                    for layer in 1..EDGE {
+                        let faces = covered(&quads, face, layer);
+                        for (u, v) in (0..EDGE).flat_map(|v| (0..EDGE).map(move |u| (u, v))) {
+                            let mut front = [CENTRE; 3];
+                            front[axis] += layer;
+                            front[ua] += u;
+                            front[va] += v;
+                            let mut behind = front;
+                            behind[axis] -= 1;
+                            let (own, other) = if face % 2 == 1 { (behind, front) } else { (front, behind) };
+                            let shows = drawn_solid(&volume, own, level) && !drawn_solid(&volume, other, level);
+                            assert_eq!(
+                                faces[u + EDGE * v],
+                                shows,
+                                "{centre:?} level {level} face {face} at {layer} {u} {v}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_coarse_face_is_no_darker_than_the_voxels_it_stands_for_are_lit_from() {
+        for (seed, centre) in scenes() {
+            let (volume, _) = generated(seed, centre);
+            for level in 1..=COARSE_LEVELS {
+                let edge = 1 << level;
+                for quad in meshed(&volume, level) {
+                    let (axis, ua, va) = AXES[quad.face() / 2];
+                    let (w, h) = quad.size();
+                    for (u, v) in (0..h).step_by(edge).flat_map(|v| (0..w).step_by(edge).map(move |u| (u, v))) {
+                        let mut front = quad.origin().map(|o| o + CENTRE);
+                        front[ua] += u;
+                        front[va] += v;
+                        let mut own = front;
+                        if quad.face() % 2 == 1 {
+                            own[axis] -= edge;
+                        } else {
+                            front[axis] -= edge;
+                        }
+                        // Of another chunk's cell, the voxels laid against this chunk.
+                        let against = CENTRE - 1..=CENTRE + EDGE;
+                        let in_front = cell_voxels(front, level).filter(|&voxel| {
+                            against.contains(&[voxel % SIDE, voxel / (SIDE * SIDE), voxel / SIDE % SIDE][axis])
+                        });
+                        for voxel in cell_voxels(own, level).chain(in_front).filter(|&voxel| !volume.opaque(voxel)) {
+                            let sim = volume.light(voxel);
+                            for corner in (0..4).map(|k| quad.corner(k)) {
+                                assert!(
+                                    sky(corner.light) >= sky(sim) && block(corner.light) >= block(sim),
+                                    "{centre:?} level {level} {quad:?}"
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }

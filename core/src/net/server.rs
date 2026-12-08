@@ -17,6 +17,8 @@ use super::tls::server_config;
 use super::trust::{Credential, Fingerprint};
 use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, write_message};
 use crate::announcement::MorkAnnouncement;
+use crate::build::Build;
+use crate::movement::MoveInput;
 use crate::protocol::{CloseCode, JoinRefusal, Message, Tag};
 
 pub struct Listener {
@@ -302,20 +304,36 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// The client's next message on its input stream, waiting first for it to open the stream.
-    /// A message is read in several awaits, so a call must not be cancelled while the stream is
-    /// still wanted: what it had read would be lost. Fails with `Transport` once the connection
-    /// ends, and with `Protocol` for anything a stream of whole inputs cannot be: another message,
-    /// refused at its tag before its body is read, an input that does not decode, or the stream's
-    /// end, whether the client finished it or reset it.
-    pub async fn next(&mut self) -> Result<Message, Failure> {
+    /// The client's next input, waiting first for it to open the stream. That the stream carries
+    /// inputs only is held here alone. An input is read in several awaits, so a call must not be
+    /// cancelled while the stream is still wanted: what it had read would be lost. Fails with
+    /// `Transport` once the connection ends, and with `Protocol` for anything a stream of whole
+    /// inputs cannot be: another message, refused at its tag before its body is read, an input
+    /// that does not decode, or the stream's end, whether the client finished it or reset it.
+    pub async fn next(&mut self) -> Result<Input, Failure> {
         let stream = match &mut self.stream {
             Some(stream) => stream,
             None => self.stream.insert(self.connection.accept_uni().await?),
         };
         read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
-        Message::decode(&self.frame).ok_or(Failure(MorkFailure::Protocol))
+        match Message::decode(&self.frame) {
+            Some(Message::Input { seq, tick, input, build }) => Ok(Input { seq, tick, input, build }),
+            _ => Err(Failure(MorkFailure::Protocol)),
+        }
     }
+}
+
+/// An input as the server reads it off the input stream: what a client's player wants for a tick,
+/// as the client stamped it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Input {
+    /// Counts the client's inputs from 1; the sim applies them in this order.
+    pub seq: u32,
+    /// The tick the input was made for.
+    pub tick: u64,
+    pub input: MoveInput,
+    /// The block the player breaks or places as that tick begins.
+    pub build: Option<Build>,
 }
 
 /// Sends datagrams to one client, and can say what the connection has carried.
@@ -327,12 +345,59 @@ pub struct Ticker {
 
 impl Ticker {
     /// Sends an encoded message as a datagram; the caller encodes it once for all it tells. False
-    /// once the connection is gone, so the caller can forget it.
+    /// once the connection is gone, so the caller can forget it. Any refused send reads as gone,
+    /// one too large as well: no datagram message is larger than `MAX_DATAGRAM_BYTES`, which
+    /// every connection carries whose client takes DATAGRAM frames that large, as this core's
+    /// does; a client that takes less is forgotten as gone at its first full datagram.
     pub fn send(&self, datagram: Bytes) -> bool {
         self.connection.send_datagram(datagram).is_ok()
     }
 
     pub fn traffic(&self) -> Traffic {
         self.meter.traffic()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    use quinn::{EndpointConfig, TokioRuntime};
+    use quinn_proto::RandomConnectionIdGenerator;
+
+    use super::*;
+    use crate::net::tls::{SERVER_NAME, client_config};
+    use crate::protocol::MAX_DATAGRAM_BYTES;
+
+    const IDLE: Duration = Duration::from_secs(5);
+
+    /// The longest connection id QUIC allows, which the ceiling is derived for.
+    const LONGEST_CID_BYTES: usize = 20;
+
+    /// A ticker's send that quinn refuses reads as the connection gone, so the ceiling must be no
+    /// more than a connection between this core's client and server carries. The client's ids are
+    /// the longest, and the path has not yet grown past the least MTU, so the connection carries
+    /// the ceiling exactly: a change of quinn's overheads or of the derivation shows here.
+    #[tokio::test]
+    async fn a_connection_from_a_client_carries_a_datagram_of_the_ceiling_whole() {
+        let listener =
+            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &Credential::generate(), None, IDLE).expect("a listener");
+        let mut config = EndpointConfig::default();
+        config.cid_generator(|| Box::new(RandomConnectionIdGenerator::new(LONGEST_CID_BYTES)));
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a client socket");
+        let mut caller = Endpoint::new(config, None, socket, Arc::new(TokioRuntime)).expect("a client endpoint");
+        caller.set_default_client_config(client_config(&Credential::generate()));
+        let address = listener.local_addr();
+        let (client, server) = tokio::join!(
+            async { caller.connect(address, SERVER_NAME).expect("a connect").await.expect("a connection") },
+            async { listener.accept().await.expect("an attempt").0.await.expect("a connection") },
+        );
+        assert_eq!(server.max_datagram_size(), Some(MAX_DATAGRAM_BYTES));
+
+        let ticker = Ticker { meter: Meter::new(server.clone()), connection: server };
+        let datagram = Bytes::from(vec![7; MAX_DATAGRAM_BYTES]);
+        assert!(ticker.send(datagram.clone()), "the connection is gone");
+        let heard = timeout(IDLE, client.read_datagram()).await.expect("in time").expect("the datagram");
+        assert_eq!(heard, datagram);
     }
 }

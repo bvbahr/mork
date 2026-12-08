@@ -5,7 +5,7 @@ use crate::protocol::MAX_DIGESTS;
 use crate::world::coords::CHUNK_EDGE_METRES;
 
 /// A tick's digests fit one datagram.
-#[allow(clippy::cast_possible_truncation)] // 40
+#[allow(clippy::cast_possible_truncation)] // at most 255, asserted in protocol.rs
 const MAX_DIGESTS_PER_TICK: u32 = MAX_DIGESTS as u32;
 
 /// The fastest tick the tick loop's timer can keep: its resolution is a millisecond.
@@ -117,6 +117,12 @@ pub struct ServerWorldContent {
     /// The most requests the sim takes from the operator's desk in one tick, so that a flood of
     /// edits makes the desk wait and never the tick overrun.
     pub desk_requests_per_tick: u32,
+    /// The most answers the sim starts in a tick. Each seated client may start an equal part of
+    /// them; what is left is shared, round after round, among those that want more. So a lone
+    /// client, or one joining among idle ones, may start all of them, as far as its answer slots
+    /// (`capacity.answers_in_flight`) allow; but players who open their views together would
+    /// otherwise start all of theirs in one tick, which the tick's budget does not hold.
+    pub answers_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
     /// How far around each player the sim holds the world resident for collision, in metres: whole
@@ -139,13 +145,19 @@ pub struct ServerWorldContent {
 }
 
 /// How many whole chunks cover `metres`: what a box reaching that far goes each way from a chunk.
-const fn reach_chunks(metres: u32) -> u32 {
+pub(super) const fn reach_chunks(metres: u32) -> u32 {
     metres.div_ceil(CHUNK_EDGE_METRES)
 }
 
+/// The ring of chunks around the view, on the ground, that a client keeps and the server lets it
+/// follow (D-KFVSEX4SLQPSYIIH): a player pacing over a chunk's border finds what it stepped away
+/// from still held, instead of letting a face of the view go and asking for it again at each step.
+/// Up and down a player crosses borders seldom enough that the room is not worth it there.
+pub(super) const KEPT_RING_METRES: u32 = CHUNK_EDGE_METRES;
+
 /// The chunks in a box that reaches `horizontal_m` and `vertical_m` metres each way around a chunk,
 /// its own included.
-fn chunks_in_reach(horizontal_m: u32, vertical_m: u32) -> u32 {
+pub(super) fn chunks_in_reach(horizontal_m: u32, vertical_m: u32) -> u32 {
     let (across, tall) = (2 * u64::from(reach_chunks(horizontal_m)) + 1, 2 * u64::from(reach_chunks(vertical_m)) + 1);
     u32::try_from(across * across * tall).unwrap_or(u32::MAX)
 }
@@ -157,9 +169,10 @@ impl ServerWorldContent {
     }
 
     /// The chunks a client follows when it sees the whole view: a box of chunks around it, each
-    /// side reaching as many whole chunks as cover the view's metres. At least one, its own.
+    /// side reaching as many whole chunks as cover the view's metres, and the ring it keeps around
+    /// that. At least one, its own.
     pub fn max_subscriptions(&self) -> u32 {
-        chunks_in_reach(self.view_horizontal_m, self.view_vertical_m)
+        chunks_in_reach(self.view_horizontal_m + KEPT_RING_METRES, self.view_vertical_m)
     }
 
     /// How many chunks the sim holds each way around a player, horizontally and vertically.
@@ -168,12 +181,18 @@ impl ServerWorldContent {
         (reach(self.sim_horizontal_m), reach(self.sim_vertical_m))
     }
 
-    /// The columns a client follows when it sees the whole view: those of its chunks, and the ring
-    /// around them that the outermost chunks are lit from.
+    /// The columns a client follows when it sees the whole view: those of the chunks it keeps,
+    /// and the ring around them that the outermost chunks are lit from.
     pub fn max_column_subscriptions(&self) -> u32 {
-        let across = 2 * (u64::from(self.view_horizontal_m.div_ceil(CHUNK_EDGE_METRES)) + 1) + 1;
-        u32::try_from(across * across).unwrap_or(u32::MAX)
+        columns_lighting(self.view_horizontal_m + KEPT_RING_METRES)
     }
+}
+
+/// The chunk columns a box of chunks reaching `horizontal_m` metres each way is lit from: its own
+/// and the ring around them.
+pub(super) fn columns_lighting(horizontal_m: u32) -> u32 {
+    let across = 2 * (u64::from(reach_chunks(horizontal_m)) + 1) + 1;
+    u32::try_from(across * across).unwrap_or(u32::MAX)
 }
 
 /// What the server holds places for. Its memory is sized from these when it starts and never
@@ -195,6 +214,10 @@ pub struct ServerCapacityContent {
     /// Chunk answers one client may have generated or waiting on the wire at once, which ties
     /// generation to the client's link.
     pub answers_in_flight: u32,
+    /// Of those, the answers that may carry a chunk's blocks at once: edited chunks, and chunks
+    /// asked for whole. Each holds a chunk and its encoding while it is built and sent, and most
+    /// answers carry only a chunk's state.
+    pub chunk_answers_in_flight: u32,
     /// Chunks the sim's pool may have waiting for a generation thread at once, so that a player
     /// who walks into new ground never makes the tick generate.
     pub loads_in_flight: u32,
@@ -280,6 +303,8 @@ impl Content for ServerContent {
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
         between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
+        // Each is lent to one answer in flight.
+        within("capacity.chunk_answers_in_flight", capacity.chunk_answers_in_flight, capacity.answers_in_flight)?;
         within("capacity.loads_in_flight", capacity.loads_in_flight, MAX_LOADS_IN_FLIGHT)?;
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
@@ -293,6 +318,8 @@ impl Content for ServerContent {
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.column_digests_per_tick", world.column_digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.desk_requests_per_tick", world.desk_requests_per_tick, MAX_QUEUE_DEPTH)?;
+        // Each seat's part of it is at least an answer, so no client waits on the others.
+        between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
         between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_VIEW_METRES)?;
         between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_VIEW_METRES)?;
@@ -345,14 +372,15 @@ mod tests {
             r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
                 "view_vertical_m": 0,
                 "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
-                "desk_requests_per_tick": 4, "stream_kbit_per_s": {kbit},
+                "desk_requests_per_tick": 4, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
                 "sim_horizontal_m": 8, "sim_vertical_m": 16, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest_horizontal_m": 64, "interest_vertical_m": 16}}"#
         )
     }
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
-        "answers_in_flight": 4, "loads_in_flight": 4, "operator_requests": 4, "actors": 4, "characters": 4}"#;
+        "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
+        "actors": 4, "characters": 4}"#;
 
     const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4, "keep_character_after_s": 600}"#;
 
@@ -385,6 +413,9 @@ mod tests {
         assert!(checked("outbox", 4) && !checked("outbox", 3), "a tick sends three datagrams and an edit one");
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
+        assert!(!checked("answers_in_flight", 1), "fewer answers than may carry blocks");
+        assert!(checked("chunk_answers_in_flight", 4) && !checked("chunk_answers_in_flight", 5));
+        assert!(!checked("chunk_answers_in_flight", 0));
         assert!(checked("loads_in_flight", 1) && !checked("loads_in_flight", 0));
         assert!(checked("operator_requests", 1) && !checked("operator_requests", 0));
         assert!(checked("characters", 2) && !checked("characters", 1), "every player has a character");
@@ -407,11 +438,11 @@ mod tests {
     #[test]
     fn the_shipped_view_is_followed_whole() {
         let shipped = ServerContent::load(&shipped()).expect("the shipped server content loads");
-        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks.
-        assert_eq!(shipped.world.max_subscriptions(), 33 * 33 * 13);
-        assert_eq!(shipped.world.max_column_subscriptions(), 35 * 35, "the view's columns and the ring around them");
+        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them.
+        assert_eq!(shipped.world.max_subscriptions(), 35 * 35 * 13);
+        assert_eq!(shipped.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
         let near = ServerWorldContent { view_horizontal_m: 1, view_vertical_m: 0, ..shipped.world };
-        assert_eq!(near.max_subscriptions(), 9, "a view reaches whole chunks, and 1 m reaches into the next");
+        assert_eq!(near.max_subscriptions(), 25, "a view reaches whole chunks, and 1 m reaches into the next");
     }
 
     #[test]
@@ -419,7 +450,7 @@ mod tests {
         let digests = MAX_DIGESTS_PER_TICK;
         let checked = |world: String| server(20, 5000, &world).is_ok();
         assert!(checked(world(1, 1, 1, 1)));
-        assert!(checked(world(MAX_EDITED_CHUNKS, 1016, digests, MAX_STREAM_KBIT_PER_S)));
+        assert!(checked(world(MAX_EDITED_CHUNKS, 1008, digests, MAX_STREAM_KBIT_PER_S)), "255 by 255 chunks kept");
         assert!(!checked(world(0, 1, 1, 1)));
         assert!(!checked(world(MAX_EDITED_CHUNKS + 1, 1, 1, 1)));
         assert!(checked(world(1, 0, 1, 1)), "a client may see only the chunk it stands in");
@@ -447,6 +478,9 @@ mod tests {
         assert!(!with("column_digests_per_tick", MAX_DIGESTS_PER_TICK + 1));
         assert!(with("desk_requests_per_tick", 1) && !with("desk_requests_per_tick", 0));
         assert!(!with("desk_requests_per_tick", MAX_QUEUE_DEPTH + 1));
+        assert!(with("answers_per_tick", 2) && with("answers_per_tick", MAX_QUEUE_DEPTH));
+        assert!(!with("answers_per_tick", 1), "every seat starts an answer a tick");
+        assert!(!with("answers_per_tick", MAX_QUEUE_DEPTH + 1));
     }
 
     #[test]

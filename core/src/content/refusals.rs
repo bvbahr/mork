@@ -1,10 +1,7 @@
 use serde::Deserialize;
 
-use super::{Content, Local};
+use super::{Content, Local, check_player_text};
 use crate::protocol::JoinRefusal;
-
-/// The room the client keeps for the text a player is shown for a refusal, its NUL included.
-pub const MORK_REFUSAL_TEXT_BYTES: usize = 256;
 
 /// `refusals.json`: what a player is told for each way a join is refused, so the words are
 /// content and the core only says which refusal it was. Local: each side shows its own player its
@@ -37,16 +34,7 @@ impl Content for RefusalContent {
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
-        for refusal in JoinRefusal::all() {
-            let text = self.text(refusal);
-            // UTF-8, so that a translation is possible; bounded in bytes, as the client's field is.
-            if text.is_empty() || text.len() >= MORK_REFUSAL_TEXT_BYTES || text.chars().any(char::is_control) {
-                return Err(format!(
-                    "the text for {refusal:?} is not 1..{MORK_REFUSAL_TEXT_BYTES} bytes of text without control characters"
-                ));
-            }
-        }
-        Ok(())
+        JoinRefusal::all().into_iter().try_for_each(|refusal| check_player_text(refusal, self.text(refusal)))
     }
 }
 

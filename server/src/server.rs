@@ -16,12 +16,12 @@ use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
-use mork_core::world::worldgen::{Generator, MorkWorldgen};
+use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::block::{Block, Shared};
-use crate::generation;
+use crate::generation::{self, Workshop};
 use crate::lane::Lane;
 use crate::session::serve_session;
 use crate::sim::Sim;
@@ -83,7 +83,7 @@ impl Server {
             return Err(refused(why));
         }
         options.habitus_table.check_for_tick(options.content.tick_hz).map_err(refused)?;
-        let Block { shared, sim, generators } = Block::allocate(&options);
+        let Block { shared, sim, workshops } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
             .thread_name(threads::NETWORK)
@@ -99,8 +99,8 @@ impl Server {
             )?
         };
         let (address, link) = (listener.local_addr(), listener.link_counters());
-        let mut running = Vec::with_capacity(1 + generators.len());
-        if let Err(error) = start_threads(&shared, sim, generators, &mut running) {
+        let mut running = Vec::with_capacity(1 + workshops.len());
+        if let Err(error) = start_threads(&shared, sim, workshops, &mut running) {
             shared.stop();
             for thread in running {
                 drop(thread.join());
@@ -177,14 +177,14 @@ fn snapshot(shared: &Shared, link: &LinkCounters) -> ServerStats {
 fn start_threads(
     shared: &Arc<Shared>,
     sim: Sim,
-    generators: Vec<Generator>,
+    workshops: Vec<Workshop>,
     running: &mut Vec<JoinHandle<()>>,
 ) -> io::Result<()> {
     let sim_shared = shared.clone();
     running.push(spawn(threads::SIM, move || sim.run(&sim_shared))?);
-    for (at, generator) in generators.into_iter().enumerate() {
+    for (at, workshop) in workshops.into_iter().enumerate() {
         let shared = shared.clone();
-        running.push(spawn(&format!("{}-{at}", threads::GENERATION), move || generation::work(&shared, generator))?);
+        running.push(spawn(&format!("{}-{at}", threads::GENERATION), move || generation::work(&shared, workshop))?);
     }
     Ok(())
 }

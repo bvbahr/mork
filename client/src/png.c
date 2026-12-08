@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "platform.h"
+
 static uint32_t crc32_update(uint32_t crc, const uint8_t *bytes, size_t count)
 {
     crc = ~crc;
@@ -105,7 +107,7 @@ bool png_write_rgba_bottom_up(const char *path, const uint8_t *pixels, int width
     size_t raw_count, zlib_count;
     uint8_t *raw = scanlines(pixels, width, height, &raw_count);
     uint8_t *zlib = raw ? zlib_stored(raw, raw_count, &zlib_count) : nullptr;
-    FILE *file = zlib ? fopen(path, "wb") : nullptr;
+    FILE *file = zlib ? open_file(path, "wb") : nullptr;
     if (file != nullptr) {
         static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
         /* 8 bits per channel, truecolour, deflate, adaptive filtering, no interlace. */

@@ -23,7 +23,10 @@ typedef enum {
     VISIT_TRUST,
     VISIT_LISTEN,
     VISIT_LEAVE,
-    VISIT_DONE
+    VISIT_DONE,
+    /* After a join that ended at a changed key, the core forgets the key the player trusted at the
+       address; the visit is done again once it has, or could not. */
+    VISIT_FORGET,
 } VisitStage;
 
 typedef struct Visit {
@@ -38,17 +41,17 @@ typedef struct Visit {
     /* Whether a server new to the player waits for the player's answer (visit_trust), or is
        trusted on first use without a question, as a client nobody watches must. */
     bool asks_trust;
-    /* The chunk the visit looks from, and how many chunks each way it sees. */
+    /* The chunk the visit looks from. */
     int32_t centre[3];
-    uint32_t radius;
     uint64_t deadline_ms;
-    /* When the client asked to connect, for the marks of its first chunk and of when it could
-       play, which is once it holds every chunk its view shows. */
+    /* When the client asked to connect, for the marks of its first chunk, of when it has drawn the
+       near view, and of when it could play, which is once it holds every chunk its view shows. */
     uint64_t connect_ns;
     /* When the player was asked whether to trust the server: the time they take to answer is
        theirs, not the join's, so the marks leave it out. */
     uint64_t asked_ns;
     bool first_chunk;
+    bool near_drawn;
     bool playable;
     /* The session's block, while the client has given it to the core or not yet freed it. */
     void *session_block;
@@ -62,10 +65,13 @@ typedef struct Visit {
     /* The server's key while the player is asked about it, or why it was not trusted; its verdict
        is MorkTrustVerdict_None otherwise. */
     MorkTrust trust;
+    /* Whether the player forgot the key they trusted at the address after it changed, so that the
+       next join asks them afresh. */
+    bool forgotten;
     /* Why the join failed without the server's word; MorkFailure_None when it did not. */
     MorkFailure failure;
-    /* The player's known servers file, which the player mends by hand; empty if its path is too
-       long to hold. */
+    /* The player's known servers file, which the player mends by hand when it is damaged; empty if
+       its path is too long to hold. */
     char known_servers[VISIT_PATH_BYTES];
     int log_count;
     char log[VISIT_LOG_LINES][VISIT_LOG_WIDTH];
@@ -80,6 +86,15 @@ void visit_step(Visit *visit);
 /* The player's answer to whether they trust the server's key: the join goes on, or ends refused.
    Nothing unless the visit is at VISIT_TRUST. */
 void visit_trust(Visit *visit, bool trusted);
+/* Whether the visit ended at a key other than the one the player trusted at the address, and the
+   player may forget that one. */
+bool visit_can_forget(const Visit *visit);
+/* Starts forgetting the key the player trusted at the address, which they do on their operator's
+   word that it changed: the next join asks them whether to trust the key the server offers, as on
+   first use. Only when visit_can_forget. The visit is at VISIT_FORGET until the core is done, or for
+   as long as it would wait on a server, then done again: `forgotten`, or failed for the known servers file (MorkFailure_Pins), which is left
+   as it was. */
+void visit_forget(Visit *visit);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
    while the visit holds no session. A refusal fails the visit. */
 void visit_look_from(Visit *visit, const int32_t chunk[3]);

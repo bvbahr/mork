@@ -7,13 +7,12 @@
 
 use mork_core::build::Build;
 use mork_core::movement::MoveInput;
-
-use crate::lane::Move;
+use mork_core::net::server::Input;
 
 /// How the sim applies one player's inputs, and what it tells the player of them.
 pub(crate) struct Pilot {
     /// Inputs taken and not yet applied, in the order they were made; the first `len`.
-    waiting: Box<[Move]>,
+    waiting: Box<[Input]>,
     len: usize,
     intent: MoveInput,
     /// Ticks since an input was applied.
@@ -55,7 +54,7 @@ impl Pilot {
     /// A pilot that holds at most `room` inputs waiting.
     pub(crate) fn new(room: usize) -> Self {
         Self {
-            waiting: vec![Move::default(); room].into_boxed_slice(),
+            waiting: vec![Input::default(); room].into_boxed_slice(),
             len: 0,
             intent: MoveInput::default(),
             quiet_ticks: 0,
@@ -67,7 +66,7 @@ impl Pilot {
     }
 
     pub(crate) const fn bytes(room: usize) -> usize {
-        room * size_of::<Move>()
+        room * size_of::<Input>()
     }
 
     /// Forgets the player, for the next one to sit here.
@@ -84,7 +83,7 @@ impl Pilot {
     /// Takes an input that reached the sim as tick `now` begins. One too far ahead, or that finds no
     /// room, is refused and its number told; one that is not newer than what was seen is a
     /// repeat, which the ordered stream does not make, and is dropped.
-    pub(crate) fn receive(&mut self, input: Move, now: u64, lead_ticks: u32) -> Received {
+    pub(crate) fn receive(&mut self, input: Input, now: u64, lead_ticks: u32) -> Received {
         if input.seq <= self.newest_seq {
             return Received::Repeat;
         }
@@ -179,13 +178,13 @@ mod tests {
 
     const LEAD: u32 = 4;
 
-    fn forward(seq: u32, tick: u64) -> Move {
-        Move { seq, tick, input: MoveInput { forward: 127, ..MoveInput::default() }, build: None }
+    fn forward(seq: u32, tick: u64) -> Input {
+        Input { seq, tick, input: MoveInput { forward: 127, ..MoveInput::default() }, build: None }
     }
 
     /// An input that breaks the voxel `seq` along x, so that each names its own.
-    fn breaking(seq: u32, tick: u64) -> Move {
-        Move { build: Some(build(seq)), ..forward(seq, tick) }
+    fn breaking(seq: u32, tick: u64) -> Input {
+        Input { build: Some(build(seq)), ..forward(seq, tick) }
     }
 
     fn build(seq: u32) -> Build {
@@ -229,7 +228,7 @@ mod tests {
     fn inputs_apply_in_the_order_they_were_made_whatever_their_ticks() {
         let mut pilot = Pilot::new(8);
         pilot.receive(forward(1, 12), 10, LEAD);
-        let back = Move { input: MoveInput { forward: -127, ..MoveInput::default() }, ..forward(2, 10) };
+        let back = Input { input: MoveInput { forward: -127, ..MoveInput::default() }, ..forward(2, 10) };
         pilot.receive(back, 10, LEAD);
         assert_eq!(intent(&mut pilot, 10), MoveInput::default(), "the second waits for the first");
         assert_eq!(intent(&mut pilot, 12).forward, -127, "and then both apply, the later one standing");

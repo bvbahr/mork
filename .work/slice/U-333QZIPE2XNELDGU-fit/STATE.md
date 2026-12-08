@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-The owner judged the far terrain good and kept 512. The fit worker is fixing the review's five should-fixes and re-measuring joins (lone, eight, one to seven idle). Then merge, push, finalize.
+Fit worker merging origin/main (the trim conflicts in server/tests/scenarios/terrain.rs and world.rs), then CI; then merge to main, finalize, then the overarching review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +43,12 @@ The owner judged the far terrain good and kept 512. The fit worker is fixing the
 - slice/fit at ec843fd (main merged as 259d270, input-stream included; API 14, protocol 11): eight simultaneous joins on powersave read 7.1-18 ms of 8, from about 2,500 answer dispatches in one tick after answers_in_flight went 32 to 256; d769ace capped 128 a client (lone join slowed to 4.57 s), ec843fd shares world.answers_per_tick (512) among seated clients in the tick's rotating order, with a unit test. rob1 powersave at ec843fd: pump p99/max frame 1.30/2.28, unsynced 0.95/2.30, walk 0.19/1.16 ms of 3; eight joins worst tick 1.4-3.5 ms alone (one 9.7 at load 2.9), 4.7 ms in the world run, of 8; terrain GPU p99 5.5/4.8/5.2 ms of 7; GPU total p99 6.8 of 14; frame CPU p99 3.6 of 8; connect-to-playable 3.10-3.24 s of 5; server tick p99 0.72 ms; world 22 of 22; eight walkers tick p99 0.45 ms, 76 kbit/s; server block 34.37 MB, client session block 113.5 MB. Shots near, far, horizon, cave at the tip: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/fit/fit.ask.json. CI dispatch 47924018236: windows passes, linux fails only the edit-cost test that fails on main too (task/green-ci); terrain::an_edit_is_drawn_within_a_few_frames_of_its_arrival flaked twice, passed on rerun. PR #2 was opened before the no-PR rule and closed.
 - Fable review of 12a2917..ec843fd (2026-12-07): merge after fixes, no must-fixes; both merges keep both sides. Should-fixes sent back: share the answer budget among seats that ask, not seated ones (a join to seven idle seated players averages about 174 a tick); bound answers_per_tick below by capacity.players; pin the sharing in the unit test; a dropped serve loses a lent buffer (inherited from main, allocation after freeze); stacked doc comment, allocation test reads cumulative builds.
 - Owner on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/fit/fit.ask.json (2026-12-07): the far terrain reads right in the near, far, horizon and cave shots (criterion 2 judged good: merge it); world.answers_per_tick stays 512.
+- Review fixes at 72892aa (8eae9dd fixes, 80106a8 a world test of one join among seven idle, 72892aa main merged with green-ci): answers shared in two passes (equal parts per seated client, then the remainder in the tick's order to those with more to ask); budget bounded capacity.players..=MAX_QUEUE_DEPTH, let-go wants applied whatever is left; unit test pins total, use and per-asker floor across lone, partly seated and idle cases; deliver returns a lent buffer through a drop guard, proven by a hostile allocation test that fails without it (generation threads allocate 9 times); allocation test counts builds from before the measured spans (it had measured none: clients now ask for the chunks they build in). CI 47935446444 green, linux and windows, 367 of 367. rob1 powersave: lone join connect-to-playable 3.16 s (others 11.3) and 3.34 s (47.6) of 5; pump p99 1.44 ms, max 3.05 ms (one frame) of 3; eight joins tick p99 2.5 ms of 8, all drawn 1.34 s after (others 63.3, world run 1, 23 of 23); join among seven idle 5.26 s against 5.27 s for a lone join of that view. Disturbed by another project's load (others 155-400): connect 4.51 s, one world run aborted on the eight builders' tick at p99 8.2 ms, eight joins up to 10.3 ms at load 4-5. Logs: $MORK_BUILD/db4833954864/deploy/fit-U-333QZIPE2XNELDGU-80106a8ebe/. A Fable re-check of the fixes is running.
+- Owner (2026-12-07): merge as is; the pump's one 3.05 ms frame goes to backlog (B-MR7P4MBYNIWF7MO2).
+- Fable re-check of 8eae9dd..72892aa (2026-12-07): merge after fixes. Must-fix: take_all_asks' second pass (server/src/sim.rs ~585-596) passes a client's unused second share only to clients after it, so started_per_tick(20, [8, 40, 0]) at tick 1 starts 18 while seat 1 still wants 30, and a client out of answer slots strands its share too; repeat the pass until nothing is left or no one wants, add [8, 40, 0] and a slot-limited case. Should-fix: content.rs:495-499 says a lone client is bounded by its slots, not the budget, against the test; 'part' and 'share' mixed; the join-among-idle world test name overclaims (asserts only missed ticks); an unnamed u32::MAX >> 2 in the hostile test. Verified: the drop guard (once, right slot, before the seat is released, no allocation), the content bound, the per-asker floor, the merge resolution.
+- Re-check fixes at 3f2c2b0 (main merged before the trim): the leftover is shared round after round in equal parts among clients that used all of theirs and still want, until none is left or none wants; each round spends or drops a client. Cases: [8,40,0] tick 1 starts [8,12,0] (old 18); budget 20, 20 slots, [40,0,40,40] tick 3 starts [8,0,6,6] (old 19); lone client with 4 slots starts 4. Content doc 'as far as its answer slots allow'; 'part' throughout sim.rs; world test renamed a_join_among_seven_idle_players_misses_no_tick; AMPLE_WINDOW named, Stalled renamed Unread. CI 47940394282 green, 367/367. No re-measure: no measured case leaves a part unused while another wants. Budget rule's final wording for the decision is in the worker's report (lead keeps it for finalize).
+- Main merged into slice/fit as b3a1f58 (conflicts in terrain.rs and world.rs kept both sides); CI 47942241138 green, 367 tests. Merging into main (now with identity's follow-ups) conflicted on MORK_API_VERSION (identity 12, fit 14, from 11): merged API is 15, and fit's content-set pump limits replace EVENTS_PER_PUMP. Merge commit on branch merge/fit, CI 47943854414 running; main moves to it when green.
+- merge/fit CI: 47943854414 suite 122 s of 120 and re-run 47946857945 suite 126 s, both with 372/372 tests passing (Rust step 69 s) and windows green: the merged suite sits just over its budget. Held on the owner's budget call (/home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-08-startup-budget.ask.json, suite-budget-variance).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -74,8 +80,10 @@ The owner judged the far terrain good and kept 512. The fit worker is fixing the
 - [ ] backlog: (perf) a seat that finishes early in the tick's order leaves its share of answers unused that tick; pass it on
 - [ ] backlog: launch-to-first-frame 4.3-5.2 s against 3 s on rob1, mostly the Radeon's cold wake (L-QJRSJPSAI3AV32QW)
 - [ ] perf: both open items closed on powersave (pump p99 at most 1.30 ms of 3, eight joins' worst tick 4.7 ms of 8 in the world run); terrain GPU 4.8-5.5 of 7; gap: launch-to-first-frame is the GPU's cold wake, backlogged
+- [ ] backlog: (perf) the pump's one-frame 3.05 ms spike: recorded as B-MR7P4MBYNIWF7MO2
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 approach: four vertices a quad as an instanced strip, then coarse cells of 2 and 4 voxels past 48 m and 96 m; a coarse cell is solid if any voxel in it is, and a face toward another chunk is hidden only by that chunk's real voxels, so levels cannot crack
+- 2026-12-08 phase execute → finalize

@@ -4,16 +4,24 @@ local ids = import '../packs.libsonnet';
   "net_threads": 1,
   "worker_threads": 2,
   "window": { "width": 1280, "height": 720 },
-  "visit": { "ticks": 20, "timeout_ms": 30000, "chunks": { "centre": [0, 1, 0], "radius": 6 } },
+  "visit": { "ticks": 20, "timeout_ms": 30000, "centre": [0, 1, 0] },
   "world": {
-    "resident_chunks": 2240,
+    "view": { "horizontal_m": 128, "vertical_m": 48, "coarse_beyond_m": [48, 96] },
     "spare_slots": 64,
     "actors": 3,
     "remote_actors": 16,
     "remote_blend_per_second": 12,
     "remote_carry_ms": 250,
-    "columns": 225,
-    "mesh_pages": 12288
+    "mesh_pages_per_column": [72, 21, 13]
   },
-  "controls": { "full_turn_ms": 2850, "place_block": ids.buildingBlocks + ":brick" }
+  "controls": { "full_turn_ms": 2850, "place_block": ids.buildingBlocks + ":brick" },
+  "pump": {
+    "events": 256,
+    "completions": 256,
+    "view_changes": 128,
+    "view_looks": 4096,
+    "held_looks": 4096,
+    "mesh_looks": 512,
+    "retries": 256
+  }
 }

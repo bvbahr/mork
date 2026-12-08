@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
+use crate::content::{MAX_VIEW_CHANGES_PER_PUMP, MorkPumpLimits};
 use crate::inbox::Parcel;
 use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
@@ -40,23 +41,19 @@ use crate::session::{
     TopsChanged,
 };
 use crate::shared::{Command, Event, Shared};
-use crate::stack::Stack;
+use crate::stack::{Stack, Worklist};
 use crate::workers::Pool;
 use crate::world::block::MorkBlockId;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
 };
-use crate::world::mesh::Quad;
+use crate::world::mesh::{COARSE_LEVELS, Quad};
 use crate::world::sky::{ColumnEdit, ColumnState, Heights, SEEDED, decode_heights, heights_hash};
 use crate::world::store::{ChunkState, EditEvent};
 use crate::world::table::{self, PosTable};
 use crate::world::{ChunkPos, ColumnPos, VoxelPos, VoxelWidth};
 
-/// Completions taken per pump: bounded synchronous work.
-const COMPLETIONS_PER_PUMP: usize = 64;
-/// Chunks wanted or let go per pump as the window follows the view, for the same reason.
-const VIEW_CHANGES_PER_PUMP: usize = 32;
 const NO_ENTRY: u32 = u32::MAX;
 /// Edits of one chunk that may wait for the job in front of them. A chunk edited more often than
 /// that between two jobs is fetched whole, which is the repair for any other gap too.
@@ -76,6 +73,11 @@ pub struct MorkWorldStats {
     pub view_chunks: u32,
     pub view_resident: u32,
     pub view_meshed: u32,
+    /// The same for the chunks of the view meshed voxel by voxel, the nearest: the ground a player
+    /// stands, walks and digs on, before the distance around it.
+    pub near_chunks: u32,
+    pub near_resident: u32,
+    pub near_meshed: u32,
     /// Chunks the client has let go.
     pub chunks_let_go: u64,
     /// Jobs whose chunk or column was let go while they were under way: work the workers were
@@ -183,12 +185,47 @@ struct Drawing {
     mesh: Option<Mesh>,
     /// The mesh slot of the job meshing it.
     job: Option<u32>,
+    /// How coarse the mesh last asked for is, drawn or still being made.
+    level: u8,
     /// What is drawn is not the chunk and its neighbours as held.
     due: bool,
     /// The entry is in the list to be meshed.
     listed: bool,
-    /// The entry is in the list of those waiting for a column's tops.
+    /// The chunk waits for a column's tops, which list it when they are found.
     awaits_columns: bool,
+}
+
+/// What one chunk adds to the counts of what the view holds (`MorkWorldStats`), as last counted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Tally {
+    view_resident: u32,
+    view_meshed: u32,
+    near_resident: u32,
+    near_meshed: u32,
+}
+
+impl Tally {
+    const NONE: Self = Self { view_resident: 0, view_meshed: 0, near_resident: 0, near_meshed: 0 };
+
+    /// What the chunk at `pos` adds, held or not and meshed as it is held or not, to the counts of `view`.
+    fn of(view: &View, pos: ChunkPos, resident: bool, meshed: bool) -> Self {
+        let (seen, near) = (view.holds(pos), view.level(pos) == 0);
+        let count = |part: bool, of: bool| u32::from(part && of);
+        Self {
+            view_resident: count(seen, resident),
+            view_meshed: count(seen, meshed),
+            near_resident: count(seen && near, resident),
+            near_meshed: count(seen && near, meshed),
+        }
+    }
+
+    /// Takes `before` out of `stats` and puts this in.
+    fn replace_in(self, before: Self, stats: &mut MorkWorldStats) {
+        stats.view_resident = stats.view_resident - before.view_resident + self.view_resident;
+        stats.view_meshed = stats.view_meshed - before.view_meshed + self.view_meshed;
+        stats.near_resident = stats.near_resident - before.near_resident + self.near_resident;
+        stats.near_meshed = stats.near_meshed - before.near_meshed + self.near_meshed;
+    }
 }
 
 /// Where a column's heights are in being fetched.
@@ -225,6 +262,9 @@ struct Column {
     life: Life,
     /// How many of the chunks wanted are lit from the column.
     wanted_by: u16,
+    /// The lowest and highest chunk the record was wanted for since it was made: every chunk lit
+    /// from it lies between, which bounds the chunks a change to its tops is looked for in.
+    lit: (i32, i32),
     /// The newest state the server has told this client of.
     server: Option<ColumnState>,
     /// The state of the heights the client holds; `None` until the server's answer is taken.
@@ -241,14 +281,15 @@ struct Column {
 }
 
 impl Column {
-    const FREE: Self = Self { life: Life::Free, wanted_by: 0, ..Self::new(ColumnPos::new(0, 0)) };
+    const FREE: Self = Self { life: Life::Free, wanted_by: 0, ..Self::new(ColumnPos::new(0, 0), 0) };
 
-    /// The record of a column a first chunk wants.
-    const fn new(pos: ColumnPos) -> Self {
+    /// The record of a column a first chunk, at height `y` in chunks, wants.
+    const fn new(pos: ColumnPos, y: i32) -> Self {
         Self {
             pos,
             life: Life::Wanted,
             wanted_by: 1,
+            lit: (y, y),
             server: None,
             held: None,
             fetch: Fetch::Idle,
@@ -309,11 +350,15 @@ struct Entry {
     /// The column records of the neighbouring chunk columns, by `light::neighbour_column`.
     columns: [u32; NEIGHBOUR_COLUMNS],
     drawing: Drawing,
+    /// What the chunk adds to the counts of what the view holds, and which of the views it was
+    /// counted in: a count of a view since moved from is in the counts no more.
+    counted: Tally,
+    counted_in: u32,
 }
 
 impl Entry {
-    /// An entry that is no chunk's, which the tables' `places` say of it. What says which lists the entry is in stays as it was: the
-    /// lists hold the entry, whichever chunk's it is.
+    /// An entry that is no chunk's, which the tables' `places` say of it. What says whether the
+    /// entry is listed to be meshed stays as it was: the list holds the entry, whichever chunk's it is.
     const fn vacant(drawing: Drawing) -> Self {
         Self {
             pos: ChunkPos::new(0, 0, 0),
@@ -330,10 +375,13 @@ impl Entry {
             drawing: Drawing {
                 mesh: None,
                 job: None,
+                level: 0,
                 due: false,
                 listed: drawing.listed,
-                awaits_columns: drawing.awaits_columns,
+                awaits_columns: false,
             },
+            counted: Tally::NONE,
+            counted_in: 0,
         }
     }
 
@@ -369,43 +417,100 @@ pub enum WantError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooWide;
 
+/// `COARSE_LEVELS`, by the name the C API's header gives it.
+pub const MORK_COARSE_LEVELS: usize = COARSE_LEVELS;
+
+/// How far a client sees, in chunks each way from the one it looks from: a box, wider than it is
+/// tall, since the ground reaches farther than what lies above and below it (D-CBCY4M2MH23FPM7A).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkViewShape {
+    pub horizontal: u32,
+    pub vertical: u32,
+    /// How many chunks out each step coarser begins, nearest first: a chunk farther than that
+    /// from the one looked from is meshed that step coarser, or a later one.
+    pub coarse_beyond: [u32; MORK_COARSE_LEVELS],
+}
+
+impl MorkViewShape {
+    /// A view that reaches `radius` chunks every way, all of it meshed voxel by voxel.
+    pub const fn cube(radius: u32) -> Self {
+        Self { horizontal: radius, vertical: radius, coarse_beyond: [u32::MAX; COARSE_LEVELS] }
+    }
+
+    /// The chunks and the columns a session must have room for to hold the view; `None` past
+    /// what a count can say.
+    fn room(self) -> Option<(u64, u64)> {
+        let across = 2 * u64::from(self.horizontal) + 1;
+        let tall = 2 * u64::from(self.vertical) + 1;
+        Some((across.checked_pow(2)?.checked_mul(tall)?, (across + 2).checked_pow(2)?))
+    }
+}
+
 /// Where the client looks from and how far, and how far the window has come in following it.
 #[derive(Clone, Copy)]
 struct View {
     centre: ChunkPos,
-    /// How many chunks each way from the centre's the window reaches.
-    radius: i32,
-    /// The chunks of the window that lie in the world.
+    /// How many chunks each way from the centre's the window reaches, on the ground and up and down.
+    horizontal: i32,
+    vertical: i32,
+    coarse_beyond: [u32; COARSE_LEVELS],
+    /// The chunks of the window that lie in the world, and those of them meshed voxel by voxel.
     chunks: u32,
+    near: u32,
     /// The next chunk of the window to look at: its ring around the centre, and its place in the
-    /// cube that ring bounds.
+    /// part of the window that ring bounds.
     ring: i32,
     at: i32,
 }
 
 impl View {
-    /// How many chunks `pos` is from the centre, the way the window's reach is counted.
+    /// How many chunks `pos` is from the centre: the ring around the centre it lies on.
     fn distance(&self, pos: ChunkPos) -> i32 {
         let ChunkPos { x, y, z } = self.centre;
         (pos.x - x).abs().max((pos.y - y).abs()).max((pos.z - z).abs())
     }
 
+    /// How coarse the chunk at `pos` is meshed: 0 is voxel by voxel.
+    fn level(&self, pos: ChunkPos) -> u8 {
+        self.level_at(self.distance(pos).unsigned_abs())
+    }
+
+    fn level_at(&self, distance: u32) -> u8 {
+        self.coarse_beyond.iter().map(|&beyond| u8::from(distance > beyond)).sum()
+    }
+
+    /// How coarse the chunk at `pos`, drawn at `drawn`, is meshed from now on: it keeps its level
+    /// until it is a whole chunk past the border of it, so a player pacing over a chunk's border
+    /// does not have the chunks along each border of the levels meshed anew at every step.
+    fn level_keeping(&self, pos: ChunkPos, drawn: u8) -> u8 {
+        let distance = self.distance(pos).unsigned_abs();
+        let (nearer, farther) = (self.level_at(distance.saturating_sub(1)), self.level_at(distance.saturating_add(1)));
+        if (nearer..=farther).contains(&drawn) { drawn } else { self.level_at(distance) }
+    }
+
     fn holds(&self, pos: ChunkPos) -> bool {
-        self.distance(pos) <= self.radius
+        let ChunkPos { x, y, z } = self.centre;
+        (pos.x - x).abs().max((pos.z - z).abs()) <= self.horizontal && (pos.y - y).abs() <= self.vertical
     }
 
     /// The window's chunks from where the walk of them stands, nearest ring first; it ends when
     /// the window has been walked whole.
     fn next(&mut self) -> Option<ChunkPos> {
-        while self.ring <= self.radius {
-            let edge = 2 * self.ring + 1;
-            while self.at < edge * edge * edge {
+        while self.ring <= self.horizontal.max(self.vertical) {
+            // The ring's part of the window: no wider or taller than the window is.
+            let (wide, tall) = (self.ring.min(self.horizontal), self.ring.min(self.vertical));
+            let (across, up) = (2 * wide + 1, 2 * tall + 1);
+            while self.at < across * across * up {
                 let at = self.at;
-                self.at += 1;
-                let (x, y, z) = (at % edge - self.ring, at / edge % edge - self.ring, at / (edge * edge) - self.ring);
+                let (x, z, y) = (at % across - wide, at / across % across - wide, at / (across * across) - tall);
                 if x.abs().max(y.abs()).max(z.abs()) == self.ring {
+                    self.at += 1;
                     return Some(ChunkPos::new(self.centre.x + x, self.centre.y + y, self.centre.z + z));
                 }
+                // Off the ring, the rest of the row meets it at its far end at most.
+                let row_end = at - x + wide;
+                self.at = if wide == self.ring { row_end } else { row_end + 1 };
             }
             (self.ring, self.at) = (self.ring + 1, 0);
         }
@@ -415,6 +520,42 @@ impl View {
     /// Makes the chunk `next` gave last the one it gives again.
     fn back(&mut self) {
         self.at -= 1;
+    }
+}
+
+/// The farthest of the chunks offered, as many as it keeps, by their distance from a view, nearest
+/// of them first.
+struct Farthest {
+    chunks: [(i32, ChunkPos); MAX_VIEW_CHANGES_PER_PUMP as usize],
+    keeps: usize,
+    len: usize,
+}
+
+impl Farthest {
+    /// Keeping at least one, and no more than there is room for.
+    fn keeping(keeps: u32) -> Self {
+        let keeps = (keeps as usize).clamp(1, MAX_VIEW_CHANGES_PER_PUMP as usize);
+        Self { chunks: [(0, ChunkPos::new(0, 0, 0)); MAX_VIEW_CHANGES_PER_PUMP as usize], keeps, len: 0 }
+    }
+
+    fn offer(&mut self, distance: i32, pos: ChunkPos) {
+        if self.len == self.keeps {
+            if distance <= self.chunks[0].0 {
+                return;
+            }
+            self.chunks.copy_within(1..self.len, 0);
+            self.len -= 1;
+        }
+        let at = self.chunks[..self.len].partition_point(|&(kept, _)| kept <= distance);
+        self.chunks.copy_within(at..self.len, at + 1);
+        self.chunks[at] = (distance, pos);
+        self.len += 1;
+    }
+
+    /// The farthest chunk kept, which is kept no longer.
+    fn pop(&mut self) -> Option<ChunkPos> {
+        self.len = self.len.checked_sub(1)?;
+        Some(self.chunks[self.len].1)
     }
 }
 
@@ -446,12 +587,15 @@ pub struct Tables<'a> {
     /// The heights the server's edits made of each column's tops, by the column's record; the
     /// copy that is the replica's own, which a job is given a copy of when it is requested.
     heights: &'a mut [Heights],
-    /// Entries that may be due a mesh, looked at by the next advance; each at most once.
+    /// Entries that may be due a mesh, looked at once those listed before them are; each at most once.
     to_mesh: Stack<'a, u32>,
-    /// The entries an advance is looking at, which were `to_mesh` when it began.
+    /// The entries being looked at for a mesh, which were `to_mesh` when the look at them began.
     meshing: Stack<'a, u32>,
-    /// Entries waiting for a column's tops before they can be meshed; each at most once.
-    waiting_for_columns: Stack<'a, u32>,
+    /// Entries and column records whose work found no slot or no room in a queue, to be tried again.
+    retry_entries: Worklist<'a>,
+    retry_columns: Worklist<'a>,
+    /// Entries whose mesh found no free pages, to be meshed again once pages are given back.
+    out_of_pages: Worklist<'a>,
     pages: PageList<'a>,
 }
 
@@ -478,7 +622,9 @@ impl<'a> Tables<'a> {
             heights: arena.slice(columns, [SEEDED; AREA])?,
             to_mesh: Stack::new(arena, chunks, 0)?,
             meshing: Stack::new(arena, chunks, 0)?,
-            waiting_for_columns: Stack::new(arena, chunks, 0)?,
+            retry_entries: Worklist::new(arena, chunks)?,
+            retry_columns: Worklist::new(arena, columns)?,
+            out_of_pages: Worklist::new(arena, chunks)?,
             pages: PageList::new(arena, spec.mesh_pages)?,
         })
     }
@@ -495,12 +641,21 @@ pub struct Replica {
     api: ApiSide,
     terrain_seed: u64,
     tables: Tables<'static>,
+    limits: MorkPumpLimits,
     /// Where the client looks from, once it has said.
     view: Option<View>,
+    /// How many times the view has moved, which names the view each entry was last counted in.
+    views: u32,
+    /// The entry looked at next once the view has moved, and how many are left to look at: each
+    /// is looked at once after the view last moved, a bounded few each pump.
+    next_held_look: usize,
+    held_looks_left: usize,
+    /// The next of `meshing` to look at.
+    next_to_mesh: usize,
+    /// Pages were given back since a mesh last found none.
+    pages_freed: bool,
     /// Column records the server was told are let go, which jobs still read or write.
     dying_columns: usize,
-    /// Some work found no slot or queue room, and is tried again at the next pump.
-    deferred: bool,
     /// The session is being given back: its jobs are cancelled and nothing new starts.
     ending: bool,
     stats: MorkWorldStats,
@@ -518,14 +673,15 @@ enum NotMeshed {
 }
 
 impl Replica {
-    /// The replica of the session `api` is the handle of, which was set up for `spec`, counting how
-    /// soon its edits show in `edits_shown`.
+    /// The replica of the session `api` is the handle of, which was set up for `spec`, doing no
+    /// more in a pump than `limits` say, counting how soon its edits show in `edits_shown`.
     pub fn new(
         shared: &'static Shared,
         pool: &'static Pool,
         api: ApiSide,
         terrain_seed: u64,
         spec: &MorkSessionSpec,
+        limits: MorkPumpLimits,
         edits_shown: &'static Histogram,
     ) -> Self {
         let tables = Tables::lay(&api.tables_arena(), spec).expect("the session's layout measured the tables");
@@ -535,31 +691,51 @@ impl Replica {
             api,
             terrain_seed,
             tables,
+            limits,
             view: None,
+            views: 0,
+            next_held_look: 0,
+            held_looks_left: 0,
+            next_to_mesh: 0,
+            pages_freed: false,
             dying_columns: 0,
-            deferred: false,
             ending: false,
             stats: MorkWorldStats::default(),
             edits_shown,
         }
     }
 
+    /// What the replica holds and has done. What the view holds is counted as chunks change, and
+    /// from none again over the pumps after the view moves, as each chunk is looked at: it is
+    /// never more than the view holds.
     pub fn stats(&self) -> MorkWorldStats {
-        let mut stats = MorkWorldStats {
+        let (view_chunks, near_chunks) = self.view.map_or((0, 0), |view| (view.chunks, view.near));
+        MorkWorldStats {
             pages_live: u32::try_from(self.tables.pages.live_count()).expect("pages are u32"),
+            view_chunks,
+            near_chunks,
             ..self.stats
-        };
-        if let Some(view) = self.view {
-            stats.view_chunks = view.chunks;
-            let places = self.tables.places.iter().zip(self.tables.entries.iter());
-            for (_, entry) in places.filter(|(place, _)| place.is_some_and(|pos| view.holds(pos))) {
-                let Some(held) = entry.resident else { continue };
-                stats.view_resident += 1;
-                stats.view_meshed +=
-                    u32::from(entry.drawing.mesh.is_some_and(|mesh| mesh.version == held.state.version));
-            }
         }
-        stats
+    }
+
+    /// Counts the chunk of the entry at `index` anew in what the view holds: none for an entry
+    /// that is no chunk's.
+    fn recount(&mut self, index: usize) {
+        let entry = &self.tables.entries[index];
+        let now = match (self.view, self.tables.places[index]) {
+            (Some(view), Some(pos)) => {
+                let meshed = entry
+                    .resident
+                    .is_some_and(|held| entry.drawing.mesh.is_some_and(|mesh| mesh.version == held.state.version));
+                Tally::of(&view, pos, entry.resident.is_some(), meshed)
+            }
+            _ => Tally::NONE,
+        };
+        let entry = &mut self.tables.entries[index];
+        let before = std::mem::replace(&mut entry.counted, now);
+        let before =
+            if std::mem::replace(&mut entry.counted_in, self.views) == self.views { before } else { Tally::NONE };
+        now.replace_in(before, &mut self.stats);
     }
 
     /// Asks for the chunk and its edits from now on. A chunk already wanted is wanted still.
@@ -593,7 +769,7 @@ impl Replica {
             }
         }
         neighbours[neighbour(0, 0, 0)] = index;
-        let columns = std::array::from_fn(|c| self.column(column_at(c)));
+        let columns = std::array::from_fn(|c| self.column(column_at(c), pos.y));
         self.tables.by_pos.insert(pos, index).expect("the index has room for every entry");
         self.tables.places[index as usize] = Some(pos);
         let entry = &mut self.tables.entries[index as usize];
@@ -611,6 +787,7 @@ impl Replica {
         }
         self.tables.by_pos.remove(pos);
         self.tables.places[index] = None;
+        self.recount(index);
         let entry = &mut self.tables.entries[index];
         let entry = std::mem::replace(entry, Entry::vacant(entry.drawing));
         if let Some((parcel, _)) = entry.parcel {
@@ -662,29 +839,75 @@ impl Replica {
     /// Says where the client looks from, and how many chunks each way it sees: the window follows,
     /// a bounded part of the way each pump. A client that looks from somewhere leaves wanting and
     /// letting go to the replica.
-    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) -> Result<(), TooWide> {
-        let edge = 2 * u64::from(radius) + 1;
-        let fits =
-            edge.pow(3) <= self.tables.entries.len() as u64 && (edge + 2).pow(2) <= self.tables.columns.len() as u64;
-        let radius = i32::try_from(radius).ok().filter(|_| fits).ok_or(TooWide)?;
-        if self.view.is_some_and(|view| view.centre == centre && view.radius == radius) {
+    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) -> Result<(), TooWide> {
+        let fits = shape.room().is_some_and(|(chunks, columns)| {
+            chunks <= self.tables.entries.len() as u64 && columns <= self.tables.columns.len() as u64
+        });
+        let reach = |chunks: u32| i32::try_from(chunks).ok().filter(|_| fits).ok_or(TooWide);
+        let (horizontal, vertical) = (reach(shape.horizontal)?, reach(shape.vertical)?);
+        let coarse_beyond = shape.coarse_beyond;
+        if self.view.is_some_and(|view| {
+            (view.centre, view.horizontal, view.vertical, view.coarse_beyond)
+                == (centre, horizontal, vertical, coarse_beyond)
+        }) {
             return Ok(());
         }
-        let mut view = View { centre, radius, chunks: 0, ring: 0, at: 0 };
-        let mut walk = view;
-        view.chunks = u32::try_from(std::iter::from_fn(|| walk.next()).filter(|pos| pos.in_world()).count())
-            .expect("the window fits the entries");
-        self.view = Some(view);
+        // The level-0 part of the view is the box its first distance bounds.
+        let near = |reach: i32| reach.min(i32::try_from(coarse_beyond[0]).unwrap_or(i32::MAX));
+        let chunks = centre.chunks_in_world_around(horizontal, vertical);
+        let near = centre.chunks_in_world_around(near(horizontal), near(vertical));
+        self.view = Some(View { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0 });
+        // Each entry's count is of the view moved from until it is looked at.
+        self.views = self.views.wrapping_add(1);
+        let stats = &mut self.stats;
+        (stats.view_resident, stats.view_meshed, stats.near_resident, stats.near_meshed) = (0, 0, 0, 0);
+        self.held_looks_left = self.tables.entries.len();
         Ok(())
+    }
+
+    /// Looks at the next of the chunks held since the view moved, as many as a pump may: each is
+    /// meshed at the level the view keeps it at, and counted in what the view holds.
+    fn look_again(&mut self) {
+        let Some(view) = self.view else { return };
+        let looks = self.held_looks_left.min(self.limits.held_looks as usize);
+        for _ in 0..looks {
+            let index = self.next_held_look;
+            self.next_held_look = (index + 1) % self.tables.entries.len();
+            if self.tables.places[index].is_some() {
+                self.relevel(&view, index);
+                self.recount(index);
+            }
+        }
+        self.held_looks_left -= looks;
+    }
+
+    /// The chunk at `index` is due a mesh if its mesh is of another level than `view` keeps it at.
+    /// Its neighbours keep theirs, as no mesh depends on how coarse the chunks around it are drawn.
+    fn relevel(&mut self, view: &View, index: usize) {
+        let entry = &self.tables.entries[index];
+        let drawing = entry.drawing;
+        if entry.resident.is_none() || drawing.level == view.level_keeping(entry.pos, drawing.level) {
+            return;
+        }
+        // A chunk none of whose voxels shows a face shows none coarser either.
+        let shows_nothing = drawing.level == 0
+            && drawing.job.is_none()
+            && drawing.mesh.is_some_and(|mesh| self.api.mesh(mesh.slot).quads == 0);
+        if (drawing.mesh.is_some() || drawing.job.is_some()) && !shows_nothing {
+            self.tables.entries[index].drawing.due = true;
+            self.list(u32::try_from(index).expect("the window is small"));
+        }
     }
 
     /// Takes the window a bounded step towards the view: wants the nearest chunks of it not yet
     /// wanted, and makes room for them by letting go the chunk farthest outside it.
     fn follow_view(&mut self) {
         let Some(mut view) = self.view else { return };
-        let mut changes = 0;
-        while changes < VIEW_CHANGES_PER_PUMP {
+        let (mut changes, mut looks) = (0, 0);
+        let mut outside = None;
+        while changes < self.limits.view_changes && looks < self.limits.view_looks {
             let Some(pos) = view.next() else { break };
+            looks += 1;
             if !pos.in_world() || self.entry_of(pos).is_some() {
                 continue;
             }
@@ -695,7 +918,14 @@ impl Replica {
                     // Records on their way to being free make the room without another chunk let go.
                     let room_is_coming = !self.tables.free_entries.is_empty()
                         && self.tables.free_columns.len() + self.dying_columns >= NEIGHBOUR_COLUMNS;
-                    if room_is_coming || !self.let_go_farthest(&view) {
+                    if room_is_coming {
+                        break;
+                    }
+                    // Nothing comes outside the window while it is followed, so one look finds
+                    // all the chunks this pump may let go.
+                    let outside = outside.get_or_insert_with(|| self.farthest_outside(&view));
+                    let Some(farthest) = outside.pop() else { break };
+                    if self.unwant(farthest).is_err() {
                         break;
                     }
                     changes += 1;
@@ -709,24 +939,27 @@ impl Replica {
         self.view = Some(view);
     }
 
-    /// Lets go the wanted chunk farthest outside the view's window; false when there is none, or
-    /// the server cannot be told yet.
-    fn let_go_farthest(&mut self, view: &View) -> bool {
-        let outside = self.tables.places.iter().flatten().filter(|&&pos| !view.holds(pos));
-        let Some(&farthest) = outside.max_by_key(|&&pos| view.distance(pos)) else { return false };
-        self.unwant(farthest).is_ok()
+    /// The wanted chunks farthest outside the view's window, as many as a pump may let go.
+    fn farthest_outside(&self, view: &View) -> Farthest {
+        let mut farthest = Farthest::keeping(self.limits.view_changes);
+        for &pos in self.tables.places.iter().flatten().filter(|&&pos| !view.holds(pos)) {
+            farthest.offer(view.distance(pos), pos);
+        }
+        farthest
     }
 
-    /// The record of the chunk column at `pos`, made and its heights asked for if it is new.
-    fn column(&mut self, pos: ColumnPos) -> u32 {
+    /// The record of the chunk column at `pos`, for a chunk at height `y` in chunks lit from it,
+    /// made and its heights asked for if it is new.
+    fn column(&mut self, pos: ColumnPos, y: i32) -> u32 {
         if let Some(column) = self.tables.column_of.get(pos.key()) {
             let record = &mut self.tables.columns[column as usize];
             record.wanted_by += 1;
             record.life = Life::Wanted;
+            record.lit = (record.lit.0.min(y), record.lit.1.max(y));
             return column;
         }
         let column = self.tables.free_columns.pop().expect("the chunk's new columns were seen to have records");
-        self.tables.columns[column as usize] = Column::new(pos);
+        self.tables.columns[column as usize] = Column::new(pos, y);
         self.tables.heights[column as usize] = [SEEDED; AREA];
         self.tables.column_of.insert(pos.key(), column).expect("the index has room for every record");
         self.reconcile_column(column as usize);
@@ -741,7 +974,7 @@ impl Replica {
             return;
         }
         if !self.shared.send_command(Command::UnwantColumn(record.pos)) {
-            self.deferred = true;
+            self.tables.retry_columns.put(column);
             return;
         }
         record.life = Life::Dying;
@@ -779,7 +1012,7 @@ impl Replica {
                 self.stats.column_refetches += 1;
             }
         } else {
-            self.deferred = true;
+            self.tables.retry_columns.put(u32::try_from(index).expect("columns are u32"));
         }
     }
 
@@ -800,7 +1033,7 @@ impl Replica {
             (column.pending, column.inflight) = (None, true);
         } else {
             self.api.unrequest(task);
-            self.deferred = true;
+            self.tables.retry_columns.put(record);
         }
     }
 
@@ -894,6 +1127,7 @@ impl Replica {
             | Event::Trust(_)
             | Event::Closed
             | Event::Replaced
+            | Event::Forgotten
             | Event::Failed(_) => {}
         }
     }
@@ -1145,21 +1379,26 @@ impl Replica {
             self.tables.entries[index].asked_full = true;
             self.stats.refetches += 1;
         } else {
-            self.deferred = true;
+            self.retry(index);
         }
     }
 
-    /// Gives `job` a free slot and a worker; false, with the work marked to be tried again, when
+    /// Lists the entry's work, which found no room, to be tried again.
+    fn retry(&mut self, index: usize) {
+        self.tables.retry_entries.put(u32::try_from(index).expect("the window is small"));
+    }
+
+    /// Gives `job` a free slot and a worker; false, with the work listed to be tried again, when
     /// there is no slot or the queue is full. `edit` is the edit a job of one builds.
     fn request(&mut self, index: usize, job: &Job, edit: Option<Queued>) -> bool {
         let Some(slot) = self.tables.free_slots.pop() else {
-            self.deferred = true;
+            self.retry(index);
             return false;
         };
         if !self.api.request_chunk(slot, job, clock::now_ns()) || !self.pool.submit(Task::Chunk(slot)) {
             self.api.unrequest(Task::Chunk(slot));
             self.tables.free_slots.push(slot);
-            self.deferred = true;
+            self.retry(index);
             return false;
         }
         if job.kind == JobKind::Edit {
@@ -1172,10 +1411,10 @@ impl Replica {
         true
     }
 
-    /// Takes what the workers have finished, meshes what is due, and tries again what was
-    /// deferred. Bounded.
+    /// Takes what the workers have finished, tries again what found no room, follows the view and
+    /// meshes what is due, each as far as a pump may.
     pub fn advance(&mut self) {
-        for _ in 0..COMPLETIONS_PER_PUMP {
+        for _ in 0..self.limits.completions {
             let Some(task) = self.pool.next_done() else { break };
             match task {
                 Task::Chunk(slot) => self.complete(slot),
@@ -1183,39 +1422,65 @@ impl Replica {
                 Task::Column(column) => self.complete_column(column),
             }
         }
-        if std::mem::take(&mut self.deferred) {
-            for column in 0..self.tables.columns.len() {
-                match self.tables.columns[column].life {
-                    Life::Wanted => {
-                        self.reconcile_column(column);
-                        self.retop(column);
-                    }
-                    Life::Leaving => self.leave_column(u32::try_from(column).expect("columns are u32")),
-                    Life::Dying | Life::Free => {}
-                }
-            }
-            for index in 0..self.tables.entries.len() {
-                if self.tables.places[index].is_some() {
-                    self.reconcile(index);
-                }
-            }
-        }
+        self.try_again();
+        self.wake_out_of_pages();
         self.follow_view();
-        // Entries listed again while this runs wait for the next pump: a mesh slot or queue room
-        // freed by a completion is the only thing that changes their answer. The two lists trade
-        // places, each keeping the capacity it was made with.
-        std::mem::swap(&mut self.tables.to_mesh, &mut self.tables.meshing);
-        for at in 0..self.tables.meshing.len() {
-            let index = self.tables.meshing.as_slice()[at];
-            self.tables.entries[index as usize].drawing.listed = false;
-            if let Err(NotMeshed::NoRoom) = self.mesh(index as usize) {
-                self.list(index);
-            }
-        }
-        self.tables.meshing.clear();
+        self.look_again();
+        self.mesh_listed();
     }
 
-    /// Lists an entry to be looked at for a mesh by the next advance.
+    /// Tries again the work that found no slot or no room in a queue. Work that finds none again
+    /// is listed again and ends the tries, as the rest would find none either.
+    fn try_again(&mut self) {
+        for _ in 0..self.limits.retries {
+            let Some(column) = self.tables.retry_columns.take() else { break };
+            match self.tables.columns[column as usize].life {
+                Life::Wanted => {
+                    self.reconcile_column(column as usize);
+                    self.retop(column as usize);
+                }
+                Life::Leaving => self.leave_column(column),
+                Life::Dying | Life::Free => {}
+            }
+            if self.tables.retry_columns.contains(column) {
+                break;
+            }
+        }
+        for _ in 0..self.limits.retries {
+            let Some(index) = self.tables.retry_entries.take() else { break };
+            if self.tables.places[index as usize].is_some() {
+                self.reconcile(index as usize);
+            }
+            if self.tables.retry_entries.contains(index) {
+                break;
+            }
+        }
+    }
+
+    /// Looks at the entries listed for a mesh, as many as a pump may, oldest list first. Those
+    /// listed while a list is looked at wait for it to end, so none waits behind later ones.
+    fn mesh_listed(&mut self) {
+        if self.next_to_mesh == self.tables.meshing.len() {
+            // The two lists trade places, each keeping the capacity it was made with.
+            self.tables.meshing.clear();
+            std::mem::swap(&mut self.tables.to_mesh, &mut self.tables.meshing);
+            self.next_to_mesh = 0;
+        }
+        for _ in 0..self.limits.mesh_looks {
+            // In the order listed, which is nearest first as the window fills.
+            let Some(&index) = self.tables.meshing.as_slice().get(self.next_to_mesh) else { break };
+            self.next_to_mesh += 1;
+            self.tables.entries[index as usize].drawing.listed = false;
+            if let Err(NotMeshed::NoRoom) = self.mesh(index as usize) {
+                // A mesh slot or queue room freed by a completion is what changes the answer, for
+                // this entry and the rest alike.
+                self.list(index);
+                break;
+            }
+        }
+    }
+
+    /// Lists an entry to be looked at for a mesh.
     fn list(&mut self, index: u32) {
         if !std::mem::replace(&mut self.tables.entries[index as usize].drawing.listed, true) {
             self.tables.to_mesh.push(index);
@@ -1248,9 +1513,7 @@ impl Replica {
             return Err(NotMeshed::Waiting);
         }
         if entry.columns.iter().any(|&column| !self.tables.columns[column as usize].is_lit()) {
-            if !std::mem::replace(&mut self.tables.entries[index].drawing.awaits_columns, true) {
-                self.tables.waiting_for_columns.push(u32::try_from(index).expect("the window is small"));
-            }
+            self.tables.entries[index].drawing.awaits_columns = true;
             return Err(NotMeshed::Waiting);
         }
         let sources = entry.neighbours.map(|n| {
@@ -1259,7 +1522,17 @@ impl Replica {
                 .flatten()
                 .map_or(NO_SLOT, |held| held.slot)
         });
-        let job = MeshJob { pos: entry.pos, version: held.state.version, sources, columns: entry.columns };
+        let level = self.view.map_or(0, |view| match entry.drawing.mesh {
+            Some(_) => view.level_keeping(entry.pos, entry.drawing.level),
+            None => view.level(entry.pos),
+        });
+        let job = MeshJob {
+            pos: entry.pos,
+            version: held.state.version,
+            level: u32::from(level),
+            sources,
+            columns: entry.columns,
+        };
         let Some(mesh) = self.tables.free_meshes.pop() else { return Err(NotMeshed::NoRoom) };
         if !self.api.request_mesh(mesh, &job, clock::now_ns()) || !self.pool.submit(Task::Mesh(mesh)) {
             self.api.unrequest(Task::Mesh(mesh));
@@ -1274,7 +1547,7 @@ impl Replica {
         }
         self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the window is small");
         let drawing = &mut self.tables.entries[index].drawing;
-        (drawing.job, drawing.due) = (Some(mesh), false);
+        (drawing.job, drawing.due, drawing.level) = (Some(mesh), false, level);
         Ok(())
     }
 
@@ -1292,12 +1565,13 @@ impl Replica {
             self.retop(column as usize);
             self.bury_column(column);
         }
-        let ready = self.api.state(task) == SlotState::Ready;
+        let outcome = self.api.state(task);
+        let ready = outcome == SlotState::Ready;
         if owner == NO_ENTRY {
             // The chunk was let go while it was meshed: the pages its mesh took were never drawn.
             self.stats.jobs_orphaned += 1;
             if ready {
-                self.api.free_pages(self.api.mesh(mesh).first_page);
+                self.free_pages(mesh);
             }
             assert!(self.api.release(task), "a mesh slot given back had its completion delivered");
             self.tables.free_meshes.push(mesh);
@@ -1311,10 +1585,18 @@ impl Replica {
                 Some(old) => self.retire_mesh(old.slot),
                 None => self.stats.chunks_meshed += 1,
             }
+            self.recount(index);
         } else {
-            // Out of pages, which the workers count: the chunk keeps what it had until it changes.
             assert!(self.api.release(task), "a mesh slot given back had its completion delivered");
             self.tables.free_meshes.push(mesh);
+            if outcome == SlotState::Failed {
+                // Out of pages, which the workers count: the chunk keeps what it had, and is meshed
+                // again once pages are given back.
+                self.tables.entries[index].drawing.due = true;
+                self.tables.out_of_pages.put(owner);
+                self.pages_freed = false;
+                return;
+            }
         }
         if self.tables.entries[index].drawing.due {
             self.list(u32::try_from(index).expect("the window is small"));
@@ -1322,11 +1604,29 @@ impl Replica {
     }
 
     fn retire_mesh(&mut self, mesh: u32) {
-        let first_page = self.api.mesh(mesh).first_page;
-        self.tables.pages.hide(self.api.page_chain(first_page));
-        self.api.free_pages(first_page);
+        self.tables.pages.hide(self.api.page_chain(self.api.mesh(mesh).first_page));
+        self.free_pages(mesh);
         assert!(self.api.release(Task::Mesh(mesh)), "a mesh slot given back had its completion delivered");
         self.tables.free_meshes.push(mesh);
+    }
+
+    fn free_pages(&mut self, mesh: u32) {
+        self.api.free_pages(self.api.mesh(mesh).first_page);
+        self.pages_freed = true;
+    }
+
+    /// Lists again, as many as a pump may, the chunks whose meshes found no pages, while pages
+    /// given back since the last such mesh may be enough for them.
+    fn wake_out_of_pages(&mut self) {
+        if !self.pages_freed {
+            return;
+        }
+        for _ in 0..self.limits.retries {
+            let Some(index) = self.tables.out_of_pages.take() else { break };
+            if self.tables.places[index as usize].is_some() {
+                self.list(index);
+            }
+        }
     }
 
     fn complete_column(&mut self, column: u32) {
@@ -1348,31 +1648,30 @@ impl Replica {
         }
         record.topped = true;
         self.relight(column, changed);
-        // Drained in place, keeping its capacity: listing an entry never adds to it.
-        for at in 0..self.tables.waiting_for_columns.len() {
-            let index = self.tables.waiting_for_columns.as_slice()[at];
-            self.tables.entries[index as usize].drawing.awaits_columns = false;
-            self.list(index);
-        }
-        self.tables.waiting_for_columns.clear();
         // More may have changed while the job ran.
         self.retop(column as usize);
     }
 
-    /// The tops of a column moved among the heights `changed`: the held chunks it lights are due
-    /// a new mesh if light from a moved top can reach them, which it does for as far as it floods.
+    /// The tops of a column were found, and moved among the heights `changed`: the held chunks it
+    /// lights are due a new mesh if light from a moved top can reach them, which it does for as
+    /// far as it floods, and those that waited for tops are looked at again.
     fn relight(&mut self, column: u32, changed: TopsChanged) {
-        if changed.is_none() {
-            return;
-        }
         let reach = i32::from(MAX_LIGHT);
-        let (low, high) = (changed.lowest.saturating_sub(reach), changed.highest.saturating_add(reach));
-        for index in 0..self.tables.entries.len() {
-            let entry = &self.tables.entries[index];
-            let (bottom, top) = (entry.pos.y << SHIFT, (entry.pos.y << SHIFT) + ((1 << SHIFT) - 1));
-            if entry.resident.is_some() && entry.columns.contains(&column) && top >= low && bottom <= high {
-                self.tables.entries[index].drawing.due = true;
-                self.list(u32::try_from(index).expect("the window is small"));
+        let relit = (!changed.is_none())
+            .then(|| (changed.lowest.saturating_sub(reach) >> SHIFT, changed.highest.saturating_add(reach) >> SHIFT));
+        // Looked up where they can be rather than looked for among all the entries, which is the
+        // whole view: a join tops every column of it.
+        let Column { pos, lit, .. } = self.tables.columns[column as usize];
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [dx, dz] = neighbour_column_offset(c);
+            for y in lit.0..=lit.1 {
+                let Some(index) = self.entry_of(ChunkPos::new(pos.x + dx, y, pos.z + dz)) else { continue };
+                let entry = &mut self.tables.entries[index];
+                let due = entry.resident.is_some() && relit.is_some_and(|(low, high)| (low..=high).contains(&y));
+                entry.drawing.due |= due;
+                if std::mem::take(&mut entry.drawing.awaits_columns) || due {
+                    self.list(u32::try_from(index).expect("the window is small"));
+                }
             }
         }
     }
@@ -1400,6 +1699,7 @@ impl Replica {
                     Some(old) => self.retire(old.slot),
                     None => self.stats.chunks_resident += 1,
                 }
+                self.recount(index);
                 if let Some(Queued { arrived_ns, .. }) = inflight.edit {
                     self.stats.edits_applied += 1;
                     self.edits_shown.record(Duration::from_nanos(clock::now_ns().saturating_sub(arrived_ns)));
@@ -1487,7 +1787,13 @@ impl Replica {
 mod tests {
     use super::*;
     use crate::announcement::MorkAnnouncement;
-    use crate::session::{BLOCK_ALIGNMENT, MorkSessionSpec, Session, footprint};
+    use crate::content::tests_support::shipped_pump;
+    use crate::session::{
+        BLOCK_ALIGNMENT, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, Session, footprint, page_header,
+    };
+    use crate::world::block::AIR;
+    use crate::world::chunk::Blocks;
+    use crate::world::coords::{VOLUME, local_index, local_xyz};
     use crate::world::sky::encode_heights;
     use std::alloc::{Layout, alloc_zeroed};
 
@@ -1509,6 +1815,15 @@ mod tests {
         replica_and_pool(spec).0
     }
 
+    /// The chunk at `ORIGIN` as the test world's seed 1 makes it: the state the server tells of one
+    /// never edited.
+    fn generated_at_origin() -> Box<Blocks> {
+        let mut blocks = crate::world::chunk::air();
+        let worldgen = crate::content::tests_support::test_world().worldgen;
+        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, ORIGIN, &mut blocks);
+        blocks
+    }
+
     #[allow(unsafe_code)]
     fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let world = crate::content::tests_support::test_world();
@@ -1527,7 +1842,7 @@ mod tests {
         // SAFETY: the session is never freed. No worker serves it unless a test starts one.
         pool.attach(unsafe { session.as_ref() });
         let edits_shown = Box::leak(Box::new(Histogram::default()));
-        (Replica::new(shared, pool, api, 1, spec, edits_shown), &*pool)
+        (Replica::new(shared, pool, api, 1, spec, shipped_pump(), edits_shown), &*pool)
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
@@ -1726,6 +2041,40 @@ mod tests {
         assert_eq!(due(&replica), []);
     }
 
+    #[test]
+    fn a_chunk_that_waited_for_tops_is_looked_at_once_its_column_has_them() {
+        let mut replica = replica();
+        hold(&mut replica, 0, 0, &[0, 1]);
+        let waiting = replica.entry_of(ORIGIN).expect("held");
+        replica.tables.entries[waiting].drawing.awaits_columns = true;
+        let column = replica.tables.column_of.get(HOME.key()).expect("wanted");
+        replica.relight(column, TopsChanged::NONE);
+        let index = u32::try_from(waiting).expect("small");
+        assert_eq!(replica.tables.to_mesh.as_slice(), [index], "only the chunk that waited");
+        assert!(!replica.tables.entries[waiting].drawing.awaits_columns);
+    }
+
+    #[test]
+    fn the_view_counts_what_it_holds_a_bounded_few_chunks_a_pump_after_it_moves() {
+        let mut replica = replica_of(&VIEW_SPEC);
+        replica.limits.held_looks = 2;
+        hold(&mut replica, 0, 0, &[-1, 0, 1]);
+        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
+        assert_eq!(replica.stats().view_resident, 0, "moving the view looks at no chunk");
+        let mut pumps = 0;
+        while replica.stats().view_resident < 3 {
+            replica.advance();
+            pumps += 1;
+        }
+        assert!(pumps > 1, "two entries a pump are looked at");
+        let rest = replica.tables.entries.len().div_ceil(2);
+        for _ in 0..rest {
+            replica.advance();
+        }
+        assert_eq!(replica.held_looks_left, 0, "each entry is looked at once after the view moved");
+        assert_eq!((replica.stats().view_resident, replica.stats().near_resident), (3, 3));
+    }
+
     const ORIGIN: ChunkPos = ChunkPos::new(0, 0, 0);
 
     fn free(replica: &Replica) -> (usize, usize) {
@@ -1795,9 +2144,44 @@ mod tests {
         assert!(entry.refused.is_none() && entry.inflight.is_some(), "the chunk is being built");
     }
 
+    /// A view from (5, 0, -5) that has not been walked.
+    fn view_of(shape: MorkViewShape) -> View {
+        View {
+            centre: ChunkPos::new(5, 0, -5),
+            horizontal: shape.horizontal.cast_signed(),
+            vertical: shape.vertical.cast_signed(),
+            coarse_beyond: shape.coarse_beyond,
+            chunks: 0,
+            near: 0,
+            ring: 0,
+            at: 0,
+        }
+    }
+
+    #[test]
+    fn a_chunk_is_meshed_coarser_the_farther_it_is_from_the_view() {
+        let view = view_of(MorkViewShape { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
+        let level = |x: i32, y: i32, z: i32| view.level(ChunkPos::new(5 + x, y, z - 5));
+        assert_eq!(
+            (level(0, 0, 0), level(2, -2, 2), level(-3, 0, 0), level(0, 0, 5), level(1, 0, -6)),
+            (0, 0, 1, 1, 2)
+        );
+        let fine = view_of(MorkViewShape::cube(8));
+        assert_eq!(fine.level(ChunkPos::new(13, 8, 3)), 0, "a view that names no distance is meshed voxel by voxel");
+    }
+
+    #[test]
+    fn a_chunk_keeps_its_level_until_it_is_a_whole_chunk_past_the_border() {
+        let view = view_of(MorkViewShape { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
+        let keeping = |x: i32, drawn: u8| view.level_keeping(ChunkPos::new(5 + x, 0, -5), drawn);
+        assert_eq!((keeping(3, 0), keeping(4, 0)), (0, 1), "the first ring coarser keeps a fine mesh, the next not");
+        assert_eq!((keeping(2, 1), keeping(1, 1)), (1, 0), "and the last ring finer a coarse one");
+        assert_eq!((keeping(0, 2), keeping(6, 0), keeping(6, 2)), (0, 2, 2), "a level two away is never kept");
+    }
+
     #[test]
     fn a_view_is_walked_from_its_centre_out() {
-        let mut view = View { centre: ChunkPos::new(5, 0, -5), radius: 1, chunks: 0, ring: 0, at: 0 };
+        let mut view = view_of(MorkViewShape::cube(1));
         assert_eq!(view.next(), Some(view.centre));
         let first = view.next();
         view.back();
@@ -1806,6 +2190,24 @@ mod tests {
         assert_eq!(ring.len(), 26);
         assert!(ring.iter().all(|&pos| view.distance(pos) == 1));
         assert_eq!(view.next(), None, "the walk stays ended");
+    }
+
+    #[test]
+    fn a_view_of_any_shape_is_walked_whole_and_no_further() {
+        for (horizontal, vertical) in [(3, 1), (1, 3), (4, 4)] {
+            let mut view = view_of(MorkViewShape { horizontal, vertical, ..MorkViewShape::cube(0) });
+            let walked: Vec<_> = std::iter::from_fn(|| view.next()).collect();
+            let (across, up) = (2 * horizontal as usize + 1, 2 * vertical as usize + 1);
+            assert_eq!(walked.len(), across * across * up);
+            assert!(walked.iter().all(|&pos| view.holds(pos)));
+            assert!(walked.is_sorted_by_key(|&pos| view.distance(pos)), "nearest ring first");
+            let mut once = walked.clone();
+            once.sort();
+            once.dedup();
+            assert_eq!(once.len(), walked.len(), "no chunk is walked twice");
+        }
+        let view = view_of(MorkViewShape { horizontal: 3, vertical: 1, ..MorkViewShape::cube(0) });
+        assert!(!view.holds(ChunkPos::new(5, 2, -5)) && view.holds(ChunkPos::new(8, 1, -8)));
     }
 
     fn wanted(replica: &Replica) -> Vec<ChunkPos> {
@@ -1828,14 +2230,14 @@ mod tests {
     #[test]
     fn the_window_follows_the_view_and_lets_go_the_farthest_when_it_is_out_of_room() {
         let mut replica = replica_of(&VIEW_SPEC);
-        replica.look_from(ORIGIN, 1).expect("the view fits");
+        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
         replica.advance();
         assert_eq!(wanted(&replica), cube(ORIGIN, 1));
         assert_eq!(replica.stats().view_chunks, 27);
 
         // A step along x: nine chunks come into the window, and three entries are free for them.
         let stepped = ChunkPos::new(1, 0, 0);
-        replica.look_from(stepped, 1).expect("the view fits");
+        replica.look_from(stepped, MorkViewShape::cube(1)).expect("the view fits");
         replica.advance();
         let held = wanted(&replica);
         assert!(cube(stepped, 1).iter().all(|pos| held.contains(pos)), "the window is wanted whole");
@@ -1844,7 +2246,7 @@ mod tests {
         assert!(held.iter().all(|pos| (-1..=2).contains(&pos.x)));
 
         // Back again: the chunks kept are still there, and only what the room needs is let go.
-        replica.look_from(ORIGIN, 1).expect("the view fits");
+        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
         replica.advance();
         assert!(cube(ORIGIN, 1).iter().all(|pos| wanted(&replica).contains(pos)));
         assert_eq!(replica.stats().chunks_let_go, 12);
@@ -1854,19 +2256,33 @@ mod tests {
     fn a_view_at_the_worlds_floor_wants_only_what_is_in_the_world() {
         let mut replica = replica_of(&VIEW_SPEC);
         replica
-            .look_from(crate::world::VoxelPos::new(0, crate::world::coords::MIN_Y, 0).chunk(), 1)
+            .look_from(crate::world::VoxelPos::new(0, crate::world::coords::MIN_Y, 0).chunk(), MorkViewShape::cube(1))
             .expect("the view fits");
         replica.advance();
         assert_eq!((replica.stats().view_chunks, replica.stats().chunks_wanted), (18, 18));
     }
 
     #[test]
+    fn the_near_view_is_the_part_of_the_view_meshed_voxel_by_voxel() {
+        let mut replica = replica_of(&VIEW_SPEC);
+        let shape = MorkViewShape { coarse_beyond: [0, 1], ..MorkViewShape::cube(1) };
+        replica.look_from(ORIGIN, shape).expect("the view fits");
+        assert_eq!((replica.stats().view_chunks, replica.stats().near_chunks), (27, 1));
+        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
+        assert_eq!(replica.stats().near_chunks, 27, "a view that names no distance is near throughout");
+    }
+
+    #[test]
     fn a_view_wider_than_the_session_is_refused() {
         let mut replica = replica();
-        assert_eq!(replica.look_from(ORIGIN, 1), Err(TooWide), "27 chunks do not fit 12");
-        assert_eq!(replica.look_from(ORIGIN, 0), Ok(()));
+        assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "27 chunks do not fit 12");
+        assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(0)), Ok(()));
+        let mut flat = replica_of(&MorkSessionSpec { resident_chunks: 9, ..VIEW_SPEC });
+        let flat_view = MorkViewShape { horizontal: 1, vertical: 0, ..MorkViewShape::cube(0) };
+        assert_eq!(flat.look_from(ORIGIN, flat_view), Ok(()), "9 chunks fit 9");
+        assert_eq!(flat.look_from(ORIGIN, MorkViewShape::cube(u32::MAX)), Err(TooWide));
         let mut narrow = replica_of(&MorkSessionSpec { columns: 24, ..VIEW_SPEC });
-        assert_eq!(narrow.look_from(ORIGIN, 1), Err(TooWide), "the window is lit from 25 columns");
+        assert_eq!(narrow.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "the window is lit from 25 columns");
     }
 
     /// Advances until `done`, while a worker serves the replica's jobs.
@@ -1884,9 +2300,7 @@ mod tests {
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
-        let mut blocks = crate::world::chunk::air();
-        let worldgen = crate::content::tests_support::test_world().worldgen;
-        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, ORIGIN, &mut blocks);
+        let mut blocks = generated_at_origin();
         let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(blocks.iter().copied()) };
         replica.want(ORIGIN).expect("room");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
@@ -1918,9 +2332,7 @@ mod tests {
         let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         // The chunk as the seed makes it, which is the state the server tells of one never edited.
-        let mut generated = crate::world::chunk::air();
-        let worldgen = crate::content::tests_support::test_world().worldgen;
-        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, ORIGIN, &mut generated);
+        let generated = generated_at_origin();
         let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
         let all_free = (free(&replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
         let free_of =
@@ -1980,6 +2392,192 @@ mod tests {
         replica.unwant(ORIGIN).expect("queue room");
         assert!(replica.tables.retired[source as usize], "what the job reads is kept until it is done");
         settled(&mut replica, 4);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A replica served by a worker, with `mesh_pages`, that holds the chunk of the ground at the
+    /// origin as the seed makes it, and has drawn it.
+    fn drawing_the_ground(mesh_pages: u32) -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let generated = generated_at_origin();
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        advance_until(&mut replica, "the chunk's mesh", |replica| replica.mesh_version(ORIGIN) == Some(0));
+        (replica, pool, worker)
+    }
+
+    #[test]
+    fn a_mesh_that_finds_no_pages_is_made_again_once_pages_are_given_back() {
+        let (replica, pool, worker) = drawing_the_ground(256);
+        let ground = replica.stats().pages_live;
+        pool.stop();
+        worker.join().expect("the worker ends");
+        // Room for one mesh of the ground and not for a second beside it.
+        let (mut replica, pool, worker) = drawing_the_ground(ground + ground / 2);
+        let index = replica.entry_of(ORIGIN).expect("wanted");
+
+        replica.tables.entries[index].drawing.due = true;
+        replica.list(u32::try_from(index).expect("small"));
+        advance_until(&mut replica, "the mesh to find no pages", |_| pool.stats().out_of_pages == 1);
+        advance_until(&mut replica, "the failure to be taken", |replica| {
+            replica.tables.entries[index].drawing.job.is_none()
+        });
+        for _ in 0..3 {
+            replica.advance();
+        }
+        assert!(replica.tables.entries[index].drawing.job.is_none(), "nothing is tried while no page comes back");
+        assert!(replica.tables.entries[index].drawing.due, "the chunk is due the mesh it did not get");
+
+        // The pages of what is drawn of it are given back, as another chunk's would be.
+        let drawn = replica.tables.entries[index].drawing.mesh.take().expect("drawn");
+        replica.retire_mesh(drawn.slot);
+        advance_until(&mut replica, "the mesh made again", |replica| replica.mesh_version(ORIGIN) == Some(0));
+        assert_eq!(pool.stats().out_of_pages, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_chunk_is_meshed_again_when_the_view_gives_it_another_level() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let generated = generated_at_origin();
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        // The level the chunk is drawn at and its quads, once no mesh of it is being made.
+        let drawn = |replica: &Replica| {
+            let drawing = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].drawing;
+            drawing
+                .mesh
+                .filter(|_| drawing.job.is_none() && !drawing.due)
+                .map(|mesh| (drawing.level, replica.api.mesh(mesh.slot).quads))
+        };
+        let drawn_at = |replica: &mut Replica, level: u8| {
+            advance_until(replica, "the chunk's mesh", |replica| drawn(replica).is_some_and(|(at, _)| at == level));
+            drawn(replica).expect("drawn").1
+        };
+        let fine = drawn_at(&mut replica, 0);
+
+        // Views of one chunk, away from the one held, which there is room to keep. None is of a
+        // chunk next to it, which it would wait for before it is meshed.
+        let far = MorkViewShape { coarse_beyond: [1, 3], ..MorkViewShape::cube(0) };
+        replica.look_from(ChunkPos::new(4, 0, 0), far).expect("the view fits");
+        let coarsest = drawn_at(&mut replica, 2);
+        replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view fits");
+        let coarse = drawn_at(&mut replica, 1);
+        assert!(0 < coarsest && coarsest < coarse && coarse < fine, "{coarsest} {coarse} {fine} quads");
+        replica.look_from(ORIGIN, far).expect("the view fits");
+        assert_eq!(drawn_at(&mut replica, 0), fine, "looked from again, it is drawn voxel by voxel");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The quads of the chunk at `ORIGIN` as its drawn mesh's pages hold them, once no mesh of it
+    /// is being made, with the level it is drawn at; each page's header is checked against them.
+    #[allow(unsafe_code)]
+    fn drawn_quads(replica: &Replica) -> Option<(u8, u32, Vec<Quad>)> {
+        let drawing = replica.tables.entries[replica.entry_of(ORIGIN)?].drawing;
+        let mesh = drawing.mesh.filter(|_| drawing.job.is_none() && !drawing.due)?;
+        let (headers, pages) = replica.api.page_regions();
+        let output = replica.api.mesh(mesh.slot);
+        let mut quads = Vec::new();
+        for page in replica.api.page_chain(output.first_page) {
+            let page = page as usize;
+            // SAFETY: the page is of a delivered mesh, which its worker wrote whole before then.
+            let header = unsafe { headers.add(page).read() };
+            let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
+            // SAFETY: as above; a page holds `PAGE_QUADS` quads, its header's count of them its own.
+            let held = unsafe { std::slice::from_raw_parts(pages.add(page * PAGE_QUADS), count) };
+            assert_eq!(header, page_header(ORIGIN, held), "a page's header tells of the quads it holds");
+            quads.extend_from_slice(held);
+        }
+        assert_eq!(quads.len(), output.quads as usize);
+        Some((drawing.level, mesh.version, quads))
+    }
+
+    #[test]
+    fn an_edit_is_meshed_at_the_level_its_chunk_is_drawn_at_as_that_level_would_draw_it_anew() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        let drawn_at = |replica: &mut Replica, level: u8, version: u32| {
+            let at =
+                |drawn: &Option<(u8, u32, Vec<Quad>)>| drawn.as_ref().is_some_and(|d| (d.0, d.1) == (level, version));
+            advance_until(replica, "the chunk's mesh", |replica| at(&drawn_quads(replica)));
+            drawn_quads(replica).expect("drawn").2
+        };
+        // Places a block in the air at the first voxel `fits` takes, as a player would.
+        let mut place = |replica: &mut Replica, version: u32, fits: &dyn Fn(&Blocks, usize) -> bool| {
+            let index = (0..VOLUME).find(|&index| fits(&blocks, index)).expect("the ground has such a voxel");
+            blocks[index] = 1;
+            let hash = crate::world::hash::chunk_hash(blocks.iter().copied());
+            let index = u16::try_from(index).expect("a chunk's voxel");
+            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, block: 1, hash }));
+        };
+        // Drawn at each level in turn, from views of one chunk away from the one held.
+        let far = MorkViewShape { coarse_beyond: [1, 3], ..MorkViewShape::cube(0) };
+        let anew = |replica: &mut Replica, level: u8, version: u32| {
+            let (other, view) = if level == 0 { (2, ChunkPos::new(4, 0, 0)) } else { (0, ORIGIN) };
+            replica.look_from(view, far).expect("the view fits");
+            drawn_at(replica, other, version);
+            replica.look_from(if level == 0 { ORIGIN } else { ChunkPos::new(4, 0, 0) }, far).expect("the view fits");
+            drawn_at(replica, level, version)
+        };
+        let fine = drawn_at(&mut replica, 0, 0);
+
+        // At the border of the first coarse level, where a chunk drawn voxel by voxel stays so.
+        replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view fits");
+        place(&mut replica, 1, &|blocks, index| {
+            let (x, y, z) = local_xyz(index);
+            blocks[index] == AIR && y > 0 && blocks[local_index(x, y - 1, z)] != AIR
+        });
+        let edited = drawn_at(&mut replica, 0, 1);
+        assert_ne!(edited, fine, "the block placed is drawn");
+        assert_eq!(edited, anew(&mut replica, 0, 1), "at the border");
+
+        // In a chunk drawn at the coarsest level, in a cell that was all air.
+        replica.look_from(ChunkPos::new(4, 0, 0), far).expect("the view fits");
+        let coarsest = drawn_at(&mut replica, 2, 1);
+        let cell = 1 << 2;
+        place(&mut replica, 2, &|blocks, index| {
+            let (x, y, z) = local_xyz(index);
+            let corner = [x, y, z].map(|c| c / cell * cell);
+            (0..cell * cell * cell).all(|i| {
+                let [dx, dy, dz] = [i % cell, i / cell / cell, i / cell % cell];
+                blocks[local_index(corner[0] + dx, corner[1] + dy, corner[2] + dz)] == AIR
+            })
+        });
+        let coarse = drawn_at(&mut replica, 2, 2);
+        assert_ne!(coarse, coarsest, "the cell the block fills is drawn");
+        assert_eq!(coarse, anew(&mut replica, 2, 2), "coarse");
 
         pool.stop();
         worker.join().expect("the worker ends");

@@ -8,8 +8,8 @@ use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, AssetsContent, ClientContent, Content, RefusalContent, ServerContent, UiContent, ViewContent,
-    WorldContent,
+    ActorsContent, AssetsContent, ClientContent, Content, RefusalContent, ServerContent, StartFailureContent,
+    UiContent, ViewContent, WorldContent,
 };
 
 /// Marks a folder as this tool's output, which is the only kind it replaces.
@@ -84,6 +84,7 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     let client = ClientContent::load(folder).map_err(text)?;
     ViewContent::load(folder).map_err(text)?;
     RefusalContent::load(folder).map_err(text)?;
+    StartFailureContent::load(folder).map_err(text)?;
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     let actors = ActorsContent::load(folder).map_err(text)?;
     let assets = AssetsContent::load(folder).map_err(text)?;
@@ -98,12 +99,16 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     let world = WorldContent::load(folder).map_err(text)?;
     client.place_block(&world.blocks).map_err(|why| format!("{}: {why}", folder.display()))?;
     actors.habitus_table().check_for_tick(server.tick_hz).map_err(|why| format!("{}: {why}", folder.display()))?;
-    if client.world.columns > server.world.max_column_subscriptions() {
+    let (kept, followed) = (client.world, server.world);
+    if kept.resident_chunks() > followed.max_subscriptions() || kept.columns() > followed.max_column_subscriptions() {
         return Err(format!(
-            "{}: a client that keeps {} columns would be refused some of them by a server that lets it follow {}",
+            "{}: a client that keeps {} chunks and {} columns would be refused some of them by a server that lets \
+             it follow {} and {}",
             folder.display(),
-            client.world.columns,
-            server.world.max_column_subscriptions()
+            kept.resident_chunks(),
+            kept.columns(),
+            followed.max_subscriptions(),
+            followed.max_column_subscriptions()
         ));
     }
     MorkAnnouncement::of_this_build(folder).map_err(text)?;

@@ -13,16 +13,17 @@ use super::{Failure, MorkFailure, read_message, socket, write_message};
 use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, actors_in};
 use crate::world::ChunkPos;
 
-/// A session whose client stopped reading its control stream. It stays open until it is dropped
-/// or the server closes it.
-pub struct Stalled {
+/// A session whose client asked for chunks and reads its control stream no more: the server's
+/// answers wait there in the window the client gave it, or back up behind a window too small for
+/// them. It stays open until it is dropped or the server closes it.
+pub struct Unread {
     connection: Connection,
     /// Held unread, so that the server's answers fill the window and stay there.
     _streams: (SendStream, RecvStream),
     _endpoint: Endpoint,
 }
 
-impl Stalled {
+impl Unread {
     /// How the server closed the session, once it has.
     pub fn closed_with(&self) -> Option<CloseCode> {
         match self.connection.close_reason()? {
@@ -35,6 +36,13 @@ impl Stalled {
     pub fn holds_the_server_back(&self) -> bool {
         self.connection.stats().frame_rx.stream_data_blocked > 0
     }
+
+    /// Opens the input stream and writes on it what is no input: a breach that ends the session
+    /// while the server's answers still wait on the control stream.
+    pub async fn breach_the_input_stream(&self) -> Result<(), Failure> {
+        let mut inputs = self.connection.open_uni().await?;
+        write_message(&mut inputs, &Message::Bye, &mut Vec::new()).await.map(drop)
+    }
 }
 
 /// Joins the server at `address` as `player`, asks for every chunk of `wants` whole, and never
@@ -45,14 +53,36 @@ pub async fn join_and_stall(
     player: &Credential,
     window: u32,
     wants: impl IntoIterator<Item = ChunkPos>,
-) -> Result<Stalled, Failure> {
+) -> Result<Unread, Failure> {
+    join_and_leave_unread(address, player, window, wants).await
+}
+
+/// A stream window larger than every answer a test asks for.
+const AMPLE_WINDOW: u32 = 1 << 30;
+
+/// Joins the server at `address` as `player` and asks for every chunk of `wants` whole, with room
+/// on the control stream for all their answers, which it never reads: the server sends them all.
+pub async fn join_and_want(
+    address: SocketAddr,
+    player: &Credential,
+    wants: impl IntoIterator<Item = ChunkPos>,
+) -> Result<Unread, Failure> {
+    join_and_leave_unread(address, player, AMPLE_WINDOW, wants).await
+}
+
+async fn join_and_leave_unread(
+    address: SocketAddr,
+    player: &Credential,
+    window: u32,
+    wants: impl IntoIterator<Item = ChunkPos>,
+) -> Result<Unread, Failure> {
     let mut transport = TransportConfig::default();
     transport.stream_receive_window(VarInt::from_u32(window));
     let mut welcomed = welcome(address, player, transport).await?;
     for pos in wants {
         write_message(&mut welcomed.send, &Message::Want { pos, full: true }, &mut welcomed.bytes).await?;
     }
-    Ok(Stalled {
+    Ok(Unread {
         connection: welcomed.connection,
         _streams: (welcomed.send, welcomed.recv),
         _endpoint: welcomed.endpoint,
@@ -137,13 +167,15 @@ impl InputWriter {
     }
 
     /// Ends the input stream as a stream ends when its writer is done.
-    pub fn finish(&mut self) {
-        let _ = self.inputs.finish();
+    pub fn finish(&mut self) -> Result<(), Failure> {
+        self.inputs.finish()?;
+        Ok(())
     }
 
     /// Abandons the input stream, as a writer does that gives up on it.
-    pub fn reset(&mut self) {
-        let _ = self.inputs.reset(VarInt::from_u32(0));
+    pub fn reset(&mut self) -> Result<(), Failure> {
+        self.inputs.reset(VarInt::from_u32(0))?;
+        Ok(())
     }
 
     /// The `applied_seq` of the next `Actors` the server sends, from which a test reads what of

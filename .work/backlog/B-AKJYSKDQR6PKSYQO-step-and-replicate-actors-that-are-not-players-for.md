@@ -9,4 +9,4 @@ The milestone's zombie and the horde after it need actors that are not players t
 
 ## Notes
 - Only seats step: actors that are not players never run the movement step, and residency holds chunks only around players.
-- Replication sends every actor's full state every tick, at most 31 actors a datagram; that cannot carry a horde.
+- Replication sends every actor's full state every tick, at most 37 actors a datagram (33 with the avatar's record); that cannot carry a horde.

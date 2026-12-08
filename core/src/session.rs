@@ -55,6 +55,20 @@ pub const BLOCK_ALIGNMENT: usize = 64;
 /// The quads of one mesh page: a page is what the GPU copy is updated by, so it is small enough
 /// that a chunk wastes little of its last one, and large enough that a mesh is a few.
 pub const PAGE_QUADS: usize = 64;
+/// The quads of a run, the part of a page the client lists for drawing on its own: every slot
+/// listed costs the GPU alike, filled or not, and a run whose faces all point away from the eye
+/// need not be listed. Smaller runs leave less of each unlisted, at more CPU work a frame.
+pub const RUN_QUADS: usize = 16;
+pub const PAGE_RUNS: usize = PAGE_QUADS / RUN_QUADS;
+/// The facings a quad can have, `world::mesh::Quad::face`.
+pub const FACES: usize = 6;
+/// The bits of a page header's last word below its runs' faces: its quad count, at most `PAGE_QUADS`.
+pub const PAGE_COUNT_BITS: u32 = 7;
+const _: () = {
+    assert!(PAGE_QUADS.is_multiple_of(RUN_QUADS));
+    assert!(PAGE_QUADS < 1 << PAGE_COUNT_BITS);
+    assert!(PAGE_COUNT_BITS as usize + PAGE_RUNS * FACES < 32, "the header's word holds the count and the faces");
+};
 /// The most mesh pages a session holds; page and quad numbers stay well inside what the client's
 /// shader indexes with.
 pub const MAX_MESH_PAGES: u32 = 1 << 18;
@@ -177,6 +191,8 @@ pub struct MeshJob {
     pub pos: ChunkPos,
     /// The version of the chunk the mesh is of.
     pub version: u32,
+    /// How coarse the mesh is to be: 0 for every voxel, up to `mesh::COARSE_LEVELS`.
+    pub level: u32,
     /// The chunk slot of each neighbour, by `light::neighbour`, the chunk's own included; `NO_SLOT`
     /// for one the client does not hold.
     pub sources: [u32; NEIGHBOURS],
@@ -333,6 +349,7 @@ struct MeshHeader {
     ticket: Ticket,
     pos: [AtomicI32; 3],
     version: AtomicU32,
+    level: AtomicU32,
     first_page: AtomicU32,
     quads: AtomicU32,
     sources: [AtomicU32; NEIGHBOURS],
@@ -350,11 +367,23 @@ struct ColumnHeader {
 }
 
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
-const _: () = assert!(size_of::<MeshHeader>() == 3 * BLOCK_ALIGNMENT);
+const _: () = assert!(size_of::<MeshHeader>() == 4 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<ColumnHeader>() == BLOCK_ALIGNMENT);
 
-/// A mesh page's header: the chunk's position, and how many of the page's quads are its.
+/// A mesh page's header: the chunk's position, and a word of how many of the page's quads are its,
+/// `PAGE_COUNT_BITS` wide, above which each run has a bit for each facing its quads have, run by run.
 pub type PageHeader = [i32; 4];
+
+/// The header of a page of the chunk at `pos` holding `quads`.
+pub fn page_header(pos: ChunkPos, quads: &[Quad]) -> PageHeader {
+    assert!(quads.len() <= PAGE_QUADS, "a page holds {PAGE_QUADS} quads");
+    let count = u32::try_from(quads.len()).expect("a page's quads");
+    let word = quads.chunks(RUN_QUADS).enumerate().fold(count, |word, (run, quads)| {
+        let facings = quads.iter().fold(0u32, |facings, quad| facings | 1 << quad.face());
+        word | facings << (PAGE_COUNT_BITS as usize + run * FACES)
+    });
+    [pos.x, pos.y, pos.z, word.cast_signed()]
+}
 
 #[repr(C, align(64))]
 pub struct Session {
@@ -596,6 +625,7 @@ impl Session {
         MeshJob {
             pos: load_pos(&header.pos),
             version: header.version.load(Relaxed),
+            level: header.level.load(Relaxed),
             sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
             columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
         }
@@ -699,6 +729,7 @@ impl ApiSide {
         self.request(Task::Mesh(mesh), now_ns, || {
             store_pos(&header.pos, job.pos);
             header.version.store(job.version, Relaxed);
+            header.level.store(job.level, Relaxed);
             for (cell, source) in header.sources.iter().zip(job.sources) {
                 cell.store(source, Relaxed);
             }
@@ -927,11 +958,10 @@ impl WorkerSide<'_> {
             *free = u32::try_from(left).expect("below the page count");
         }
         for (at, (&page, chunk)) in pages.iter().zip(quads.chunks(PAGE_QUADS)).enumerate() {
-            let count = i32::try_from(chunk.len()).expect("a page's quads");
             // SAFETY: the pages were just taken from the free stack, so they are this worker's
             // alone until its mesh is delivered and later retired.
             unsafe {
-                self.session.page_header(page).write([pos.x, pos.y, pos.z, count]);
+                self.session.page_header(page).write(page_header(pos, chunk));
                 self.session.page(page).cast::<Quad>().copy_from_nonoverlapping(chunk.as_ptr(), chunk.len());
                 self.session.page_link(page).write(pages.get(at + 1).copied().unwrap_or(NO_PAGE));
             }
@@ -1036,6 +1066,7 @@ mod tests {
         let mesh = MeshJob {
             pos: ChunkPos::new(1, -2, 3),
             version: 4,
+            level: 2,
             sources: [NO_SLOT; NEIGHBOURS],
             columns: [3; NEIGHBOUR_COLUMNS],
         };
@@ -1053,6 +1084,24 @@ mod tests {
     }
 
     #[test]
+    fn a_page_header_holds_the_count_and_each_runs_facings() {
+        let facing = |face: u32| Quad([face << 15, 0, 0]);
+        // Two runs of -x faces, then one that turns to +y, and a last run of one +z face.
+        let quads: Vec<_> = (0..2 * RUN_QUADS)
+            .map(|_| facing(0))
+            .chain((0..RUN_QUADS).map(|at| facing(if at < 3 { 0 } else { 3 })))
+            .chain([facing(5)])
+            .collect();
+        let [x, y, z, word] = page_header(ChunkPos::new(-1, 2, -3), &quads);
+        let word = word.cast_unsigned();
+        let runs: Vec<_> = (0..PAGE_RUNS).map(|run| word >> (PAGE_COUNT_BITS as usize + run * FACES) & 0x3f).collect();
+        let count = u32::try_from(quads.len()).expect("a page's quads");
+        assert_eq!((x, y, z, word & ((1 << PAGE_COUNT_BITS) - 1)), (-1, 2, -3, count));
+        assert_eq!(runs, [0b1, 0b1, 0b1001, 0b10_0000]);
+        assert_eq!(page_header(ChunkPos::new(0, 0, 0), &[])[3], 0, "an empty page has no run to draw");
+    }
+
+    #[test]
     fn a_mesh_takes_pages_lowest_first_and_gives_them_back() {
         let (api, block, memory) = session();
         // SAFETY: the test plays the worker, holding the mesh slots it writes.
@@ -1064,7 +1113,7 @@ mod tests {
         assert_eq!(api.mesh(0), MeshOutput { first_page: 0, quads: 129 });
         assert_eq!([api.next_page(0), api.next_page(1), api.next_page(2)], [1, 2, NO_PAGE]);
         // SAFETY: the pages were written above.
-        assert_eq!(unsafe { api.page_regions().0.add(2).read() }, [1, 2, 3, 1]);
+        assert_eq!(unsafe { api.page_regions().0.add(2).read() }, page_header(ChunkPos::new(1, 2, 3), &quads[..1]));
         assert!(!worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 6 * PAGE_QUADS], &mut pages));
         api.free_pages(0);
         assert!(worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 8 * PAGE_QUADS], &mut pages));

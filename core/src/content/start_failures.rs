@@ -1,0 +1,78 @@
+use serde::Deserialize;
+
+use super::{Content, Local, check_player_text};
+
+/// Why the client could not start its core, so that it can tell its player. A code the client
+/// names, and the words the player reads come from content (`StartFailureContent`), as a join's
+/// refusal's do: codes are appended, never renumbered, as the client compiles them in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum StartFailure {
+    /// The player's key cannot be used: it could not be read or made, or others may read it.
+    KeyUnusable = 1,
+    /// There was no memory for the core's block.
+    NoMemory = 2,
+    /// The core refused the config the client's content asked for.
+    ConfigRefused = 3,
+    /// The core did not start, for any other reason.
+    CoreNotStarted = 4,
+}
+
+impl StartFailure {
+    /// Every failure, a function and not a constant because the C header would export the constant.
+    pub const fn all() -> [Self; 4] {
+        [Self::KeyUnusable, Self::NoMemory, Self::ConfigRefused, Self::CoreNotStarted]
+    }
+}
+
+/// `start_failures.json`: what a player is told for each way the game may fail to start, and what
+/// they can do about it, so the words are content and the client only says which failure it was.
+/// Local, as `refusals.json` is.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StartFailureContent {
+    pub key_unusable: String,
+    pub no_memory: String,
+    pub config_refused: String,
+    pub core_not_started: String,
+}
+
+impl StartFailureContent {
+    /// The words for `failure`; a failure added has none until this says so.
+    pub fn text(&self, failure: StartFailure) -> &str {
+        match failure {
+            StartFailure::KeyUnusable => &self.key_unusable,
+            StartFailure::NoMemory => &self.no_memory,
+            StartFailure::ConfigRefused => &self.config_refused,
+            StartFailure::CoreNotStarted => &self.core_not_started,
+        }
+    }
+}
+
+impl Content for StartFailureContent {
+    const FILE: &'static str = "start_failures.json";
+    type Scope = Local;
+
+    fn validate(&self) -> Result<(), String> {
+        StartFailure::all().into_iter().try_for_each(|failure| check_player_text(failure, self.text(failure)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_failure_texts_are_held_as_refusal_texts_are() {
+        let said = |text: &str| StartFailureContent {
+            key_unusable: "x".to_owned(),
+            no_memory: "x".to_owned(),
+            config_refused: "x".to_owned(),
+            core_not_started: text.to_owned(),
+        };
+        assert!(said("Das Spiel startete nicht: 古い").validate().is_ok());
+        assert!(said("").validate().is_err());
+        assert!(said("two\nlines").validate().is_err());
+        assert!(said(&"ä".repeat(128)).validate().is_err());
+    }
+}

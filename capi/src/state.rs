@@ -17,7 +17,9 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, check_remote_easing};
+use mork_core::content::{
+    MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, check_pump_limits, check_remote_easing,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -25,8 +27,10 @@ use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::JoinRefusal;
-use mork_core::replica::{ChunkView, MorkWorldStats, Replica, TooWide, WantError};
-use mork_core::session::{ApiSide, BLOCK_ALIGNMENT, InitError, MorkSessionSpec, PAGE_QUADS, Session};
+use mork_core::replica::{ChunkView, MorkViewShape, MorkWorldStats, Replica, TooWide, WantError};
+use mork_core::session::{
+    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
+};
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
@@ -41,10 +45,9 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 12;
-
-/// Events handled per pump: bounded synchronous work.
-const EVENTS_PER_PUMP: usize = 64;
+/// The version of what crosses the C API: any change to it, a record's layout, a constant or a
+/// type the header gives, bumps it, so that a client built against another is refused at init.
+pub const MORK_API_VERSION: u32 = 17;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -82,15 +85,22 @@ pub struct MorkConfig {
     pub blocks: MorkBlockTable,
     /// What the world's generator places, from `MorkSettings::worldgen`; covered by `local` too.
     pub worldgen: MorkWorldgen,
+    /// How much of each kind of work a pump does; from `MorkSettings::pump`.
+    pub pump: MorkPumpLimits,
     /// How the player's habitus moves and where its eyes are, from `MorkSettings::habitus`; the content
     /// identity covers it, as the server judges builds by the same.
     pub habitus: MorkHabitus,
 }
 
-/// The quads a mesh page holds, the words of one quad (`world::mesh::Quad`), and a chunk's edge in
-/// voxels and in metres, which place a quad's chunk-local corners: named again here as literals
-/// because the header takes constants from this crate alone.
+/// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
+/// facings and the facings each run has a bit for (`session::page_header`), the words of one quad
+/// (`world::mesh::Quad`), and a chunk's edge in voxels and in metres, which place a quad's
+/// chunk-local corners: named again here as literals because the header takes constants from this
+/// crate alone.
 pub const MORK_PAGE_QUADS: usize = 64;
+pub const MORK_RUN_QUADS: usize = 16;
+pub const MORK_PAGE_COUNT_BITS: u32 = 7;
+pub const MORK_FACES: u32 = 6;
 pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
@@ -100,6 +110,9 @@ pub const MORK_YAW_STEPS: u32 = 65536;
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
+    assert!(MORK_RUN_QUADS == RUN_QUADS);
+    assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
+    assert!(MORK_FACES as usize == FACES);
     assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
     assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
@@ -112,7 +125,7 @@ const _: () = {
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
     pub page_count: u32,
-    /// A page's chunk position and its quad count, four `i32` a page.
+    /// A page's chunk position, and its quad count with its runs' facings above it, four `i32` a page.
     pub page_headers: *const i32,
     /// Each page's quads, `MORK_PAGE_QUADS` of `MORK_QUAD_WORDS` words each.
     pub pages: *const u32,
@@ -167,6 +180,21 @@ pub enum MorkResult {
     NoIdentity = 14,
 }
 
+/// A refusal, and the core's words for it where the code alone would not say enough to act on,
+/// for the client's log: empty otherwise. The player is told content's words for the client's
+/// failure (`start_failures.json`).
+#[derive(Debug)]
+pub struct Refusal {
+    pub result: MorkResult,
+    pub why: String,
+}
+
+impl From<MorkResult> for Refusal {
+    fn from(result: MorkResult) -> Self {
+        Self { result, why: String::new() }
+    }
+}
+
 /// Why a join was refused, as the core's `JoinRefusal` with a value for "not refused", so that a
 /// view can hold it always. The codes are the wire's, and index the client's refusal texts.
 #[repr(u32)]
@@ -217,6 +245,8 @@ pub enum MorkConnState {
     Closing = 3,
     /// The session ended in an orderly way.
     Closed = 4,
+    /// A join or a session, or a forget asked between sessions, ended badly: the view's `failure`
+    /// says how. The client may connect, or forget, again.
     Failed = 5,
     /// The join was refused: the view's `refusal` says why, and its `announcement` is what the
     /// server announced when it got that far. Nothing is wrong, and the client may connect again.
@@ -230,6 +260,13 @@ pub enum MorkConnState {
     /// The server ended the session because the player joined it again from another client, which
     /// plays their character now. The client may connect again, and take it back.
     Replaced = 9,
+    /// The key pinned to the address `mork_core_forget_server` named is being forgotten. It ends
+    /// `Forgotten`, or `Failed` with `MorkFailure_Pins` when the known servers file could not be
+    /// read or written, which is then left as it was.
+    Forgetting = 10,
+    /// The key pinned to the address is forgotten: the next join there asks the player whether to
+    /// trust the key the server offers, as on first use. The client may connect again.
+    Forgotten = 11,
 }
 
 /// What the view's `trust` is about.
@@ -407,6 +444,7 @@ pub struct MorkPlayer {
 #[repr(C)]
 pub struct MorkView {
     pub state: MorkConnState,
+    /// How what the view's state names ended badly; `None` unless the state is `Failed`.
     pub failure: MorkFailure,
     /// The server's tick rate, from its welcome; 0 before.
     pub server_tick_hz: u32,
@@ -475,6 +513,7 @@ pub struct CoreApi {
     timings: &'static Timings,
     blocks: MorkBlockTable,
     worldgen: MorkWorldgen,
+    pump: MorkPumpLimits,
     /// The player's habitus, which the player aims with.
     habitus: MorkHabitus,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
@@ -490,7 +529,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     conditions(config).ok_or(MorkResult::BadArgument)?;
     check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
     let world_fault = config.blocks.fault().is_some() || config.worldgen.fault(&config.blocks).is_some();
-    if world_fault || config.habitus.validate().is_err() {
+    if world_fault || check_pump_limits(&config.pump).is_err() || config.habitus.validate().is_err() {
         return Err(MorkResult::BadArgument);
     }
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
@@ -518,18 +557,20 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
     text.to_str().ok().map(PathBuf::from)
 }
 
-/// The player's key and pins, from the folder the config names.
+/// The player's key and pins, from the folder the config names. A key that cannot be used is
+/// refused with the reason, which names the file and says what the player can do about it.
 ///
 /// # Safety
 /// `config.identity_dir` must be null or a NUL-terminated string.
-unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), MorkResult> {
+unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), Refusal> {
     if config.identity_dir.is_null() {
-        return Err(MorkResult::BadArgument);
+        return Err(MorkResult::BadArgument.into());
     }
     // SAFETY: non-null, and the caller promises a NUL-terminated string.
     let text = unsafe { CStr::from_ptr(config.identity_dir) };
     let folder = PathBuf::from(text.to_str().map_err(|_| MorkResult::BadArgument)?);
-    let player = Credential::load_or_create(&folder.join(PLAYER_KEY)).map_err(|_| MorkResult::NoIdentity)?;
+    let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
+        .map_err(|error| Refusal { result: MorkResult::NoIdentity, why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
 }
 
@@ -539,12 +580,12 @@ unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), MorkResult
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
 /// returned core is shut down; `config.identity_dir` must be null or a NUL-terminated string.
-pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, MorkResult> {
+pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, Refusal> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
     let core = NonNull::new(block).ok_or(MorkResult::BadBlock)?.cast::<MorkCore>();
     if len < needed || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
-        return Err(MorkResult::BadBlock);
+        return Err(MorkResult::BadBlock.into());
     }
     // SAFETY: the caller guarantees the config's string.
     let (player, pins) = unsafe { identity(config) }?;
@@ -588,6 +629,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             timings,
             blocks: config.blocks,
             worldgen: config.worldgen,
+            pump: config.pump,
             habitus: config.habitus,
             pins: Some(pins.clone()),
         };
@@ -747,7 +789,8 @@ impl CoreApi {
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
         let edits_shown = self.timings.edits_shown();
-        self.replica = Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, edits_shown));
+        self.replica =
+            Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement) };
         self.view.session = MorkSessionState::Open;
@@ -808,13 +851,13 @@ impl CoreApi {
         }
     }
 
-    /// Says where the client looks from and how many chunks each way it sees; the chunks it
-    /// holds follow, a part of the way each pump.
-    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) -> MorkResult {
+    /// Says where the client looks from and how far it sees; the chunks it holds follow, a part
+    /// of the way each pump.
+    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) -> MorkResult {
         let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) else {
             return MorkResult::BadState;
         };
-        match replica.look_from(centre, radius) {
+        match replica.look_from(centre, shape) {
             Ok(()) => MorkResult::Ok,
             Err(TooWide) => MorkResult::NoRoom,
         }
@@ -902,11 +945,13 @@ impl CoreApi {
         self.pool.timings()
     }
 
-    pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
-        // A session is released by the client's own request, never as a side effect of a call that
-        // can fail: the client ends it and waits for `Absent` before it connects again.
-        if self.runtime.is_none()
-            || !matches!(
+    /// Whether no join, session or forgetting is under way, so that the runtime takes the next
+    /// command that starts one. A session is released by the client's own request, never as a side
+    /// effect of a call that can fail: the client ends it and waits for `Absent` before it connects
+    /// again.
+    fn between_sessions(&self) -> bool {
+        self.runtime.is_some()
+            && matches!(
                 self.view.state,
                 MorkConnState::Idle
                     | MorkConnState::Closed
@@ -914,9 +959,13 @@ impl CoreApi {
                     | MorkConnState::Declined
                     | MorkConnState::Untrusted
                     | MorkConnState::Replaced
+                    | MorkConnState::Forgotten
             )
-            || self.view.session != MorkSessionState::Absent
-        {
+            && self.view.session == MorkSessionState::Absent
+    }
+
+    pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
+        if !self.between_sessions() {
             return MorkResult::BadState;
         }
         // Before the command, so a tick of the new session can never be wiped by it.
@@ -966,6 +1015,22 @@ impl CoreApi {
         self.pins.as_deref().map(Pins::path)
     }
 
+    /// Asks the runtime to forget the key pinned to `address`, so that the next join there asks the
+    /// player afresh, as on first use: the view is `Forgetting`, then `Forgotten`, or `Failed` with
+    /// `MorkFailure::Pins`. An address with no key pinned has nothing to forget, which is no
+    /// failure. Only between sessions, as a join, which judges the server by the pins, is.
+    pub fn forget_server(&mut self, address: SocketAddr) -> MorkResult {
+        if !self.between_sessions() {
+            return MorkResult::BadState;
+        }
+        if !self.shared.send_command(Command::Forget(address)) {
+            return MorkResult::QueueFull;
+        }
+        // The session before is over: its server, refusal and key are no longer the view's.
+        self.view = MorkView { state: MorkConnState::Forgetting, ..MorkView::idle(self.view.pumps) };
+        MorkResult::Ok
+    }
+
     /// Counts a duration the client measured, for the timing whose code it names. Only the
     /// client's own timings take one: the core measures the rest itself.
     pub fn record_timing(&self, code: u32, duration: Duration) -> MorkResult {
@@ -991,7 +1056,7 @@ impl CoreApi {
 
     fn pump_untimed(&mut self) {
         self.view.pumps += 1;
-        for _ in 0..EVENTS_PER_PUMP {
+        for _ in 0..self.pump.events {
             let Some(event) = self.shared.poll_event() else {
                 break;
             };
@@ -1057,6 +1122,7 @@ impl CoreApi {
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
             Event::Replaced => self.view.state = MorkConnState::Replaced,
+            Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
                 self.view.failure = failure;
                 self.view.state = MorkConnState::Failed;

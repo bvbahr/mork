@@ -5,13 +5,12 @@ created: 2026-12-04
 # B-EOIMEYAWW4IC7RWF Upstream asks to skelly-assets
 
 ## Why
-TODO: the need or problem, and who has it.
+Every native consumer of skelly-assets works around these gaps in its own loader; the core is meant to handle asset quirks once (D-WAITJHUJJGGWCIPM), and fixing them upstream removes the workarounds for all of them.
 
 ## Notes
 Every native consumer works around these today:
 - a JSON Schema for manifest, body and clips;
-- composer conformance fixtures;
 - body bounds and walk speed in the manifest;
 - opaque vertex alpha;
 - muzzle and grip sites on guns.
-They are raised in the skelly-assets repo, not fixed in mork.
+They are raised in the skelly-assets repo, not fixed in mork. The conformance fixtures are B-XYSVP4URTRFDNMCE.

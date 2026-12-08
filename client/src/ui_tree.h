@@ -55,5 +55,4 @@ extern const char *const UI_NODE_TAGS[UI_NODE_KINDS];
 
 /* Builds the tree at stack index `tree` of `L` into `out`. */
 void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, UiDrawList *out);
-
 #endif

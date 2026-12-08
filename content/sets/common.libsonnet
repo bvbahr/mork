@@ -6,6 +6,7 @@
   'client.json': import '../local/client.libsonnet',
   'view.json': import '../local/view.libsonnet',
   'refusals.json': import '../local/refusals.libsonnet',
+  'start_failures.json': import '../local/start_failures.libsonnet',
   'ui.json': import '../local/ui.libsonnet',
   'ui/base.luau': importstr '../ui/base.luau',
   'ui/types.luau': importstr '../ui/types.luau',

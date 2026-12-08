@@ -11,7 +11,7 @@ cd "$here"
 
 # The software renderer draws the shipped view a few frames a second, and the core takes chunks in
 # a bounded batch a frame, so the client visits a small view: the shipped content with only the
-# visit's radius made small.
+# view made small.
 small_view=$(content_dir small-view)
 # Shots after the session that each show another camera's view: one may be of where the camera
 # stood when the session ended, so the second is the first that shows culling going on.

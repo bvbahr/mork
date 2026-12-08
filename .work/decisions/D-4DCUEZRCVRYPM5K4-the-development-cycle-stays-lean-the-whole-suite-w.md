@@ -1,0 +1,31 @@
+---
+status: accepted
+date: 2026-12-08
+read_if:
+  - you add a test or a suite step, or a step gets slower
+  - a CI run goes red on a budget
+  - you add a dependency, a header or a crate
+refs:
+  - scripts/budget.sh
+  - scripts/test.sh
+  - mise.toml
+  - .github/workflows/ci.yml
+supersedes:
+  - D-LLHSP6UXEYNJMLBR
+---
+
+# D-4DCUEZRCVRYPM5K4 The development cycle stays lean: the whole suite within 120 s on rob1, CI holding the steps a runner's speed swings least
+
+## Context
+mork is built by a person and several coding agents in parallel, iterating on rob1 (the reference machine) with GitHub's runners as CI. Every build and test run sits inside that loop many times an hour, so its cost compounds. A single 120 s budget held on CI failed green runs on runner speed alone: over 19 runs of 2026-12-07 the whole suite went 102-138 s, the software-drawn window steps 18-47 s of it, while every other counted step stayed at 79-94 s (the Rust step 59-76 s).
+
+## Decision
+- The whole suite stays within 120 s, judged on rob1 when the lead runs it there at each overarching review and each milestone measure. Such a run counts only when it holds the rob1 lock exclusively, other processes used at most 7 % of the machine's CPU during it (their CPU time over threads × wall time), and its stamp names the governor; a run that misses one is void, neither pass nor fail, and is run again (owner, 2026-12-08). A change that would break it makes tests cheaper or moves them, rather than raising it.
+- On CI every counted step but the software-drawn ones is held to 105 s, about ten seconds over the slowest of those runs; CI prints the whole suite's time beside it. Builds count toward neither.
+- C sources and Rust crates are engineered for lean build times: build time is a design constraint, weighed like frame time, and build and test times are measured and visible.
+
+## Why
+A time means something only beside the load it ran under, and the load average lags a run, while the other processes' share of the CPU during it is measured over the run itself. Fast feedback keeps quality high: a suite that runs quickly is run on every change. A budget that trips on a shared runner's speed blocks merges and teaches everyone to re-run reds, so CI holds what a runner swings least and the reference machine judges the rest (owner, 2026-12-08). Build cost grows with every header and dependency, and agents in parallel worktrees multiply it.
+
+## Consequences
+Headers stay small; third-party sources compile once and are cached. A test that cannot fit becomes a named suite run on purpose. A slowdown in the drawn steps shows only in a rob1 run, so the scheduled ones must happen; the first may show whether 120 s still fits (CI's whole-suite times reach 116 s).

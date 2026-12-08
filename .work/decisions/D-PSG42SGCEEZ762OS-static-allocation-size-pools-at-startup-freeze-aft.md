@@ -5,6 +5,8 @@ read_if:
   - you allocate memory, add a pool or a collection that grows
   - you set a capacity or a limit
 refs:
+  - server/src/block.rs
+  - server/tests/allocation.rs
 ---
 
 # D-PSG42SGCEEZ762OS Static allocation: pools sized from declared capacities, frozen per block

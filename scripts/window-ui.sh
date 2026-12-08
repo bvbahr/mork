@@ -8,8 +8,12 @@
 # - A server new to the player: the screen must ask whether to trust its key. Leaving must join
 #   nothing and offer to try again, which must ask again; trusting must join.
 # - Another server on that address, with a key of its own: the client must refuse it unasked, and
-#   the screen must say so and offer retry and quit.
+#   the screen must say so and offer retry and quit. Through the known server, the player must be
+#   able to forget the key they trusted there, after which the next join asks them afresh; a key
+#   that cannot be forgotten must lead to the file to mend.
 # - The player's known servers file, damaged: the screen must name it and offer retry and quit.
+# - The player's key, readable by others: the game must not start, must say why and offer to quit,
+#   and must end with status 1 once the player quits.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
@@ -48,13 +52,20 @@ fail() {
     exit 1
 }
 
-# client <name> <client arguments...>: one windowed client, which must end well. Sets log.
-client() {
-    log=$run_dir/window-ui-$1-client.log
-    shift
+# client_ending <status> <name> <client arguments...>: one windowed client, which must end with
+# <status>. Sets log.
+client_ending() {
+    wanted=$1
+    log=$run_dir/window-ui-$2-client.log
+    shift 2
     status=0
     MORK_DISPLAY="" window_client "$log" 60 --ui-shots "$shots" "$@" "$address" || status=$?
-    [ "$status" -eq 0 ] || fail "the client ended with status $status"
+    [ "$status" -eq "$wanted" ] || fail "the client ended with status $status, not $wanted"
+}
+
+# client <name> <client arguments...>: one windowed client, which must end well. Sets log.
+client() {
+    client_ending 0 "$@"
 }
 
 serve refused 2 127.0.0.1:0 skewed
@@ -87,18 +98,71 @@ grep -q "^the server's key changed: it offers" "$log" || fail "the client did no
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 ! grep -q '^joined' "$log" || fail "the client joined a server whose key changed"
 [ -s "$shots/changed.png" ] || fail "no shot of the changed screen"
-grep -qF "$trusting_player/known_servers" "$log" || fail "the client did not name the file to mend"
+grep -qF "$trusting_player/known_servers" "$log" || fail "the client did not say where the trusted key is kept"
 echo "ok: window UI refused a changed key"
+
+# A key the player cannot forget, as their folder takes no new file: the known servers file is
+# readable, so the server is judged and refused, but it cannot be written, and the screen must say
+# so and name the file to mend, never stand still at the button. Each scenario's shots go to a
+# folder of their own, so the changed screen's shot above stays the one of a plain refusal. Root
+# writes whatever the modes say, so it has no folder to try this in.
+if [ "$(id -u)" -ne 0 ]; then
+    unforgotten_shots=$shots/unforgotten
+    mkdir -p "$unforgotten_shots"
+    chmod a-w "$trusting_player"
+    status=0
+    (client unforgotten --ticks 10 --ui-clicks known-server,forget,quit --ui-shots "$unforgotten_shots" \
+        --identity "$trusting_player") || status=$?
+    chmod u+w "$trusting_player"
+    [ "$status" -eq 0 ] || exit "$status"
+    log=$run_dir/window-ui-unforgotten-client.log
+    grep -qF "could not forget the key trusted at $address: $trusting_player/known_servers could not be read or written" \
+        "$log" || fail "the client did not say the key could not be forgotten"
+    ! grep -q "^forgot the key" "$log" || fail "the client forgot a key it could not write away"
+    for stage in changed known-server known-servers-unusable; do
+        [ -s "$unforgotten_shots/$stage.png" ] || fail "no shot of the $stage screen"
+    done
+    echo "ok: window UI named the file when a key could not be forgotten"
+fi
+
+# The player turns to the known server, goes back, turns to it again and forgets the key they
+# trusted: the next join asks them afresh, and trusting joins.
+forget_shots=$shots/forget
+mkdir -p "$forget_shots"
+client forget --ticks 10 --ui-clicks known-server,back,known-server,forget,retry,trust --ui-shots "$forget_shots" \
+    --shot "$run_dir/window-ui-forget.png" --identity "$trusting_player"
+grep -q "^the server's key changed: it offers" "$log" || fail "the forget client did not meet the changed key"
+grep -q "^forgot the key trusted at $address" "$log" || fail "the key was not forgotten"
+grep -q "^the server's key is new to this player" "$log" || fail "the next join did not ask afresh"
+grep -q "^trusting the server's key" "$log" || fail "trusting after forgetting did not take the key"
+grep -q '^joined' "$log" || fail "the client did not join once it trusted the server's new key"
+ended 'started 1 clean 1 declined 0 lost 0'
+for stage in changed known-server forgotten trust; do
+    [ -s "$forget_shots/$stage.png" ] || fail "no shot of the $stage screen"
+done
+echo "ok: window UI forgot a changed key, was asked afresh and trusted"
 
 # The same player's known servers file, damaged: no server can be judged, and the screen must name
 # the file to mend.
+serve known-servers-unusable 1 "$address"
 echo "$address not a key" > "$trusting_player/known_servers"
-client known-servers --ticks 10 --ui-clicks quit --identity "$trusting_player"
+client known-servers-unusable --ticks 10 --ui-clicks quit --identity "$trusting_player"
 grep -qF "the servers this player trusts could not be read or written: $trusting_player/known_servers" "$log" \
     || fail "the client did not name the damaged file"
 ! grep -q '^joined' "$log" || fail "the client joined a server it could not judge"
-[ -s "$shots/known-servers.png" ] || fail "no shot of the known servers screen"
+[ -s "$shots/known-servers-unusable.png" ] || fail "no shot of the unusable known servers screen"
 kill "$server_pid"
 wait "$server_pid" 2> /dev/null || true
 server_pid=""
 echo "ok: window UI named a damaged known servers file"
+
+# The same player's key, which others may now read: the game does not start. Its log gives the
+# core's words, and its screen the content's, and offers to quit, which ends the client as the
+# failure it is; what the screen holds, ui-test checks. No server is asked.
+chmod 644 "$trusting_player/player.key"
+client_ending 1 key-unusable --ui-clicks quit --identity "$trusting_player"
+grep -qF "the player's key cannot be used: the key file $trusting_player/player.key may be read by others" "$log" \
+    || fail "the client did not say why the key cannot be used"
+grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
+[ -s "$shots/not-started.png" ] || fail "no shot of the not-started screen"
+echo "ok: window UI did not start on a key others may read, said why and quit with status 1"

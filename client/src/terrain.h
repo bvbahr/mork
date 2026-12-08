@@ -9,12 +9,14 @@
 
 /* Draws the terrain the session holds in one draw (D-ZS43UVPNS5JBWJAV). The GPU mirrors the core's
    mesh pages one to one in storage buffers, quads and headers alike, copying only the pages the
-   core says changed. Each frame the client lists the live pages whose chunk the camera may see,
-   from its own copy of the live list and the headers, so the terrain last uploaded is still culled
-   for a moving camera once the session has ended. The vertex shader makes each quad's six vertices
-   from its packed words, placed relative to the camera's chunk, so precision never falls off with
-   distance from the world's origin; a page's slots past its quad count draw nothing. GL only for
-   now: the shaders are GLSL 4.3, which storage buffers need. */
+   core says changed. Each frame the client lists the runs of the live pages whose chunk the camera
+   may see and that hold a face that may point at it, from its own copy of the live list and the
+   headers, so the terrain last uploaded is still culled for a moving camera once the session has
+   ended. What terrain costs the GPU follows the slots listed, which is why it lists runs rather
+   than pages. The vertex shader makes each quad's four vertices from its packed words, placed
+   relative to the camera's chunk, so precision never falls off with distance from the world's
+   origin; a page's slots past its quad count draw nothing. GL only for now: the shaders are GLSL
+   4.3, which storage buffers need. */
 
 /* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms, laid out
    as it takes them. */
@@ -48,8 +50,9 @@ typedef struct TerrainRenderer {
     uint32_t *live_pages;
     uint32_t live_count;
     int32_t *page_headers;
-    /* The pages drawn, as last culled, how many, and for which camera and picture. */
-    uint32_t *drawn_pages;
+    /* The runs drawn, as last culled, each a page's number times its runs plus the run's, how many,
+       and for which camera and picture. */
+    uint32_t *drawn_runs;
     uint32_t drawn_count;
     Camera culled_for;
     float culled_aspect;

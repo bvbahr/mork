@@ -12,4 +12,3 @@ Performance work. Sky's costs are measured and in budget on rob1, but each has a
 - One edit relights every followed chunk its light reaches: 27 mesh jobs, about 25 ms of worker time on rob1. It grows with the view.
 - Finding the chunks a column completion touches scans every entry; fine for today's window, not for a large one.
 - The fresh-chunk worst case holds 7.3 of 8 ms at a desk cap of 24; re-measure when generation or the reference host changes.
-- The suite rose from 69 s (walk) to 95 s of its 120 s budget with sky's roof scenarios and the slower roof at a cap of 24; find what grew and trim it before the next slice needs room.

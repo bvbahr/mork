@@ -26,4 +26,4 @@ The chunk-light spike drew a streamed 16³ world with sky and block light on an 
 
 ## Consequences
 - The page pool needs unloading and a high-water budget (backlog).
-- On rob1 the camera pass is 6.4 ms p50 for about 1.2M quads, so distant terrain needs reducing (occlusion culling, coarser far meshes) before a 60 Hz budget holds there.
+- On rob1's Radeon the spike's view drew about 1.2M quad slots at 28.9 ms, 9.5 ms once culled (L-GD2FKL5WRNUN7H5R; the spike's own 6.4 ms took another GPU), so distant terrain needs reducing (occlusion culling, coarser far meshes) before a 60 Hz budget holds there.

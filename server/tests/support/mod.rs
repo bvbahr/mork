@@ -27,7 +27,8 @@ use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
-use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
+use mork_core::replica::MorkViewShape;
+use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
@@ -149,19 +150,18 @@ pub struct ScriptedClient {
 }
 
 /// The view the content's client opens a session with: the session's spec, the chunk it looks from
-/// first, and how many chunks each way it sees.
-pub fn client_view() -> (MorkSessionSpec, ChunkPos, u32) {
-    let client = ClientContent::load(&content_folder()).expect("the client content loads");
-    let (world, chunks) = (client.world, client.visit.chunks);
-    let spec = MorkSessionSpec {
-        resident_chunks: world.resident_chunks,
-        spare_slots: world.spare_slots,
-        actors: 0,
-        columns: world.columns,
-        mesh_pages: world.mesh_pages,
-    };
-    let [x, y, z] = chunks.centre;
-    (spec, ChunkPos::new(x, y, z), chunks.radius)
+/// first, and how far from there it sees.
+pub fn client_view() -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
+    client_view_with(|_| {})
+}
+
+/// The content's client's view as `change` leaves its content.
+pub fn client_view_with(change: impl FnOnce(&mut ClientContent)) -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
+    let mut client = ClientContent::load(&content_folder()).expect("the client content loads");
+    change(&mut client);
+    let spec = MorkSessionSpec { actors: 0, ..client.world.session() };
+    let [x, y, z] = client.visit.centre;
+    (spec, ChunkPos::new(x, y, z), client.world.view.shape())
 }
 
 /// What the content announces: what a scripted client is, and what a scripted server says.
@@ -200,6 +200,7 @@ impl ScriptedClient {
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: world().table(),
             worldgen: world().worldgen,
+            pump: client.pump,
             habitus: player_habitus(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
@@ -359,8 +360,8 @@ impl ScriptedClient {
     }
 
     /// Says where the client looks from and how far.
-    pub fn look_from(&mut self, centre: ChunkPos, radius: u32) {
-        assert_eq!(self.core().look_from(centre, radius), MorkResult::Ok, "the view fits the session");
+    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) {
+        assert_eq!(self.core().look_from(centre, shape), MorkResult::Ok, "the view fits the session");
     }
 
     /// The chunk as the client holds it: its state, and the hash of the voxels it really holds.
@@ -404,7 +405,7 @@ impl ScriptedClient {
                     std::slice::from_raw_parts(terrain.pages.add(3 * PAGE_QUADS * page), 3 * PAGE_QUADS),
                 )
             };
-            let count = usize::try_from(header[3]).expect("a count");
+            let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
             quads += count;
             for quad in words.as_chunks::<3>().0.iter().take(count) {
                 sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
@@ -508,6 +509,18 @@ impl ScriptedClient {
     /// Pumps until `done` holds of the view, and returns how long that took.
     pub fn pump_until(&mut self, what: &str, done: impl Fn(&MorkView) -> bool) -> Duration {
         self.pump_doing(what, |_| {}, done)
+    }
+
+    /// Pumps a frame of `frame` at a time until `done`, and says how many frames that took.
+    pub fn frames_until(&mut self, frame: Duration, limit: u32, mut done: impl FnMut(&mut Self) -> bool) -> u32 {
+        for count in 1..=limit {
+            self.view();
+            if done(self) {
+                return count;
+            }
+            std::thread::sleep(frame);
+        }
+        panic!("not done within {limit} frames");
     }
 
     /// `pump_until`, doing `each` before every pump.

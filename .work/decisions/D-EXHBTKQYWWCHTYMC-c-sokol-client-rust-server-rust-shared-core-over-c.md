@@ -19,7 +19,7 @@ The client is written in C on sokol. The server is Rust. Every rule both sides n
 ## Why
 - C on the client: sokol is C-native, the language is frozen (unlike Zig 0.x, whose churn cost td1 five of its first eight learnings), and explicit memory management in the Zig style (allocators passed in, arenas, pools) gives a high performance ceiling.
 - Rust on the server: a networking ecosystem (QUIC through quinn), deterministic f64 rapier as a cargo feature, native jrsonnet and CEL, and a strict compiler for agent-written rules.
-- C stays on the client despite the seam: a Rust client would remove the C/Rust boundary and its class of bugs, but it costs iteration speed, which the lean development cycle makes a core principle (D-LLHSP6UXEYNJMLBR), and the owner prefers C for the client.
+- C stays on the client despite the seam: a Rust client would remove the C/Rust boundary and its class of bugs, but it costs iteration speed, which the lean development cycle makes a core principle (D-4DCUEZRCVRYPM5K4), and the owner prefers C for the client.
 - One shared core instead of two implementations held together by fixtures: worldgen drift would show as terrain seams, and every rule change would be made twice. A thin client that streams all terrain was rejected because it gives up seed-plus-edits streaming.
 
 ## Consequences

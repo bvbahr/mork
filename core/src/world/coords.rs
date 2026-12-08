@@ -95,6 +95,21 @@ impl ChunkPos {
             && self.x.unsigned_abs() <= MAX_CHUNK_XZ
             && self.z.unsigned_abs() <= MAX_CHUNK_XZ
     }
+
+    /// How many chunks of the box reaching `horizontal` and `vertical` chunks each way around this
+    /// one lie inside the world, counted without being looked at.
+    pub fn chunks_in_world_around(self, horizontal: i32, vertical: i32) -> u32 {
+        let (edge, (low, high)) = (i64::from(MAX_CHUNK_XZ), (i64::from(MIN_CHUNK_Y), i64::from(MAX_CHUNK_Y) - 1));
+        let span = |at: i32, reach: i32, least: i64, most: i64| {
+            let (from, to) =
+                ((i64::from(at) - i64::from(reach)).max(least), (i64::from(at) + i64::from(reach)).min(most));
+            u64::try_from(to - from + 1).unwrap_or(0)
+        };
+        let chunks = span(self.x, horizontal, -edge, edge)
+            * span(self.y, vertical, low, high)
+            * span(self.z, horizontal, -edge, edge);
+        u32::try_from(chunks).unwrap_or(u32::MAX)
+    }
 }
 
 impl VoxelPos {
@@ -154,5 +169,23 @@ mod tests {
         assert!(!ChunkPos::new(0, 0, i32::MIN).in_world());
         assert_eq!(MIN_Y % EDGE as i32, 0);
         assert_eq!(MAX_Y % EDGE as i32, 0);
+    }
+
+    #[test]
+    fn the_chunks_of_a_box_in_the_world_are_those_a_walk_of_it_finds() {
+        let edge = MAX_CHUNK_XZ as i32;
+        for (centre, horizontal, vertical) in [
+            (ChunkPos::new(0, 0, 0), 2, 1),
+            (ChunkPos::new(edge, MIN_CHUNK_Y, -edge), 2, 3),
+            (ChunkPos::new(5, MAX_CHUNK_Y - 1, 1), 0, 2),
+            (ChunkPos::new(0, MAX_CHUNK_Y + 10, 0), 1, 1),
+        ] {
+            let reach = |r: i32| -r..=r;
+            let walked = reach(horizontal)
+                .flat_map(|x| reach(vertical).flat_map(move |y| reach(horizontal).map(move |z| (x, y, z))))
+                .filter(|&(x, y, z)| ChunkPos::new(centre.x + x, centre.y + y, centre.z + z).in_world())
+                .count();
+            assert_eq!(centre.chunks_in_world_around(horizontal, vertical) as usize, walked, "around {centre:?}");
+        }
     }
 }

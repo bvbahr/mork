@@ -12,8 +12,10 @@ mod assets;
 mod blocks;
 mod client;
 mod habitus;
+mod player_text;
 mod refusals;
 mod server;
+mod start_failures;
 mod ui;
 mod view;
 mod worldgen;
@@ -23,8 +25,10 @@ pub use assets::*;
 pub use blocks::*;
 pub use client::*;
 pub use habitus::*;
+pub use player_text::*;
 pub use refusals::*;
 pub use server::*;
+pub use start_failures::*;
 pub use ui::*;
 pub use view::*;
 pub use worldgen::*;
@@ -118,7 +122,7 @@ fn entry_key(what: &str, key: &str) -> Result<(), String> {
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
 
-    use super::{ActorsContent, Content, MorkHabitus, WorldContent};
+    use super::{ActorsContent, ClientContent, Content, MorkHabitus, MorkPumpLimits, WorldContent};
     use crate::world::block::{MorkBlockId, MorkBlockTable};
 
     pub fn shipped() -> std::path::PathBuf {
@@ -155,6 +159,10 @@ pub(crate) mod tests_support {
 
     pub fn shipped_blocks() -> MorkBlockTable {
         shipped_world().table()
+    }
+
+    pub fn shipped_pump() -> MorkPumpLimits {
+        ClientContent::load(&shipped()).expect("the shipped client content loads").pump
     }
 }
 
@@ -199,14 +207,18 @@ mod tests {
     }
 
     #[test]
-    fn the_server_lets_a_client_follow_every_column_the_client_keeps() {
-        let server = ServerContent::load(&shipped()).expect("the shipped server content loads");
-        let client = ClientContent::load(&shipped()).expect("the shipped client content loads");
+    fn the_server_lets_a_client_follow_everything_the_client_keeps() {
+        let server = ServerContent::load(&shipped()).expect("the shipped server content loads").world;
+        let client = ClientContent::load(&shipped()).expect("the shipped client content loads").world;
         assert!(
-            client.world.columns <= server.world.max_column_subscriptions(),
-            "a client that keeps {} columns would be refused some of them by a server that lets it follow {}",
-            client.world.columns,
-            server.world.max_column_subscriptions()
+            client.resident_chunks() <= server.max_subscriptions()
+                && client.columns() <= server.max_column_subscriptions(),
+            "a client that keeps {} chunks and {} columns would be refused some of them by a server that lets it \
+             follow {} and {}",
+            client.resident_chunks(),
+            client.columns(),
+            server.max_subscriptions(),
+            server.max_column_subscriptions()
         );
     }
 }

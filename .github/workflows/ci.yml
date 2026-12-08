@@ -53,8 +53,12 @@ jobs:
           key: actor-fixtures-${{ env.NODE_VERSION }}-${{ hashFiles('tools/fixtures/**', 'scripts/fixtures.sh', 'content/**') }}
       - name: Check
         run: mise run check
+      # MORK_CI holds the suite to its CI budget, which leaves out the software-drawn steps, which a
+      # runner's speed swings most (scripts/test.sh); the whole suite's budget is judged on rob1.
       - name: Test
         run: mise run test
+        env:
+          MORK_CI: "1"
       - name: Pinned assets
         run: mise run assets -- --remote
 
