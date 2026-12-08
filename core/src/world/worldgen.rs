@@ -90,7 +90,7 @@ impl MorkShape {
         ]
         .into_iter()
         .find(|(_, value, bounds)| !bounds.contains(value))
-        .map_or(Ok(()), |(name, value, bounds)| Err(format!("shape.{name} {value} is outside {bounds:?}")))
+        .map_or(Ok(()), |(name, value, bounds)| Err(format!("{name} {value} is outside {bounds:?}")))
     }
 }
 
@@ -98,7 +98,7 @@ impl MorkWorldgen {
     /// Fails with the reason when generating cannot place what this names: a role that is no block
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
-    pub fn validate(&self, table: &MorkBlockTable) -> Result<(), String> {
+    pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
         let Self { surface, subsoil, rock, slab, window, lamp, walls, wall_kinds, shape } = *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         if !(1..=MORK_MAX_WALLS).contains(&wall_kinds) {
@@ -109,7 +109,7 @@ impl MorkWorldgen {
         if let Some(id) = placed.find(|&id| !table.knows(id)) {
             return Err(format!("block {id} is not in the palette"));
         }
-        shape.validate()
+        shape.validate().map_err(|why| format!("shape.{why}"))
     }
 }
 

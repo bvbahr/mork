@@ -90,6 +90,24 @@ pub struct MorkConfig {
     pub habitus: MorkHabitus,
 }
 
+impl MorkConfig {
+    /// Fails with the reason when a value the client's content handed over is outside what the
+    /// core runs: held to the same bounds as the content it came from.
+    fn validate(&self) -> Result<(), String> {
+        if !(1..=MAX_THREADS).contains(&self.net_threads) {
+            return Err(format!("net_threads {} is outside 1..={MAX_THREADS}", self.net_threads));
+        }
+        if !(1..=MAX_WORKER_THREADS).contains(&self.worker_threads) {
+            return Err(format!("worker_threads {} is outside 1..={MAX_WORKER_THREADS}", self.worker_threads));
+        }
+        self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
+        self.blocks.validate().map_err(|why| format!("blocks: {why}"))?;
+        self.worldgen.validate_against_blocks(&self.blocks).map_err(|why| format!("worldgen: {why}"))?;
+        self.pump.validate().map_err(|why| format!("pump.{why}"))?;
+        self.habitus.validate().map_err(|why| format!("habitus.{why}"))
+    }
+}
+
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
 /// facings and the facings each run has a bit for (`session::page_header`), the words of one quad
 /// (`world::mesh::Quad`), and a chunk's edge in voxels and in metres, which place a quad's
@@ -527,17 +545,7 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
-    config
-        .remote_easing
-        .validate()
-        .and_then(|()| config.blocks.validate())
-        .and_then(|()| config.worldgen.validate(&config.blocks))
-        .and_then(|()| config.pump.validate())
-        .and_then(|()| config.habitus.validate())
-        .map_err(|_| MorkResult::BadArgument)?;
-    if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
-        return Err(MorkResult::BadArgument);
-    }
+    config.validate().map_err(|_| MorkResult::BadArgument)?;
     Ok(MorkFootprint { bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
 }
 

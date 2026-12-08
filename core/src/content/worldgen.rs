@@ -78,7 +78,7 @@ impl Content for WorldgenContent {
             ));
         }
         self.roles.walls.iter().try_for_each(|name| validate_entry_key("worldgen role walls' block", name))?;
-        self.shape.validate()
+        self.shape.validate().map_err(|why| format!("shape.{why}"))
     }
 }
 
