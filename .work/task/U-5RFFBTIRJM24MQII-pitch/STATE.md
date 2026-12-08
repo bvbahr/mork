@@ -26,10 +26,10 @@ sends its look. `Motion::pitch` and `DollInput::pitch` carry it to the doll's po
 pitch bone its content share (figures.json `pitch.share_percent`, which make 100) and holds it to the rig's joint
 limits, the clamp factored out of `apply_head_yaw`. Doll loading holds each pitch bone to be a framed joint that does
 not twist last. Shot: content/sets/pitch.jsonnet and scripts/pitch.sh, with three headless players looking by the
-headless client's new `--pitch TURNS`, and `server_start` taking sessions and a content set.
+headless client's new `--pitch TURNS`, and `server_start` taking sessions and a content set; the script runs in
+CI's Scenarios step (task/ci-shots), whose `shots-linux` artifact keeps its shots.
 Out: the action layer and its residual pitch at the shoulder (task 5); saving the pitch with the character (a look is
-not kept across sessions); easing the pitch between snapshots (the doll takes each pitch as heard, as it takes yaw);
-adding scripts/pitch.sh to CI's Scenarios step, which task/ci-shots brings (it lands with that merge).
+not kept across sessions); easing the pitch between snapshots (the doll takes each pitch as heard, as it takes yaw).
 
 ## Context & constraints
 - task 3's patterns: ActorInput{common, figure}, the `lower_body.*` content keys and their load-time faults.
@@ -44,8 +44,8 @@ adding scripts/pitch.sh to CI's Scenarios step, which task/ci-shots brings (it l
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on task/pitch; then the shot once task/ci-shots is on main (add `mise exec -- scripts/pitch.sh` to its Scenarios
-step), and the merge of main with MORK_API_VERSION set by hand to main's plus one and naming-calls-2's dolls names.
+The pitch shot on CI after the merge of main with ci-shots (MORK_API_VERSION 21, main's 20 plus one); adjust the
+viewpoints until the three dolls read; MORK_API_VERSION 22 once naming-calls-2 lands, with its dolls names.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

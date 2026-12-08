@@ -48,7 +48,7 @@ use crate::timings::{MorkTiming, Timings};
 
 /// The version of what crosses the C API: any change to it, a record's layout, a constant or a
 /// type the header gives, bumps it, so that a client built against another gets an error at init.
-pub const MORK_API_VERSION: u32 = 20;
+pub const MORK_API_VERSION: u32 = 21;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
