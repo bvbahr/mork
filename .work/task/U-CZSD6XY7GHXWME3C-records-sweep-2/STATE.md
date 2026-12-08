@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -31,6 +31,7 @@ Records hold only why plus cues; superseded text is replaced, not amended; one t
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Applied on main in 376cad7 (decisions, learnings), f683dae (backlog merges, drops, retitles, notes), 4190288 (11 new backlog items from the code findings), 32c1ff6 (open units' docs, review-doc-fixes' checklist); dev-proc check clean before each. Owner calls noted in the items they touch: content-block (B-H7WQ, B-GE4I), desk-cap and tick-clock (B-5MJ6, B-LCRK), base-name (B-B5CA, B-RP6Q), server-extents (B-TGJ3, B-AIOM), look-word (naming-calls), quiet-rob1 and suite-stamp-close (suite-stamp), doll-clips (avatar). Not changed, as history: supersedes fields and their context, 'was B-…', 'merged from', 'Promoted from backlog' and dated Log lines.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,6 +40,7 @@ Records hold only why plus cues; superseded text is replaced, not amended; one t
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] perf: no performance surface: records only, nothing built or run; merged performance items keep their perf mark (B-5MJ6, B-53SR, B-5PIZ, B-7YKV)
 
 ## Log
 - 2026-12-08 initialized
@@ -47,3 +49,4 @@ Records hold only why plus cues; superseded text is replaced, not amended; one t
 - 2026-12-08 backlog curated: merges, drops, retitles, stale notes, empty Notes filled
 - 2026-12-08 code findings recorded as backlog: B-KJRQ, B-F6YT, B-UZSG, B-MAD5, B-RP6Q, B-AIOM, B-I7UW, B-B5CA, B-NGDY, B-HDOS, B-TGJ3; folded into B-PNP4, B-BCBM, B-62M6, B-GE4I
 - 2026-12-08 unit docs: suite-stamp, naming-calls, project and shared-world logs, shared-world PLAN.md, avatar Next, review-doc-fixes' checklist
+- 2026-12-08 phase execute → finalize
