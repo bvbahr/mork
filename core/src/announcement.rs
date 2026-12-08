@@ -173,7 +173,7 @@ mod tests {
         let announcement = shipped();
         assert!(announcement.is_well_formed());
         assert_eq!(announcement.disagreement(&announcement), None);
-        assert!(announcement.pack_names().eq(["skelly.bestiary"]));
+        assert!(announcement.pack_names().eq(["skelly.bestiary", "skelly.body"]));
         let blocks = BlocksContent::load(&crate::content::tests_support::shipped()).expect("the shipped blocks load");
         assert_eq!(announcement.block_kinds, blocks.table().kinds);
     }

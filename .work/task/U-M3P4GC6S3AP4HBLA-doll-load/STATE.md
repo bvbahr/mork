@@ -45,7 +45,8 @@ the owner's doll-clips answer, then step 8.
   `KindFiles::in_pack` is gone. `core/tests/manifest.rs`: the shipped kinds resolve to exactly the paths the old layout
   built; `skelly.body/player` resolves to its rig, five parts and three motions files, all present. A path leaving its
   pack is refused. The pin and `content/shared/assets.libsonnet` list `skelly.body` (digest a03bed24…, as GitHub's
-  release lists it and the tool verified on download). c_api's actor content tests pass.
+  release lists it and the tool verified on download), so the world's announcement lists both packs
+  (`announcement.rs` test). c_api's actor content tests pass.
 - Step 4, the doll reference: one exists, headless. skelly-assets `site/kinematics.mjs#boneTransforms` poses the doll
   from `motions/doll.rig.json` by the contract mork's `pose.rs#forward_kinematics` already keeps (a root translation
   and one rotation per bone about its head in rest-world axes, parents first; a bone's node rotation is not read), and
