@@ -817,6 +817,67 @@ fn the_content_footprint_explains_an_error() {
     assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
 }
 
+/// The test content with its first actor kind drawn as `model` and only `packs` listed, in a folder of its own, and
+/// that kind's key.
+fn content_drawing(scratch: &mork_test_support::Scratch, model: &str, packs: &[&str]) -> (CString, String) {
+    let content = content_folder();
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
+    };
+    let mut assets = read("assets.json");
+    assets["packs"] = serde_json::json!(packs);
+    std::fs::write(scratch.path().join("assets.json"), assets.to_string()).expect("writes assets.json");
+    let mut actors = read("actors.json");
+    let kinds = actors["kinds"].as_object_mut().expect("kinds");
+    let (key, kind) = kinds.iter_mut().next().expect("a kind");
+    kind["model"] = serde_json::json!(model);
+    let key = key.clone();
+    std::fs::write(scratch.path().join("actors.json"), actors.to_string()).expect("writes actors.json");
+    (CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path"), key)
+}
+
+#[test]
+fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model() {
+    let assets = assets_dir();
+    let reason_with = |model: &str, packs: &[&str]| {
+        let scratch = mork_test_support::Scratch::new("capi-kind-model");
+        let (content, key) = content_drawing(&scratch, model, packs);
+        let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+        let mut why = [b'?'.cast_signed(); 1024];
+        // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
+        let result = unsafe {
+            mork_core_content_footprint(
+                content.as_ptr(),
+                assets.as_ptr(),
+                &raw mut measured,
+                why.as_mut_ptr(),
+                why.len(),
+            )
+        };
+        assert_eq!(result, MorkResult::BadContent, "{model}");
+        (key, text_of(&why))
+    };
+    let reason = |model: &str| reason_with(model, &["skelly.bestiary", "skelly.body"]);
+    let (key, why) = reason("skelly.bestiary/nobody");
+    assert_eq!(
+        why,
+        format!("actor kind {key}: model skelly.bestiary/nobody is neither a mob nor a doll of the release")
+    );
+    let (key, why) = reason("skelly.body/bogling");
+    assert!(
+        why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in pack skelly.bestiary")),
+        "{why}"
+    );
+    let (key, why) = reason_with("skelly.body/player", &["skelly.bestiary"]);
+    assert_eq!(
+        why,
+        format!("actor kind {key}: model skelly.body/player is in pack skelly.body, which the assets do not list")
+    );
+    // The doll's figure is task 2's: until then a doll is refused by name (the stub goes before the joint merge).
+    let (key, why) = reason("skelly.body/player");
+    assert_eq!(why, format!("actor kind {key}: model skelly.body/player is a doll, which is not drawn yet"));
+}
+
 #[test]
 fn the_settings_are_loaded_or_explained() {
     let load = |dir: &CString| {

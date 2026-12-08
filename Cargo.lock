@@ -429,6 +429,7 @@ version = "0.0.0"
 dependencies = [
  "mork-core",
  "mork-test-support",
+ "serde_json",
  "tokio",
 ]
 

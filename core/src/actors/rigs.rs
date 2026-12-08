@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 
 use super::arena::Arena;
+use super::files;
 use super::glb::Mesh;
 use super::rig::{Humanoid, LoadError, positive};
 
@@ -16,14 +17,14 @@ pub const MAX_BONES: usize = 64;
 /// Where one mob's files are: as the release's manifest names them (`manifest::Manifest::mob_files`),
 /// or as the conformance fixtures keep them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KindFiles {
+pub struct MobFiles {
     pub name: String,
     pub body: PathBuf,
     pub clips: PathBuf,
     pub mesh: PathBuf,
 }
 
-impl KindFiles {
+impl MobFiles {
     /// The kind `name` with all its files in `dir`, as the conformance fixtures keep them.
     pub fn flat(dir: &Path, name: &str) -> Self {
         Self {
@@ -54,20 +55,12 @@ pub struct Rigs<'a> {
     pub max_extents: usize,
 }
 
-fn read(path: &Path) -> Result<Vec<u8>, LoadError> {
-    std::fs::read(path).map_err(|e| LoadError(format!("{}: {e}", path.display())))
-}
-
-fn text(path: &Path) -> Result<String, LoadError> {
-    String::from_utf8(read(path)?).map_err(|e| LoadError(format!("{}: {e}", path.display())))
-}
-
 impl<'a> Kind<'a> {
-    fn load(arena: &Arena<'a>, files: &KindFiles) -> Result<Self, LoadError> {
+    fn load(arena: &Arena<'a>, files: &MobFiles) -> Result<Self, LoadError> {
         let name = &files.name;
-        let figure = Humanoid::from_json(arena, &text(&files.body)?, &text(&files.clips)?)
+        let figure = Humanoid::from_json(arena, &files::text(&files.body)?, &files::text(&files.clips)?)
             .map_err(|e| LoadError(format!("{name}: {e}")))?;
-        let mesh = Mesh::from_glb(arena, &read(&files.mesh)?).map_err(|e| LoadError(format!("{name}: {e}")))?;
+        let mesh = Mesh::from_glb(arena, &files::bytes(&files.mesh)?).map_err(|e| LoadError(format!("{name}: {e}")))?;
         if mesh.bones != figure.body.names {
             return Err(LoadError(format!("{name}: the mesh's bones differ from the body's")));
         }
@@ -90,14 +83,14 @@ impl<'a> Kind<'a> {
 
 impl Rigs<'_> {
     /// The bytes `load` places for `files`, as they are now.
-    pub fn footprint(files: &[KindFiles]) -> Result<usize, LoadError> {
+    pub fn footprint(files: &[MobFiles]) -> Result<usize, LoadError> {
         Arena::measure(|arena| Rigs::load(arena, files).map(drop))
     }
 }
 
 impl<'a> Rigs<'a> {
     /// Loads every kind of `files`, in order, into `arena`.
-    pub fn load(arena: &Arena<'a>, files: &[KindFiles]) -> Result<Self, LoadError> {
+    pub fn load(arena: &Arena<'a>, files: &[MobFiles]) -> Result<Self, LoadError> {
         let kinds = arena.collect(files.iter(), |files| Kind::load(arena, files))?;
         Ok(Self {
             kinds,

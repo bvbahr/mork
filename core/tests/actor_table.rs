@@ -7,7 +7,7 @@ use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::Scratch;
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::rigs::{KindFiles, Rigs};
+use mork_core::actors::rigs::{MobFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, Table};
 use mork_core::content::{ActorsContent, Content};
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
@@ -26,10 +26,10 @@ fn allocations_in(run: impl FnOnce()) -> u64 {
 const F32_TOLERANCE: f64 = 1e-6;
 
 /// The shipped kinds, which the fixtures hold the meshes of.
-fn files() -> Vec<KindFiles> {
+fn files() -> Vec<MobFiles> {
     let content = mork_test_support::content::compiled("base");
     let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
-    actors.models().map(|model| KindFiles::flat(&fixtures::mobs(), &model.name)).collect()
+    actors.models().map(|model| MobFiles::flat(&fixtures::mobs(), &model.name)).collect()
 }
 
 const FAR: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };

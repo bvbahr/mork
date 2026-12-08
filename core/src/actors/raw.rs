@@ -9,6 +9,7 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
+use super::doll::Seat;
 use super::math::{Quat, Vec3};
 
 /// A JSON object kept in file order, which a plain map would lose. The ground fit sums over the extents in
@@ -264,30 +265,19 @@ pub struct DollBone {
     pub bind: Bind,
 }
 
-/// The part a bone moves: which model and which of its part nodes, the copy's site, and where it rests.
+/// The part a bone moves: which model and which of its nodes, the copy's site, and where it rests.
 #[derive(Debug, Deserialize)]
 pub struct Bind {
     pub model: String,
-    pub part: String,
+    /// The model's node the bone moves, which skelly-assets calls the part.
+    #[serde(rename = "part")]
+    pub node: String,
     pub site: usize,
     pub mirror: bool,
     pub rest: Seat,
     pub turn: Option<Quat>,
     #[serde(rename = "box")]
-    pub bounds: Bounds,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-pub struct Seat {
-    pub translation: Vec3,
-    pub rotation: Quat,
-    pub scale: Vec3,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-pub struct Bounds {
-    pub min: Vec3,
-    pub max: Vec3,
+    pub extent: Extent,
 }
 
 #[derive(Debug, Deserialize)]

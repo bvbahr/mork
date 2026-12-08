@@ -13,7 +13,7 @@ use std::path::Path;
 use mork_core::actors::arena::Arena;
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
+use mork_core::actors::rigs::{Kind, MobFiles, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ActorsContent, AssetsContent, Content};
@@ -39,7 +39,7 @@ const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_
 
 /// The kinds' files under the unpacked assets, each kind's model looked up in the release's manifest
 /// beside them.
-fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
+fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<MobFiles>, String> {
     let actors = ActorsContent::load(content_dir).map_err(|error| error.to_string())?;
     let assets = AssetsContent::load(content_dir).map_err(|error| error.to_string())?;
     let manifest = Manifest::load(assets_dir)?;
@@ -49,8 +49,8 @@ fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, S
         .keys()
         .zip(drawn)
         .map(|(key, drawn)| match drawn {
-            Drawn::Mob(mob) => Manifest::mob_files(assets_dir, mob),
-            // The doll's figure is the next step of the avatar slice (task 2), which merges with this one.
+            Drawn::Mob(mob) => manifest.mob_files(assets_dir, mob),
+            // A stub until the doll's figure (the avatar slice's task 2), which replaces it before the two tasks merge.
             Drawn::Doll(doll) => {
                 Err(format!("actor kind {key}: model {}/{} is a doll, which is not drawn yet", doll.pack, doll.id))
             }
