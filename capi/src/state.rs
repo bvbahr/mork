@@ -26,7 +26,7 @@ use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
-use mork_core::protocol::JoinRefusal;
+use mork_core::protocol::Decline;
 use mork_core::replica::{ChunkView, MorkViewShape, MorkWorldStats, Replica, TooWide, WantError};
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
@@ -47,7 +47,7 @@ use crate::timings::{MorkTiming, Timings};
 
 /// The version of what crosses the C API: any change to it, a record's layout, a constant or a
 /// type the header gives, bumps it, so that a client built against another is refused at init.
-pub const MORK_API_VERSION: u32 = 17;
+pub const MORK_API_VERSION: u32 = 18;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -180,26 +180,26 @@ pub enum MorkResult {
     NoIdentity = 14,
 }
 
-/// A refusal, and the core's words for it where the code alone would not say enough to act on,
+/// A call's error, and the core's words for it where the code alone would not say enough to act on,
 /// for the client's log: empty otherwise. The player is told content's words for the client's
 /// failure (`start_failures.json`).
 #[derive(Debug)]
-pub struct Refusal {
+pub struct CallError {
     pub result: MorkResult,
     pub why: String,
 }
 
-impl From<MorkResult> for Refusal {
+impl From<MorkResult> for CallError {
     fn from(result: MorkResult) -> Self {
         Self { result, why: String::new() }
     }
 }
 
-/// Why a join was refused, as the core's `JoinRefusal` with a value for "not refused", so that a
-/// view can hold it always. The codes are the wire's, and index the client's refusal texts.
+/// Why a join was declined, as the core's `Decline` with a value for "not declined", so that a
+/// view can hold it always. The codes are the wire's, and index the client's decline texts.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MorkRefusal {
+pub enum MorkDecline {
     None = 0,
     ProtocolVersion = 1,
     WorldgenVersion = 2,
@@ -208,20 +208,20 @@ pub enum MorkRefusal {
     ServerFull = 5,
 }
 
-impl MorkRefusal {
-    const fn from_join(reason: JoinRefusal) -> Self {
+impl MorkDecline {
+    const fn from_join(reason: Decline) -> Self {
         match reason {
-            JoinRefusal::ProtocolVersion => Self::ProtocolVersion,
-            JoinRefusal::WorldgenVersion => Self::WorldgenVersion,
-            JoinRefusal::StructuralContent => Self::StructuralContent,
-            JoinRefusal::FullContent => Self::FullContent,
-            JoinRefusal::ServerFull => Self::ServerFull,
+            Decline::ProtocolVersion => Self::ProtocolVersion,
+            Decline::WorldgenVersion => Self::WorldgenVersion,
+            Decline::StructuralContent => Self::StructuralContent,
+            Decline::FullContent => Self::FullContent,
+            Decline::ServerFull => Self::ServerFull,
         }
     }
 }
 
-impl From<JoinRefusal> for MorkRefusal {
-    fn from(reason: JoinRefusal) -> Self {
+impl From<Decline> for MorkDecline {
+    fn from(reason: Decline) -> Self {
         Self::from_join(reason)
     }
 }
@@ -229,9 +229,9 @@ impl From<JoinRefusal> for MorkRefusal {
 // The codes are the protocol's own, so that a text indexed by one is the text of the other.
 const _: () = {
     let mut at = 0;
-    while at < JoinRefusal::all().len() {
-        let reason = JoinRefusal::all()[at];
-        assert!(MorkRefusal::from_join(reason) as u32 == reason as u32);
+    while at < Decline::all().len() {
+        let reason = Decline::all()[at];
+        assert!(MorkDecline::from_join(reason) as u32 == reason as u32);
         at += 1;
     }
 };
@@ -248,7 +248,7 @@ pub enum MorkConnState {
     /// A join or a session, or a forget asked between sessions, ended badly: the view's `failure`
     /// says how. The client may connect, or forget, again.
     Failed = 5,
-    /// The join was refused: the view's `refusal` says why, and its `announcement` is what the
+    /// The join was declined: the view's `decline` says why, and its `announcement` is what the
     /// server announced when it got that far. Nothing is wrong, and the client may connect again.
     Declined = 6,
     /// The server proved a key no pin names: the view's `trust` shows it, and the join waits for
@@ -463,9 +463,9 @@ pub struct MorkView {
     /// What the server announced in its welcome, or before it declined the join; zeroed before.
     /// The session block is sized from it.
     pub announcement: MorkAnnouncement,
-    /// Why the join was refused (the client indexes the content's texts by it); `None` unless the
+    /// Why the join was declined (the client indexes the content's texts by it); `None` unless the
     /// state is `Declined`.
-    pub refusal: MorkRefusal,
+    pub decline: MorkDecline,
     /// The server's key the player is asked about, or that ended the join; `None` unless the
     /// state is `Trusting` or `Untrusted`.
     pub trust: MorkTrust,
@@ -558,11 +558,11 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
 }
 
 /// The player's key and pins, from the folder the config names. A key that cannot be used is
-/// refused with the reason, which names the file and says what the player can do about it.
+/// an error with the reason, which names the file and says what the player can do about it.
 ///
 /// # Safety
 /// `config.identity_dir` must be null or a NUL-terminated string.
-unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), Refusal> {
+unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), CallError> {
     if config.identity_dir.is_null() {
         return Err(MorkResult::BadArgument.into());
     }
@@ -570,7 +570,7 @@ unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), Refusal> {
     let text = unsafe { CStr::from_ptr(config.identity_dir) };
     let folder = PathBuf::from(text.to_str().map_err(|_| MorkResult::BadArgument)?);
     let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
-        .map_err(|error| Refusal { result: MorkResult::NoIdentity, why: error.to_string() })?;
+        .map_err(|error| CallError { result: MorkResult::NoIdentity, why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
 }
 
@@ -580,7 +580,7 @@ unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), Refusal> {
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
 /// returned core is shut down; `config.identity_dir` must be null or a NUL-terminated string.
-pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, Refusal> {
+pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, CallError> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
     let core = NonNull::new(block).ok_or(MorkResult::BadBlock)?.cast::<MorkCore>();
@@ -675,7 +675,7 @@ impl CoreApi {
             return;
         }
         if self.view.state == MorkConnState::Connected {
-            // A refusal leaves the state as it was, and the wait below is then skipped.
+            // An error leaves the state as it was, and the wait below is then skipped.
             let _ = self.disconnect();
         }
         let deadline = Instant::now() + GOODBYE_PATIENCE;
@@ -719,7 +719,7 @@ impl CoreApi {
         Ok(MorkFootprint { bytes: actors::content_footprint(content_dir, assets_dir)?, alignment: BLOCK_ALIGNMENT })
     }
 
-    /// Loads the content into `block`; the reason comes with a refusal.
+    /// Loads the content into `block`; the reason comes with an error.
     ///
     /// # Safety
     /// `block` must be valid for `len` bytes and stay untouched by the client until
@@ -756,7 +756,7 @@ impl CoreApi {
         let started = Instant::now();
         let pumped = match self.actors() {
             Ok(actors) => actors.pump(dt, camera),
-            Err(refusal) => return refusal,
+            Err(error) => return error,
         };
         self.timings.record_actors_pump(started.elapsed());
         pumped
@@ -1026,7 +1026,7 @@ impl CoreApi {
         if !self.shared.send_command(Command::Forget(address)) {
             return MorkResult::QueueFull;
         }
-        // The session before is over: its server, refusal and key are no longer the view's.
+        // The session before is over: its server, decline and key are no longer the view's.
         self.view = MorkView { state: MorkConnState::Forgetting, ..MorkView::idle(self.view.pumps) };
         MorkResult::Ok
     }
@@ -1093,7 +1093,7 @@ impl CoreApi {
             }
             Event::Declined(reason) => {
                 self.view.announcement = self.shared.announced();
-                self.view.refusal = reason.into();
+                self.view.decline = reason.into();
                 self.view.state = MorkConnState::Declined;
             }
             // A question the client gave the join up at is not shown: the runtime takes the
@@ -1153,7 +1153,7 @@ impl MorkView {
             input_lead_ticks: 0,
             player: MorkPlayer::default(),
             announcement: MorkAnnouncement::default(),
-            refusal: MorkRefusal::None,
+            decline: MorkDecline::None,
             trust: MorkTrust::NONE,
             session: MorkSessionState::Absent,
             world: MorkWorldStats::default(),

@@ -33,7 +33,7 @@ if [ -n "$unprefixed" ]; then
     exit 1
 fi
 
-# A refusal nobody reads becomes a crash somewhere else, so the compiler must make the caller look
+# An error nobody reads becomes a crash somewhere else, so the compiler must make the caller look
 # at everything a function returns.
 unchecked=$(awk '/^[A-Za-z].*[ *]mork_[a-z_]+\(/ && !/^void / && !/^MORK_NODISCARD/ && previous != "MORK_NODISCARD" { print }
                  { previous = $0 }' "$header")

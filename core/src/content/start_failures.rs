@@ -4,7 +4,7 @@ use super::{Content, Local, check_player_text};
 
 /// Why the client could not start its core, so that it can tell its player. A code the client
 /// names, and the words the player reads come from content (`StartFailureContent`), as a join's
-/// refusal's do: codes are appended, never renumbered, as the client compiles them in.
+/// decline's do: codes are appended, never renumbered, as the client compiles them in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
 pub enum StartFailure {
@@ -27,7 +27,7 @@ impl StartFailure {
 
 /// `start_failures.json`: what a player is told for each way the game may fail to start, and what
 /// they can do about it, so the words are content and the client only says which failure it was.
-/// Local, as `refusals.json` is.
+/// Local, as `declines.json` is.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct StartFailureContent {
@@ -63,7 +63,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn start_failure_texts_are_held_as_refusal_texts_are() {
+    fn start_failure_texts_are_held_as_decline_texts_are() {
         let said = |text: &str| StartFailureContent {
             key_unusable: "x".to_owned(),
             no_memory: "x".to_owned(),

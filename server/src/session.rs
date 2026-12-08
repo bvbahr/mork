@@ -12,7 +12,7 @@ use bytes::Bytes;
 use mork_core::net::server::{Closer, Inputs, Pending, Session, SessionEnd};
 use mork_core::net::trust::Fingerprint;
 use mork_core::net::{Failure, MorkFailure};
-use mork_core::protocol::{JoinRefusal, Message};
+use mork_core::protocol::{Decline, Message};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::block::Shared;
@@ -24,8 +24,8 @@ use crate::pacer::Pacer;
 enum Joined {
     /// Holds this seat, and has not been welcomed yet.
     Admitted { seat: usize, tick: u64, actor: u16 },
-    /// Refused for this reason, by the server or by the client, before it held a seat.
-    Declined(JoinRefusal),
+    /// Declined for this reason, by the server or by the client, before it held a seat.
+    Declined(Decline),
 }
 
 pub(crate) async fn serve_session(pending: Pending, shared: Arc<Shared>) {
@@ -75,8 +75,8 @@ async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure>
         // A join the sim did not take in time is told what a full server says: there is no place
         // for the player now, and there may be later.
         Some(Outcome::Full) | None => {
-            session.decline(JoinRefusal::ServerFull).await;
-            Ok(Joined::Declined(JoinRefusal::ServerFull))
+            session.decline(Decline::ServerFull).await;
+            Ok(Joined::Declined(Decline::ServerFull))
         }
     }
 }

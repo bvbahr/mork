@@ -19,7 +19,7 @@ use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, wr
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
 use crate::movement::MoveInput;
-use crate::protocol::{CloseCode, JoinRefusal, Message, Tag};
+use crate::protocol::{CloseCode, Decline, Message, Tag};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -83,9 +83,9 @@ const DECLINE_PATIENCE: Duration = Duration::from_secs(2);
 pub enum SessionEnd {
     /// The client said goodbye.
     Clean,
-    /// The join was refused, by the server at the hello or by the client on the announcement; no
+    /// The join was declined, by the server at the hello or by the client on the announcement; no
     /// place in the world was taken.
-    Declined(JoinRefusal),
+    Declined(Decline),
     /// The connection broke or the client broke the protocol.
     Lost,
     /// A later session of the same player took its place.
@@ -233,7 +233,7 @@ impl Session {
 
     /// Tells the client why it may not join, waits for the client to have the answer, and ends the
     /// connection: the close would otherwise be free to overtake the answer.
-    pub async fn decline(&mut self, reason: JoinRefusal) {
+    pub async fn decline(&mut self, reason: Decline) {
         if self.send(&Message::Declined { reason }).await.is_ok() && self.send.finish().is_ok() {
             let _ = timeout(DECLINE_PATIENCE, self.send.stopped()).await;
         }

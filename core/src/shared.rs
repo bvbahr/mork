@@ -17,7 +17,7 @@ use crate::inbox::{Inbox, Parcel};
 use crate::movement::MoveInput;
 use crate::net::MorkFailure;
 use crate::net::trust::{Offer, Verdict};
-use crate::protocol::{ActorWire, ActorsHeader, JoinRefusal, Refusal};
+use crate::protocol::{ActorWire, ActorsHeader, Decline, Refusal};
 use crate::ring::Ring;
 use crate::world::sky::{ColumnEdit, ColumnState};
 use crate::world::store::{ChunkState, EditEvent};
@@ -72,9 +72,9 @@ pub enum Event {
         count: u8,
     },
     Actor(ActorWire),
-    /// The server's announcement is in `Shared::announced`, and the join is refused: by the server's
+    /// The server's announcement is in `Shared::announced`, and the join is declined: by the server's
     /// `Declined`, or by the client's own judgement of what the server announced. The session is over.
-    Declined(JoinRefusal),
+    Declined(Decline),
     /// The keys it is about are in `Shared::offered`. `Asked` waits for a `Command::Trust`; the
     /// others end the join, before the client has said anything to the server.
     Trust(Verdict),

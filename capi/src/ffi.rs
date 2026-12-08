@@ -6,7 +6,7 @@
 //! - It starts with `panic_hook::install()`, so a panic anywhere leaves a crash log and aborts
 //!   (D-WAITJHUJJGGWCIPM). Handle-taking functions get that from `enter`.
 //! - It returns a `MorkResult` marked `#[must_use = ".."]`, which cbindgen turns into
-//!   `MORK_NODISCARD`, so the C compiler makes the caller look at a refusal. The one exception is
+//!   `MORK_NODISCARD`, so the C compiler makes the caller look at an error. The one exception is
 //!   `mork_core_view`, which returns a borrowed pointer, null when refused, and carries the
 //!   attribute too.
 //! - A function taking a `MorkCore*` goes through `enter` (or `live_core`): a null, stale or
@@ -72,7 +72,7 @@ unsafe fn deliver<T>(out: *mut T, value: Result<T, MorkResult>) -> MorkResult {
             unsafe { out.write(value) };
             MorkResult::Ok
         }
-        Err(refusal) => refusal,
+        Err(error) => error,
     }
 }
 
@@ -95,13 +95,13 @@ unsafe fn live_core(core: *const MorkCore) -> Result<NonNull<MorkCore>, MorkResu
     Ok(core)
 }
 
-/// Runs `call` on the API of the live core `core` names; the refusal if it names none.
+/// Runs `call` on the API of the live core `core` names; the error if it names none.
 ///
 /// # Safety
 /// As `live_core`.
 unsafe fn enter(core: *mut MorkCore, call: impl FnOnce(&mut CoreApi) -> MorkResult) -> MorkResult {
     // SAFETY: the caller guarantees the handle; `live_core` checked it, and this thread owns the core.
-    unsafe { live_core(core) }.map_or_else(|refusal| refusal, |core| call(unsafe { CoreApi::of(core) }))
+    unsafe { live_core(core) }.map_or_else(|error| error, |core| call(unsafe { CoreApi::of(core) }))
 }
 
 /// Reads the client's content from `content_dir` into `out`, which is written only on
@@ -112,7 +112,7 @@ unsafe fn enter(core: *mut MorkCore, call: impl FnOnce(&mut CoreApi) -> MorkResu
 /// # Safety
 /// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write, and
 /// `why` null or valid for writes of `why_len` bytes.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_load_settings(
     content_dir: *const c_char,
@@ -149,7 +149,7 @@ pub unsafe extern "C" fn mork_core_load_settings(
 /// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write,
 /// `script` null or valid for writes of `script_capacity` bytes, and `why` null or valid for
 /// writes of `why_len` bytes.
-#[must_use = "a refusal means `out` and `script` were not written"]
+#[must_use = "an error means `out` and `script` were not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_load_ui(
     content_dir: *const c_char,
@@ -220,7 +220,7 @@ unsafe fn explain(why: *mut c_char, why_len: usize, text: &str) {
 ///
 /// # Safety
 /// `config` must be null or point to a valid `MorkConfig`; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mut MorkFootprint) -> MorkResult {
     panic_hook::install();
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
 /// be null or valid, with a null or NUL-terminated `crash_log_path` and `identity_dir`; `out` null
 /// or valid for a write; `why` null or valid for writes of `why_len` bytes.
-#[must_use = "a refusal means there is no core and `out` was not written"]
+#[must_use = "an error means there is no core and `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_init(
     block: *mut c_void,
@@ -284,11 +284,11 @@ pub unsafe extern "C" fn mork_core_init(
             OWNS_CORE.set(true);
             Ok(core.as_ptr())
         }
-        Err(refusal) => {
+        Err(error) => {
             LIVE.store(null_mut(), Release);
             // SAFETY: from the caller.
-            unsafe { explain(why, why_len, &refusal.why) };
-            Err(refusal.result)
+            unsafe { explain(why, why_len, &error.why) };
+            Err(error.result)
         }
     };
     // SAFETY: non-null, and the caller promises it is valid for a write.
@@ -300,7 +300,7 @@ pub unsafe extern "C" fn mork_core_init(
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `address` must be null or a
 /// NUL-terminated string.
-#[must_use = "a refusal means no connection is being made"]
+#[must_use = "an error means no connection is being made"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const c_char) -> MorkResult {
     panic_hook::install();
@@ -322,7 +322,7 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the question is still open"]
+#[must_use = "an error means the question is still open"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: bool) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -347,7 +347,7 @@ pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: bool) -> 
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `address` must be null or a
 /// NUL-terminated string.
-#[must_use = "a refusal means nothing is being forgotten"]
+#[must_use = "an error means nothing is being forgotten"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_forget_server(core: *mut MorkCore, address: *const c_char) -> MorkResult {
     panic_hook::install();
@@ -370,7 +370,7 @@ pub unsafe extern "C" fn mork_core_forget_server(core: *mut MorkCore, address: *
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for writes of
 /// `capacity` bytes.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut c_char, capacity: usize) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -400,7 +400,7 @@ pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut 
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the session was not left"]
+#[must_use = "an error means the session was not left"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_disconnect(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -411,7 +411,7 @@ pub unsafe extern "C" fn mork_core_disconnect(core: *mut MorkCore) -> MorkResult
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the core is gone or called from the wrong thread"]
+#[must_use = "an error means the core is gone or called from the wrong thread"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -442,7 +442,7 @@ pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkVie
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `spec` and `announcement` null or valid;
 /// `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_session_footprint(
     core: *mut MorkCore,
@@ -469,7 +469,7 @@ pub unsafe extern "C" fn mork_core_session_footprint(
 /// # Safety
 /// `content_dir` and `assets_dir` must be null or NUL-terminated strings; `out` null or valid for
 /// a write; `why` null or valid for writes of `why_len` bytes.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_content_footprint(
     content_dir: *const c_char,
@@ -507,7 +507,7 @@ pub unsafe extern "C" fn mork_core_content_footprint(
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `block` valid for `len` bytes; the
 /// strings null or NUL-terminated; `why` null or valid for writes of `why_len` bytes.
-#[must_use = "a refusal means no content was loaded"]
+#[must_use = "an error means no content was loaded"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_content_load(
     core: *mut MorkCore,
@@ -533,9 +533,9 @@ pub unsafe extern "C" fn mork_core_content_load(
     unsafe {
         enter(core, |api| match api.load_content(block.cast(), len, content_dir, assets_dir) {
             Ok(()) => MorkResult::Ok,
-            Err((refusal, reason)) => {
+            Err((error, reason)) => {
                 explain(why, why_len, &reason);
-                refusal
+                error
             }
         })
     }
@@ -546,7 +546,7 @@ pub unsafe extern "C" fn mork_core_content_load(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the block is still the core's"]
+#[must_use = "an error means the block is still the core's"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_content_release(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -559,7 +559,7 @@ pub unsafe extern "C" fn mork_core_content_release(core: *mut MorkCore) -> MorkR
 /// As `live_core`.
 unsafe fn with_actors(core: *mut MorkCore, call: impl FnOnce(&mut Actors) -> MorkResult) -> MorkResult {
     // SAFETY: from the caller.
-    unsafe { enter(core, |api| api.actors().map_or_else(|refusal| refusal, call)) }
+    unsafe { enter(core, |api| api.actors().map_or_else(|error| error, call)) }
 }
 
 /// The number of actor kinds the content loaded, stored in `out`; kinds are numbered from 0 in
@@ -567,7 +567,7 @@ unsafe fn with_actors(core: *mut MorkCore, call: impl FnOnce(&mut Actors) -> Mor
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_kinds(core: *mut MorkCore, out: *mut u32) -> MorkResult {
     if out.is_null() {
@@ -582,7 +582,7 @@ pub unsafe extern "C" fn mork_core_actor_kinds(core: *mut MorkCore, out: *mut u3
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_mesh(core: *mut MorkCore, kind: u32, out: *mut MorkActorMesh) -> MorkResult {
     if out.is_null() {
@@ -599,7 +599,7 @@ pub unsafe extern "C" fn mork_core_actor_mesh(core: *mut MorkCore, kind: u32, ou
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `at` null or valid; `out` null or valid
 /// for a write.
-#[must_use = "a refusal means no actor was spawned"]
+#[must_use = "an error means no actor was spawned"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_spawn(
     core: *mut MorkCore,
@@ -624,7 +624,7 @@ pub unsafe extern "C" fn mork_core_actor_spawn(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means no actor was removed"]
+#[must_use = "an error means no actor was removed"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_despawn(core: *mut MorkCore, actor: MorkActorHandle) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -636,7 +636,7 @@ pub unsafe extern "C" fn mork_core_actor_despawn(core: *mut MorkCore, actor: Mor
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the actor's movement is unchanged"]
+#[must_use = "an error means the actor's movement is unchanged"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_set_locomotion(
     core: *mut MorkCore,
@@ -655,7 +655,7 @@ pub unsafe extern "C" fn mork_core_actor_set_locomotion(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means no attack was started"]
+#[must_use = "an error means no attack was started"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_start_attack(
     core: *mut MorkCore,
@@ -670,7 +670,7 @@ pub unsafe extern "C" fn mork_core_actor_start_attack(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means no flinch was started"]
+#[must_use = "an error means no flinch was started"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_start_flinch(core: *mut MorkCore, actor: MorkActorHandle) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -682,7 +682,7 @@ pub unsafe extern "C" fn mork_core_actor_start_flinch(core: *mut MorkCore, actor
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the head's target is unchanged"]
+#[must_use = "an error means the head's target is unchanged"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actor_set_head_yaw(
     core: *mut MorkCore,
@@ -698,7 +698,7 @@ pub unsafe extern "C" fn mork_core_actor_set_head_yaw(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `camera` null or valid.
-#[must_use = "a refusal means the view is the previous frame's"]
+#[must_use = "an error means the view is the previous frame's"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actors_pump(
     core: *mut MorkCore,
@@ -718,7 +718,7 @@ pub unsafe extern "C" fn mork_core_actors_pump(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actors_view(core: *mut MorkCore, out: *mut MorkActorsView) -> MorkResult {
     if out.is_null() {
@@ -734,7 +734,7 @@ pub unsafe extern "C" fn mork_core_actors_view(core: *mut MorkCore, out: *mut Mo
 ///
 /// # Safety
 /// `at` must be null or valid; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_position_moved(
     at: *const MorkPosition,
@@ -761,7 +761,7 @@ pub unsafe extern "C" fn mork_position_moved(
 ///
 /// # Safety
 /// `from` and `to` must be null or valid; `out` null or valid for writes of three floats.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_position_to(
     from: *const MorkPosition,
@@ -790,7 +790,7 @@ pub unsafe extern "C" fn mork_position_to(
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `block` must be valid for `len` bytes;
 /// `spec` null or valid.
-#[must_use = "a refusal means no session was started"]
+#[must_use = "an error means no session was started"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_session_begin(
     core: *mut MorkCore,
@@ -816,7 +816,7 @@ pub unsafe extern "C" fn mork_core_session_begin(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the core is gone or called from the wrong thread"]
+#[must_use = "an error means the core is gone or called from the wrong thread"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_session_end(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -832,7 +832,7 @@ pub unsafe extern "C" fn mork_core_session_end(core: *mut MorkCore) -> MorkResul
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the chunk was not asked for"]
+#[must_use = "an error means the chunk was not asked for"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_want_chunk(core: *mut MorkCore, x: i32, y: i32, z: i32) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -844,7 +844,7 @@ pub unsafe extern "C" fn mork_core_want_chunk(core: *mut MorkCore, x: i32, y: i3
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the chunk is still held"]
+#[must_use = "an error means the chunk is still held"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_unwant_chunk(core: *mut MorkCore, x: i32, y: i32, z: i32) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -860,7 +860,7 @@ pub unsafe extern "C" fn mork_core_unwant_chunk(core: *mut MorkCore, x: i32, y: 
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the view was not taken"]
+#[must_use = "an error means the view was not taken"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_look_from(
     core: *mut MorkCore,
@@ -889,7 +889,7 @@ pub unsafe extern "C" fn mork_core_look_from(
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `build` null or valid; `seq` null or
 /// valid for a write.
-#[must_use = "a refusal means the input was not sent"]
+#[must_use = "an error means the input was not sent"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_send_input(
     core: *mut MorkCore,
@@ -926,7 +926,7 @@ pub unsafe extern "C" fn mork_core_send_input(
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `direction` null or valid for three
 /// floats, `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_aim(core: *mut MorkCore, direction: *const f32, out: *mut MorkAim) -> MorkResult {
     if direction.is_null() || out.is_null() {
@@ -943,7 +943,7 @@ pub unsafe extern "C" fn mork_core_aim(core: *mut MorkCore, direction: *const f3
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_chunk(
     core: *mut MorkCore,
@@ -965,7 +965,7 @@ pub unsafe extern "C" fn mork_core_chunk(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_terrain(core: *mut MorkCore, out: *mut MorkTerrain) -> MorkResult {
     if out.is_null() {
@@ -979,7 +979,7 @@ pub unsafe extern "C" fn mork_core_terrain(core: *mut MorkCore, out: *mut MorkTe
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means nothing was marked copied"]
+#[must_use = "an error means nothing was marked copied"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_terrain_taken(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -991,7 +991,7 @@ pub unsafe extern "C" fn mork_core_terrain_taken(core: *mut MorkCore) -> MorkRes
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the duration was not counted"]
+#[must_use = "an error means the duration was not counted"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_record_timing(core: *mut MorkCore, timing: u32, nanos: u64) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
@@ -1003,7 +1003,7 @@ pub unsafe extern "C" fn mork_core_record_timing(core: *mut MorkCore, timing: u3
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
-#[must_use = "a refusal means `out` was not written"]
+#[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_timing_summary(
     core: *mut MorkCore,
@@ -1022,7 +1022,7 @@ pub unsafe extern "C" fn mork_core_timing_summary(
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "a refusal means the core was not shut down"]
+#[must_use = "an error means the core was not shut down"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_shutdown(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.

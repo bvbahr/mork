@@ -428,7 +428,7 @@ static void check_names(const char *types, const char *start, const char *end, c
 }
 
 /* content/ui/types.luau restates the client's names for scripts to be checked against: the
-   stages, refusals, start failures, verbs and tags must be the client's, no more and no fewer. */
+   stages, declines, start failures, verbs and tags must be the client's, no more and no fewer. */
 static void test_types(const char *content_dir)
 {
     char path[LINE_BYTES];
@@ -444,7 +444,7 @@ static void test_types(const char *content_dir)
     }
     types[bytes] = '\0';
     check_names(types, "export type Stage =", "\n", "\"", UI_STAGE_NAMES, UI_STAGES);
-    check_names(types, "export type Refusal =", "\n", "\"", UI_REFUSAL_NAMES, MORK_REFUSAL_TEXTS);
+    check_names(types, "export type Decline =", "\n", "\"", UI_DECLINE_NAMES, MORK_DECLINE_TEXTS);
     check_names(types, "export type StartFailure =", "\n", "\"", UI_START_FAILURE_NAMES, MORK_START_FAILURE_TEXTS);
     check_names(types, "export type Intent =", "\n", "verb: \"", UI_INTENT_VERBS, UI_INTENTS);
     check_names(types, "export type Node =", "\n\n", "tag: \"", UI_NODE_TAGS, UI_NODE_KINDS);
@@ -507,11 +507,11 @@ static const char OFFERED_KEY[] = "0ffe4ed0 00000000 00000000 00000000 00000000 
 static const char PINNED_KEY[] = "000919ed 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
 static_assert(sizeof OFFERED_KEY == MORK_KEY_TEXT_BYTES && sizeof PINNED_KEY == MORK_KEY_TEXT_BYTES);
 
-static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revision)
+static UiViewModel stage_view(UiStage stage, MorkDecline decline, uint64_t revision)
 {
-    UiViewModel view = { .revision = revision, .stage = stage, .refusal = refusal, .address = "203.0.113.7:4000" };
-    if (stage == UI_STAGE_REFUSED) {
-        snprintf(view.reason, sizeof view.reason, "the reason for %s", UI_REFUSAL_NAMES[refusal]);
+    UiViewModel view = { .revision = revision, .stage = stage, .decline = decline, .address = "203.0.113.7:4000" };
+    if (stage == UI_STAGE_DECLINED) {
+        snprintf(view.reason, sizeof view.reason, "the reason for %s", UI_DECLINE_NAMES[decline]);
     }
     if (stage == UI_STAGE_TRUST || stage == UI_STAGE_CHANGED || stage == UI_STAGE_UNTRUSTED) {
         snprintf(view.key, sizeof view.key, "%s", OFFERED_KEY);
@@ -577,45 +577,45 @@ static void test_shipped_mod(void)
         return;
     }
     uint64_t revision = 1;
-    UiViewModel view = stage_view(UI_STAGE_CONNECTING, MorkRefusal_None, revision++);
+    UiViewModel view = stage_view(UI_STAGE_CONNECTING, MorkDecline_None, revision++);
     check(rig_frame(&view), "the shipped mod draws connecting: %s", ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
           "connecting names the server and has no button");
     UiHostView drawn = { .list = &rig_list, .error = "" };
     check(!imgui_frame(&drawn).interactive, "connecting leaves the player's input to the game");
 
-    for (int refusal = MorkRefusal_None + 1; refusal < MORK_REFUSAL_TEXTS; refusal++) {
-        view = stage_view(UI_STAGE_REFUSED, (MorkRefusal)refusal, revision++);
+    for (int decline = MorkDecline_None + 1; decline < MORK_DECLINE_TEXTS; decline++) {
+        view = stage_view(UI_STAGE_DECLINED, (MorkDecline)decline, revision++);
         check_ended(&view, view.reason);
     }
-    view = stage_view(UI_STAGE_FAILED, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_FAILED, MorkDecline_None, revision++);
     check_ended(&view, "ended");
 
-    view = stage_view(UI_STAGE_TRUST, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_TRUST, MorkDecline_None, revision++);
     check_choice(&view, view.key, UI_INTENT_TRUST, UI_INTENT_LEAVE);
     check(holds(&rig_list, UI_DRAW_TEXT, view.address), "trust names the server");
     /* A changed key is refused, never accepted from its screen: the most it offers is the known
        server, where the key trusted can be forgotten. */
-    view = stage_view(UI_STAGE_CHANGED, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_CHANGED, MorkDecline_None, revision++);
     check_buttons(&view, view.pinned, (const UiIntent[]){ UI_INTENT_RETRY, UI_INTENT_QUIT, UI_INTENT_KNOWN_SERVER }, 3);
     check(holds(&rig_list, UI_DRAW_TEXT, view.key), "changed shows the key offered beside the one trusted");
-    view = stage_view(UI_STAGE_KNOWN_SERVER, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_KNOWN_SERVER, MorkDecline_None, revision++);
     check_choice(&view, view.pinned, UI_INTENT_FORGET, UI_INTENT_BACK);
     check(holds(&rig_list, UI_DRAW_TEXT, view.address), "the known server names the server");
     check(!holds(&rig_list, UI_DRAW_TEXT, OFFERED_KEY), "the known server shows no key to accept");
     /* Forgetting is waited out, with nothing to press meanwhile. */
-    view = stage_view(UI_STAGE_FORGETTING, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_FORGETTING, MorkDecline_None, revision++);
     check(rig_frame(&view), "the shipped mod draws forgetting: %s", ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
           "forgetting names the server and has no button");
     check(!imgui_frame(&drawn).interactive, "forgetting leaves the player's input to the game");
     /* Once forgotten, the key is gone, and the player tries again to be asked afresh. */
-    view = stage_view(UI_STAGE_FORGOTTEN, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_FORGOTTEN, MorkDecline_None, revision++);
     check_ended(&view, view.address);
     check(!holds(&rig_list, UI_DRAW_TEXT, PINNED_KEY), "a forgotten key is not shown");
-    view = stage_view(UI_STAGE_UNTRUSTED, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_UNTRUSTED, MorkDecline_None, revision++);
     check_ended(&view, view.address);
-    view = stage_view(UI_STAGE_KNOWN_SERVERS_UNUSABLE, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_KNOWN_SERVERS_UNUSABLE, MorkDecline_None, revision++);
     check_ended(&view, view.known_servers);
     /* A game that did not start says why, and offers only to quit: there is nothing to try again
        until the player has mended it. */
@@ -638,7 +638,7 @@ static void test_shipped_mod(void)
               && !holds(&rig_list, UI_DRAW_TEXT, "..."),
           "key-unusable names a folder as long as the client takes whole");
 
-    view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
+    view = stage_view(UI_STAGE_PLAYING, MorkDecline_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");
     check(!imgui_frame(&drawn).interactive, "playing leaves the player's input to the game");
 }
@@ -767,7 +767,7 @@ static void run_case(const char *path)
     uint64_t last_seq = 0;
     UiHostView view = {};
     for (uint64_t revision = 1; !done && now_ms() - start < CASE_CAP_MS; revision++) {
-        UiViewModel model = stage_view(revision % 2 ? UI_STAGE_CONNECTING : UI_STAGE_FAILED, MorkRefusal_None, revision);
+        UiViewModel model = stage_view(revision % 2 ? UI_STAGE_CONNECTING : UI_STAGE_FAILED, MorkDecline_None, revision);
         ui_host_post(host, &model);
         view = ui_host_view(host);
         imgui_frame(&view);
@@ -845,7 +845,7 @@ static void test_no_allocation_after_start(void)
             atomic_store(&counting, true);
         }
         UiStage stage = (UiStage)(frame / 10 % UI_STAGES);
-        UiViewModel model = stage_view(stage, MorkRefusal_ServerFull, (uint64_t)(frame / 10 + 1));
+        UiViewModel model = stage_view(stage, MorkDecline_ServerFull, (uint64_t)(frame / 10 + 1));
         ui_host_post(host, &model);
         UiHostView view = ui_host_view(host);
         imgui_frame(&view);

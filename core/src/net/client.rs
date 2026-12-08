@@ -435,7 +435,7 @@ async fn say_goodbye(connection: &quinn::Connection, send: &mut quinn::SendStrea
     leave(connection, send, &Message::Bye, scratch).await;
 }
 
-/// Ends the session with `farewell`, a `Bye` or a refusal of the join.
+/// Ends the session with `farewell`, a `Bye` or the join's `Declined`.
 async fn leave(
     connection: &quinn::Connection,
     send: &mut quinn::SendStream,

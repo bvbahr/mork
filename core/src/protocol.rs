@@ -145,12 +145,12 @@ impl Refusal {
     }
 }
 
-/// Why a join is refused, by the server in a `Declined` or by the client on reading the
+/// Why a join is declined, by the server in a `Declined` or by the client on reading the
 /// `Announce`. A code travels, and the words the player reads come from content
-/// (`content::RefusalContent`): codes are appended, never renumbered, as the client compiles them in.
+/// (`content::DeclineContent`): codes are appended, never renumbered, as the client compiles them in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
-pub enum JoinRefusal {
+pub enum Decline {
     /// The peers speak different versions of this protocol.
     ProtocolVersion = 1,
     /// Their terrain would differ chunk for chunk.
@@ -163,7 +163,7 @@ pub enum JoinRefusal {
     ServerFull = 5,
 }
 
-impl JoinRefusal {
+impl Decline {
     /// Every reason, a function and not a constant because the C header would export the constant.
     pub const fn all() -> [Self; 5] {
         [Self::ProtocolVersion, Self::WorldgenVersion, Self::StructuralContent, Self::FullContent, Self::ServerFull]
@@ -263,10 +263,10 @@ pub enum Message {
         input: MoveInput,
         build: Option<Build>,
     },
-    /// A refusal of the join, by the server to a `Hello` it cannot serve or by the client to an
+    /// The join declined, by the server to a `Hello` it cannot serve or by the client to an
     /// `Announce` it cannot play on; whoever sends it ends the connection after it.
     Declined {
-        reason: JoinRefusal,
+        reason: Decline,
     },
     /// The answer to a `Want`: the state, and the whole chunk (`world::codec`) unless it is unedited
     /// and was not asked for in full.
@@ -906,7 +906,7 @@ impl Message {
             }
             Tag::Announce => Self::Announce { announcement: reader.announcement()? },
             Tag::Join => Self::Join,
-            Tag::Declined => Self::Declined { reason: JoinRefusal::from_byte(reader.u8()?)? },
+            Tag::Declined => Self::Declined { reason: Decline::from_byte(reader.u8()?)? },
             Tag::ChunkState => {
                 let (pos, state) = (reader.pos()?, reader.state()?);
                 let len = usize::try_from(reader.u32()?).ok().filter(|_| tag.trailing_len(fixed).is_some())?;
@@ -1049,7 +1049,7 @@ mod tests {
             },
             Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
             Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
-            Message::Declined { reason: JoinRefusal::FullContent },
+            Message::Declined { reason: Decline::FullContent },
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
             Message::Refused { pos: pos(), reason: Refusal::OutOfWorld },
@@ -1285,7 +1285,7 @@ mod tests {
 
     #[test]
     fn a_decline_of_an_unknown_reason_is_refused() {
-        let mut bytes = Message::Declined { reason: JoinRefusal::ProtocolVersion }.encode();
+        let mut bytes = Message::Declined { reason: Decline::ProtocolVersion }.encode();
         for unknown in [0, 6] {
             *bytes.last_mut().expect("not empty") = unknown;
             assert_eq!(Message::decode(&bytes), None);
@@ -1315,7 +1315,7 @@ mod tests {
         // The widths of the fields the announcement is made of: a change moves every byte after it.
         assert_eq!((MORK_BUILD_ID_BYTES, MORK_PACK_NAME_BYTES, MORK_MAX_PACKS), (20, 33, 8));
         assert_eq!(Message::Hello { protocol_version: 0x0403_0201 }.encode(), [1, 1, 2, 3, 4]);
-        assert_eq!(Message::Declined { reason: JoinRefusal::StructuralContent }.encode(), [10, 3]);
+        assert_eq!(Message::Declined { reason: Decline::StructuralContent }.encode(), [10, 3]);
         let announce = announce(&announcement()).encode();
         let mut prefix = vec![11];
         prefix.extend_from_slice(&announcement().build_id);

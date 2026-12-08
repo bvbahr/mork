@@ -166,7 +166,7 @@ impl Actors {
         match self.session_layout(spec, announcement) {
             Ok((_, total)) if len < total => MorkResult::BadBlock,
             Ok(_) => MorkResult::Ok,
-            Err(refusal) => refusal,
+            Err(error) => error,
         }
     }
 
@@ -290,7 +290,7 @@ impl Actors {
     fn with_table(&mut self, call: impl FnOnce(&mut Table<'static>) -> Result<(), ActorError>) -> MorkResult {
         match self.live() {
             Ok((_, table)) => call(table).map_or_else(MorkResult::from, |()| MorkResult::Ok),
-            Err(refusal) => refusal,
+            Err(error) => error,
         }
     }
 }

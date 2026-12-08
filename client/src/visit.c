@@ -32,7 +32,7 @@ static void begin(Visit *visit)
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
     visit->joined = false;
-    visit->refusal = MorkRefusal_None;
+    visit->decline = MorkDecline_None;
     visit->trust = (MorkTrust){};
     visit->forgotten = false;
     visit->failure = MorkFailure_None;
@@ -47,7 +47,7 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->ticks_wanted = ticks_wanted;
     visit->settings = settings;
     visit->spec = settings->session;
-    visit->refusal_texts = settings->refusal_texts;
+    visit->decline_texts = settings->decline_texts;
     visit->asks_trust = asks_trust;
     if (mork_core_known_servers(core, visit->known_servers, sizeof visit->known_servers) != MorkResult_Ok) {
         visit_log(visit, "the player's known servers file has a path too long to show");
@@ -107,7 +107,7 @@ static void finish(Visit *visit, const MorkView *view)
 }
 
 /* Says which build the server is and which packs it runs, which is what a player or an operator
-   needs to tell a server that was refused or joined from one that was meant. */
+   needs to tell a server that declined or joined from one that was meant. */
 static void log_server(Visit *visit, const MorkAnnouncement *announcement)
 {
     char packs[VISIT_LOG_WIDTH] = "";
@@ -130,9 +130,9 @@ static void declined(Visit *visit, const MorkView *view)
     if (view->announcement.build_id[0] != '\0') {
         log_server(visit, &view->announcement);
     }
-    visit->refusal = view->refusal;
-    visit_log(visit, "refused: %s", visit->refusal_texts[view->refusal].chars);
-    fail(visit, "the server refused the join");
+    visit->decline = view->decline;
+    visit_log(visit, "declined: %s", visit->decline_texts[view->decline].chars);
+    fail(visit, "the server declined the join");
 }
 
 void visit_trust(Visit *visit, bool trusted)
@@ -245,7 +245,7 @@ void visit_look_from(Visit *visit, const int32_t chunk[3])
 }
 
 /* Gives the core a block for the session, and looks from the visit's centre. False, after
-   failing the visit, on any refusal; a block given stays the visit's to free. */
+   failing the visit, on any error; a block given stays the visit's to free. */
 static bool open_session(Visit *visit, const MorkView *view)
 {
     /* The world is the one the server announced, which the client has already judged its own. */

@@ -1,4 +1,4 @@
-//! The C API's refusals, called as C calls them. The API allows one live core per process, so
+//! The C API's errors, called as C calls them. The API allows one live core per process, so
 //! each test needs the process to itself: the suite's runner gives every test one
 //! (`.config/nextest.toml`), and a run of this binary by itself needs `--test-threads 1`.
 
@@ -142,9 +142,9 @@ fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     // SAFETY: the config and the out-param are valid.
     match unsafe { mork_core_footprint(config, &raw mut footprint) } {
         MorkResult::Ok => Ok(footprint),
-        refusal => {
-            assert_eq!((footprint.bytes, footprint.alignment), (SENTINEL, SENTINEL), "a refusal writes nothing");
-            Err(refusal)
+        error => {
+            assert_eq!((footprint.bytes, footprint.alignment), (SENTINEL, SENTINEL), "an error writes nothing");
+            Err(error)
         }
     }
 }
@@ -156,7 +156,7 @@ fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *
     // valid or null, and a null `why` asks for no reason.
     let result = unsafe { mork_core_init(block.cast::<c_void>(), len, config, &raw mut core, null_mut(), 0) };
     if result != MorkResult::Ok {
-        assert_eq!(core as usize, SENTINEL, "a refusal writes no handle");
+        assert_eq!(core as usize, SENTINEL, "an error writes no handle");
         return (result, null_mut());
     }
     (result, core)
@@ -181,7 +181,7 @@ fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore,
         )
     };
     if result != MorkResult::Ok {
-        assert_eq!(core as usize, SENTINEL, "a refusal writes no handle");
+        assert_eq!(core as usize, SENTINEL, "an error writes no handle");
         return (result, null_mut(), text_of(&why));
     }
     (result, core, text_of(&why))
@@ -314,9 +314,9 @@ fn session_footprint(
     // SAFETY: the handle is live or refused; the pointers are null or valid for reads, and `out` for a write.
     match unsafe { mork_core_session_footprint(core, spec, announcement, &raw mut out) } {
         MorkResult::Ok => Ok(out),
-        refusal => {
-            assert_eq!((out.bytes, out.alignment), (SENTINEL, SENTINEL), "a refusal writes nothing");
-            Err(refusal)
+        error => {
+            assert_eq!((out.bytes, out.alignment), (SENTINEL, SENTINEL), "an error writes nothing");
+            Err(error)
         }
     }
 }
@@ -386,7 +386,7 @@ fn the_session_calls_refuse_a_null_handle_another_thread_and_the_wrong_state() {
         assert_eq!(result, MorkResult::BadArgument, "{call} with a null handle");
     }
 
-    // No connection yet: nothing to hold a world of. Ending nothing is not a refusal.
+    // No connection yet: nothing to hold a world of. Ending nothing is not an error.
     for (call, result) in session_calls(core, block, len) {
         let expected = if call == "end" { MorkResult::Ok } else { MorkResult::BadState };
         assert_eq!(result, expected, "{call} before connecting");
@@ -465,7 +465,7 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     assert_eq!(look(0), MorkResult::Ok);
     let mut chunk = MorkChunk { version: 7, hash: 7, voxel_bytes: 7, voxels: null() };
     assert_eq!(chunk_at(&raw mut chunk), MorkResult::NotHeld);
-    assert_eq!((chunk.version, chunk.hash, chunk.voxel_bytes), (7, 7, 7), "a refusal writes nothing");
+    assert_eq!((chunk.version, chunk.hash, chunk.voxel_bytes), (7, 7, 7), "an error writes nothing");
     assert_eq!(chunk_at(null_mut()), MorkResult::BadArgument);
 
     // Ending returns at once; the block is the client's when the view says so.
@@ -609,7 +609,7 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     let whole = pins.to_str().expect("text").len() + 1;
     // SAFETY: a live handle, and `named` holds at least `whole` bytes.
     assert_eq!(unsafe { mork_core_known_servers(core, named.as_mut_ptr(), whole - 1) }, MorkResult::BadArgument);
-    assert_eq!(named[0], 0, "a refusal writes nothing");
+    assert_eq!(named[0], 0, "an error writes nothing");
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_known_servers(core, named.as_mut_ptr(), whole) }, MorkResult::Ok);
     assert_eq!(text_of(&named), pins.to_str().expect("text"));
@@ -779,7 +779,7 @@ fn pump_until(core: *mut MorkCore, what: &str, done: impl Fn(&MorkView) -> bool)
 }
 
 #[test]
-fn the_content_footprint_explains_a_refusal() {
+fn the_content_footprint_explains_an_error() {
     let (content, assets) = (content_dir(), assets_dir());
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let mut why = [b'?'.cast_signed(); 256];
@@ -797,7 +797,7 @@ fn the_content_footprint_explains_a_refusal() {
         mork_core_content_footprint(assets.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
     };
     assert_eq!(missing, MorkResult::BadContent);
-    assert_eq!((measured.bytes, measured.alignment), before, "a refusal writes nothing");
+    assert_eq!((measured.bytes, measured.alignment), before, "an error writes nothing");
     // SAFETY: the explanation is NUL-terminated within the buffer.
     let reason = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned();
     assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
@@ -822,7 +822,7 @@ fn the_settings_are_loaded_or_explained() {
     let elsewhere = CString::new(env!("CARGO_MANIFEST_DIR")).expect("no NUL in a path");
     let (result, reason) = load(&elsewhere);
     assert_eq!(result, MorkResult::BadContent);
-    assert!(!reason.is_empty(), "a refusal says why");
+    assert!(!reason.is_empty(), "an error says why");
 }
 
 #[test]
@@ -857,7 +857,7 @@ fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
     let short = MORK_UI_SCRIPT_BYTES - 1;
     assert_eq!(load(&content, &mut settings, &mut script, short), MorkResult::BadArgument, "short of the largest");
     assert_eq!(load(&elsewhere, &mut settings, &mut script, MORK_UI_SCRIPT_BYTES), MorkResult::BadContent);
-    assert!(script.iter().all(|byte| *byte == 0xAA), "a refusal writes nothing");
+    assert!(script.iter().all(|byte| *byte == 0xAA), "an error writes nothing");
     assert_eq!(load(&content, &mut settings, &mut script, MORK_UI_SCRIPT_BYTES), MorkResult::Ok);
     // SAFETY: written on success.
     let settings = unsafe { settings.assume_init() };
@@ -998,7 +998,7 @@ fn a_position_moves_across_chunks_through_the_c_api() {
     // SAFETY: as above.
     let refused = unsafe { mork_position_moved(&raw const at, f32::INFINITY, 0.0, 0.0, &raw mut out) };
     assert_eq!(refused, MorkResult::BadArgument);
-    assert_eq!(out, before, "a refusal writes nothing");
+    assert_eq!(out, before, "an error writes nothing");
     let mut metres = [0.0f32; 3];
     // SAFETY: the pointers are references, and `metres` holds three floats.
     assert_eq!(unsafe { mork_position_to(&raw const at, &raw const out, metres.as_mut_ptr()) }, MorkResult::Ok);

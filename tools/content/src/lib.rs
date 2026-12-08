@@ -8,7 +8,7 @@ use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, AssetsContent, ClientContent, Content, RefusalContent, ServerContent, StartFailureContent,
+    ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, ServerContent, StartFailureContent,
     UiContent, ViewContent, WorldContent,
 };
 
@@ -83,7 +83,7 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     let server = ServerContent::load(folder).map_err(text)?;
     let client = ClientContent::load(folder).map_err(text)?;
     ViewContent::load(folder).map_err(text)?;
-    RefusalContent::load(folder).map_err(text)?;
+    DeclineContent::load(folder).map_err(text)?;
     StartFailureContent::load(folder).map_err(text)?;
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     let actors = ActorsContent::load(folder).map_err(text)?;

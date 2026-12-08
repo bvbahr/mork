@@ -5,7 +5,7 @@
 const char *const UI_STAGE_NAMES[UI_STAGES] = {
     [UI_STAGE_PLAYING] = "playing",
     [UI_STAGE_CONNECTING] = "connecting",
-    [UI_STAGE_REFUSED] = "refused",
+    [UI_STAGE_DECLINED] = "declined",
     [UI_STAGE_FAILED] = "failed",
     [UI_STAGE_TRUST] = "trust",
     [UI_STAGE_CHANGED] = "changed",
@@ -17,12 +17,12 @@ const char *const UI_STAGE_NAMES[UI_STAGES] = {
     [UI_STAGE_NOT_STARTED] = "not-started",
 };
 
-const char *const UI_REFUSAL_NAMES[MORK_REFUSAL_TEXTS] = {
-    [MorkRefusal_ProtocolVersion] = "protocol-version",
-    [MorkRefusal_WorldgenVersion] = "worldgen-version",
-    [MorkRefusal_StructuralContent] = "structural-content",
-    [MorkRefusal_FullContent] = "full-content",
-    [MorkRefusal_ServerFull] = "server-full",
+const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
+    [MorkDecline_ProtocolVersion] = "protocol-version",
+    [MorkDecline_WorldgenVersion] = "worldgen-version",
+    [MorkDecline_StructuralContent] = "structural-content",
+    [MorkDecline_FullContent] = "full-content",
+    [MorkDecline_ServerFull] = "server-full",
 };
 
 const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
@@ -34,7 +34,7 @@ const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
 
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b)
 {
-    return a->stage == b->stage && a->refusal == b->refusal && strcmp(a->address, b->address) == 0
+    return a->stage == b->stage && a->decline == b->decline && strcmp(a->address, b->address) == 0
         && strcmp(a->reason, b->reason) == 0 && strcmp(a->key, b->key) == 0 && strcmp(a->pinned, b->pinned) == 0
         && strcmp(a->known_servers, b->known_servers) == 0 && a->start_failure == b->start_failure
         && strcmp(a->start_reason, b->start_reason) == 0 && strcmp(a->player_folder, b->player_folder) == 0

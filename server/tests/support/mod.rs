@@ -479,7 +479,7 @@ impl ScriptedClient {
     }
 
     /// Joins the server at `address` as a player who trusts a server new to them, and waits for
-    /// the server's answer, a welcome or a refusal; how long that took.
+    /// the server's answer, a welcome or a decline; how long that took.
     pub fn join(&mut self, address: SocketAddr) -> Duration {
         let started = Instant::now();
         self.connect(address);
@@ -498,7 +498,7 @@ impl ScriptedClient {
     pub fn enter(&mut self, address: SocketAddr) -> Duration {
         let took = self.join(address);
         let view = self.view();
-        assert_eq!(view.state, MorkConnState::Connected, "the server refused the join: {:?}", view.refusal);
+        assert_eq!(view.state, MorkConnState::Connected, "the server declined the join: {:?}", view.decline);
         took
     }
 

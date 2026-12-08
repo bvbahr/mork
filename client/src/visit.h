@@ -11,7 +11,7 @@
    the content's centre until it is told otherwise. */
 
 constexpr int VISIT_LOG_LINES = 16;
-/* Wide enough for a refusal's text, which is what a player most needs to read whole. */
+/* Wide enough for a decline's text, which is what a player most needs to read whole. */
 constexpr int VISIT_LOG_WIDTH = 280;
 /* Room for a path in the player's folder, wherever --identity puts it. */
 constexpr int VISIT_PATH_BYTES = 1024;
@@ -36,8 +36,8 @@ typedef struct Visit {
     /* What a retry starts again from. */
     const MorkSettings *settings;
     MorkSessionSpec spec;
-    /* What the player is told when the join is refused, indexed by the view's refusal code. */
-    const MorkText *refusal_texts;
+    /* What the player is told when the join is declined, indexed by the view's decline code. */
+    const MorkText *decline_texts;
     /* Whether a server new to the player waits for the player's answer (visit_trust), or is
        trusted on first use without a question, as a client nobody watches must. */
     bool asks_trust;
@@ -60,8 +60,8 @@ typedef struct Visit {
     bool ok;
     /* Whether the server let the client in; until it does, a visit that ended may be retried. */
     bool joined;
-    /* Why the server turned the join away; MorkRefusal_None when it did not. */
-    MorkRefusal refusal;
+    /* Why the server turned the join away; MorkDecline_None when it did not. */
+    MorkDecline decline;
     /* The server's key while the player is asked about it, or why it was not trusted; its verdict
        is MorkTrustVerdict_None otherwise. */
     MorkTrust trust;
@@ -96,7 +96,7 @@ bool visit_can_forget(const Visit *visit);
    as it was. */
 void visit_forget(Visit *visit);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
-   while the visit holds no session. A refusal fails the visit. */
+   while the visit holds no session. An error fails the visit. */
 void visit_look_from(Visit *visit, const int32_t chunk[3]);
 bool visit_done(const Visit *visit);
 /* A visit that ended before the server let the client in holds nothing, so it can begin again. */

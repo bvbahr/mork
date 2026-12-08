@@ -44,7 +44,7 @@ for source in $sources; do
         -c "$source" -o /dev/null
 done
 
-# Negative control: a client that ignores a refusal must not compile, and for that reason, or the
+# Negative control: a client that ignores an error must not compile, and for that reason, or the
 # attribute checked above in the header protects nothing.
 ignored='#include "mork_core.h"
 void f(MorkCore *core) { mork_core_connect(core, "127.0.0.1:1"); }'

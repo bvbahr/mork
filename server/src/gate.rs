@@ -139,7 +139,7 @@ impl Gate {
         self.settled.notify_one();
     }
 
-    pub(crate) fn refuse(&self) {
+    pub(crate) fn decline(&self) {
         self.state.store(FULL, Release);
         self.settled.notify_one();
     }
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(gate.take(), Some(player(2)));
         let mut giving_up = pin!(gate.give_up());
         assert_eq!(poll_once(giving_up.as_mut()), Poll::Pending, "a join the sim is deciding waits for it");
-        gate.refuse();
+        gate.decline();
         assert_eq!(poll_once(giving_up), Poll::Ready(Some(Outcome::Full)), "and its answer stands");
         assert!(gate.claim(player(3)), "a read answer frees the gate");
     }

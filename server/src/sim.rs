@@ -520,7 +520,7 @@ impl Sim {
     }
 
     /// Answers a join with a seat and an actor, which is the player's character where it was
-    /// left, or a new one above the seat's spawn; or refuses it when there is no seat, no place
+    /// left, or a new one above the seat's spawn; or declines it when there is no seat, no place
     /// in the actor table, or none the table of characters gives a new one. A player whose
     /// character an earlier session still plays waits at the gate while that session is ended:
     /// the one who joins last is the one at the keyboard. A client admitted hears every tick after the one before this,
@@ -533,14 +533,14 @@ impl Sim {
             return gate.put_back();
         }
         let Some(seat) = self.clients.iter().position(|client| client.seat == Seat::Vacant) else {
-            return gate.refuse();
+            return gate.decline();
         };
         let state = match character {
             Some(id) => self.characters.get(id).state(),
             None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
         };
         let Some(actor) = self.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state }) else {
-            return gate.refuse();
+            return gate.decline();
         };
         let character = match character {
             Some(id) => id,
@@ -552,7 +552,7 @@ impl Sim {
                 }
                 None => {
                     self.actors.despawn(actor);
-                    return gate.refuse();
+                    return gate.decline();
                 }
             },
         };

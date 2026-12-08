@@ -44,7 +44,7 @@ bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *option
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
-   and composed as seen from `eye`. False, after saying why on stderr, on any refusal. */
+   and composed as seen from `eye`. False, after saying why on stderr, on any error. */
 bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye);
 
 /* With no actor call since the update, among the frame's uploads (gpu.h): this frame's composition,

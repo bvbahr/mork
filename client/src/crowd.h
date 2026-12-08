@@ -46,7 +46,7 @@ bool crowd_alloc(Crowd *crowd, uint32_t count);
 void crowd_free(Crowd *crowd);
 
 /* Spawns the crowd, of the core's kinds, on a grid whose low corner is `corner`, into a session
-   that has room for it. False, after saying why on stderr, on any refusal. */
+   that has room for it. False, after saying why on stderr, on any error. */
 bool crowd_spawn(Crowd *crowd, MorkCore *core, MorkPosition corner);
 
 /* Tells every actor what to do over the next `dt` seconds, from where the last pump placed them. */

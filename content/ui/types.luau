@@ -13,8 +13,8 @@
 -- key they trusted there ("forgetting", then "forgotten"), so that the next join asks them afresh. No server can be
 -- judged while the player's known servers file cannot be read or written ("known-servers-unusable"),
 -- and no key forgotten. Before any of it, the game may not start ("not-started").
-export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "not-started" | "playing"
-export type Refusal = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
+export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "not-started" | "playing"
+export type Decline = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
 -- Why the game did not start: the player's key cannot be used, there was no memory for the game's
 -- engine, the engine refused what the content asks of it, or it did not start for another reason.
 export type StartFailure = "key-unusable" | "no-memory" | "config-refused" | "core-not-started"
@@ -24,8 +24,8 @@ export type ViewModel = {
     -- The server being joined, as the player gave it; empty at the stages where the game did not
     -- start, as it joins none.
     address: string,
-    -- Which refusal, and the words the content has for it, when the server turned the player away.
-    refusal: Refusal?,
+    -- Which decline, and the words the content has for it, when the server turned the player away.
+    decline: Decline?,
     reason: string?,
     -- The server's key at the stages about it, and the one the player trusted at its address when
     -- that changed, until they forget it, in the text the server's log and the known servers file

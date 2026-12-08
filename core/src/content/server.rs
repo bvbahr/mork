@@ -177,7 +177,7 @@ impl ServerWorldContent {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerCapacityContent {
-    /// Players at once; a join past it is refused with `JoinRefusal::ServerFull`.
+    /// Players at once; a join past it is declined with `Decline::ServerFull`.
     pub players: u32,
     /// Joins that may wait for the next tick at once.
     pub pending_joins: u32,
@@ -204,7 +204,7 @@ pub struct ServerCapacityContent {
     pub actors: u32,
     /// Characters the server keeps, one for every player who has joined it. A player new to a full
     /// table takes the place of one not kept for good (`players.keep_character_after_s`), and is
-    /// refused with `JoinRefusal::ServerFull` only when every character is kept or played now.
+    /// declined with `Decline::ServerFull` only when every character is kept or played now.
     pub characters: u32,
 }
 
@@ -257,7 +257,7 @@ pub struct ServerContent {
     /// silent, as they acknowledge every tick, so this is how fast a vanished one is noticed.
     pub idle_timeout_ms: u32,
     /// How long a join may wait for its seat, from asking for one to the sim's answer: past it the
-    /// join is refused as one to a full server, so that a sim that cannot answer, or a takeover
+    /// join is declined as one to a full server, so that a sim that cannot answer, or a takeover
     /// that does not end, holds no gate and no client for longer.
     pub join_patience_ms: u32,
     pub capacity: ServerCapacityContent,

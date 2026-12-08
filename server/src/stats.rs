@@ -11,10 +11,10 @@ use mork_core::build::{Build, Denied};
 use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
-use mork_core::protocol::JoinRefusal;
+use mork_core::protocol::Decline;
 
-/// One entry for each reason a join is refused, indexed by `JoinRefusal::index`.
-const REASONS: usize = JoinRefusal::all().len();
+/// One entry for each reason a join is declined, indexed by `Decline::index`.
+const REASONS: usize = Decline::all().len();
 /// One entry for each reason the rules deny a build, indexed by `Denied::index`.
 const DENIALS: usize = Denied::all().len();
 
@@ -45,8 +45,8 @@ pub struct ServerStats {
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
-    /// Joins refused, by the server at the hello or for want of a seat or by the client on the
-    /// announcement, counted by reason (`JoinRefusal::index`). No seat was taken by any of them.
+    /// Joins declined, by the server at the hello or for want of a seat or by the client on the
+    /// announcement, counted by reason (`Decline::index`). No seat was taken by any of them.
     pub sessions_declined: [u64; REASONS],
     /// Seats held now, until the sim has freed each one a client has left.
     pub seats_held: u64,
@@ -113,13 +113,13 @@ impl ServerStats {
         self.ticks + self.missed_ticks
     }
 
-    /// Joins refused for any reason.
+    /// Joins declined for any reason.
     pub fn declined(&self) -> u64 {
         self.sessions_declined.iter().sum()
     }
 
-    /// Joins refused for `reason`.
-    pub fn declined_for(&self, reason: JoinRefusal) -> u64 {
+    /// Joins declined for `reason`.
+    pub fn declined_for(&self, reason: Decline) -> u64 {
         self.sessions_declined[reason.index()]
     }
 
@@ -419,15 +419,15 @@ impl std::fmt::Display for ServerStats {
             self.sessions_replaced,
             self.characters_replaced
         )?;
-        let by = |reason: JoinRefusal| self.sessions_declined[reason.index()];
+        let by = |reason: Decline| self.sessions_declined[reason.index()];
         writeln!(
             f,
             "declined by reason: protocol {} worldgen {} structural {} content {} server full {}",
-            by(JoinRefusal::ProtocolVersion),
-            by(JoinRefusal::WorldgenVersion),
-            by(JoinRefusal::StructuralContent),
-            by(JoinRefusal::FullContent),
-            by(JoinRefusal::ServerFull)
+            by(Decline::ProtocolVersion),
+            by(Decline::WorldgenVersion),
+            by(Decline::StructuralContent),
+            by(Decline::FullContent),
+            by(Decline::ServerFull)
         )?;
         writeln!(
             f,

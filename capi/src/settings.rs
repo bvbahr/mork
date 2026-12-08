@@ -7,18 +7,18 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MorkHabitus, MorkPumpLimits,
-    RefusalContent, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent, WorldContent,
+    ActorsContent, BlocksContent, ClientContent, Content, ContentError, DeclineContent, MS_PER_SECOND, MorkHabitus,
+    MorkPumpLimits, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent, WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
-use mork_core::protocol::JoinRefusal;
+use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewShape;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::light::MAX_LIGHT;
 use mork_core::world::worldgen::MorkWorldgen;
 
-use crate::state::MorkRefusal;
+use crate::state::MorkDecline;
 
 // The sizes of the arrays in the core's records, named again here because the header takes
 // constants from this crate alone, and as literals. The assertions below hold each to the core's.
@@ -27,10 +27,10 @@ pub const MORK_MAX_PACKS: usize = 8;
 pub const MORK_PACK_NAME_BYTES: usize = 33;
 pub const MORK_TEXT_BYTES: usize = 256;
 
-/// How many entries the refusal texts hold: one per refusal code, which start at 1, and the
-/// entry 0 of `MorkRefusal::None`, so that a code indexes its own text.
-pub const MORK_REFUSAL_TEXTS: usize = 6;
-/// How many entries the start failure texts hold, as the refusal texts do: one per failure code and
+/// How many entries the decline texts hold: one per decline code, which start at 1, and the
+/// entry 0 of `MorkDecline::None`, so that a code indexes its own text.
+pub const MORK_DECLINE_TEXTS: usize = 6;
+/// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 5;
 pub const MORK_BLOCK_KINDS: usize = 64;
@@ -56,7 +56,7 @@ const _: () = {
     assert!(MORK_MAX_PACKS == mork_core::announcement::MORK_MAX_PACKS);
     assert!(MORK_PACK_NAME_BYTES == mork_core::announcement::MORK_PACK_NAME_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
-    assert!(MORK_REFUSAL_TEXTS == JoinRefusal::all().len() + 1);
+    assert!(MORK_DECLINE_TEXTS == Decline::all().len() + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
 };
 
@@ -153,8 +153,8 @@ pub struct MorkSettings {
     pub visit_view: MorkViewShape,
     /// What this client is: goes into `MorkConfig::local`.
     pub local: MorkContentIdentity,
-    /// What the player is told when a join is refused, indexed by the view's `refusal` code.
-    pub refusal_texts: [MorkText; MORK_REFUSAL_TEXTS],
+    /// What the player is told when a join is declined, indexed by the view's `decline` code.
+    pub decline_texts: [MorkText; MORK_DECLINE_TEXTS],
     /// What the player is told when the game did not start, and what they can do about it, indexed
     /// by the `MorkStartFailure` the client names.
     pub start_failure_texts: [MorkText; MORK_START_FAILURE_TEXTS],
@@ -275,13 +275,13 @@ impl MorkViewSettings {
 impl MorkSettings {
     pub fn load(folder: &Path) -> Result<Self, ContentError> {
         let client = ClientContent::load(folder)?;
-        let refusals = RefusalContent::load(folder)?;
+        let declines = DeclineContent::load(folder)?;
         let start_failures = StartFailureContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
         let habitus = ActorsContent::load(folder)?.player_habitus();
         let world = WorldContent::load(folder)?;
         let view = ViewContent::load(folder)?;
-        Self::from_content(&client, &refusals, &start_failures, local, habitus, &world, &view)
+        Self::from_content(&client, &declines, &start_failures, local, habitus, &world, &view)
             .map_err(|error| ContentError::Invalid(format!("{}: {error}", folder.join(ClientContent::FILE).display())))
     }
 
@@ -289,7 +289,7 @@ impl MorkSettings {
     /// is none the world has a player place.
     fn from_content(
         content: &ClientContent,
-        refusals: &RefusalContent,
+        declines: &DeclineContent,
         start_failures: &StartFailureContent,
         local: MorkContentIdentity,
         habitus: MorkHabitus,
@@ -297,9 +297,9 @@ impl MorkSettings {
         view: &ViewContent,
     ) -> Result<Self, String> {
         let place_block = content.place_block(&world.blocks)?;
-        let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];
-        for refusal in JoinRefusal::all() {
-            refusal_texts[MorkRefusal::from(refusal) as usize] = MorkText::of(refusals.text(refusal));
+        let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
+        for decline in Decline::all() {
+            decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
         }
         let mut start_failure_texts = [MorkText::EMPTY; MORK_START_FAILURE_TEXTS];
         for failure in StartFailure::all() {
@@ -325,7 +325,7 @@ impl MorkSettings {
             visit_centre: content.visit.centre,
             visit_view: content.world.view.shape(),
             local,
-            refusal_texts,
+            decline_texts,
             start_failure_texts,
             blocks: world.table(),
             worldgen: world.worldgen,
@@ -447,13 +447,13 @@ mod tests {
     }
 
     #[test]
-    fn every_refusal_code_indexes_its_own_nul_terminated_text() {
+    fn every_decline_code_indexes_its_own_nul_terminated_text() {
         let settings = shipped();
-        assert_eq!(settings.refusal_texts[0], MorkText::EMPTY);
-        for refusal in JoinRefusal::all() {
-            let text = &settings.refusal_texts[MorkRefusal::from(refusal) as usize];
+        assert_eq!(settings.decline_texts[0], MorkText::EMPTY);
+        for decline in Decline::all() {
+            let text = &settings.decline_texts[MorkDecline::from(decline) as usize];
             let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
-            assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{refusal:?}");
+            assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{decline:?}");
         }
     }
 

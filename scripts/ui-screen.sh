@@ -1,9 +1,9 @@
 #!/bin/sh
-# The standing UI scenario: the windowed client held on the screen of a join the server refuses,
+# The standing UI scenario: the windowed client held on the screen of a join the server declines,
 # which it shows for the whole run, `ui-screen.sh [frames]`. It reports, under the run's stamp, the
 # UI's cost on the main thread and the script's on its own, with the screen up, which the UI's
 # budget is judged on (U-JYAHWXOWSI7GPI4P). The server's content packs differ from the client's, so
-# it refuses every join (D-VAPE6NASTUK2KL6Y); the client presses quit once the screen has been up
+# it declines every join (D-VAPE6NASTUK2KL6Y); the client presses quit once the screen has been up
 # for the frames asked. The player is new to the server, so the screen that asks whether to trust
 # its key is up as long before it.
 set -eu
@@ -43,7 +43,7 @@ fail() {
 status=0
 window_client "$log" "$guard" --ui-clicks trust,quit --ui-hold "$frames" "$address" || status=$?
 [ "$status" -eq 0 ] || fail "the client ended with status $status"
-grep -q '^refused: ' "$log" || fail "the server did not refuse the join"
+grep -q '^declined: ' "$log" || fail "the server did not decline the join"
 grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
 wait "$server_pid" || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
 reported='memory ui frozen:

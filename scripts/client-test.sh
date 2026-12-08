@@ -1,7 +1,7 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
 # The scenarios, each for a player whose folder is named in more than ASCII: a clean visit, a visit
-# over a slow and lossy link, on Windows one whose APPDATA is named so, a join the server refuses, a
+# over a slow and lossy link, on Windows one whose APPDATA is named so, a join the server declines, a
 # server whose key changed, which the client refuses, a player whose key others may read, who is
 # told how to mend it (not on Windows), and two abrupt ends that the server must count
 # as lost sessions and survive, by serving one more visit: a deliberate crash, which must also leave
@@ -116,24 +116,24 @@ if [ "$variant" = windows ]; then
     echo "ok: APPDATA named in more than ASCII"
 fi
 
-# A server whose content packs differ from the client's refuses the join, and the player is told
+# A server whose content packs differ from the client's declines the join, and the player is told
 # why in the words of the client's content, not that the connection failed. The server counts the
 # decline by its reason, and nothing else.
-start_server refused 1 "$(content_dir skewed)"
+start_server declined 1 "$(content_dir skewed)"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player refused)" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
+timeout 60 $runner "$client" --content "$shipped" --identity "$(player declined)" --ticks 10 "$server_addr" > "$run_dir/client-declined.log" 2>&1
 status=$?
 set -e
-[ "$status" -eq 1 ] || { echo "FAIL: a refused join ended with status $status, not 1" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^refused: .*content packs differ' \
-    || { echo "FAIL: the client was not told why it was refused:" >&2; cat "$run_dir/client-refused.log" >&2; exit 1; }
+[ "$status" -eq 1 ] || { echo "FAIL: a declined join ended with status $status, not 1" >&2; exit 1; }
+tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^declined: .*content packs differ' \
+    || { echo "FAIL: the client was not told why it was declined:" >&2; cat "$run_dir/client-declined.log" >&2; exit 1; }
 stop_server 1 0 1 0
 grep -q '^declined by reason: .* structural 1 ' "$server_log" \
     || { echo "FAIL: the server did not count the structural decline:" >&2; cat "$server_log" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^server: build .*, packs .*skelly.skewed' \
-    || { echo "FAIL: the client did not say which server refused it:" >&2; exit 1; }
-echo "ok: refused join"
+tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^server: build .*, packs .*skelly.skewed' \
+    || { echo "FAIL: the client did not say which server declined it:" >&2; exit 1; }
+echo "ok: declined join"
 
 # Another server on the address of one the player trusted, with a key of its own: the client must
 # refuse it before joining, and tell the player both keys, in the very text each server's log gives

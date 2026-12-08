@@ -54,7 +54,7 @@ readers act on it. So code, tests and types hold what and how, and prose holds o
 
 The C API is the only thing the C client and the Rust core agree on, and C cannot see Rust's
 types, so what Rust's compiler would guard on one side the API guards itself (`capi/src/ffi.rs`).
-A refusal is a result the C compiler makes the caller look at, because a refusal nobody reads
+An error is a result the C compiler makes the caller look at, because an error nobody reads
 turns into a crash somewhere else (`capi/cbindgen.toml`, checked by `scripts/header.sh` and
 `scripts/lint-c.sh`). Output is written only when a call succeeds, so a caller can never act on
 half a result. Everything from C is checked before Rust believes it: a value Rust's types forbid

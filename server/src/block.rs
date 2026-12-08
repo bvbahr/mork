@@ -27,7 +27,7 @@ pub(crate) struct Shared {
     pub(crate) lanes: Box<[Lane]>,
     /// One for each join that may be waiting for the sim's answer at once.
     pub(crate) gates: Box<[Gate]>,
-    /// A place for each gate: a join that waits for one is not refused for want of a seat, since
+    /// A place for each gate: a join that waits for one is not declined for want of a seat, since
     /// the gates are not seats.
     pub(crate) joining: Semaphore,
     /// Where edits and reads of the edited chunks wait for the sim.
