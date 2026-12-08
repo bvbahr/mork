@@ -44,7 +44,7 @@ typedef struct Visit {
     /* The chunk the visit looks from. */
     int32_t centre[3];
     uint64_t deadline_ms;
-    /* When the client asked to connect, for the marks of its first chunk, of when it has drawn the
+    /* When the client asked to connect, for the marks of its first chunk, of when it has meshed the
        near view, and of when it could play, which is once it holds every chunk within its view
        distance. */
     uint64_t connect_ns;
@@ -52,7 +52,7 @@ typedef struct Visit {
        theirs, not the join's, so the marks leave it out. */
     uint64_t asked_ns;
     bool first_chunk;
-    bool near_drawn;
+    bool near_meshed;
     bool playable;
     /* The session's block, while the client has given it to the core or not yet freed it. */
     void *session_block;

@@ -49,7 +49,7 @@ typedef struct Options {
     uint32_t latency_ms;
     uint32_t loss_permille;
     uint64_t seed;
-    /* Crashes on purpose in the middle of the visit, to show the crash log. */
+    /* The headless client crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
     /* The unpacked skelly-assets the actors are loaded from. */
     const char *assets_dir;

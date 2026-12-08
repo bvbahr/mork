@@ -1,4 +1,4 @@
-/* sigaction, sigaltstack and their flags are POSIX with the XSI extension, which strict C17 hides. */
+/* sigaction, sigaltstack and their flags are POSIX with the XSI extension, which strict C23 hides. */
 #define _XOPEN_SOURCE 700
 
 #include "crash_log.h"

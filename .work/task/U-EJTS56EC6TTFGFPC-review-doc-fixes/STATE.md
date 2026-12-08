@@ -20,12 +20,12 @@ The comment and doc fixes of both overarching reviews of 2026-12-08 (beside shar
 In: the checklist below, each fixed after checking it against the code, or noted in Evidence as wrong or overtaken. R1 is review-overarching-2026-12-08.md, R2 review-overarching-2026-12-08b.md, both beside shared-world; an item names its review and finding, and the place to look where it moved. Comment and doc changes only, except where a finding says the code is wrong (R1 C8's lint reasons).
 
 Dead ids in code and docs (no comment or doc may cite an id that does not exist; scan for them at the end):
-- [ ] `client/src/world_target.h`: B-AZKRGORUVKFAE62N (deleted; world_target.c implements it): drop.
+- [x] `client/src/world_target.h`: B-AZKRGORUVKFAE62N (deleted; world_target.c implements it): drop. Done: Dropped.
 - [x] `core/src/session.rs:12`: B-O4KT (deleted): drop. Done: Dropped.
 - [x] `server/src/residency.rs:2`: B-TNUS: cite B-ZD6EKICRGMLAYAMH, which absorbed it. Done: Cites B-ZD6E.
 - [x] `server/tests/allocation.rs:5`: B-QT3V, and `:6`: B-KW4EBVR2F5X5OMTY: cite B-7YKVF46JR7RUJEPJ, which absorbed both. Done: One cite of B-7YKV for both.
 - [x] R1 C1: `PILLARS.md:67` and `server/src/lib.rs:1` cite D-GB2UEMPM6DXPL7LQ: cite D-B55FU43Y54ZJ5EEM. `capi/src/lib.rs:3-4`'s single-player-links-the-server sentence goes. Done: PILLARS and server/src/lib.rs cite D-B55F; the capi sentence is gone.
-- [ ] R1 C2: B-A5F2 at `core/src/replica.rs:21` and `server/tests/interest.rs:1`: drop. B-OTZW at `client/src/luau_env.h:9`: repoint to B-PLGINX3NRFRHNRW2 or drop. U-JYAHWXOWSI7GPI4P at `scripts/ui-screen.sh:5`: cite D-CBCY4M2MH23FPM7A.
+- [x] R1 C2: B-A5F2 at `core/src/replica.rs:21` and `server/tests/interest.rs:1`: drop. B-OTZW at `client/src/luau_env.h:9`: repoint to B-PLGINX3NRFRHNRW2 or drop. U-JYAHWXOWSI7GPI4P at `scripts/ui-screen.sh:5`: cite D-CBCY4M2MH23FPM7A. Done: B-A5F2 dropped at both; luau_env.h repointed to B-PLGI (the allowlist's helpers); ui-screen.sh cites D-CBCY.
 
 Comments that say what a decision does not (R2 part 1):
 - [x] `core/src/content/mod.rs:3-4`: "a server running inside the client (single-player)"; D-B55FU43Y54ZJ5EEM makes it a child process (R2 D1 is the same). Done: Single-player is named as the client's child process (D-B55F), in the future tense: survival-loop builds it.
@@ -36,7 +36,7 @@ Top-level docs, CI and scripts:
 - [x] R1 C4: `.github/workflows/ci.yml:4` "anything else arrives as a pull request": a branch is run by dispatch. The trigger itself is B-F6YTIXB3WYRK4P3T, not this task. Done: "a branch is run by dispatch"; the trigger stays B-F6YT's.
 - [x] R1 C5: `scripts/ui-analyze.sh:16` names `mise run setup`; `scripts/deps.sh` fetches Luau. Done: Names scripts/deps.sh.
 - [x] R1 C6: `PILLARS.md:58-59` and `capi/src/ffi.rs:18`: output written only on success, except `why`, which every return writes. Done: Both say: written only on success; `why` is the exception, written on every return. ffi.rs says mostly by `deliver` (three calls copy out themselves, still only on success).
-- [ ] R1 C7: `PILLARS.md:90-91` and `tools/assets/src/lib.rs:6-7`: a moved tag is checked under `fetch --remote`, in CI.
+- [x] R1 C7: `PILLARS.md:90-91` and `tools/assets/src/lib.rs:6-7`: a moved tag is checked under `fetch --remote`, in CI. Done: Both say a moved tag is caught by `fetch --remote`, which CI runs.
 - [x] R1 C8: `#[allow(unsafe_code)]` without a reason at `core/src/replica.rs` (was :1514); lints off without a reason at `core/src/metrics.rs:75` and `server/tests/support/mod.rs:171`: add the reasons. Done: Reasons beside both `#[allow(unsafe_code)]` test helpers in replica.rs (two now), metrics.rs's casts and support/mod.rs's link_loss_permille cast.
 - [x] R1 C9: `scripts/build.sh:4,7`: every variant also builds `ui-test`, linux `world-test`. Done: ui-test in every variant, world-test under linux; asan builds no windowed client.
 - [x] R1 C10: `mise-tasks/test:2` and `scripts/test.sh:2-3` list steps: cue `scripts/test.sh` instead. Done: The task's description cues scripts/test.sh; test.sh's header points at the steps below it.
@@ -47,10 +47,10 @@ Top-level docs, CI and scripts:
 
 Intent written as present fact (R1 B):
 - [x] B1: `core/src/world/light.rs:8-9`, `mesh.rs:8-10`: nothing on the server reads light yet. Done: "once it reads light"; mesh.rs: where the sim "is to" read it.
-- [ ] B2: `core/src/world/codec.rs:3`, `worldgen.rs:16`, `core/src/identity.rs:38`, and (R2 D7) `core/src/content/blocks.rs:76-77`, `tools/content/tests/identity.rs:2,47`: no save and no content cache exist yet.
+- [x] B2: `core/src/world/codec.rs:3`, `worldgen.rs:16`, `core/src/identity.rs:38`, and (R2 D7) `core/src/content/blocks.rs:76-77`, `tools/content/tests/identity.rs:2,47`: no save and no content cache exist yet. Done: Each now speaks of the save and the content cache as to come; the two `tools/content` lines too.
 - [x] B3: `server/src/server.rs:51-53`: nothing reads the secret seed. Done: "are to be placed from it, and nothing reads it yet".
 - [x] B4: `capi/src/state.rs:469-470`: MorkView.trust's doc against trust(); the code side is B-FVALZ2VEDEBN2Q7K. Done: The doc says what the code does (kept until the next join) and cites B-FVAL for the code side.
-- [ ] B5: `client/src/launch.h:52-53` and launch.c's usage: `--crash-test` is the headless client's.
+- [x] B5: `client/src/launch.h:52-53` and launch.c's usage: `--crash-test` is the headless client's. Done: launch.h says the headless client's; the usage marks it (headless). Refusing it in the window client would be behaviour: backlog candidate.
 
 Comments, core:
 - [x] R1 E1 `core/src/replica.rs:240`; E2 `core/src/session.rs:921-922`; E3 `protocol.rs:24-26`; E4 `core/src/protocol.rs:266-267`, `core/src/net/server.rs:86-87`; E5 `core/src/net/server.rs:220-222`; E6 `net/client.rs:283,294`; E7 `world/store.rs:4`; E8 `actors/rigs.rs:12`; E9 `actors/compose.rs:16`, `layers.rs:13-14`. Done: E3 cues `Tag::trailing_len` instead of listing; E4 names the server's decline at a join it has no seat for; E9's id is the spawn seed (and layers.rs's phase_for).
@@ -67,8 +67,8 @@ Comments, server and C API:
 - [x] R2 E1 `server/src/sim.rs:1081` (the test set, not the shipped world); E2 `server/tests/scenarios/terrain.rs:38-39,58` (refused by count, not layer); E3 `server/src/sim.rs:353-355` (an overdue input carrying a build keeps its place); E4 `sim.rs:1425-1426` (seat order); E5 `server/src/pacer.rs:102` (eleven). Done: E3 also says an overdue build that finds the queue full is refused (backlog candidate).
 
 Comments, client, content and tools:
-- [ ] R1 G1 `client/src/ui_tree.h:17`; G2 `client/src/platform.c:1`, `crash_log.c:1` (C23); G4 `client/src/report.h:21-23`, `report.c:8`; G5 `client/src/ui_pool.h:25`; G6 `client/src/walk.h:29`; G7 `client/approved-headers.txt:2-3`; G9 `content/ui/types.luau:56` (settle which side is meant).
-- [ ] R2 F1 `client/src/window_main.c:5-7` (exits 1 on any failed shot); F2 `client/src/visit.h:47-48,54` (`near_drawn` becomes `near_meshed`, comment and field); F3 `content/ui/types.luau:24-25` (one stage); F4 `tools/assets/tests/pin.rs:1-2` (the compiled base set, packs too).
+- [x] R1 G1 `client/src/ui_tree.h:17`; G2 `client/src/platform.c:1`, `crash_log.c:1` (C23); G4 `client/src/report.h:21-23`, `report.c:8`; G5 `client/src/ui_pool.h:25`; G6 `client/src/walk.h:29`; G7 `client/approved-headers.txt:2-3`; G9 `content/ui/types.luau:56` (settle which side is meant). Done: G1 cues UI_INTENT_VERBS. G9: the types now make a button's id optional, as the host (path-named when absent) and a window's id already are: the lead to confirm.
+- [x] R2 F1 `client/src/window_main.c:5-7` (exits 1 on any failed shot); F2 `client/src/visit.h:47-48,54` (`near_drawn` becomes `near_meshed`, comment and field); F3 `content/ui/types.luau:24-25` (one stage); F4 `tools/assets/tests/pin.rs:1-2` (the compiled base set, packs too). Done: F2: field `near_drawn` renamed `near_meshed`; the printed mark name connect-to-near-view is unchanged.
 
 Out:
 - Moot since R1, dropped: C3 (AGENTS.md says "a review"), D1-D5 (the records sweeps), D6 (both units closed), D7 (the item is deleted; its cite is above), G3 (set_lines is gone), G8 (the 16 MiB sentence is true at the shipped view), E21's replica.rs:1176.
@@ -81,10 +81,12 @@ Paths and lines are as the reviews read them at 50f3a70 (R2) or earlier (R1, re-
 
 
 ## Next
-Runs after task/naming-calls merges, since both touch the same comments; re-site each item against main then. From the owner (2026-12-08): PILLARS' check-before-commit sentence says the hook runs where a clone enables it (git config core.hooksPath .githooks, as the hook's header says) and CI is the gate; on rob1 CI is the gate and the hook stays off, so setup does not set it. PILLARS.md:50 'every commit keeps .work/ current' follows AGENTS.md's ruling (a branch edits only its own unit's documents).
+CI on the branch; then the lead's review and merge. The owner's rulings (2026-12-08) are applied in PILLARS.md and mise.toml: CI is the gate and the hook runs where a clone enables it, so setup does not set it; a branch edits only its own unit's documents.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Every Scope item is fixed; none was moot or wrong at main 3242ec0 (naming-calls moved lines, not findings).
+- Dead ids: a scan of every `[BDLU]-` id cited outside `.work/` (and `riff/`) against the record files and unit folders names none that does not exist; before the fixes it named exactly the nine the Scope lists.
+- Locally, under the rob1 lock held shared: `cargo fmt --check` and `cargo clippy --workspace --all-targets` clean; `scripts/lint-c.sh` exit 0. Nothing else built or run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -93,6 +95,11 @@ Runs after task/naming-calls merges, since both touch the same comments; re-site
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: an overdue input that carries a build keeps its place in the player's queue (`server/src/pilot.rs#receive`), but `input_room` (`server/src/sim.rs`) sizes the queue for one overdue input; a burst of overdue builds from a stalled client fills it and the rest are refused as for a full queue. Size the room for it, or say why refusing them is right.
+- [ ] backlog: an attack wind-up longer than the clip's `hit_at` hits at `hit_at`, before the wind-up ends (`core/src/actors/compose.rs#attack_clip_time`). The comments now say so; if the wind-up is meant to hold the hit back, the clip should wait instead.
+- [ ] backlog: the windowed client accepts `--crash-test` and ignores it (`client/src/launch.c`); refuse it there, or move it out of the shared options (R1 B5's other fix).
+- [ ] decision: a UI button's `id` is optional, as the host names an id-less button by its path (`client/src/ui_tree.c`), and `content/ui/types.luau` now says so (R1 G9); the lead to confirm or reverse.
+- [ ] perf: no performance surface: comment, doc and message changes only, and one private field renamed.
 
 ## Log
 - 2026-12-08 initialized

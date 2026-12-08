@@ -13,7 +13,7 @@
    are skipped, so that a script can write `cond and node`. Tags, with their attributes:
        window     title, id, anchor {x, y} (fractions of the screen), offset {x, y}, size {w, h}
        text       text, wrap (pixels)
-       button     label, id, onClick (an intent: {verb = "retry"} or {verb = "quit"}), disabled
+       button     label, id, onClick (an intent: {verb = V}, V one of UI_INTENT_VERBS), disabled
        row        children side by side
        separator
        space      height

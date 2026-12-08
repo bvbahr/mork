@@ -5,7 +5,7 @@
 
 /* The world is drawn at the resolution content sets into a target of its own, then scaled to the
    window, so its cost does not grow with the screen while the UI drawn over it stays sharp at the
-   window's own (B-AZKRGORUVKFAE62N). GL only for now: the blit's shaders are GLSL. */
+   window's own. GL only for now: the blit's shaders are GLSL. */
 
 /* The formats of the target, which every pipeline that draws the world is made for. */
 constexpr sg_pixel_format WORLD_COLOUR_FORMAT = SG_PIXELFORMAT_RGBA8;

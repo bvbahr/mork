@@ -6,7 +6,7 @@
 #include "lualib.h"
 
 /* What a UI script may reach: nothing of Luau's libraries, which the screens so far do not need;
-   every global the allowlist adds is one more thing to audit (B-OTZWME4ZA6AUNRJY). The one global
+   every global the allowlist adds is one more thing to audit (B-PLGINX3NRFRHNRW2). The one global
    is `require`, which answers an empty table, as scripts take only types from elsewhere and those
    only luau-analyze reads. The globals are frozen, so one frame cannot leave state in them for the
    next.

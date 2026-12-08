@@ -1,4 +1,4 @@
-/* nanosleep, clock_gettime and sysconf are POSIX, which strict C17 hides. */
+/* nanosleep, clock_gettime and sysconf are POSIX, which strict C23 hides. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "platform.h"

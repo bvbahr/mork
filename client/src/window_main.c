@@ -4,7 +4,8 @@
    With --shot PATH it saves a screenshot once the visit is done, then quits.
    It exits 2 on a command line it cannot read, and 1 when the game did not start, as the headless
    client does: at once when the client's content is unusable, else once the player quits the
-   screen that says why. With --shot, 1 too when the visit failed or a shot did; 0 otherwise. */
+   screen that says why. 1 too when a shot failed, and with --shot when the visit failed; 0
+   otherwise. */
 
 #include <inttypes.h>
 #include <stdio.h>

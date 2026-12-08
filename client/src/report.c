@@ -5,7 +5,7 @@
 
 #include "platform.h"
 
-/* The blocks the client lent the core, frozen now. */
+/* The blocks the client set aside for the core and the UI host, frozen now. */
 static uint64_t footprints;
 /* CPU scopes whose clock could not be read. */
 static uint64_t untimed_scopes;

@@ -1,5 +1,5 @@
-//! The committed pin and the committed content must name the same release: the drift that
-//! otherwise surfaces only when someone next fetches.
+//! The committed pin and the compiled base content set must name the same release and packs: the
+//! drift that otherwise surfaces only when someone next fetches.
 
 use std::path::{Path, PathBuf};
 
