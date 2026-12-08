@@ -17,16 +17,23 @@ success_criteria:
 Stack retrospective, friction 2: two platform layers (Rust core/server, C client) read the system their own way, so facts are written twice (review 5: the thread-CPU clock label hand-copied in both, untested). Inventory the facts both layers state, and find how each gets one owner.
 
 ## Scope
-In: TODO
-Out: TODO
+In: an inventory of every platform fact or capability the Rust side (core, capi, server, tools) and the C client
+(client/src) both state or implement; which copies the architecture forces; 2-4 options; one recommendation with
+the facts that move first (DESIGN.md).
+Out: code changes. Each move is its own backlog item or unit once the owner calls it.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- D-EXHBTKQYWWCHTYMC (C owns platform), D-WAITJHUJJGGWCIPM (rules in the core, the client asks),
+  D-3HPAQES75JLJC2T7 (replacement clients build on the C API), D-CSBQZ7QMHLKMANLS (UTF-8, wide calls),
+  D-25NNWIRHCCKJBMSL (one toolchain, a generated header), D-NBONQOCRU2UWE2FN (thread CPU, its split).
+- B-SPP6YLLTA6QMKTXC (the label's owner) and B-3NCM2M2I7ER7NRNT (pump timings on thread CPU) are the open items
+  this touches; U-5S3TCUXKA77RGVJD (api-version-bumps) runs beside it.
+- Reading only: no builds or CI (rob1 loaded). One probe: cbindgen 0.29.4 on a scratch crate.
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Fable review of DESIGN.md, then its answers in DESIGN.md; then the owner's call on a dert sheet (lead).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
