@@ -4,7 +4,7 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
 
 ## Steps
 - [x] 0 datagram: the datagram ceiling from the transport (merged 2fc2d07)
-- [ ] 1 doll-load: below; started as task/doll-load (U-M3P4GC6S3AP4HBLA); its step 7 waits on the owner's doll-clips answer (DESIGN section 1)
+- [x] 1 doll-load: U-M3P4GC6S3AP4HBLA delivered; manifest/rig/eye/clip loading and approved typed content integrated in 3acf095, CI 48126996103 green. Twist-last limits follow-up is B-EPYUG7LLOO2XZHAF; startup gap remains in task 2 and B-PYQWHCN7EXOY4HQR.
 - [ ] 2 doll-mesh: the assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
   height in `content/packs/mork.body.libsonnet`, the eye check at load, the kind's `figures.json` entry in the base
   set. *Done when:* every assembled vertex lies in its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at
@@ -29,7 +29,8 @@ first step (B-PNP4AKH5PAA6JZVW) changes nothing drawn and may merge alone.
 **Goal.** The client's content load finds every kind's model in the pinned manifest, and the core can load the player
 doll from the pinned release: its rig, its standing eye and the clips its roles name. Nothing is drawn differently.
 
-**Depends on.** The owner's doll-clips answer, for step 7's map source only; steps 1 to 6 do not wait on it.
+**Depends on.** The doll-clips source is settled: typed per-kind content, approved on avatar-inline after sol-6 review.
+Implement the validation and scope boundary in DESIGN section 1; independent motion work remains eligible.
 
 **Done when** (each shown by a test named in the test plan, and CI green on the branch: linux and windows):
 1. `AssetsContent` is the one type for `assets.json` and has no `models`; fetch checks each kind's model against the
@@ -50,7 +51,7 @@ doll from the pinned release: its rig, its standing eye and the clips its roles 
 In: B-PNP4AKH5PAA6JZVW (one assets type, `models` dropped, the release check per kind), widened to dolls; the manifest
 placed beside the packs and read at load; `skelly.body` in the pin and the assets; the rig reader, the eye, the motions
 reader and clip resolution, in a doll module beside `core/src/actors/rig.rs`; the role-to-clip map at the source the
-owner picks (A: the role map of `figures.json`, its type and validation; B: a table in the doll module); doll fixtures
+owner approved (`figures.json`, its type and validation); doll fixtures
 if a reference exists.
 Out: the assembler and mesh (task 2); the switch of the player kind to the doll, the eye and box heights and the eye
 check (task 2); `figures.json`'s other fields and the base set's entry (the tasks that read them); every layer
@@ -72,7 +73,8 @@ check (task 2); `figures.json`'s other fields and the base set's entry (the task
    the rig revision as a named constant of the reader.
 6. The eye: the bust's `eye_left`/`eye_right` anchors, their midpoint seated on the head bone at rest.
 7. The motions reader: check each file's rig; resolve only the clips the roles name, into the content block, in the mob
-   clips' frame shape so `pose::sample_clip` reads them. The role map from content (A) or code (B).
+   clips' frame shape so `pose::sample_clip` reads them. The role map comes from typed per-kind content, with the
+   schema and cross-file invariants in DESIGN section 1 tested before load succeeds.
 8. Doll cases in the fixtures if step 4 found a reference: rest forward kinematics, sampled clip frames, the standing
    eye.
 
@@ -86,7 +88,7 @@ check (task 2); `figures.json`'s other fields and the base set's entry (the task
 - core, doll load, on the pinned `skelly.body`: the counts and the eye of criterion 4.
 - core, doll faults: one test per fault of criterion 5, each on the pinned files with one field changed in the test,
   asserting the error names the file and the fault.
-- content (option A): `figures.json`'s role map validates; a missing role, an unknown role, and an airborne role that is
+- content: `figures.json`'s role map validates; a missing role, an unknown role, and an airborne role that is
   neither a clip name nor `'hold'` each fail with the reason.
 - fixtures: the doll cases of step 8 within 1e-11, or none, as step 4 found.
 - perf: the content footprint with the doll stated in Evidence; parse time of the manifest and the motions files noted

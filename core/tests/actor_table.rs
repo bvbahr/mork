@@ -7,12 +7,13 @@ mod fixtures;
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::Scratch;
 use mork_core::actors::manifest::{KindFiles, Manifest, MobFiles};
+use mork_core::actors::motion::Motion;
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
 use mork_core::actors::rigs::{Figure, Rigs};
-use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, Table};
-use mork_core::content::{ActorsContent, AssetsContent, Content};
+use mork_core::actors::table::{ActorError, MorkActorHandle, Table};
+use mork_core::content::{ActorsContent, AssetsContent, Content, FiguresContent};
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
 
 #[global_allocator]
@@ -35,7 +36,8 @@ fn files() -> Vec<KindFiles> {
     let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
     let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let files = manifest.kind_files(&assets, &actors, &packs).expect("every shipped kind is in the release");
+    let figures = FiguresContent::load(&content).expect("shipped figures");
+    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
     files
         .into_iter()
         .map(|files| match files {
@@ -106,8 +108,8 @@ fn crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32) -> Vec<MorkActorHan
             let at = FAR.moved([n as f32 * 1.5, 0.0, -(n as f32)]).expect("a short move");
             let handle = table.spawn(rigs, n % 3, 1000 + n, at, n as f32 * 0.4).expect("room");
             let speed = [0.0, 0.2, 1.1, 2.0][n as usize % 4];
-            let locomotion = Locomotion { speed, heading: n as f32, chasing: n % 5 == 0 };
-            table.set_locomotion(handle, locomotion).expect("a live actor");
+            let motion = Motion::walking(speed, n as f32, n % 5 == 0).expect("valid crowd input");
+            table.set_motion(handle, motion).expect("a live actor");
             if n % 3 == 0 {
                 table.start_attack(handle, 0.4).expect("a live actor");
             }
@@ -192,6 +194,25 @@ fn handles_are_generational_and_the_table_is_fixed() {
     assert_eq!(table.start_attack(b, -1.0), Err(ActorError::BadArgument));
     assert_eq!(table.set_head_yaw(b, f32::NAN), Err(ActorError::BadArgument));
     assert_eq!(table.spawn(&rigs, 7, 4, FAR, 0.0), Err(ActorError::UnknownKind));
+}
+
+#[test]
+fn replicated_velocity_moves_the_actor_without_changing_its_facing() {
+    let mut loaded = Loaded::new(1);
+    let (rigs, mut table) = loaded.open(1);
+    let handle = table.spawn(&rigs, doll_kind(&rigs), 9, FAR, 0.0).expect("room");
+    let motion = Motion::from_state(&mork_core::movement::ActorState {
+        velocity: [2.0, 3.0, -4.0],
+        yaw: 0,
+        ..mork_core::movement::ActorState::default()
+    });
+    table.set_motion(handle, motion).expect("valid motion");
+    let invalid = Motion { velocity: [f32::NAN, 0.0, 0.0], ..motion };
+    assert_eq!(table.set_motion(handle, invalid), Err(ActorError::BadArgument));
+    assert_eq!(table.set_motion(MorkActorHandle::default(), motion), Err(ActorError::StaleHandle));
+    table.pump(&rigs, 0.25, FAR).expect("pumped");
+    assert_eq!(FAR.to(&table.position_of(handle).expect("live actor")), [0.5, 0.75, -1.0]);
+    assert_eq!(table.placements()[0].yaw, 0.0);
 }
 
 #[test]

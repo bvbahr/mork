@@ -117,6 +117,13 @@ prompt, with the allowlist trimmed to what that screen uses. The base UI is a mo
 on, so no C screen is written to be thrown away (owner, 2026-12-04).
 Done when: the screen shows every decline reason 5a and 11a produce, and the adversarial checks hold in the client.
 
+### avatar — the player doll and its playback (after composer and walk/dig)
+Active slice `U-LZQRHTQUBT7L3MAF`: assembled doll, motion derived from replicated state, action and pitch, and the
+own body in first person. Its DESIGN/PLAN own the implementation sequence and owner gates; primitives and a
+standing crowd shot are not completed animation evidence.
+Done when: the slice's replica/scenario tests, first-person sweep, eight-player rob1 measurements and owner
+visual/feel criteria hold. Interim clips are permitted by the owner's avatar call.
+
 ### 8. predict-walk [3] (after 6)
 Own movement predicted on the client against voxel collision and reconciled to the server.
 Done when: under 100 ms and 2 % loss the corrections are measured, and the owner judges the feel in play.

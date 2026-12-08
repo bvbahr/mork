@@ -8,8 +8,8 @@ use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, ServerContent, StartFailureContent,
-    UiContent, ViewContent, WorldContent,
+    ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, FiguresContent, ServerContent,
+    StartFailureContent, UiContent, ViewContent, WorldContent,
 };
 
 /// Marks a folder as this tool's output, which is the only kind it replaces.
@@ -87,6 +87,7 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     StartFailureContent::load(folder).map_err(text)?;
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     let actors = ActorsContent::load(folder).map_err(text)?;
+    FiguresContent::load(folder).map_err(text)?.check_kinds(&actors)?;
     let assets = AssetsContent::load(folder).map_err(text)?;
     if let Some(model) = actors.models().find(|model| !assets.packs.contains(&model.pack)) {
         return Err(format!(

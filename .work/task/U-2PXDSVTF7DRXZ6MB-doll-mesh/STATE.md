@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -43,7 +44,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-The box-height hold is gone: the owner keeps the 1.8 m box and accepts the clip (overarching-2 sheet, player-box-height = keep). Only the rob1 bench remains held: crowd and first-frame measurement captured on rob1 (Evidence); inspect shelved viewpoint shots with owner, harvest assembly learnings and bundle-staleness gap, and account for cold-start gap B-PYQWHCN7EXOY4HQR before finalizing. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
+Await the owner's assembly judgement on the other driver's sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json (question standing-close-assembly); the closer evidence it asked for is delivered and its capture scenario integrated. The box-height hold is gone (overarching-2, player-box-height = keep). The rob1 bench (crowd and first frame, under flock -x, once wait-quiet exists) remains before finalizing; account for cold-start gap B-PYQWHCN7EXOY4HQR. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -80,18 +81,15 @@ The box-height hold is gone: the owner keeps the 1.8 m box and accepts the clip 
 - CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
 - CI green at f2a58f7 (the review's changes): https://github.com/roobie/mork/actions/runs/48004072205.
 - rob1 crowd 300/600 via flock -x /home/agent1/scratch/mork/rob1.lock mise run deploy, 2026-12-08: exit 0, complete stamp, Radeon VERDE on :0, powersave, outside CPU 3.1% (below 7%). Provenance f3efc743b3-bded071c (uncommitted docs only). Actors-pump wall p50 808-815 us/p99 2784-2815 us; GPU actors p50 23040-23295 us/p99 23552-23728 us. Stress baseline, NOT eight-player proof or comparable to the old mob-only crowd. First frame 5162.183 ms exceeds 3 s, launch-to-init 4421.236 ms; content footprint 44.291 ms/load 11.152 ms, content block 2658688 bytes. Cold-start gap remains B-PYQWHCN7EXOY4HQR. Logs/stamp/viewpoint shots shelved at avatar/doll-mesh-2026-12-08; no owner visual acceptance claimed.
+- Added doll-close content overlay and deploy/bundle run for isolated close/side assembly shots. Reuses existing crowd spawn/renderer with one seeded player doll and explicitly labels scripted idle-pose movement; changes only local camera/window/render settings and actor count, not shared content. No on-host tests run for this increment; GitHub Actions validates it before rob1 visual capture.
+- Closer evidence captured from source 1eff1bd after GitHub CI 48130432720 passed (Linux/Windows). Deploy build succeeded but SSH localhost failed with permission denied; direct rob1 capture under the exclusive lock then produced isolated close/side PNGs using the same binaries. Visual evidence only: scripted idle pose above terrain, not grounded gameplay, gait proof or a valid deploy measurement. New owner sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json. Original avatar-inline sheet applied: clip source implemented and closer evidence delivered.
 
 ## Harvest
-- [ ] backlog: a walking doll slides in its idle until the gait layer (task 3); the crowd shows it.
-- [ ] learning: a thing GLB's part is its node's `extras.part`; it is seated by the bind's rest on the bone's head,
-  without the node's own translation, and a mirrored copy's rest scale is negative, so its winding reverses.
-- [ ] learning: the conformance fixtures follow the content's kinds, so a kind's model change moves them; the synthetic
-  mob's source is now built on its own.
-- [ ] perf: the shipped kinds take 2,660,672 bytes of the content block (the player doll's rig and clips 879,488; its
-  mesh about 1.49 MB, 29,828 vertices of 44 bytes and 44,742 indices), measured in 37 ms on the debug build; palette rows
-  grow from the mobs' 18 bones (216 floats) to the doll's 50 (600); the crowd's software run pumped 30 actors at p50 102 us (not a measurement:
-  rob1's runs are the owner's).
-- [ ] backlog: deploy accepted a stale .unpacked marker without the manifest or skelly.body and failed at client load; running the current asset unpack fixed the local inputs. Bundle preparation should validate/refresh the unpack layout, not merely test marker existence.
+- [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
+- [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
+- [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
+- [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
+- [x] backlog: layout-aware bundle preparation recorded as B-YJRF3UB7MTJKWC56. Localhost SSH authentication is a host prerequisite for further formal deploy measurements, not a code fallback to add.
 
 ## Log
 - 2026-12-08 initialized

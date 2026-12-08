@@ -20,7 +20,8 @@ movement, size, eye and reach is the kind's habitus (D-X2RP3UPR2HQ62XAI). Settle
 slice closes on the interim jump and place motions of section 1 (criterion 2); measured runs wait for other load to
 fall under the limit before they start, then judge as now.
 
-Open: **doll-clips** (section 1): the owner asked whether the choice hides tech debt; no option is approved yet.
+Settled, avatar-inline sheet (2026-12-08): typed per-kind clip content and the scoped D-BRIC amendment after
+sol-6 review. The standing crowd shot needs a closer isolated replacement; it is not assembly acceptance.
 
 ## 0. What the player doll is, and what that means for the core
 
@@ -49,21 +50,19 @@ structural identity (D-X2RP3UPR2HQ62XAI). The doll is named the same way: the pl
 `models` entries of kind `mob` and its `dolls` entries, and restating it in content would be a second copy.
 
 A name found as a mob loads a `Humanoid`, one found as a doll loads a doll; a name in neither, in both, or in a pack
-the assets do not list is an error at load. To look it up the core needs the manifest. Today it does not read one:
-`KindFiles::in_pack` (`core/src/actors/rigs.rs`, called from `capi/src/actors.rs#kind_files`) builds a mob's paths
-from skelly-assets' layout, and only the asset tool reads the manifest, at fetch (`AssetContent::check_models`,
-`tools/assets/src/content.rs`), against a stale `models` list (B-PNP4AKH5PAA6JZVW). So the asset tool places the
-pinned manifest, checked by its digest, beside the unpacked packs; the core resolves every kind's files from it, the
-mobs' as well as the doll's, so there is one way to find a model and mork no longer copies skelly's layout; and the
-release check at fetch does the same lookup per kind, which is B-PNP4AKH5PAA6JZVW's remainder, so a wrong name fails
-before play. The pin (`assets/skelly-release.json`) and `content/shared/assets.libsonnet` gain `skelly.body`, present
-at v0.16.0.
+the assets do not list is an error. The integrated loader uses `Manifest::resolve` and `Manifest::kind_files`
+(`core/src/actors/manifest.rs`); fetch uses the same resolution. `tools/assets/src/unpack.rs` places the pinned,
+trimmed manifest beside the packs. `AssetsContent` is shared by the tools and runtime, without a second model list.
+This replaces the former layout-derived paths and duplicated assets type (B-PNP4AKH5PAA6JZVW, completed).
+The pin and shared assets content include `skelly.body`.
 
 **Presentation content.** What only drawing reads goes in a client-local content file, `figures.json`, keyed by kind,
 `Local` scope (`core/src/content/mod.rs#Local`), so tuning it never moves the handshake: the gaits and their order, the
-pitch shares, cross-fade times, the action's bone subtree, the first-person hides and, if doll-clips goes to content,
-the role-to-clip map. A kind drawn as a doll without an entry, or an entry for a kind that is not a doll, is an error
-at load. It moves to peer-shared scope when the server poses actors (hits). "Figure" is the code's word for a kind's
+pitch shares, cross-fade times, the action's bone subtree, the first-person hides and the role-to-clip map.
+A kind drawn as a doll without an entry, or an entry for an unknown kind or one that is not a doll, is an error
+at load. Local content is excluded from both identities: before ANY authoritative server posing consumes this
+selection (including perception, not only hits), it must move to peer-shared scope, covered by the full digest and
+identity tests. "Figure" is the code's word for a kind's
 poser (`Kind::figure`, `core/src/actors/rigs.rs`).
 
 ## 1. Clips: what exists, what is missing, and who chooses
@@ -86,32 +85,31 @@ airborne role names either a clip or the hold, so a missing clip is never a sile
 roles name the new clips.
 
 **The roles** are the core's: what the derived motion (section 2) can ask for, idle, the gaits, rising, falling,
-landing, break and place. Code owns the set because a mechanism reads it; which clip plays for each is the open call.
+landing, break and place. Code owns the set because a mechanism reads it; typed per-kind content selects the clips.
 
-**doll-clips (pending the owner).** D-BRIC4XEFD4VCJ7SO says clips are chosen by role "as the reference picks them,
-never by content names". Mob clip files group clips by role, so the reference can pick; doll motions files have no role
-groups, so something must name the doll's clip for each role.
+**doll-clips (approved, avatar-inline sheet).** Reuse the existing content and doll loaders. The kind's keyed
+`figures.json` entry names each role, including an explicit clip or `hold` for every airborne role. Remove the
+hardcoded production map. Do not duplicate asset frames, speeds or strides, or introduce an animation interpreter.
+The schema must reject unknown/missing entries and roles; resolution must check selected names, rigs and clip kinds.
+Gaits must be nonempty, bounded by the playback mechanism, unique, and strictly ordered by distinct positive speeds;
+positive stride and looping metadata come from the assets. Parsing and cross-file resolution need failure tests.
+These are implementation requirements, not a claim that today's loader enforces all of them.
 
-- **A. Content maps role to clip; amend D-BRIC (recommended).** The kind's `figures.json` entry names a clip per role
-  (`'doll_locomotion/walk'`, the gaits as a list, `'hold'` for an airborne role without a clip), checked at load: each
-  name is a clip of a motions file whose rig is the doll's, and a gait has a speed and a stride. D-BRIC's clip line
-  then says a mob's clips are picked as the reference picks them and a doll's are named by the client's figures
-  content, never by code. Taking 497 and 498 is a pin bump and a content edit; a modder remaps a role without code, as
-  PILLARS asks of a choice a designer might want different.
-- **B. Code maps role to clip; D-BRIC unchanged.** A table in the core's doll module names the clip per role (skelly's
-  `playerFigure.ts` is procedural and plays no motions, so no reference picks them). Every new clip is a code edit and a modder
-  cannot remap; `figures.json` keeps the rest of its fields.
-
-The two differ in one function, the source the doll's clip resolution reads its map from; the role set, resolution at
-load into the content block, the errors at load and every layer are the same.
+D-BRIC retains reference role selection for mobs and permits validated per-kind content selection for dolls.
+Primitive doll fixtures remain; mob fixtures do not prove doll selection or playback orchestration, which need
+mork's own tests. The peer-sharing gate in Presentation content applies before any authoritative posing uses this.
+Independent motion mechanisms, tests, review/integration and evidence preparation do not wait on a source choice.
 
 ## 2. How animation state reaches clients
 
 **Derive locomotion on each client from replicated state; replicate what cannot be derived: the build action and the
 pitch.**
 
-- Locomotion (idle, walk/run, rising, falling, landing) is a pure core function of `ActorState`
-  (`core/src/movement.rs`: `velocity`, `grounded`, `yaw`), already on the wire and quantised alike for all; no new data.
+- Instantaneous motion (horizontal speed, facing, grounded/rising/falling) derives purely from `ActorState`
+  (`core/src/movement.rs`: `velocity`, `grounded`, `yaw`), already on the wire and quantised alike for all.
+  Landing is a transition from the previous support state, not a property of one snapshot. Playback holds that
+  history and its clocks; replica tests must exercise the same snapshot stream and persistent state. No new wire
+  data is needed for either.
 - Break and place cannot be derived (`EditEvent`, `core/src/protocol.rs`, names no actor). The server's `Actor` gains
   its last build: kind, coded as the protocol's own `BREAK`/`PLACE` tags, and the tick it took effect; the wire
   carries kind and age in ticks (saturating). This is **state, not an event**, as D-X64KZJS6PXJEYSZI asks: a lost
@@ -156,14 +154,10 @@ pitch.**
   against 8 µs per mob measured; 9 dolls ≈ 0.2 ms. No worker.
 - **Allocation:** rig, mesh and only the mapped clips resolve into the content block; figure state is fixed fields;
   masks are per-bone flags. Nothing grows after freeze.
-- **Fixtures (task 1 settles it):** the primitives stay held to skelly-assets' JavaScript, but
-  `tools/fixtures/reference.mjs` is mob-format and exports no doll poser. Task 1 opens by finding one: skelly-assets'
-  `site/kinematics.mjs` (plain-JS rig kinematics, written so "a doll pose, a mob clip and a game read one format") and
-  `tools/dollRig.mjs` (`dollRig`, `restMeshes`), with skelly's `playerFigure.ts` (skelly is in `reference.pin`) as
-  cross-check. If one poses the doll from its rig, `tools/fixtures/gen.mjs` gains doll cases and D-BRIC4XEFD4VCJ7SO's
-  fixture line holds for the doll; if none does, the doll path is held by mork's tests and the bind-box check, and
-  D-BRIC4XEFD4VCJ7SO's fixture line is amended to say so. The orchestration (gait blend, action layer, pitch shares,
-  anchoring) is mork's in any case, held by mork's tests.
+- **Fixtures:** task 1 found skelly-assets' doll primitives. `tools/fixtures/dolls.mjs` and
+  `tools/fixtures/reference.mjs` generate the doll cases consumed by `core/tests/actor_conformance.rs`.
+  The assembler's bind boxes are checked by `core/tests/doll.rs`. These are primitive/assembly evidence, not
+  evidence of gait blending, actions, pitch or anchoring; mork's tests must hold that orchestration.
 
 ## 4. First person: the full body
 
@@ -271,7 +265,8 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 
 ## For the owner
 
-To resolve: the owner's tech-debt question about doll-clips (section 1), then the map-source decision.
+Clip selection is approved as typed content (section 1). Provide the requested closer isolated standing-doll shot;
+assembly judgement remains open.
 The box stays 1.8 m and criterion 2 permits interim motions, per the owner's overarching-2 answers.
 To judge in play (task 7): no head bob, cadence at 5 m/s, look-down lean, strafing legs; shots of first person (ahead,
 down, walking, digging, placing) and of another player idle, walking, running, airborne, digging, placing.

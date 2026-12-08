@@ -2,6 +2,19 @@
 // (D-L5Z3CAXLHO5IQNRE); its eye_height is checked against the doll's standing eye at load
 // (core/src/actors/doll.rs#Doll::check_eye).
 {
+  figures: {
+    player: {
+      clips: {
+        idle: 'doll_locomotion/idle',
+        gaits: ['doll_locomotion/walk', 'doll_locomotion/run'],
+        rising: 'hold',
+        falling: 'hold',
+        landing: 'hold',
+        breaking: 'doll_melee/unarmed_strike_jab',
+        placing: 'doll_melee/unarmed_strike_jab',
+      },
+    },
+  },
   actors: {
     player: {
       model: 'skelly.body/player',
