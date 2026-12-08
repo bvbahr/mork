@@ -3,7 +3,7 @@
 # which it shows for the whole run, `ui-screen.sh [frames]`. It reports, under the run's stamp, the
 # UI's cost on the main thread and the script's on its own, with the screen up, which the UI's
 # budget is judged on (U-JYAHWXOWSI7GPI4P). The server's content packs differ from the client's, so
-# it declines every join (D-VAPE6NASTUK2KL6Y); the client presses quit once the screen has been up
+# it declines every join (D-4YGMDV6C6WHJW46H); the client presses quit once the screen has been up
 # for the frames asked. The player is new to the server, so the screen that asks whether to trust
 # its key is up as long before it.
 set -eu

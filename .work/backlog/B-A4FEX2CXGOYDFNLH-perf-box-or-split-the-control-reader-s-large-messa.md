@@ -8,4 +8,4 @@ created: 2026-12-07
 The control reader's channel carries 328-byte items in 10.5 KB blocks because of its largest variants.
 
 ## Notes
-perf.
+perf. The session's inbound channel (core/src/net/server.rs, INBOUND_MESSAGES) carries protocol Message values, each as large as the largest variant. Box or split the large variants, then measure the item and block sizes again.

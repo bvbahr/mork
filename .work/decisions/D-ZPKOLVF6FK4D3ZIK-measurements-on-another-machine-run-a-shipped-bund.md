@@ -15,7 +15,7 @@ refs:
 # D-ZPKOLVF6FK4D3ZIK Measurements on another machine run a shipped bundle on its real display
 
 ## Context
-rob1 is the reference machine. Building there in place dragged the toolchain, the repo's history and a worktree per unit onto it, and every run waited on a build (B-WO2TYSL3V5FJNEGE, the owner's idea). Shots ran under xvfb, which renders in software.
+rob1 is the reference machine. Building there in place dragged the toolchain, the repo's history and a worktree per unit onto it, and every run waited on a build (the owner's idea). Shots ran under xvfb, which renders in software.
 
 ## Decision
 Runs on the target ship a bundle built here, laid out like a built checkout, with a provenance file naming the commit or the hash of uncommitted changes and the binaries' checksums; the deploy builds before it bundles. The target needs only a shell, its GPU driver and a few base tools, and keeps nothing after the run. Its host and anything its session would provide reach the run only through the host's own config. A windowed run draws on the target's real display, by the owner (2026-12-04); xvfb stays for hosts without one.

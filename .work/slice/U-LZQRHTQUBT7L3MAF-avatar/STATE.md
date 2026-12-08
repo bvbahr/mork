@@ -36,6 +36,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 
 
 ## Next
+Fold in before task 1 the second overarching review's avatar items (review-overarching-2026-12-08b.md beside shared-world): part 2 item 8 (D-BRIC's amendment for the doll's clips, owner call: doll-clips) and item 9 (DESIGN §0's model against D-X2RP3UPR2HQ62XAI); part 2's unit-docs bullets for slice/avatar STATE and avatar DESIGN.md (habitus not body, the fired gate, the empty Harvest, +4 B, D-L5Z3's amended Why, habitus.rs, eye height 1.708 against the shipped 1.6, the tagged model form, the answered owner list); part 4 C5-C9.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

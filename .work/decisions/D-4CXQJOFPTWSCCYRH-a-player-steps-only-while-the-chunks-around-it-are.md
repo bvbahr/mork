@@ -5,7 +5,7 @@ read_if:
   - you change residency, the sim's reach or actor stepping
 refs:
   - server/src/residency.rs#holds_around
-  - core/src/content.rs#STEP_REACH_CHUNKS
+  - core/src/content/habitus.rs#STEP_REACH_CHUNKS
 ---
 
 # D-4CXQJOFPTWSCCYRH A player steps only while the chunks around it are resident

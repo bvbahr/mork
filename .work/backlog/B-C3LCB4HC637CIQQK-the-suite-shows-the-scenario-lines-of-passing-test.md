@@ -8,4 +8,4 @@ created: 2026-12-07
 The suite hides passing tests' output, so dig's scenario numbers show only in the rob1 world log.
 
 ## Notes
-nextest's status levels may cover it after task/green-ci.
+Not covered by green-ci: .config/nextest.toml sets status-level and final-status-level to slow, which shows slow tests' status, not passing tests' output. nextest's success-output setting, for the scenario tests alone, is the likely shape.

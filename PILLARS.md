@@ -17,8 +17,8 @@ fact copied out of its enforcing file is wrong the day that file changes.
 
 A number a designer or a modder might want different is content; the code that uses it is a
 mechanism. Then a new entry that selects an existing mechanism needs no code edit, and changing a
-value needs no rebuild. The content types and their bounds are in `core/src/content.rs`; the files
-are under `content/`.
+value needs no rebuild. The content types and their bounds are in `core/src/content/`; the files
+are Jsonnet under `content/`, compiled to the JSON both peers read (`tools/content`).
 
 Code owns what content cannot be allowed to say: what makes the state impossible, the wire format,
 memory safety. It states those bounds and checks content against them at load. Content that is

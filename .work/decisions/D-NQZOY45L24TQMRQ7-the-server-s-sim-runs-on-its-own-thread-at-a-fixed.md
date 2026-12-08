@@ -8,7 +8,7 @@ read_if:
 refs:
   - core/src/ring.rs#Ring
   - core/src/workers.rs#Pool
-  - core/src/content.rs#ServerContent
+  - core/src/content/server.rs#ServerContent
   - server/src/pacer.rs#Pacer
 ---
 
@@ -32,4 +32,4 @@ The server's memory is one block sized at start from the server content's declar
 The sim needs a cadence it owns: a multi-millisecond step on a tokio worker delays I/O and takes its timing from a scheduler determinism cannot rest on. Owned queues instead of a shared lock make a slow client cost only itself. Ordering at boundaries by slot and sequence makes the sim a function of its inputs, which determinism and prediction need, and rotating the first slot keeps the order from always favouring one player. Each full policy follows from what the queue carries: superseded state can be dropped, reliable traffic is held back only as far as its own client, and answer slots tie generation to the wire. Keeping subscriptions in the sim orders each admission with that tick's edits, so a client is never told of a version older than its subscription. Keeping quinn off the sim and generation threads makes their allocation check exact by thread.
 
 ## Consequences
-The world server is reshaped before slice 6b, and its content gains the capacities above, sized for 8 players at a 128 m view (D-CBCY4M2MH23FPM7A). The edited-chunk capacity is the world's edit limit until persistence pages chunks to disk. Single-player's thread count and memory come from here. The ticker-lock problem (B-YXHSNPXZ2VLA4RNC) is resolved by it.
+The world server is reshaped before slice 6b, and its content gains the capacities above, sized for 8 players at a 128 m view (D-CBCY4M2MH23FPM7A). The edited-chunk capacity is the world's edit limit until persistence pages chunks to disk. Single-player's thread count and memory come from here. The ticker-lock problem is resolved by it.

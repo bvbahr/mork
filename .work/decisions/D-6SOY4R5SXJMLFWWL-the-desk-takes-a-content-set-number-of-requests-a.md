@@ -4,7 +4,7 @@ date: 2026-12-05
 read_if:
   - you change the edit desk or what an edit costs the tick
 refs:
-  - core/src/content.rs#ServerWorldContent
+  - core/src/content/server.rs#ServerWorldContent
 ---
 
 # D-6SOY4R5SXJMLFWWL The desk takes a content-set number of requests a tick, sized to the costliest edit
@@ -20,4 +20,4 @@ The tick budget holds whatever players do; a cap moves only where tick boundarie
 
 ## Consequences
 - Laying 4096 voxels takes 6.7 s on rob1 rather than 4.6 s at 32.
-- The worst case is thin, 7.3 of 8 ms on rob1, so a slower host or costlier generation wants a lower cap.
+- The worst case is thin: 7.3 of 8 ms on rob1 when the cap was set, and up to 8.1 ms since on a loaded host (B-5MJ655G37MPYXPNP), so a slower host or costlier generation wants a lower cap.

@@ -6,7 +6,7 @@ read_if:
   - a join slows down, or a tick spikes, when many clients ask for chunks at once
 refs:
   - server/src/sim.rs#take_all_asks
-  - core/src/content.rs#answers_per_tick
+  - core/src/content/server.rs#answers_per_tick
 ---
 
 # D-GMUQHCL2EVCVVUDV A tick's answers are a server-wide content budget, shared among seated clients in the tick's order

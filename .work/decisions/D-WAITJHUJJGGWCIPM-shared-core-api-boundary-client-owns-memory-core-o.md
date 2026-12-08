@@ -46,6 +46,6 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 ## Consequences
 - Each new asset feature (textures, materials, morph targets) needs core-side parsing plus surface in neutral form. The client then picks the GPU representation.
 - pump only merges finished work and does bounded synchronous work, so it never stalls a frame.
-- Threads are budgeted in config across the client main thread, audio, core workers and the single-player server's process (D-B55FU43Y54ZJ5EEM), so single-player on a 4-core machine does not oversubscribe (B-PHJHPWMLYATUESYI).
+- Threads are budgeted in config across the client main thread, audio, core workers and the single-player server's process (D-B55FU43Y54ZJ5EEM), so single-player on a 4-core machine does not oversubscribe (B-5PIZLSVGDH6XIX45).
 - The generated header is never committed. One C test compiles against it and drives a headless session; gameplay tests stay in Rust.
-- Each new function is asked whether it moves logic into C; a count of functions says little, since the C API is the product (D-3HPA, owner 2026-12-08).
+- Each new function is asked whether it moves logic into C; a count of functions says little, since the C API is the product (D-3HPAQES75JLJC2T7, owner 2026-12-08).

@@ -5,7 +5,7 @@ read_if:
   - a client test waits for a view to load under a software renderer
 refs:
   - core/src/replica.rs
-  - core/src/content.rs#MorkPumpLimits
+  - core/src/content/client.rs#MorkPumpLimits
 ---
 
 # L-EOVEURXNV3KQTXUJ The core's completions per pump tie chunk intake to the frame rate

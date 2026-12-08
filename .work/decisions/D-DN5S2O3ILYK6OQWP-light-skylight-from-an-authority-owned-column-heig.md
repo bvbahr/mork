@@ -32,4 +32,4 @@ Cubic chunks bound what a client holds vertically, yet sky light depends on ever
 ## Consequences
 - Every light change touches the core model, the shader and the check together.
 - The check runs on every GPU we measure on; a driver that renders darker fails it. Until a GPU check returns, a core test holds each face's corner levels to the sim's in front of it (the spike's GPU check and column-delta encoding are at commit 06f11ca).
-- Unloading, occlusion culling and the light cost of far terrain are backlog.
+- Unloading came with D-KFVSEX4SLQPSYIIH, and coarse far meshes left occlusion culling unneeded (D-ZNEPML7YU2PGJMU4); the light cost of far terrain is not measured.

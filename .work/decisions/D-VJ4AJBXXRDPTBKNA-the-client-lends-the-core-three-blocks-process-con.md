@@ -13,7 +13,7 @@ refs:
 # D-VJ4AJBXXRDPTBKNA The client lends the core three blocks, process, content and session, each sized exactly by its own footprint and frozen when filled
 
 ## Context
-D-WAITJHUJJGGWCIPM had the client allocate one block at init, D-AHGQ7ATNXARUGNTS added a session block workers write into, D-PSG42SGCEEZ762OS froze pools sized as an estimate plus a margin after content loads, and B-ROC5CRF2MRSSRUMF found loaded content had no block; slices 3, 4 and 5 each defined a part (whole-picture review F1). Two facts were missing: sim content comes from the server (D-KLDRXVXUNT5YLWRL), so it can change with the server, and declared capacities make every size exact, so there is nothing to estimate.
+D-WAITJHUJJGGWCIPM had the client allocate one block at init, D-AHGQ7ATNXARUGNTS added a session block workers write into, D-PSG42SGCEEZ762OS froze pools sized as an estimate plus a margin after content loads, and loaded content was found to have no block; slices 3, 4 and 5 each defined a part (whole-picture review F1). Two facts were missing: sim content comes from the server (D-KLDRXVXUNT5YLWRL), so it can change with the server, and declared capacities make every size exact, so there is nothing to estimate.
 
 ## Decision
 The core works in three blocks the client lends, each with its own footprint call and frozen when the call that fills it returns.

@@ -1,13 +1,13 @@
 ---
-created: 2026-12-05
+
 ---
 
-# B-VXMLRC5DXCKQLQL7 Move solidity, walking keys and the spawn into content and terrain
+# B-VXMLRC5DXCKQLQL7 Move the walking keys and the spawn into content and terrain
 
 ## Why
-Code is logic and content is moddable: what is solid and which keys move the player are a modder's to change.
+Code is logic and content is moddable: which keys move the player and where a player first stands are a modder's to change.
 
 ## Notes
-- Collision decides what is solid in code, not from the block table (5b's content pipeline is the natural place).
 - The walking keys are a table in client/src/window_main.c.
-- The spawn assumes the world near the origin and can land in solid ground; it should come from the terrain, and nothing ties server.json's spawn to the visit cube in client.json.
+- The spawn (players.spawn_x and spawn_z, core/src/content/server.rs) assumes the world near the origin and can land in solid ground; it should come from the terrain, and nothing ties the server content's spawn (content/local/server.libsonnet) to the visit cube in the client's (content/local/client.libsonnet).
+- Solidity is done: the sim reads it from the block table (server/src/residency.rs, solid).
