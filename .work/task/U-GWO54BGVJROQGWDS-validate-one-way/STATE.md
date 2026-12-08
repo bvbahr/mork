@@ -46,6 +46,7 @@ CI on task/validate-one-way; then the lead fixes the record refs (Harvest), assi
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - One shape: `rg '\bfault\(|check_pump_limits|check_remote_easing|check_player_text|check_for_tick|\branged\b|\bentry_key\b'` over the code finds none (the one `fault(` left is a local closure in `core/src/actors/doll.rs`). `MorkBlockTable::validate`, `MorkShape::validate`, `MorkWorldgen::validate`, `MorkPumpLimits::validate`, `MorkRemoteEasing::validate`, `PlayerText::validate`, `MorkHabitus::validate_against_tick`, `HabitusTable::validate_against_tick`, `validate_entry_key`, `validate_file_name`, and one generic `between` in `core/src/content/mod.rs`.
 - `capi/src/state.rs#footprint` and `server/src/server.rs#start` chain the checks with `and_then` into one `map_err`; `core/src/session.rs` reads `validate().is_ok()`.
+- CI: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) on the branch merged with origin/main at 1725724.
 - Messages: every one is kept word for word (the pump's and the easing's now say their field and the caller adds `pump.` and `world.remote_easing.`; the player texts' caller adds `the text for {what:?} is`), except the easing's, whose key moved to `world.remote_easing.{blend_per_second,carry_ms}`.
 
 ## Harvest
@@ -66,3 +67,4 @@ CI on task/validate-one-way; then the lead fixes the record refs (Harvest), assi
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 coded; merged origin/main at 1725724; MORK_API_VERSION 22 pending the lead's number
 - 2026-12-09 CI run 48178368854 failed to compile: generic between moved its bounds; T is Copy now. Targeted cargo test -p mork-core --lib content:: passes (32)
+- 2026-12-09 CI run 48182619282 green: linux 9m55s, windows 2m36s
