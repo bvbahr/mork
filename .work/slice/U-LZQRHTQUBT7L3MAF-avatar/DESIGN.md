@@ -15,11 +15,12 @@ amended); the eye height is the doll's, 1.708 m; clips requested from skelly-ass
 place and dig, 499 the eye exported with the rig) and built meanwhile with the interims of section 1; pitch and action on
 the wire, under the datagram ceiling from the transport (task 0); `walk_speed` stays 5 m/s, the run paced by distance
 (a speed that varies at run time is B-ONQ5L45WEYABRBDH); the bare doll now, dressing a later slice; content's per-kind
-movement, size, eye and reach is the kind's habitus (D-X2RP3UPR2HQ62XAI).
+movement, size, eye and reach is the kind's habitus (D-X2RP3UPR2HQ62XAI). Settled by the owner (overarching-2 sheet,
+2026-12-08): the player's box stays 1.8 m and the doll's head clipping a ceiling on a jump is accepted (section 4); the
+slice closes on the interim jump and place motions of section 1 (criterion 2); measured runs wait for other load to
+fall under the limit before they start, then judge as now.
 
 Open: **doll-clips** (section 1): the owner asked whether the choice hides tech debt; no option is approved yet.
-Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m player box and accept ceiling clipping; the slice may close
-on interim clips. Measured runs wait for low outside load, retaining the existing validity checks.
 
 ## 0. What the player doll is, and what that means for the core
 
@@ -174,16 +175,16 @@ pitch.**
   `habitus.eye_height`, 1.6 → 1.708, in task 2's commit that draws the player kind as the doll (`model:
   'skelly.body/player'`), together with its check. Not sooner: the value is the doll's, and a number copied from it
   with nothing holding the two together is the drift PILLARS forbids. The test set's player
-  (`content/packs/mork.test.libsonnet`) keeps 1.6: it is drawn as the shambler, and tuning the shipped content moves no
+  (`content/packs/mork.test.libsonnet`) keeps 1.6: it is drawn as the shambler, and tuning the base set moves no
   pinned test (D-4YGMDV6C6WHJW46H). What follows from the change: the camera (`camera_on_player` with
   `MorkSettings::habitus`), the reach measured from the eyes on both peers (`core/src/build.rs`), the full digest
   (D-2A5WZM4ZFZPHHUAU); `MorkHabitus::validate` still holds (eye under `height` 1.8, reach 5 under 8 − 1.708).
 - **The check is at load, not only a test.** The first-person anchor below needs the camera near the posed eye, so
   the agreement is a limit of that mechanism: the doll load fails when a kind drawn as a doll has an `eye_height` more
-  than a named slack (1 cm) from the doll's standing eye, naming both. Tests: the shipped set loads; a set 2 cm off
+  than a named slack (1 cm) from the doll's standing eye, naming both. Tests: the base set loads; a set 2 cm off
   fails with the reason; task 1's doll case holds the pinned doll's standing eye at 1.708 ± 0.001 m, so a release that
   moves it fails there first. This is the owner's "a test that they agree", made to hold for every content set and
-  mod as well as the shipped one.
+  mod as well as the base set.
 - **Box height (owner, overarching-2 sheet).** Keep 1.8 m and accept the doll's head clipping under a ceiling.
 - **Camera stays the gameplay eye** (feet + `eye_height`), which reach is measured from (D-2A5WZM4ZFZPHHUAU) and the
   aim uses. **The own body is anchored horizontally only:** each pump the core shifts the own row in x and z so its
@@ -212,7 +213,7 @@ pitch.**
   backward plays the gait in reverse. No turn-in-place dead zone.
 - **Near plane.** A view corner lies `near·√(1 + tan²(fovy/2)(1 + aspect²))` from the eye: 0.174 m at `near_m` 0.1,
   70°, 16:9 (`content/local/view.libsonnet`). A core test sweeps pitch -90°..90° × every mapped clip's phases,
-  including the strike's guard frames, at the shipped fov and the widest aspect the test names, and asserts no
+  including the strike's guard frames, at the base set's fov and the widest aspect the test names, and asserts no
   unhidden own-body vertex lies within that radius, and that the own row's soles stay on the ground. The chest top and
   deltoids sit ≈ 0.12-0.2 m from the eye, so expect the test to ask for `near_m` 0.05 (corner 0.087 m); depth
   precision at the 128 m view distance holds. Content may set a fov up to 120° and `near_m` up to 0.125

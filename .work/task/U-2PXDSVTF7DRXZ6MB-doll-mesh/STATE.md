@@ -43,7 +43,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Crowd and first-frame measurement captured on rob1; inspect shelved viewpoint shots with owner, harvest assembly learnings and bundle-staleness gap, and account for cold-start gap B-PYQWHCN7EXOY4HQR before finalizing. Owner already chose 1.8 m box. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
+The box-height hold is gone: the owner keeps the 1.8 m box and accepts the clip (overarching-2 sheet, player-box-height = keep). Only the rob1 bench remains held: crowd and first-frame measurement captured on rob1 (Evidence); inspect shelved viewpoint shots with owner, harvest assembly learnings and bundle-staleness gap, and account for cold-start gap B-PYQWHCN7EXOY4HQR before finalizing. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -101,3 +101,4 @@ Crowd and first-frame measurement captured on rob1; inspect shelved viewpoint sh
 - 2026-12-08 review (Fable, approved with changes): the doll's dropped calls documented, node for the mesh node, fault
   tests, the doll cases of doll-load step 8, the bench held for the lead
 - 2026-12-08 CI green at f2a58f7
+- 2026-12-08 box-height hold gone (owner: keep 1.8 m, accept the clip); only the rob1 bench remains held
