@@ -16,9 +16,11 @@
 //!   integers for range. Enums never come in from C, as a value Rust's types forbid is undefined
 //!   behaviour, and no `bool` crosses the API either way: a flag is a `u8`, 0 or 1, and any other
 //!   value from C is refused.
-//! - An out-param is written only by `deliver`, on success, so a call that fails leaves it as it was.
-//! - Nothing allocated by Rust is handed over except the view, which is borrowed from the process
-//!   block and whose lifetime is in its own doc comment.
+//! - An out-param is written only on success, mostly by `deliver`, so a call that fails leaves it
+//!   as it was. The exception is `why`, which a call that takes one writes on every return.
+//! - Nothing allocated by Rust is handed over: what the client reads through a pointer it is given,
+//!   the view, a chunk, the terrain or the actors, is borrowed from a block the client lent, and
+//!   how long it lives is in its function's doc comment.
 
 // Raw pointers from C are the whole job of this module.
 #![allow(unsafe_code)]
@@ -378,7 +380,8 @@ pub unsafe extern "C" fn mork_core_forget_server(core: *mut MorkCore, address: *
 
 /// Writes the path of the player's known servers file to `out`, NUL-terminated: the file the player
 /// is to mend by hand when it is damaged (`MorkFailure_Pins`).
-/// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` too small.
+/// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` too small;
+/// `MorkResult_BadState` once the core is shut down.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for writes of
@@ -437,7 +440,7 @@ pub unsafe extern "C" fn mork_core_pump(core: *mut MorkCore) -> MorkResult {
 }
 
 /// Borrowed view, valid until the next pump or shutdown; null for a null, stale or shut-down
-/// handle, or a call from the wrong thread. The one function that lends the client memory.
+/// handle, or a call from the wrong thread.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -665,8 +668,8 @@ pub unsafe extern "C" fn mork_core_actor_set_locomotion(
     unsafe { with_actors(core, |actors| actors.set_locomotion(actor, locomotion)) }
 }
 
-/// Starts the actor's attack, landing its hit `windup_seconds` from now, at most
-/// `MORK_MAX_WINDUP_SECONDS`.
+/// Starts the actor's attack, landing its hit `windup_seconds` from now, or at the attack clip's
+/// hit time when that is sooner; `windup_seconds` is at most `MORK_MAX_WINDUP_SECONDS`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -893,11 +896,11 @@ pub unsafe extern "C" fn mork_core_look_from(
 /// for none; anything else is `MorkResult_BadArgument`). A positive `strafe` is to the player's
 /// left, a negative one to its right; a quarter turn of `yaw` turns the facing from +z toward +x.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more
-/// than the view's `input_lead_ticks` ahead. A player that sends nothing for that long stands
-/// still. `build`, when not null, is the block the player breaks or places as that tick begins: the
-/// server makes it of the world where its look meets the voxel from where the player stands as that
-/// tick begins and the rules allow it, and ignores it otherwise, and the chunk says which as any
-/// edit's does. One that looks nowhere or places a block that cannot be placed is
+/// than the view's `input_lead_ticks` ahead. A player that sends nothing for the content's
+/// `stale_after_ticks` stands still. `build`, when not null, is the block the player breaks or
+/// places as that tick begins: the server makes it of the world where its look meets the voxel
+/// from where the player stands as that tick begins and the rules allow it, and ignores it
+/// otherwise, and the chunk says which as any edit's does. One that looks nowhere or places a block that cannot be placed is
 /// `MorkResult_BadArgument` here. The input's sequence number is stored in `seq`, and the view's
 /// player says what became of it.
 ///
@@ -1003,7 +1006,7 @@ pub unsafe extern "C" fn mork_core_terrain_taken(core: *mut MorkCore) -> MorkRes
 }
 
 /// Counts `nanos` for the timing whose `MorkTiming` code is `timing`. Only the client's own timings
-/// take one; the core's (pump, the workers') and unknown codes are `BadArgument`.
+/// take one; the core's own and unknown codes are `BadArgument`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

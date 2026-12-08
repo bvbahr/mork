@@ -11,7 +11,8 @@ use std::time::Duration;
 use mork_core::metrics::{Histogram, MorkSummary};
 use mork_core::workers::Pool;
 
-/// What a timing measures. The core measures the first ones itself; the client records the rest.
+/// What a timing measures. The core measures some itself and the client records the rest, as
+/// `Timings::record_clients` says.
 /// The client's main-thread systems count that thread's CPU, not the wall clock: the graphics driver
 /// makes a frame wait for the screen inside whichever call first needs the GPU, and that wait
 /// belongs to no system. Codes are appended, never renumbered: the client compiles them in.

@@ -24,7 +24,7 @@ Dead ids in code and docs (no comment or doc may cite an id that does not exist;
 - [x] `core/src/session.rs:12`: B-O4KT (deleted): drop. Done: Dropped.
 - [x] `server/src/residency.rs:2`: B-TNUS: cite B-ZD6EKICRGMLAYAMH, which absorbed it. Done: Cites B-ZD6E.
 - [x] `server/tests/allocation.rs:5`: B-QT3V, and `:6`: B-KW4EBVR2F5X5OMTY: cite B-7YKVF46JR7RUJEPJ, which absorbed both. Done: One cite of B-7YKV for both.
-- [ ] R1 C1: `PILLARS.md:67` and `server/src/lib.rs:1` cite D-GB2UEMPM6DXPL7LQ: cite D-B55FU43Y54ZJ5EEM. `capi/src/lib.rs:3-4`'s single-player-links-the-server sentence goes.
+- [x] R1 C1: `PILLARS.md:67` and `server/src/lib.rs:1` cite D-GB2UEMPM6DXPL7LQ: cite D-B55FU43Y54ZJ5EEM. `capi/src/lib.rs:3-4`'s single-player-links-the-server sentence goes. Done: PILLARS and server/src/lib.rs cite D-B55F; the capi sentence is gone.
 - [ ] R1 C2: B-A5F2 at `core/src/replica.rs:21` and `server/tests/interest.rs:1`: drop. B-OTZW at `client/src/luau_env.h:9`: repoint to B-PLGINX3NRFRHNRW2 or drop. U-JYAHWXOWSI7GPI4P at `scripts/ui-screen.sh:5`: cite D-CBCY4M2MH23FPM7A.
 
 Comments that say what a decision does not (R2 part 1):
@@ -35,7 +35,7 @@ Comments that say what a decision does not (R2 part 1):
 Top-level docs, CI and scripts:
 - [x] R1 C4: `.github/workflows/ci.yml:4` "anything else arrives as a pull request": a branch is run by dispatch. The trigger itself is B-F6YTIXB3WYRK4P3T, not this task. Done: "a branch is run by dispatch"; the trigger stays B-F6YT's.
 - [x] R1 C5: `scripts/ui-analyze.sh:16` names `mise run setup`; `scripts/deps.sh` fetches Luau. Done: Names scripts/deps.sh.
-- [ ] R1 C6: `PILLARS.md:58-59` and `capi/src/ffi.rs:18`: output written only on success, except `why`, which every return writes.
+- [x] R1 C6: `PILLARS.md:58-59` and `capi/src/ffi.rs:18`: output written only on success, except `why`, which every return writes. Done: Both say: written only on success; `why` is the exception, written on every return. ffi.rs says mostly by `deliver` (three calls copy out themselves, still only on success).
 - [ ] R1 C7: `PILLARS.md:90-91` and `tools/assets/src/lib.rs:6-7`: a moved tag is checked under `fetch --remote`, in CI.
 - [x] R1 C8: `#[allow(unsafe_code)]` without a reason at `core/src/replica.rs` (was :1514); lints off without a reason at `core/src/metrics.rs:75` and `server/tests/support/mod.rs:171`: add the reasons. Done: Reasons beside both `#[allow(unsafe_code)]` test helpers in replica.rs (two now), metrics.rs's casts and support/mod.rs's link_loss_permille cast.
 - [x] R1 C9: `scripts/build.sh:4,7`: every variant also builds `ui-test`, linux `world-test`. Done: ui-test in every variant, world-test under linux; asan builds no windowed client.
@@ -49,21 +49,21 @@ Intent written as present fact (R1 B):
 - [x] B1: `core/src/world/light.rs:8-9`, `mesh.rs:8-10`: nothing on the server reads light yet. Done: "once it reads light"; mesh.rs: where the sim "is to" read it.
 - [ ] B2: `core/src/world/codec.rs:3`, `worldgen.rs:16`, `core/src/identity.rs:38`, and (R2 D7) `core/src/content/blocks.rs:76-77`, `tools/content/tests/identity.rs:2,47`: no save and no content cache exist yet.
 - [x] B3: `server/src/server.rs:51-53`: nothing reads the secret seed. Done: "are to be placed from it, and nothing reads it yet".
-- [ ] B4: `capi/src/state.rs:469-470`: MorkView.trust's doc against trust(); the code side is B-FVALZ2VEDEBN2Q7K.
+- [x] B4: `capi/src/state.rs:469-470`: MorkView.trust's doc against trust(); the code side is B-FVALZ2VEDEBN2Q7K. Done: The doc says what the code does (kept until the next join) and cites B-FVAL for the code side.
 - [ ] B5: `client/src/launch.h:52-53` and launch.c's usage: `--crash-test` is the headless client's.
 
 Comments, core:
 - [x] R1 E1 `core/src/replica.rs:240`; E2 `core/src/session.rs:921-922`; E3 `protocol.rs:24-26`; E4 `core/src/protocol.rs:266-267`, `core/src/net/server.rs:86-87`; E5 `core/src/net/server.rs:220-222`; E6 `net/client.rs:283,294`; E7 `world/store.rs:4`; E8 `actors/rigs.rs:12`; E9 `actors/compose.rs:16`, `layers.rs:13-14`. Done: E3 cues `Tag::trailing_len` instead of listing; E4 names the server's decline at a join it has no seat for; E9's id is the spawn seed (and layers.rs's phase_for).
-- [ ] R1 E10 `core/src/world/worldgen.rs:165`; E11 `core/src/world/light.rs:332`; E12 `core/src/movement.rs:324`; E13 `core/src/net/server.rs:98-99,139`; E14 `net/mod.rs:1-2`; E15 `workers.rs:8-9`; E16 `shared.rs:75-76`; E17 `world/coords.rs:12-14`; E18 `world/light.rs:188-189`; E19 `inbox.rs:1-3`; E20 `actors/table.rs:335`, `compose.rs:75`, `capi/src/ffi.rs:653`.
+- [x] R1 E10 `core/src/world/worldgen.rs:165`; E11 `core/src/world/light.rs:332`; E12 `core/src/movement.rs:324`; E13 `core/src/net/server.rs:98-99,139`; E14 `net/mod.rs:1-2`; E15 `workers.rs:8-9`; E16 `shared.rs:75-76`; E17 `world/coords.rs:12-14`; E18 `world/light.rs:188-189`; E19 `inbox.rs:1-3`; E20 `actors/table.rs:335`, `compose.rs:75`, `capi/src/ffi.rs:653`. Done: E14: quinn and rustls stay behind net; tokio is the callers' too. E16: `announced` is the default after a decline at the hello. E19: shared.rs's `park` too. E20: hits at `hit_at` when that is sooner than the wind-up.
 - [x] R1 E21 (low): `actors/table.rs:187,160`; `actors/rig.rs:420`; `core/src/protocol.rs:107-108` (was :82); `protocol.rs:3-6`; `replica.rs:7-9`; `world/table.rs:1-3`; `core/src/content/habitus.rs:65` (was content.rs:312-313). Its replica.rs:1176 is rewritten: drop it. Done: table.rs:160 the step's other refusal (longer than a move); :187 lowest first only from a new table; rig.rs:420's message (at most one, exactly one when it does not loop); protocol.rs steps a metre, and its control-stream list (column wants, refusals); replica.rs:7-9 adds refused neighbours; world/table.rs names the sim's hold; habitus.rs:65's reason no longer claims a tick.
 - [x] R2 D2 `core/src/content/server.rs:155-157` (least subscriptions is nine with the kept ring); D3 `server.rs:436` (259 by 259); D4 `client.rs:376` (131 by 131 by 13); D5 `client.rs:19-21` (15925 with the ring); D6 `server.rs:77` (MAX_QUEUE_DEPTH's own reason). Done: D6 states MAX_QUEUE_DEPTH's own reason: each queue is allocated whole at start, some per client.
 
 Comments, server and C API:
-- [ ] R1 F1 `capi/src/ffi.rs:427` and `:19-20`; F2 `capi/src/timings.rs:14`, `capi/src/ffi.rs:989-990`; F3 `server/src/stats.rs:59`; F4 `capi/src/ffi.rs:880-882`; F5 `server/src/stats.rs:43`, `server/tests/world.rs:41-42`; F6 `capi/src/state.rs:439`.
+- [x] R1 F1 `capi/src/ffi.rs:427` and `:19-20`; F2 `capi/src/timings.rs:14`, `capi/src/ffi.rs:989-990`; F3 `server/src/stats.rs:59`; F4 `capi/src/ffi.rs:880-882`; F5 `server/src/stats.rs:43`, `server/tests/world.rs:41-42`; F6 `capi/src/state.rs:439`. Done: F1: the ffi header says every pointer given is borrowed from a block the client lent; the "one function" sentence is gone. F2 cues `Timings::record_clients`. F4 names `stale_after_ticks`.
 - [x] R1 F7, widened by R2 E7: `server/src/main.rs:140-141` "cannot listen on" covers content, block table, worldgen and habitus faults and thread failures: "cannot start". Done: "cannot start on".
 - [x] R1 F8 `server/src/residency.rs:553`. Done: "as the empty seats are skipped".
 - [x] R1 F9, widened by R2 E6: `server/src/residency.rs:6-7` "a tick never generates" against the desk's edit of an unheld chunk (`server/src/sim.rs:462-465`). Done: Holding never generates on the tick; only the desk's edits of an unheld chunk do (`Sim::edit`).
-- [ ] R1 F10 (low): `server/src/main.rs:11`; `capi/src/ffi.rs:366-368` omits BadState.
+- [x] R1 F10 (low): `server/src/main.rs:11`; `capi/src/ffi.rs:366-368` omits BadState. Done: main.rs names the key, build, packs and block lines; known_servers names BadState.
 - [x] R2 E1 `server/src/sim.rs:1081` (the test set, not the shipped world); E2 `server/tests/scenarios/terrain.rs:38-39,58` (refused by count, not layer); E3 `server/src/sim.rs:353-355` (an overdue input carrying a build keeps its place); E4 `sim.rs:1425-1426` (seat order); E5 `server/src/pacer.rs:102` (eleven). Done: E3 also says an overdue build that finds the queue full is refused (backlog candidate).
 
 Comments, client, content and tools:
