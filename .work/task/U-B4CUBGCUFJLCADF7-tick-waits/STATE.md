@@ -17,16 +17,19 @@ success_criteria:
 The owner's call (overarching-4 sheet, tick-wait-bound = judge-overruns): the tick budget is judged on the sim thread's CPU time, so the sim's own waits (an unbuilt chunk, the desk's lock) are bounded only by load_overruns and missed_ticks; the budget scenarios hold load_overruns to zero.
 
 ## Scope
-In: TODO
-Out: TODO
+In: server/tests/support/mod.rs#assert_tick_budget holds `load_overruns` and `missed_ticks` to zero beside the CPU budget, for all ten callers (server/tests/world.rs nine, server/tests/scenarios/link.rs one); the nine per-test `missed_ticks` asserts fold into it; D-CBCY4M2MH23FPM7A's Consequences and refs; tick-cpu's S3 harvest line ticked as done here.
+Out: changing the sim's waits themselves, or the content's load rate (B-2FX4KSGVN4YCPKWC); a rob1 measurement.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Every caller judged: none deliberately outruns loading. The generation threads take loads before any other job (server/src/generation.rs, Jobs::push), so the join storms (eight view distances at once, a join among seven) do not delay them; the eight walkers already assert `held_walking == 0` on the claim that the content's loads keep ahead of diverging walkers, which zero overruns makes exact. The edit-only and link scenarios load only what joining needs. So zero is the bound for all; no named exception.
+- `missed_ticks` was already held to zero by all nine world.rs callers, by hand after the helper; link.rs did not hold it. It still holds, and now lives in the helper.
+- The desk's lock: the sim's `Desk::take` is a try_lock and never waits; its `reply` locks against callers' brief queue operations. No counter sees it; a wait long enough to matter skips a period, which `missed_ticks` counts.
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI run on task/tick-waits decides; a scenario with overruns on a runner is reported, not loosened.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,3 +45,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
+- 2026-12-08 assert_tick_budget holds load_overruns and missed_ticks to zero; D-CBCY4M2MH23FPM7A amended

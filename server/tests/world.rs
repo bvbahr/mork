@@ -234,7 +234,6 @@ impl Scenario {
         assert!(work_p99 <= WORLD_WORK_P99_LIMIT, "off-tick work p99 is {work_p99:?}: {}", stats.world_work);
         assert!(self.peak_kbit <= BURST_KBIT_LIMIT, "streamed at {} kbit/s", self.peak_kbit);
         assert!(measured.steady <= STEADY_KBIT_LIMIT, "steady state costs {} kbit/s", measured.steady);
-        assert_eq!(stats.missed_ticks, 0);
     }
 }
 
@@ -617,7 +616,6 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
     let stats = server.stop();
     println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
     assert_tick_budget(&stats, TICK_HZ);
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// The skylight: a roof above what a client follows, which no chunk of it is ever sent for, darkens
@@ -795,7 +793,6 @@ mod roof {
             stats.missed_ticks
         );
         assert_tick_budget(&stats, TICK_HZ);
-        assert_eq!(stats.missed_ticks, 0);
         assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
         assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
     }
@@ -886,7 +883,6 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     assert_tick_budget(&stats, TICK_HZ);
     assert!(steady <= STEADY_KBIT_LIMIT, "walking costs {steady} kbit/s to a player");
     assert!(steady > 0, "nothing was sent to the players");
-    assert_eq!(stats.missed_ticks, 0);
     assert_eq!(stats.inputs_refused, 0);
     assert_eq!(held_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
 }
@@ -933,7 +929,6 @@ fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
         stats.answers_dropped
     );
     assert_tick_budget(&stats, TICK_HZ);
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// Enters the server at `address` as `joining`, opens the client's view distance and pumps it, and
@@ -989,7 +984,6 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
         tick_busy(&stats)
     );
     assert_tick_budget(&stats, TICK_HZ);
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// An edit reaches the drawn terrain: the server edits a chunk a client holds and draws, and the
@@ -1163,7 +1157,6 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     assert_eq!(workers.out_of_pages, 0, "the session's pages hold the view distance walked");
     assert_tick_budget(&stats, TICK_HZ);
     assert!(peak_kbit <= BURST_KBIT_LIMIT, "streamed at {peak_kbit} kbit/s");
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// Whether the client has a mesh, as it holds it, of every chunk within its view distance.
@@ -1389,7 +1382,6 @@ mod dig {
             stats.missed_ticks
         );
         assert_tick_budget(&stats, TICK_HZ);
-        assert_eq!(stats.missed_ticks, 0);
         seen
     }
 
@@ -1473,6 +1465,5 @@ mod dig {
         assert!(applied * 4 >= sent * 3, "of {sent} builds only {applied} changed the world");
         assert_tick_budget(&stats, TICK_HZ);
         assert!(busiest <= BURST_KBIT_LIMIT, "building costs {busiest} kbit/s to a player");
-        assert_eq!(stats.missed_ticks, 0);
     }
 }
