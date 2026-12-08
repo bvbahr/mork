@@ -24,7 +24,7 @@ The assembled doll and loader are on main. Keep one actor table and one motion i
 
 
 ## Next
-Validate the first gait increment in GitHub Actions on task/avatar-gaits-inline: speed-bracketed gait blending and distance-paced shared phase, held while airborne. Then implement the remaining airborne transitions/blends, lower-body turn/reverse and multi-client scenario/visual proof. This increment is not full locomotion acceptance; no owner answer blocks its next code work.
+Continue on task/avatar-gaits-inline from CI-green aaf9cdd: complete airborne hold/landing blends and lower-body turn/reverse with content-owned tuning, then the scripted multi-client proof. Review and integrate independently useful increments under normal gates; next main merge is 3 of 3 since eed9da3 and requires overarching review. The standing-shot owner judgement and localhost SSH issue do not block this code work.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -34,6 +34,7 @@ Validate the first gait increment in GitHub Actions on task/avatar-gaits-inline:
 - Full CI at 6897deb passed: https://github.com/roobie/mork/actions/runs/48122632829, Linux check/test/assets and Windows cross-build. Separate inline review checked the two-replica test against Actors::pump ordering, own-actor exclusion and local generational identity; no source-choice dependency or new runtime allocation. All locomotion visual/playback criteria remain open.
 - First playback increment implemented: DollClips selects neighbouring speed-authored gaits, Doll::compose_pose samples one normalized phase and blends by speed (idle below the lowest gait's authored speed), and the table advances that phase by distance over the blended stride only while grounded. No content-name branches or extra render path. Added authored-speed/midpoint pose tests and table distance/airborne-phase checks. No tests run on-host for this increment; CI is the validator. Airborne blend/transitions, turn/reverse and multi-client screenshots remain pending.
 - GH run 48134393265 caught manual_midpoint lint errors in the new gait tests before the Linux suite ran. Replaced arithmetic averages with f64::midpoint; no lint waiver and no on-host validation. Dispatching a fresh full CI run for the corrected source.
+- Corrected gait source aaf9cdd passed full GH CI 48135091821 (Linux check/test/assets and Windows cross-build). No on-host tests/clippy were used for this increment; CI caught and verified the test midpoint correction. This proves first gait blending/pacing only, not the remaining airborne/turn/reverse or owner visual criteria.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
