@@ -29,7 +29,7 @@
 #   stamp.sh share <file>           the share of the machine's CPU, in percent and unrounded, that
 #                                   other processes used during the run
 #   stamp.sh share-over <seconds>   the same share over the next <seconds>, with no run but this
-#                                   look: what other processes use of the machine now
+#                                   sample: what other processes use of the machine now
 #   stamp.sh governor               the line the machine's CPU governor gives a stamp now
 set -eu
 # Physical, so that it compares with what git reports for a checkout's top level.
@@ -176,6 +176,23 @@ others_figures() {
         }' "$1"
 }
 
+# share <file>: other processes' share of the machine's CPU during the run, in percent, unrounded.
+share() {
+    figures=$(others_figures "$1")
+    echo "$figures" | awk '{ print $4 }'
+}
+
+# share_over <seconds>: the same share over the next <seconds>, from a stamp of this sample itself,
+# read as share reads a run's.
+share_over() {
+    sample=$(mktemp)
+    trap 'rm -f "$sample"' EXIT
+    { threads; ticks before $$; } > "$sample"
+    sleep "$1"
+    ticks after $$ >> "$sample"
+    share "$sample"
+}
+
 # others <file>: the line that says how much CPU the rest of the machine used.
 others() {
     figures=$(others_figures "$1")
@@ -296,22 +313,8 @@ case "$command" in
     end) [ "$#" -ge 3 ] || usage; end "$@" ;;
     verify) [ "$#" -gt 0 ] || usage; verify "$@" ;;
     part) [ "$#" -eq 2 ] || usage; part "$@" ;;
-    share)
-        [ "$#" -eq 1 ] || usage
-        figures=$(others_figures "$1")
-        echo "$figures" | awk '{ print $4 }'
-        ;;
-    share-over)
-        [ "$#" -eq 1 ] || usage
-        # A stamp of its own look, read as share reads a run's.
-        look=$(mktemp)
-        trap 'rm -f "$look"' EXIT
-        { threads; ticks before $$; } > "$look"
-        sleep "$1"
-        ticks after $$ >> "$look"
-        figures=$(others_figures "$look")
-        echo "$figures" | awk '{ print $4 }'
-        ;;
+    share) [ "$#" -eq 1 ] || usage; share "$@" ;;
+    share-over) [ "$#" -eq 1 ] || usage; share_over "$@" ;;
     governor) [ "$#" -eq 0 ] || usage; governor ;;
     verify-folder)
         [ "$#" -eq 1 ] || usage

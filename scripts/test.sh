@@ -12,13 +12,16 @@
 #   deploy's too, and a second request from inside would wait on the caller's forever.
 #   - A run that did not hold the lock exclusively is not measured: its tests decide its exit, and
 #     one that passed says on one line that its time is not judged and how to have it judged.
-#   - A measured run waits, after the builds, until other processes use at most
-#     TEST_OTHERS_PERCENT of the machine's CPU, for at most TEST_QUIET_WAIT_SECONDS; only then
-#     does it start. It is judged on every exit, failure included: one whose stamp holds, names
+#   - A measured run on a governor other than powersave is void at once. Any other waits, after
+#     the builds, until other processes use at most TEST_OTHERS_PERCENT of the machine's CPU, for
+#     at most TEST_QUIET_WAIT_SECONDS; only then does it start. It holds the lock through the wait,
+#     so deploys and builds that take the lock shared queue behind it for up to that long. It is
+#     judged on any exit but one by a signal, which is not judged: one whose stamp holds, names
 #     powersave and shows other processes at most at TEST_OTHERS_PERCENT during it fails as its
-#     tests did, or passes or fails on its time. One that misses any, or whose host was not quiet
-#     within the wait, is void, neither pass nor fail, a failed one too: it says so on its own line
-#     and exits with status 3 (budget.sh's budget_void), to be run again.
+#     tests did, saying its failure counts, or passes or fails on its time. One that misses any, or
+#     whose host was not quiet within the wait, is void, neither pass nor fail, a failed one too,
+#     whose failure is then not judged: it says so on its own line and exits with status 3
+#     (budget.sh's budget_void), to be run again.
 # - On CI (MORK_CI=1, which ci.yml sets), every step but the drawn ones is held to
 #   CI_TEST_BUDGET_SECONDS. A shared runner's speed swings the software-drawn steps most, by half a
 #   minute, and a budget that trips on that blocks merges without saying anything about the suite.
@@ -45,40 +48,33 @@ suite_stamp=$run_dir/suite.stamp
 # not do for this one.
 suite_gpu_log=$run_dir/window-smoke-client.log
 
-# suite_judge <status>: ends the suite's stamp and judges the run on every exit off CI, failure
-# included (budget_judge), <status> being the one it would exit with. Its windows were drawn by the
-# software rasteriser under a virtual X server; a run that failed before its client named the GPU
-# drew nothing it can name, and is stamped as headless. A stamp refused for an unknown CPU governor
-# is the machine's doing, which budget_judge weighs; any other failure to end it is the suite's own,
-# and fails it.
+# suite_judge <status>: off CI, on any exit but one by a signal, which runs no EXIT trap, ends the
+# suite's stamp (budget_stamp_end) and judges the run (budget_judge), <status> being the one it
+# would exit with. Its windows were drawn by the software rasteriser under a virtual X server. A
+# failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
+# failure to end the stamp but the machine's fails the suite.
 suite_judge() {
     trap - EXIT
     suite_status=$1
-    if [ "$suite_status" -eq 0 ] || grep -qs '^gpu ' "$suite_gpu_log"; then
-        set -- draws "$suite_gpu_log" "$xvfb_render_path"
-    else
-        set -- headless
-    fi
-    if ! scripts/stamp.sh end "$suite_stamp" $$ "$@"; then
-        case $(scripts/stamp.sh part "$suite_stamp" governor) in
-            unknown*) ;;
-            *)
-                echo "the suite could not end its stamp" >&2
-                [ "$suite_status" -ne 0 ] || suite_status=1
-                exit "$suite_status"
-                ;;
-        esac
+    [ "$suite_status" -eq 0 ] || [ "$suite_measured" = yes ] || exit "$suite_status"
+    if ! budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"; then
+        [ "$suite_status" -ne 0 ] || suite_status=1
+        exit "$suite_status"
     fi
     budget_judge "the suite" "$whole_budget" "$suite_stamp" "$others_percent" "$measure_lock" "$suite_status"
 }
 
 if [ "${MORK_CI:-0}" != 1 ]; then
     others_percent=${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml}
+    quiet_wait=${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml}
     measure_lock=${MORK_MEASURE_LOCK:-}
+    suite_measured=no
     # A measured run starts only on a quiet host (budget_wait_quiet), after the builds, which are
     # not part of what it measures.
-    ! budget_measured "$measure_lock" \
-        || budget_wait_quiet "the suite" "$others_percent" "${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml}"
+    if budget_measured "$measure_lock"; then
+        suite_measured=yes
+        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait"
+    fi
     rm -f "$suite_gpu_log"
     scripts/stamp.sh begin "$suite_stamp" suite $$
     trap 'suite_judge $?' EXIT
@@ -103,4 +99,4 @@ if [ "${MORK_CI:-0}" = 1 ]; then
     budget_hold "the suite but its drawn steps" "$budget_spent_undrawn" \
         "${CI_TEST_BUDGET_SECONDS:?CI_TEST_BUDGET_SECONDS is set in mise.toml}"
 fi
-# Off CI, the run is judged on its exit (suite_judge).
+# Off CI, the run is judged when it exits (suite_judge).

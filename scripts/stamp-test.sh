@@ -2,8 +2,10 @@
 # Proves that the stamp's enforcement bites: each way a stamp can be wrong must make stamp.sh fail,
 # and the line the client prints for its GPU must be one the stamp accepts. Then that the suite's
 # judgement of its own run (budget.sh's budget_judge) voids each measured run that does not count,
-# failed or not, and leaves an unmeasured one unjudged; and that a measured run waits for a quiet
-# host (budget_wait_quiet), and is void when none comes within its longest wait.
+# failed or not, and leaves an unmeasured one unjudged; that a run's stamp is ended for that
+# judgement as the run got (budget_stamp_end); and that a measured run waits for a quiet host
+# (budget_wait_quiet), and is void when none comes within its longest wait or its governor is not
+# powersave.
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
@@ -168,9 +170,10 @@ fails "a folder with a broken stamp" "$stamp" verify-folder "$work/folder"
 # The suite's judgement of its own run. Only one under the lock held exclusively is measured; any
 # other leaves its exit to its tests, and says its time is not judged when they passed. A measured
 # run counts with a stamp that holds, names powersave and shows other processes within their share,
-# and otherwise is void, whatever its time and its tests. The machine's governor and share vary, so most stamps judged are the good
-# one with its governor and its ticks set: 8 threads over 50 s, so that other processes' share in
-# percent is their CPU-seconds over 4. One keeps the good stamp's own ticks.
+# and otherwise is void, whatever its time and its tests. The machine's governor and share vary, so
+# most stamps judged are the good one with its governor and its ticks set: 8 threads over 50 s, so
+# that other processes' share in percent is their CPU-seconds over 4. One keeps the good stamp's own
+# ticks.
 judged_stamp() {
     without "$good" '^threads \|^governor \|^ticks-'
     echo "threads 8"
@@ -187,20 +190,23 @@ judged_stamp "none, the kernel scales no core's clock$flag" 6.8 > "$work/no-gove
 { without "$good" '^governor '; echo "governor powersave"; } > "$work/real-ticks.stamp"
 [ "$("$stamp" share "$work/counts.stamp")" = 1.7 ] \
     || { echo "stamp-test: a share of 6.8 CPU-seconds over 50 s on 8 threads is not 1.7 %" >&2; failed=1; }
-lock=$work/measure.lock
-: > "$lock"
 # The load rule: a share at the limit keeps to it, the least above it does not, unrounded.
 budget_quiet 7 7 || { echo "stamp-test: a share of 7 % is over a limit of 7 %" >&2; failed=1; }
 budget_quiet 6.99 7 || { echo "stamp-test: a share of 6.99 % is over a limit of 7 %" >&2; failed=1; }
 ! budget_quiet 7.04 7 || { echo "stamp-test: a share of 7.04 % keeps to a limit of 7 %" >&2; failed=1; }
+# The governor rule: plain powersave alone.
+budget_powersave powersave || { echo "stamp-test: powersave is refused as a governor" >&2; failed=1; }
+! budget_powersave "performance$flag" || { echo "stamp-test: performance is taken as powersave" >&2; failed=1; }
+! budget_powersave "none, the kernel scales no core's clock$flag" \
+    || { echo "stamp-test: a machine that scales no core's clock is taken as powersave" >&2; failed=1; }
 lock=$work/measure.lock
 : > "$lock"
 # judged <pass|fail|void|unjudged> <what> <seconds spent> <status> <stamp> <exclusive|shared|none>
 # [lock named]: budget_judge, run with the lock taken as said by its parent and given the status the
 # run would exit with, must exit as the verdict says: a failure with that status, or with 1 for a
 # run that passed its tests but not its time; a run not judged with that status. A void one must
-# say so on a line of its own, a failed one that it is no evidence against the code, and a run not
-# judged that passed must say so on a line of its own.
+# say so on a line of its own, and a failed one that its failure is not judged; a failed one that
+# counts must say that it counts; a run not judged that passed must say so on a line of its own.
 judged() {
     verdict=$1 what=$2 spent=$3 ran=$4 file=$5 taken=$6 named=${7-$lock}
     case $verdict in
@@ -220,9 +226,11 @@ judged() {
     "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_spent=$2; budget_judge "the run" 120 "$3" 7 "$4" "$5"' \
         judged "$here" "$spent" "$file" "$named" "$ran" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    for said in "void:the run is void, neither pass nor fail: " "unjudged:time not judged: not run under "; do
+    for said in "void:the run is void, neither pass nor fail: " "unjudged:time not judged: not run under " \
+        "fail:the run counts, and failed "; do
         case "${said%%:*}:$verdict:$ran" in
-            void:void:* | unjudged:unjudged:0) wanted=1 ;;
+            fail:fail:0) wanted=0 ;;
+            void:void:* | unjudged:unjudged:0 | fail:fail:*) wanted=1 ;;
             *) wanted=0 ;;
         esac
         lines=$(grep -c "^${said#*:}" "$work/out" || true)
@@ -230,8 +238,8 @@ judged() {
             || { echo "stamp-test: $what said '${said#*:}' $lines times:" >&2; cat "$work/out" >&2; failed=1; }
     done
     if [ "$verdict" = void ] && [ "$ran" -ne 0 ]; then
-        grep -q "^the run is void, .*, so its failure (exit $ran) is no evidence against the code; run it again$" "$work/out" \
-            || { echo "stamp-test: $what did not say its failure is no evidence:" >&2; cat "$work/out" >&2; failed=1; }
+        grep -q "^the run is void, .*, so its failure (exit $ran) is not judged; run it again$" "$work/out" \
+            || { echo "stamp-test: $what did not say its failure is not judged:" >&2; cat "$work/out" >&2; failed=1; }
     fi
 }
 judged pass "a measured run that counts, within its time" 100 0 "$work/counts.stamp" exclusive
@@ -247,17 +255,43 @@ judged void "a measured run whose stamp does not hold" 100 0 "$work/unknown-gove
 judged unjudged "a run that held the lock shared" 100 0 "$work/counts.stamp" shared
 judged unjudged "a run that did not hold the lock" 130 0 "$work/busy.stamp" none
 judged unjudged "a run on a host that names no lock" 100 0 "$work/counts.stamp" exclusive ""
-# A measured run is judged on every exit: a failure where the run counts is the code's, and one
+# A measured run is judged when its tests fail too: a failure where the run counts stands, and one
 # where it does not is void.
 judged fail "a measured run that counts, whose tests failed" 60 100 "$work/counts.stamp" exclusive
 judged void "a measured run beside busy other processes, whose tests failed" 60 100 "$work/busy.stamp" exclusive
 judged void "a measured run off powersave, whose tests failed" 60 100 "$work/performance.stamp" exclusive
 judged unjudged "a run that did not hold the lock, whose tests failed" 60 100 "$work/busy.stamp" none
 
-# A measured run waits for a quiet host before it starts, for at most its longest wait. Over short
-# looks: a limit no share exceeds lets it start at once, and one every share exceeds, waited for
-# not at all, leaves it void.
-# waited <start|void> <what> <others' limit in percent>
+# How a run's stamp is ended for its judgement (budget_stamp_end), from copies of the begun stamp: a
+# failed run whose client named no GPU is stamped headless, and one whose client named it draws; one
+# whose governor changed is still ended, for the judgement to void; a passed run whose client named
+# no GPU is not ended.
+# ended <ends|refused> <what> <status> <begun stamp> <client log> [gpu wanted]
+ended() {
+    verdict=$1 what=$2 ran=$3 log=$5 want=${6-}
+    cp "$4" "$work/ended.stamp"
+    if budget_stamp_end "$work/ended.stamp" $$ "$ran" "$log" "window on X display :0" > "$work/out" 2>&1; then
+        [ "$verdict" = ends ] || { echo "stamp-test: $what was ended:" >&2; cat "$work/out" >&2; failed=1; }
+        gpu=$("$stamp" part "$work/ended.stamp" gpu)
+        case $gpu in
+            "$want"*) ;;
+            *) echo "stamp-test: $what's gpu reads '$gpu', not '$want...'" >&2; failed=1 ;;
+        esac
+    else
+        [ "$verdict" = refused ] || { echo "stamp-test: $what was not ended:" >&2; cat "$work/out" >&2; failed=1; }
+    fi
+}
+{ without "$begun" '^governor '; echo "governor unlike any machine's"; } > "$work/governor-changed-begun.stamp"
+ended ends "a failed run whose client named no GPU" 100 "$begun" "$work/absent.log" "none: "
+ended ends "a failed run whose client named its GPU" 100 "$begun" "$work/radeon.log" "vendor AMD "
+ended ends "a failed run whose governor changed" 100 "$work/governor-changed-begun.stamp" "$work/absent.log" "none: "
+ended refused "a passed run whose client named no GPU" 0 "$begun" "$work/no-gpu.log"
+
+# A measured run waits for a quiet host before it starts, for at most its longest wait, on made-up
+# cores for its governor. Over short samples: a limit no share exceeds lets it start at once, and
+# one every share exceeds, waited for not at all, leaves it void; a governor other than powersave
+# leaves it void at once.
+# waited <start|void> <what> <others' limit in percent> <cores> <why the run is void>
 waited() {
     verdict=$1 what=$2
     case $verdict in
@@ -266,14 +300,18 @@ waited() {
     esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0' \
+    MORK_STAMP_CPU_SYS=$4 sh -euc \
+        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0' \
         waited "$here" "$3" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    lines=$(grep -c "^the run is void, neither pass nor fail: other processes used more than " "$work/out" || true)
+    lines=$(grep -c "^the run is void, neither pass nor fail: $5" "$work/out" || true)
     [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
         || { echo "stamp-test: $what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
 }
-waited start "a run waiting on a limit no share exceeds" 1000
-waited void "a run waiting on a limit every share exceeds, for no longer than a look" -1
+waited start "a run waiting on a limit no share exceeds" 1000 "$work/cpus-powersave" ""
+waited void "a run waiting on a limit every share exceeds, for no longer than a sample" -1 "$work/cpus-powersave" \
+    "other processes used more than "
+waited void "a run waiting on a governor other than powersave" 1000 "$work/cpus-performance" \
+    "its CPU governor is not powersave, so it did not start: "
 
 exit "$failed"

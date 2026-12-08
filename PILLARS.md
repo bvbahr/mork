@@ -101,7 +101,8 @@ A suite that is long is run less, so the suite has a budget that counts the test
 before them. A time means something only beside the load it ran under, so the whole suite is judged
 on rob1, the reference machine, at each overarching review and each milestone measure. Only a
 measured run's time is judged. It waits for a quiet host before it starts, and one whose conditions
-make its time or its failure mean nothing is void and run again. A shared runner's speed swings the software-drawn steps most, so CI's budget leaves them out
-and holds the rest, and a slow runner does not block a merge. The rule is D-4DCUEZRCVRYPM5K4's; the
-judgement is `scripts/budget.sh#budget_judge`, the budgets are in `mise.toml`. A budget is raised
-on purpose, in review, with the reason, never by drift.
+make its time or its failure mean nothing is void and run again. A shared runner's speed swings the
+software-drawn steps most, so CI's budget leaves them out and holds the rest, and a slow runner
+does not block a merge. The rule is D-4DCUEZRCVRYPM5K4's; the judgement is
+`scripts/budget.sh#budget_judge`, the budgets are in `mise.toml`. A budget is raised on purpose, in
+review, with the reason, never by drift.
