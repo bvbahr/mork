@@ -48,7 +48,8 @@ CI on task/input-stream-tidy, then review.
 - Criterion 3: `Inputs::next` (core/src/net/server.rs) returns an `Input`, the input record moved from server/src/lane.rs (where it was `Move`) into core beside it; the tag filter and the decode into an `Input` are both there, and the arm that is not an input is reachable (an input that does not decode). `carry_inputs` (server/src/session.rs) has no message arm and `move_of` is gone. The server names the same value input throughout: `lane.inputs`, `input_room`, `Sim::take_inputs`, `ServerStats::input_pushbacks` (was `move_pushbacks`), and the `input` variables of `carry_inputs` and `take_inputs`.
 - Criterion 4: `refused_as_a_breach`'s doc says what it checks (the breach, the seat freed alone, the stranger who joined first still hearing ticks); `InputWriter::finish` and `reset` return `Result<(), Failure>` and the scenarios expect them.
 - Local, targeted: clippy clean over the workspace; `cargo nextest run -p mork-server --release` on the input scenarios, the allocation binary, pilot's units and `eight_players_building_at_every_tick_hold_the_tick_budget`: 25 passed.
-- CI run 47949706853 on 6cd30d8: success, linux and windows; the suite 372 passed in 65.6 s.
+- CI run 47949706853 on 6cd30d8: success, linux and windows; the suite 115 s of its 120 s budget (nextest 372 passed in 65.6 s).
+- CI run 47951968872 on 4031a59 (renames and docs only): windows success; linux every check passed (nextest 372 passed in 74.9 s, client, ui and asan all ok) but the suite took 138 s of its 120 s budget, runner variance against the 115 s of the run before.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
