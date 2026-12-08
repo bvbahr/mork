@@ -6,7 +6,7 @@
 //! clips its roles name.
 //!
 //! The roles are the core's, since a mechanism reads them; which clip plays each, and how the locomotion layers
-//! are tuned, is handed in as the kind's `FigureContent`. Only the clips the map names are read and kept. Every
+//! are tuned, is handed in as the kind's `DollContent`. Only the clips the map names are read and kept. Every
 //! fault is an error at load naming its file.
 
 use std::fmt;
@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-pub use crate::content::{Airborne, ClipName, FigureContent, LowerBodyContent, RoleMap};
+pub use crate::content::{Airborne, ClipName, DollContent, LowerBodyContent, RoleMap};
 
 use super::arena::Arena;
 use super::files::{self, at};
@@ -42,7 +42,7 @@ const EYE_ANCHORS: [&str; 2] = ["eye_left", "eye_right"];
 const POSE_KIND: &str = "pose";
 /// How far a doll kind's eye height may lie from the doll's standing eye, in metres: a limit of the first-person
 /// view, which looks out from the kind's eye height over the posed doll's own eye (slice/avatar DESIGN section 4),
-/// so the two must agree for every content set, not only the shipped one.
+/// so the two must agree for every content set, not only the base set.
 pub const EYE_SLACK_METRES: f64 = 0.01;
 
 /// Where a part's model frame sits in its bone's node: a point `q` lands at `rotation * (scale * q) + translation`.
@@ -176,29 +176,29 @@ pub struct Doll<'a> {
 }
 
 impl<'a> Doll<'a> {
-    /// Loads the doll of `files` into `arena`, with the clips and tuning `figure` names.
-    pub fn load(arena: &Arena<'a>, files: &DollFiles, figure: &FigureContent) -> Result<Self, LoadError> {
+    /// Loads the doll of `files` into `arena`, with the clips and tuning `doll_content` names.
+    pub fn load(arena: &Arena<'a>, files: &DollFiles, doll_content: &DollContent) -> Result<Self, LoadError> {
         let text = files::text(&files.rig)?;
         let rig: raw::DollRig = files::json(&files.rig, &text)?;
         let parts = arena.collect(files.parts.iter(), |part| arena.str(&part.model))?;
         let resolved = resolve_rig(arena, &files.rig, &rig, parts)?;
         let eye = read_eye(files, &rig, parts, &resolved)?;
-        let clips = read_clips(arena, files, &rig, &resolved.body, &figure.clips)?;
-        let lower_body = read_lower_body(files, &resolved.body, &figure.lower_body)?;
+        let clips = read_clips(arena, files, &rig, &resolved.body, &doll_content.clips)?;
+        let lower_body = read_lower_body(files, &resolved.body, &doll_content.lower_body)?;
         Ok(Self {
             name: arena.str(&files.name)?,
             parts,
             rig: resolved,
             eye,
             clips,
-            airborne_fade: AirborneFade { seconds: f64::from(figure.airborne.fade_ms) / 1000.0 },
+            airborne_fade: AirborneFade { seconds: f64::from(doll_content.airborne.fade_ms) / 1000.0 },
             lower_body,
         })
     }
 
-    /// The bytes `load` places for `files` and `figure`.
-    pub fn footprint(files: &DollFiles, figure: &FigureContent) -> Result<usize, LoadError> {
-        Arena::measure(|arena| Doll::load(arena, files, figure).map(drop))
+    /// The bytes `load` places for `files` and `doll_content`.
+    pub fn footprint(files: &DollFiles, doll_content: &DollContent) -> Result<usize, LoadError> {
+        Arena::measure(|arena| Doll::load(arena, files, doll_content).map(drop))
     }
 
     /// How high the eye stands above the ground in the idle's base frame, which stands the doll on its soles.

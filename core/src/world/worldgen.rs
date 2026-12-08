@@ -543,7 +543,7 @@ pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, table: &Mo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{shipped_blocks, shipped_world};
+    use crate::content::tests_support::{base_blocks, base_world};
     use crate::world::chunk::air;
     use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
 
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn chunk_path_matches_voxel_path() {
-        let worldgen = shipped_world().worldgen;
+        let worldgen = base_world().worldgen;
         let seed = 11;
         for pos in [ChunkPos::new(0, 0, 0), ChunkPos::new(-1, -1, 2), ChunkPos::new(3, -2, -5)] {
             let blocks = chunk(&worldgen, seed, pos);
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn column_tops_match_the_voxel_scan() {
-        let (table, worldgen) = (shipped_blocks(), shipped_world().worldgen);
+        let (table, worldgen) = (base_blocks(), base_world().worldgen);
         let seed = 5;
         let mut scratch = air();
         // A plain column, and one under the first plot's building.
@@ -592,7 +592,7 @@ mod tests {
     fn worldgen_is_pinned_across_builds() {
         const SIDE: i32 = 64;
         let seed = 0x5eed;
-        let world_content = shipped_world();
+        let world_content = base_world();
         let worldgen = world_content.worldgen;
         let mut generator = Generator::new();
         let mut out = air();

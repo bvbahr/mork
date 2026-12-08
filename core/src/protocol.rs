@@ -35,7 +35,7 @@
 use bytes::BufMut;
 
 use crate::actors::position::MorkPosition;
-use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES, MorkAnnouncement};
+use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS, MorkAnnouncement};
 use crate::build::{Build, Look};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MoveInput};
@@ -50,8 +50,9 @@ pub const PROTOCOL_VERSION: u32 = 12;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
-/// pack count, and every pack's field.
-const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 4 * 3 + 8 * 2 + 1 + MORK_MAX_PACKS * MORK_PACK_NAME_BYTES;
+/// asset pack count, and every asset pack's field.
+const ANNOUNCEMENT_BYTES: usize =
+    MORK_BUILD_ID_BYTES + 4 * 3 + 8 * 2 + 1 + MORK_MAX_ASSET_PACKS * MORK_ASSET_PACK_NAME_BYTES;
 
 /// The smallest UDP payload every QUIC path carries (RFC 9000, section 14), which is quinn's
 /// initial MTU and the floor its path MTU discovery never goes below.
@@ -156,7 +157,8 @@ pub enum Decline {
     ProtocolVersion = 1,
     /// Their terrain would differ chunk for chunk.
     WorldgenVersion = 2,
-    /// Their blocks, packs or schemas differ: a world of one could not be read by the other.
+    /// Their content packs (blocks, actor kinds, worldgen), asset packs or schemas differ: a world
+    /// of one could not be read by the other.
     StructuralContent = 3,
     /// Their values differ.
     FullContent = 4,
@@ -557,13 +559,20 @@ impl<'a> Reader<'a> {
         let build_id = self.array()?;
         let (protocol_version, worldgen_version, block_kinds) = (self.u32()?, self.u32()?, self.u32()?);
         let content = MorkContentIdentity { structural: self.u64()?, full: self.u64()? };
-        let pack_count = u32::from(self.u8()?);
-        let mut packs = [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS];
-        for pack in &mut packs {
-            *pack = self.array()?;
+        let asset_pack_count = u32::from(self.u8()?);
+        let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
+        for asset_pack in &mut asset_packs {
+            *asset_pack = self.array()?;
         }
-        let announcement =
-            MorkAnnouncement { build_id, protocol_version, worldgen_version, block_kinds, pack_count, content, packs };
+        let announcement = MorkAnnouncement {
+            build_id,
+            protocol_version,
+            worldgen_version,
+            block_kinds,
+            asset_pack_count,
+            content,
+            asset_packs,
+        };
         announcement.is_well_formed().then_some(announcement)
     }
 }
@@ -575,9 +584,11 @@ fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     }
     out.put_u64_le(announcement.content.structural);
     out.put_u64_le(announcement.content.full);
-    out.put_u8(u8::try_from(announcement.pack_count).expect("an announcement counts at most MORK_MAX_PACKS"));
-    for pack in &announcement.packs {
-        out.put_slice(pack);
+    out.put_u8(
+        u8::try_from(announcement.asset_pack_count).expect("an announcement counts at most MORK_MAX_ASSET_PACKS"),
+    );
+    for asset_pack in &announcement.asset_packs {
+        out.put_slice(asset_pack);
     }
 }
 
@@ -985,13 +996,13 @@ mod tests {
             protocol_version: PROTOCOL_VERSION,
             worldgen_version: 2,
             block_kinds: 300,
-            pack_count: 2,
+            asset_pack_count: 2,
             content: MorkContentIdentity { structural: u64::MAX, full: 5 },
             ..MorkAnnouncement::default()
         };
-        announcement.packs[0][..4].copy_from_slice(b"base");
-        announcement.packs[1] = [b'z'; MORK_PACK_NAME_BYTES];
-        announcement.packs[1][MORK_PACK_NAME_BYTES - 1] = 0;
+        announcement.asset_packs[0][..4].copy_from_slice(b"base");
+        announcement.asset_packs[1] = [b'z'; MORK_ASSET_PACK_NAME_BYTES];
+        announcement.asset_packs[1][MORK_ASSET_PACK_NAME_BYTES - 1] = 0;
         announcement
     }
 
@@ -1023,8 +1034,8 @@ mod tests {
             Message::Want { pos: pos(), full: false },
             announce(&announcement()),
             announce(&MorkAnnouncement {
-                pack_count: 0,
-                packs: [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+                asset_pack_count: 0,
+                asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
                 ..announcement()
             }),
             Message::Join,
@@ -1302,8 +1313,8 @@ mod tests {
             Message::decode(&announce(&announcement).encode())
         };
         assert!(broken(|_| {}).is_some());
-        assert_eq!(broken(|a| a.pack_count = 3), None, "a counted pack without a name");
-        assert_eq!(broken(|a| a.packs[5][0] = b'x'), None, "a name past the count");
+        assert_eq!(broken(|a| a.asset_pack_count = 3), None, "a counted asset pack without a name");
+        assert_eq!(broken(|a| a.asset_packs[5][0] = b'x'), None, "a name past the count");
         assert_eq!(broken(|a| a.block_kinds = 0), None, "a palette no chunk can hold");
         assert_eq!(broken(|a| a.build_id[0] = 0xff), None, "text that is not printable");
         assert_eq!(broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'a'), None, "text with no end");
@@ -1315,7 +1326,7 @@ mod tests {
     fn the_layout_a_peer_of_another_version_must_read_is_pinned_by_the_alpn() {
         assert_eq!(ALPN, b"mork/handshake1");
         // The widths of the fields the announcement is made of: a change moves every byte after it.
-        assert_eq!((MORK_BUILD_ID_BYTES, MORK_PACK_NAME_BYTES, MORK_MAX_PACKS), (20, 33, 8));
+        assert_eq!((MORK_BUILD_ID_BYTES, MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS), (20, 33, 8));
         assert_eq!(Message::Hello { protocol_version: 0x0403_0201 }.encode(), [1, 1, 2, 3, 4]);
         assert_eq!(Message::Declined { reason: Decline::StructuralContent }.encode(), [10, 3]);
         let announce = announce(&announcement()).encode();

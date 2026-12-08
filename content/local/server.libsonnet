@@ -19,20 +19,17 @@
   "world": {
     "terrain_seed": 1618033988749,
     "max_edited_chunks": 1024,
-    "view_distance_horizontal_m": 128,
-    "view_distance_vertical_m": 48,
+    "view_distance": { "horizontal_m": 128, "vertical_m": 48 },
     "generation_threads": 2,
     "digests_per_tick": 8,
     "column_digests_per_tick": 2,
     "desk_requests_per_tick": 24,
     "answers_per_tick": 512,
     "stream_kbit_per_s": 8000,
-    "sim_horizontal_m": 16,
-    "sim_vertical_m": 16,
+    "sim_reach": { "horizontal_m": 16, "vertical_m": 16 },
     "chunk_loads_per_tick": 6,
     "load_ticks": 2,
-    "interest_horizontal_m": 96,
-    "interest_vertical_m": 48
+    "interest": { "horizontal_m": 96, "vertical_m": 48 }
   },
   "players": {
     "input_lead_ticks": 15,

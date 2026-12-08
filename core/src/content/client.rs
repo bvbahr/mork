@@ -1,14 +1,13 @@
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, BlocksContent, Content, KEPT_RING_METRES, Local, MAX_THREADS, between, chunks_in_reach,
-    columns_lighting, entry_key, reach_chunks, within,
+    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, between,
+    chunks_in_reach, columns_lighting, entry_key, reach_chunks, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockId;
-use crate::world::coords::WORLD_HEIGHT_METRES;
 use crate::world::mesh::COARSE_LEVELS;
 
 /// The core's workers: past this a single queue stops serving them better (B-JYU2O6CFKXEM5CLF).
@@ -66,6 +65,11 @@ pub struct ViewDistanceContent {
 }
 
 impl ViewDistanceContent {
+    /// How far the view distance reaches, as the server states it: its coarse steps aside.
+    pub fn extent(self) -> ExtentContent {
+        ExtentContent { horizontal_m: self.horizontal_m, vertical_m: self.vertical_m }
+    }
+
     /// The view distance in chunks, as the core follows it.
     pub fn in_chunks(self) -> MorkViewDistance {
         MorkViewDistance {
@@ -113,7 +117,7 @@ pub struct ClientWorldContent {
     /// the actor, and walking on would only walk it through walls.
     pub remote_carry_ms: u32,
     /// Pages of quads (`session::PAGE_QUADS` a page) the meshes of one chunk column of the view
-    /// distance fill at each level of detail, voxel by voxel first: measured on the shipped world,
+    /// distance fill at each level of detail, voxel by voxel first: measured on the base world,
     /// with room to spare, since what a mesh takes is known only once it is built
     /// (D-VJ4AJBXXRDPTBKNA).
     pub mesh_pages_per_column: [u32; COARSE_LEVELS + 1],
@@ -204,20 +208,20 @@ pub struct MorkPumpLimits {
     pub completions: u32,
     /// Chunks wanted or let go as the held volume follows the view distance.
     pub held_changes: u32,
-    /// Chunks within the view distance looked at, whether wanted then or found held: once the held
+    /// Chunks within the view distance checked, whether wanted then or found held: once the held
     /// volume is centred anew, the walk from its centre finds most of them held before it finds
     /// what is new.
-    pub view_distance_looks: u32,
-    /// Chunks held looked at again once the held volume is centred anew, for the level each is
+    pub view_distance_checks: u32,
+    /// Chunks held checked again once the held volume is centred anew, for the level each is
     /// meshed at and for whether it is within the view distance.
-    pub held_looks: u32,
-    /// Chunks looked at for a mesh.
-    pub mesh_looks: u32,
+    pub held_checks: u32,
+    /// Chunks checked for a mesh.
+    pub mesh_checks: u32,
     /// Chunks and columns whose work found no room or no pages before, tried again.
     pub retries: u32,
 }
 
-/// The most chunks a pump may let go, which it picks from all those held in one look: they are
+/// The most chunks a pump may let go, which it picks from all those held in one scan: they are
 /// kept in order on the stack while it does.
 pub const MAX_HELD_CHANGES_PER_PUMP: u32 = 1024;
 /// The most of any other kind of work a pump may do, past which a pump is a frame.
@@ -229,9 +233,9 @@ pub fn check_pump_limits(limits: &MorkPumpLimits) -> Result<(), String> {
     within("pump.events", limits.events, MAX_PUMP_WORK)?;
     within("pump.completions", limits.completions, MAX_PUMP_WORK)?;
     within("pump.held_changes", limits.held_changes, MAX_HELD_CHANGES_PER_PUMP)?;
-    within("pump.view_distance_looks", limits.view_distance_looks, MAX_PUMP_WORK)?;
-    within("pump.held_looks", limits.held_looks, MAX_PUMP_WORK)?;
-    within("pump.mesh_looks", limits.mesh_looks, MAX_PUMP_WORK)?;
+    within("pump.view_distance_checks", limits.view_distance_checks, MAX_PUMP_WORK)?;
+    within("pump.held_checks", limits.held_checks, MAX_PUMP_WORK)?;
+    within("pump.mesh_checks", limits.mesh_checks, MAX_PUMP_WORK)?;
     within("pump.retries", limits.retries, MAX_PUMP_WORK)
 }
 
@@ -259,8 +263,7 @@ impl Content for ClientContent {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         let view_distance = self.world.view_distance;
-        between("world.view_distance.horizontal_m", view_distance.horizontal_m, 0, WORLD_HEIGHT_METRES)?;
-        between("world.view_distance.vertical_m", view_distance.vertical_m, 0, WORLD_HEIGHT_METRES)?;
+        view_distance.extent().check("world.view_distance", 0)?;
         if !view_distance.coarse_beyond_m.is_sorted() {
             return Err(format!(
                 "world.view_distance.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",
@@ -327,8 +330,9 @@ impl ClientContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
+    use crate::world::coords::WORLD_HEIGHT_METRES;
 
     /// A client that looks from `centre` and sees `view_distance` metres on the ground and up and
     /// down.
@@ -343,8 +347,8 @@ mod tests {
                            "remote_blend_per_second": 12, "remote_carry_ms": 250,
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
-                "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_looks": 1, "held_looks": 1,
-                          "mesh_looks": 1, "retries": 1}}}}"#
+                "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
+                          "mesh_checks": 1, "retries": 1}}}}"#
         ))
     }
 
@@ -373,7 +377,7 @@ mod tests {
 
     #[test]
     fn the_block_a_player_places_is_one_of_the_worlds_and_solid() {
-        let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads");
+        let base = ClientContent::load(&base()).expect("the base client content loads");
         let solid = super::super::BlockContent { opaque: true, emission: 0, solid: true, colour: [0; 3] };
         let blocks = BlocksContent {
             blocks: [
@@ -386,8 +390,8 @@ mod tests {
         };
         let placing = |name: &str| {
             let content = ClientContent {
-                controls: ControlsContent { place_block: name.to_owned(), ..shipped.controls.clone() },
-                ..shipped.clone()
+                controls: ControlsContent { place_block: name.to_owned(), ..base.controls.clone() },
+                ..base.clone()
             };
             content.validate().and_then(|()| content.place_block(&blocks))
         };
@@ -399,8 +403,8 @@ mod tests {
 
     #[test]
     fn the_base_clients_actor_kind_is_one_of_the_actor_kinds_or_none_for_a_mix() {
-        let base_client = ClientContent::load(&shipped()).expect("the base client content loads");
-        let actors = ActorsContent::load(&shipped()).expect("the base actors load");
+        let base_client = ClientContent::load(&base()).expect("the base client content loads");
+        let actors = ActorsContent::load(&base()).expect("the base actors load");
         let of_kind = |kind: Option<&str>| {
             let world = ClientWorldContent { actor_kind: kind.map(str::to_owned), ..base_client.world.clone() };
             let content = ClientContent { world, ..base_client.clone() };
@@ -458,11 +462,11 @@ mod tests {
 
     #[test]
     fn a_pump_does_some_of_each_work_and_no_more_than_it_can() {
-        let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads").pump;
-        assert!(check_pump_limits(&shipped).is_ok());
-        assert!(check_pump_limits(&MorkPumpLimits { mesh_looks: 0, ..shipped }).is_err(), "nothing would be meshed");
-        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP, ..shipped }).is_ok());
-        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP + 1, ..shipped }).is_err());
-        assert!(check_pump_limits(&MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..shipped }).is_err());
+        let base = ClientContent::load(&base()).expect("the base client content loads").pump;
+        assert!(check_pump_limits(&base).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { mesh_checks: 0, ..base }).is_err(), "nothing would be meshed");
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP, ..base }).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP + 1, ..base }).is_err());
+        assert!(check_pump_limits(&MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..base }).is_err());
     }
 }

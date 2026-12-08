@@ -125,28 +125,28 @@ impl WorldContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
 
     #[test]
     fn every_role_names_a_block_and_every_shape_is_bounded() {
-        let blocks = BlocksContent::load(&shipped()).expect("the shipped blocks load");
-        let shipped = WorldgenContent::load(&shipped()).expect("the shipped worldgen loads");
-        let resolved = shipped.resolve(&blocks).expect("the shipped roles name blocks");
+        let blocks = BlocksContent::load(&base()).expect("the base blocks load");
+        let base = WorldgenContent::load(&base()).expect("the base worldgen loads");
+        let resolved = base.resolve(&blocks).expect("the base roles name blocks");
         assert_eq!(resolved.fault(&blocks.table()), None);
-        let mut unknown = shipped.clone();
+        let mut unknown = base.clone();
         unknown.roles.window = "mork.test:nothing".to_owned();
         assert!(unknown.validate().is_ok() && unknown.resolve(&blocks).is_err(), "a well-formed name of no block");
-        let mut bare = shipped.clone();
-        bare.roles.rock = "stone".to_owned();
-        assert!(bare.validate().is_err());
-        for walls in [vec![], vec![shipped.roles.slab.clone(); MORK_MAX_WALLS + 1]] {
-            let roles = RolesContent { walls, ..shipped.roles.clone() };
-            assert!(WorldgenContent { roles, ..shipped.clone() }.validate().is_err());
+        let mut unqualified = base.clone();
+        unqualified.roles.rock = "stone".to_owned();
+        assert!(unqualified.validate().is_err());
+        for walls in [vec![], vec![base.roles.slab.clone(); MORK_MAX_WALLS + 1]] {
+            let roles = RolesContent { walls, ..base.roles.clone() };
+            assert!(WorldgenContent { roles, ..base.clone() }.validate().is_err());
         }
-        let low = WorldgenContent { shape: MorkShape { storey: 6, ..shipped.shape }, ..shipped.clone() };
+        let low = WorldgenContent { shape: MorkShape { storey: 6, ..base.shape }, ..base.clone() };
         assert!(low.validate().is_err(), "a storey too low for its windows and lamp");
-        let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..shipped.shape }, ..shipped };
+        let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..base.shape }, ..base };
         assert!(open.validate().is_err());
     }
 }

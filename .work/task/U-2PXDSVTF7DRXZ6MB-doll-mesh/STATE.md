@@ -23,13 +23,13 @@ In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#
 the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
 `skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
 test case removed.
-Out: the doll's layers (tasks 3 to 6); the figures.json entry and the role map's source (doll-load step 7).
+Out: the doll's layers (tasks 3 to 6); the dolls.json entry and the role map's source (doll-load step 7).
 The owner chose to keep the 1.8 m box and accept ceiling clipping.
 
 ## Context & constraints
 - One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
   which the C API and the tests call.
-- The role map is the kind's figures content (core/src/content/figures.rs#RoleMap), approved on the avatar-inline sheet;
+- The role map is the kind's dolls content (core/src/content/dolls.rs#RoleMap), approved on the avatar-inline sheet;
   it names the owner's DESIGN section 1 interims until skelly-assets 497 and 498 ship.
 - A doll takes the C API's motion call; the attack, flinch and head-yaw calls are ignored on a doll at the call
   (core/src/actors/table.rs#Table::start_attack, #Table::start_flinch, #Table::set_head_yaw): its action and pitch

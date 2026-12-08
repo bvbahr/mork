@@ -1,6 +1,6 @@
 // The test set with its player drawn as the base set's player doll, for the scenarios that watch a doll
 // move (server/tests/doll.rs): the test content pack's world and kinds, with the player's model, eye
-// height and figure taken from the body content pack, so the doll here is the one the base set draws.
+// height and doll entry taken from the body content pack, so the doll here is the one the base set draws.
 local ids = import '../packs.libsonnet';
 local overlay = import '../lib/overlay.libsonnet';
 local body = import '../packs/mork.body.libsonnet';
@@ -15,5 +15,5 @@ overlay.change(import 'test.jsonnet', {
       },
     },
   },
-  'figures.json': { kinds: { [player]: overlay.new(body.figures.player) } },
+  'dolls.json': { kinds: { [player]: overlay.new(body.dolls.player) } },
 })
