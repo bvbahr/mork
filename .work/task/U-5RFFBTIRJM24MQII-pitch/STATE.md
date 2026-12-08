@@ -49,6 +49,26 @@ step), and the merge of main with MORK_API_VERSION set by hand to main's plus on
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- CI run 48168802240 on 1a38d43 (https://github.com/roobie/mork/actions/runs/48168802240): linux (check, test, 9m15s)
+  and windows green.
+- 1, on the wire: core/src/protocol.rs `a_pitch_past_straight_up_or_down_is_refused` and the round trips of every
+  message (an actor at -MAX_PITCH, an input at MAX_PITCH); core/src/movement.rs
+  `pitch_is_where_the_actor_looks_and_moves_nothing`; server/src/pilot.rs's stale input keeps the pitch;
+  capi/tests/c_api.rs refuses a pitch past MORK_MAX_PITCH and sends one at either end; server/tests/doll.rs's look
+  stage: the watcher's DollInput takes each pitch the walker sends (up, level, down). PROTOCOL_VERSION 13,
+  MORK_API_VERSION 20 (main's 19 plus one at the merge of 7a9e076).
+- 2, the layer within content's limits: core/tests/doll_gaits.rs
+  `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
+  lowers it, the legs stay, every share bone bends, and past the joints' limits a steeper look bends no further);
+  core/tests/doll.rs `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares`; core/src/content/figures.rs
+  `the_pitch_shares_are_each_some_and_make_the_whole`.
+- 3, two replicas: capi/src/remotes/tests.rs `separate_replicas_keep_the_same_presentation_through_a_snapshot_stream`
+  now streams a changing pitch (0, 4000, MAX_PITCH, 2000, -6000, -MAX_PITCH, -1, 9000, 0) and compares DollInput,
+  placements and palettes every frame.
+- 4, the shot: open. content/sets/pitch.jsonnet and scripts/pitch.sh are in, but CI runs no scenario until
+  task/ci-shots brings its Scenarios step to main; the framing rests on a port of worldgen's surface_height, unchecked
+  until the first shot.
+- 5: open until the merged result's run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
