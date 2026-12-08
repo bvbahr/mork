@@ -35,7 +35,7 @@ perf. The first green GitHub run (47376804089) took 2.5 min for linux and 1.8 mi
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Dispatch ci.yml on the branch tip and wait on it; then review.
+Review the branch at its tip: df5be16 carries the code, CI-green as run 47988831246; the commit after it records that run in this file only.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -64,6 +64,7 @@ Cold run: 47986580723 on scratch commit 9f4f4e7 (reverted by f199b86), with rust
 - zig's warnings: rustc passes `-Wl,-O1` to every gnu link and `-Wl,--disable-auto-image-base` to windows-gnu ones (read from rustc 1.99.1's target spec strings; the job log names only "auto-image-base options"). `scripts/zig-cc.sh` drops both with the other flags zig does not take; zig ignored both already, so the link is unchanged. The cold run's logs have no `linker stderr` line in either job. B-Z5FCBVQGAJHCDH3T is done by this.
 - jactionlint and shellcheck clean locally.
 - CI on 615154f: run 47984464710 green; linux 647 s (rust full match, fixtures miss, suite 117 s), windows 146 s, both inside the timeouts then set (20 and 9). Neither job's log had the deprecated-linker warning any more (it was in every earlier run); windows kept the auto-image-base one, since dropped.
+- CI on df5be16: run 47988831246 green; linux 644 s (rust full match, fixtures miss: the first run under the new key, saved by it; suite 121 s), windows 153 s. No `linker stderr` line in either job.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -81,4 +82,4 @@ Cold run: 47986580723 on scratch commit 9f4f4e7 (reverted by f199b86), with rust
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 timeouts set (linux 20, windows 9) and -Wl,-O1 dropped; CI 47984464710 green
-- 2026-12-08 review should-fixes: fixtures cache keyed exactly, auto-image-base dropped, cold run measured (47986580723); linux 23, windows 9
+- 2026-12-08 review should-fixes: fixtures cache keyed exactly, auto-image-base dropped, cold run measured (47986580723); linux 23, windows 9; CI 47988831246 green
