@@ -1,5 +1,6 @@
 ---
 created: 2026-12-08
+priority: '2'
 ---
 
 # B-F6YTIXB3WYRK4P3T CI runs on pushes to main and by dispatch only, not on pull requests

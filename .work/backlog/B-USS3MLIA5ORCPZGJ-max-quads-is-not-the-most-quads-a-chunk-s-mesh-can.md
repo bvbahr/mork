@@ -1,5 +1,6 @@
 ---
 created: 2026-12-08
+priority: '2'
 ---
 
 # B-USS3MLIA5ORCPZGJ MAX_QUADS is not the most quads a chunk's mesh can have

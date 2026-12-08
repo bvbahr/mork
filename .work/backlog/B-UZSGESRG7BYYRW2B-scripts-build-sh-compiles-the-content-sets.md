@@ -1,5 +1,6 @@
 ---
 created: 2026-12-08
+priority: '2'
 ---
 
 # B-UZSGESRG7BYYRW2B scripts/build.sh compiles the content sets
