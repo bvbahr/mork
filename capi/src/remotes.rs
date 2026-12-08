@@ -12,6 +12,9 @@ use mork_core::content::MS_PER_SECOND;
 use mork_core::movement::{ActorState, heading_radians};
 use mork_core::protocol::ActorWire;
 
+#[cfg(test)]
+mod tests;
+
 /// How the drawn actors follow the server's words, from the client's content.
 #[derive(Clone, Copy)]
 pub struct Easing {

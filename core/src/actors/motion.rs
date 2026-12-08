@@ -98,39 +98,6 @@ mod tests {
     }
 
     #[test]
-    fn replicas_derive_identical_motion_from_each_decoded_snapshot() {
-        use crate::protocol::{ActorWire, ActorsHeader, actors_in, encode_actors};
-
-        let stream = [
-            ([0.0, 0.0, 0.0], true, 0),
-            ([0.0, 0.0, 1.5], true, 0),
-            ([0.0, 0.0, 5.0], true, 0),
-            ([3.0, 4.0, 0.0], false, 16384),
-            ([3.0, 0.0, 0.0], false, 16384),
-            ([3.0, -4.0, 0.0], false, 16384),
-            ([0.0, 0.0, -2.0], true, 0),
-        ];
-        for (tick, (velocity, grounded, yaw)) in (0u64..).zip(stream) {
-            let actor = ActorWire {
-                id: 1,
-                incarnation: 0,
-                kind: 0,
-                state: ActorState { velocity, grounded, yaw, ..ActorState::default() },
-            };
-            let mut datagram = Vec::new();
-            encode_actors(&mut datagram, &ActorsHeader { tick, ..ActorsHeader::default() }, &[actor]);
-            let derive = || {
-                let (header, mut actors) = actors_in(&datagram).expect("valid snapshot");
-                let motion = Motion::from_state(&actors.next().expect("one actor").state);
-                (header.tick, motion, motion.support())
-            };
-            assert_eq!(derive(), derive(), "replicas at tick {tick}");
-            assert_eq!(derive().0, tick);
-            assert_eq!(derive().1.grounded, grounded);
-        }
-    }
-
-    #[test]
     fn finite_components_have_a_finite_speed() {
         let mut motion =
             Motion::from_state(&ActorState { velocity: [f32::MAX, 0.0, f32::MAX], ..ActorState::default() });
