@@ -39,7 +39,7 @@ Fable review of f4b529d..1740857 (merged as 72421a5), should-fixes:
 
 
 ## Next
-Main merged in (task/ci-budget among it): CI on task/input-stream-tidy, then merge (this lands fit's merge too); then finalize fit and this task.
+Main merged in (task/ci-budget among it) and CI green: merge (this lands fit's merge too); then finalize fit and this task.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -54,6 +54,7 @@ Main merged in (task/ci-budget among it): CI on task/input-stream-tidy, then mer
 - Fable review (2026-12-08): merge as is. last_tick() == Clock.tick (no off-by-one; after an overrun it names the last skipped period, so the >= wait ends a tick later), pump_current bounded by STEP_LIMIT, breach handling unchanged, the heap test's floors still like for like. Should-fixes sent: core's type named Input (not Move) with the server's words aligned, last_tick's doc, a long line.
 - Should-fixes at 4031a59 (records eea3d75): core's type is Input, the server says input throughout (lane.inputs, input_room, Sim::take_inputs, ServerStats::input_pushbacks), last_tick's and pump_current's docs follow Clock.tick, session.rs rewrapped. CI 47951968872: every step passed (372/372, Rust 74.9 s) but the suite took 138 s of 120: red on the budget alone, which task/ci-budget splits per the owner's call.
 - Main merged in (ci-budget, identity-followups, the inputs scenario's race fix, the datagram ceiling): conflicts in capi/src/settings.rs (imports: both the pump limits and the start failures), capi/src/state.rs (MORK_API_VERSION 16, one past main's 13 and the branch's 15, with main's doc; EVENTS_PER_PUMP stays gone for fit's content-set pump limits). PROTOCOL_VERSION stays main's 12: the branch left the wire alone.
+- CI run 47959328503 on the merge 7a06b19: success, linux and windows; check 16 s of 60, nextest 376 passed in 66.4 s, the counted steps 80 s of their 105 s budget, the whole suite 118 s of the 120 s rob1 holds it to.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
