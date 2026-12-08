@@ -6,6 +6,7 @@ read_if:
   - you size anything per chunk or per column
   - you change how deep or high the world goes
 refs:
+  - core/src/world/coords.rs
 ---
 
 # D-BRJGP6EVDI7UABQI Chunks are 16 cubed, in a world 2048 voxels tall

@@ -19,7 +19,7 @@ In:
 - An authoritative Rust server; a C + sokol client; a Rust shared core linked into both (via cbindgen for the client). Both run on Linux and Windows.
 - A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
 - The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
-- A declarative, pure content and mod pipeline (Jsonnet + CEL); Janet for UI, the base game's and player-installed mods'.
+- A declarative, pure content and mod pipeline (Jsonnet + CEL); Luau for UI, the base game's and player-installed mods' (D-KLDRXVXUNT5YLWRL).
 - Graphics and audio consumed from [skelly-assets](https://github.com/roobie/skelly-assets) through a pinned, verified release.
 
 Out:
@@ -34,7 +34,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 ## Context & constraints
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
-- The founding riff material is in `riff/` beside this file: the two survey reports (`harvest.md`, `siblings.md`), the synthesis of both, the protocol write-up, and the answered question sheets. It is reading material, to be deleted once founding-spikes settles what it informs; git keeps it.
+- The founding riff material (survey reports, synthesis, protocol write-up, answered question sheets) was deleted by task/records-sweep on 2026-12-08, its unrecorded review-1 items backlogged; git keeps it.
 - Reference machine rob1: an i7-6820HQ laptop with a 2013 Radeon HD 8890M, which agents measure on without the owner (D-RT4GMB2MWNBOLGCO). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.
@@ -100,3 +100,6 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: startup-failure screen checked (merge as is, should-fixes queued); owner sheet for exit status, startup wording and the CI budget
 - 2026-12-08 drive: merged identity follow-ups' startup-screen fixes (c94010a); the task awaits the owner's two calls. Merges since the review was due: input-stream, green-ci, green-ci trim, identity follow-ups x2: the overarching review starts now at c94010a
 - 2026-12-08 drive: owner's sheet answered: startup exit nonzero and wording in content (identity follow-ups), CI budgets the test steps (task/ci-budget U-KLL4WWZD4SKJZBJX from B-RNOIDG55YKMDHTQQ); downlink budget asked back (its measured basis)
+- 2026-12-08 drive: overarching review at 513e90f (four Fable reviewers): report beside shared-world (review-overarching-2026-12-08.md); records swept by task/records-sweep (U-TNZXZTMI4X6LY3PT, from B-4QZLB); comment and doc fixes to follow once fit and content merge; owner sheet drive-calls/2026-12-08-overarching.ask.json. drive: merge 0 of 3 since the review at 513e90f; then merged task/datagram-ceiling (2fc2d07): merge 1 of 3 since the review at 513e90f
+- 2026-12-08 drive: main red after the ceiling merge on one inputs scenario (a session ended lost); task/inputs-scenario-lost started. CI budget split green (88 of 105 s), in review.
+- 2026-12-08 drive: merged task/records-sweep (9a4a48b; records only) and closed it; review-doc-fixes (U-EJTS56EC6TTFGFPC) queued for after fit and content

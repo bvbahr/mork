@@ -5,8 +5,8 @@ created: 2026-12-04
 # B-KW4EBVR2F5X5OMTY World::tick's wire buffer allocates every few ticks
 
 ## Why
-TODO: the need or problem, and who has it.
+The network runtime's heap is the server's one unbounded allocation (D-NQZOY45L24TQMRQ7), and a copy per datagram sent is churn B-7YKVF46JR7RUJEPJ's bound has to cover.
 
 ## Notes
-perf. Found by the instruments task's allocation test: split plus put_i32_le reserve about every 5 ticks. Goes with the server's outboxes (B-MUUEVTDCI6YLCOR6), which give each client a fixed buffer.
-- Narrowed by the reshape: the sim and generation threads allocate nothing; the tick's wire buffer is now a Bytes::copy_from_slice per datagram on the network runtime.
+perf. Found by the instruments task's allocation test.
+- Narrowed by the reshape: the sim and generation threads allocate nothing, and each client has a fixed outbox; what is left is a Bytes::copy_from_slice per datagram on the network runtime (server/tests/allocation.rs counts it).

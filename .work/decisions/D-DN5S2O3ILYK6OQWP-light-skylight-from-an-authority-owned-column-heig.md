@@ -5,6 +5,8 @@ read_if:
   - you change how light is computed, replicated or rendered
   - you add perception or stealth that depends on light
   - you edit terrain above a client's interest volume
+  - you apply a block edit on the server
+  - you add a replicated subject
 refs:
   - core/src/world/light.rs#perceived
   - core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it

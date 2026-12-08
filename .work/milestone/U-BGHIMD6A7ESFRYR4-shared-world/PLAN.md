@@ -10,7 +10,7 @@ budget on rob1, 11 content holds the values).
 ## Wave A — foundations and the riskiest unknown
 
 ### 0. workers — spike: core workers writing into client-owned blocks
-B-PLICD25XCQC7W5OI, as a spike under `spike/`. Chunk and mesh output lands in client-owned slots from the core's
+As a spike under `spike/`, answered by D-AHGQ7ATNXARUGNTS. Chunk and mesh output lands in client-owned slots from the core's
 workers, with per-slot state, variable-size output and cancellation on disconnect. It runs first because
 streaming and meshing in slices 3 and 4 are built on its answer.
 Done when: the pattern is recorded as a decision, with its costs on rob1.
@@ -70,7 +70,7 @@ Done when: scenario tests cover refetch and refusal.
 
 ### 6a. terrain — streamed terrain drawn on rob1 [1] (after 4)
 Clients draw the streamed terrain (D-ZS43UVPNS5JBWJAV), lit and meshed per chunk on workers from its resident
-neighbours (B-H3LI5JQDJXQXSKY3), skylight from the seed's column tops, block light from content keyed by today's
+neighbours (D-F63WDL4UOI764WSK), skylight from the seed's column tops, block light from content keyed by today's
 block names until 5b takes them over. The world draws to a 720p target. Split from one slice when its reading
 showed the light data, interest and full view each depend on work not yet done.
 Done when: the wanted volume is drawn, no main-thread system passes 3 ms while chunks arrive, and rob1 reports
@@ -79,7 +79,7 @@ terrain's GPU time in the views the scenario suite flies.
 ### 6a2. interest — the view follows the camera (after 6a and reshape)
 Interest follows the camera with an un-want message and server unsubscription (B-A5F2GN3MT54BPDXG); the replica
 recycles chunk and mesh slots by distance under a fixed high-water, its tables in the session block
-(B-NM7PKKTUHM2WPBKO).
+(B-YPZKNWQ6F4WOIWVI holds the worker scratch still outside).
 Done when: a view walking a straight line holds its footprint, with no allocation after freeze.
 
 ### 6a3. sky — the skylight summary has an authority (after reshape)

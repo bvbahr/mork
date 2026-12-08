@@ -5,7 +5,7 @@ created: 2026-12-04
 # B-XEFXTFTCX2Y63TAX Harden the UI host: the review's low items
 
 ## Why
-The UI host's final review found only low items, left for when a second screen or the trust prompt (11a) builds on the host.
+The UI host's final review found only low items, left for when more builds on the host. The trust prompt (11a) has since landed without them, so they are due with the next screen.
 
 ## Notes
 - **A stop's interrupt can be cleared:** `ui_host_stop` sets it without the lock, and `begin_phase` clears it, so a runaway caught in that window runs until abandoned. Interrupt under the lock, or check quit in `begin_phase`.

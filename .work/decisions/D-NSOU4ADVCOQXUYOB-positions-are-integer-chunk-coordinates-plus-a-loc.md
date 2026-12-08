@@ -6,6 +6,7 @@ read_if:
   - you touch the camera, rendering transforms or world extents
   - you size integers for chunk coordinates on the wire or in the save
 refs:
+  - core/src/actors/position.rs
 ---
 
 # D-NSOU4ADVCOQXUYOB Positions are integer chunk coordinates plus a local offset; the world is bounded vertically only

@@ -45,15 +45,37 @@ use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
 /// pack count, and every pack's field.
 const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 4 * 3 + 8 * 2 + 1 + MORK_MAX_PACKS * MORK_PACK_NAME_BYTES;
 
-/// The most digests one datagram carries, so it fits a QUIC datagram with room to spare.
-pub const MAX_DIGESTS: usize = 40;
+/// The smallest UDP payload every QUIC path carries (RFC 9000, section 14), which is quinn's
+/// initial MTU and the floor its path MTU discovery never goes below.
+const QUIC_MIN_UDP_PAYLOAD_BYTES: usize = 1200;
+/// A 1-RTT packet's short header and tag, at their most: the flags byte, the destination connection
+/// id at the longest QUIC allows (20 bytes; the client chooses the id the server sends to, and
+/// quinn's own are 8), the packet number at its longest (4, which quinn reserves for any packet
+/// number) and the AEAD tag (16 in every QUIC cipher suite).
+const QUIC_SHORT_HEADER_OVERHEAD_BYTES: usize = 1 + 20 + 4 + 16;
+/// A DATAGRAM frame's bytes besides its payload, as quinn bounds them: the frame type and the
+/// payload's length as a variable-length integer of at most 8 bytes.
+const QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES: usize = 1 + 8;
+
+/// The most bytes a datagram the server sends takes: what quinn lets one datagram carry
+/// (`Connection::max_datagram_size`, quinn-proto 0.11) on any path, whatever connection id the
+/// client chose, 1150, as long as the client takes DATAGRAM frames of this many bytes and the
+/// frame's overhead (its `max_datagram_frame_size`, 1159; this core's client takes 65535). Quinn
+/// refuses a larger one, which the server cannot tell from a connection that is gone. Every
+/// datagram message is bounded by it, so a fixed buffer of this size holds any of them.
+pub const MAX_DATAGRAM_BYTES: usize =
+    QUIC_MIN_UDP_PAYLOAD_BYTES - QUIC_SHORT_HEADER_OVERHEAD_BYTES - QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES;
+
+/// The bytes of a `Digests` or a `ColumnDigests` before its digests: the tag and the count.
+const DIGESTS_HEADER_BYTES: usize = 1 + 1;
+
 const CHUNK_POS_BYTES: usize = 12;
 const COLUMN_POS_BYTES: usize = 8;
 const STATE_BYTES: usize = 12;
@@ -61,12 +83,13 @@ const DIGEST_BYTES: usize = CHUNK_POS_BYTES + STATE_BYTES;
 const COLUMN_DIGEST_BYTES: usize = COLUMN_POS_BYTES + STATE_BYTES;
 /// A column state's payload length: the heights are far fewer bytes than a chunk, so sixteen bits.
 const HEIGHTS_LEN_BYTES: usize = 2;
-const _: () = assert!(COLUMN_DIGEST_BYTES <= DIGEST_BYTES, "a datagram of column digests fits the buffer of digests");
 const _: () = assert!(MAX_HEIGHTS_BYTES <= u16::MAX as usize);
 
-/// The most bytes a datagram the server sends takes: a full `Digests`, which the tick, an edit and
-/// a full `Actors` are all smaller than, so a fixed buffer of this size holds any of them.
-pub const MAX_DATAGRAM_BYTES: usize = 2 + MAX_DIGESTS * DIGEST_BYTES;
+/// The most digests one `Digests` carries: what fits a datagram. A `ColumnDigests` carries as many,
+/// its digests being no larger.
+pub const MAX_DIGESTS: usize = (MAX_DATAGRAM_BYTES - DIGESTS_HEADER_BYTES) / DIGEST_BYTES;
+const _: () = assert!(COLUMN_DIGEST_BYTES <= DIGEST_BYTES, "a full ColumnDigests fits a datagram");
+const _: () = assert!(MAX_DIGESTS <= u8::MAX as usize, "a digest count is a byte");
 
 /// The bytes of an `Actors` before its actors: the tag, the tick, what the client's inputs came to
 /// (the last applied and the tick it took, the last refused) and the count.
@@ -78,6 +101,8 @@ const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2;
 
 /// The most actors one `Actors` carries: what fits a datagram.
 pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
+const _: () = assert!(MAX_ACTORS >= 31, "eight players and the mobs around them fit one datagram");
+const _: () = assert!(MAX_ACTORS <= u8::MAX as usize, "an actor count is a byte");
 
 /// An offset in a chunk is sent in steps of this many metres, a velocity in steps of its own:
 /// finer than a client can show, so a snapshot places an actor within a tenth of a millimetre.
@@ -1140,16 +1165,37 @@ mod tests {
     }
 
     #[test]
-    fn actors_read_in_place_as_they_decode_and_a_full_one_fits_a_datagram() {
+    fn actors_read_in_place_as_they_decode() {
         let actors: Vec<_> = (0..3).map(actor).collect();
         let bytes = Message::Actors { header: actors_header(), actors: actors.clone() }.encode();
         let (header, read) = actors_in(&bytes).expect("an actors message");
         assert_eq!((header, read.collect::<Vec<_>>()), (actors_header(), actors));
         assert!(actors_in(&bytes[..bytes.len() - 1]).is_none());
         assert!(actors_in(&Message::Tick { tick: 1 }.encode()).is_none());
-        let full = Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS] }.encode();
-        assert!(full.len() <= MAX_DATAGRAM_BYTES);
-        const { assert!(MAX_ACTORS >= 31, "eight players and the mobs around them fit one datagram") };
+    }
+
+    #[test]
+    fn every_datagram_message_at_its_fullest_fits_a_datagram() {
+        let state = ChunkState { version: 4, hash: 9 };
+        let fullest = [
+            Message::Tick { tick: u64::MAX },
+            Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS] },
+            Message::Edit(EditEvent { pos: pos(), version: 9, index: 4095, block: 3, hash: 5 }),
+            Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
+            Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
+            Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
+        ];
+        for message in fullest {
+            let bytes = message.encode();
+            assert!(bytes.len() <= MAX_DATAGRAM_BYTES, "{message:?} takes {} bytes", bytes.len());
+        }
+        let one_more = [
+            Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS + 1] },
+            Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS + 1]),
+        ];
+        for message in one_more {
+            assert!(message.encode().len() > MAX_DATAGRAM_BYTES, "a datagram would carry one more: {message:?}");
+        }
     }
 
     #[test]

@@ -5,7 +5,8 @@ read_if:
   - you change what the server checks before a block is broken or placed
   - you add an action a client aims at the world
 refs:
-  - PILLARS.md
+  - core/src/build.rs#judge
+  - core/src/build.rs#aim
 ---
 
 # D-6YBFH3WEBI7SLHEA The server holds a build to what an honest client can aim: a clear ray for a break, a solid face in sight for a placing

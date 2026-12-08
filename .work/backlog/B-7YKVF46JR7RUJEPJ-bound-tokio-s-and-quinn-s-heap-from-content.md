@@ -5,7 +5,8 @@ created: 2026-12-04
 # B-7YKVF46JR7RUJEPJ Bound tokio's and quinn's heap from content
 
 ## Why
-TODO: the need or problem, and who has it.
+D-NQZOY45L24TQMRQ7 lets tokio's and quinn's heap be the one allocation outside the server block, bounded from content. It is unbounded today, so connections and traffic can grow the server's memory past anything the block states, and a hostile client chooses how far.
 
 ## Notes
-perf. Before slice 13: the listener refuses past the player capacity, stream windows and datagram buffers come from content, and pooled Bytes are tried; measure per B-HFQL4VYHNZAJF3MU. The named exceptions of D-NQZOY45L24TQMRQ7 are unbounded today.
+perf. Before slice 13: the listener refuses past the player capacity, stream windows and datagram buffers come from content, and pooled Bytes are tried; measure per B-HFQL4VYHNZAJF3MU. This is also the budget for that third-party heap.
+- Quinn's receive path allocates about twice per datagram received, client and server (server/tests/allocation.rs; was B-QT3VLXEBVDOZI5X5): part of what the bound covers.

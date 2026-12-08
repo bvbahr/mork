@@ -34,13 +34,13 @@ Out:
 - Depth systems: scavenging, crafting, bodies, inventory beyond the spawn kit (survival-loop).
 - Crowds, activity tiers, widened prediction, bandwidth budgets per entity (horde).
 - Third-party packs and mod stacks (moddable); the handshake here carries the base game's packs only.
-- The in-game UI beyond what play needs; the Janet UI host lands where a slice needs a screen.
+- The in-game UI beyond what play needs; the Luau UI host grows where a slice needs a screen.
 - Real Windows runs in CI (B-62X67LUUJ2HQHUJN), unless a slice needs them; cross-builds stay green.
 
 The slices and their order are in PLAN.md.
 
 ## Context & constraints
-- The founding spikes settled the stack, chunk size, light, actor posing and the UI approach; their code is frozen reference under `spike/`, never extended. Real code starts fresh and takes from it what the decisions keep.
+- The founding spikes settled the stack, chunk size, light, actor posing and the UI approach; their code is deleted (D-D2ZAXHAV2YK3ZHCX); git keeps it.
 - The reference machine is rob1 (D-RT4GMB2MWNBOLGCO); agents run it headless without the owner.
 - The test suite stays under 120 s (D-LLHSP6UXEYNJMLBR); headless scenario tests against the server grow with every slice, rather than arriving at the end.
 - Every slice accounts for its performance (D-N7G7P7MV55V2NHX2) against the budgets once they exist.

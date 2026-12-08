@@ -5,7 +5,7 @@ created: 2026-12-04
 # B-VCXUJSR73UYBZJ4Y UI scripts: cut what a screen allocates per frame
 
 ## Why
-perf. The inventory's script frame on rob1 is 0.96/1.19 ms p50/p99 against a 1 ms target; most of it is the script's own ui call (0.60/0.77 ms), and its allocations feed the GC (0.21/0.30 ms).
+perf. The UI spike's inventory screen cost 0.96/1.19 ms p50/p99 a frame on rob1 under Janet, most of it the script's own ui call, with its allocations feeding the GC; the Luau probe read 0.608/1.09 ms. The script runs on its own thread (D-XWZZ4ZLC54CTEBWR), so this is the UI thread's cost a frame, not main-thread time; no record sets a target.
 
 ## Notes
-Take it in whichever host the Luau probe settles on: profile the ui call, reuse unchanged subtrees across frames, keep per-frame garbage small.
+Profile the ui call, reuse unchanged subtrees across frames, keep per-frame garbage small.

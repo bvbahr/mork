@@ -6,6 +6,9 @@ read_if:
   - you consider fixed-point, floats or transcendental functions
   - you build replay, digests or desync checks
 refs:
+  - core/src/world/worldgen.rs
+  - core/src/world/hash.rs
+  - core/src/movement.rs
 ---
 
 # D-276Z5EFVMZJ73CIW Determinism: per build for the sim, bit-exact across platforms for worldgen

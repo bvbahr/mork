@@ -3,6 +3,7 @@ status: accepted
 date: 2026-12-04
 read_if:
   - you change the headless EGL seam or its shutdown
+  - you unload a GL or EGL library, or add a headless GL path
 refs:
 ---
 
