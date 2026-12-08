@@ -9,3 +9,4 @@ D-VJ4AJBXXRDPTBKNA and D-CBCY4M2MH23FPM7A promise that a client whose memory bud
 
 ## Notes
 Merged from B-DELP6VLULURXXGPF, B-T6EVE7P5MPFQKW63 and B-QDNYNV6LQGXUH6S6 (owner, 2026-12-08: one item under shared-world, picked after avatar). One chain: the announcement carries the server's per-client caps (view distance, actors) and content identity; the session footprint is sized from the held content block and a view distance within the announced cap; the client sums its blocks' footprints against its budget (a share of system memory, never below rob1's) and asks for the largest view distance that fits before it gives up, and tells the player.
+- Placed in shared-world's PLAN.md as slice largest-view, the slice after avatar (owner, overarching-2 sheet: plan-avatar = add).

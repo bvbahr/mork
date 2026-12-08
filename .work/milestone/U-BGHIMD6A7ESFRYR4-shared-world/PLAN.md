@@ -56,7 +56,8 @@ reach the player through the view. The announcement lands first, so the world dr
 Done when: scenario tests cover match, each skew and decline with reasons.
 
 ### 5b. content — the pipeline and base content [11] (after 5a)
-The content block and its footprint (D-VJ4AJBXXRDPTBKNA) were left open when it closed (B-H7WQF7SAJOMQ55JR). Base content compiled through the declarative
+Closed with the content block (D-VJ4AJBXXRDPTBKNA) holding the actor kinds, its footprint, load and release; the rest
+of the peer-shared content and identity by construction went to 5c (owner, 2026-12-08). Base content compiled through the declarative
 pipeline (D-4YGMDV6C6WHJW46H) holds the block palette (D-KXNRJ3JUHPPXMNEZ, D-4LRBHAGACUTIZZP6), worldgen's role
 table and shape numbers (D-QM2KRIGLVLWDQP7E, D-4E4CXEBLW34HYYGO) and the actor kinds. The spawn kit and the
 glowstick enter content in slice 10 and the zombie's perception values in slice 12, each with its reader (owner,
@@ -64,9 +65,13 @@ glowstick enter content in slice 10 and the zombie's perception values in slice 
 Done when: a new block added in content needs no code change; tuning a value keeps the structural identity.
 
 ### 5c. cache — content cache and pack fetch [4] (after 5b)
-A client keeps a cache keyed by digest that it refetches or refuses on mismatch; where a missing pack comes from
-is decided at its start.
-Done when: scenario tests cover refetch and refusal.
+A client keeps a cache keyed by digest that it refetches or refuses on mismatch; where a missing asset pack comes
+from is decided at its start. The content block's remainder comes here (owner, 2026-12-08): the other peer-shared
+content moves into the block (B-H7WQF7SAJOMQ55JR), and shared content is identified and checked by construction
+(B-GE4IO7DBECSNTNTK). The asset packs become a sorted set, hashed in sorted order (D-KXNRJ3JUHPPXMNEZ), and their
+contents are hashed into the identity in place of their names.
+Done when: scenario tests cover refetch and refusal; every peer-shared file lives in the content block and feeds the
+identity through one load; reordering the asset packs changes no identity.
 
 ### 6a. terrain — streamed terrain drawn on rob1 [1] (after 4)
 Clients draw the streamed terrain (D-ZS43UVPNS5JBWJAV), lit and meshed per chunk on workers from its resident
@@ -150,6 +155,19 @@ The server simulates one zombie that perceives players by sight and light, from 
 them by steering and collision only: enemies are dumb (D-T5XZ24HUDQ6WR2KP), and the per-chunk walkability
 layer of D-ZCXI4AUT53R6AEKI belongs to horde, whose criterion is pathing through 3D space.
 Done when: scenario tests show a lit player seen and chased and a dark one not; the owner sees it hunt in play.
+
+### avatar — players drawn as the doll (after 6b and 5b)
+Players are drawn as skelly-assets' player doll (D-L5Z3CAXLHO5IQNRE), animated from the server's movement and builds,
+the same on every client, and each sees their own body in first person; its tasks are slice/avatar's
+(U-LZQRHTQUBT7L3MAF). It closes on the interim jump and place motions (owner, 2026-12-08).
+Done when: slice/avatar's criteria hold, eight animated players within budget on rob1 among them.
+
+### largest-view — a session that does not fit joins at the largest view distance that fits (after avatar)
+The announcement carries the server's per-client caps, the session footprint is sized from the held content block and
+an announced view distance, and a client whose memory cannot hold the server's view distance asks for the largest that
+fits and tells the player, instead of being declined or running out of memory (B-QQYOWTSUQFIPT4P3; D-VJ4AJBXXRDPTBKNA,
+D-CBCY4M2MH23FPM7A).
+Done when: a scenario test joins a client with too small a budget at a smaller view distance, and the player is told.
 
 ## 13. playable — two players on rob1 [10]
 A two-player session on the LAN with rob1 as one client. The frame budget is measured on rob1 against task 2's
