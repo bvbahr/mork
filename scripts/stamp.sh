@@ -1,7 +1,8 @@
 #!/bin/sh
-# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware, the clock
-# its CPU was held to and how busy the machine was. A result without a complete stamp is not a measurement, so a script reports its
-# numbers only after `end` succeeds, and deploy fails a measurement whose logs hold no complete stamp.
+# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware, the CPU
+# governor and how busy the machine was. A result without a complete stamp is not a measurement, so
+# a script reports its numbers only after `end` succeeds, and deploy fails a measurement whose logs
+# hold no complete stamp.
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
 #   stamp.sh identity               the commit, the tree of the files as they are, a name
 #   stamp.sh name                   the name alone, which the core's build announces as its build id;
@@ -11,14 +12,14 @@
 #   stamp.sh begin <file> <test|release|asan|suite> <pid> [identity file]...
 #                                   starts the stamp. test is cargo's test build: the dev profile,
 #                                   with what Cargo.toml optimises in it; suite is the whole test
-#                                   suite, which runs that and the release and asan builds. The identity files are
-#                                   what the build wrote beside its binaries; without any, the
-#                                   checkout's own is taken
+#                                   suite, which runs that and the release and asan builds. The
+#                                   identity files are what the build wrote beside its binaries;
+#                                   without any, the checkout's own is taken
 #   stamp.sh end <file> <pid> headless
 #   stamp.sh end <file> <pid> draws <client log> <render path>
 #                                   adds the load after the run, the GPU that drew and the way its
-#                                   frames reached a screen, then verifies; fails if the CPU governor
-#                                   changed during the run. A run that draws needs the
+#                                   frames reached a screen, then verifies, and fails if the CPU
+#                                   governor changed during the run. A run that draws needs the
 #                                   client's `gpu` line in its log, and names its render path: a window
 #                                   on a real display and one under a virtual X server are not the same
 #                                   measurement
@@ -98,7 +99,8 @@ governor() {
         if [ ! -d "$core/cpufreq" ]; then
             echo -
         else
-            cat "$core/cpufreq/scaling_governor" 2> /dev/null || echo ?
+            name=$(cat "$core/cpufreq/scaling_governor" 2> /dev/null) || name=""
+            echo "${name:-?}"
         fi
     done | sort | uniq -c | awk '
         { cores[$2] = $1; kinds++; all += $1; only = $2; named = named (named ? ", " : "") $1 " " $2 }
@@ -153,7 +155,6 @@ others() {
             wall = time1 - time0
             printf "others %.1f cpu-seconds over %.1f s on %d threads, %.1f %% of the machine'"'"'s CPU, the run itself %.1f\n",
                 others, wall, threads, (wall > 0 ? 100 * others / (threads * wall) : 0), own / hz
-
         }' "$1"
 }
 
