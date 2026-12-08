@@ -36,10 +36,14 @@ perf. Read the sim thread's CPU time (/proc/thread-self/schedstat or the thread 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on task/tick-cpu (linux and windows), then Evidence and Harvest.
+Review, then finalize: the lead carries the Harvest into the records on main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- CI run 48156640910 on 5154211 (https://github.com/roobie/mork/actions/runs/48156640910): linux (check, test: 426 of 426 Rust tests passed, every scripted step ok) and windows (cross-build) green. The first run, 48155763412 on 9470756, failed clippy on an unchecked `Duration` subtraction in thread_cpu's test, fixed in 5154211.
+- Publishes CPU beside wall, linux and windows: core/src/thread_cpu.rs#used reads clock_gettime(CLOCK_THREAD_CPUTIME_ID) off windows and GetThreadTimes on windows, labelled by `thread_cpu::CLOCK` ("thread cpu", or "thread cpu, per scheduler tick" on windows, as the client labels it); server/src/sim.rs#run reads it around run_tick; server/src/stats.rs#ServerStats has `busy_cpu` and `busy_wall`, printed as `tick busy [thread cpu]` and `tick busy [wall]`, with `tick lateness [wall]` and `generation work [wall]` naming their clocks too. The windows reading is proven by the cross-build only: CI runs no windows tests. thread_cpu's unit test (core) shows a sleep uses next to no CPU and a spin uses some. server/tests/scenarios/link.rs asserts both histograms count every tick, so the CPU clock was read on each.
+- Every judgement reads CPU: server/tests/world.rs#assert_tick_budget is the one tick-budget assert, on `busy_cpu`, used by all seven tests that asserted the wall p99 and by the two that only reported it (eight_players_opening_their_view_distances_at_once_keep_the_tick_rate, a_join_among_seven_idle_players_misses_no_tick), whose reason not to assert was the wall clock; an_edit_costs_the_tick_no_more_than_its_share_of_the_budget takes its idle mean and per-edit cost from `busy_cpu`; link.rs's p99 reads `busy_cpu`. Wall time is printed beside each (world.rs#tick_busy), judged nowhere. No script or mise task judged the tick's busy time (scripts/bench.sh, frames.sh and dig.sh print the server's counters; rg found no reader of "tick busy"), so none moved.
+- D-CBCY4M2MH23FPM7A's refs: the record is the lead's to edit on main (AGENTS.md); the refs to add are in Harvest.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,8 +52,14 @@ CI on task/tick-cpu (linux and windows), then Evidence and Harvest.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-CBCY4M2MH23FPM7A refs gain core/src/thread_cpu.rs#used, server/src/stats.rs#ServerStats and server/tests/world.rs#assert_tick_budget, the code that carries the tick budget on CPU time.
+- [ ] learning: L-2F3F3OPZ7SQ2PKS6 still holds for the wall clock; its refs could add server/src/stats.rs#ServerStats's `busy_cpu` as the reading that answers it (schedstat was not needed: the thread CPU clock gives the on-CPU half).
+- [ ] backlog: B-LCRKFUSRH743OFQ5 loses its tick-percentile half (now CPU time); the missed-tick and STEP_LIMIT bounds remain, as its note says. B-5MJ655G37MPYXPNP's re-measure on a quiet rob1 can now read `tick busy [thread cpu]`. B-7ITDDRXCNE5WEZ4V is done by this task. B-2FX4KSGVN4YCPKWC's "tick busy p99" means `busy_cpu`.
+- [ ] backlog: the C client (client/src/platform.c#thread_cpu_ns) and the core (thread_cpu::used) each read the thread CPU clock; the client could read the calling thread's through the core's C API, leaving only thread_cpu_of (another thread's, by handle) in C. Small; owner's call whether one reading across languages is worth a C API call.
+- [ ] perf: done: the tick budget is judged on the sim thread's CPU, wall time reported beside it; two join tests now hold the budget instead of reporting it. Not done: no rob1 measurement under the new clock (B-5MJ655G37MPYXPNP owns the desk-cap re-measure). Gaps: windows thread CPU is coarse (per scheduler tick), so the budget is judged on linux only, as D-NBONQOCRU2UWE2FN already says.
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 tick busy read on the sim thread's CPU beside the wall clock; tests judge the CPU
+- 2026-12-08 CI green on linux and windows (run 48156640910)
