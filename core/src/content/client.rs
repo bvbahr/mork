@@ -279,7 +279,7 @@ impl Content for ClientContent {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         let view_distance = self.world.view_distance;
-        view_distance.extent().check("world.view_distance", 0)?;
+        view_distance.extent().validate().map_err(|why| format!("world.view_distance.{why}"))?;
         if !view_distance.coarse_beyond_m.is_sorted() {
             return Err(format!(
                 "world.view_distance.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",

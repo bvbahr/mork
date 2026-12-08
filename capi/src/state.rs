@@ -18,7 +18,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, MorkRemoteEasing};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, MorkRemoteEasing, within};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -94,12 +94,8 @@ impl MorkConfig {
     /// Fails with the reason when a value the client's content handed over is outside what the
     /// core runs: held to the same bounds as the content it came from.
     fn validate(&self) -> Result<(), String> {
-        if !(1..=MAX_THREADS).contains(&self.net_threads) {
-            return Err(format!("net_threads {} is outside 1..={MAX_THREADS}", self.net_threads));
-        }
-        if !(1..=MAX_WORKER_THREADS).contains(&self.worker_threads) {
-            return Err(format!("worker_threads {} is outside 1..={MAX_WORKER_THREADS}", self.worker_threads));
-        }
+        within("net_threads", self.net_threads, MAX_THREADS)?;
+        within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
         self.blocks.validate().map_err(|why| format!("blocks: {why}"))?;
         self.worldgen.validate_against_blocks(&self.blocks).map_err(|why| format!("worldgen: {why}"))?;
