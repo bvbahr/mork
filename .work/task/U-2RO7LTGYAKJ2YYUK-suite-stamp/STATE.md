@@ -39,7 +39,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for one judged rob1 run (owner call: quiet-rob1): the first measured run was ruined by another project's load outside the rob1 lock. Then the lead's `flock -x /home/agent1/scratch/mork/rob1.lock mise run test` (rob1's mise config names that file as MORK_MEASURE_LOCK), its last lines into Evidence, and finalize (owner call: suite-stamp-close).
+Held open until one judged rob1 run, which is its evidence (owner, overarching-2 sheet: suite-stamp-close = hold). Remaining work, both measured runs' (owner, quiet-rob1 = wait-quiet): a measured run waits until other processes' load is under the limit before it starts, then judges as now; and a measured run judges its load on every exit, failure included, so a failure under outside load reads as void, not as evidence against the code (B-W5FFOKWP2UZURTDG). The first measured runs were ruined by another project's load outside the rob1 lock. Then the lead's `flock -x /home/agent1/scratch/mork/rob1.lock mise run test` (rob1's mise config names that file as MORK_MEASURE_LOCK), its last lines into Evidence, and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -63,7 +63,7 @@ Held for one judged rob1 run (owner call: quiet-rob1): the first measured run wa
 - [ ] decision: D-4DCUEZRCVRYPM5K4's refs gain scripts/stamp.sh, which computes the share and the governor it judges by
 - [ ] perf: no runtime surface; the stamp adds a few sysfs reads and one more begin/end (two top samples, about a second) outside the counted steps' commands but inside the suite's wall time. Gap: the share counts the run's own unwaited servers as others (backlog above); Xvfb, 2.6 CPU-seconds a suite, is now the run's own
 - [x] backlog: a measured run whose tests fail stops before its judgement, so a failure under heavy outside load reads as a plain fail; judge the load on every measured run's exit, failure included, and say a failure under more than the limit is not evidence against the code → B-W5FFOKWP2UZURTDG (overarching review 3, R3-D4)
-- [ ] backlog: the rob1 lock covers only mork; other projects' agents on this host (skelly's vitest) load it during a measured run (owner call: quiet-rob1)
+- [x] backlog: the rob1 lock covers only mork; other projects' agents on this host (skelly's vitest) load it during a measured run → owner, quiet-rob1 = wait-quiet: this task's remaining work (Next)
 - [x] backlog: a_join_among_seven_idle_players_misses_no_tick and the roof test's missed_ticks fail under a loaded host (load 11 on 8 threads); their wall-time asserts measure the scheduler (L-2F3F3OPZ7SQ2PKS6): in B-LCRKFUSRH743OFQ5, which absorbed B-YTLFD7BIR44M42EC
 
 ## Log
@@ -74,3 +74,4 @@ Held for one judged rob1 run (owner call: quiet-rob1): the first measured run wa
 - 2026-12-08 review fixes (Fable at 412b55e, lead's calls A1, A2): unmeasured runs not judged; void off powersave; stamp.sh owns reading its parts and the unrounded share; others clamped at none; online threads; Xvfb started and waited for by window_client
 - 2026-12-08 records sweep 2: criterion 2 worded as the lead's calls A1 and A2 have it; held for a judged rob1 run; Harvest lines de-duplicated against B-LCRK and B-AHDL
 - 2026-12-08 overarching review 3 (R3-D4): the measured-run-fails Harvest line is B-W5FFOKWP2UZURTDG; still held for a judged rob1 run
+- 2026-12-08 owner's overarching-2 calls: quiet-rob1 = wait-quiet (a measured run waits for other load under the limit, then judges as now) and suite-stamp-close = hold (open until one judged run); Next takes both with B-W5FFOKWP2UZURTDG

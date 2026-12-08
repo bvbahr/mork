@@ -8,7 +8,8 @@ created: 2026-12-08
 success_criteria:
   - The join's refusal is 'declined' everywhere (wire, connection state, stats, C API, UI stage, content file and its types; JoinRefusal, content/local/refusals.libsonnet (compiled refusals.json), UI_STAGE_REFUSED follow); 'refusal' is a want the server will not answer; build::Denied stays; capi::Refusal (a C API call that did not succeed) takes a name that is neither
   - 'The player''s key folder is ''player'': --player, player_dir, NoPlayerKey and their kin; ''identity'' keeps only content and build identity'
-  - '''view'' stays for the C API''s borrowed snapshot and the UI''s view model; the named camera ones are viewpoints; content/local/view.libsonnet (compiled view.json) and its types are the look (owner call: look-word); the chunk volume is the view distance (view_horizontal_m and kin)'
+  - '''view'' stays for the C API''s borrowed snapshot and the UI''s view model; the named camera ones are viewpoints; the pump''s *_looks become *_checks; view.json keeps its name; the chunk volume is the view distance (view_horizontal_m and kin)'
+  - 'The calls of sheets 2 and 3 (D-WBK5FRXWG7ZVCJJW): ''base'' for the base content set everywhere, no ''shipped'' or ''the product''; ''content pack'' and ''asset pack'' always qualified, the join text saying which differs; the sim''s hold is the sim''s reach; the server''s view, sim and interest extents one nested extent type, as the client''s view distance'
   - The memory block has one name, the process block (not core block or the client's block); the voxel's block keeps its name
   - The client's held volume is the held volume, not a window (replica and its docs)
   - 'bool no longer crosses the C API: trusted in mork_core_trust and opaque in MorkBlockTable are u8, checked like every other input; MORK_API_VERSION bumps'
@@ -21,7 +22,7 @@ success_criteria:
 Apply the owner's naming calls of 2026-12-08 (drive-calls/2026-12-08-overarching.ask.json; the review's part 3, N1-N4, N9) across code, comments, docs, content and records, one term for one thing. Starts once slice/fit and slice/content are on main (both rename and move much of the same code).
 
 ## Scope
-In: the seven calls as the lead gave them (declined join, player folder, the words for view, process block, held volume, no bool across the C API, prose follows): code, comments, docs, content, scripts, test names, PILLARS.md. One commit per call.
+In: the seven calls as the lead gave them (declined join, player folder, the words for view, process block, held volume, no bool across the C API, prose follows): code, comments, docs, content, scripts, test names, PILLARS.md. One commit per call. Then the owner's calls of the overarching-2 and -3 sheets (D-WBK5FRXWG7ZVCJJW): base-name, pack-words, server-extents, sim-hold-word and look-word/look-more, one commit each.
 Out: records (decisions, learnings, backlog, other units), which the lead edits on main from the list in the report; renames the calls do not cover (`build::Denied`).
 Kept, one rule for the verb (the lead, 2026-12-08): "refuse" stays only for rejecting malformed or out-of-bounds input (`refused_seq`, `inputs_refused`), for the server's answer to a want (`protocol::Refusal`, `wants_refused`), and for trust refused (`MorkTrustVerdict::Refused`, the player's act or a changed key). A C API call that does not succeed returns an error; a table that fills is full and rejects; an allocation fails; the join is declined; a build is denied.
 
@@ -32,7 +33,13 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The review's fixes pushed on the merge of main, CI green. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The records follow the calls on main (the lead's sweep at 3242ec0).
+The owner's calls of sheets 2 and 3, recorded in D-WBK5FRXWG7ZVCJJW, for the naming coder, one commit each on a fresh branch from main:
+1. base-name: "base" for the base content set everywhere; "shipped" and "the product" go (the set helpers `shipped()`, `shipped_pump`, `shipped_blocks`, `shipped_world` in core/src/content/mod.rs and their callers, capi/src/settings.rs's `shipped`, client/src/ui_test_main.c's `shipped`, `shipped=$(content_dir base)` in scripts/client-test.sh, test names such as `the_shipped_set_loads`, and the comments of content/sets/*.jsonnet and content/packs/mork.{deadvox,test}.libsonnet). Keep "shipped" where it means something else (a skelly release's files, a bundle, a build).
+2. pack-words: "content pack" and "asset pack", always qualified; declines.libsonnet's `structural_content` text says the asset packs differ, and its checks in scripts/client-test.sh and scripts/window-ui.sh follow; the asset pack names in code (`MORK_MAX_PACKS`, `MORK_PACK_NAME_BYTES`, `MorkAnnouncement::packs`/`pack_count`, `AssetsContent::packs`, `KindModel::pack`, client/src/visit.c's log line).
+3. server-extents: one nested extent type for view, sim and interest in ServerWorldContent and content/local/server.libsonnet (B-TGJ3WLXDKC3CF33B), with B-AIOMJ7QD6BYJOW3U's bound if it fits.
+4. sim-hold-word: the sim's hold is the sim's reach in comments (server/src/residency.rs, server/src/sim.rs, core/src/world/{coords,table}.rs, server/tests/world.rs); a hold stays the stalled step.
+5. look: the pump's `*_looks` become `*_checks` (`view_distance_looks`, `held_looks`, `mesh_looks` in core/src/content/client.rs and content/local/client.libsonnet, `held_looks_left` in core/src/replica.rs); view.json keeps its name.
+`MORK_API_VERSION` moves once if the header changes. The records follow on main from the coder's report.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,7 +66,7 @@ The review's fixes pushed on the merge of main, CI green. Held: the look (view.j
 - [ ] perf: none: the calls rename and recheck; no code path does more work.
 - [x] decision: no `bool` crosses the C API either way; a flag is a `u8`, 0 or 1, refused otherwise when it comes in (the owner's call of 2026-12-08; amends D-4SQBHPR4NLSROU5T) → D-4SQBHPR4NLSROU5T edited in place
 - [x] decision: one word for one thing: the owner's calls, the words each keeps, and the verb rule (refuse, reject, decline, deny, fail, an error), so they outlast this task (overarching review 3, R3-A1); the look is added to it when the owner calls it → D-WBK5FRXWG7ZVCJJW
-- [x] backlog: "interest volume" in D-DN5S2O3ILYK6OQWP, D-BRJGP6EVDI7UABQI, D-JVZKFAZKHJMQBQBJ and D-PSG42SGCEEZ762OS names the client's view distance or held volume and the sim's radius alike; one word each, an owner call → B-J2UKKBPN2QHK5ZDR (needs: owner)
+- [x] backlog: "interest volume" in D-DN5S2O3ILYK6OQWP, D-BRJGP6EVDI7UABQI, D-JVZKFAZKHJMQBQBJ and D-PSG42SGCEEZ762OS names the client's view distance or held volume and the sim's radius alike; one word each, an owner call → B-J2UKKBPN2QHK5ZDR, called (the sim's reach) and applied to the records on main, then dropped
 - [x] backlog: the "near view" (the part of the view distance meshed voxel by voxel) and the bench mark `connect-to-near-view` keep "view"; rename with a break in the mark's series, or keep, an owner call → B-3VBG523NB37VQMDO (needs: owner)
 
 ## Log
@@ -68,3 +75,4 @@ The review's fixes pushed on the merge of main, CI green. Held: the look (view.j
 - 2026-12-08 records sweep 2: criteria name the content sources, content/local/*.libsonnet
 - 2026-12-08 records follow the calls on main: decisions, learnings, backlog and open units' docs; D-4SQBHPR4NLSROU5T carries the no-bool rule; harvest backlog B-J2UKKBPN2QHK5ZDR, B-3VBG523NB37VQMDO (needs: owner)
 - 2026-12-08 overarching review 3: the calls and the verb rule recorded as D-WBK5FRXWG7ZVCJJW; CI evidence names the jobs linux and windows (R3-A1, R3-D1)
+- 2026-12-08 the owner's calls of sheets 2 and 3 (base, qualified packs, nested server extents, the sim's reach, the pump's checks; view.json keeps its name) recorded in D-WBK5FRXWG7ZVCJJW; criteria and Next take them as the coder's next work

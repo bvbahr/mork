@@ -11,7 +11,7 @@ supersedes:
   - D-IIQJMHS2Y7SOJCDB
 ---
 
-# D-JVZKFAZKHJMQBQBJ Actors are plain data in fixed tables, with activity tiers by distance in the interest volume
+# D-JVZKFAZKHJMQBQBJ Actors are plain data in fixed tables, with activity tiers by distance within players' interest
 
 ## Context
 Skelly's unloaded zombies became regional hordes. mork adds multiplayer, verticality (basements, storeys, mountains) and a target of hundreds of actors smooth on the reference machine (D-RT4GMB2MWNBOLGCO).
@@ -19,7 +19,7 @@ Skelly's unloaded zombies became regional hordes. mork adds multiplayer, vertica
 ## Decision
 - Actors live in a hand-rolled ECS with a fixed set of mechanisms: each mechanism is a fixed-capacity table keyed by generational actor handle, and systems run in one explicit order. A content kind selects mechanisms and their values; a new mechanism is code. No archetype ECS library.
 - A player is an actor whose controller is a client's input (D-PEN2IMC2LDAPWBO2).
-- Activity tiers follow position only, as distance in the 3D interest volume:
+- Activity tiers follow position only, as distance within a player's interest (how far from a player other actors are told to it, in 3D):
   - full near a player;
   - reduced and staggered further out in the volume;
   - abstract regional hordes outside every player's volume.

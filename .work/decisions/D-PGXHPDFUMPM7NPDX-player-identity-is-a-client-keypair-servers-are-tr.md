@@ -15,7 +15,7 @@ refs:
   - client/src/platform.c#player_folder
 ---
 
-# D-PGXHPDFUMPM7NPDX Player identity is a client keypair; servers are trusted on first use
+# D-PGXHPDFUMPM7NPDX The player's key is a client keypair; servers are trusted on first use
 
 ## Context
 Characters in a save must be keyed by something, and QUIC requires TLS, so self-hosted servers need a certificate story. No accounts or services are in scope. Slice identity built it, and the owner settled what it left open (2026-12-07).

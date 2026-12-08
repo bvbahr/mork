@@ -10,4 +10,4 @@ The desk's cap of 24 requests a tick (D-6SOY4R5SXJMLFWWL) was sized so a tick of
 ## Notes
 perf. Merged from B-F6MSKIKCY23PY5YI and B-JSYFN2YQEJG2PN7A's desk-cap bullet.
 - The cost is the desk's first edit of a chunk the sim does not hold, which generates it on the sim thread under the cap (rob1: p50 about 70 us, p99 about 280 us a chunk; builds copy from the sim-resident chunks, server/src/residency.rs). Generating it on the pool before the edit applies takes it off the tick.
-- The 8.1 ms came from a loaded host; find what the worst tick spends on a quiet rob1 before moving the cap or the bound. Re-measure when generation or the reference host changes. (owner call: desk-cap, tick-clock)
+- The 8.1 ms came from a loaded host. Owner, overarching-2 sheet (desk-cap = remeasure): re-measure on a quiet rob1 under the CPU tick clock (tick-clock = cpu, B-7ITDDRXCNE5WEZ4V), then set the cap from that measurement (D-6SOY4R5SXJMLFWWL). A quiet rob1 is a measured run that waited for other load to fall under the limit (quiet-rob1 = wait-quiet). Re-measure when generation or the reference host changes.

@@ -9,6 +9,7 @@ refs:
   - core/src/world/block.rs
   - core/src/content/blocks.rs#BlocksContent
   - core/src/content/mod.rs#entry_key
+  - core/src/content/assets.rs#AssetsContent
   - content
 ---
 
@@ -24,4 +25,4 @@ Every content entry is a namespaced key (pack:name) in a keyed map; no positiona
 Names are already in the structural identity (D-2SMYAVH65PNJUJ37), so deriving numbers from them makes "same names" and "same numbers" one fact on both ends, independent of file or pack order, with no table on the wire. The owner weighed authored numbers in a follow-up sheet and kept the sorted rule (owner, 2026-12-07): explicit numbers would buy stability a palette change cannot use before 1.0 (D-D6P6OYIFXHKOTV7Z) and let two mods collide; a table per world costs a variable announcement and a remap at every join for a payoff the identity rule forbids. A schema without keyed, namespaced entries is rewritten wholesale at moddable.
 
 ## Consequences
-Adding or renaming an entry renumbers those after it, which the structural identity refuses. Nothing pinned may hash raw numbers: pins and tests go through names. A save that records its name list can later be migrated by remapping. The palette is sized by content up to a declared maximum.
+Adding or renaming an entry renumbers those after it, which the structural identity refuses. Nothing pinned may hash raw numbers: pins and tests go through names. A save that records its name list can later be migrated by remapping. The palette is sized by content up to a declared maximum. The asset packs a content set draws from (`assets.json`) are a list hashed in its order today, so reordering it would decline a join; they become a sorted set, hashed in sorted order, with slice 5c (owner, 2026-12-08, asset-pack-list; B-GE4IO7DBECSNTNTK).

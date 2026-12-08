@@ -30,8 +30,8 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
 ## Context & constraints
 - One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
   which the C API and the tests call.
-- The role map is the interim core/src/actors/doll.rs#RoleMap::interim, the owner's DESIGN section 1 interims, in that
-  one place until doll-load step 7 replaces it.
+- The role map is the kind's figures content (core/src/content/figures.rs#RoleMap), approved on the avatar-inline sheet;
+  it names the owner's DESIGN section 1 interims until skelly-assets 497 and 498 ship.
 - A doll takes the C API's mob calls: locomotion moves it; an attack and a flinch are dropped at the pump and a head
   target kept but never turned toward (core/src/actors/table.rs#Actor::advance) until its layers come (tasks 3 to 6).
   The calls' docs say so, in the header too (capi/src/ffi.rs); they are the crowd bench's, and leave the public header
@@ -44,7 +44,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Await assembly judgement on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json (standing-close-assembly); requested evidence is delivered and capture scenario integrated. Harvest is accounted for. Formal further deploy measurements are blocked by localhost SSH authentication; direct visual capture is not a deploy measurement. Locomotion remains independently actionable.
+Await the owner's assembly judgement on the other driver's sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json (question standing-close-assembly); the closer evidence it asked for is delivered and its capture scenario integrated. The box-height hold is gone (overarching-2, player-box-height = keep). The rob1 bench (crowd and first frame, under flock -x, once wait-quiet exists) remains before finalizing; account for cold-start gap B-PYQWHCN7EXOY4HQR. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -99,3 +99,4 @@ Await assembly judgement on /home/agent1/.local/state/dert/shelf/-home-agent1-de
 - 2026-12-08 review (Fable, approved with changes): the doll's dropped calls documented, node for the mesh node, fault
   tests, the doll cases of doll-load step 8, the bench held for the lead
 - 2026-12-08 CI green at f2a58f7
+- 2026-12-08 box-height hold gone (owner: keep 1.8 m, accept the clip); only the rob1 bench remains held

@@ -21,7 +21,7 @@ Everything mork owns lives in a block sized exactly from declared capacities and
 Strict no-allocation everywhere would mean writing our own transport and physics. Limiting it to the sim tick would leave the client and world store unbounded. Freezing after load captures the benefit where we control the code.
 
 ## Consequences
-- Every limit is a declared capacity: players, chunk slots per interest volume, actors, events per step.
-- A full pool is something the player can see, never a resize: the spawner rejects, or the interest volume shrinks.
+- Every limit is a declared capacity: players, chunk slots per held volume and per sim's reach, actors, events per step.
+- A full pool is something the player can see, never a resize: the spawner rejects, or the view distance shrinks.
 - Tests assert zero allocations across steady-state ticks, using a counting allocator in the Rust core and server (the server's assertions are D-NQZOY45L24TQMRQ7's) and arenas and pools in the C client.
 - The client's budget is D-CBCY4M2MH23FPM7A's, checked against the sum of its blocks and arenas at each footprint.

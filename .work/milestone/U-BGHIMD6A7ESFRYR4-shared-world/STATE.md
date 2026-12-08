@@ -14,7 +14,7 @@ success_criteria:
   - One zombie perceives players (light-aware) and chases them, simulated by the server
   - Night is pitch black without light sources and moonlit blue under open sky; the spawn kit's glowstick comes from content
   - The server world saves and restores with identity checks (save-format version, worldgen version, content identity), and a save whose identities mismatch is refused with a message saying why
-  - A character persists across a reconnect, keyed by the player's identity (a client keypair)
+  - A character persists across a reconnect, keyed by the player's key (a client keypair)
   - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on rob1
   - Every value the milestone uses (block palette, spawn kit, glowstick, the zombie's kind and perception) comes from content compiled through the declarative pipeline, and a new block or light item needs no code change
 ---
@@ -76,4 +76,6 @@ The slices and their order are in PLAN.md.
 - 2026-12-08 task/naming-calls (U-VRQ5WAI6APVLYGPS) merged (3242ec0): the owner's naming calls but the look, which it holds for the owner; recorded as D-WBK5FRXWG7ZVCJJW (logged at overarching review 3)
 - 2026-12-08 task/review-doc-fixes (U-EJTS56EC6TTFGFPC) delivered and closed (merged 8325d09, closed 91112ee): both reviews' doc and comment findings (logged at overarching review 3)
 - 2026-12-08 task/ci-timeouts (U-SQTEFPO3YDSDECMC) delivered and closed (merged 39c7445, closed 4aaed36): CI job timeouts from measured cold and warm runs, the fixtures cache keyed exactly (logged at overarching review 3)
+- 2026-12-08 owner's naming calls of the overarching-2 and -3 sheets recorded in D-WBK5FRXWG7ZVCJJW (base, qualified packs, the sim's reach, the pump's checks, view distance kept); criterion 9 and D-PGXHPDFUMPM7NPDX say the player's key; the records' interest volume follows the called words and B-J2UKKBPN2QHK5ZDR is dropped
+- 2026-12-08 owner's overarching-2 calls content-block, asset-pack-list and plan-avatar: slice 5c takes the content block's remainder (B-H7WQF7SAJOMQ55JR), identity by construction (B-GE4IO7DBECSNTNTK) and the asset packs as a sorted set (D-KXNRJ3JUHPPXMNEZ); PLAN.md gains slice avatar and, after it, largest-view (B-QQYOWTSUQFIPT4P3)
 - 2026-12-08 avatar motion-input increment integrated; third-merge overarching inline review in review-overarching-2026-12-08d.md. Avatar added to this milestone's plan; locomotion remains open.

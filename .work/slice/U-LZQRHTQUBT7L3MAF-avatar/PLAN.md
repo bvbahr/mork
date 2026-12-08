@@ -6,9 +6,9 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
 - [x] 0 datagram: the datagram ceiling from the transport (merged 2fc2d07)
 - [x] 1 doll-load: U-M3P4GC6S3AP4HBLA delivered; manifest/rig/eye/clip loading and approved typed content integrated in 3acf095, CI 48126996103 green. Twist-last limits follow-up is B-EPYUG7LLOO2XZHAF; startup gap remains in task 2 and B-PYQWHCN7EXOY4HQR.
 - [ ] 2 doll-mesh: the assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
-  height in `content/packs/mork.body.libsonnet`, the eye check at load, the kind's `figures.json` entry in the shipped
+  height in `content/packs/mork.body.libsonnet`, the eye check at load, the kind's `figures.json` entry in the base
   set. *Done when:* every assembled vertex lies in its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at
-  load and the shipped set loads; crowd bench and first-frame time measured on rob1; a shot of the standing doll.
+  load and the base set loads; crowd bench and first-frame time measured on rob1; a shot of the standing doll.
 - [ ] 3 locomotion: the derived motion replaces `table::Locomotion`; gaits, airborne hold, lower-body turn, reverse;
   remotes feed it. *Done when:* two replicas fed the same snapshot stream derive identical states per tick; a scenario
   takes a scripted player through idle, walk, run, jump; shots from a second client.
@@ -54,7 +54,7 @@ reader and clip resolution, in a doll module beside `core/src/actors/rig.rs`; th
 owner approved (`figures.json`, its type and validation); doll fixtures
 if a reference exists.
 Out: the assembler and mesh (task 2); the switch of the player kind to the doll, the eye and box heights and the eye
-check (task 2); `figures.json`'s other fields and the shipped set's entry (the tasks that read them); every layer
+check (task 2); `figures.json`'s other fields and the base set's entry (the tasks that read them); every layer
 (tasks 3 to 6).
 
 **Files, by where they change.** `tools/assets/src/{content,main,unpack}.rs` and `tools/assets/tests/pin.rs`;
@@ -65,7 +65,7 @@ check (task 2); `figures.json`'s other fields and the shipped set's entry (the t
 **Steps.**
 1. B-PNP4AKH5PAA6JZVW as its item says, with the per-kind check reading both manifest lists.
 2. The asset tool places the pinned manifest beside the unpacked packs; the core resolves each kind's model in it to a
-   mob's or a doll's files; `KindFiles::in_pack` goes. The shipped kinds load as before.
+   mob's or a doll's files; `KindFiles::in_pack` goes. The base set's kinds load as before.
 3. Pin `skelly.body` at v0.16.0 and list it in the assets content.
 4. Find the reference (DESIGN section 3): `site/kinematics.mjs` and `tools/dollRig.mjs` in skelly-assets, skelly's
    `playerFigure.ts` as cross-check. Record which, or that none; report it for the lead's record.
@@ -82,7 +82,7 @@ check (task 2); `figures.json`'s other fields and the shipped set's entry (the t
 - tools/assets: the release check passes for a mob and for a doll, fails for a name in neither, in both, and in an
   unlisted pack (manifest fixtures in the test, as `content.rs`'s tests do); the placed manifest matches the pinned
   digest (`tests/pin.rs`).
-- core, resolution: the shipped base set's kinds resolve through the manifest to the files they loaded from before
+- core, resolution: the base set's kinds resolve through the manifest to the files they loaded from before
   (the c_api settings tests and `core/tests/actor_table.rs` keep passing); a doll name resolves to the doll's rig and
   parts.
 - core, doll load, on the pinned `skelly.body`: the counts and the eye of criterion 4.

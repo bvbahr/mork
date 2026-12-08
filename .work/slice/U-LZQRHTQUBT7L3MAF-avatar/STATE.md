@@ -7,7 +7,7 @@ owner:
 created: 2026-12-07
 success_criteria:
   - The player kind is drawn as skelly-assets' player doll, with no stand-in model
-  - Idle and walk use skelly's clips; airborne may hold the gait and blend to idle, and dig and place may use the jab interim, chosen from the server's movement and builds; every client shows the same state for a player
+  - Idle and walk use skelly's clips, and the slice closes on the interim jump and place motions (airborne holds the gait and blends to idle; dig and place use the jab), all chosen from the server's movement and builds; every client shows the same state for a player
   - In first person the player sees their own full body (legs, torso, arms), without the camera clipping into the head
   - Eight animated players hold the frame and tick budgets on rob1 (D-CBCY4M2MH23FPM7A)
   - Shots of first person and of another player in each state, judged by the owner
@@ -63,7 +63,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-BRIC4XEFD4VCJ7SO amended for the doll's clips, if the owner picks A on doll-clips (the text is in the designer's report)
+- [x] decision: D-BRIC4XEFD4VCJ7SO amended for the doll's clips (owner approved typed per-kind content on the avatar-inline sheet)
 - [ ] decision: D-BRIC4XEFD4VCJ7SO's fixture line, if task 1 finds no reference that poses the doll
 - [ ] decision: D-X64KZJS6PXJEYSZI gains the consequence that an actor's last build travels as state, its kind and age in ticks, not as an event (task 5)
 - [ ] decision: a kind's model is resolved in the pinned release manifest, as a mob or a doll, and mork no longer copies skelly-assets' layout (task 1)
@@ -78,3 +78,4 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 - 2026-12-08 the owner's avatar calls and the second overarching review's avatar items folded into DESIGN.md; PLAN.md written with task 1 ready; held for doll-clips
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 overarching review 3 (R3-B9, R3-D1, R3-D3): task 1 runs as task/doll-load, each task a child unit on its own branch; Next cleared, the owner's open calls under Context; the superseded datagram figures marked; harvest backlog ticked (B-TMKX, B-ZOND)
+- 2026-12-08 owner's overarching-2 calls in DESIGN.md's settled list: the 1.8 m box kept, the clip accepted; the slice closes on the interim jump and place motions (criterion 2 says so); doll-clips stays open. The base set, not the shipped one, in prose (D-WBK5FRXWG7ZVCJJW)
