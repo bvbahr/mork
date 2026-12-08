@@ -4,14 +4,19 @@
 //! camera-relative placement per actor, grouped by kind so that a client draws each kind with one
 //! instanced call. Nothing here allocates.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::arena::{Arena, Full};
-use super::compose::{ActorInput, Scratch, advance_stance_weight, attack_clip_time, target_stance_weight};
+use super::compose::{
+    ActorInput, CommonInput, DollInput, FigureInput, MobInput, Scratch, advance_stance_weight, attack_clip_time,
+    target_stance_weight,
+};
+use super::doll::Doll;
 use super::glb::MorkActorVertex;
-use super::motion::Motion;
+use super::motion::{Motion, Support};
 use super::pose::BoneXform;
 use super::position::MorkPosition;
+use super::rig::Humanoid;
 use super::rigs::{Figure, Kind, Rigs};
 
 /// Names an actor. Generation 0 never names one, so a zeroed handle is a null handle.
@@ -95,14 +100,45 @@ struct Actor {
     seed: u32,
     position: MorkPosition,
     motion: Motion,
-    gait_phase: f64,
     idle_time: f64,
+    figure: FigureState,
+}
+
+/// What an actor's figure keeps between pumps, its kind's figure's: fixed size, so every slot holds either.
+#[derive(Clone, Copy)]
+enum FigureState {
+    Mob(MobState),
+    Doll(DollState),
+}
+
+#[derive(Clone, Copy, Default)]
+struct MobState {
+    /// Radians, wrapping at the walk's period (`MobInput::gait_phase`).
+    gait_phase: f64,
     stance_weight: f64,
     attack: Option<Attack>,
     flinch_time: Option<f64>,
     head_yaw: f64,
     head_target: f64,
 }
+
+/// The default is a doll standing as it spawns.
+#[derive(Clone, Copy, Default)]
+struct DollState {
+    /// Radians, a turn over a gait clip's span (`DollInput::gait_phase`).
+    gait_phase: f64,
+    support: Support,
+    stage_seconds: f64,
+    airborne: f64,
+    lower_body_turn: f64,
+    /// Whether travel is behind the facing, so the gait plays backwards; it flips only `REVERSE_SLACK` past a
+    /// quarter turn either way, so a sideways move does not flicker between the two.
+    reversed: bool,
+}
+
+/// Radians either side of a quarter turn between travel and facing over which a doll keeps the way it was
+/// playing its gait, so that the wire's quantised yaw and velocity cannot flip it back and forth.
+const REVERSE_SLACK: f64 = PI / 18.0;
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -115,31 +151,42 @@ fn wrapped(angle: f64) -> f64 {
     (angle + PI).rem_euclid(TAU) - PI
 }
 
+/// `angle` wrapped into [0, TAU): `rem_euclid` alone gives TAU itself for a tiny negative angle.
+fn turns(angle: f64) -> f64 {
+    let turned = angle.rem_euclid(TAU);
+    if turned < TAU { turned } else { 0.0 }
+}
+
+/// `from` moved toward `to` by at most `step`.
+fn toward(from: f64, to: f64, step: f64) -> f64 {
+    from + (to - from).clamp(-step, step)
+}
+
+impl FigureState {
+    fn of(figure: &Figure<'_>) -> Self {
+        match figure {
+            Figure::Mob { .. } => Self::Mob(MobState::default()),
+            Figure::Doll(_) => Self::Doll(DollState::default()),
+        }
+    }
+}
+
 impl Actor {
     fn input(&self, kind: &Kind<'_>) -> ActorInput {
-        let mut input = ActorInput {
+        let figure = match (&kind.figure, &self.figure) {
+            (Figure::Mob { humanoid, .. }, FigureState::Mob(mob)) => {
+                FigureInput::Mob(mob.input(humanoid, self.motion.chasing))
+            }
+            (Figure::Doll(_), FigureState::Doll(doll)) => FigureInput::Doll(doll.input()),
+            _ => unreachable!("an actor's figure state is its kind's figure's, from its spawn"),
+        };
+        let common = CommonInput {
             id: Some(self.seed),
             seed: f64::from(self.seed),
-            gait_phase: self.gait_phase,
             speed: self.motion.speed(),
-            chasing: self.motion.chasing,
             idle_time: Some(self.idle_time),
-            stance_weight: Some(self.stance_weight),
-            hit_flinch_time: self.flinch_time,
-            head_yaw: self.head_yaw,
-            ..ActorInput::default()
         };
-        if let Some(attack) = &self.attack {
-            input.attack_windup = 0f64.max(attack.windup_seconds - attack.elapsed);
-            input.attack_windup_seconds = attack.windup_seconds;
-            if let Figure::Mob { humanoid, .. } = &kind.figure {
-                // The cooldown fields carry the attack past its wind-up, as a persisted cooldown does in skelly.
-                let cooldown = attack.windup_seconds + humanoid.attack.duration;
-                input.attack_cooldown = Some(cooldown);
-                input.attack_wait = Some(cooldown - attack.elapsed);
-            }
-        }
-        input
+        ActorInput { common, figure }
     }
 
     #[allow(clippy::cast_possible_truncation)] // a step of one frame, in metres
@@ -152,28 +199,100 @@ impl Actor {
             self.position = moved;
         }
         self.idle_time += dt;
-        let Figure::Mob { humanoid, stride_metres, gait_period } = &kind.figure else {
-            // A doll stands in its idle (`Doll::compose_pose`) until its own layers exist: a mob's attack and
-            // flinch are dropped, and its head target is kept but never turned toward (B-TMKXP2T44GQ4IJ27).
-            self.attack = None;
-            self.flinch_time = None;
-            return;
+        match (&kind.figure, &mut self.figure) {
+            (Figure::Mob { humanoid, stride_metres, gait_period }, FigureState::Mob(mob)) => {
+                mob.gait_phase = (mob.gait_phase + travelled / stride_metres * TAU) % gait_period;
+                mob.advance(humanoid, self.motion.chasing, dt);
+            }
+            (Figure::Doll(doll), FigureState::Doll(state)) => state.advance(doll, self.motion, travelled, dt),
+            _ => unreachable!("an actor's figure state is its kind's figure's, from its spawn"),
+        }
+    }
+}
+
+impl MobState {
+    fn input(&self, humanoid: &Humanoid<'_>, chasing: bool) -> MobInput {
+        let mut input = MobInput {
+            gait_phase: self.gait_phase,
+            chasing,
+            stance_weight: Some(self.stance_weight),
+            hit_flinch_time: self.flinch_time,
+            head_yaw: self.head_yaw,
+            ..MobInput::default()
         };
-        self.gait_phase = (self.gait_phase + travelled / stride_metres * TAU) % gait_period;
+        if let Some(attack) = &self.attack {
+            input.attack_windup = 0f64.max(attack.windup_seconds - attack.elapsed);
+            input.attack_windup_seconds = attack.windup_seconds;
+            // The cooldown fields carry the attack past its wind-up, as a persisted cooldown does in skelly.
+            let cooldown = attack.windup_seconds + humanoid.attack.duration;
+            input.attack_cooldown = Some(cooldown);
+            input.attack_wait = Some(cooldown - attack.elapsed);
+        }
+        input
+    }
+
+    fn advance(&mut self, humanoid: &Humanoid<'_>, chasing: bool, dt: f64) {
         if let Some(attack) = &mut self.attack {
             attack.elapsed += dt;
         }
-        if self.attack.is_some() && attack_clip_time(&self.input(kind), &humanoid.attack).is_none() {
+        if self.attack.is_some() && attack_clip_time(&self.input(humanoid, chasing), &humanoid.attack).is_none() {
             self.attack = None;
         }
         self.flinch_time = self.flinch_time.map(|t| t + dt).filter(|&t| t <= humanoid.flinch.duration);
         let look = humanoid.body.look;
         let target = wrapped(self.head_target).clamp(-look.yaw_limit, look.yaw_limit);
-        let turn = look.turn_rate * dt;
-        self.head_yaw += (target - self.head_yaw).clamp(-turn, turn);
-        let input = self.input(kind);
-        let stance_target = target_stance_weight(&input, &humanoid.attack);
+        self.head_yaw = toward(self.head_yaw, target, look.turn_rate * dt);
+        let stance_target = target_stance_weight(&self.input(humanoid, chasing), &humanoid.attack);
         self.stance_weight = advance_stance_weight(self.stance_weight, stance_target, dt);
+    }
+}
+
+impl DollState {
+    fn input(&self) -> DollInput {
+        DollInput {
+            gait_phase: self.gait_phase,
+            support: self.support,
+            stage_seconds: self.stage_seconds,
+            airborne: self.airborne,
+            lower_body_turn: self.lower_body_turn,
+        }
+    }
+
+    /// Fades toward the airborne pose off the ground and back on it, turns the lower body toward travel, and
+    /// moves the gait phase by `travelled` metres over the blended stride, backwards when travel is behind the
+    /// facing; in the air the phase holds. A doll that stops plays its next move forward until travel says not.
+    fn advance(&mut self, doll: &Doll<'_>, motion: Motion, travelled: f64, dt: f64) {
+        let support = motion.support();
+        if support == self.support {
+            self.stage_seconds += dt;
+        } else {
+            self.support = support;
+            self.stage_seconds = 0.0;
+        }
+        let airborne = if motion.grounded { 0.0 } else { 1.0 };
+        self.airborne = toward(self.airborne, airborne, dt / doll.airborne_fade.seconds);
+        let speed = motion.speed();
+        let mut turn = 0.0;
+        if speed > 0.0 {
+            let [x, _, z] = motion.velocity.map(f64::from);
+            let off = wrapped(x.atan2(z) - f64::from(motion.heading));
+            if off.abs() > FRAC_PI_2 + REVERSE_SLACK {
+                self.reversed = true;
+            } else if off.abs() < FRAC_PI_2 - REVERSE_SLACK {
+                self.reversed = false;
+            }
+            let legs = if self.reversed { wrapped(off + PI) } else { off };
+            turn = legs.clamp(-doll.lower_body.yaw_limit, doll.lower_body.yaw_limit);
+        } else {
+            self.reversed = false;
+        }
+        self.lower_body_turn = toward(self.lower_body_turn, turn, doll.lower_body.turn_rate * dt);
+        if motion.grounded {
+            let stride = doll.clips.gait_blend(speed).stride_metres();
+            // Reduce distance first: a positive subnormal authored stride must not overflow phase.
+            let step = (travelled % stride) / stride * TAU;
+            self.gait_phase = turns(self.gait_phase + if self.reversed { -step } else { step });
+        }
     }
 }
 
@@ -268,13 +387,8 @@ impl<'a> Table<'a> {
             seed,
             position,
             motion: Motion::walking(0.0, heading, false).expect("the heading was checked"),
-            gait_phase: 0.0,
             idle_time: 0.0,
-            stance_weight: 0.0,
-            attack: None,
-            flinch_time: None,
-            head_yaw: 0.0,
-            head_target: 0.0,
+            figure: FigureState::of(&rigs.kinds[kind].figure),
         });
         Ok(MorkActorHandle { slot, generation: entry.generation })
     }
@@ -327,30 +441,36 @@ impl<'a> Table<'a> {
 
     /// Starts an attack that hits after `windup_seconds`, or at its clip's `hit_at` when that is
     /// sooner (`compose::attack_clip_time`); one already under way starts over.
-    /// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6; B-TMKXP2T44GQ4IJ27).
+    /// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6; B-TMKXP2T44GQ4IJ27).
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
         if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
             return Err(ActorError::BadArgument);
         }
-        self.actor_mut(handle)?.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: 0.0 });
+        if let FigureState::Mob(mob) = &mut self.actor_mut(handle)?.figure {
+            mob.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: 0.0 });
+        }
         Ok(())
     }
 
     /// Starts a flinch.
-    /// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6; B-TMKXP2T44GQ4IJ27).
+    /// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6; B-TMKXP2T44GQ4IJ27).
     pub fn start_flinch(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
-        self.actor_mut(handle)?.flinch_time = Some(0.0);
+        if let FigureState::Mob(mob) = &mut self.actor_mut(handle)?.figure {
+            mob.flinch_time = Some(0.0);
+        }
         Ok(())
     }
 
     /// Where the head should turn, in radians from the heading; it turns there at the body's rate, as far as
     /// the body allows.
-    /// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6; B-TMKXP2T44GQ4IJ27).
+    /// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6; B-TMKXP2T44GQ4IJ27).
     pub fn set_head_yaw(&mut self, handle: MorkActorHandle, radians: f32) -> Result<(), ActorError> {
         if !radians.is_finite() {
             return Err(ActorError::BadArgument);
         }
-        self.actor_mut(handle)?.head_target = f64::from(radians);
+        if let FigureState::Mob(mob) = &mut self.actor_mut(handle)?.figure {
+            mob.head_target = f64::from(radians);
+        }
         Ok(())
     }
 

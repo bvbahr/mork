@@ -16,6 +16,10 @@ crate-type = ["staticlib", "rlib"]
 mork-core = { path = "../core" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
+[features]
+# What a figure is composed from, read per drawn row, for a server's scenario tests; no release build has it.
+test-inputs = []
+
 [dev-dependencies]
 mork-test-support = { path = "../test-support" }
 # The test content, changed in a test to name a model that cannot be drawn.

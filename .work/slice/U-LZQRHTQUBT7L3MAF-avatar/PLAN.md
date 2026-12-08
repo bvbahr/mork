@@ -9,7 +9,7 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
   height in `content/packs/mork.body.libsonnet`, the eye check at load, the kind's `figures.json` entry in the base
   set. *Done when:* every assembled vertex lies in its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at
   load and the base set loads; crowd bench and first-frame time measured on rob1; a shot of the standing doll.
-- [ ] 3 locomotion: the derived motion replaces `table::Locomotion`; gaits, airborne hold, lower-body turn, reverse;
+- [ ] 3 locomotion: the derived motion (`actors::motion::Motion`) replaces the table's `Locomotion`; gaits, airborne hold, lower-body turn, reverse;
   remotes feed it. *Done when:* two replicas fed the same snapshot stream derive identical states per tick; a scenario
   takes a scripted player through idle, walk, run, jump; shots from a second client.
 - [ ] 4 pitch: `pitch` in `MoveInput` and `ActorState`; the pitch layer. *Done when:* another client's doll bends to a
