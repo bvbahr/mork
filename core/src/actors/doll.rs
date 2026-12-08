@@ -41,7 +41,7 @@ const EYE_ANCHORS: [&str; 2] = ["eye_left", "eye_right"];
 /// The kind of clip a `PoseClip` is read from; a stance names none.
 const POSE_KIND: &str = "pose";
 /// How far a doll kind's eye height may lie from the doll's standing eye, in metres: a limit of the first-person
-/// view, which looks out from the kind's eye height over the posed doll's own eye (slice/avatar DESIGN section 4),
+/// view, which looks out from the kind's eye height over the posed doll's own eye (D-2A5WZM4ZFZPHHUAU),
 /// so the two must agree for every content set, not only the base set.
 pub const EYE_SLACK_METRES: f64 = 0.01;
 
