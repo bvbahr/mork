@@ -68,7 +68,7 @@ check (task 2); `figures.json`'s other fields and the shipped set's entry (the t
 3. Pin `skelly.body` at v0.16.0 and list it in the assets content.
 4. Find the reference (DESIGN section 3): `site/kinematics.mjs` and `tools/dollRig.mjs` in skelly-assets, skelly's
    `playerFigure.ts` as cross-check. Record which, or that none; report it for the lead's record.
-5. The rig reader: bones, rest node rotations, `bind` (model, part node, site, mirror, rest, turn, box), joint limits;
+5. The rig reader: bones (their node rotations are all identity at rig revision 15, so the reader does not read them; `bind.rest` carries the seat), `bind` (model, part node, site, mirror, rest, turn, box), joint limits;
    the rig revision as a named constant of the reader.
 6. The eye: the bust's `eye_left`/`eye_right` anchors, their midpoint seated on the head bone at rest.
 7. The motions reader: check each file's rig; resolve only the clips the roles name, into the content block, in the mob
