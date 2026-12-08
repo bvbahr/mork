@@ -138,3 +138,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: merge 1 of 3 since the review at 5bafd87 (task/suite-stamp: wait-quiet, failures judged); its judged rob1 run starts
 - 2026-12-08 drive: overarching-4 answered (standing-key, dolls, judge-overruns, keep-both); started task/pitch (U-5RFFBTIRJM24MQII) and task/tick-waits (U-B4CUBGCUFJLCADF7)
 - 2026-12-08 drive: deploy to localhost waits on the owner running $(dert shelf)/drive-calls/deploy-key-setup.sh (standing key, Fable-reviewed); until then rob1 runs go through local flock runs, not deploy
+- 2026-12-08 drive: merge 2 of 3 since the review at 5bafd87 (task/tick-cpu, 2b8620b, CI 48163493529 on the merged result); its harvest carried to L-2F3F, B-LCRK, B-5MJ6, B-2FX4; its S2 rob1 release run of the join tests is running
