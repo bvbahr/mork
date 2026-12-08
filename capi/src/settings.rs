@@ -307,12 +307,12 @@ impl MorkSettings {
         let actor_kind = content.actor_kind(actors)?.map_or(MORK_ACTOR_KIND_MIXED, u32::from);
         let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
         for decline in Decline::all() {
-            decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline).as_str());
+            decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
         }
         let mut start_failure_texts = [MorkText::EMPTY; MORK_START_FAILURE_TEXTS];
         for failure in StartFailure::all() {
             start_failure_texts[MorkStartFailure::from_start(failure) as usize] =
-                MorkText::of(start_failures.text(failure).as_str());
+                MorkText::of(start_failures.text(failure));
         }
         Ok(Self {
             net_threads: content.net_threads,

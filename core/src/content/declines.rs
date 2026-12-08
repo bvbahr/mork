@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, PlayerText};
+use super::{Content, Local, validate_player_text};
 use crate::protocol::Decline;
 
 /// `declines.json`: what a player is told for each way a join is declined, so the words are
@@ -9,16 +9,16 @@ use crate::protocol::Decline;
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclineContent {
-    pub protocol_version: PlayerText,
-    pub worldgen_version: PlayerText,
-    pub structural_content: PlayerText,
-    pub full_content: PlayerText,
-    pub server_full: PlayerText,
+    pub protocol_version: String,
+    pub worldgen_version: String,
+    pub structural_content: String,
+    pub full_content: String,
+    pub server_full: String,
 }
 
 impl DeclineContent {
     /// The words for `decline`; a decline added to the protocol has none until this says so.
-    pub fn text(&self, decline: Decline) -> &PlayerText {
+    pub fn text(&self, decline: Decline) -> &str {
         match decline {
             Decline::ProtocolVersion => &self.protocol_version,
             Decline::WorldgenVersion => &self.worldgen_version,
@@ -34,9 +34,7 @@ impl Content for DeclineContent {
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
-        Decline::all().into_iter().try_for_each(|decline| {
-            self.text(decline).validate().map_err(|why| format!("the text for {decline:?} is {why}"))
-        })
+        Decline::all().into_iter().try_for_each(|decline| validate_player_text(decline, self.text(decline)))
     }
 }
 
@@ -47,11 +45,11 @@ mod tests {
     #[test]
     fn decline_texts_may_be_any_language_bounded_in_bytes() {
         let said = |text: &str| DeclineContent {
-            protocol_version: PlayerText::from(text),
-            worldgen_version: PlayerText::from("x"),
-            structural_content: PlayerText::from("x"),
-            full_content: PlayerText::from("x"),
-            server_full: PlayerText::from("x"),
+            protocol_version: text.to_owned(),
+            worldgen_version: "x".to_owned(),
+            structural_content: "x".to_owned(),
+            full_content: "x".to_owned(),
+            server_full: "x".to_owned(),
         };
         assert!(said("Der Server ist älter: 古い").validate().is_ok());
         // 128 two-byte characters are 256 bytes, one more than the client's field holds with its NUL.

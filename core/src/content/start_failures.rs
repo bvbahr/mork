@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, PlayerText};
+use super::{Content, Local, validate_player_text};
 
 /// Why the client could not start its core, so that it can tell its player. A code the client
 /// names, and the words the player reads come from content (`StartFailureContent`), as a join's
@@ -31,15 +31,15 @@ impl StartFailure {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct StartFailureContent {
-    pub key_unusable: PlayerText,
-    pub no_memory: PlayerText,
-    pub config_error: PlayerText,
-    pub core_not_started: PlayerText,
+    pub key_unusable: String,
+    pub no_memory: String,
+    pub config_error: String,
+    pub core_not_started: String,
 }
 
 impl StartFailureContent {
     /// The words for `failure`; a failure added has none until this says so.
-    pub fn text(&self, failure: StartFailure) -> &PlayerText {
+    pub fn text(&self, failure: StartFailure) -> &str {
         match failure {
             StartFailure::KeyUnusable => &self.key_unusable,
             StartFailure::NoMemory => &self.no_memory,
@@ -54,9 +54,7 @@ impl Content for StartFailureContent {
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
-        StartFailure::all().into_iter().try_for_each(|failure| {
-            self.text(failure).validate().map_err(|why| format!("the text for {failure:?} is {why}"))
-        })
+        StartFailure::all().into_iter().try_for_each(|failure| validate_player_text(failure, self.text(failure)))
     }
 }
 
@@ -67,10 +65,10 @@ mod tests {
     #[test]
     fn start_failure_texts_are_held_as_decline_texts_are() {
         let said = |text: &str| StartFailureContent {
-            key_unusable: PlayerText::from("x"),
-            no_memory: PlayerText::from("x"),
-            config_error: PlayerText::from("x"),
-            core_not_started: PlayerText::from(text),
+            key_unusable: "x".to_owned(),
+            no_memory: "x".to_owned(),
+            config_error: "x".to_owned(),
+            core_not_started: text.to_owned(),
         };
         assert!(said("Das Spiel startete nicht: 古い").validate().is_ok());
         assert!(said("").validate().is_err());
