@@ -39,7 +39,7 @@ Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.
 - The structural identity changes with the player's model and eye height; no saved-world test needed a change.
 
 ## Next
-- CI on the branch, then the lead's review.
+- The lead's review.
 - Held for the owner: box height stays 1.8 (1.85 is the open ask); the role map's source and the figures.json entry
   (doll-load step 7 replaces RoleMap::interim); the rob1 measurements, by these commands on rob1:
   `flock -x /home/agent1/scratch/mork/rob1.lock mise run build && flock -x /home/agent1/scratch/mork/rob1.lock scripts/crowd.sh 300 600`
@@ -60,6 +60,8 @@ Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.
 - Shot: `MORK_SOFTWARE_RENDER=1 scripts/crowd.sh 30 300` under Xvfb at the branch's commit, viewpoint `near`: the
   dolls stand among the bogling and gorehorn, kept at /home/agent1/scratch/mork/U-2PXDSVTF7DRXZ6MB/crowd-near.png.
 
+- CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
+
 ## Harvest
 - [ ] backlog: a walking doll slides in its idle until the gait layer (task 3); the crowd shows it.
 - [ ] learning: a thing GLB's part is its node's `extras.part`; it is seated by the bind's rest on the bone's head,
@@ -75,3 +77,4 @@ Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 the doll assembled into the content block and drawn as the player kind, its eye checked at load
+- 2026-12-08 CI green at 9e19cd2
