@@ -99,7 +99,8 @@ mod tests {
     fn answers_smaller_than_the_timers_grain_go_out_together_and_keep_the_rate() {
         let start = Instant::now();
         let mut pacer = Pacer::new(8000, start);
-        // A hundred bytes take a tenth of a millisecond: ten go out before a sleep is worth it.
+        // A hundred bytes take a tenth of a millisecond: the ten due within the grain go out with the
+        // one due now, before a sleep is worth it.
         let sent = std::iter::from_fn(|| pacer.is_due(start).then(|| pacer.charge(start, 100))).take(100).count();
         assert_eq!(sent, 11, "the answers due within the grain, and the one due now");
         assert_eq!(pacer.due(), start + Duration::from_micros(1100), "each is still charged its time");

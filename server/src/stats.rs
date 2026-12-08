@@ -40,7 +40,7 @@ pub struct ServerStats {
     pub lateness: Distribution,
     /// How long each tick's work took.
     pub busy: Distribution,
-    /// How long the generation threads took to build an answer.
+    /// How long the generation threads took to build an answer or load a chunk for the sim.
     pub world_work: Distribution,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
@@ -56,7 +56,7 @@ pub struct ServerStats {
     pub sessions_replaced: u64,
     /// Characters a player new to a full table took the place of.
     pub characters_replaced: u64,
-    /// Chunk states answered on control streams, and the bytes of them.
+    /// Answers sent on control streams, chunk and column states and refusals alike, and their bytes.
     pub chunks_served: u64,
     pub chunk_bytes_served: u64,
     /// Answers never sent because the client let the chunk or the column go before they left.

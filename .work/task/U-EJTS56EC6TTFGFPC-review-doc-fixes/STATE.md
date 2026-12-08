@@ -22,8 +22,8 @@ In: the checklist below, each fixed after checking it against the code, or noted
 Dead ids in code and docs (no comment or doc may cite an id that does not exist; scan for them at the end):
 - [ ] `client/src/world_target.h`: B-AZKRGORUVKFAE62N (deleted; world_target.c implements it): drop.
 - [x] `core/src/session.rs:12`: B-O4KT (deleted): drop. Done: Dropped.
-- [ ] `server/src/residency.rs:2`: B-TNUS: cite B-ZD6EKICRGMLAYAMH, which absorbed it.
-- [ ] `server/tests/allocation.rs:5`: B-QT3V, and `:6`: B-KW4EBVR2F5X5OMTY: cite B-7YKVF46JR7RUJEPJ, which absorbed both.
+- [x] `server/src/residency.rs:2`: B-TNUS: cite B-ZD6EKICRGMLAYAMH, which absorbed it. Done: Cites B-ZD6E.
+- [x] `server/tests/allocation.rs:5`: B-QT3V, and `:6`: B-KW4EBVR2F5X5OMTY: cite B-7YKVF46JR7RUJEPJ, which absorbed both. Done: One cite of B-7YKV for both.
 - [ ] R1 C1: `PILLARS.md:67` and `server/src/lib.rs:1` cite D-GB2UEMPM6DXPL7LQ: cite D-B55FU43Y54ZJ5EEM. `capi/src/lib.rs:3-4`'s single-player-links-the-server sentence goes.
 - [ ] R1 C2: B-A5F2 at `core/src/replica.rs:21` and `server/tests/interest.rs:1`: drop. B-OTZW at `client/src/luau_env.h:9`: repoint to B-PLGINX3NRFRHNRW2 or drop. U-JYAHWXOWSI7GPI4P at `scripts/ui-screen.sh:5`: cite D-CBCY4M2MH23FPM7A.
 
@@ -37,7 +37,7 @@ Top-level docs, CI and scripts:
 - [x] R1 C5: `scripts/ui-analyze.sh:16` names `mise run setup`; `scripts/deps.sh` fetches Luau. Done: Names scripts/deps.sh.
 - [ ] R1 C6: `PILLARS.md:58-59` and `capi/src/ffi.rs:18`: output written only on success, except `why`, which every return writes.
 - [ ] R1 C7: `PILLARS.md:90-91` and `tools/assets/src/lib.rs:6-7`: a moved tag is checked under `fetch --remote`, in CI.
-- [ ] R1 C8: `#[allow(unsafe_code)]` without a reason at `core/src/replica.rs` (was :1514); lints off without a reason at `core/src/metrics.rs:75` and `server/tests/support/mod.rs:171`: add the reasons.
+- [x] R1 C8: `#[allow(unsafe_code)]` without a reason at `core/src/replica.rs` (was :1514); lints off without a reason at `core/src/metrics.rs:75` and `server/tests/support/mod.rs:171`: add the reasons. Done: Reasons beside both `#[allow(unsafe_code)]` test helpers in replica.rs (two now), metrics.rs's casts and support/mod.rs's link_loss_permille cast.
 - [x] R1 C9: `scripts/build.sh:4,7`: every variant also builds `ui-test`, linux `world-test`. Done: ui-test in every variant, world-test under linux; asan builds no windowed client.
 - [x] R1 C10: `mise-tasks/test:2` and `scripts/test.sh:2-3` list steps: cue `scripts/test.sh` instead. Done: The task's description cues scripts/test.sh; test.sh's header points at the steps below it.
 - [x] R2 B1: `PILLARS.md:104-106`, `mise.toml:45`, `.github/workflows/ci.yml:56`: CI runs the software-drawn steps; its budget leaves them out. Done: PILLARS, mise.toml and ci.yml say CI runs the drawn steps and its budget leaves them out.
@@ -48,7 +48,7 @@ Top-level docs, CI and scripts:
 Intent written as present fact (R1 B):
 - [x] B1: `core/src/world/light.rs:8-9`, `mesh.rs:8-10`: nothing on the server reads light yet. Done: "once it reads light"; mesh.rs: where the sim "is to" read it.
 - [ ] B2: `core/src/world/codec.rs:3`, `worldgen.rs:16`, `core/src/identity.rs:38`, and (R2 D7) `core/src/content/blocks.rs:76-77`, `tools/content/tests/identity.rs:2,47`: no save and no content cache exist yet.
-- [ ] B3: `server/src/server.rs:51-53`: nothing reads the secret seed.
+- [x] B3: `server/src/server.rs:51-53`: nothing reads the secret seed. Done: "are to be placed from it, and nothing reads it yet".
 - [ ] B4: `capi/src/state.rs:469-470`: MorkView.trust's doc against trust(); the code side is B-FVALZ2VEDEBN2Q7K.
 - [ ] B5: `client/src/launch.h:52-53` and launch.c's usage: `--crash-test` is the headless client's.
 
@@ -60,11 +60,11 @@ Comments, core:
 
 Comments, server and C API:
 - [ ] R1 F1 `capi/src/ffi.rs:427` and `:19-20`; F2 `capi/src/timings.rs:14`, `capi/src/ffi.rs:989-990`; F3 `server/src/stats.rs:59`; F4 `capi/src/ffi.rs:880-882`; F5 `server/src/stats.rs:43`, `server/tests/world.rs:41-42`; F6 `capi/src/state.rs:439`.
-- [ ] R1 F7, widened by R2 E7: `server/src/main.rs:140-141` "cannot listen on" covers content, block table, worldgen and habitus faults and thread failures: "cannot start".
-- [ ] R1 F8 `server/src/residency.rs:553`.
-- [ ] R1 F9, widened by R2 E6: `server/src/residency.rs:6-7` "a tick never generates" against the desk's edit of an unheld chunk (`server/src/sim.rs:462-465`).
+- [x] R1 F7, widened by R2 E7: `server/src/main.rs:140-141` "cannot listen on" covers content, block table, worldgen and habitus faults and thread failures: "cannot start". Done: "cannot start on".
+- [x] R1 F8 `server/src/residency.rs:553`. Done: "as the empty seats are skipped".
+- [x] R1 F9, widened by R2 E6: `server/src/residency.rs:6-7` "a tick never generates" against the desk's edit of an unheld chunk (`server/src/sim.rs:462-465`). Done: Holding never generates on the tick; only the desk's edits of an unheld chunk do (`Sim::edit`).
 - [ ] R1 F10 (low): `server/src/main.rs:11`; `capi/src/ffi.rs:366-368` omits BadState.
-- [ ] R2 E1 `server/src/sim.rs:1081` (the test set, not the shipped world); E2 `server/tests/scenarios/terrain.rs:38-39,58` (refused by count, not layer); E3 `server/src/sim.rs:353-355` (an overdue input carrying a build keeps its place); E4 `sim.rs:1425-1426` (seat order); E5 `server/src/pacer.rs:102` (eleven).
+- [x] R2 E1 `server/src/sim.rs:1081` (the test set, not the shipped world); E2 `server/tests/scenarios/terrain.rs:38-39,58` (refused by count, not layer); E3 `server/src/sim.rs:353-355` (an overdue input carrying a build keeps its place); E4 `sim.rs:1425-1426` (seat order); E5 `server/src/pacer.rs:102` (eleven). Done: E3 also says an overdue build that finds the queue full is refused (backlog candidate).
 
 Comments, client, content and tools:
 - [ ] R1 G1 `client/src/ui_tree.h:17`; G2 `client/src/platform.c:1`, `crash_log.c:1` (C23); G4 `client/src/report.h:21-23`, `report.c:8`; G5 `client/src/ui_pool.h:25`; G6 `client/src/walk.h:29`; G7 `client/approved-headers.txt:2-3`; G9 `content/ui/types.luau:56` (settle which side is meant).

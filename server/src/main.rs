@@ -8,8 +8,8 @@
 //! The data folder holds what the server keeps across its runs: its key, made on the first run,
 //! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
-//! Prints `listening ADDR` once it accepts, and its counters when it stops: on Ctrl-C, or after
-//! `--sessions` sessions have ended.
+//! Prints what it is (its key, build, packs and block) as it starts, `listening ADDR` once it
+//! accepts, and its counters when it stops: on Ctrl-C, or after `--sessions` sessions have ended.
 
 #![forbid(unsafe_code)]
 
@@ -137,7 +137,7 @@ fn main() -> ExitCode {
     let server = match Server::start(options, &key) {
         Ok(server) => server,
         Err(error) => {
-            eprintln!("mork-server: cannot listen on {}: {error}", options.listen);
+            eprintln!("mork-server: cannot start on {}: {error}", options.listen);
             return ExitCode::FAILURE;
         }
     };

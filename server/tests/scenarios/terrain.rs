@@ -35,8 +35,8 @@ const WANT_LATENCY: Duration = Duration::from_millis(100);
 
 #[test]
 fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
-    // A view distance of no metres follows one chunk and the ring kept around it, so every want
-    // past the centre's layer is refused.
+    // A view distance of no metres follows one chunk and the ring kept around it: nine chunks, as
+    // many as the centre's layer of the held volume, so as many wants as lie off it are refused.
     let server = start_server_with(TICK_HZ, None, |mut content| {
         (content.world.view_distance_horizontal_m, content.world.view_distance_vertical_m) = (0, 0);
         content
@@ -55,5 +55,9 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
     }
     client.frames_until(FRAME, SETTLE_FRAMES, |client| client.mesh_version(CENTRE).is_some());
     let off_the_layer = held_volume().filter(|pos| pos.y != CENTRE.y).count();
-    assert_eq!(client.view().world.wants_refused as usize, off_the_layer, "every neighbour off the layer was refused");
+    assert_eq!(
+        client.view().world.wants_refused as usize,
+        off_the_layer,
+        "the wants past the nine followed, as many as lie off the layer, were refused"
+    );
 }
