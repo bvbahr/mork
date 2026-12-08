@@ -44,7 +44,7 @@ window_client "$watcher_log" "$guard" --content "$content" --ui-clicks trust --t
     --shot "$run_dir/pitch.png" --viewpoint-shots "$shots" "$address" \
     || { echo "the watcher failed:" >&2; cat "$watcher_log" >&2; exit 1; }
 grep '^shot: viewpoint ' "$watcher_log"
-for viewpoint in right left; do
+for viewpoint in right front; do
     [ -s "$shots/$viewpoint.png" ] || { echo "no shot of viewpoint $viewpoint" >&2; exit 1; }
     grep -q "^shot: viewpoint $viewpoint, .*session held" "$watcher_log" \
         || { echo "viewpoint $viewpoint was not shot in the session" >&2; exit 1; }

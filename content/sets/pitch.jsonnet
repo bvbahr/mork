@@ -1,7 +1,8 @@
 // Pitch evidence (scripts/pitch.sh): three scripted players stand side by side, looking up, level and down, and a
 // fourth client shoots their dolls. The seats are 2 m apart along x on a flat of the shipped terrain, the first
 // three at x -3.75, -1.75 and 0.25 m, all at z -1.75 m, standing about y -26 m, facing +z; the viewpoints look at
-// them from in front, a little above, from either side. The client draws no crowd, so the dolls are the players'.
+// them from in front and the right, a little above: the ground rises toward -x, so a camera on that side stands in a
+// hill. The client draws no crowd, so the dolls are the players'.
 local base = import 'base.jsonnet';
 local overlay = import '../lib/overlay.libsonnet';
 
@@ -18,8 +19,8 @@ overlay.change(base, {
     camera: {
       travel_ms: 500,
       viewpoints: [
-        { name: 'right', eye_m: [3.5, -24.4, 4.0], target_m: [-1.75, -25.1, -1.75], hold_ms: 1000 },
-        { name: 'left', eye_m: [-7.0, -24.4, 4.0], target_m: [-1.75, -25.1, -1.75], hold_ms: 1000 },
+        { name: 'right', eye_m: [4.5, -24.2, 5.0], target_m: [-1.75, -25.0, -1.75], hold_ms: 1000 },
+        { name: 'front', eye_m: [1.0, -24.4, 6.0], target_m: [-1.75, -25.0, -1.75], hold_ms: 1000 },
       ],
     },
   },
