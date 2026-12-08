@@ -161,7 +161,7 @@ Ordered by severity.
 - 1: B-3NCM2M2I7ER7NRNT recorded (priority 3); notes on B-MR7P4MBYNIWF7MO2 and B-3FGUTOQCAHMLI2S6; D-NBONQOCRU2UWE2FN names the latencies as the wall-clock lines.
 - 2: B-SPP6YLLTA6QMKTXC recorded; D-NBON's last sentence points at it.
 - 3: B-EHWLN2EK7V5OOUNC dropped, logged on task/suite-stamp.
-- 4: B-5MJ6 and B-LCRK fixed. D-CBCY4M2MH23FPM7A lines 29 and 35 follow once task/tick-waits, which amends the same decision, is on main.
+- 4: B-5MJ6 and B-LCRK fixed. D-CBCY4M2MH23FPM7A lines 29 and 35 fixed with the tick-waits merge.
 - 5: locomotion Next, B-CIRWSNYZCCMJIJB7 and suite-stamp Next fixed as given.
 - 6: note on B-RETNLXFQNLMZ63M3.
 - 7: merged branches and worktrees pruned by the lead after this commit.

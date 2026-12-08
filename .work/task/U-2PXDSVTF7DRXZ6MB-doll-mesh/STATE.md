@@ -44,12 +44,11 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Owner answered standing-close = changes (proportions against the terrain). Diagnosed (Evidence, standing-close): the
-doll is as designed for D-IBHNQ4KHH6FS5FEP's 0.5 m voxel and stands on its floor in play; the close-up floated it
-about 25 to 33 m above terrain that lay 30 to 60 m off. CI on task/doll-proportions, then the grounded shots on a new
-sheet on mork's shelf with the owner's calls: the voxel's size, and the generated doors' 1.5 m against the 1.8 m box.
-The scenarios run on ci-shots' mechanism, now on main. Eight-player animated proof remains slice task 7, not this
-300-actor stress run.
+Owner answered standing-close = changes; diagnosed (Evidence, standing-close): the doll is as designed for
+D-IBHNQ4KHH6FS5FEP's 0.5 m voxel and stands on its floor in play; the close-up floated it. The owner kept the 0.5 m
+block and raised the doors (B-VWSFZWE4EIOCVC45). The stale actor placements behind side.png are fixed on
+task/doll-proportions; CI and its shots, then Fable re-check and merge. Eight-player animated proof remains slice task
+7, not this 300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -123,7 +122,7 @@ The scenarios run on ci-shots' mechanism, now on main. Eight-player animated pro
 - [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
 - [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
 - [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
-- [ ] backlog or owner: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; on the standing-close sheet.
+- [x] backlog: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; the owner raised them, B-VWSFZWE4EIOCVC45.
 - [x] backlog: B-CIRWSNYZCCMJIJB7 notes that frames_watched is the first half of its walker/watcher mechanism, and that
   doll-close retires once the scripted walker gives grounded gait evidence.
 - [x] backlog: layout-aware bundle preparation recorded as B-YJRF3UB7MTJKWC56. Localhost SSH authentication is a host prerequisite for further formal deploy measurements, not a code fallback to add.
@@ -143,3 +142,4 @@ The scenarios run on ci-shots' mechanism, now on main. Eight-player animated pro
 - 2026-12-08 standing-close diagnosed: scale as designed, the close-up floated; the grounded shot (scripts/doll-grounded.sh) on CI, over task/ci-shots
 - 2026-12-08 CI green at 3b633af; the grounded shots fetched
 - 2026-12-08 review (Fable): side.png was the client drawing actors from a session it had left; the windowed client keeps the session until its path is flown; one frames_set; one EXIT trap owner (stop_on_exit)
+- 2026-12-08 owner, drive-calls/2026-12-09-doll-scale: block-scale = keep-half-metre (D-IBHNQ4KHH6FS5FEP stands; the close-up misled), door-height = raise-doors (B-VWSFZWE4EIOCVC45)
