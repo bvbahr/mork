@@ -1,16 +1,18 @@
 //! The player doll loads from the pinned release: its rig, its eye and the clips a role map names, and every
-//! fault in those files is an error at load naming the file. The role map here is the test's own: which clip
-//! plays each role is content's or code's to state (slice/avatar, step 7), not this reader's.
+//! fault in those files is an error at load naming the file. Its kind assembles its mesh on the rig and checks its
+//! eye against the kind's. The role map of the reader's tests is the test's own; a kind loads with the interim map
+//! (`RoleMap::interim`) until step 7 states which clip plays each role.
 
 use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::doll::{Airborne, ClipName, Doll, RIG_REVISION, RoleMap};
+use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, RIG_REVISION, RoleMap};
 use mork_core::actors::manifest::{DollFiles, Drawn, Manifest};
 use mork_core::actors::pose::BoneXform;
-use mork_core::actors::rigs::MAX_BONES;
-use mork_core::content::KindModel;
+use mork_core::actors::rig::Extent;
+use mork_core::actors::rigs::{Figure, KindFiles, MAX_BONES, Rigs};
+use mork_core::content::{ActorsContent, AssetsContent, Content, KindModel};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -236,4 +238,95 @@ fn a_gait_without_its_speed_stride_or_cycles_is_refused() {
     let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
     let roles = RoleMap { gaits: vec![clip("doll_locomotion/crouch")], ..roles() };
     assert_names(&refused(&files, &roles), locomotion, "role gait's clip crouch: no gait");
+}
+
+/// The player kind's files as content would give them, with `eye_height`.
+fn kind_files(eye_height: f64) -> KindFiles {
+    KindFiles::Doll { kind: "player".to_owned(), files: files(), roles: RoleMap::interim(), eye_height }
+}
+
+fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T) -> Result<T, String> {
+    let bytes = Rigs::footprint(files).map_err(|error| error.to_string())?;
+    let mut block = OwnedBlock::new(bytes);
+    let arena: Arena<'_> = block.arena();
+    let rigs = Rigs::load(&arena, files).map(check).map_err(|error| error.to_string());
+    assert_eq!(arena.used(), bytes, "the kinds fill exactly what was measured");
+    rigs
+}
+
+/// The standing eye of the shipped doll, as the reference figures it (PLAN.md step 1).
+const STANDING_EYE: f64 = 1.7079;
+
+/// Every vertex the assembler seats lies in the box the rig ships for its bone's part, and every triangle still
+/// faces the way its vertices' normals do, a mirrored copy's too.
+#[test]
+fn every_assembled_vertex_lies_in_its_bones_shipped_bind_box() {
+    let started = Instant::now();
+    load_kinds(&[kind_files(STANDING_EYE)], |rigs| {
+        println!("the player kind loaded in {:?}", started.elapsed());
+        let kind = rigs.kinds[0];
+        let Figure::Doll(doll) = kind.figure else { panic!("the player is a doll") };
+        let mesh = kind.mesh;
+        println!("the doll's mesh: {} vertices, {} triangles", mesh.vertices.len(), mesh.indices.len() / 3);
+        assert_eq!(mesh.bones, doll.rig.body.names);
+        let mut seated = vec![0usize; doll.rig.binds.len()];
+        let mut worst = 0f64;
+        for vertex in mesh.vertices {
+            let bone = vertex.bone as usize;
+            seated[bone] += 1;
+            let Extent { min, max, .. } = doll.rig.binds[bone].extent;
+            for (axis, at) in vertex.position.into_iter().map(f64::from).enumerate() {
+                worst = worst.max(min[axis] - at).max(at - max[axis]);
+            }
+            assert!(vertex.color.iter().all(|c| (0.0..=1.0).contains(c)), "{vertex:?}");
+        }
+        // The seat is f64 and the vertex f32: half a micrometre of rounding, and the boxes' own few micrometres.
+        assert!(worst < 1e-5, "a vertex lies {worst} m outside its bone's box");
+        assert!(seated.iter().all(|&n| n > 0), "a bone seats no part: {seated:?}");
+        let mut against = 0;
+        for triangle in mesh.indices.as_chunks::<3>().0 {
+            let [one, two, three] = triangle.map(|index| mesh.vertices[index as usize]);
+            let edge = |from: [f32; 3], to: [f32; 3]| [0, 1, 2].map(|i| f64::from(to[i] - from[i]));
+            let (u, v) = (edge(one.position, two.position), edge(one.position, three.position));
+            let face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let normal = [0, 1, 2].map(|i| f64::from(one.normal[i] + two.normal[i] + three.normal[i]));
+            if face.iter().zip(normal).map(|(f, n)| f * n).sum::<f64>() < 0.0 {
+                against += 1;
+            }
+        }
+        assert_eq!(against, 0, "triangles facing against their normals");
+    })
+    .expect("the player kind loads");
+}
+
+#[test]
+fn a_kind_whose_eye_is_two_centimetres_off_the_dolls_fails_at_load() {
+    for off in [0.02, -0.02] {
+        let error = load_kinds(&[kind_files(STANDING_EYE + off)], |_| ()).expect_err("the eye is off");
+        assert!(error.starts_with("actor kind player: its eye_height"), "{error}");
+        assert!(error.contains("doll player's standing eye at 1.7079 m"), "{error}");
+        assert!(error.contains(&format!("the {EYE_SLACK_METRES} m")), "{error}");
+    }
+    load_kinds(&[kind_files(STANDING_EYE + EYE_SLACK_METRES * 0.9)], |_| ()).expect("within the slack");
+}
+
+/// The shipped content's kinds load, the player as the doll at the eye it states.
+#[test]
+fn the_shipped_set_loads() {
+    let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
+    let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
+    let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
+    let manifest = Manifest::load(&assets).expect("the placed manifest loads");
+    let files = manifest.kind_files(&assets, &actors, &packs).expect("every shipped kind is in the release");
+    let started = Instant::now();
+    let bytes = Rigs::footprint(&files).expect("the shipped kinds load");
+    println!("the shipped kinds measured in {:?}: {bytes} bytes", started.elapsed());
+    let player = usize::from(actors.player_kind());
+    load_kinds(&files, |rigs| {
+        let Figure::Doll(doll) = rigs.kinds[player].figure else { panic!("the player is drawn as the doll") };
+        let eye = f64::from(actors.kinds[&actors.player].habitus.eye_height);
+        assert!((eye - doll.standing_eye_height()).abs() <= EYE_SLACK_METRES, "{eye}");
+        assert_eq!(rigs.max_bones, doll.rig.body.bones.len(), "the doll is the largest rig");
+    })
+    .expect("the shipped kinds load");
 }

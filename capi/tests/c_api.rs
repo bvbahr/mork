@@ -873,9 +873,6 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
         why,
         format!("actor kind {key}: model skelly.body/player is in pack skelly.body, which the assets do not list")
     );
-    // The doll's figure is task 2's: until then a doll is refused by name (the stub goes before the joint merge).
-    let (key, why) = reason("skelly.body/player");
-    assert_eq!(why, format!("actor kind {key}: model skelly.body/player is a doll, which is not drawn yet"));
 }
 
 #[test]

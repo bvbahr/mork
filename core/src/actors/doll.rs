@@ -39,6 +39,10 @@ const EYE_ANCHORS: [&str; 2] = ["eye_left", "eye_right"];
 const HOLD: &str = "hold";
 /// The kind of clip a `PoseClip` is read from; a stance names none.
 const POSE_KIND: &str = "pose";
+/// How far a doll kind's eye height may lie from the doll's standing eye, in metres: a limit of the first-person
+/// view, which looks out from the kind's eye height over the posed doll's own eye (slice/avatar DESIGN section 4),
+/// so the two must agree for every content set, not only the shipped one.
+pub const EYE_SLACK_METRES: f64 = 0.01;
 
 /// Where a part's model frame sits in its bone's node: a point `q` lands at `rotation * (scale * q) + translation`.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -144,6 +148,25 @@ pub struct RoleMap {
     pub placing: ClipName,
 }
 
+impl RoleMap {
+    /// The map every doll kind loads with until the owner settles where it is read from (slice/avatar DESIGN
+    /// section 1, doll-clips), when task doll-load's step 7 replaces it with that source. It is the owner's
+    /// interims: the idle, the walk and the run of the doll's locomotion, the jab for both builds, every airborne
+    /// role held.
+    pub fn interim() -> Self {
+        let clip = |motions: &str, clip: &str| ClipName { motions: motions.to_owned(), clip: clip.to_owned() };
+        Self {
+            idle: clip("doll_locomotion", "idle"),
+            gaits: vec![clip("doll_locomotion", "walk"), clip("doll_locomotion", "run")],
+            rising: Airborne::Hold,
+            falling: Airborne::Hold,
+            landing: Airborne::Hold,
+            breaking: clip("doll_melee", "unarmed_strike_jab"),
+            placing: clip("doll_melee", "unarmed_strike_jab"),
+        }
+    }
+}
+
 /// A gait's clip and the pace it was drawn for, checked as a mob's walk is (`rigs::Kind`).
 #[derive(Clone, Copy)]
 pub struct Gait<'a> {
@@ -193,6 +216,26 @@ impl<'a> Doll<'a> {
     /// The bytes `load` places for `files` and `roles`.
     pub fn footprint(files: &DollFiles, roles: &RoleMap) -> Result<usize, LoadError> {
         Arena::measure(|arena| Doll::load(arena, files, roles).map(drop))
+    }
+
+    /// How high the eye stands above the ground in the idle's base frame, which stands the doll on its soles.
+    pub fn standing_eye_height(&self) -> f64 {
+        let mut bones = vec![BoneXform::IDENTITY; self.rig.body.bones.len()];
+        self.eye_in(self.clips.idle.base.pose(), &mut bones)[1]
+    }
+
+    /// An error unless `eye_height`, actor kind `kind`'s, lies within `EYE_SLACK_METRES` of the standing eye.
+    pub fn check_eye(&self, kind: &str, eye_height: f64) -> Result<(), LoadError> {
+        let standing = self.standing_eye_height();
+        if (eye_height - standing).abs() <= EYE_SLACK_METRES {
+            return Ok(());
+        }
+        Err(LoadError(format!(
+            "actor kind {kind}: its eye_height {eye_height} m is {:.4} m from doll {}'s standing eye at {standing:.4} m, \
+             more than the {EYE_SLACK_METRES} m they may differ by",
+            (eye_height - standing).abs(),
+            self.name
+        )))
     }
 
     /// Where the eye is in `pose`, `bones` being room for the rig's bone transforms.
@@ -249,7 +292,8 @@ fn resolve_rig<'a>(
         return Err(at(path, format_args!("the rig has no bone {HEAD_BONE}")));
     };
     Ok(DollRig {
-        // A doll's frames stand it on the ground, so it has no extents to fit; its looking is task 2's.
+        // A doll's frames stand it on the ground, so it has no extents to fit; it looks by the pitch layer
+        // (slice/avatar, task 4), not by the mob's head yaw.
         body: Body { names, bones, extents: &[], head, look: Look::default() },
         pronates: arena.collect(rig.bones.iter(), |bone| Ok::<_, LoadError>(bone.pronates))?,
         binds,

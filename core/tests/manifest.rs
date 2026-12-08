@@ -2,9 +2,12 @@
 //! packs it unpacks: the shipped mobs resolve to files that are there, and the player doll to its rig,
 //! its parts and its motions.
 
+use std::path::Path;
 use std::time::Instant;
 
+use mork_core::actors::doll::RoleMap;
 use mork_core::actors::manifest::{Drawn, Manifest};
+use mork_core::actors::rigs::KindFiles;
 use mork_core::content::{ActorsContent, AssetsContent, Content, KindModel};
 
 fn manifest() -> Manifest {
@@ -20,16 +23,24 @@ fn the_shipped_kinds_resolve_to_their_files_in_their_pack() {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
     let actors = ActorsContent::load(&content).expect("the shipped actors load");
     let packs = AssetsContent::load(&content).expect("the shipped assets load");
-    let manifest = manifest();
-    let drawn = manifest.kinds(&actors, &packs).expect("every shipped kind is in the release");
-    for (model, drawn) in actors.models().zip(drawn) {
-        let Drawn::Mob(mob) = drawn else { panic!("{model} is drawn as a mob") };
-        let files = manifest.mob_files(&assets, mob).expect("a mob's files");
-        assert_eq!(files.name, model.name);
-        for file in [&files.body, &files.clips, &files.mesh] {
+    let files = manifest().kind_files(&assets, &actors, &packs).expect("every shipped kind is in the release");
+    for (model, files) in actors.models().zip(&files) {
+        let paths: Vec<&Path> = match files {
+            KindFiles::Mob(mob) => {
+                assert_eq!(mob.name, model.name);
+                vec![&mob.body, &mob.clips, &mob.mesh]
+            }
+            KindFiles::Doll { files, roles, .. } => {
+                assert_eq!((files.name.as_str(), roles), (model.name.as_str(), &RoleMap::interim()));
+                vec![&files.rig]
+            }
+        };
+        for file in paths {
             assert!(file.starts_with(assets.join(&model.pack)) && file.is_file(), "{model}: {}", file.display());
         }
     }
+    let dolls = files.iter().filter(|files| matches!(files, KindFiles::Doll { .. })).count();
+    assert_eq!(dolls, 1, "the player is the one doll");
 }
 
 #[test]

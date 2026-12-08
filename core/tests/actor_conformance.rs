@@ -126,8 +126,9 @@ fn low_level_cases_match() {
     let mut worst = Worst::default();
     for case in fixtures::read("low.json").as_array().expect("cases") {
         let kind = case["kind"].as_str().expect("a kind");
-        let name = case["mob"].as_str().unwrap_or("shambler").to_string();
-        let figure = &figures[&name];
+        let name = case["mob"].as_str().unwrap_or_default().to_string();
+        // A case of no mob (a phase, a flinch side) reads no figure, so any stands in.
+        let figure = if name.is_empty() { figures.values().next().expect("mobs") } else { &figures[&name] };
         let mut rot = rotations(figure);
         match kind {
             "clip" => {

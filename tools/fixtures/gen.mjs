@@ -22,7 +22,9 @@ const [out, built, generator] = process.argv.slice(2);
 if (!out || !built || !generator) throw new Error('usage: node gen.mjs <out dir> <mob build dir> <generator digest>');
 
 const REAL = ref.KINDS;
-const SYNTHETIC = 'shambler-synthetic';
+/** The mob the synthetic one is made from, built whether or not a kind draws it. */
+const SYNTHETIC_FROM = 'shambler';
+const SYNTHETIC = `${SYNTHETIC_FROM}-synthetic`;
 const SK_AGREEMENT = 1e-12;
 
 /** What the composer reads of a built body. */
@@ -65,10 +67,10 @@ const synthesise = ({ body, clips }) => {
 };
 
 const load = () => {
-  ref.buildMobs(REAL, built);
+  ref.buildMobs([...new Set([...REAL, SYNTHETIC_FROM])], built);
   const byName = {};
   for (const name of REAL) byName[name] = ref.prepare(ref.readMob(built, name));
-  byName[SYNTHETIC] = ref.prepare(synthesise(ref.readMob(built, 'shambler')));
+  byName[SYNTHETIC] = ref.prepare(synthesise(ref.readMob(built, SYNTHETIC_FROM)));
   return { real: REAL, synthetic: SYNTHETIC, all: [...REAL, SYNTHETIC], byName };
 };
 

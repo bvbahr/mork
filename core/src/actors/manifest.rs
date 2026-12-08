@@ -15,8 +15,9 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
+use super::doll::RoleMap;
 use super::files;
-use super::rigs::MobFiles;
+use super::rigs::{KindFiles, MobFiles};
 use crate::content::{ActorsContent, AssetsContent, KindModel};
 
 /// The manifest's file name, in the release and beside the packs the asset tool unpacks.
@@ -174,6 +175,30 @@ impl Manifest {
             .iter()
             .map(|(key, kind)| {
                 self.resolve(&kind.model, &assets.packs).map_err(|why| format!("actor kind {key}: {why}"))
+            })
+            .collect()
+    }
+
+    /// What each kind of `actors` is loaded from inside the unpacked `assets`, in the order the kinds are
+    /// numbered: a mob's files, or a doll's with its role map and its kind's eye height.
+    pub fn kind_files(
+        &self,
+        assets: &Path,
+        actors: &ActorsContent,
+        content: &AssetsContent,
+    ) -> Result<Vec<KindFiles>, String> {
+        actors
+            .kinds
+            .iter()
+            .zip(self.kinds(actors, content)?)
+            .map(|((key, kind), drawn)| match drawn {
+                Drawn::Mob(mob) => self.mob_files(assets, mob).map(KindFiles::Mob),
+                Drawn::Doll(doll) => Ok(KindFiles::Doll {
+                    kind: key.clone(),
+                    files: self.doll_files(assets, doll)?,
+                    roles: RoleMap::interim(),
+                    eye_height: f64::from(kind.habitus.eye_height),
+                }),
             })
             .collect()
     }

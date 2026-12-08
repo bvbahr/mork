@@ -21,13 +21,17 @@ export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the
 export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's posedActor cross-checks the reference");
 
 /**
- * The pack and the real kinds' models in the kinds' number order, as the shipped content names them:
- * the fixtures hold what the client draws. A kind's number is its key's rank, and the keys are ASCII,
- * so the default sort, by UTF-16 code units, ranks them as the core does.
+ * The pack and the real mob kinds' models in the kinds' number order, as the shipped content names them:
+ * the fixtures hold the mobs the client draws. A kind drawn as a doll (one of the checkout's models/dolls) is
+ * not a mob; its figure is checked by core/tests/doll.rs, not against the reference. A kind's number is its
+ * key's rank, and the keys are ASCII, so the default sort, by UTF-16 code units, ranks them as the core does.
  */
 const contentDir = required('MORK_CONTENT', 'the compiled shipped content');
 const content = JSON.parse(fs.readFileSync(path.join(contentDir, 'actors.json'), 'utf8'));
-const models = Object.keys(content.kinds).sort().map((key) => content.kinds[key].model.split('/'));
+const models = Object.keys(content.kinds)
+  .sort()
+  .map((key) => content.kinds[key].model.split('/'))
+  .filter(([, name]) => !fs.existsSync(path.join(ASSETS, 'models/dolls', name)));
 // The mob build makes one pack, so every kind's model must come from it.
 const packs = [...new Set(models.map(([pack]) => pack))];
 if (packs.length !== 1) throw new Error(`the kinds' models come from the packs ${packs.join(', ')}, not one`);

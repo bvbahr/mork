@@ -1,6 +1,6 @@
 //! Humanoid actors: skelly's composer ported to Rust, held to skelly-assets' own JavaScript by the
-//! conformance fixtures (D-BRIC4XEFD4VCJ7SO). Rigs and their meshes are loaded into the content
-//! block, the live actors are a table in the session block (D-VJ4AJBXXRDPTBKNA), and a pump
+//! conformance fixtures (D-BRIC4XEFD4VCJ7SO), and skelly-assets' player doll, its parts assembled on
+//! its rig (D-L5Z3CAXLHO5IQNRE). Rigs and their meshes are loaded into the content block, the live actors are a table in the session block (D-VJ4AJBXXRDPTBKNA), and a pump
 //! composes every actor into a palette of rigid bone transforms that the client draws instanced.
 
 // The arithmetic is written as skelly-assets' JavaScript writes it, so that it rounds the same: its
@@ -8,6 +8,7 @@
 #![allow(clippy::many_single_char_names, clippy::similar_names)]
 
 pub mod arena;
+pub mod assemble;
 pub mod compose;
 pub mod doll;
 pub mod files;
