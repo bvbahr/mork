@@ -13,7 +13,9 @@ use super::rig::{Humanoid, LoadError, positive};
 /// most bones (`Rigs::max_bones`).
 pub const MAX_BONES: usize = 64;
 
-/// Where one kind's files are.
+/// Where one mob's files are: as the release's manifest names them (`manifest::Manifest::mob_files`),
+/// or as the conformance fixtures keep them.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindFiles {
     pub name: String,
     pub body: PathBuf,
@@ -22,17 +24,6 @@ pub struct KindFiles {
 }
 
 impl KindFiles {
-    /// The kind `name` of the unpacked pack `pack` under `assets`, as skelly-assets lays a pack out.
-    pub fn in_pack(assets: &Path, pack: &str, name: &str) -> Self {
-        let pack = assets.join(pack);
-        Self {
-            name: name.to_string(),
-            body: pack.join("actors").join(format!("{name}.body.json")),
-            clips: pack.join("actors").join(format!("{name}.clips.json")),
-            mesh: pack.join("assets/models/actors").join(format!("{name}.glb")),
-        }
-    }
-
     /// The kind `name` with all its files in `dir`, as the conformance fixtures keep them.
     pub fn flat(dir: &Path, name: &str) -> Self {
         Self {

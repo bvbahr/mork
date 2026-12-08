@@ -29,7 +29,7 @@ Out: PLAN.md's Out list; the role map's source (step 7's map, pending the owner'
 
 
 ## Next
-Step 1 committed; steps 2 to 6 next: place the manifest beside the packs and resolve every kind from it.
+Steps 1 to 3 committed; step 4 (name the doll reference), then the rig reader and the eye (steps 5 and 6).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,15 @@ Step 1 committed; steps 2 to 6 next: place the manifest beside the packs and res
   (`core/src/actors/manifest.rs` tests: found as a mob and as a doll; refused in neither list, an item, in both, in
   another pack than content names, in a pack the assets do not list). `mise run assets` passes on the base set
   locally; `cargo test -p mork-assets`, `-p mork-content`, `-p mork-core --lib manifest` and clippy pass.
+- Steps 2 and 3: `mork-assets unpack` places the pinned manifest beside the packs, in the stamp
+  (`tools/assets/src/unpack.rs` test: the placed copy has the pinned digest; another manifest unpacks again). The core
+  resolves every kind's files from it (`Manifest::mob_files`, `doll_files`; `capi/src/actors.rs#kind_files`);
+  `KindFiles::in_pack` is gone. `core/tests/manifest.rs`: the shipped kinds resolve to exactly the paths the old layout
+  built; `skelly.body/player` resolves to its rig, five parts and three motions files, all present. A path leaving its
+  pack is refused. The pin and `content/shared/assets.libsonnet` list `skelly.body` (digest a03bed24…, as GitHub's
+  release lists it and the tool verified on download). c_api's actor content tests pass.
+- Perf: the placed manifest is 4.55 MB and parses in about 50 ms (`core/tests/manifest.rs`, opt-level 2, this host),
+  once per content load, on the client's first-frame path (budget 3 s, measured at task 2).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -51,3 +60,4 @@ Step 1 committed; steps 2 to 6 next: place the manifest beside the packs and res
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 step 1: one assets type; the release check resolves every kind's model as a mob or a doll
+- 2026-12-08 steps 2-3: the manifest placed beside the packs and every kind resolved from it; skelly.body pinned

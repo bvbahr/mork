@@ -770,13 +770,7 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
 
 /// The unpacked assets in the build folder; `mise run test` unpacks them first.
 fn assets_dir() -> CString {
-    let out = std::env::var("MORK_OUT").expect("MORK_OUT names the build folder: run through mise");
-    let dir = std::path::Path::new(&out).join("assets");
-    assert!(
-        dir.join(".unpacked").exists(),
-        "{} is not unpacked: run `mork-assets unpack` (mise run test does)",
-        dir.display()
-    );
+    let dir = mork_test_support::assets::unpacked();
     CString::new(dir.to_str().expect("a UTF-8 path")).expect("no NUL in a path")
 }
 

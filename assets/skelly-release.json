@@ -10,6 +10,10 @@
     "skelly.bestiary": {
       "file": "skelly.bestiary.tar.gz",
       "sha256": "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b"
+    },
+    "skelly.body": {
+      "file": "skelly.body.tar.gz",
+      "sha256": "a03bed24a2ed09379f9e3eb29822051da6c6455afcad62ae4136fb26ac9e1663"
     }
   }
 }
