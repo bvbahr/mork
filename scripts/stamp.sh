@@ -1,6 +1,6 @@
 #!/bin/sh
-# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware, the CPU
-# governor and how busy the machine was. A result without a complete stamp is not a measurement, so
+# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware and how busy
+# the machine was, with the CPU governor (D-4DCUEZRCVRYPM5K4, L-B4FDU6J4UGHQGRBS). A result without a complete stamp is not a measurement, so
 # a script reports its numbers only after `end` succeeds, and deploy fails a measurement whose logs
 # hold no complete stamp.
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
