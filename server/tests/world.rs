@@ -22,7 +22,9 @@ use mork_core::world::coords::{VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
-use support::{Latency, STEP_LIMIT, ScriptedClient, start_server, start_server_with, wait_for};
+use support::{
+    Latency, STEP_LIMIT, ScriptedClient, assert_tick_budget, start_server, start_server_with, tick_busy, wait_for,
+};
 
 const CLIENTS: usize = 3;
 /// The held volume: wide enough to stream a burst, small enough to keep the suite short.
@@ -31,13 +33,6 @@ const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
-/// The tick budget is for the release server; a debug build is held to its period, which
-/// is what keeping its rate means. The release build `scripts/world.sh` runs is held to the budget.
-const TICK_P99_LIMIT: Duration = if cfg!(debug_assertions) {
-    Duration::from_nanos(1_000_000_000 / TICK_HZ as u64)
-} else {
-    Duration::from_millis(8)
-};
 /// The world's work off the tick: a chunk's generation for an answer or for the sim's reach, and the
 /// scans of a subscription and an edit. It runs beside the tick, so only its sum with the tick's
 /// work has to fit the period.
@@ -220,23 +215,22 @@ struct Measured {
 impl Scenario {
     fn finish(self, measured: &Measured) {
         let stats = self.server.stop();
-        let p99 = stats.busy.percentile(0.99);
         let work_p99 = stats.world_work.percentile(0.99);
         println!(
             "world: {} chunks x {CLIENTS} clients streamed in {:?}; peak {} kbit/s, steady {} kbit/s; \
-             tick work {}; off-tick work {}; edits {} applied by clients {}, refetches {}, digests differing {}",
+             {}; off-tick work {}; edits {} applied by clients {}, refetches {}, digests differing {}",
             held_volume().len(),
             measured.streamed_in,
             self.peak_kbit,
             measured.steady,
-            stats.busy,
+            tick_busy(&stats),
             stats.world_work,
             measured.edits,
             measured.applied,
             measured.refetches,
             measured.differing
         );
-        assert!(p99 <= TICK_P99_LIMIT, "tick p99 is {p99:?}: {}", stats.busy);
+        assert_tick_budget(&stats, TICK_HZ);
         assert!(work_p99 <= WORLD_WORK_P99_LIMIT, "off-tick work p99 is {work_p99:?}: {}", stats.world_work);
         assert!(self.peak_kbit <= BURST_KBIT_LIMIT, "streamed at {} kbit/s", self.peak_kbit);
         assert!(measured.steady <= STEADY_KBIT_LIMIT, "steady state costs {} kbit/s", measured.steady);
@@ -559,9 +553,10 @@ fn in_a_row(n: i32) -> VoxelPos {
 }
 
 /// What one edit costs the tick, with no client following: the edits are made one at a time, so
-/// the tick work above an idle tick's, spread over the edits, is the edit's own cost. It must fit
-/// the tick's budget shared among the requests a tick takes, which is how the cap is sized: an
-/// edit of a chunk never edited has the chunk generated first, and that is the worst of them.
+/// the sim thread's CPU on the ticks above an idle tick's, spread over the edits, is the edit's own
+/// cost. It must fit the tick's budget shared among the requests a tick takes, which is how the cap
+/// is sized: an edit of a chunk never edited has the chunk generated first, and that is the worst
+/// of them.
 #[test]
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::AIR;
@@ -575,14 +570,14 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
         ("taking away", in_a_row, AIR),
         ("placing again", in_a_row, rock),
     ];
-    let share = TICK_P99_LIMIT / support::desk_requests_per_tick();
+    let share = support::tick_p99_limit(TICK_HZ) / support::desk_requests_per_tick();
 
     let server = start_server(TICK_HZ, None);
     // Idle ticks, for what a tick costs with no edit in it.
     std::thread::sleep(Duration::from_secs(2));
-    let idle = server.stats().busy.mean();
+    let idle = server.stats().busy_cpu.mean();
     let read = |server: &Server| {
-        let busy = server.stats().busy;
+        let busy = server.stats().busy_cpu;
         (busy.total(), busy.count())
     };
     for (what, voxel, block) in passes {
@@ -620,11 +615,8 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
         });
     }
     let stats = server.stop();
-    println!(
-        "edit cost: fresh chunks {at_once} at once: tick work {}; {} missed ticks",
-        stats.busy, stats.missed_ticks
-    );
-    assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+    println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
+    assert_tick_budget(&stats, TICK_HZ);
     assert_eq!(stats.missed_ticks, 0);
 }
 
@@ -797,10 +789,12 @@ mod roof {
         let stats = server.stop();
         let kbit = roof_bytes * 8 / u64::try_from(took.as_millis()).expect("millis").max(1);
         println!(
-            "roof: {} edits; the roof streamed at {kbit} kbit/s; tick work {}; {} missed ticks",
-            stats.edits_applied, stats.busy, stats.missed_ticks
+            "roof: {} edits; the roof streamed at {kbit} kbit/s; {}; {} missed ticks",
+            stats.edits_applied,
+            tick_busy(&stats),
+            stats.missed_ticks
         );
-        assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+        assert_tick_budget(&stats, TICK_HZ);
         assert_eq!(stats.missed_ticks, 0);
         assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
         assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
@@ -878,10 +872,10 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     let stats = server.stop();
     println!(
         "walk: {PLAYERS} players walking for {WALKING:?}, {:.0} m on average; steady {steady} kbit/s to the busiest; \
-         tick work {}; off-tick work {}; inputs late {}, refused {}; of {} player ticks walking, \
+         {}; off-tick work {}; inputs late {}, refused {}; of {} player ticks walking, \
          {held_walking} held for chunks (joining and landing held {}), {overruns_walking} loads waited for",
         mean_walked,
-        stats.busy,
+        tick_busy(&stats),
         stats.world_work,
         stats.inputs_late,
         stats.inputs_refused,
@@ -889,7 +883,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         before.steps_held
     );
     assert!(mean_walked >= LEAST_MEAN_WALKED_METRES, "they walked {walked:?} m");
-    assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+    assert_tick_budget(&stats, TICK_HZ);
     assert!(steady <= STEADY_KBIT_LIMIT, "walking costs {steady} kbit/s to a player");
     assert!(steady > 0, "nothing was sent to the players");
     assert_eq!(stats.missed_ticks, 0);
@@ -899,9 +893,8 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
 
 /// Eight players open their view distances at once, each asking for more chunks and columns than
 /// the answers it may have in flight: the ticks that dispatch the answers of all eight keep the
-/// rate. Their work is reported against the budget, not held to it: the eight clients mesh in this
-/// process on every core, and a tick's work is wall time, so a few dozen ticks' worst is the
-/// scheduler's as much as the sim's.
+/// rate and the budget. The budget is judged on the sim thread's CPU, as the eight clients mesh in
+/// this process on every core, which the wall clock would count against the sim (L-2F3F3OPZ7SQ2PKS6).
 #[test]
 fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
     const PLAYERS: usize = 8;
@@ -934,10 +927,12 @@ fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
     let view_distance_chunks = players[0].view().world.view_distance_chunks;
     let stats = server.stop();
     println!(
-        "joins: {PLAYERS} view distances of {view_distance_chunks} chunks opened at once, all drawn {took:.2?} after; tick work {} \
-         against a budget of {TICK_P99_LIMIT:?}; answers dropped {}",
-        stats.busy, stats.answers_dropped
+        "joins: {PLAYERS} view distances of {view_distance_chunks} chunks opened at once, all drawn {took:.2?} after; {}; \
+         answers dropped {}",
+        tick_busy(&stats),
+        stats.answers_dropped
     );
+    assert_tick_budget(&stats, TICK_HZ);
     assert_eq!(stats.missed_ticks, 0);
 }
 
@@ -963,10 +958,10 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 }
 
 /// A player who joins a server where seven players are seated, their view distances open and drawn,
-/// opens the client's view distance with no tick missed. How long that takes is reported beside a
-/// lone join's, for a run to compare: the answers a tick may start are shared among the clients
-/// that want them, not among those that hold a seat, so the two should be alike. They are not held
-/// to a ratio, since the seven still mesh and pump in this process.
+/// opens the client's view distance with no tick missed, its ticks within the budget. How long that
+/// takes is reported beside a lone join's, for a run to compare: the answers a tick may start are
+/// shared among the clients that want them, not among those that hold a seat, so the two should be
+/// alike. They are not held to a ratio, since the seven still mesh and pump in this process.
 #[test]
 fn a_join_among_seven_idle_players_misses_no_tick() {
     let server = start_server(TICK_HZ, None);
@@ -989,10 +984,11 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
     let stats = server.stop();
     println!(
         "join among idle: the view distance drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
-         seven idle players began, over {} ticks; tick work {} against a budget of {TICK_P99_LIMIT:?}",
+         seven idle players began, over {} ticks; {}",
         stats.ticks - ticks_before,
-        stats.busy
+        tick_busy(&stats)
     );
+    assert_tick_budget(&stats, TICK_HZ);
     assert_eq!(stats.missed_ticks, 0);
 }
 
@@ -1090,7 +1086,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
             .stand_until("the first view distance", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world))
             .as_secs_f64();
     let first = client.view().world;
-    let fill = (client.pump_timing(), server.stats().busy, Latency::of(client.take_input_latency()));
+    let fill = (client.pump_timing(), tick_busy(&server.stats()), Latency::of(client.take_input_latency()));
 
     let mut peak_kbit = 0;
     let mut last = (Instant::now(), server.stats().connections);
@@ -1136,12 +1132,12 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let stats = server.stop();
     println!(
         "walk: a view distance of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for, \
-         its {} near chunks {near:.2} s after (pump {}; tick work {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at \
+         its {} near chunks {near:.2} s after (pump {}; {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at \
          {FRAMES_PER_CHUNK} frames each: chunks of the view distance not drawn when each step ended {missing_at_step:?}, all drawn \
          {frames_behind} frames after the last; {} chunks let go, {} wanted and {} columns held at the end; {} mesh pages \
          drawn when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
          {slowest_look:?} at most; pump {pump}; mesh jobs {mesh}; column jobs {column}; inputs applied after {walking}; \
-         peak {peak_kbit} kbit/s; tick work {}; off-tick work {}; answers dropped {}; inputs late {}, refused {}",
+         peak {peak_kbit} kbit/s; {}; off-tick work {}; answers dropped {}; inputs late {}, refused {}",
         first.view_distance_chunks,
         client.session_bytes(),
         Tables::bytes(&spec).expect("the spec is accepted"),
@@ -1153,7 +1149,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
         world.chunks_wanted,
         world.columns_held,
         first.pages_live,
-        stats.busy,
+        tick_busy(&stats),
         stats.world_work,
         stats.answers_dropped,
         stats.inputs_late,
@@ -1165,8 +1161,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let pump_p99 = Duration::from_micros(pump.p99_high_us);
     assert!(pump_p99 <= PUMP_P99_LIMIT, "the pump's p99 is {pump_p99:?}: {pump}");
     assert_eq!(workers.out_of_pages, 0, "the session's pages hold the view distance walked");
-    let tick_p99 = stats.busy.percentile(0.99);
-    assert!(tick_p99 <= TICK_P99_LIMIT, "tick p99 is {tick_p99:?}: {}", stats.busy);
+    assert_tick_budget(&stats, TICK_HZ);
     assert!(peak_kbit <= BURST_KBIT_LIMIT, "streamed at {peak_kbit} kbit/s");
     assert_eq!(stats.missed_ticks, 0);
 }
@@ -1250,14 +1245,14 @@ fn eight_players_join_within_the_budget_as_strangers_and_as_known_players() {
     println!(
         "join: {PLAYERS} players at once, as strangers welcomed within {:?} and landed within {:?}; as known players \
          welcomed within {:?} and landed within {:?}; server block {block} bytes, {} more a seat and {} more a \
-         character kept; tick work {}",
+         character kept; {}",
         most(&strangers.welcomed),
         most(&strangers.landed),
         most(&known.welcomed),
         most(&known.landed),
         block_with(1, 0) - block,
         block_with(0, 1) - block,
-        stats.busy,
+        tick_busy(&stats),
     );
     assert_eq!(stats.sessions_started, 2 * PLAYERS as u64, "a stranger's question costs the server no session");
     for joined in [&strangers, &known] {
@@ -1382,7 +1377,7 @@ mod dig {
         let stats = server.stop();
         println!(
             "dig: {PLAYERS} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
-             the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; tick work {}; \
+             the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}; \
              {} missed ticks",
             stats.edits_applied,
             stats.builds_ignored(),
@@ -1390,10 +1385,10 @@ mod dig {
             seen.edits_applied,
             seen.refetches,
             seen.digests_differing,
-            stats.busy,
+            tick_busy(&stats),
             stats.missed_ticks
         );
-        assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+        assert_tick_budget(&stats, TICK_HZ);
         assert_eq!(stats.missed_ticks, 0);
         seen
     }
@@ -1461,13 +1456,13 @@ mod dig {
         println!(
             "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
              {} ignored ({} held, denied {:?}); edits shown in the slowest replica {}; {busiest} kbit/s to the \
-             busiest; tick work {}; off-tick work {}; inputs applied after {applied_after}; inputs late {}, \
+             busiest; {}; off-tick work {}; inputs applied after {applied_after}; inputs late {}, \
              refused {}; {} missed ticks",
             stats.builds_ignored(),
             stats.builds_held,
             stats.denials().filter(|&(_, denied)| denied > 0).collect::<Vec<_>>(),
             slowest_shown.expect("players"),
-            stats.busy,
+            tick_busy(&stats),
             stats.world_work,
             stats.inputs_late,
             stats.inputs_refused,
@@ -1476,7 +1471,7 @@ mod dig {
         // A build is aimed in the world as the edits heard make it, so most apply; the others found
         // a voxel another player changed first, or came late, to a player since moved.
         assert!(applied * 4 >= sent * 3, "of {sent} builds only {applied} changed the world");
-        assert!(stats.busy.percentile(0.99) <= TICK_P99_LIMIT, "tick p99 is {}", stats.busy);
+        assert_tick_budget(&stats, TICK_HZ);
         assert!(busiest <= BURST_KBIT_LIMIT, "building costs {busiest} kbit/s to a player");
         assert_eq!(stats.missed_ticks, 0);
     }

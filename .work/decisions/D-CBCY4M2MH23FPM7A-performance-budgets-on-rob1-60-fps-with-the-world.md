@@ -7,6 +7,9 @@ read_if:
 refs:
   - capi/src/timings.rs
   - scripts/frame.sh
+  - core/src/thread_cpu.rs#used
+  - server/src/stats.rs#ServerStats
+  - server/tests/support/mod.rs#assert_tick_budget
 ---
 
 # D-CBCY4M2MH23FPM7A Performance budgets on rob1: 60 fps with the world rendered at 720p

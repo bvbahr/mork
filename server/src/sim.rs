@@ -17,6 +17,7 @@ use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerContent};
 use mork_core::movement::{ActorState, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
+use mork_core::thread_cpu;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
@@ -420,10 +421,13 @@ impl Sim {
                 continue;
             }
             let (tick, lateness) = clock.begin(started);
+            let cpu_started = thread_cpu::used();
             self.run_tick(shared, tick);
+            let cpu_finished = thread_cpu::used();
             let finished = Instant::now();
             let missed = clock.end(finished);
-            shared.stats.record_tick(lateness, finished - started, missed);
+            let busy_cpu = cpu_finished.zip(cpu_started).and_then(|(finished, started)| finished.checked_sub(started));
+            shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
         }
     }
 

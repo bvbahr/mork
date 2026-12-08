@@ -135,3 +135,8 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 The inline pass at eed9da3 (review-overarching-2026-12-08d.md) was not an overarching review under the rule (Fable reviewers, read-only); merges are counted from 55ec36f; review 4 is at 5bafd87 and the count restarts there.
 - 2026-12-08 overarching review 4's code comment fixes: the doll's ignored mob calls, set_motion's argument errors, figures.json's clip choice, the plan cites gone from the doll tests, the airborne hold, the trimmed manifest's sizes, the frame runs that share frames.sh
 - 2026-12-08 drive: overarching review 4 at 5bafd87 (review-overarching-2026-12-08e.md); merge count restarts
+- 2026-12-08 drive: merge 1 of 3 since the review at 5bafd87 (task/suite-stamp: wait-quiet, failures judged); its judged rob1 run starts
+- 2026-12-08 drive: overarching-4 answered (standing-key, dolls, judge-overruns, keep-both); started task/pitch (U-5RFFBTIRJM24MQII) and task/tick-waits (U-B4CUBGCUFJLCADF7)
+- 2026-12-08 drive: deploy to localhost waits on the owner running $(dert shelf)/drive-calls/deploy-key-setup.sh (standing key, Fable-reviewed); until then rob1 runs go through local flock runs, not deploy
+- 2026-12-08 drive: merge 2 of 3 since the review at 5bafd87 (task/tick-cpu, 2b8620b, CI 48163493529 on the merged result); its harvest carried to L-2F3F, B-LCRK, B-5MJ6, B-2FX4; its S2 rob1 release run of the join tests is running
+- 2026-12-08 drive: deploy to localhost works again: the owner ran deploy-key-setup.sh (agent1's standing key ~/.ssh/mork_deploy, loopback only, restrict,pty); batch ssh localhost verified
