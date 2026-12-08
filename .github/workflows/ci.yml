@@ -28,8 +28,10 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min); 2.4× the slowest warm one (9.6 min).
-    timeout-minutes: 23
+    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min) with the scenes and the
+    # shots' upload added since (0.75 min, run 48155309428); 2.4× the slowest warm run, that one
+    # (9.8 min).
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System packages
@@ -41,8 +43,11 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           github_token: ${{ github.token }}
-      - name: Locate the cargo target
-        run: echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
+      # The run folder is scripts/env.sh's run_dir, which the shots are kept from.
+      - name: Locate the cargo target and the run folder
+        run: |
+          echo "CARGO_TARGET_RELATIVE=$(realpath -m --relative-to="$PWD" "$(mise exec -- printenv CARGO_TARGET_DIR)")" >> "$GITHUB_ENV"
+          echo "RUN_DIR=$(mise exec -- printenv MORK_OUT)/run" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
@@ -78,15 +83,15 @@ jobs:
           MORK_SOFTWARE_RENDER: "1"
       - name: Pinned assets
         run: mise run assets -- --remote
-      # Every shot the job drew, a failed run's too: each PNG under the run folder (scripts/env.sh's
-      # run_dir), so a step that writes its shots there has them kept without changing this one.
-      # scripts/ci-shots.sh fetches them.
+      # Every shot the job drew, a failed run's too: each PNG under the run folder, laid out as there,
+      # so a step that writes its shots there has them kept without changing this one.
+      # scripts/ci-shots.sh fetches them. A job that stopped before the run folder was located keeps none.
       - name: Keep the shots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.RUN_DIR != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shots-${{ github.job }}
-          path: ${{ env.MORK_BUILD }}/*/run/**/*.png
+          path: ${{ env.RUN_DIR }}/**/*.png
           if-no-files-found: warn
           retention-days: 7
           # PNGs are compressed already.

@@ -34,10 +34,14 @@ scenario and the crowd in the suite itself (B-ZMJ5UBTQ43G7MLIE); the windows job
 - Timeouts follow the rule above `jobs:` in ci.yml (L-KOS7KNWLXVIYVDF3).
 
 ## Next
-Push, dispatch ci.yml, read the added steps' time and re-set the linux timeout; fetch the run's shots with ci-shots.sh.
+Dispatch ci.yml on the artifact rooted at the run folder and fetch its shots with ci-shots.sh.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Run 48155309428 (https://github.com/roobie/mork/actions/runs/48155309428), green on linux and windows, warm:
+  Scenes 43 s (doll-close, 165 frames, 4 untimed; crowd 30 actors, 296 frames, 4 untimed; llvmpipe under Xvfb),
+  Keep the shots 2 s, 28 PNGs. The linux job took 9.8 min. The upload's root was the build folder, so every
+  path carried the checkout's hash folder; the next commit roots it at the run folder.
+- Timeout: linux 23 → 24 min, the cold bound (1.5 × (14.9 + 0.75) min); 2× the warm run is 19.6 min.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
