@@ -468,7 +468,7 @@ struct Within {
     /// voxel.
     chunks: u32,
     near: u32,
-    /// The next chunk of the view distance to look at: its ring around the centre, and its place
+    /// The next chunk of the view distance to check: its ring around the centre, and its place
     /// in the part of the view distance that ring bounds.
     ring: i32,
     at: i32,
@@ -597,9 +597,9 @@ pub struct Tables<'a> {
     /// The heights the server's edits made of each column's tops, by the column's record; the
     /// copy that is the replica's own, which a job is given a copy of when it is requested.
     heights: &'a mut [Heights],
-    /// Entries that may be due a mesh, looked at once those listed before them are; each at most once.
+    /// Entries that may be due a mesh, checked once those listed before them are; each at most once.
     to_mesh: Stack<'a, u32>,
-    /// The entries being looked at for a mesh, which were `to_mesh` when the look at them began.
+    /// The entries being checked for a mesh, which were `to_mesh` when the check of them began.
     meshing: Stack<'a, u32>,
     /// Entries and column records whose work found no slot or no room in a queue, to be tried again.
     retry_entries: Worklist<'a>,
@@ -658,11 +658,11 @@ pub struct Replica {
     /// How many times the held volume has been centred anew, which names the recentring after
     /// which each entry was last counted.
     recentrings: u32,
-    /// The entry looked at next once the held volume is centred anew, and how many are left to
-    /// look at: each is looked at once after the last recentring, a bounded few each pump.
-    next_held_look: usize,
-    held_looks_left: usize,
-    /// The next of `meshing` to look at.
+    /// The entry checked next once the held volume is centred anew, and how many are left to
+    /// check: each is checked once after the last recentring, a bounded few each pump.
+    next_held_check: usize,
+    held_checks_left: usize,
+    /// The next of `meshing` to check.
     next_to_mesh: usize,
     /// Pages were given back since a mesh last found none.
     pages_freed: bool,
@@ -706,8 +706,8 @@ impl Replica {
             limits,
             within: None,
             recentrings: 0,
-            next_held_look: 0,
-            held_looks_left: 0,
+            next_held_check: 0,
+            held_checks_left: 0,
             next_to_mesh: 0,
             pages_freed: false,
             dying_columns: 0,
@@ -719,7 +719,7 @@ impl Replica {
 
     /// What the replica holds and has done. What is within the view distance is counted as chunks
     /// change, and from none again over the pumps after the held volume is centred anew, as each
-    /// chunk is looked at: it is never more than what is within it.
+    /// chunk is checked: it is never more than what is within it.
     pub fn stats(&self) -> MorkWorldStats {
         let (view_distance_chunks, near_chunks) = self.within.map_or((0, 0), |within| (within.chunks, within.near));
         MorkWorldStats {
@@ -873,30 +873,30 @@ impl Replica {
         let chunks = centre.chunks_in_world_around(horizontal, vertical);
         let near = centre.chunks_in_world_around(near(horizontal), near(vertical));
         self.within = Some(Within { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0 });
-        // Each entry's count is of the centre before until it is looked at.
+        // Each entry's count is of the centre before until it is checked.
         self.recentrings = self.recentrings.wrapping_add(1);
         let stats = &mut self.stats;
         (stats.view_distance_resident, stats.view_distance_meshed, stats.near_resident, stats.near_meshed) =
             (0, 0, 0, 0);
-        self.held_looks_left = self.tables.entries.len();
+        self.held_checks_left = self.tables.entries.len();
         Ok(())
     }
 
-    /// Looks at the next of the chunks held since the held volume was centred anew, as many as a
+    /// Checks the next of the chunks held since the held volume was centred anew, as many as a
     /// pump may: each is meshed at the level its distance from the centre keeps it at, and counted
     /// in what is within the view distance.
-    fn look_again(&mut self) {
+    fn check_again(&mut self) {
         let Some(within) = self.within else { return };
-        let looks = self.held_looks_left.min(self.limits.held_looks as usize);
-        for _ in 0..looks {
-            let index = self.next_held_look;
-            self.next_held_look = (index + 1) % self.tables.entries.len();
+        let checks = self.held_checks_left.min(self.limits.held_checks as usize);
+        for _ in 0..checks {
+            let index = self.next_held_check;
+            self.next_held_check = (index + 1) % self.tables.entries.len();
             if self.tables.places[index].is_some() {
                 self.relevel(&within, index);
                 self.recount(index);
             }
         }
-        self.held_looks_left -= looks;
+        self.held_checks_left -= checks;
     }
 
     /// The chunk at `index` is due a mesh if its mesh is of another level than `within`
@@ -922,11 +922,11 @@ impl Replica {
     /// it not yet wanted, and makes room for them by letting go the chunk farthest outside it.
     fn follow_view_distance(&mut self) {
         let Some(mut within) = self.within else { return };
-        let (mut changes, mut looks) = (0, 0);
+        let (mut changes, mut checks) = (0, 0);
         let mut outside = None;
-        while changes < self.limits.held_changes && looks < self.limits.view_distance_looks {
+        while changes < self.limits.held_changes && checks < self.limits.view_distance_checks {
             let Some(pos) = within.next() else { break };
-            looks += 1;
+            checks += 1;
             if !pos.in_world() || self.entry_of(pos).is_some() {
                 continue;
             }
@@ -940,7 +940,7 @@ impl Replica {
                     if room_is_coming {
                         break;
                     }
-                    // Nothing comes outside the view distance while it is followed, so one look
+                    // Nothing comes outside the view distance while it is followed, so one scan
                     // finds all the chunks this pump may let go.
                     let outside = outside.get_or_insert_with(|| self.farthest_outside(&within));
                     let Some(farthest) = outside.pop() else { break };
@@ -1444,7 +1444,7 @@ impl Replica {
         self.try_again();
         self.wake_out_of_pages();
         self.follow_view_distance();
-        self.look_again();
+        self.check_again();
         self.mesh_listed();
     }
 
@@ -1476,8 +1476,8 @@ impl Replica {
         }
     }
 
-    /// Looks at the entries listed for a mesh, as many as a pump may, oldest list first. Those
-    /// listed while a list is looked at wait for it to end, so none waits behind later ones.
+    /// Checks the entries listed for a mesh, as many as a pump may, oldest list first. Those
+    /// listed while a list is checked wait for it to end, so none waits behind later ones.
     fn mesh_listed(&mut self) {
         if self.next_to_mesh == self.tables.meshing.len() {
             // The two lists trade places, each keeping the capacity it was made with.
@@ -1485,7 +1485,7 @@ impl Replica {
             std::mem::swap(&mut self.tables.to_mesh, &mut self.tables.meshing);
             self.next_to_mesh = 0;
         }
-        for _ in 0..self.limits.mesh_looks {
+        for _ in 0..self.limits.mesh_checks {
             // In the order listed, which is nearest first as the held volume fills.
             let Some(&index) = self.tables.meshing.as_slice().get(self.next_to_mesh) else { break };
             self.next_to_mesh += 1;
@@ -1499,7 +1499,7 @@ impl Replica {
         }
     }
 
-    /// Lists an entry to be looked at for a mesh.
+    /// Lists an entry to be checked for a mesh.
     fn list(&mut self, index: u32) {
         if !std::mem::replace(&mut self.tables.entries[index as usize].drawing.listed, true) {
             self.tables.to_mesh.push(index);
@@ -1673,7 +1673,7 @@ impl Replica {
 
     /// The tops of a column were found, and moved among the heights `changed`: the held chunks it
     /// lights are due a new mesh if light from a moved top can reach them, which it does for as
-    /// far as it floods, and those that waited for tops are looked at again.
+    /// far as it floods, and those that waited for tops are checked again.
     fn relight(&mut self, column: u32, changed: TopsChanged) {
         let reach = i32::from(MAX_LIGHT);
         let relit = (!changed.is_none())
@@ -2062,7 +2062,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_that_waited_for_tops_is_looked_at_once_its_column_has_them() {
+    fn a_chunk_that_waited_for_tops_is_checked_once_its_column_has_them() {
         let mut replica = replica();
         hold(&mut replica, 0, 0, &[0, 1]);
         let waiting = replica.entry_of(ORIGIN).expect("held");
@@ -2077,21 +2077,21 @@ mod tests {
     #[test]
     fn the_view_distance_counts_what_it_holds_a_bounded_few_chunks_a_pump_after_it_moves() {
         let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
-        replica.limits.held_looks = 2;
+        replica.limits.held_checks = 2;
         hold(&mut replica, 0, 0, &[-1, 0, 1]);
         replica.look_from(ORIGIN, MorkViewDistance::cube(1)).expect("the view distance fits");
-        assert_eq!(replica.stats().view_distance_resident, 0, "moving the view distance looks at no chunk");
+        assert_eq!(replica.stats().view_distance_resident, 0, "moving the view distance checks no chunk");
         let mut pumps = 0;
         while replica.stats().view_distance_resident < 3 {
             replica.advance();
             pumps += 1;
         }
-        assert!(pumps > 1, "two entries a pump are looked at");
+        assert!(pumps > 1, "two entries a pump are checked");
         let rest = replica.tables.entries.len().div_ceil(2);
         for _ in 0..rest {
             replica.advance();
         }
-        assert_eq!(replica.held_looks_left, 0, "each entry is looked at once after the recentring");
+        assert_eq!(replica.held_checks_left, 0, "each entry is checked once after the recentring");
         assert_eq!((replica.stats().view_distance_resident, replica.stats().near_resident), (3, 3));
     }
 
@@ -2132,7 +2132,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_that_waited_for_one_let_go_is_looked_at_again() {
+    fn a_chunk_that_waited_for_one_let_go_is_checked_again() {
         let mut replica = replica();
         hold(&mut replica, 0, 0, &[0]);
         replica.tables.entries[0].drawing.due = true;

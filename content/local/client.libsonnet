@@ -19,9 +19,9 @@ local ids = import '../packs.libsonnet';
     "events": 256,
     "completions": 256,
     "held_changes": 128,
-    "view_distance_looks": 4096,
-    "held_looks": 4096,
-    "mesh_looks": 512,
+    "view_distance_checks": 4096,
+    "held_checks": 4096,
+    "mesh_checks": 512,
     "retries": 256
   }
 }
