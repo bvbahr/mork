@@ -21,7 +21,8 @@ slice closes on the interim jump and place motions of section 1 (criterion 2); m
 fall under the limit before they start, then judge as now.
 
 Settled, avatar-inline sheet (2026-12-08): typed per-kind clip content and the scoped D-BRIC amendment after
-sol-6 review. The standing crowd shot needs a closer isolated replacement; it is not assembly acceptance.
+sol-6 review. The closer shot is delivered; the assembly judgement is on the standing-close sheet (answered: changes,
+proportions against the terrain; doll-mesh follows it up).
 
 ## 0. What the player doll is, and what that means for the core
 
@@ -93,7 +94,6 @@ hardcoded production map. Do not duplicate asset frames, speeds or strides, or i
 The schema must reject unknown/missing entries and roles; resolution must check selected names, rigs and clip kinds.
 Gaits must be nonempty, bounded by the playback mechanism, unique, and strictly ordered by distinct positive speeds;
 positive stride and looping metadata come from the assets. Parsing and cross-file resolution need failure tests.
-These are implementation requirements, not a claim that today's loader enforces all of them.
 
 D-BRIC retains reference role selection for mobs and permits validated per-kind content selection for dolls.
 Primitive doll fixtures remain; mob fixtures do not prove doll selection or playback orchestration, which need
@@ -168,10 +168,10 @@ pitch.**
   eye is the bust's anchors, `eye_left`/`eye_right` in `things/player_bust.model.json`: [±0.036, 0.870, 0.102] in the
   bust frame, so standing 0.838 + 0.870 = **1.708 m**, 0.097 m ahead of the head joint. The core reads the midpoint of
   those anchors, seated on the head bone at rest; skelly-assets 499 asks for the eye in the rig export.
-- **Eye height: 1.708 m (owner).** It lands in `content/packs/mork.body.libsonnet`, the player kind's
-  `habitus.eye_height`, 1.6 → 1.708, in task 2's commit that draws the player kind as the doll (`model:
-  'skelly.body/player'`), together with its check. Not sooner: the value is the doll's, and a number copied from it
-  with nothing holding the two together is the drift PILLARS forbids. The test set's player
+- **Eye height: 1.708 m (owner).** It is in `content/packs/mork.body.libsonnet`, the player kind's
+  `habitus.eye_height`, set from 1.6 by task 2's commit that draws the player kind as the doll (`model:
+  'skelly.body/player'`), together with its check. The value is the doll's, and the check holds the two together: a
+  number copied from it with nothing holding them is the drift PILLARS forbids. The test set's player
   (`content/packs/mork.test.libsonnet`) keeps 1.6: it is drawn as the shambler, and tuning the base set moves no
   pinned test (D-4YGMDV6C6WHJW46H). What follows from the change: the camera (`camera_on_player` with
   `MorkSettings::habitus`), the reach measured from the eyes on both peers (`core/src/build.rs`), the full digest
@@ -266,7 +266,6 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 
 - The assembler reads thing-format GLBs (node chains, mirrored sites, materials), new to mork; seat errors are
   subtle. The bind-box check and shots catch them.
-- No reference may pose the doll; then its path rests on mork's own tests.
 - Reading the manifest at content load costs load time; it is parsed once, for the fields a kind needs.
 - Missing clips leave jump and place weak until skelly-assets ships them.
 - `walk_speed` 5 m/s is faster than the run is drawn for (4 m/s): feet stay planted but the cadence is quick.
@@ -274,8 +273,8 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 
 ## For the owner
 
-Clip selection is approved as typed content (section 1). Provide the requested closer isolated standing-doll shot;
-assembly judgement remains open.
+Clip selection is approved as typed content (section 1). The closer shot is delivered; the assembly judgement is on
+the standing-close sheet (answered: changes, proportions against the terrain; doll-mesh follows it up).
 The box stays 1.8 m and criterion 2 permits interim motions, per the owner's overarching-2 answers.
 To judge in play (task 7): no head bob, cadence at 5 m/s, look-down lean, strafing legs; shots of first person (ahead,
 down, walking, digging, placing) and of another player idle, walking, running, airborne, digging, placing.

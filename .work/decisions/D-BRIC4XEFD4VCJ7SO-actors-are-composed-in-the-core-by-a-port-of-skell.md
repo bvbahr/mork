@@ -9,7 +9,8 @@ refs:
   - core/src/actors/compose.rs
   - client/src/actors_render.c#actors_render_draw
   - tools/fixtures/gen.mjs
-  - core/src/actors/doll.rs#RoleMap
+  - core/src/content/figures.rs#RoleMap
+  - core/src/content/figures.rs#FiguresContent
   - core/src/content/mod.rs#Local
 ---
 

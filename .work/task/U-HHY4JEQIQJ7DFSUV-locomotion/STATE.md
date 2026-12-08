@@ -17,14 +17,14 @@ A doll moves by its gaits: the derived motion (actors::motion::Motion) replaces 
 
 ## Scope
 In: replicated-state motion input, table/remotes integration, doll gaits, airborne hold, lower-body turn and reverse; deterministic replica tests and scripted multi-client evidence.
-Out: pitch, action, first-person anchoring, and selecting the unresolved doll clip-map source.
+Out: pitch, action, first-person anchoring.
 
 ## Context & constraints
-The assembled doll and loader are on main. Keep one actor table and one motion input for dolls and mobs. The owner approved typed per-kind clip content on avatar-inline; its implementation belongs to doll-load, while source-independent mechanisms and transport-to-table tests advance here. Work is inline in mork2; do not use the copied worktrees pointing at mork.
+One table, one motion input; clip selection is figures.json; work is in mork.
 
 
 ## Next
-Merged to main (merge 3 of 3 since review 3). Open: shots from a second client: a scripted walker driving a player while a windowed watcher draws it, made on CI once task/ci-shots keeps CI's shots as artifacts (see Harvest).
+Merged to main (merge 3 of 3 since review 3). Open: shots from a second client: a scripted walker driving a player while a windowed watcher draws it, made on CI once task/ci-shots keeps CI's shots as artifacts (B-CIRWSNYZCCMJIJB7).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,7 +52,7 @@ Merged to main (merge 3 of 3 since review 3). Open: shots from a second client: 
 -->
 - [ ] perf: source-independent motion is fixed-size and allocation-free; actor-table allocation test passes. Per-frame travel uses stored velocity instead of facing trigonometry; horizontal speed uses hypot. No judged CPU/GPU timings claimed for this increment. Remaining gait/turn/airborne layers and eight-player measurement stay open under this task and slice step 7.
 - [ ] perf: gait selection is a slice search and uses existing scratch poses, with no new per-frame allocation or table. Interior speed blends add sampling/slerp work; endpoint gaits avoid the second sample. No timings claimed; allocation tests run in CI and the slice's eight-player rob1 measurements remain required (formal deploy currently blocked by localhost SSH authentication).
-- [ ] backlog: a shot script where a scripted walker (the scenario's inputs) drives a player while a windowed client watches it and shoots viewpoints: the second-client visual evidence for this step and for slice step 7.
+- [x] backlog: a shot script where a scripted walker (the scenario's inputs) drives a player while a windowed client watches it and shoots viewpoints: the second-client visual evidence for this step and for slice step 7 → a note on B-CIRWSNYZCCMJIJB7
 - [ ] perf: a doll in the air samples one more clip and blends once more (one slerp pass per bone); the lower-body turn is two matrix products per doll. No per-frame allocation; no timings claimed. Measure with the slice's eight-player run on rob1.
 - [ ] decision: the lower-body turn checks its limit once, at load, against the counter bone's twist, so locomotion adds no runtime joint-limit layer to layers.rs and leaves the rig's `pronates` unread; whichever layer first clamps to joint limits at runtime handles pronation.
 
@@ -62,3 +62,4 @@ Merged to main (merge 3 of 3 since review 3). Open: shots from a second client: 
 - 2026-12-08 airborne hold, lower-body turn/reverse, figure-state variant, multi-client scenario
 - 2026-12-08 Fable review fixes after merging main
 - 2026-12-08 merged to main after Fable review and fixes; CI 48156511525 green
+- 2026-12-08 overarching review 4: Context brought up to main; the shot script folded into B-CIRWSNYZCCMJIJB7

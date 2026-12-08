@@ -132,3 +132,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: the owner chose this session as mork's only driver (drive-calls/2026-12-08-two-drivers); merged the other session's main (a17a8d2): doll clips from figures.json, doll-load closed, motion input; review 4 of the other session is review-overarching-2026-12-08d.md
 - 2026-12-08 drive: started coders on naming-calls (renames), tick-cpu (U-GPEZZEPWABPVJMLV), suite-stamp (wait-quiet, B-W5FF) and ci-shots (U-SPHKEASSB66ULI27); locomotion in Fable review
 - 2026-12-08 drive: merge 3 of 3 since the review at 55ec36f (task/locomotion); overarching review 4 starts
+- 2026-12-08 The inline pass at eed9da3 (review-overarching-2026-12-08d.md) was not an overarching review under the rule (Fable reviewers, read-only); merges are counted from 55ec36f; review 4 is at 5bafd87 and the count restarts there.
