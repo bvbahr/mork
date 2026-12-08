@@ -14,19 +14,17 @@ The settled rulings are decision records; `dev-proc find` routes to them. The sh
   rendering, audio, UI and input. Single-player is the server as a child process on loopback (D-B55FU43Y54ZJ5EEM).
 - **State is truth, events are hints.** Versioned state per subject, an ordered event fast path, a refetch
   on any gap. Derived data (light, meshes, untouched terrain) is never networked or saved.
-- **Bounded by construction.** Pools are sized at startup from declared capacities (estimate + N%,
-  clamped to a share of system memory) and frozen after content loads. Exhaustion is a visible refusal.
+- **Bounded by construction.** Everything mork owns lives in blocks sized exactly from declared capacities
+  and the loaded content, and frozen once filled (D-PSG42SGCEEZ762OS, D-VJ4AJBXXRDPTBKNA); third-party heap
+  is a named exception. Exhaustion is a visible refusal.
 - **Data drives everything that is not mechanism.** Light emitters, loot odds, GameTimeFactor, spawn
   kits and capacities are content or config values.
 
 ## Alternatives considered
-Recorded in the decision records together with their rulings. The survey material is in `riff/` beside
-this file.
+Recorded in the decision records together with their rulings. The founding survey material was in `riff/`
+beside this file until the records sweep of 2026-12-08 deleted it; git keeps it.
 
 ## Risks & open questions
-- Skylight across cubic chunks: the known hard problem. Spike it early (milestone `founding-spikes`).
-- Chunk size: 16³ or 32³, decided by measurement on turd1. The owner leans 16³.
-- Prediction scope (own movement, block placement, held items): decided by a spike and measurement.
-- Snapshot rates per entity priority: measured with hundreds of actors.
-- The cbindgen boundary: how wide the C ↔ Rust surface gets, and how often it changes.
-- C client discipline: arenas and pools, warnings as errors, sanitizers, clang-tidy, and the build tool (CMake, Meson, or `zig cc` purely as a C cross-compiler).
+Skylight, the chunk size, the build tool and the C client's discipline are settled in decision records. Still open:
+- Prediction scope beyond own movement (block placement, held items): decided by a spike and measurement.
+- Snapshot rates per actor priority: measured with hundreds of actors (horde).
