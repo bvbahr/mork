@@ -9,6 +9,7 @@
 
 #include "actors_scene.h"
 #include "camera.h"
+#include "crash_log.h"
 #include "dig.h"
 #include "gpu.h"
 #include "launch.h"
@@ -119,13 +120,15 @@ static void init(void)
     sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
     gpu_report();
     gpu_timer_init();
-    if (!host_open(&app.host, &app.options, &app.settings)) {
-        sapp_quit();
-        return;
-    }
+    /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options)) {
         app.ui_failed = true;
         sapp_quit();
+        return;
+    }
+    HostFailure failure;
+    if (!host_open(&app.host, &app.options, &app.settings, &failure)) {
+        ui_window_show_not_started(&app.ui, &failure, app.options.identity_dir);
         return;
     }
     if (!open_world()) {
@@ -361,9 +364,12 @@ static bool save_ui_shot(void)
 }
 
 /* Whether the client has shown all it was asked to: the visit, and every view when their shots are
-   wanted and the visit came to them. */
+   wanted and the visit came to them; or why it did not start, when it did not. */
 static bool shown(void)
 {
+    if (app.host.core == nullptr) {
+        return ui_window_settled(&app.ui);
+    }
     bool views_flown = app.options.view_shots_dir == nullptr || !app.world || !app.visit.ok
                     || camera_path_done(&app.path);
     return visit_done(&app.visit) && views_flown && ui_window_settled(&app.ui);
@@ -417,9 +423,54 @@ static void event(const sapp_event *event)
     dig_event(event);
 }
 
+/* The shots the command line asked for that this frame shows: the view whose hold ended with it,
+   or -1, the UI's screen as a click presses its button, and the last frame, once all is shown. */
+static void take_shots(int32_t view_ended)
+{
+    if (view_ended >= 0 && app.options.view_shots_dir != nullptr && !save_view_shot(view_ended)) {
+        app.shot_failed = true;
+        sapp_request_quit();
+    }
+    if (app.ui.pressing && app.options.ui_shots_dir != nullptr && !save_ui_shot()) {
+        app.shot_failed = true;
+        sapp_request_quit();
+    }
+    if (shown() && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
+        if (!shot_save(app.options.shot_path, sapp_width(), sapp_height())) {
+            app.shot_failed = true;
+            fprintf(stderr, "the shot failed\n");
+        }
+        sapp_request_quit();
+    }
+}
+
+/* A frame of the client whose core did not start: the UI's screen that says why, over the
+   letterbox's colour, until the player quits: it is all they may ask for, as there is no visit. */
+static void not_started_frame(void)
+{
+    if (ui_window_update(&app.ui, nullptr, nullptr) == UI_INTENT_QUIT) {
+        act(UI_INTENT_QUIT);
+    }
+    const float *letterbox = app.settings.view.letterbox_colour;
+    sg_begin_pass(&(sg_pass){
+        .action.colors[0] = { .load_action = SG_LOADACTION_CLEAR,
+                              .clear_value = { letterbox[0], letterbox[1], letterbox[2], 1.0f } },
+        .swapchain = sglue_swapchain(),
+        .label = "window pass",
+    });
+    ui_window_draw(&app.ui);
+    sg_end_pass();
+    take_shots(-1);
+    sg_commit();
+}
+
 static void frame(void)
 {
-    if (app.host.core == nullptr || app.actors_failed || app.world_failed || app.ui_failed) {
+    if (app.actors_failed || app.world_failed || app.ui_failed) {
+        return;
+    }
+    if (app.host.core == nullptr) {
+        not_started_frame();
         return;
     }
     /* The scopes count the main thread's CPU, as the budget does: the driver makes a frame wait
@@ -510,21 +561,7 @@ static void frame(void)
     gpu_span_end(GPU_SPAN_FRAME);
     gpu_timer_end();
 
-    if (view_ended >= 0 && app.options.view_shots_dir != nullptr && !save_view_shot(view_ended)) {
-        app.shot_failed = true;
-        sapp_request_quit();
-    }
-    if (app.ui.pressing && app.options.ui_shots_dir != nullptr && !save_ui_shot()) {
-        app.shot_failed = true;
-        sapp_request_quit();
-    }
-    if (shown() && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
-        if (!shot_save(app.options.shot_path, sapp_width(), sapp_height())) {
-            app.shot_failed = true;
-            fprintf(stderr, "the shot failed\n");
-        }
-        sapp_request_quit();
-    }
+    take_shots(view_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
 }
@@ -564,6 +601,7 @@ sapp_desc sokol_main(int argc, char *argv[])
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }
+    crash_log_install(app.options.crash_log);
     /* The window opens before init runs, so its size is read from the content here. */
     if (!settings_load(&app.options, &app.settings)) {
         exit(1);

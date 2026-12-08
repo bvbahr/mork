@@ -8,7 +8,6 @@
 #include "platform.h"
 #include "report.h"
 
-constexpr size_t REASON_CAPACITY = 256;
 
 static bool refused(MorkResult result, const char *what)
 {

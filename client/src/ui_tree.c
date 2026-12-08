@@ -251,6 +251,11 @@ static bool append_label(Walk *w, Bytes label, size_t max, const char *placehold
     return n > 0 ? append(w, clean, n) : append(w, placeholder, strlen(placeholder));
 }
 
+size_t ui_tree_line_fits(const char *text, size_t length)
+{
+    return length <= UI_LIST_MAX_LINE ? length : trim_partial_utf8(text, UI_LIST_MAX_LINE);
+}
+
 /* Appends a line of text, cut to the line limit with an ellipsis. */
 static bool append_line(Walk *w, Bytes text)
 {

@@ -1,6 +1,7 @@
 #ifndef MORK_CLIENT_UI_TREE_H
 #define MORK_CLIENT_UI_TREE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "lua.h"
@@ -55,5 +56,9 @@ extern const char *const UI_NODE_TAGS[UI_NODE_KINDS];
 
 /* Builds the tree at stack index `tree` of `L` into `out`. */
 void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, UiDrawList *out);
+
+/* How much of the `length` bytes of `text` one text node draws whole, uncut: all of them when they
+   fit in a line, else the most that do and end on a whole UTF-8 character. */
+size_t ui_tree_line_fits(const char *text, size_t length);
 
 #endif
