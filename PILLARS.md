@@ -47,9 +47,9 @@ readers act on it. So code, tests and types hold what and how, and prose holds o
 - Replace superseded text; do not append amendments to it.
 - Generated artifacts are never committed, so they cannot be stale.
 - Where two files must agree, a test says so.
-- A branch keeps its own unit's records current in the same commits as its change, and the lead
-  keeps the rest of `.work/` (`AGENTS.md`); a unit's records are deleted when it finishes, and what
-  lasts is a decision or a learning.
+- A branch keeps its own unit's documents current in the same commits as its change, and the lead
+  keeps the records and the rest of `.work/` on main (`AGENTS.md`); a unit's documents are deleted
+  when it finishes, and what lasts is a decision or a learning.
 
 ## The core's C API is a contract
 
@@ -59,8 +59,8 @@ An error is a result the C compiler makes the caller look at, because an error n
 turns into a crash somewhere else (`capi/cbindgen.toml`, checked by `scripts/header.sh` and
 `scripts/lint-c.sh`). Output is written only when a call succeeds, so a caller can never act on
 half a result; the one exception is `why`, the reason a call gives, which every return writes.
-Everything from C is checked before Rust believes it: a value Rust's types forbid
-is undefined behaviour, not an error, so a flag crosses as a byte, 0 or 1, never as a `bool`.
+Everything from C is checked before Rust believes it: a value Rust's types forbid is undefined
+behaviour, not an error, so a flag crosses as a byte, 0 or 1, never as a `bool`.
 
 The client asks and the core answers. The core never calls back, lends the client nothing but
 views into the blocks the client lent it, and aborts on a panic, because a core whose state is
@@ -101,8 +101,7 @@ A suite that is long is run less, so the suite has a budget that counts the test
 before them. A time means something only beside the load it ran under, so the whole suite is judged
 on rob1, the reference machine, at each overarching review and each milestone measure. Only a
 measured run's time is judged, and one whose conditions make its time mean nothing is void and run
-again.
-A shared runner's speed swings the software-drawn steps most, so CI's budget leaves them out and
-holds the rest, and a slow runner does not block a merge. The rule is D-4DCUEZRCVRYPM5K4's; the
-judgement is `scripts/budget.sh#budget_judge`, the budgets are in `mise.toml`. A budget is raised on
-purpose, in review, with the reason, never by drift.
+again. A shared runner's speed swings the software-drawn steps most, so CI's budget leaves them out
+and holds the rest, and a slow runner does not block a merge. The rule is D-4DCUEZRCVRYPM5K4's; the
+judgement is `scripts/budget.sh#budget_judge`, the budgets are in `mise.toml`. A budget is raised
+on purpose, in review, with the reason, never by drift.

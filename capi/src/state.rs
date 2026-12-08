@@ -470,7 +470,7 @@ pub struct MorkView {
     /// state is `Declined`.
     pub decline: MorkDecline,
     /// The server's key the player is asked about, or that ended the join; `None` until a join
-    /// meets a key to judge, and kept until the next join starts (B-FVALZ2VEDEBN2Q7K).
+    /// meets a key to judge, and kept until the next join or forget starts (B-FVALZ2VEDEBN2Q7K).
     pub trust: MorkTrust,
     /// Whether the core holds the block of a session; the client may reuse a block only when
     /// this is `Absent`.

@@ -900,9 +900,9 @@ pub unsafe extern "C" fn mork_core_look_from(
 /// `stale_after_ticks` stands still. `build`, when not null, is the block the player breaks or
 /// places as that tick begins: the server makes it of the world where its look meets the voxel
 /// from where the player stands as that tick begins and the rules allow it, and ignores it
-/// otherwise, and the chunk says which as any edit's does. One that looks nowhere or places a block that cannot be placed is
-/// `MorkResult_BadArgument` here. The input's sequence number is stored in `seq`, and the view's
-/// player says what became of it.
+/// otherwise, and the chunk says which as any edit's does. One that looks nowhere or places a
+/// block that cannot be placed is `MorkResult_BadArgument` here. The input's sequence number is
+/// stored in `seq`, and the view's player says what became of it.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `build` null or valid; `seq` null or

@@ -23,8 +23,8 @@
 //! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
 //! which says all of it again. Inputs are reliable and ordered as well: they are few and small, and
 //! one that arrived out of order or not at all would be a different walk. A message is a tag byte
-//! and a body whose length the tag fixes, followed by a trailing length that some bodies state
-//! and the tag bounds (`Tag::trailing_len`).
+//! and a body whose length the tag fixes, followed by trailing bytes whose length some bodies
+//! state and the tag bounds (`Tag::trailing_len`).
 //!
 //! The protocol version travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
 //! another version is answered with `Declined`, a reason it can show, where a refused ALPN could

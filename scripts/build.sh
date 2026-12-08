@@ -5,9 +5,9 @@
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless) and `ui-test` in every variant, `client-window` (sokol) except
-# under asan, and the server's `world-test` under linux. The build also
-# records the code it was made from beside the client and the server, which the stamps of the runs
-# name (stamp.sh); a build that does not finish leaves none.
+# under asan, and the server's `world-test` under linux. The build also records the code it was
+# made from beside the client and the server, which the stamps of the runs name (stamp.sh); a build
+# that does not finish leaves none.
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}

@@ -60,8 +60,8 @@ pub struct MorkHabitus {
 /// The least a speed, an acceleration or a gravity may be: a habitus that cannot move is no content.
 const LEAST_RATE: f32 = f32::MIN_POSITIVE;
 /// The most an acceleration or a gravity may be, in metres a second each second: past it a habitus
-/// reaches the most speed any may have in well under a tenth of a second, which no player tells
-/// from at once.
+/// reaches the most speed any may have in under a tenth of a second, which no player tells from
+/// at once.
 const MAX_ACCELERATION_METRES: f32 = 1000.0;
 /// The least an actor's box may be across, and so what its radius is held to, in metres.
 const LEAST_RADIUS_METRES: f32 = 0.05;

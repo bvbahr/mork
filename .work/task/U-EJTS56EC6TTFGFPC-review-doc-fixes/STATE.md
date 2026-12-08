@@ -42,8 +42,8 @@ Top-level docs, CI and scripts:
 - [x] R1 C10: `mise-tasks/test:2` and `scripts/test.sh:2-3` list steps: cue `scripts/test.sh` instead. Done: The task's description cues scripts/test.sh; test.sh's header points at the steps below it.
 - [x] R2 B1: `PILLARS.md:104-106`, `mise.toml:45`, `.github/workflows/ci.yml:56`: CI runs the software-drawn steps; its budget leaves them out. Done: PILLARS, mise.toml and ci.yml say CI runs the drawn steps and its budget leaves them out.
 - [x] R2 B2: `mise.toml:37` "run before every commit": with the owner's ruling on PILLARS' check sentence (Next). Done: mise.toml and PILLARS: CI is the gate, the hook runs where a clone enables it.
-- [x] R2 B3: `scripts/stamp-test.sh:3-4`: the judgement voids a measured run that does not count and leaves an unmeasured one unjudged.
-- [x] R2 B4: `mise-tasks/prerequisites.tsv:32`: Xvfb also serves the suite's window steps.
+- [x] R2 B3: `scripts/stamp-test.sh:3-4`: the judgement voids a measured run that does not count and leaves an unmeasured one unjudged. Done: stamp-test.sh's header says so.
+- [x] R2 B4: `mise-tasks/prerequisites.tsv:32`: Xvfb also serves the suite's window steps. Done: its reason names both.
 
 Intent written as present fact (R1 B):
 - [x] B1: `core/src/world/light.rs:8-9`, `mesh.rs:8-10`: nothing on the server reads light yet. Done: "once it reads light"; mesh.rs: where the sim "is to" read it.
@@ -106,4 +106,10 @@ The lead's review and merge; CI on the branch is green. The owner's rulings (202
 - 2026-12-08 initialized
 - 2026-12-08 scope written from both overarching reviews (records sweep 2)
 - 2026-12-08 phase initialize → execute
-- 2026-12-08 top-level docs: the owner's rulings applied in PILLARS.md (CI is the gate and the hook is a clone's opt-in; a branch keeps its own unit's records, as AGENTS.md says; the lean-cycle paragraph trimmed to its why with a cue to `scripts/budget.sh#budget_judge` and D-4DCUEZRCVRYPM5K4, per R2 A4), with C4, R2 B1, B2 and B4
+- 2026-12-08 top-level docs: the owner's rulings applied in PILLARS.md (CI is the gate and the hook is a clone's opt-in; a branch keeps its own unit's documents, as AGENTS.md says; the lean-cycle paragraph trimmed to its why with a cue to `scripts/budget.sh#budget_judge` and D-4DCUEZRCVRYPM5K4, per R2 A4), with C4, R2 B1, B2 and B4 (86ea0ec)
+- 2026-12-08 scripts: C5, C9, C10, R2 B3, and ui-screen.sh's dead id (1988e93)
+- 2026-12-08 core: the dead ids, R2 part 1, B1, R1 E1-E21 and R2 D2-D6, C8's core reasons (8ed99a7)
+- 2026-12-08 server: the dead ids, C1's lib.rs, C8's support reason, B3, F3-F9, R2 E1-E5 (30a7968)
+- 2026-12-08 capi: C1's lib.rs sentence, C6, B4, E20's ffi.rs, F1, F2, F4, F6, F10 (5e90b9d)
+- 2026-12-08 client, content and tools: the dead ids, C7's tools/assets, B2's tools/content, B5, G1-G9, R2 F1-F4 (809aaa3); CI green on it (3a37812)
+- 2026-12-08 the Fable review approved; its fixes: PILLARS says documents where it means a branch's, MorkView.trust's doc names forget, protocol.rs's trailing bytes, three nits and four re-wrapped paragraphs
