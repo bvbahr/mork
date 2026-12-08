@@ -147,3 +147,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: owner (2026-12-09) asks each stack-retrospective friction looked into properly, and reserves every slot that frees for these four meta units before other work
 - 2026-12-09 drive: owner answered drive-calls/2026-12-09-backlog-curation: apply the curation with Fable's corrections (after review 6's fixes merge); a waiting step is 'stalled', 'held' stays the chunks; rename the near view (connect-to-near-meshed, 'the near part of the view distance', 'the whole view distance')
 - 2026-12-09 drive: overarching review 6 applied (merge 36b5990, CI 48185317826); the merge count restarts: next merge is 1 of 3 since the review at 36b5990
+- 2026-12-09 drive: merged task/backlog-curation (152 to 127 items, records only); drive: merge 1 of 3 since the review at 36b5990
