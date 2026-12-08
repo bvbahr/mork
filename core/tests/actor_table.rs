@@ -216,6 +216,35 @@ fn replicated_velocity_moves_the_actor_without_changing_its_facing() {
 }
 
 #[test]
+#[allow(clippy::cast_possible_truncation)] // authored test speed crosses the f32 movement boundary
+fn a_dolls_gait_phase_follows_distance_and_stops_advancing_airborne() {
+    let mut loaded = Loaded::new(1);
+    let (rigs, mut table) = loaded.open(1);
+    let kind = doll_kind(&rigs);
+    let Figure::Doll(doll) = rigs.kinds[kind as usize].figure else { panic!("doll kind") };
+    let speed = doll.clips.gaits.last().expect("gaits").speed_metres_per_second as f32;
+    let stride = doll.clips.gait_blend(f64::from(speed)).stride_metres();
+    let handle = table.spawn(&rigs, kind, 9, FAR, 0.0).expect("room");
+    let motion = Motion::walking(speed, 0.0, false).expect("walking");
+    table.set_motion(handle, motion).expect("live actor");
+    let dt = 0.125;
+    table.pump(&rigs, dt, FAR).expect("pumped");
+    let phase = table.input_of(&rigs, handle).expect("input").gait_phase;
+    let expected =
+        (f64::from(speed) * f64::from(dt) / stride * std::f64::consts::TAU).rem_euclid(std::f64::consts::TAU);
+    assert!((phase - expected).abs() < 1e-12);
+    let held_palette = table.palette_row(0).to_vec();
+    table.set_motion(handle, Motion { grounded: false, velocity: [0.0, 3.0, speed], ..motion }).expect("airborne");
+    table.pump(&rigs, dt, FAR).expect("pumped");
+    assert_eq!(table.input_of(&rigs, handle).expect("input").gait_phase, phase);
+    assert_eq!(table.palette_row(0), held_palette, "airborne phase stays held before its blend layer exists");
+    table.set_motion(handle, motion).expect("landed");
+    table.pump(&rigs, dt, FAR).expect("pumped");
+    let landed = (2.0 * phase).rem_euclid(std::f64::consts::TAU);
+    assert!((table.input_of(&rigs, handle).expect("input").gait_phase - landed).abs() < 1e-12);
+}
+
+#[test]
 fn a_handle_from_one_table_names_nothing_in_the_next() {
     let mut loaded = Loaded::new(2);
     let (rigs, mut first) = loaded.open(2);

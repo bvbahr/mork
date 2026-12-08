@@ -152,12 +152,21 @@ impl Actor {
             self.position = moved;
         }
         self.idle_time += dt;
-        let Figure::Mob { humanoid, stride_metres, gait_period } = &kind.figure else {
-            // A doll stands in its idle (`Doll::compose_pose`) until its own layers exist: a mob's attack and
-            // flinch are dropped, and its head target is kept but never turned toward (B-TMKXP2T44GQ4IJ27).
-            self.attack = None;
-            self.flinch_time = None;
-            return;
+        let (humanoid, stride_metres, gait_period) = match &kind.figure {
+            Figure::Doll(doll) => {
+                // The common normalised phase follows distance over the blended stride. Airborne motion
+                // keeps the phase it left the ground with; its pose blending is a separate layer.
+                if self.motion.grounded {
+                    let stride = doll.clips.gait_blend(self.motion.speed()).stride_metres();
+                    // Reduce distance first: a positive subnormal authored stride must not overflow phase.
+                    self.gait_phase = (self.gait_phase + (travelled % stride) / stride * TAU).rem_euclid(TAU);
+                }
+                // Crowd mob actions do not become doll actions (B-TMKXP2T44GQ4IJ27).
+                self.attack = None;
+                self.flinch_time = None;
+                return;
+            }
+            Figure::Mob { humanoid, stride_metres, gait_period } => (humanoid, stride_metres, gait_period),
         };
         self.gait_phase = (self.gait_phase + travelled / stride_metres * TAU) % gait_period;
         if let Some(attack) = &mut self.attack {

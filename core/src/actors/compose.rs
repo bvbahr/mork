@@ -1,5 +1,6 @@
 //! A figure's pose from its game inputs. A mob's is layered in skelly's order: the walk cross-faded into the
-//! stance idle, then the attack overlay, the head yaw, and the hit flinch. A doll's is its idle. Poses are in the
+//! stance idle, then the attack overlay, the head yaw, and the hit flinch. A doll blends its speed-authored gaits
+//! into its idle. Poses are in the
 //! actor's own frame, facing +z; `yaw_of` is the turn that puts it into the world.
 
 use std::f64::consts::PI;
@@ -170,18 +171,40 @@ impl Humanoid<'_> {
 }
 
 impl Doll<'_> {
-    /// The doll's pose: its idle, the stance's base with the oscillators over it, in `scratch`. The doll stands so
-    /// until its layers come (slice/avatar tasks 3 to 6); a mob's attack, flinch and head yaw do not reach it.
+    /// The doll's idle and speed-authored gaits, sampled at one normalised phase. The lowest gait's authored
+    /// speed is where its blend from idle completes. A mob's attack, flinch and head yaw do not reach the doll;
+    /// its own airborne, action and look layers follow separately.
     ///
     /// # Panics
     /// If the rig is larger than `scratch` was placed for.
     pub fn compose_pose<'s>(&self, input: &ActorInput, scratch: &'s mut Scratch<'_>) -> PoseRef<'s> {
         let bones = self.rig.body.bones.len();
-        let Scratch { pose, root, .. } = scratch;
+        let Scratch { pose, walk, idle, root, .. } = scratch;
         let mut pose = Pose { root: *root, rot: &mut pose[..bones] };
-        let idle = &self.clips.idle;
-        pose.copy_from(idle.base.pose());
-        apply_motion(idle.motion, &mut pose, input.idle_time.unwrap_or(0.0), input.id.map_or(input.seed, f64::from));
+        let cursor = input.gait_phase / (2.0 * PI);
+        let first = &self.clips.gaits[0];
+        if input.speed <= 0.0 {
+            self.idle_pose(input, &mut pose);
+        } else if input.speed < first.speed_metres_per_second {
+            let mut walk = Pose { root: [0.0; 3], rot: &mut walk[..bones] };
+            let mut idle = Pose { root: [0.0; 3], rot: &mut idle[..bones] };
+            sample_clip(&first.clip, cursor, &mut walk);
+            self.idle_pose(input, &mut idle);
+            blend(idle.as_ref(), walk.as_ref(), input.speed / first.speed_metres_per_second, &mut pose);
+        } else {
+            let gaits = self.clips.gait_blend(input.speed);
+            if gaits.weight <= 0.0 {
+                sample_clip(&gaits.lower.clip, cursor, &mut pose);
+            } else if gaits.weight >= 1.0 {
+                sample_clip(&gaits.upper.clip, cursor, &mut pose);
+            } else {
+                let mut lower = Pose { root: [0.0; 3], rot: &mut walk[..bones] };
+                let mut upper = Pose { root: [0.0; 3], rot: &mut idle[..bones] };
+                sample_clip(&gaits.lower.clip, cursor, &mut lower);
+                sample_clip(&gaits.upper.clip, cursor, &mut upper);
+                blend(lower.as_ref(), upper.as_ref(), gaits.weight, &mut pose);
+            }
+        }
         *root = pose.root;
         PoseRef { root: *root, rot: pose.rot }
     }
@@ -190,6 +213,12 @@ impl Doll<'_> {
     pub fn compose(&self, input: &ActorInput, scratch: &mut Scratch<'_>, out: &mut [BoneXform]) {
         let pose = self.compose_pose(input, scratch);
         forward_kinematics(&self.rig.body, pose.root, pose.rot, out);
+    }
+
+    fn idle_pose(&self, input: &ActorInput, out: &mut Pose<'_>) {
+        let idle = &self.clips.idle;
+        out.copy_from(idle.base.pose());
+        apply_motion(idle.motion, out, input.idle_time.unwrap_or(0.0), input.id.map_or(input.seed, f64::from));
     }
 }
 

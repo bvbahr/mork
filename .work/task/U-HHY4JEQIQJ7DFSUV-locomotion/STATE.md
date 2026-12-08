@@ -24,7 +24,7 @@ The assembled doll and loader are on main. Keep one actor table and one motion i
 
 
 ## Next
-Continue generic doll playback against resolved DollClips while doll-load supplies the approved typed content. The validated motion-input increment is integrated with the overarching review; this does not close locomotion. Still open: speed-paced gait blending, airborne transitions/hold, lower-body turn/reverse, scripted multi-client evidence and owner visual judgement.
+Validate the first gait increment in GitHub Actions on task/avatar-gaits-inline: speed-bracketed gait blending and distance-paced shared phase, held while airborne. Then implement the remaining airborne transitions/blends, lower-body turn/reverse and multi-client scenario/visual proof. This increment is not full locomotion acceptance; no owner answer blocks its next code work.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -32,6 +32,7 @@ Continue generic doll playback against resolved DollClips while doll-load suppli
 - Full CI at 94f1b5c passed: https://github.com/roobie/mork/actions/runs/48029928093 (Linux check/test/pinned-assets; Windows cross-build). Final core/capi all-target clippy passed, motion unit tests 5/5. These prove the input increment only; locomotion's full criteria remain open.
 - Priority-1 independent progress: replaced the stateless same-datagram replica test with capi/src/remotes/tests.rs. Two separately allocated Remotes/Table replicas with different handle generations decode the same scripted idle/walk/run/rise/apex/fall/reverse/stop stream, advance through the real receive and pump order, and compare persistent positions, inputs and palettes per frame. A lifecycle test covers id reincarnation resetting motion, own-actor exclusion and removal by an empty snapshot. Shared-lock targeted remotes tests 2/2 pass; all-target core/capi clippy passes. Pinned test inputs reused from build/110e7de7b286, current code built in mork2 target. Still not multi-client visuals or finished doll gait proof.
 - Full CI at 6897deb passed: https://github.com/roobie/mork/actions/runs/48122632829, Linux check/test/assets and Windows cross-build. Separate inline review checked the two-replica test against Actors::pump ordering, own-actor exclusion and local generational identity; no source-choice dependency or new runtime allocation. All locomotion visual/playback criteria remain open.
+- First playback increment implemented: DollClips selects neighbouring speed-authored gaits, Doll::compose_pose samples one normalized phase and blends by speed (idle below the lowest gait's authored speed), and the table advances that phase by distance over the blended stride only while grounded. No content-name branches or extra render path. Added authored-speed/midpoint pose tests and table distance/airborne-phase checks. No tests run on-host for this increment; CI is the validator. Airborne blend/transitions, turn/reverse and multi-client screenshots remain pending.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,6 +42,7 @@ Continue generic doll playback against resolved DollClips while doll-load suppli
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] perf: source-independent motion is fixed-size and allocation-free; actor-table allocation test passes. Per-frame travel uses stored velocity instead of facing trigonometry; horizontal speed uses hypot. No judged CPU/GPU timings claimed for this increment. Remaining gait/turn/airborne layers and eight-player measurement stay open under this task and slice step 7.
+- [ ] perf: gait selection is a slice search and uses existing scratch poses, with no new per-frame allocation or table. Interior speed blends add sampling/slerp work; endpoint gaits avoid the second sample. No timings claimed; allocation tests run in CI and the slice's eight-player rob1 measurements remain required (formal deploy currently blocked by localhost SSH authentication).
 
 ## Log
 - 2026-12-08 initialized

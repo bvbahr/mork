@@ -107,6 +107,33 @@ pub struct DollClips<'a> {
     pub placing: PoseClip<'a>,
 }
 
+/// The neighbouring speed-authored gaits, clamped to an endpoint outside their range.
+#[derive(Clone, Copy)]
+pub struct GaitBlend<'a> {
+    pub lower: Gait<'a>,
+    pub upper: Gait<'a>,
+    pub weight: f64,
+}
+
+impl GaitBlend<'_> {
+    pub fn stride_metres(self) -> f64 {
+        self.lower.stride_metres * (1.0 - self.weight) + self.upper.stride_metres * self.weight
+    }
+}
+
+impl<'a> DollClips<'a> {
+    /// Loading guarantees nonempty, strictly speed-ordered gaits; no search or fallback by clip name.
+    pub fn gait_blend(&self, speed: f64) -> GaitBlend<'a> {
+        let last = self.gaits.len() - 1;
+        let upper = self.gaits.partition_point(|gait| gait.speed_metres_per_second < speed).min(last);
+        let lower = upper.saturating_sub(1);
+        let (lower, upper) = (self.gaits[lower], self.gaits[upper]);
+        let width = upper.speed_metres_per_second - lower.speed_metres_per_second;
+        let weight = if width > 0.0 { ((speed - lower.speed_metres_per_second) / width).clamp(0.0, 1.0) } else { 0.0 };
+        GaitBlend { lower, upper, weight }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Doll<'a> {
     pub name: &'a str,
