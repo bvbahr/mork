@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
@@ -26,9 +27,7 @@ The visit was a timed probe in both mains: once playable and its ticks heard (co
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Address the Fable review, then CI on the branch; the owner confirms in play.
+Awaiting the owner's play at 58300c2 (shelf demo/client-manual.md, What to judge): keys keep working past 10-20 m until the window closes, and the visit ends clean. Then read the demo server's counters into Evidence, finalize and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
