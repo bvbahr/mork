@@ -426,7 +426,7 @@ impl Sim {
             let cpu_finished = thread_cpu::used();
             let finished = Instant::now();
             let missed = clock.end(finished);
-            let busy_cpu = cpu_finished.zip(cpu_started).map(|(finished, started)| finished.saturating_sub(started));
+            let busy_cpu = cpu_finished.zip(cpu_started).and_then(|(finished, started)| finished.checked_sub(started));
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
         }
     }

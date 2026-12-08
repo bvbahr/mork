@@ -29,12 +29,14 @@ use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
+use mork_core::thread_cpu;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos};
+use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
 use mork_test_support::Scratch;
 
@@ -594,6 +596,37 @@ pub fn server_content() -> ServerContent {
 /// How many of the operators' requests the content has a server take in a tick.
 pub fn desk_requests_per_tick() -> u32 {
     server_content().world.desk_requests_per_tick
+}
+
+/// The tick budget's p99 (D-CBCY4M2MH23FPM7A) for a server ticking at `tick_hz`. The budget is for
+/// the release server; a debug build is held to its period, which is what keeping its rate means.
+/// The release build `scripts/world.sh` runs is held to the budget. Either is the sim thread's CPU
+/// on a tick.
+pub fn tick_p99_limit(tick_hz: u32) -> Duration {
+    if cfg!(debug_assertions) { Duration::from_secs(1) / tick_hz } else { Duration::from_millis(8) }
+}
+
+/// The ticks' work as a report gives it: the sim thread's CPU, which the budget is judged on, and
+/// the wall clock beside it.
+pub fn tick_busy(stats: &ServerStats) -> String {
+    format!("tick busy [{}] {}, [wall] {}", thread_cpu::CLOCK, stats.busy_cpu, stats.busy_wall)
+}
+
+/// Holds the ticks' work of a server ticking at `tick_hz` to the budget, on the sim thread's CPU,
+/// which must have been read on every tick: an instrument that went quiet fails the run
+/// (D-NBONQOCRU2UWE2FN). The wall clock is reported, not judged: beside the scenario's own clients
+/// it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6), and the sim's own waits for a chunk
+/// load or the desk's lock. The budget itself is judged on rob1's Linux (D-NBONQOCRU2UWE2FN), where
+/// the thread CPU clock is fine; Windows counts it only at each scheduler tick.
+pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
+    assert_eq!(
+        stats.busy_cpu.count(),
+        stats.ticks,
+        "the sim thread's CPU went unread on some ticks: {}",
+        tick_busy(stats)
+    );
+    let (p99, limit) = (stats.busy_cpu.percentile(0.99), tick_p99_limit(tick_hz));
+    assert!(p99 <= limit, "tick p99 is {p99:?}, over {limit:?}: {}", tick_busy(stats));
 }
 
 /// A server on a free local port with the given tick rate and link conditions.

@@ -9,6 +9,7 @@ refs:
   - scripts/stamp.sh
   - client/src/gpu.c#gpu_report
   - capi/src/timings.rs
+  - core/src/thread_cpu.rs
 ---
 
 # D-NBONQOCRU2UWE2FN A drawing measurement runs on a real, awake display, times the main thread in thread CPU and names its render path
@@ -26,4 +27,4 @@ The instruments task's first rob1 runs measured nothing true. With rob1's screen
 A number taken on a sleeping screen, a software renderer or a wall clock that includes vsync looks like a measurement and is not one. Judging the frame interval catches every kind of throttle, where asking X catches only one. Thread CPU measures the code; wall time inside a frame measures the screen.
 
 ## Consequences
-Windows thread CPU moves only at each scheduler tick and is labelled coarse; budgets are judged on rob1's Linux. D-CBCY4M2MH23FPM7A's instruments are these.
+Windows thread CPU moves only at each scheduler tick and is labelled coarse; budgets are judged on rob1's Linux. D-CBCY4M2MH23FPM7A's instruments are these. The server's tick is timed on the same thread CPU clocks, read by the core (core/src/thread_cpu.rs); the C client keeps its own reading (client/src/platform.c), as it also reads other threads' CPU by handle, which the core has no call for. Rust and C each read the system through their own platform layer; what the clock means, and how each line labels it, is pinned here.

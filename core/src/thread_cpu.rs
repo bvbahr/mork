@@ -1,5 +1,6 @@
 //! The CPU time the calling thread has used: the clock a thread's own work is timed on, where the
-//! wall clock would also count its waits for a CPU (D-CBCY4M2MH23FPM7A). It reads the clock the C
+//! wall clock would also count its waits, for a CPU and for locks and other threads
+//! (D-CBCY4M2MH23FPM7A). It reads the clock the C
 //! client's `thread_cpu_ns` reads (client/src/platform.c), so a budget means the same on both sides.
 
 // The clock is the system's, read through its C interface.
@@ -73,7 +74,8 @@ mod tests {
             sum = std::hint::black_box(sum.wrapping_add(1));
         }
         let (slept, worked) = (between(asleep, before), between(read(), asleep));
-        assert!(slept < Duration::from_millis(10), "a 20 ms sleep used {slept:?} of CPU");
+        // Windows counts a thread's CPU at each scheduler tick, about 15.6 ms, so a sleep may read as one.
+        assert!(slept < Duration::from_millis(17), "a 20 ms sleep used {slept:?} of CPU");
         assert!(worked > Duration::ZERO, "40 ms of spinning used no CPU");
     }
 }

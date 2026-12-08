@@ -3,7 +3,8 @@
 //! budget is a percentile, so durations are histograms, and bandwidth is a rate per player, so
 //! bytes come with the time they were carried in. A tick's work is counted twice: by the sim
 //! thread's CPU, which the tick budget is judged on, and by the wall clock, which also counts the
-//! sim's waits for a CPU and so tells how the host is keeping up (D-CBCY4M2MH23FPM7A).
+//! sim's waits, for a CPU and for its own (a chunk load not yet done, the desk's lock), and so tells
+//! how the host is keeping up (D-CBCY4M2MH23FPM7A).
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -42,11 +43,11 @@ pub struct ServerStats {
     /// How late ticks began, against their due time, by the wall clock.
     pub lateness: Distribution,
     /// The sim thread's CPU on each tick's work (`thread_cpu::CLOCK`): what the tick budget is
-    /// judged on. A tick whose CPU the system would not tell is not counted, so this counts fewer
+    /// judged on. A tick whose CPU the system would not tell is not counted, so this may count fewer
     /// than `ticks`.
     pub busy_cpu: Distribution,
-    /// Each tick's work by the wall clock: its CPU and its waits for one, the host's health beside
-    /// `busy_cpu`.
+    /// Each tick's work by the wall clock: its CPU, its waits for one, and the sim's own waits for a
+    /// chunk load not yet done or the desk's lock; the host's health beside `busy_cpu`.
     pub busy_wall: Distribution,
     /// How long the generation threads took to build an answer or load a chunk for the sim, by the
     /// wall clock.
@@ -238,7 +239,8 @@ impl Default for Counters {
 }
 
 impl Counters {
-    /// Counts a tick: `busy_cpu` is `None` when the system would not tell the sim thread's CPU.
+    /// Counts a tick: `busy_cpu` is `None` when the system would not tell the sim thread's CPU, or
+    /// its clock read back.
     pub(crate) fn record_tick(&self, lateness: Duration, busy_cpu: Option<Duration>, busy_wall: Duration, missed: u64) {
         self.ticks.fetch_add(1, Relaxed);
         self.missed_ticks.fetch_add(missed, Relaxed);
