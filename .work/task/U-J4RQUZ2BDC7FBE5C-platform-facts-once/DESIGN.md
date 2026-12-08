@@ -206,11 +206,11 @@ Records the lead rewrites as the steps land:
   it would add a type and leave the text where it is. One text field is simpler.
 - On Linux, a `HOME` that is not UTF-8 would fail in the core's folder call instead of later at init. The core's
   path rule is UTF-8 (`ffi.rs`), so the failure only arrives sooner and says why. It is not a new limit.
-- For the owner:
+- The calls, as answered on 2026-12-09:
   1. Option A as the rule, recorded as a decision that reads D-EXHB's "C owns platform" through D-WAIT's first
-     bullet: contract facts are the core's, and forced copies are named.
-  2. The worker job timings (`WorkerJob`, `MeshJob`, `ColumnJob`): either amend D-NBON so that worker job durations
-     are wall, or widen B-3NCM so that they are timed on the worker thread's CPU.
+     bullet. **The owner chose core-owns (option A)** (drive-calls/2026-12-09-platform-facts).
+  2. The worker job timings (`WorkerJob`, `MeshJob`, `ColumnJob`). **The lead settled this as following from
+     D-NBON:** B-3NCM is widened, so they are timed on the worker thread's CPU.
 
 ## Review
 
