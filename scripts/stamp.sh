@@ -18,13 +18,17 @@
 #   stamp.sh end <file> <pid> headless
 #   stamp.sh end <file> <pid> draws <client log> <render path>
 #                                   adds the load after the run, the GPU that drew and the way its
-#                                   frames reached a screen, then verifies, and fails if the CPU
-#                                   governor changed during the run. A run that draws needs the
-#                                   client's `gpu` line in its log, and names its render path: a window
-#                                   on a real display and one under a virtual X server are not the same
-#                                   measurement
+#                                   frames reached a screen, then verifies. A CPU governor that
+#                                   changed during the run is recorded as unknown, so the stamp is
+#                                   refused. A run that draws needs the client's `gpu` line in its
+#                                   log, and names its render path: a window on a real display and
+#                                   one under a virtual X server are not the same measurement
 #   stamp.sh verify <file>...       fails unless every part is there and none is unknown
 #   stamp.sh verify-folder <folder> verifies every *.stamp under it, and fails when there is none
+#   stamp.sh part <file> <part>     the part's value: its line without the part's name
+#   stamp.sh share <file>           the share of the machine's CPU, in percent and unrounded, that
+#                                   other processes used during the run
+#   stamp.sh governor               the line the machine's CPU governor gives a stamp now
 set -eu
 # Physical, so that it compares with what git reports for a checkout's top level.
 here=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -83,8 +87,9 @@ cpu_model() {
     awk -F': ' '/^model name/ { model = $2 } END { gsub(/^ +| +$/, "", model); gsub(/ +/, " ", model); print model }' /proc/cpuinfo
 }
 
-# Where the kernel describes the cores, their clocks among them.
-cpu_sys=/sys/devices/system/cpu
+# Where the kernel describes the cores, their clocks among them. MORK_STAMP_CPU_SYS is for
+# stamp-test alone, which points it at made-up cores to prove how each kind of machine is read.
+cpu_sys=${MORK_STAMP_CPU_SYS:-/sys/devices/system/cpu}
 
 # The CPU frequency governor of the online cores. It roughly doubles rob1's CPU timings between
 # powersave and performance (L-B4FDU6J4UGHQGRBS) and budgets are judged on powersave
@@ -142,20 +147,37 @@ ticks() {
     echo "ticks-$1 $machine $(cpu_ticks "$2") $2 $(cpu_ticks $$) $(date +%s.%N)"
 }
 
-# others <file>: the CPU the rest of the machine used while the run went on. A helper that the
-# run starts outside its own process tree, such as the virtual X server of a shot, counts as the
-# rest of the machine.
-others() {
-    awk -v hz="$(getconf CLK_TCK)" -v threads="$(nproc --all)" '
+# others_figures <file>: the CPU the rest of the machine used while the run went on, unrounded:
+# its CPU-seconds, the wall time, the stamp's threads, that CPU as a share of theirs over the wall
+# time in percent, and the run's own CPU-seconds. A helper that the run starts outside its own
+# process tree, or leaves unwaited, counts as the rest of the machine. The machine's busy time and
+# the run's are read at different moments, so a quiet machine can read a little below none: it is
+# taken as none.
+others_figures() {
+    awk -v hz="$(getconf CLK_TCK)" '
+        /^threads / { threads = $2 }
         /^ticks-before / { busy0 = $2; own0 = $4; cost0 = $6; time0 = $7 }
         /^ticks-after / { busy1 = $2; own1 = $4; time1 = $7 }
         END {
+            if (!threads || !time0 || !time1) { print "stamp: no threads or ticks to tell the others by" > "/dev/stderr"; exit 1 }
             own = own1 - own0 - cost0
             others = (busy1 - busy0 - own) / hz
+            if (others < 0) others = 0
             wall = time1 - time0
-            printf "others %.1f cpu-seconds over %.1f s on %d threads, %.1f %% of the machine'"'"'s CPU, the run itself %.1f\n",
-                others, wall, threads, (wall > 0 ? 100 * others / (threads * wall) : 0), own / hz
+            print others, wall, threads, (wall > 0 ? 100 * others / (threads * wall) : 0), own / hz
         }' "$1"
+}
+
+# others <file>: the line that says how much CPU the rest of the machine used.
+others() {
+    figures=$(others_figures "$1")
+    echo "$figures" | awk '{ printf "others %.1f cpu-seconds over %.1f s on %d threads, %.1f %% of the machine'"'"'s CPU, the run itself %.1f\n", $1, $2, $3, $4, $5 }'
+}
+
+# part <file> <part>: the part's value; fails when the stamp has no such part.
+part() {
+    awk -v part="$2" '$1 == part { sub(/^[^ ]+ /, ""); print; found = 1; exit } END { exit !found }' "$1" \
+        || die "$1 has no '$2'"
 }
 
 # A run that draws must name its GPU; the headless clients say there is none, and it is never guessed.
@@ -212,7 +234,8 @@ begin() {
         echo "profile $profile"
         echo "host $(uname -n)"
         echo "cpu-model $(cpu_model)"
-        echo "threads $(nproc --all)"
+        # The online threads, which the governor is read from and the machine's CPU time counts.
+        echo "threads $(getconf _NPROCESSORS_ONLN)"
         governor
         # The load is sampled before the start ticks, so that sampling is not part of the run.
         load before
@@ -238,16 +261,21 @@ end() {
         *) usage ;;
     esac
     { ticks after "$pid"; load after; } >> "$file"
-    # A governor that changed during the run held it to two clocks, and no one names it.
-    began=$(grep '^governor ' "$file") now=$(governor)
-    [ "$now" = "$began" ] || die "the CPU governor changed during the run: it began as '$began', and is '$now'"
-    case "$began" in "governor powersave") ;; *) echo "stamp: flagged: $began" >&2 ;; esac
     summary=$(others "$file")
     {
         echo "$summary"
         echo "$gpu"
         echo "render-path $render_path"
     } >> "$file"
+    # A governor that changed during the run held it to two clocks, and no one names it: the stamp
+    # records it as unknown, which verify refuses.
+    began=$(grep '^governor ' "$file") now=$(governor)
+    if [ "$now" != "$began" ]; then
+        awk -v line="governor unknown: it changed during the run, from '${began#governor }' to '${now#governor }'" \
+            '/^governor / { print line; next } { print }' "$file" > "$file.governor"
+        mv "$file.governor" "$file"
+    fi
+    case "$began" in "governor powersave") ;; *) echo "stamp: flagged: $began" >&2 ;; esac
     verify "$file"
 }
 
@@ -260,6 +288,13 @@ case "$command" in
     begin) [ "$#" -ge 3 ] || usage; begin "$@" ;;
     end) [ "$#" -ge 3 ] || usage; end "$@" ;;
     verify) [ "$#" -gt 0 ] || usage; verify "$@" ;;
+    part) [ "$#" -eq 2 ] || usage; part "$@" ;;
+    share)
+        [ "$#" -eq 1 ] || usage
+        figures=$(others_figures "$1")
+        echo "$figures" | awk '{ print $4 }'
+        ;;
+    governor) [ "$#" -eq 0 ] || usage; governor ;;
     verify-folder)
         [ "$#" -eq 1 ] || usage
         [ -n "$(find "$1" -name '*.stamp')" ] || die "no stamp under $1: the run's results are not measurements"

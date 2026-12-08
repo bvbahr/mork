@@ -29,7 +29,7 @@ cmake	cmd:cmake>=3.31	builds Luau's analyzer, which checks the UI mods	mise
 shellcheck	cmd:shellcheck	checks the scripts	mise
 jactionlint	cmd:jactionlint	checks the CI workflow	mise
 wine	cmd:wine	runs the Windows build on Linux	apt wine wine64
-xvfb-run	cmd:xvfb-run	renders headless screenshots	apt xvfb
+Xvfb	cmd:Xvfb	renders headless screenshots	apt xvfb
 pkg-config	cmd:pkg-config	locates the Linux client's system libraries	apt pkgconf
 libgl	pc:gl	OpenGL headers for sokol on Linux	apt libgl-dev
 libx11	pc:x11	X11 headers for sokol on Linux	apt libx11-dev

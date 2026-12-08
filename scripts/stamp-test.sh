@@ -80,10 +80,51 @@ prints=$(grep -c '^ *printf(' "$here/client/src/gpu.c")
 fails "a stamp ended by another script" "$stamp" end "$begun" 1 draws "$work/radeon.log" "window on X display :0"
 
 # A run whose governor changed held it to two clocks. The begun stamp says it began on another one
-# than the machine's.
+# than the machine's: its end records the governor as unknown, and is refused.
 { without "$begun" '^governor '; echo "governor unlike any machine's"; } > "$work/governor-changed.stamp"
 fails "a run whose CPU governor changed" "$stamp" end "$work/governor-changed.stamp" $$ draws "$work/radeon.log" \
     "window on X display :0"
+case $("$stamp" part "$work/governor-changed.stamp" governor) in
+    "unknown: it changed during the run"*) ;;
+    *) echo "stamp-test: a governor that changed during the run is not recorded as unknown" >&2; failed=1 ;;
+esac
+
+# How each kind of machine's governor is read, from made-up cores: governed <name> <line wanted>
+# <core>...: each core is a governor's name, `none` for a core without frequency scaling, `blank` for
+# one whose governor file is empty, `missing` for one without it, or `offline`.
+governed() {
+    cores=$work/cpus-$1 want=$2
+    shift 2
+    mkdir -p "$cores"
+    number=0
+    for core in "$@"; do
+        mkdir -p "$cores/cpu$number"
+        case $core in
+            none) ;;
+            offline) echo 0 > "$cores/cpu$number/online" ;;
+            missing) mkdir -p "$cores/cpu$number/cpufreq" ;;
+            blank) mkdir -p "$cores/cpu$number/cpufreq"; : > "$cores/cpu$number/cpufreq/scaling_governor" ;;
+            *) mkdir -p "$cores/cpu$number/cpufreq"; echo "$core" > "$cores/cpu$number/cpufreq/scaling_governor" ;;
+        esac
+        number=$((number + 1))
+    done
+    line=$(MORK_STAMP_CPU_SYS=$cores "$stamp" governor)
+    case $line in
+        "$want"*) ;;
+        *) echo "stamp-test: cores $* read as '$line', not '$want...'" >&2; failed=1 ;;
+    esac
+}
+flag=", not powersave: its CPU timings do not compare with the budgets (L-B4FDU6J4UGHQGRBS)"
+governed powersave "governor powersave" powersave powersave
+[ "$line" = "governor powersave" ] || { echo "stamp-test: plain powersave is flagged: $line" >&2; failed=1; }
+governed performance "governor performance$flag" performance performance
+governed mixed "governor mixed (2 performance, 1 powersave cores)$flag" powersave performance performance
+governed none "governor none, the kernel scales no core's clock$flag" none none
+governed offline "governor powersave" powersave offline powersave
+governed partly "governor unknown: 1 of 3 cores name none" powersave none powersave
+governed missing "governor unknown: 1 of 2 cores name none" powersave missing
+governed blank "governor unknown: 1 of 2 cores name none" powersave blank
+governed empty "governor unknown: no core is described"
 
 # The identity: clean reads clean, and any change in content changes it, an untracked file too,
 # while undoing the change brings it back. It runs as a copy of the script in a throwaway repository.
@@ -122,25 +163,40 @@ passes "a folder of good stamps" "$stamp" verify-folder "$work/folder"
 cp "$work/broken.stamp" "$work/folder/broken.stamp"
 fails "a folder with a broken stamp" "$stamp" verify-folder "$work/folder"
 
-# The suite's judgement of its own run: it counts only with a stamp that holds, names the governor
-# and shows other processes within their share, and with the lock held exclusively; otherwise it is
-# void, whatever its time. The machine's own share and governor vary, so the stamps judged are the
-# good one with those parts set.
+# The suite's judgement of its own run. Only one under the lock held exclusively is measured; any
+# other says its time is not judged and leaves its exit to its tests. A measured run counts with a
+# stamp that holds, names powersave and shows other processes within their share, and otherwise is
+# void, whatever its time. The machine's governor and share vary, so most stamps judged are the good
+# one with its governor and its ticks set: 8 threads over 50 s, so that other processes' share in
+# percent is their CPU-seconds over 4. One keeps the good stamp's own ticks.
 judged_stamp() {
-    without "$good" '^governor \|^others '
+    without "$good" '^threads \|^governor \|^ticks-'
+    echo "threads 8"
     echo "governor $1"
-    echo "others 7.0 cpu-seconds over 50.0 s on 8 threads, $2 % of the machine's CPU, the run itself 300.0"
+    awk -v others="$2" -v hz="$(getconf CLK_TCK)" 'BEGIN {
+        print "ticks-before 0 0 0 1 0 1000.0"
+        print "ticks-after", others * hz, 0, 0, 1, 0, "1050.0" }'
 }
-judged_stamp powersave 1.7 > "$work/counts.stamp"
-judged_stamp powersave 7.1 > "$work/busy.stamp"
-judged_stamp "none, the kernel scales no core's clock" 1.7 > "$work/no-governor-judged.stamp"
+judged_stamp powersave 6.8 > "$work/counts.stamp"
+# 7.04 %, which reads 7.0 once rounded: the share is judged before it is rounded.
+judged_stamp powersave 28.16 > "$work/busy.stamp"
+judged_stamp "performance$flag" 6.8 > "$work/performance.stamp"
+judged_stamp "none, the kernel scales no core's clock$flag" 6.8 > "$work/no-governor-judged.stamp"
+{ without "$good" '^governor '; echo "governor powersave"; } > "$work/real-ticks.stamp"
+[ "$("$stamp" share "$work/counts.stamp")" = 1.7 ] \
+    || { echo "stamp-test: a share of 6.8 CPU-seconds over 50 s on 8 threads is not 1.7 %" >&2; failed=1; }
 lock=$work/measure.lock
 : > "$lock"
-# judged <status> <what> <seconds spent> <stamp> <exclusive|shared|none> [lock named]: budget_judge,
-# run with the lock taken as said by its parent, must exit with the status, and say void on a line
-# of its own exactly when the status is budget_void's.
+# judged <pass|fail|void|unjudged> <what> <seconds spent> <stamp> <exclusive|shared|none>
+# [lock named]: budget_judge, run with the lock taken as said by its parent, must exit as the verdict
+# says, a run not judged as its tests passed, and say so on a line of its own.
 judged() {
-    want=$1 what=$2 spent=$3 file=$4 taken=$5 named=${6-$lock}
+    verdict=$1 what=$2 spent=$3 file=$4 taken=$5 named=${6-$lock}
+    case $verdict in
+        pass | unjudged) want=0 ;;
+        fail) want=1 ;;
+        void) want=$budget_void ;;
+    esac
     case $taken in
         exclusive) set -- flock -x "$lock" ;;
         shared) set -- flock -s "$lock" ;;
@@ -149,21 +205,26 @@ judged() {
     status=0
     # The judge runs in a shell of its own, under the flock(1) that holds the lock, as the suite does.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    "$@" sh -c 'here=$1; . "$here/scripts/budget.sh"; budget_spent=$2; budget_judge "the run" 120 "$3" 7 "$4"' \
+    "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_spent=$2; budget_judge "the run" 120 "$3" 7 "$4"' \
         judged "$here" "$spent" "$file" "$named" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    voids=$(grep -c '^the run is void, neither pass nor fail: ' "$work/out" || true)
-    [ "$voids" -eq "$([ "$want" -eq "$budget_void" ] && echo 1 || echo 0)" ] \
-        || { echo "stamp-test: $what said void $voids times:" >&2; cat "$work/out" >&2; failed=1; }
+    for said in "void:the run is void, neither pass nor fail: " "unjudged:time not judged: not run under "; do
+        lines=$(grep -c "^${said#*:}" "$work/out" || true)
+        [ "$lines" -eq "$([ "$verdict" = "${said%%:*}" ] && echo 1 || echo 0)" ] \
+            || { echo "stamp-test: $what said '${said#*:}' $lines times:" >&2; cat "$work/out" >&2; failed=1; }
+    done
 }
-judged 0 "a run that counts, within its time" 100 "$work/counts.stamp" exclusive
-judged 1 "a run that counts, over its time" 130 "$work/counts.stamp" exclusive
-judged "$budget_void" "a run beside busy other processes" 100 "$work/busy.stamp" exclusive
-judged "$budget_void" "a run beside busy other processes, over its time" 130 "$work/busy.stamp" exclusive
-judged "$budget_void" "a run whose stamp names no governor" 100 "$work/no-governor-judged.stamp" exclusive
-judged "$budget_void" "a run whose stamp does not hold" 100 "$work/unknown-governor.stamp" exclusive
-judged "$budget_void" "a run that held the lock shared" 100 "$work/counts.stamp" shared
-judged "$budget_void" "a run that did not hold the lock" 100 "$work/counts.stamp" none
-judged "$budget_void" "a run on a host that names no lock" 100 "$work/counts.stamp" exclusive ""
+judged pass "a measured run that counts, within its time" 100 "$work/counts.stamp" exclusive
+judged fail "a measured run that counts, over its time" 130 "$work/counts.stamp" exclusive
+judged "$("$stamp" share "$work/real-ticks.stamp" | awk '{ print $1 <= 7 ? "pass" : "void" }')" \
+    "a measured run on a real stamp's ticks" 100 "$work/real-ticks.stamp" exclusive
+judged void "a measured run beside busy other processes" 100 "$work/busy.stamp" exclusive
+judged void "a measured run beside busy other processes, over its time" 130 "$work/busy.stamp" exclusive
+judged void "a measured run off powersave" 100 "$work/performance.stamp" exclusive
+judged void "a measured run on a machine that scales no core's clock" 100 "$work/no-governor-judged.stamp" exclusive
+judged void "a measured run whose stamp does not hold" 100 "$work/unknown-governor.stamp" exclusive
+judged unjudged "a run that held the lock shared" 100 "$work/counts.stamp" shared
+judged unjudged "a run that did not hold the lock" 130 "$work/busy.stamp" none
+judged unjudged "a run on a host that names no lock" 100 "$work/counts.stamp" exclusive ""
 
 exit "$failed"
