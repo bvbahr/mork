@@ -111,7 +111,7 @@ async fn applied_until(hostile: &InputWriter, seq: u32) -> Vec<u32> {
 fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_on() {
     let server = start_server(TICK_HZ, None);
     let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
-    let heard = runtime.block_on(async {
+    let (heard, stats) = runtime.block_on(async {
         let mut hostile = join_with_inputs(server.local_addr(), &Player::new().key()).await.expect("joined");
         let tick = hostile.joined_tick;
         // A number that goes back is a repeat, and a tick before an earlier input's is late; one
@@ -122,10 +122,11 @@ fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_o
         let mut heard = tokio::time::timeout(PATIENCE, applied_until(&hostile, 6)).await.expect("6 applied");
         hostile.send(&input(8, tick)).await.expect("sent");
         heard.extend(tokio::time::timeout(PATIENCE, applied_until(&hostile, 8)).await.expect("8 applied"));
-        heard
+        // Read while the hostile client is still connected: dropping it leaves without a goodbye,
+        // which the server counts as a session lost.
+        (heard, server.stats())
     });
     assert!(heard.iter().all(|seq| [0, 5, 6, 8].contains(seq)), "applied what the sim drops or refuses: {heard:?}");
-    let stats = server.stats();
     assert_eq!(stats.inputs_refused, 1, "the input stamped past the lead");
     assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();
