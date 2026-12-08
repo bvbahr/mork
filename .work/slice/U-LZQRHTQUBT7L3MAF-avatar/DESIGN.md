@@ -245,7 +245,7 @@ Public contract (D-3HPAQES75JLJC2T7): a client draws rows; it never drives playe
 
 ## 7. Tasks, in order
 
-The tasks are steps of this slice on its branch; PLAN.md holds each one's criteria, and task 1's scope and test plan.
+Each task is a child unit of this slice on a branch of its own; PLAN.md holds each one's criteria, and task 1's scope and test plan.
 
 0. **datagram** (done, merged 2fc2d07): the ceiling from the transport.
 1. **doll-load:** the manifest beside the packs and every kind resolved from it; `skelly.body` pinned; the doll

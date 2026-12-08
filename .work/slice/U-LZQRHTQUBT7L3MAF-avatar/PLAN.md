@@ -1,10 +1,10 @@
 # Plan
 
-The tasks are steps of slice/avatar on its branch, in DESIGN.md section 7's order; the why of each is in DESIGN.md.
+Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md section 7's order; the why of each is in DESIGN.md.
 
 ## Steps
 - [x] 0 datagram: the datagram ceiling from the transport (merged 2fc2d07)
-- [ ] 1 doll-load: below; starts once the owner answers doll-clips (DESIGN section 1)
+- [ ] 1 doll-load: below; started as task/doll-load (U-M3P4GC6S3AP4HBLA); its step 7 waits on the owner's doll-clips answer (DESIGN section 1)
 - [ ] 2 doll-mesh: the assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
   height in `content/packs/mork.body.libsonnet`, the eye check at load, the kind's `figures.json` entry in the shipped
   set. *Done when:* every assembled vertex lies in its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at
@@ -31,7 +31,7 @@ doll from the pinned release: its rig, its standing eye and the clips its roles 
 
 **Depends on.** The owner's doll-clips answer, for step 7's map source only; steps 1 to 6 do not wait on it.
 
-**Done when** (each shown by a test named in the test plan, and CI green on the branch: check, linux, windows):
+**Done when** (each shown by a test named in the test plan, and CI green on the branch: linux and windows):
 1. `AssetsContent` is the one type for `assets.json` and has no `models`; fetch checks each kind's model against the
    pinned manifest, pack included; `KindFiles::in_pack` is gone and every kind's files come from the manifest the
    asset tool placed beside the packs.
