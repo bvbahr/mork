@@ -14,6 +14,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+pub use crate::content::{Airborne, ClipName, RoleMap};
+
 use super::arena::Arena;
 use super::files::{self, at};
 use super::manifest::DollFiles;
@@ -35,8 +37,6 @@ const BUST: &str = "bust";
 const HEAD_BONE: &str = "head";
 /// The bust's anchors whose midpoint is the eye, until skelly-assets exports the eye with the rig (its issue 499).
 const EYE_ANCHORS: [&str; 2] = ["eye_left", "eye_right"];
-/// What an airborne role names to hold the gait's pose rather than play a clip.
-const HOLD: &str = "hold";
 /// The kind of clip a `PoseClip` is read from; a stance names none.
 const POSE_KIND: &str = "pose";
 /// How far a doll kind's eye height may lie from the doll's standing eye, in metres: a limit of the first-person
@@ -81,88 +81,6 @@ pub struct DollRig<'a> {
 pub struct Eye {
     pub bone: usize,
     pub at: Vec3,
-}
-
-/// A clip of a motions file, written `motions/clip` (`doll_locomotion/walk`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClipName {
-    /// The motions file, by its id in the manifest.
-    pub motions: String,
-    pub clip: String,
-}
-
-impl fmt::Display for ClipName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.motions, self.clip)
-    }
-}
-
-impl TryFrom<&str> for ClipName {
-    type Error = String;
-
-    fn try_from(name: &str) -> Result<Self, String> {
-        match name.split_once('/') {
-            Some((motions, clip)) if !motions.is_empty() && !clip.is_empty() && !clip.contains('/') => {
-                Ok(Self { motions: motions.to_owned(), clip: clip.to_owned() })
-            }
-            _ => Err(format!("clip {name:?} is not motions/clip")),
-        }
-    }
-}
-
-/// What an airborne role plays: a clip, or the gait's pose held as it left the ground. Each airborne role states
-/// which, so a clip that is missing is never a silent fallback.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Airborne {
-    Clip(ClipName),
-    Hold,
-}
-
-impl TryFrom<&str> for Airborne {
-    type Error = String;
-
-    fn try_from(name: &str) -> Result<Self, String> {
-        if name == HOLD {
-            Ok(Self::Hold)
-        } else {
-            ClipName::try_from(name).map(Self::Clip).map_err(|why| format!("{why}, nor {HOLD}"))
-        }
-    }
-}
-
-/// The clip each of a doll's roles plays.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RoleMap {
-    /// Standing still: a stance, its base and the oscillators over it.
-    pub idle: ClipName,
-    /// The gaits, each a loop paced by the ground it covers.
-    pub gaits: Vec<ClipName>,
-    pub rising: Airborne,
-    pub falling: Airborne,
-    pub landing: Airborne,
-    /// Breaking a block.
-    pub breaking: ClipName,
-    /// Placing a block.
-    pub placing: ClipName,
-}
-
-impl RoleMap {
-    /// The map every doll kind loads with until the owner settles where it is read from (slice/avatar DESIGN
-    /// section 1, doll-clips), when task doll-load's step 7 replaces it with that source. It is the owner's
-    /// interims: the idle, the walk and the run of the doll's locomotion, the jab for both builds, every airborne
-    /// role held.
-    pub fn interim() -> Self {
-        let clip = |motions: &str, clip: &str| ClipName { motions: motions.to_owned(), clip: clip.to_owned() };
-        Self {
-            idle: clip("doll_locomotion", "idle"),
-            gaits: vec![clip("doll_locomotion", "walk"), clip("doll_locomotion", "run")],
-            rising: Airborne::Hold,
-            falling: Airborne::Hold,
-            landing: Airborne::Hold,
-            breaking: clip("doll_melee", "unarmed_strike_jab"),
-            placing: clip("doll_melee", "unarmed_strike_jab"),
-        }
-    }
 }
 
 /// A gait's clip and the pace it was drawn for, checked as a mob's walk is (`rigs::Kind`).
@@ -387,9 +305,7 @@ fn read_clips<'a>(
     body: &Body<'_>,
     roles: &RoleMap,
 ) -> Result<DollClips<'a>, LoadError> {
-    if roles.gaits.is_empty() {
-        return Err(LoadError(format!("doll {}: the role map names no gait", files.name)));
-    }
+    roles.validate().map_err(|why| at(&files.rig, format_args!("doll {}: {why}", files.name)))?;
     let motions = read_motions(files, rig, roles)?;
     // The clip `role` names, its file, and the kind it names.
     let clip = |role: &str, name: &ClipName| -> Result<(&Path, &str, Option<String>), LoadError> {
@@ -427,6 +343,7 @@ fn read_clips<'a>(
         let raw: raw::Stance = files::json(path, text)?;
         resolve_stance(arena, body, &raw).map_err(|error| role_error(path, role, name, error))?
     };
+    let mut previous_speed = 0.0;
     let gaits = arena.collect(roles.gaits.iter(), |name| {
         let role = "gait";
         let (path, raw) = pose_raw(role, name)?;
@@ -441,8 +358,13 @@ fn read_clips<'a>(
             ));
         };
         let checked = |what: &str, value| positive(what, value).map_err(|error| role_error(path, role, name, error));
+        let speed = checked("speedMetresPerSecond", speed)?;
+        if speed <= previous_speed {
+            return Err(role_error(path, role, name, "gait speeds must be distinct and strictly increasing"));
+        }
+        previous_speed = speed;
         Ok(Gait {
-            speed_metres_per_second: checked("speedMetresPerSecond", speed)?,
+            speed_metres_per_second: speed,
             stride_metres: checked("strideMetres", stride)?,
             gait_period: TAU * checked("cycles", cycles)?,
             clip: resolve(path, role, name, &raw)?,

@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use super::doll::RoleMap;
 use super::files;
-use crate::content::{ActorsContent, AssetsContent, KindModel};
+use crate::content::{ActorsContent, AssetsContent, Content, FiguresContent, KindModel};
 
 /// The manifest's file name, in the release and beside the packs the asset tool unpacks.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -223,17 +223,30 @@ impl Manifest {
         assets: &Path,
         actors: &ActorsContent,
         content: &AssetsContent,
+        figures: &FiguresContent,
     ) -> Result<Vec<KindFiles>, String> {
+        figures.validate()?;
+        figures.check_kinds(actors)?;
         actors
             .kinds
             .iter()
             .zip(self.kinds(actors, content)?)
             .map(|((key, kind), drawn)| match drawn {
-                Drawn::Mob(mob) => self.mob_files(assets, mob).map(KindFiles::Mob),
+                Drawn::Mob(mob) => {
+                    if figures.kinds.contains_key(key) {
+                        return Err(format!("{}: actor kind {key} is not a doll", FiguresContent::FILE));
+                    }
+                    self.mob_files(assets, mob).map(KindFiles::Mob)
+                }
                 Drawn::Doll(doll) => Ok(KindFiles::Doll {
                     kind: key.clone(),
                     files: self.doll_files(assets, doll)?,
-                    roles: RoleMap::interim(),
+                    roles: figures
+                        .kinds
+                        .get(key)
+                        .ok_or_else(|| format!("{}: doll kind {key} has no figure entry", FiguresContent::FILE))?
+                        .clips
+                        .clone(),
                     eye_height: f64::from(kind.habitus.eye_height),
                 }),
             })

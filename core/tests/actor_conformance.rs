@@ -262,7 +262,7 @@ fn walk_and_idle_are_reached_by_the_cases() {
 }
 
 /// The doll `doll` of `pack` from the unpacked release, posing `stance` as its idle, handed to `check`: the stance is
-/// the role map's only clip the cases read, so the map is the interim with its idle swapped.
+/// the role map's only clip the cases read, so the configured map has its idle swapped.
 fn with_doll<T>(pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> T {
     let assets = mork_test_support::assets::unpacked();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
@@ -271,7 +271,7 @@ fn with_doll<T>(pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce
         panic!("{pack}/{doll} is no doll of the placed manifest");
     };
     let files = manifest.doll_files(&assets, entry).expect("its files");
-    let roles = RoleMap { idle: ClipName::try_from(stance).expect("motions/clip"), ..RoleMap::interim() };
+    let roles = RoleMap { idle: ClipName::try_from(stance).expect("motions/clip"), ..fixtures::doll_roles() };
     let mut block = OwnedBlock::new(Doll::footprint(&files, &roles).expect("the doll measures"));
     let arena: Arena<'_> = block.arena();
     check(Doll::load(&arena, &files, &roles).unwrap_or_else(|e| panic!("{pack}/{doll}: {e}")))
@@ -287,8 +287,8 @@ fn doll_cases_match() {
         for case in doll["cases"].as_array().expect("cases") {
             let kind = case["kind"].as_str().expect("a case kind");
             *kinds.entry(kind).or_default() += 1;
-            // A case of no stance (the rest, the eye at rest) reads the idle of the interim map, which it never poses.
-            let stance = case["clip"].as_str().map_or_else(|| RoleMap::interim().idle.to_string(), str::to_owned);
+            // A case of no stance reads the configured idle, which it never poses.
+            let stance = case["clip"].as_str().map_or_else(|| fixtures::doll_roles().idle.to_string(), str::to_owned);
             with_doll(pack, name, &stance, |doll| {
                 let body = &doll.rig.body;
                 let rest = vec![[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]; body.bones.len()];

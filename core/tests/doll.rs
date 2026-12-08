@@ -1,7 +1,8 @@
 //! The player doll loads from the pinned release: its rig, its eye and the clips a role map names, and every
 //! fault in those files is an error at load naming the file. Its kind assembles its mesh on the rig and checks its
-//! eye against the kind's. The role map of the reader's tests is the test's own; a kind loads with the interim map
-//! (`RoleMap::interim`) until step 7 states which clip plays each role.
+//! eye against the kind's. Reader tests own their role map; kind tests read the shipped figures content.
+
+mod fixtures;
 
 use std::path::Path;
 use std::time::Instant;
@@ -12,7 +13,7 @@ use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
-use mork_core::content::{ActorsContent, AssetsContent, Content, KindModel};
+use mork_core::content::{ActorsContent, AssetsContent, Content, FiguresContent, KindModel};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -33,7 +34,7 @@ fn clip(name: &str) -> ClipName {
 fn roles() -> RoleMap {
     RoleMap {
         idle: clip("doll_locomotion/idle"),
-        gaits: ["sneak", "walk", "run", "crouch_walk"].map(|gait| clip(&format!("doll_locomotion/{gait}"))).to_vec(),
+        gaits: ["crouch_walk", "sneak", "walk", "run"].map(|gait| clip(&format!("doll_locomotion/{gait}"))).to_vec(),
         rising: Airborne::Hold,
         falling: Airborne::Hold,
         landing: Airborne::Hold,
@@ -62,7 +63,7 @@ fn the_player_doll_loads_its_rig_eye_and_named_clips() {
         assert_eq!(doll.rig.body.names[doll.eye.bone], "head");
         assert!(doll.rig.binds.iter().all(|bind| doll.parts[bind.model].starts_with("player_")));
         assert_eq!(doll.clips.gaits.len(), 4);
-        let walk = doll.clips.gaits[1];
+        let walk = doll.clips.gaits[2];
         // As the file writes them.
         assert_eq!((walk.clip.looping, walk.speed_metres_per_second.to_bits()), (true, 1.5f64.to_bits()));
         assert_eq!(walk.stride_metres.to_bits(), 1.1345f64.to_bits());
@@ -240,9 +241,26 @@ fn a_gait_without_its_speed_stride_or_cycles_is_refused() {
     assert_names(&refused(&files, &roles), locomotion, "role gait's clip crouch: no gait");
 }
 
+#[test]
+fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
+    let files = files();
+    let duplicate = RoleMap { gaits: vec![clip("doll_locomotion/walk"); 2], ..roles() };
+    assert!(refused(&files, &duplicate).contains("duplicate gait"));
+    let reversed = RoleMap { gaits: vec![clip("doll_locomotion/run"), clip("doll_locomotion/walk")], ..roles() };
+    assert!(refused(&files, &reversed).contains("strictly increasing"));
+    let scratch = Scratch::new("doll-equal-gaits");
+    let mut files = files;
+    let (_, locomotion) = files.motions.iter_mut().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
+    *locomotion = changed(&scratch, locomotion, |motions| {
+        motions["clips"]["run"]["speedMetresPerSecond"] = json!(1.5);
+    });
+    let selected = RoleMap { gaits: vec![clip("doll_locomotion/walk"), clip("doll_locomotion/run")], ..roles() };
+    assert!(refused(&files, &selected).contains("strictly increasing"));
+}
+
 /// The player kind's files as content would give them, with `eye_height`.
 fn kind_files(eye_height: f64) -> KindFiles {
-    KindFiles::Doll { kind: "player".to_owned(), files: files(), roles: RoleMap::interim(), eye_height }
+    KindFiles::Doll { kind: "player".to_owned(), files: files(), roles: fixtures::doll_roles(), eye_height }
 }
 
 fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T) -> Result<T, String> {
@@ -313,7 +331,7 @@ fn a_kind_whose_eye_is_two_centimetres_off_the_dolls_fails_at_load() {
 /// The player kind of `files`, refused at load: its error.
 fn kind_refused(files: DollFiles) -> String {
     let kind =
-        KindFiles::Doll { kind: "player".to_owned(), files, roles: RoleMap::interim(), eye_height: STANDING_EYE };
+        KindFiles::Doll { kind: "player".to_owned(), files, roles: fixtures::doll_roles(), eye_height: STANDING_EYE };
     load_kinds(&[kind], |_| ()).expect_err("the kind is refused")
 }
 
@@ -489,7 +507,8 @@ fn the_shipped_set_loads() {
     let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
     let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let files = manifest.kind_files(&assets, &actors, &packs).expect("every shipped kind is in the release");
+    let figures = FiguresContent::load(&content).expect("shipped figures");
+    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
     let started = Instant::now();
     let bytes = Rigs::footprint(&files).expect("the shipped kinds load");
     println!("the shipped kinds measured in {:?}: {bytes} bytes", started.elapsed());
