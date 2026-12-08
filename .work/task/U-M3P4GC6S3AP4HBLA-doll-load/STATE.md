@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -32,7 +32,7 @@ Out: PLAN.md's Out list; playback layers and visual acceptance.
 
 
 ## Next
-Integrate CI-green typed clip content, then harvest the existing pronates follow-up and manifest-resolution decision, account for the already-owned startup gap, and finalize this loader task. Playback and closer standing evidence remain separate active tasks.
+Close: loader and typed map are integrated, criteria verified by existing fixture/fault tests and CI 48126996103, and Harvest is accounted for. Playback and closer standing evidence remain active in their own tasks.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -97,6 +97,7 @@ Integrate CI-green typed clip content, then harvest the existing pronates follow
 - Inline clip-map investigation: Manifest::kind_files embeds RoleMap::interim for all dolls; Doll::read_clips already takes explicit roles, validates rig/clip kinds and gait metadata, and resolves into the arena. core::content::Content provides typed Local loading with validation; no new animation framework is needed. Recommend per-kind typed content, no duplicated asset frames/speed/stride, explicit hold, and a D-BRIC amendment limited to doll selection. Require peer-shared scope before authoritative posed hits; primitive fixtures do not prove orchestration. Owner question answered on mork2 shelf avatar-inline/avatar.ask.json; approval still pending.
 - Implemented approved typed FiguresContent in core/src/content/figures.rs, Local and keyed by actor kind; role types have one definition there. Manifest resolution requires complete doll coverage, rejects unknown/non-doll entries and receives explicit roles; production RoleMap::interim removed. Shipped selections live in the body pack; test-pack mobs have no figure entries. Compiler validates the schema/kind keys; asset load validates clip names/kinds/rigs and strictly increasing distinct gait speeds. Unique resolved gaits are bounded by available asset clips, without an arbitrary extra gait cap. Added schema, coverage, duplicate/order/speed, Local identity and C API failure tests. Before the owner's GH-first reminder, local targeted tests passed (figures schema, content identity, doll, manifest, actor-table, C API) and core/capi/content all-target clippy passed. Full fixture and cross-platform validation now belongs to CI.
 - CI 48126996103 passed source 763636e: Linux check/test/pinned-assets and Windows cross-build. Inline self-review checked schema ownership, Local identity exclusion, manifest coverage, explicit holds, gait uniqueness/order, no production fallback and unchanged per-frame path. The source change is ready for integration; no independent code-review claim.
+- Finalize verification: PLAN task 1 criteria 1–3 held by shared manifest resolution/pin tests, 4–5 by doll footprint/rig/eye/clip fault tests, 6 by generated doll primitive conformance; approved step 7 now uses typed figures content with load-time checks and identity tests. Full CI at 763636e passed. Harvest promoted to D-KRHM3ETE3FE6CWUA and B-EPYUG7LLOO2XZHAF; startup/per-file attribution remains explicitly owned by doll-mesh and performance backlog B-PYQWHCN7EXOY4HQR.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -105,15 +106,9 @@ Integrate CI-green typed clip content, then harvest the existing pronates follow
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done: the placed manifest trimmed to the pinned packs' lists (4.55 MB to 73 KB; ~50 ms to ~1.3 ms a
-  parse, read twice per client start); the doll reads only the motions files and clips its roles name. Not done: the
-  doll's load time and footprint against the first-frame budget, and the motions files' parse time per file, which
-  task 2 measures when the doll is loaded at start. Gaps: none left open by this task beyond task 2's measurement.
-- [ ] backlog: `layers.rs#joint_angles`/`joint_rotation` read every joint flex-twist-abduct; a doll's `pronates`
-  bones (the forearms) twist last (site/kinematics.mjs `localRotation`), so limits on a doll need the flag honoured
-- [ ] decision: a kind's model is resolved in the pinned release's manifest, as a mob or a doll, pack included; the
-  asset tool checks it at fetch with the core's own lookup
-- [ ] perf: typed selection validates only at content load; role-map heap is transient and resolved clips remain in the measured arena. Existing actor-table zero-net-load/zero-pump-allocation tests pass. No new measured startup timings claimed; doll-mesh owns startup measurement and B-PYQWHCN7EXOY4HQR already tracks the over-budget cold launch. No new per-frame work in this increment.
+- [x] perf: manifest trimmed and only selected motions/clips retained; arena footprint and zero-net-load/zero-pump-allocation tests pass. Typed selection adds load-time validation only, with transient heap. No new judged timing claimed. Doll-mesh records the startup run and B-PYQWHCN7EXOY4HQR owns the cold-launch budget gap and remaining parse-time attribution; no unowned performance gap at this close.
+- [x] backlog: twist-last doll joint limits recorded as B-EPYUG7LLOO2XZHAF; prerequisite before avatar pitch/action applies those limits.
+- [x] decision: shared manifest resolution recorded as D-KRHM3ETE3FE6CWUA; the content source and authoritative-pose identity gate are in amended D-BRIC.
 
 ## Log
 - 2026-12-08 initialized
@@ -125,3 +120,4 @@ Integrate CI-green typed clip content, then harvest the existing pronates follow
   a part's name; one file reader, one bone resolver; criterion 2 tested at load; faults and role names in errors
 - 2026-12-08 step 8 in part (on task/doll-mesh, at its review): the doll's rest, stance and eye cases against the reference
 - 2026-12-08 Doll-clips investigation brief prepared at /home/agent1/scratch/mork/U-M3P4GC6S3AP4HBLA/brief.md in worktree avatar-clips-audit. Opus session f97e0765 hit its weekly limit before work and was stopped; no findings claimed. Retry after reset or owner-approved model substitution.
+- 2026-12-08 phase execute → finalize
