@@ -20,7 +20,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, AssetsContent, Content, FiguresContent};
+use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
 use mork_core::protocol::ActorWire;
@@ -46,8 +46,8 @@ const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_
 fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
     let actors = ActorsContent::load(content_dir).map_err(|error| error.to_string())?;
     let assets = AssetsContent::load(content_dir).map_err(|error| error.to_string())?;
-    let figures = FiguresContent::load(content_dir).map_err(|error| error.to_string())?;
-    Manifest::load(assets_dir)?.kind_files(assets_dir, &actors, &assets, &figures)
+    let dolls = DollsContent::load(content_dir).map_err(|error| error.to_string())?;
+    Manifest::load(assets_dir)?.kind_files(assets_dir, &actors, &assets, &dolls)
 }
 
 /// The bytes the content block must have for the content and assets as they are now.

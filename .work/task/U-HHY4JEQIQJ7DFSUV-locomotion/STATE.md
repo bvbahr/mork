@@ -20,7 +20,7 @@ In: replicated-state motion input, table/remotes integration, doll gaits, airbor
 Out: pitch, action, first-person anchoring.
 
 ## Context & constraints
-One table, one motion input; clip selection is figures.json; work is in mork.
+One table, one motion input; clip selection is dolls.json; work is in mork.
 
 
 ## Next

@@ -8,15 +8,17 @@ use serde::Deserialize;
 
 use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, entry_key, within};
 
+/// `dolls.json`: for each actor kind drawn as a doll, the clips its roles play and how its layers are tuned.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct FiguresContent {
-    pub kinds: BTreeMap<String, FigureContent>,
+pub struct DollsContent {
+    pub kinds: BTreeMap<String, DollContent>,
 }
 
+/// One doll kind's entry of `dolls.json`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct FigureContent {
+pub struct DollContent {
     pub clips: RoleMap,
     pub airborne: AirborneContent,
     pub lower_body: LowerBodyContent,
@@ -51,7 +53,7 @@ pub struct LowerBodyContent {
     pub turn_rate_degrees_per_second: u32,
 }
 
-impl FigureContent {
+impl DollContent {
     fn validate(&self) -> Result<(), String> {
         self.clips.validate()?;
         within("airborne.fade_ms", self.airborne.fade_ms, MAX_FADE_MS)?;
@@ -64,23 +66,23 @@ impl FigureContent {
     }
 }
 
-impl Content for FiguresContent {
-    const FILE: &'static str = "figures.json";
+impl Content for DollsContent {
+    const FILE: &'static str = "dolls.json";
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         if self.kinds.len() > MAX_ACTOR_KINDS {
-            return Err(format!("more than {MAX_ACTOR_KINDS} figure kinds"));
+            return Err(format!("more than {MAX_ACTOR_KINDS} doll kinds"));
         }
-        for (key, figure) in &self.kinds {
-            entry_key("figure kind", key)?;
-            figure.validate().map_err(|why| format!("figure kind {key}: {why}"))?;
+        for (key, doll) in &self.kinds {
+            entry_key("doll kind", key)?;
+            doll.validate().map_err(|why| format!("doll kind {key}: {why}"))?;
         }
         Ok(())
     }
 }
 
-impl FiguresContent {
+impl DollsContent {
     /// Whether every named kind exists. Doll coverage and non-doll entries need the manifest,
     /// so `Manifest::kind_files` checks them when resolving the assets.
     pub fn check_kinds(&self, actors: &ActorsContent) -> Result<(), String> {
@@ -192,7 +194,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn figures() -> serde_json::Value {
+    fn dolls() -> serde_json::Value {
         json!({"kinds": {"test:player": {"clips": {
             "idle": "motion/idle", "gaits": ["motion/walk", "motion/run"],
             "rising": "hold", "falling": "hold", "landing": "hold",
@@ -205,22 +207,22 @@ mod tests {
 
     #[test]
     fn every_role_is_explicit_and_unknown_fields_are_errors() {
-        let value = figures();
-        assert!(FiguresContent::parse(&value.to_string()).is_ok());
+        let value = dolls();
+        assert!(DollsContent::parse(&value.to_string()).is_ok());
         for role in ["idle", "gaits", "rising", "falling", "landing", "breaking", "placing"] {
             let mut missing = value.clone();
             missing["kinds"]["test:player"]["clips"].as_object_mut().expect("roles").remove(role);
-            let error = FiguresContent::parse(&missing.to_string()).expect_err("missing role");
+            let error = DollsContent::parse(&missing.to_string()).expect_err("missing role");
             assert!(error.contains(role), "{error}");
         }
         for key in ["gait", "future_role"] {
             let mut unknown = value.clone();
             unknown["kinds"]["test:player"]["clips"][key] = json!("motion/walk");
-            assert!(FiguresContent::parse(&unknown.to_string()).expect_err("unknown role").contains(key));
+            assert!(DollsContent::parse(&unknown.to_string()).expect_err("unknown role").contains(key));
         }
         let mut unknown = value;
         unknown["kinds"]["test:player"]["future_field"] = json!(1);
-        assert!(FiguresContent::parse(&unknown.to_string()).is_err());
+        assert!(DollsContent::parse(&unknown.to_string()).is_err());
     }
 
     #[test]
@@ -233,9 +235,9 @@ mod tests {
             ("lower_body", "turn_rate_degrees_per_second", 0),
             ("lower_body", "turn_rate_degrees_per_second", MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND + 1),
         ] {
-            let mut value = figures();
+            let mut value = dolls();
             value["kinds"]["test:player"][field][key] = json!(bad);
-            let error = FiguresContent::parse(&value.to_string()).expect_err("out of bounds");
+            let error = DollsContent::parse(&value.to_string()).expect_err("out of bounds");
             assert!(error.contains(key), "{error}");
         }
     }
@@ -243,18 +245,18 @@ mod tests {
     #[test]
     fn selections_are_named_nonempty_and_unique() {
         for selection in [json!([]), json!(["motion/walk", "motion/walk"]), json!(["walk"])] {
-            let mut value = figures();
+            let mut value = dolls();
             value["kinds"]["test:player"]["clips"]["gaits"] = selection;
-            assert!(FiguresContent::parse(&value.to_string()).is_err());
+            assert!(DollsContent::parse(&value.to_string()).is_err());
         }
         for bad in ["", "fallback", "motion/", "/clip", "motion/clip/extra"] {
-            let mut value = figures();
+            let mut value = dolls();
             value["kinds"]["test:player"]["clips"]["rising"] = json!(bad);
-            assert!(FiguresContent::parse(&value.to_string()).is_err(), "{bad}");
+            assert!(DollsContent::parse(&value.to_string()).is_err(), "{bad}");
         }
-        let mut value = figures();
+        let mut value = dolls();
         let entry = value["kinds"]["test:player"].take();
         value["kinds"] = json!({"player": entry});
-        assert!(FiguresContent::parse(&value.to_string()).is_err());
+        assert!(DollsContent::parse(&value.to_string()).is_err());
     }
 }

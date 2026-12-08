@@ -246,16 +246,16 @@ fn steepest_pitch_degrees(from: [f32; 3], to: [f32; 3]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
 
     /// The camera's right is level and square to its aim, which an aim straight up or down, or no
     /// aim at all, does not give.
     #[test]
     fn every_viewpoint_and_the_way_between_them_has_an_aim_that_is_not_straight_up_or_down() {
-        let shipped = std::fs::read_to_string(shipped().join(ViewContent::FILE)).expect("the shipped view");
+        let base = std::fs::read_to_string(base().join(ViewContent::FILE)).expect("the base view");
         let viewpoints = |viewpoints: serde_json::Value| {
-            let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+            let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["camera"]["viewpoints"] = viewpoints;
             ViewContent::parse(&values.to_string())
         };
@@ -280,14 +280,13 @@ mod tests {
         let level_from = |eye_x: f64, target_x: f64| viewpoint([eye_x, 0.0, 0.0], [target_x, 0.0, 0.0]);
         let reversing = viewpoints(serde_json::json!([level_from(0.0, 10.0), level_from(10.0, 0.0)]));
         assert!(reversing.is_err(), "the way from one viewpoint to the other passes an aim of no length");
-        let shipped = ViewContent::parse(&shipped).expect("the shipped view");
-        let near =
-            |near_m| ViewContent { camera: CameraContent { near_m, ..shipped.camera.clone() }, ..shipped.clone() };
+        let base = ViewContent::parse(&base).expect("the base view");
+        let near = |near_m| ViewContent { camera: CameraContent { near_m, ..base.camera.clone() }, ..base.clone() };
         assert!(near(0.0).validate().is_err() && near(1.0).validate().is_err());
-        let sun = |sun| ViewContent { sky: SkyContent { sun, ..shipped.sky }, ..shipped.clone() };
+        let sun = |sun| ViewContent { sky: SkyContent { sun, ..base.sky }, ..base.clone() };
         assert!(sun([0.0; 3]).validate().is_err() && sun([f32::NAN, 1.0, 0.0]).validate().is_err());
         let actor_sun =
-            |sun| ViewContent { actor_light: ActorLightContent { sun, ..shipped.actor_light }, ..shipped.clone() };
+            |sun| ViewContent { actor_light: ActorLightContent { sun, ..base.actor_light }, ..base.clone() };
         assert!(actor_sun(-0.1).validate().is_err() && actor_sun(1.1).validate().is_err());
         assert!(actor_sun(f32::NAN).validate().is_err());
     }

@@ -24,7 +24,7 @@ pub struct Pin {
     /// What the tag must point at: a moved tag is the drift this catches.
     pub commit: String,
     pub manifest: PinnedFile,
-    pub packs: BTreeMap<String, PinnedFile>,
+    pub asset_packs: BTreeMap<String, PinnedFile>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,7 +83,8 @@ impl Pin {
 
     /// Every pinned file, the manifest first, by the name it is reported under.
     pub fn files(&self) -> impl Iterator<Item = (&str, &PinnedFile)> {
-        std::iter::once(("manifest", &self.manifest)).chain(self.packs.iter().map(|(name, file)| (name.as_str(), file)))
+        std::iter::once(("manifest", &self.manifest))
+            .chain(self.asset_packs.iter().map(|(name, file)| (name.as_str(), file)))
     }
 
     /// Where a file of the pinned release downloads from.
@@ -92,7 +93,7 @@ impl Pin {
         format!("https://github.com/{}/releases/download/{}/{}", self.repository, self.tag, file.file)
     }
 
-    /// Fails unless the pin is for the release `content` names and holds exactly the packs it wants.
+    /// Fails unless the pin is for the release `content` names and holds exactly the asset packs it wants.
     pub fn agrees_with(&self, content: &AssetsContent) -> Result<(), PinError> {
         if self.tag != content.release {
             return Err(PinError::Disagree(format!(
@@ -100,12 +101,14 @@ impl Pin {
                 content.release, self.tag
             )));
         }
-        let pinned: Vec<&str> = self.packs.keys().map(String::as_str).collect();
-        let mut wanted: Vec<&str> = content.packs.iter().map(String::as_str).collect();
+        let pinned: Vec<&str> = self.asset_packs.keys().map(String::as_str).collect();
+        let mut wanted: Vec<&str> = content.asset_packs.iter().map(String::as_str).collect();
         wanted.sort_unstable();
         wanted.dedup();
         if pinned != wanted {
-            return Err(PinError::Disagree(format!("content wants packs {wanted:?} but the pin holds {pinned:?}")));
+            return Err(PinError::Disagree(format!(
+                "content wants asset packs {wanted:?} but the pin holds {pinned:?}"
+            )));
         }
         Ok(())
     }
@@ -122,18 +125,21 @@ mod tests {
         format!(
             r#"{{"repository":"o/r","tag":"v1","commit":"{commit}",
                 "manifest":{{"file":"manifest.json","sha256":"{digest}"}},
-                "packs":{{"a":{{"file":"a.tar.gz","sha256":"{digest}"}}}}}}"#
+                "asset_packs":{{"a":{{"file":"a.tar.gz","sha256":"{digest}"}}}}}}"#
         )
     }
 
-    fn content(release: &str, packs: &[&str]) -> AssetsContent {
-        AssetsContent { release: release.into(), packs: packs.iter().map(|pack| (*pack).to_owned()).collect() }
+    fn content(release: &str, asset_packs: &[&str]) -> AssetsContent {
+        AssetsContent {
+            release: release.into(),
+            asset_packs: asset_packs.iter().map(|asset_pack| (*asset_pack).to_owned()).collect(),
+        }
     }
 
     #[test]
     fn a_wellformed_pin_parses() {
         let pin = Pin::parse(&pin_text(HEX40, HEX64)).expect("parses");
-        assert_eq!(pin.url(&pin.packs["a"]), "https://github.com/o/r/releases/download/v1/a.tar.gz");
+        assert_eq!(pin.url(&pin.asset_packs["a"]), "https://github.com/o/r/releases/download/v1/a.tar.gz");
     }
 
     #[test]
@@ -153,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn content_and_pin_must_name_the_same_release_and_packs() {
+    fn content_and_pin_must_name_the_same_release_and_asset_packs() {
         let pin = Pin::parse(&pin_text(HEX40, HEX64)).expect("parses");
         assert_eq!(pin.agrees_with(&content("v1", &["a"])), Ok(()));
         assert!(pin.agrees_with(&content("v2", &["a"])).is_err());

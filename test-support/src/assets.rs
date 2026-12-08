@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-/// The folder the pinned packs are unpacked into.
+/// The folder the pinned asset packs are unpacked into.
 #[must_use]
 pub fn unpacked() -> PathBuf {
     let out =

@@ -106,21 +106,21 @@ static void finish(Visit *visit, const MorkView *view)
     visit->stage = VISIT_DONE;
 }
 
-/* Says which build the server is and which packs it runs, which is what a player or an operator
+/* Says which build the server is and which asset packs it runs, which is what a player or an operator
    needs to tell a server that declined or joined from one that was meant. */
 static void log_server(Visit *visit, const MorkAnnouncement *announcement)
 {
-    char packs[VISIT_LOG_WIDTH] = "";
+    char asset_packs[VISIT_LOG_WIDTH] = "";
     size_t used = 0;
-    for (uint32_t i = 0; i < announcement->pack_count && i < MORK_MAX_PACKS; i++) {
-        int written = snprintf(packs + used, sizeof packs - used, "%s%s", i == 0 ? "" : ",",
-                               (const char *)announcement->packs[i]);
-        if (written < 0 || (size_t)written >= sizeof packs - used) {
+    for (uint32_t i = 0; i < announcement->asset_pack_count && i < MORK_MAX_ASSET_PACKS; i++) {
+        int written = snprintf(asset_packs + used, sizeof asset_packs - used, "%s%s", i == 0 ? "" : ",",
+                               (const char *)announcement->asset_packs[i]);
+        if (written < 0 || (size_t)written >= sizeof asset_packs - used) {
             break;
         }
         used += (size_t)written;
     }
-    visit_log(visit, "server: build %s, packs %s", (const char *)announcement->build_id, packs);
+    visit_log(visit, "server: build %s, asset packs %s", (const char *)announcement->build_id, asset_packs);
 }
 
 /* Fails the visit with the reason the player is shown: text from content, by the view's code. */

@@ -8,8 +8,8 @@ use crate::identity::{Identified, IdentityHasher};
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
 pub const MAX_ACTOR_KINDS: usize = 64;
 
-/// `actors.json`: the actor kinds, keyed `pack:name` and numbered by their rank among the keys
-/// (D-KXNRJ3JUHPPXMNEZ), each with its own habitus and drawn as a model of a skelly-assets pack.
+/// `actors.json`: the actor kinds, keyed `<content pack>:<name>` and numbered by their rank among the keys
+/// (D-KXNRJ3JUHPPXMNEZ), each with its own habitus and drawn as a model of an asset pack of skelly-assets.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ActorsContent {
@@ -28,20 +28,20 @@ pub struct KindContent {
     pub habitus: MorkHabitus,
 }
 
-/// A model of an unpacked skelly-assets pack, written `pack/name` in content: each part one plain
+/// A model of an unpacked asset pack of skelly-assets, written `<asset pack>/<name>` in content: each part one plain
 /// file name, so that a content value never reaches outside the asset folder.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "String")]
 pub struct KindModel {
-    /// The pack the model is unpacked from, one of the assets' packs.
-    pub pack: String,
-    /// The model's name in the pack.
+    /// The asset pack the model is unpacked from, one of those the assets list.
+    pub asset_pack: String,
+    /// The model's name in the asset pack.
     pub name: String,
 }
 
 impl std::fmt::Display for KindModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.pack, self.name)
+        write!(f, "{}/{}", self.asset_pack, self.name)
     }
 }
 
@@ -49,10 +49,11 @@ impl TryFrom<String> for KindModel {
     type Error = String;
 
     fn try_from(model: String) -> Result<Self, String> {
-        let (pack, name) = model.split_once('/').ok_or_else(|| format!("model {model:?} is not pack/name"))?;
-        file_name("model pack", pack)?;
+        let (asset_pack, name) =
+            model.split_once('/').ok_or_else(|| format!("model {model:?} is not <asset pack>/<name>"))?;
+        file_name("model asset pack", asset_pack)?;
         file_name("model", name)?;
-        Ok(Self { pack: pack.to_owned(), name: name.to_owned() })
+        Ok(Self { asset_pack: asset_pack.to_owned(), name: name.to_owned() })
     }
 }
 
@@ -165,8 +166,8 @@ impl Identified for ActorsContent {
         let Self { kinds, player } = self;
         into.text(player);
         for kind in kinds.values() {
-            let KindContent { model: KindModel { pack, name }, habitus } = kind;
-            into.text(pack);
+            let KindContent { model: KindModel { asset_pack, name }, habitus } = kind;
+            into.text(asset_pack);
             into.text(name);
             habitus.feed_tunable(into);
         }
@@ -201,19 +202,19 @@ mod tests {
     }
 
     #[test]
-    fn actor_kinds_are_keyed_with_models_of_a_pack_and_numbered_by_key() {
+    fn actor_kinds_are_keyed_with_models_of_an_asset_pack_and_numbered_by_key() {
         let both = [("t:player", "skelly.bestiary/shambler"), ("a:gore_horn", "other.pack/gore_horn-2")];
         let parsed = actors(&both).expect("keyed kinds with plain models");
-        let models: Vec<_> = parsed.models().map(|model| (model.pack.as_str(), model.name.as_str())).collect();
+        let models: Vec<_> = parsed.models().map(|model| (model.asset_pack.as_str(), model.name.as_str())).collect();
         assert_eq!(parsed.player_kind(), 1);
         assert_eq!(models, [("other.pack", "gore_horn-2"), ("skelly.bestiary", "shambler")]);
         assert!(actors(&[("t:bogling", "p/bogling")]).is_err(), "the player is a kind");
         assert!(actors(&[]).is_err());
         for model in ["shambler", "../elsewhere/shambler", "p/a/b", "p/..", "/shambler", "p/"] {
-            assert!(actors(&[("t:player", model)]).is_err(), "{model} is no pack/name of plain names");
+            assert!(actors(&[("t:player", model)]).is_err(), "{model} is no <asset pack>/<name> of plain names");
         }
         let bare = [("t:player", "p/shambler"), ("bogling", "p/bogling")];
-        assert!(actors(&bare).is_err(), "a key names its pack");
+        assert!(actors(&bare).is_err(), "a key names its content pack");
         let keys: Vec<_> = (0..MAX_ACTOR_KINDS).map(|n| format!("t:k{n}")).collect();
         let many: Vec<_> = keys.iter().map(|key| (key.as_str(), "p/x")).chain([("t:player", "p/x")]).collect();
         assert!(actors(&many).is_err());

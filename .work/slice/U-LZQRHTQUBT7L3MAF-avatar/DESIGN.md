@@ -57,7 +57,7 @@ trimmed manifest beside the packs. `AssetsContent` is shared by the tools and ru
 This replaces the former layout-derived paths and duplicated assets type (B-PNP4AKH5PAA6JZVW, completed).
 The pin and shared assets content include `skelly.body`.
 
-**Presentation content.** What only drawing reads goes in a client-local content file, `figures.json`, keyed by kind,
+**Presentation content.** What only drawing reads goes in a client-local content file, `dolls.json`, keyed by kind,
 `Local` scope (`core/src/content/mod.rs#Local`), so tuning it never moves the handshake: the gaits and their order, the
 pitch shares, cross-fade times, the action's bone subtree, the first-person hides and the role-to-clip map.
 A kind drawn as a doll without an entry, or an entry for an unknown kind or one that is not a doll, is an error
@@ -89,7 +89,7 @@ roles name the new clips.
 landing, break and place. Code owns the set because a mechanism reads it; typed per-kind content selects the clips.
 
 **doll-clips (approved, avatar-inline sheet).** Reuse the existing content and doll loaders. The kind's keyed
-`figures.json` entry names each role, including an explicit clip or `hold` for every airborne role. Remove the
+`dolls.json` entry names each role, including an explicit clip or `hold` for every airborne role. Remove the
 hardcoded production map. Do not duplicate asset frames, speeds or strides, or introduce an animation interpreter.
 The schema must reject unknown/missing entries and roles; resolution must check selected names, rigs and clip kinds.
 Gaits must be nonempty, bounded by the playback mechanism, unique, and strictly ordered by distinct positive speeds;
@@ -143,9 +143,9 @@ pitch.**
 - **Doll layers, in order:** idle (oscillators) → gaits blended by speed between the two nearest by their own
   `speedMetresPerSecond`, phase-synchronised on one normalised gait phase advanced by distance over the blended stride
   (at `walk_speed` 5 the player is always on the run) → airborne hold (off the ground the phase holds and one weight
-  fades the pose over `figures.json`'s `airborne.fade_ms` to the support stage's role, rising, falling or landing,
+  fades the pose over `dolls.json`'s `airborne.fade_ms` to the support stage's role, rising, falling or landing,
   or the idle where it holds) → lower-body turn (below) → **action layer** (strike frames on the bone
-  subtree `figures.json` names, `spine`, cross-faded in and out, so legs keep walking) → **pitch layer** (pitch shared
+  subtree `dolls.json` names, `spine`, cross-faded in and out, so legs keep walking) → **pitch layer** (pitch shared
   over spine, neck and head by content shares, clamped to joint limits as `layers::apply_head_yaw` clamps; an action
   adds the residual pitch at the striking shoulder so the fist meets the aim line at the hit). The mob's head yaw stays
   head yaw; the new layer is named for what it takes.
@@ -192,7 +192,7 @@ pitch.**
 - **Hiding: collapse the head and neck bones of the own row.** Both parts are rigid, one bone each, so the pump writes
   their palette entries as a zero rotation at their joint (degenerate triangles inside the neck's base). No vertex
   field, row mask or shader change; the own row stays in its kind's one instanced draw. Which bones collapse is
-  `figures.json`'s `first_person.hides`, checked at load. The region mask (vertex region, per-row mask; two `u32`,
+  `dolls.json`'s `first_person.hides`, checked at load. The region mask (vertex region, per-row mask; two `u32`,
   GLSL 410 has no 64-bit integers; ≈51 regions per doll make a 64 cap tight) is deferred to dressing, which needs
   regions inside a bone. Hiding belongs to the eye pass, not to every pass, once slice 10's flashlight casts shadows
   from a light at the eye, inside the head (a backlog item, in the Harvest).
@@ -208,7 +208,7 @@ pitch.**
 - **Yaw:** the body faces the facing (the own body takes the first-person eye's yaw this frame). Moving sideways turns
   the lower body toward travel within the spine's twist, the spine counter-turning; moving backward plays the gait in
   reverse. No turn-in-place dead zone. The turn is the root bone's, about the vertical through its head, and the
-  counter bone (`figures.json`'s `lower_body.counter_bone`, a child of the root) turns back by as much, so the body
+  counter bone (`dolls.json`'s `lower_body.counter_bone`, a child of the root) turns back by as much, so the body
   above keeps the facing; it is limited and rate-bounded as the mob's look is: `lower_body.yaw_limit_degrees` (60 for
   the player, checked at load against the counter bone's twist) and `lower_body.turn_rate_degrees_per_second`. The
   gait reverses past a quarter turn between travel and facing by `REVERSE_SLACK` (10°, `table.rs`) either way, so
