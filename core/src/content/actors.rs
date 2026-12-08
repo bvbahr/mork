@@ -39,6 +39,12 @@ pub struct KindModel {
     pub name: String,
 }
 
+impl std::fmt::Display for KindModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.pack, self.name)
+    }
+}
+
 impl TryFrom<String> for KindModel {
     type Error = String;
 

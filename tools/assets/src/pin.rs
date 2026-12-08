@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::content::AssetContent;
+use mork_core::content::AssetsContent;
 
 /// A file of the release and the digest it must have.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -93,7 +93,7 @@ impl Pin {
     }
 
     /// Fails unless the pin is for the release `content` names and holds exactly the packs it wants.
-    pub fn agrees_with(&self, content: &AssetContent) -> Result<(), PinError> {
+    pub fn agrees_with(&self, content: &AssetsContent) -> Result<(), PinError> {
         if self.tag != content.release {
             return Err(PinError::Disagree(format!(
                 "content names release {} but the pin is for {}",
@@ -126,12 +126,8 @@ mod tests {
         )
     }
 
-    fn content(release: &str, packs: &[&str]) -> AssetContent {
-        AssetContent {
-            release: release.into(),
-            packs: packs.iter().map(|pack| (*pack).to_owned()).collect(),
-            models: vec![],
-        }
+    fn content(release: &str, packs: &[&str]) -> AssetsContent {
+        AssetsContent { release: release.into(), packs: packs.iter().map(|pack| (*pack).to_owned()).collect() }
     }
 
     #[test]
