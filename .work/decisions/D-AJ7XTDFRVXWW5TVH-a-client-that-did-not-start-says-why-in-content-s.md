@@ -7,7 +7,7 @@ read_if:
 refs:
   - content/start_failures.json
   - client/src/window_main.c#main
-  - capi/src/ffi.rs#MorkStartFailure
+  - capi/src/settings.rs#MorkStartFailure
 ---
 
 # D-AJ7XTDFRVXWW5TVH A client that did not start says why in content's words and exits nonzero
