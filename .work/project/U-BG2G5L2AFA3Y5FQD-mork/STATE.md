@@ -140,3 +140,6 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: deploy to localhost waits on the owner running $(dert shelf)/drive-calls/deploy-key-setup.sh (standing key, Fable-reviewed); until then rob1 runs go through local flock runs, not deploy
 - 2026-12-08 drive: merge 2 of 3 since the review at 5bafd87 (task/tick-cpu, 2b8620b, CI 48163493529 on the merged result); its harvest carried to L-2F3F, B-LCRK, B-5MJ6, B-2FX4; its S2 rob1 release run of the join tests is running
 - 2026-12-08 drive: deploy to localhost works again: the owner ran deploy-key-setup.sh (agent1's standing key ~/.ssh/mork_deploy, loopback only, restrict,pty); batch ssh localhost verified
+- 2026-12-08 drive: merge 3 of 3 since the review at 5bafd87 (task/ci-shots, cfe2f47, CI 48170512156); overarching review 5 due
+- 2026-12-08 drive: merge 1 of 3 since the review at 93a4f01 (task/stamp-racy-index into suite-stamp's work); overarching review 5 running on 93a4f01
+- 2026-12-08 drive: merge 2 of 3 since the review at 93a4f01 (task/tick-waits, CI 48174267451); review 5's D-CBCY fixes applied with it
