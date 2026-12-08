@@ -19,8 +19,9 @@ fn input(seq: u32, tick: u64) -> Message {
     Message::Input { seq, tick, input: MoveInput::default(), build: None }
 }
 
-/// Joins a server, misbehaves on the input stream as `misbehave` says, and checks that the server
-/// ends that session alone, as a breach, while a stranger still joins and plays.
+/// Joins a server beside a stranger, misbehaves on the input stream as `misbehave` says, and
+/// checks that the server closes that session as a breach and frees its seat alone, while the
+/// stranger, who joined first, still hears the ticks.
 fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
     let server = start_server(TICK_HZ, None);
     let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
@@ -47,7 +48,7 @@ fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
 fn an_input_stream_the_client_resets_ends_its_session() {
     refused_as_a_breach(async |hostile| {
         hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
-        hostile.reset();
+        hostile.reset().expect("reset");
     });
 }
 
@@ -55,7 +56,7 @@ fn an_input_stream_the_client_resets_ends_its_session() {
 fn an_input_stream_the_client_finishes_ends_its_session() {
     refused_as_a_breach(async |hostile| {
         hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
-        hostile.finish();
+        hostile.finish().expect("finished");
     });
 }
 
@@ -93,7 +94,7 @@ fn an_input_stream_half_a_message_long_ends_its_session_when_it_ends() {
     refused_as_a_breach(async |hostile| {
         let bytes = input(1, hostile.joined_tick).encode();
         hostile.send_bytes(&bytes[..bytes.len() / 2]).await.expect("sent");
-        hostile.finish();
+        hostile.finish().expect("finished");
     });
 }
 

@@ -1407,14 +1407,17 @@ mod dig {
         assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");
     }
 
-    /// Pumps every player until each has heard the tick the newest of them has. Players joined one
+    /// Pumps every player until each has heard the tick the server has ended. Players joined one
     /// after another, and waited, unpumped, while the ones after them joined and the ground was
     /// generated: a client that many ticks behind stamps its inputs late and aims from a world
-    /// that has moved on, which is the test's staleness, not the server's.
-    fn pump_current(players: &mut [ScriptedClient]) {
-        let newest = players.iter_mut().map(|player| player.view().last_server_tick).max().unwrap_or(0);
+    /// that has moved on, which is the test's staleness, not the server's. The tick is the
+    /// server's, read after the wait: no player's own is current, as a client's ring of events
+    /// that filled while it waited holds the ticks of when it filled, and one pump takes only part
+    /// of the ring.
+    fn pump_current(server: &Server, players: &mut [ScriptedClient]) {
+        let ended = server.stats().last_tick();
         for player in players {
-            player.pump_until("the player to hear the newest tick", |view| view.last_server_tick >= newest);
+            player.pump_until("the player to hear the server's tick", |view| view.last_server_tick >= ended);
         }
     }
 
@@ -1427,7 +1430,7 @@ mod dig {
         let placed = support::placed_block();
         let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| joined(&server, None, None).0).collect();
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
-        pump_current(&mut players);
+        pump_current(&server, &mut players);
 
         let (before, until, mut sent) = (server.stats(), Instant::now() + BUILDING, 0u64);
         while Instant::now() < until {

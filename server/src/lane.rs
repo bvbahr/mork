@@ -7,10 +7,8 @@ use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
-use mork_core::build::Build;
 use mork_core::content::ServerCapacityContent;
-use mork_core::movement::MoveInput;
-use mork_core::net::server::{Ticker, Traffic};
+use mork_core::net::server::{Move, Ticker, Traffic};
 use mork_core::protocol::{
     ActorWire, ActorsHeader, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors,
     encode_column_digests, encode_digests,
@@ -37,20 +35,6 @@ pub(crate) enum Want {
     NoChunk(ChunkPos),
     /// The client has let the column's heights go.
     NoColumn(ColumnPos),
-}
-
-/// What a client's player wants for a tick, as the client stamped it. These come on a stream of
-/// their own into a ring of their own, so that chunk asks waiting for an answer slot never hold a
-/// step back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Move {
-    /// Counts the client's inputs from 1; the sim applies them in this order.
-    pub(crate) seq: u32,
-    /// The tick the input was made for.
-    pub(crate) tick: u64,
-    pub(crate) input: MoveInput,
-    /// The block the player breaks or places as that tick begins.
-    pub(crate) build: Option<Build>,
 }
 
 /// What a message is written into: a slice that shortens as it is written.
@@ -253,7 +237,9 @@ impl AnswerSlot {
 pub(crate) struct Lane {
     /// Network task to sim: the chunks the client asks for.
     pub(crate) wants: Spsc<Want>,
-    /// Network task to sim: what the client's player wants.
+    /// Network task to sim: what the client's player wants. These come on a stream of their own
+    /// into a ring of their own, so that chunk asks waiting for an answer slot never hold a step
+    /// back.
     pub(crate) moves: Spsc<Move>,
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
     pub(crate) outbox: Spsc<Datagram>,

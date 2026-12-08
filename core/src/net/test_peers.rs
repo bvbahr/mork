@@ -167,13 +167,15 @@ impl InputWriter {
     }
 
     /// Ends the input stream as a stream ends when its writer is done.
-    pub fn finish(&mut self) {
-        let _ = self.inputs.finish();
+    pub fn finish(&mut self) -> Result<(), Failure> {
+        self.inputs.finish()?;
+        Ok(())
     }
 
     /// Abandons the input stream, as a writer does that gives up on it.
-    pub fn reset(&mut self) {
-        let _ = self.inputs.reset(VarInt::from_u32(0));
+    pub fn reset(&mut self) -> Result<(), Failure> {
+        self.inputs.reset(VarInt::from_u32(0))?;
+        Ok(())
     }
 
     /// The `applied_seq` of the next `Actors` the server sends, from which a test reads what of

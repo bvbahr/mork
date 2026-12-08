@@ -971,11 +971,11 @@ mod tests {
     use mork_core::build::{Denied, Look, aim_from, eyes};
     use mork_core::movement::MoveInput;
     use mork_core::net::MorkLinkStats;
+    use mork_core::net::server::Move;
     use mork_core::world::block::{AIR, BRICK, STONE, is_solid};
 
     use super::*;
     use crate::block::{Block, shipped_options};
-    use crate::lane::Move;
     use crate::stats::ServerStats;
 
     const PERIOD: Duration = Duration::from_millis(10);

@@ -106,6 +106,12 @@ pub struct ServerStats {
 }
 
 impl ServerStats {
+    /// The number of the last tick the sim ended: a tick's number counts the periods since the sim
+    /// began, the ticks run and the periods skipped alike (D-ACRGUUGY43XFEXGW).
+    pub fn last_tick(&self) -> u64 {
+        self.ticks + self.missed_ticks
+    }
+
     /// Joins refused for any reason.
     pub fn declined(&self) -> u64 {
         self.sessions_declined.iter().sum()

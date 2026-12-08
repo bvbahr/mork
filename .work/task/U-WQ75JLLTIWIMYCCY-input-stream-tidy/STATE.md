@@ -15,20 +15,20 @@ success_criteria:
 # task/input-stream-tidy
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Settle the should-fixes the review of task/input-stream left, so that the input stream's rule and the tests around it are each held in one place.
 
 ## Scope
-In: TODO
-Out: TODO
+In: pump_current's anchor; one timed pump helper in the allocation test; "inputs only" held by `Inputs::next` alone; the review's nits.
+Out: any change to the protocol or to what the server accepts.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The input stream takes only inputs and refuses another message at its tag (D-Y44D3GMEBBFV7MLS); inputs go into a fixed ring of their own (D-NQZOY45L24TQMRQ7); tests run under nextest (D-LBWFFPODJ6TRMWGB). Based on merge/fit, which touches the same test files.
 
 ### Origin
 Promoted from backlog: B-RX4RYV6EPQ253CC6 Tidy task/input-stream after its review
 
 ### Why
-TODO: the need or problem, and who has it.
+A test that can settle on a stale tick, a rule held twice across crates with an unreachable arm between them, and two helpers for one loop are debt the next change to the input stream would pay.
 
 ### Notes
 Fable review of f4b529d..1740857 (merged as 72421a5), should-fixes:
@@ -39,10 +39,15 @@ Fable review of f4b529d..1740857 (merged as 72421a5), should-fixes:
 
 
 ## Next
-Opus coder on task/input-stream-tidy, based on merge/fit (fit's merge with main).
+CI on task/input-stream-tidy, then review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: `pump_current(server, players)` (server/tests/world.rs) waits until every player has heard `server.stats().last_tick()`, read after the residency wait; `ServerStats::last_tick` (server/src/stats.rs) is `ticks + missed_ticks`, the number of the last tick the sim ended (D-ACRGUUGY43XFEXGW). The next tick's number exceeds it, so the wait always ends. No `unwrap_or` is left.
+- Criterion 2: server/tests/allocation.rs has one `pump_for(clients, span, each)`, doing `each` before every client's pump; the standing warm-up, the leave-and-join's idle pumps and `play_span`'s walking span all go through it (`stand_for` and `play_span`'s own loop are gone).
+- Criterion 3: `Inputs::next` (core/src/net/server.rs) returns a `Move`, the input record moved from server/src/lane.rs into core beside it; the tag filter and the decode into a `Move` are both there, and the arm that is not an input is reachable (an input that does not decode). `carry_inputs` (server/src/session.rs) has no message arm and `move_of` is gone.
+- Criterion 4: `refused_as_a_breach`'s doc says what it checks (the breach, the seat freed alone, the stranger who joined first still hearing ticks); `InputWriter::finish` and `reset` return `Result<(), Failure>` and the scenarios expect them.
+- Local, targeted: clippy clean over the workspace; `cargo nextest run -p mork-server --release` on the input scenarios, the allocation binary, pilot's units and `eight_players_building_at_every_tick_hold_the_tick_budget`: 25 passed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -52,6 +57,9 @@ Opus coder on task/input-stream-tidy, based on merge/fit (fit's merge with main)
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 
+- [ ] learning: a ScriptedClient that waits unpumped fills its event ring and its `last_server_tick` stops at the tick the ring filled at; a test that needs the current tick reads the server's (`ServerStats::last_tick`), not a client's.
+
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
+- 2026-12-08 the four should-fixes done on task/input-stream-tidy, from merge/fit with main merged in

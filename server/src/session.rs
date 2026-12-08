@@ -1,6 +1,6 @@
 //! A client's session on the network runtime: the handshake, then a task that carries between the
 //! connection and the client's lane. It decodes the control stream into the lane's ring of wants
-//! and the input stream into its ring of moves, sends what the sim left in the outbox, and
+//! and carries the input stream's moves into its ring of them, sends what the sim left in the outbox, and
 //! delivers chunk answers paced to the content's stream rate. It holds no world state, and nothing
 //! is allocated for a client before its join is answered.
 
@@ -17,7 +17,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::block::Shared;
 use crate::gate::Outcome;
-use crate::lane::{AnswerKind, Lane, Move, Phase, Want};
+use crate::lane::{AnswerKind, Lane, Phase, Want};
 use crate::pacer::Pacer;
 
 /// How a client's join ended.
@@ -139,14 +139,6 @@ fn want_of(message: &Message) -> Option<Want> {
     }
 }
 
-/// The step an input message asks for, if it is one.
-fn move_of(message: &Message) -> Option<Move> {
-    match *message {
-        Message::Input { seq, tick, input, build } => Some(Move { seq, tick, input, build }),
-        _ => None,
-    }
-}
-
 /// Carries the client's inputs to the sim, in the order it sent them. A full ring waits for the
 /// sim's next take, a tick away at most, and holds back nothing but the inputs behind it. Ends
 /// only for a client that broke the protocol: a connection that ends is the control stream's to
@@ -154,10 +146,7 @@ fn move_of(message: &Message) -> Option<Move> {
 async fn carry_inputs(mut inputs: Inputs, shared: &Shared, lane: &Lane) -> SessionEnd {
     loop {
         let step = match inputs.next().await {
-            Ok(message) => match move_of(&message) {
-                Some(step) => step,
-                None => return SessionEnd::Lost,
-            },
+            Ok(step) => step,
             Err(Failure(MorkFailure::Transport)) => return std::future::pending().await,
             Err(_) => return SessionEnd::Lost,
         };

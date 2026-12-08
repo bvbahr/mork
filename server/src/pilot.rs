@@ -7,8 +7,7 @@
 
 use mork_core::build::Build;
 use mork_core::movement::MoveInput;
-
-use crate::lane::Move;
+use mork_core::net::server::Move;
 
 /// How the sim applies one player's inputs, and what it tells the player of them.
 pub(crate) struct Pilot {

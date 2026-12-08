@@ -155,14 +155,10 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
             client.build(placing);
         }
     }
-    let until = Instant::now() + SPAN;
-    while Instant::now() < until {
-        for client in &mut *clients {
-            keep_walking(client);
-        }
+    pump_for(clients, SPAN, |client| {
+        keep_walking(client);
         floor = floor.min(group_live_bytes(Group::Network));
-        std::thread::sleep(PUMP_INTERVAL);
-    }
+    });
     floor
 }
 
@@ -179,23 +175,13 @@ fn warm_up_control(client: &mut ScriptedClient) {
     client.pump_until("the chunk it stands in, again", |view| view.world.chunks_resident == held);
 }
 
-fn pump_for(clients: &mut [ScriptedClient], span: Duration) {
+/// Pumps the clients for `span`, doing `each` to every client before each of its pumps.
+fn pump_for(clients: &mut [ScriptedClient], span: Duration, mut each: impl FnMut(&mut ScriptedClient)) {
     let until = Instant::now() + span;
     while Instant::now() < until {
         for client in &mut *clients {
+            each(client);
             assert_eq!(client.view().state, MorkConnState::Connected);
-        }
-        std::thread::sleep(PUMP_INTERVAL);
-    }
-}
-
-/// Pumps the clients for `span`, each sending an input a tick that stands its player still.
-fn stand_for(clients: &mut [ScriptedClient], span: Duration) {
-    let until = Instant::now() + span;
-    while Instant::now() < until {
-        for client in &mut *clients {
-            assert_eq!(client.view().state, MorkConnState::Connected);
-            client.walk_once_a_tick(MoveInput::default());
         }
         std::thread::sleep(PUMP_INTERVAL);
     }
@@ -229,7 +215,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     clients.iter_mut().for_each(warm_up_control);
     // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
     // among them, is opened and sized before the counting starts, as it is in steady play.
-    stand_for(&mut clients, WARM_UP);
+    pump_for(&mut clients, WARM_UP, |client| client.walk_once_a_tick(MoveInput::default()));
     let warmed_up = play_span(&server, &mut clients, 1);
 
     let stats_before = server.stats();
@@ -345,14 +331,14 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let server = start_server(TICK_HZ, None);
     let mut stays = vec![join(&server)];
     let mut leaves = join(&server);
-    pump_for(&mut stays, WARM_UP);
+    pump_for(&mut stays, WARM_UP, |_| {});
 
     let before = owned_threads_allocations();
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 1);
     let mut returns = join(&server);
-    pump_for(&mut stays, WARM_UP);
+    pump_for(&mut stays, WARM_UP, |_| {});
     walk_to(&mut returns, 1);
     let after = owned_threads_allocations();
 
