@@ -42,7 +42,8 @@ pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
-/// `MorkSettings::actor_kind` for a mix of the kinds: a number no kind has.
+/// `MorkSettings::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
+/// `MORK_MAX_ACTOR_KINDS`; no assertion holds it there, as clippy refuses one that cannot fail.
 pub const MORK_ACTOR_KIND_MIXED: u32 = u32::MAX;
 
 const _: () = {
@@ -60,7 +61,6 @@ const _: () = {
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
     assert!(MORK_DECLINE_TEXTS == Decline::all().len() + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
-    assert!(MORK_ACTOR_KIND_MIXED >= crate::actors::MORK_MAX_ACTOR_KINDS);
 };
 
 /// Why the client could not start the core (`content::StartFailure`), which it names to show its
