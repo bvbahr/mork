@@ -28,6 +28,8 @@
 #   stamp.sh part <file> <part>     the part's value: its line without the part's name
 #   stamp.sh share <file>           the share of the machine's CPU, in percent and unrounded, that
 #                                   other processes used during the run
+#   stamp.sh share-over <seconds>   the same share over the next <seconds>, with no run but this
+#                                   sample: what other processes use of the machine now
 #   stamp.sh governor               the line the machine's CPU governor gives a stamp now
 set -eu
 # Physical, so that it compares with what git reports for a checkout's top level.
@@ -141,11 +143,17 @@ cpu_ticks() { awk '{ sub(/^.*\) /, ""); print $12 + $13 + $14 + $15 }' "/proc/$1
 
 # ticks <when> <pid>: the machine's busy and idle CPU time (clock ticks since boot), the run's own
 # CPU time, the pid it is read from, what this stamping itself has cost so far (it is part of the
-# run's own once it ends), and the time now.
+# run's own once it ends, unless the run is this stamping itself, as in share-over, whose own CPU
+# time already holds it), and the time now.
 ticks() {
     machine=$(awk '/^cpu / { print $2 + $3 + $4 + $7 + $8 + $9, $5 + $6 }' /proc/stat)
-    echo "ticks-$1 $machine $(cpu_ticks "$2") $2 $(cpu_ticks $$) $(date +%s.%N)"
+    cost=0
+    [ "$2" = $$ ] || cost=$(cpu_ticks $$)
+    echo "ticks-$1 $machine $(cpu_ticks "$2") $2 $cost $(date +%s.%N)"
 }
+
+# threads: the online threads, which the governor is read from and the machine's CPU time counts.
+threads() { echo "threads $(getconf _NPROCESSORS_ONLN)"; }
 
 # others_figures <file>: the CPU the rest of the machine used while the run went on, unrounded:
 # its CPU-seconds, the wall time, the stamp's threads, that CPU as a share of theirs over the wall
@@ -166,6 +174,23 @@ others_figures() {
             wall = time1 - time0
             print others, wall, threads, (wall > 0 ? 100 * others / (threads * wall) : 0), own / hz
         }' "$1"
+}
+
+# share <file>: other processes' share of the machine's CPU during the run, in percent, unrounded.
+share() {
+    figures=$(others_figures "$1")
+    echo "$figures" | awk '{ print $4 }'
+}
+
+# share_over <seconds>: the same share over the next <seconds>, from a stamp of this sample itself,
+# read as share reads a run's.
+share_over() {
+    sample=$(mktemp)
+    trap 'rm -f "$sample"' EXIT
+    { threads; ticks before $$; } > "$sample"
+    sleep "$1"
+    ticks after $$ >> "$sample"
+    share "$sample"
 }
 
 # others <file>: the line that says how much CPU the rest of the machine used.
@@ -234,8 +259,7 @@ begin() {
         echo "profile $profile"
         echo "host $(uname -n)"
         echo "cpu-model $(cpu_model)"
-        # The online threads, which the governor is read from and the machine's CPU time counts.
-        echo "threads $(getconf _NPROCESSORS_ONLN)"
+        threads
         governor
         # The load is sampled before the start ticks, so that sampling is not part of the run.
         load before
@@ -289,11 +313,8 @@ case "$command" in
     end) [ "$#" -ge 3 ] || usage; end "$@" ;;
     verify) [ "$#" -gt 0 ] || usage; verify "$@" ;;
     part) [ "$#" -eq 2 ] || usage; part "$@" ;;
-    share)
-        [ "$#" -eq 1 ] || usage
-        figures=$(others_figures "$1")
-        echo "$figures" | awk '{ print $4 }'
-        ;;
+    share) [ "$#" -eq 1 ] || usage; share "$@" ;;
+    share-over) [ "$#" -eq 1 ] || usage; share_over "$@" ;;
     governor) [ "$#" -eq 0 ] || usage; governor ;;
     verify-folder)
         [ "$#" -eq 1 ] || usage
