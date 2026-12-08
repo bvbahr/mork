@@ -327,12 +327,49 @@ pub struct Ticker {
 
 impl Ticker {
     /// Sends an encoded message as a datagram; the caller encodes it once for all it tells. False
-    /// once the connection is gone, so the caller can forget it.
+    /// once the connection is gone, so the caller can forget it. Any refused send reads as gone,
+    /// one too large as well: no datagram message is larger than `MAX_DATAGRAM_BYTES`, which
+    /// every connection carries.
     pub fn send(&self, datagram: Bytes) -> bool {
         self.connection.send_datagram(datagram).is_ok()
     }
 
     pub fn traffic(&self) -> Traffic {
         self.meter.traffic()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+    use crate::net::tls::{SERVER_NAME, client_config};
+    use crate::protocol::MAX_DATAGRAM_BYTES;
+
+    const IDLE: Duration = Duration::from_secs(5);
+
+    /// A ticker's send that quinn refuses reads as the connection gone, so the ceiling must be no
+    /// more than a connection between this core's client and server carries.
+    #[tokio::test]
+    async fn a_connection_from_a_client_carries_a_datagram_of_the_ceiling_whole() {
+        let listener =
+            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &Credential::generate(), None, IDLE).expect("a listener");
+        let mut caller =
+            socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).expect("a client endpoint");
+        caller.set_default_client_config(client_config(&Credential::generate()));
+        let address = listener.local_addr();
+        let (client, server) = tokio::join!(
+            async { caller.connect(address, SERVER_NAME).expect("a connect").await.expect("a connection") },
+            async { listener.accept().await.expect("an attempt").0.await.expect("a connection") },
+        );
+        let most = server.max_datagram_size().expect("the client takes datagrams");
+        assert!(most >= MAX_DATAGRAM_BYTES, "a connection carries datagrams of {most} bytes");
+
+        let ticker = Ticker { meter: Meter::new(server.clone()), connection: server };
+        let datagram = Bytes::from(vec![7; MAX_DATAGRAM_BYTES]);
+        assert!(ticker.send(datagram.clone()), "the connection is gone");
+        let heard = timeout(IDLE, client.read_datagram()).await.expect("in time").expect("the datagram");
+        assert_eq!(heard, datagram);
     }
 }
