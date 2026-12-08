@@ -137,9 +137,9 @@ mod tests {
         let mut unknown = base.clone();
         unknown.roles.window = "mork.test:nothing".to_owned();
         assert!(unknown.validate().is_ok() && unknown.resolve(&blocks).is_err(), "a well-formed name of no block");
-        let mut bare = base.clone();
-        bare.roles.rock = "stone".to_owned();
-        assert!(bare.validate().is_err());
+        let mut unqualified = base.clone();
+        unqualified.roles.rock = "stone".to_owned();
+        assert!(unqualified.validate().is_err());
         for walls in [vec![], vec![base.roles.slab.clone(); MORK_MAX_WALLS + 1]] {
             let roles = RolesContent { walls, ..base.roles.clone() };
             assert!(WorldgenContent { roles, ..base.clone() }.validate().is_err());
