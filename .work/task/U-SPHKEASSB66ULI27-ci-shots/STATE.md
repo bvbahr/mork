@@ -57,6 +57,12 @@ Review, then merge by the lead.
   frames, 4 untimed), Keep the shots 3 s; `shots-linux` compressed is 6.2 MB (it was 98 MB stored), and
   `scripts/ci-shots.sh 48162525368 <folder>` fetched its 28 shots in 8 s; a second fetch into the same folder is
   refused (exit 2). The close-up's `close` viewpoint shows the doll, now as the kind its set names.
+- Run 48167248623 (https://github.com/roobie/mork/actions/runs/48167248623), the second review's changes merged with
+  main (91a8fed), green on linux (9.5 min, warm) and windows: Scenarios 40 s (doll-close `actors: 1`, 4 of 169
+  untimed; crowd 30 actors, 4 of 355), Keep the shots 4 s. `scripts/ci-shots.sh 48167248623 <folder>` fetched 28
+  shots; the close-up's `close` viewpoint shows the doll mid-stride, of the kind `world.actor_kind` names. Run
+  48165890807 before it failed clippy (absurd_extreme_comparisons): with MORK_ACTOR_KIND_MIXED at u32::MAX an
+  assertion that it reaches MORK_MAX_ACTOR_KINDS cannot fail, so it was dropped.
 - Timeout: linux 23 → 24 min, the cold bound (1.5 × (14.9 + 0.75) min, the scenarios and the upload taking 44 s);
   2× the slowest warm run (10.0 min) is 20 min.
 
