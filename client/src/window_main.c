@@ -149,7 +149,8 @@ static void init(void)
         remotes = 0;
     }
     if (crowd + remotes > 0
-        && !actors_scene_load(&app.actors, app.host.core, &app.options, crowd, remotes, &app.settings.view)) {
+        && !actors_scene_load(&app.actors, app.host.core, &app.options, crowd, app.settings.actor_kind, remotes,
+                              &app.settings.view)) {
         app.actors_failed = true;
         sapp_quit();
         return;

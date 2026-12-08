@@ -97,10 +97,15 @@ impl ActorsContent {
         self.kinds.values().map(|kind| &kind.model)
     }
 
+    /// The number of the kind keyed `key`, its rank among the keys; `None` when no kind has it.
+    pub fn kind_number(&self, key: &str) -> Option<u8> {
+        let at = self.kinds.keys().position(|kind| kind == key)?;
+        Some(u8::try_from(at).expect("a kind number is below MAX_ACTOR_KINDS"))
+    }
+
     /// The number of the player's kind.
     pub fn player_kind(&self) -> u8 {
-        let at = self.kinds.keys().position(|kind| *kind == self.player).expect("validation found it among the kinds");
-        u8::try_from(at).expect("a kind number is below MAX_ACTOR_KINDS")
+        self.kind_number(&self.player).expect("validation found it among the kinds")
     }
 
     /// The habitus of the player's kind.
