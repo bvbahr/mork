@@ -79,7 +79,7 @@ map source waits on the owner's doll-clips answer, then step 8. Before the joint
 - Footprint: the player doll with the test's map (idle, four gaits, airborne held, two melee strikes) places
   879,488 bytes (`Doll::footprint`); a map's own clips change it.
 - CI: step 1 (0c78bd7) green in run 47985990623 (its linux job rerun after the 15-minute job limit cut its
-  pinned-assets step); steps 1-6 (c01a6b4) green in run 47991353378.
+  pinned-assets step); steps 1-6 (c01a6b4) green in run 47991353378; the review's changes (1b4a65b) green in run 47995135773.
 - Perf: the manifest is read twice per client start, by the content measure and by the load
   (`capi/src/actors.rs#kind_files`, from `content_footprint` and `load_content`). The release's 4.55 MB took about
   50 ms a parse (opt-level 2, this host); the placed copy, 73 KB, takes about 1.3 ms unoptimized
