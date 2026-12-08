@@ -36,7 +36,7 @@ Finalize: the criteria hold (Evidence).
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: commit 66adf5e. assert_tick_budget asserts `load_overruns == 0` and `missed_ticks == 0`; its ten callers (world.rs nine, scenarios/link.rs one) all take it, and none needs another bound (Context).
 - Criterion 2: D-CBCY4M2MH23FPM7A's Consequences say the waits are held by `load_overruns` and `missed_ticks` in the budget helper, citing the owner's call; refs gain server/src/residency.rs#wait_built beside the helper and ServerStats. `dev-proc check` ok.
-- Criterion 3: CI run 48165987087 green, linux (check and the suite, the ten scenarios included) and windows (the cross-build): no scenario had a load overrun or a missed tick on the runner.
+- Criterion 3: CI run 48165987087 green, linux (check and the suite, the ten scenarios included) and windows (the cross-build): no scenario had a load overrun or a missed tick on the runner. After the review's wording fixes and the merge of origin/main, run 48169022598 green again on linux and windows.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -52,3 +52,4 @@ Finalize: the criteria hold (Evidence).
 - 2026-12-08 assert_tick_budget holds load_overruns and missed_ticks to zero; D-CBCY4M2MH23FPM7A amended
 - 2026-12-08 CI green on linux and windows (run 48165987087)
 - 2026-12-08 review (Fable) wording fixes: the desk wait's real bound, why zero overruns holds, the new wall-time bound noted on B-LCRKFUSRH743OFQ5; ServerStats' report gap noted on B-2FX4KSGVN4YCPKWC
+- 2026-12-08 merged origin/main (tick-cpu's STATE takes main's deletion); CI green (run 48169022598)
