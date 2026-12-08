@@ -33,7 +33,7 @@ actor arrays are not heap.
 
 
 ## Next
-CI run on branch task/datagram-ceiling; then review.
+Review (Fable) of task/datagram-ceiling at 525645c; CI green.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,6 +49,8 @@ CI run on branch task/datagram-ceiling; then review.
 - Server block (shipped content, 8 seats, `mork-server` prints it): 32,455,988 → 32,550,196 bytes (+94,208 = 8 seats ×
   64 outbox datagrams × 184 B, `Datagram` 976 → 1160 B), 11,776 B more a seat; server block tests pass locally
   (`block::tests`, 8 passed with lane and actors).
+- CI 47949787285 at 525645c: success, linux and windows; nextest 350 of 350 passed (62.7 s), the suite 109 s of its
+  120 s budget, check 16 s of 60.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -68,3 +70,4 @@ CI run on branch task/datagram-ceiling; then review.
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 ceiling from the transport, counts derived, real-connection test; protocol 12
+- 2026-12-08 CI 47949787285 green, suite 109 s of 120
