@@ -84,6 +84,7 @@ Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.
   core/tests/actor_conformance.rs#doll_cases_match). Local: clippy clean; core lib 208, doll 17, actor_table 9,
   conformance 5, manifest 2, c_api 17 (serial) pass.
 - CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
+- CI green at f2a58f7 (the review's changes): https://github.com/roobie/mork/actions/runs/48004072205.
 
 ## Harvest
 - [ ] backlog: a walking doll slides in its idle until the gait layer (task 3); the crowd shows it.
@@ -103,3 +104,4 @@ Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.
 - 2026-12-08 CI green at 9e19cd2
 - 2026-12-08 review (Fable, approved with changes): the doll's dropped calls documented, node for the mesh node, fault
   tests, the doll cases of doll-load step 8, the bench held for the lead
+- 2026-12-08 CI green at f2a58f7
