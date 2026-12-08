@@ -30,4 +30,4 @@ Actors must be posed identically on server and client, from the content skelly-a
 ## Consequences
 - A new skelly-assets release means regenerating fixtures and fixing whatever no longer matches.
 - On rob1 the crowd draw is 5.6 ms and triangle-bound (733k triangles for 50k fragments), so distance LOD comes before large crowds.
-- The core allocates its tables at create and load, which must be reconciled with static allocation (D-PSG42SGCEEZ762OS) when the real core API is designed.
+- The composer's tables live in the blocks the client lends: rigs and clips in the content block, live actor tables in the session block, each sized by its footprint call (D-VJ4AJBXXRDPTBKNA).

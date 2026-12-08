@@ -9,7 +9,9 @@ refs:
   - core/src/content/actors.rs#KindContent
   - core/src/content/actors.rs#HabitusTable
   - core/src/content/habitus.rs#MorkHabitus
-  - server/src/sim.rs#habitus_table
+  - server/src/server.rs#habitus_table
+  - server/src/sim.rs#step_player
+  - server/src/sim.rs#build
 ---
 
 # D-X2RP3UPR2HQ62XAI Each actor kind's entry holds its habitus and its model; both are tuning

@@ -8,4 +8,4 @@ created: 2026-12-04
 The staging buffers cost about 25 MiB of GPU memory against the client's 1 GiB on rob1 (D-CBCY4M2MH23FPM7A), and they grow with the page count the view sets.
 
 ## Notes
-perf. The staging buffers match the whole page store, about 25 MiB of GPU memory more at 32,768 pages. The spike staged one frame's changes; a budgeted upload needs a deferred retire of the staging ranges.
+perf. The staging buffers match the whole page store, as much GPU memory again as the pages the view derives (D-ZNEPML7YU2PGJMU4). The spike staged one frame's changes; a budgeted upload needs a deferred retire of the staging ranges.

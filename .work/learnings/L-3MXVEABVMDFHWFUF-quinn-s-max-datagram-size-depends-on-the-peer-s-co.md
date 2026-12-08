@@ -5,6 +5,7 @@ read_if:
   - a datagram send fails or a client drops as gone
 refs:
   - core/src/net/server.rs#Ticker
+  - core/src/protocol.rs#MAX_DATAGRAM_BYTES
 ---
 
 # L-3MXVEABVMDFHWFUF quinn's max_datagram_size depends on the peer's connection-id length, and a too-large send reads as a closed connection

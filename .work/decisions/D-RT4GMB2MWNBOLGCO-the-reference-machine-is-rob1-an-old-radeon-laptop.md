@@ -22,5 +22,5 @@ The founding plan named turd1, the owner's daily-driver laptop with Iris Xe grap
 - rob1 is the weaker GPU of the two (the spike's terrain pass read 6.4 ms on rob1 against 1.3 ms on turd1, and on rob1's Radeon it is slower still, L-GD2FKL5WRNUN7H5R), so a budget that holds there holds on the owner's laptop.
 
 ## Consequences
-- Budgets are set on rob1's numbers, which are harsher; terrain and crowd costs already need work there (B-32BZUWP7VQ3M5PNZ, B-H4A3HQP4RZLBSDJG).
+- Budgets are set on rob1's numbers, which are harsher; crowd costs already need work there (B-H4A3HQP4RZLBSDJG).
 - The owner may still adjust what frame the reference must hold.

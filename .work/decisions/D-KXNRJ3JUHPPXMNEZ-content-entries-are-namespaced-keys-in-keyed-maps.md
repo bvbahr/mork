@@ -7,6 +7,8 @@ read_if:
   - you put player-facing text in content
 refs:
   - core/src/world/block.rs
+  - core/src/content/blocks.rs#BlocksContent
+  - core/src/content/mod.rs#entry_key
   - content
 ---
 

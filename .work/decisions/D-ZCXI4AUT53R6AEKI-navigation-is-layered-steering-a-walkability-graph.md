@@ -19,7 +19,7 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
   - one shared flow field per pursued player.
 - Bashing through terrain or buildings is a costed edge, bounded by depth or search radius.
 - The region graph also carries sound propagation, with portals and closures attenuating noise.
-- Navigation data is derived and server-only; it is never networked or saved. Clients interpolate actors and never predict them.
+- Navigation data is derived and server-only; it is never networked or saved. Clients interpolate remote actors and never predict them.
 
 ## Why
 - A shared flow field per target costs players × nearby cells rather than one search per zombie, which is what makes hundreds of pursuers affordable.
