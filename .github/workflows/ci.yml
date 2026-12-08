@@ -29,7 +29,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min) with the scenarios and the
-    # shots' upload added since (0.75 min, run 48162525368); 2.4× the slowest warm run, that one
+    # shots' upload added since (44 s, run 48162525368); 2.4× the slowest warm run, that one
     # (10.0 min).
     timeout-minutes: 24
     steps:
@@ -83,7 +83,8 @@ jobs:
       # stress default stays on rob1. A failed draw fails the job, though the step is outside the
       # suite and its budget; B-ZMJ5UBTQ43G7MLIE moves the scenarios into test.sh. Under the
       # software renderer frames.sh judges no refresh, but its check that the GPU timed all but 5%
-      # of the frames holds: llvmpipe left 4 of 165 and 4 of 296 untimed, about half the limit.
+      # of the frames holds: the doll, the tighter case, had 4 of 167 untimed (2.4%) in run
+      # 48162525368.
       - name: Scenarios
         run: |
           mise exec -- scripts/doll-close.sh

@@ -35,7 +35,7 @@ typedef struct Crowd {
     CrowdActor *actors;
     CrowdGlance *glances;
     uint32_t count;
-    /* The kind every actor is, or MORK_CROWD_MIXED for a mix of the core's kinds. */
+    /* The kind every actor is, or MORK_ACTOR_KIND_MIXED for a mix of the core's kinds. */
     uint32_t kind;
     double time;
     /* The grid's centre on the ground, and its side in metres. */
@@ -43,7 +43,7 @@ typedef struct Crowd {
     float side;
 } Crowd;
 
-/* Makes room for a crowd of `count`, all of `kind` or of mixed kinds (MorkSettings::crowd_kind), at
+/* Makes room for a crowd of `count`, all of `kind` or of mixed kinds (MorkSettings::actor_kind), at
    load, so that nothing allocates once play starts. False, after saying why on stderr, when there
    is no memory for it. */
 bool crowd_alloc(Crowd *crowd, uint32_t count, uint32_t kind);

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
-# `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements and so
-# carry a stamp (stamp.sh). The two lists below are where the runs are named.
+# `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements, whose
+# stamp deploy verifies (stamp.sh). The two lists below are where the runs are named.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)

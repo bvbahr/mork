@@ -107,7 +107,7 @@ bool crowd_spawn(Crowd *crowd, MorkCore *core, MorkPosition corner)
         uint32_t state = 0x9e3779b9u * (i + 1);
         /* Drawn either way, so that a crowd of one kind moves as the mixed one of its count. */
         uint32_t kind = (uint32_t)(uniform(&state) * (float)kinds);
-        if (crowd->kind != MORK_CROWD_MIXED) {
+        if (crowd->kind != MORK_ACTOR_KIND_MIXED) {
             kind = crowd->kind;
         }
         float x = ((float)(i % columns) + 0.5f) * scenario.spacing + between(&state, -scenario.jitter, scenario.jitter);

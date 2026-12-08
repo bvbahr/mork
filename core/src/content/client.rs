@@ -90,7 +90,7 @@ impl ViewDistanceContent {
 
 /// What the client holds of the world: its session block is sized from these and the server's
 /// announcement.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientWorldContent {
     pub view_distance: ViewDistanceContent,
@@ -99,6 +99,9 @@ pub struct ClientWorldContent {
     pub spare_slots: u32,
     /// How many actors the client draws at once; their table is part of the session block.
     pub actors: u32,
+    /// The kind every one of `actors` is, keyed as in `actors.json`; null mixes the kinds. A
+    /// scenario that shows one kind names it.
+    pub actor_kind: Option<String>,
     /// How many other players' actors the table has room for beyond `actors`.
     pub remote_actors: u32,
     /// How fast the other players' actors close on where the server has them, as the whole number
@@ -244,9 +247,6 @@ pub struct ClientContent {
     pub window: WindowContent,
     pub visit: VisitContent,
     pub world: ClientWorldContent,
-    /// The kind every actor of the client's own crowd (`world.actors`) is, keyed as in
-    /// `actors.json`; null mixes the kinds. A scenario that shows one kind names it.
-    pub crowd_kind: Option<String>,
     pub controls: ControlsContent,
     pub pump: MorkPumpLimits,
 }
@@ -284,8 +284,8 @@ impl Content for ClientContent {
         check_pump_limits(&self.pump)?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         entry_key("controls.place_block", &self.controls.place_block)?;
-        if let Some(kind) = &self.crowd_kind {
-            entry_key("crowd_kind", kind)?;
+        if let Some(kind) = &self.world.actor_kind {
+            entry_key("world.actor_kind", kind)?;
         }
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
@@ -312,12 +312,15 @@ impl ClientContent {
             .ok_or_else(|| format!("controls.place_block {name} is no block a player can place"))
     }
 
-    /// The number of the kind the crowd is among `actors`, which the client's content is checked
-    /// against when both are loaded; `None` for a crowd of mixed kinds.
-    pub fn crowd_kind(&self, actors: &ActorsContent) -> Result<Option<u8>, String> {
-        self.crowd_kind
+    /// The number of the kind the client's actors are among `actors`, which the client's content is
+    /// checked against when both are loaded; `None` for a mix of the kinds.
+    pub fn actor_kind(&self, actors: &ActorsContent) -> Result<Option<u8>, String> {
+        self.world
+            .actor_kind
             .as_deref()
-            .map(|key| actors.kind_number(key).ok_or_else(|| format!("crowd_kind {key} is not one of the actor kinds")))
+            .map(|key| {
+                actors.kind_number(key).ok_or_else(|| format!("world.actor_kind {key} is not one of the actor kinds"))
+            })
             .transpose()
     }
 }
@@ -336,10 +339,9 @@ mod tests {
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
-                           "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
+                           "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250,
                            "mesh_pages_per_column": [4, 2, 1]}},
-                "crowd_kind": null,
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_looks": 1, "held_looks": 1,
                           "mesh_looks": 1, "retries": 1}}}}"#
@@ -396,17 +398,18 @@ mod tests {
     }
 
     #[test]
-    fn the_crowds_kind_is_one_of_the_actor_kinds_or_none_for_a_mix() {
-        let shipped_client = ClientContent::load(&shipped()).expect("the shipped client content loads");
-        let actors = ActorsContent::load(&shipped()).expect("the shipped actors load");
-        let crowd = |kind: Option<&str>| {
-            let content = ClientContent { crowd_kind: kind.map(str::to_owned), ..shipped_client.clone() };
-            content.validate().and_then(|()| content.crowd_kind(&actors))
+    fn the_base_clients_actor_kind_is_one_of_the_actor_kinds_or_none_for_a_mix() {
+        let base_client = ClientContent::load(&shipped()).expect("the base client content loads");
+        let actors = ActorsContent::load(&shipped()).expect("the base actors load");
+        let of_kind = |kind: Option<&str>| {
+            let world = ClientWorldContent { actor_kind: kind.map(str::to_owned), ..base_client.world.clone() };
+            let content = ClientContent { world, ..base_client.clone() };
+            content.validate().and_then(|()| content.actor_kind(&actors))
         };
-        assert_eq!(crowd(None), Ok(None));
-        assert_eq!(crowd(Some(&actors.player)), Ok(Some(actors.player_kind())));
-        assert!(crowd(Some("t:nobody")).is_err(), "no kind is keyed so");
-        assert!(crowd(Some("not a key")).is_err());
+        assert_eq!(of_kind(None), Ok(None));
+        assert_eq!(of_kind(Some(&actors.player)), Ok(Some(actors.player_kind())));
+        assert!(of_kind(Some("t:nobody")).is_err(), "no kind is keyed so");
+        assert!(of_kind(Some("not a key")).is_err());
     }
 
     #[test]

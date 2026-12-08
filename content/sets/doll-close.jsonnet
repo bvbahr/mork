@@ -6,8 +6,7 @@ local overlay = import '../lib/overlay.libsonnet';
 overlay.change(base, {
   'client.json': {
     window: { width: 2560, height: 1440 },
-    world: { actors: 1 },
-    crowd_kind: base['actors.json'].player,
+    world: { actors: 1, actor_kind: base['actors.json'].player },
   },
   'view.json': {
     render: { width: 2560, height: 1440 },
