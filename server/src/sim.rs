@@ -900,8 +900,8 @@ impl Sim {
             let nearby = self.interest.select(
                 &self.actors,
                 own,
-                metres(world.interest_horizontal_m),
-                metres(world.interest_vertical_m),
+                metres(world.interest.horizontal_m),
+                metres(world.interest.vertical_m),
             );
             let acknowledged = client.pilot.acknowledgement();
             let header = ActorsHeader {

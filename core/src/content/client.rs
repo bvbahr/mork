@@ -1,14 +1,13 @@
 use serde::Deserialize;
 
 use super::{
-    BlocksContent, Content, KEPT_RING_METRES, Local, MAX_THREADS, between, chunks_in_reach, columns_lighting,
-    entry_key, reach_chunks, within,
+    BlocksContent, Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, between, chunks_in_reach,
+    columns_lighting, entry_key, reach_chunks, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockId;
-use crate::world::coords::WORLD_HEIGHT_METRES;
 use crate::world::mesh::COARSE_LEVELS;
 
 /// The core's workers: past this a single queue stops serving them better (B-JYU2O6CFKXEM5CLF).
@@ -66,6 +65,11 @@ pub struct ViewDistanceContent {
 }
 
 impl ViewDistanceContent {
+    /// How far the view distance reaches, as the server states it: its coarse steps aside.
+    pub fn extent(self) -> ExtentContent {
+        ExtentContent { horizontal_m: self.horizontal_m, vertical_m: self.vertical_m }
+    }
+
     /// The view distance in chunks, as the core follows it.
     pub fn in_chunks(self) -> MorkViewDistance {
         MorkViewDistance {
@@ -256,8 +260,7 @@ impl Content for ClientContent {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         let view_distance = self.world.view_distance;
-        between("world.view_distance.horizontal_m", view_distance.horizontal_m, 0, WORLD_HEIGHT_METRES)?;
-        between("world.view_distance.vertical_m", view_distance.vertical_m, 0, WORLD_HEIGHT_METRES)?;
+        view_distance.extent().check("world.view_distance", 0)?;
         if !view_distance.coarse_beyond_m.is_sorted() {
             return Err(format!(
                 "world.view_distance.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",
@@ -311,6 +314,7 @@ impl ClientContent {
 mod tests {
     use super::super::tests_support::base;
     use super::*;
+    use crate::world::coords::WORLD_HEIGHT_METRES;
 
     /// A client that looks from `centre` and sees `view_distance` metres on the ground and up and
     /// down.

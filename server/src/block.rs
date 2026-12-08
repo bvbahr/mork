@@ -197,8 +197,8 @@ mod tests {
         ("actors", |content| content.capacity.actors += 1),
         ("characters", |content| content.capacity.characters += 1),
         ("input_lead_ticks", |content| content.players.input_lead_ticks += 1),
-        ("sim_horizontal_m", |content| content.world.sim_horizontal_m += CHUNK_EDGE_METRES),
-        ("sim_vertical_m", |content| content.world.sim_vertical_m += CHUNK_EDGE_METRES),
+        ("sim_reach.horizontal_m", |content| content.world.sim_reach.horizontal_m += CHUNK_EDGE_METRES),
+        ("sim_reach.vertical_m", |content| content.world.sim_reach.vertical_m += CHUNK_EDGE_METRES),
         ("players", |content| content.capacity.players += 1),
         ("pending_joins", |content| content.capacity.pending_joins += 1),
         ("input_ring", |content| content.capacity.input_ring += 1),
@@ -206,7 +206,7 @@ mod tests {
         ("answers_in_flight", |content| content.capacity.answers_in_flight += 1),
         ("operator_requests", |content| content.capacity.operator_requests += 1),
         ("max_edited_chunks", |content| content.world.max_edited_chunks += 1),
-        ("view_distance", |content| content.world.view_distance_horizontal_m += CHUNK_EDGE_METRES),
+        ("view_distance", |content| content.world.view_distance.horizontal_m += CHUNK_EDGE_METRES),
         ("generation_threads", |content| content.world.generation_threads += 1),
     ];
 

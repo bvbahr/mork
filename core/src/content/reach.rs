@@ -1,8 +1,36 @@
 //! How far a box of chunks around a chunk reaches, and what it holds: the sizes both a client and
-//! the server take from the same metres of view distance or sim, so that neither side owns the
-//! rule.
+//! the server take from the same metres of view distance, the sim's reach or interest, so that
+//! neither side owns the rule.
 
-use crate::world::coords::CHUNK_EDGE_METRES;
+use serde::Deserialize;
+
+use super::between;
+use crate::world::coords::{CHUNK_EDGE_METRES, WORLD_HEIGHT_METRES};
+
+/// A box of chunks around a chunk, in metres each way: the view distance, the sim's reach and a
+/// player's interest are each one, so that every peer's content states them alike.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ExtentContent {
+    /// On the ground, in metres.
+    pub horizontal_m: u32,
+    /// Up and down, in metres.
+    pub vertical_m: u32,
+}
+
+impl ExtentContent {
+    /// Whether each way is at least `least` metres and at most the world's height, `name` being
+    /// where the content states the extent.
+    pub(super) fn check(self, name: &str, least: u32) -> Result<(), String> {
+        between(&format!("{name}.horizontal_m"), self.horizontal_m, least, WORLD_HEIGHT_METRES)?;
+        between(&format!("{name}.vertical_m"), self.vertical_m, least, WORLD_HEIGHT_METRES)
+    }
+
+    /// The chunks in the box, its own included.
+    pub(super) fn chunks(self) -> u32 {
+        chunks_in_reach(self.horizontal_m, self.vertical_m)
+    }
+}
 
 /// How many whole chunks cover `metres`: what a box reaching that far goes each way from a chunk.
 pub(super) const fn reach_chunks(metres: u32) -> u32 {

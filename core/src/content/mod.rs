@@ -30,6 +30,7 @@ pub use declines::*;
 pub use figures::*;
 pub use habitus::*;
 pub use player_text::*;
+pub use reach::ExtentContent;
 use reach::{KEPT_RING_METRES, chunks_in_reach, columns_lighting, reach_chunks};
 pub use server::*;
 pub use start_failures::*;

@@ -512,8 +512,8 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     // it.
     const LIMIT: usize = 9;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.world.view_distance_horizontal_m = 0;
-        content.world.view_distance_vertical_m = 0;
+        content.world.view_distance.horizontal_m = 0;
+        content.world.view_distance.vertical_m = 0;
         assert_eq!(content.world.max_subscriptions() as usize, LIMIT);
         content
     });
