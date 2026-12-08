@@ -58,7 +58,7 @@ CI on the head after the Fable review's fixes; then the lead edits the records n
 - One shape: `rg '\bfault\(|check_pump_limits|check_remote_easing|check_player_text|check_for_tick|\branged\b|\bentry_key\b|\bfile_name\(|check_kinds|check_source|check_eye|remote_blend|blend_per_second'` over the code (not `.work`) finds only `file_name()` of `std` (`core/tests/doll.rs`, `core/src/net/trust.rs`) and a local closure `fault` in `core/src/actors/doll.rs`; `check_session` stays, as Scope says.
 - The C API: `capi/src/state.rs#validate` on `MorkConfig`, called once in `footprint` with one `map_err`; `server/src/server.rs#start` three `map_err(refused)?` lines; `core/src/session.rs` reads `validate().is_ok()` and `validate_against_blocks(table).is_ok()`.
 - Messages: the pump's, the easing's and the shape's methods name their own fields and the callers add `pump.`, `world.remote_easing.`, `shape.`, so the pump's and the shape's read as before; the player texts', the keys', the file names', the UI script's, the doll kinds' and the eye height's are unchanged.
-- Earlier CI: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) before the review's fixes.
+- CI on 9ee0338 (the review's fixes, merged with origin/main at a334563): https://github.com/roobie/mork/actions/runs/48186670688 green, linux 9m36s, windows 2m30s. Earlier: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) before the review's fixes.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -79,3 +79,4 @@ CI on the head after the Fable review's fixes; then the lead edits the records n
 - 2026-12-09 CI run 48178368854 failed to compile: generic between moved its bounds; T is Copy now. Targeted cargo test -p mork-core --lib content:: passes (32)
 - 2026-12-09 CI run 48182619282 green: linux 9m55s, windows 2m36s
 - 2026-12-09 the Fable review's fixes: merged origin/main (a334563), PlayerText dropped, check_kinds/check_source/check_eye renamed, validate_against_blocks, MorkConfig::validate, blend_per_s
+- 2026-12-09 CI run 48186670688 green on 9ee0338: linux 9m36s, windows 2m30s
