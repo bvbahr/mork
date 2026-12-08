@@ -65,6 +65,27 @@ static bool u32_flag(int argc, char **argv, int *i, uint32_t *out)
     return true;
 }
 
+/* The most a --pitch is, in turns: straight up or down. The walk holds a look short of it. */
+constexpr double MAX_PITCH_TURNS = 0.25;
+
+static bool pitch_flag(int argc, char **argv, int *i, float *out)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    double turns = strtod(text, &end);
+    if (errno != 0 || end == text || *end != '\0' || !(turns >= -MAX_PITCH_TURNS && turns <= MAX_PITCH_TURNS)) {
+        fprintf(stderr, "%s needs turns from -0.25 to 0.25, not '%s'\n", flag, text);
+        return false;
+    }
+    *out = (float)turns;
+    return true;
+}
+
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log)
 {
     memset(options, 0, sizeof *options);
@@ -139,6 +160,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
         } else if (strcmp(argv[i], "--crash-test") == 0) {
             options->crash_test = true;
+        } else if (strcmp(argv[i], "--pitch") == 0) {
+            if (!pitch_flag(argc, argv, &i, &options->pitch_turns)) {
+                return false;
+            }
+            options->looking = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -150,7 +176,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
-                        "[--actors N] ADDRESS\n",
+                        "[--pitch TURNS (headless)] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }

@@ -38,7 +38,7 @@ use crate::actors::position::MorkPosition;
 use crate::announcement::{MORK_MAX_PACKS, MORK_PACK_NAME_BYTES, MorkAnnouncement};
 use crate::build::{Build, Look};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
-use crate::movement::{ActorState, MoveInput};
+use crate::movement::{ActorState, MoveInput, pitch_is_valid};
 use crate::world::block::MorkBlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
@@ -46,7 +46,7 @@ use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 pub const ALPN: &[u8] = b"mork/handshake1";
 
 /// An announcement on the wire: the build id, three versions and counts, the two identities, the
@@ -97,8 +97,8 @@ const _: () = assert!(MAX_DIGESTS <= u8::MAX as usize, "a digest count is a byte
 const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + 1;
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
-/// fixed point, and its facing.
-const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2;
+/// fixed point, its facing and its pitch.
+const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2;
 
 /// The most actors one `Actors` carries: what fits a datagram.
 pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
@@ -405,7 +405,7 @@ impl Tag {
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
             Self::Welcome => 4 + 8 + 8 + 2 + 4,
-            Self::Input => 4 + 8 + 1 + 1 + 2 + 1 + BUILD_BYTES,
+            Self::Input => 4 + 8 + 1 + 1 + 2 + 2 + 1 + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
@@ -474,6 +474,11 @@ impl<'a> Reader<'a> {
         self.array().map(i8::from_le_bytes)
     }
 
+    /// A pitch, which past straight up or down is malformed.
+    fn pitch(&mut self) -> Option<i16> {
+        self.i16().filter(|&pitch| pitch_is_valid(pitch))
+    }
+
     fn flag(&mut self) -> Option<bool> {
         match self.u8()? {
             0 => Some(false),
@@ -521,11 +526,11 @@ impl<'a> Reader<'a> {
         for value in &mut velocity {
             *value = f32::from(self.i16()?) / VELOCITY_STEPS_PER_METRE;
         }
-        let yaw = self.u16()?;
+        let (yaw, pitch) = (self.u16()?, self.pitch()?);
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
         let incarnation = flags >> INCARNATION_SHIFT;
-        Some(ActorWire { id, incarnation, kind, state: ActorState { position, velocity, grounded, yaw } })
+        Some(ActorWire { id, incarnation, kind, state: ActorState { position, velocity, grounded, yaw, pitch } })
     }
 
     fn u32(&mut self) -> Option<u32> {
@@ -699,6 +704,7 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
         out.put_i16_le(to_steps_i16(velocity));
     }
     out.put_u16_le(actor.state.yaw);
+    out.put_i16_le(actor.state.pitch);
 }
 
 /// Writes an `Actors` message of `actors`, which must not be more than `MAX_ACTORS`.
@@ -821,6 +827,7 @@ impl Message {
                 out.put_i8(input.forward);
                 out.put_i8(input.strafe);
                 out.put_u16_le(input.yaw);
+                out.put_i16_le(input.pitch);
                 out.put_u8(u8::from(input.jump));
                 put_build(out, *build);
             }
@@ -898,6 +905,7 @@ impl Message {
                     forward: reader.i8()?,
                     strafe: reader.i8()?,
                     yaw: reader.u16()?,
+                    pitch: reader.pitch()?,
                     jump: reader.flag()?,
                 },
                 build: reader.build()?,
@@ -972,6 +980,7 @@ impl Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movement::MAX_PITCH;
 
     fn pos() -> ChunkPos {
         ChunkPos::new(-3, 7, i32::MAX)
@@ -1010,7 +1019,13 @@ mod tests {
             id,
             incarnation: INCARNATIONS - 1,
             kind: 2,
-            state: ActorState { position, velocity: [-1.5, 0.0, 49.996_094], grounded: true, yaw: 40000 },
+            state: ActorState {
+                position,
+                velocity: [-1.5, 0.0, 49.996_094],
+                grounded: true,
+                yaw: 40000,
+                pitch: -MAX_PITCH,
+            },
         }
     }
 
@@ -1032,7 +1047,7 @@ mod tests {
             Message::Input {
                 seq: u32::MAX,
                 tick: u64::MAX,
-                input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, jump: true },
+                input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, pitch: MAX_PITCH, jump: true },
                 build: Some(Build::Place {
                     at: VoxelPos::new(i32::MIN, -1, i32::MAX),
                     block: MorkBlockId::MAX,
@@ -1237,6 +1252,23 @@ mod tests {
             let mut bytes = input.clone();
             bytes[at] = byte;
             assert_eq!(Message::decode(&bytes), None);
+        }
+    }
+
+    #[test]
+    fn a_pitch_past_straight_up_or_down_is_refused() {
+        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
+        // The pitch is the two bytes before the jump.
+        let pitch = input.len() - BUILD_BYTES - 3;
+        let actors = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(1)] }.encode();
+        // The pitch is an actor's last two bytes.
+        let last = actors.len() - 2;
+        for (mut bytes, at) in [(input, pitch), (actors, last)] {
+            for (beyond, decodes) in [(MAX_PITCH, true), (-MAX_PITCH, true), (MAX_PITCH + 1, false), (i16::MIN, false)]
+            {
+                bytes[at..at + 2].copy_from_slice(&beyond.to_le_bytes());
+                assert_eq!(Message::decode(&bytes).is_some(), decodes, "pitch {beyond}");
+            }
         }
     }
 

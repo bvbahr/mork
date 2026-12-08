@@ -166,3 +166,36 @@ fn the_lower_body_turns_about_the_root_and_the_counter_bone_keeps_the_body_above
         assert!(close(&after, &expected), "{after:?} against {expected:?}");
     });
 }
+
+#[test]
+fn the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints() {
+    with_doll(|doll| {
+        let body = &doll.rig.body;
+        let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+        let mut scratch = Scratch::new(&block.arena(), body.bones.len(), body.extents.len()).expect("scratch");
+        let still = CommonInput::default();
+        let mut looking = |pitch| posed(&doll, &still, &DollInput { pitch, ..DollInput::default() }, &mut scratch);
+        let level = looking(0.0);
+        // Where the head looks, as the height of its forward over the ground.
+        let rise = |pose: &[BoneXform]| mul_mv(&pose[body.head].r, &[0.0, 0.0, 1.0])[1];
+        let (up, down) = (looking(0.3), looking(-0.3));
+        assert!(rise(&up) > rise(&level) + 0.1 && rise(&down) < rise(&level) - 0.1, "up and down");
+        assert!(rise(&looking(0.6)) > rise(&up), "further up");
+        // The legs are no pitch bone's, so they stand as they were.
+        let foot = body.bone_index("foot.L").expect("a foot");
+        assert_eq!(up[foot].r, level[foot].r);
+        for share in doll.pitch {
+            assert_ne!(up[share.bone].r, level[share.bone].r, "bone {} bends", body.names[share.bone]);
+        }
+        // Past what every pitch bone's joint bends back, a steeper look bends no further.
+        same_bones(&looking(2.8), &looking(3.1));
+    });
+}
+
+fn same_bones(actual: &[BoneXform], expected: &[BoneXform]) {
+    for (a, b) in actual.iter().zip(expected) {
+        for (a, b) in a.r.iter().chain(&a.t).zip(b.r.iter().chain(&b.t)) {
+            assert!((a - b).abs() < 1e-9, "{a} versus {b}");
+        }
+    }
+}

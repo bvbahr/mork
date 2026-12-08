@@ -34,6 +34,8 @@ pub struct ActorState {
     pub grounded: bool,
     /// Which way the actor faces, in 65536ths of a turn.
     pub yaw: u16,
+    /// How far above level the actor looks, in the same steps; at most `MAX_PITCH` either way.
+    pub pitch: i16,
 }
 
 /// What an actor wants for one tick; the same for a player's keys and a mob's brain.
@@ -45,6 +47,9 @@ pub struct MoveInput {
     pub strafe: i8,
     /// The facing the actor holds this tick.
     pub yaw: u16,
+    /// How far above level the actor looks this tick, in the steps of `yaw`; at most `MAX_PITCH` either
+    /// way. It moves nothing: others see where the actor looks.
+    pub pitch: i16,
     pub jump: bool,
 }
 
@@ -60,6 +65,21 @@ pub const YAW_STEPS: u32 = 1 << u16::BITS;
 #[allow(clippy::cast_precision_loss)] // a power of two
 pub fn heading_radians(yaw: u16) -> f32 {
     f32::from(yaw) * (std::f32::consts::TAU / YAW_STEPS as f32)
+}
+
+/// The steepest a `pitch` is: a quarter turn, straight up or straight down. Past it the look would turn over.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // a quarter of the steps fits i16
+pub const MAX_PITCH: i16 = (YAW_STEPS / 4) as i16;
+
+/// Whether `pitch` is one an actor can look at.
+pub fn pitch_is_valid(pitch: i16) -> bool {
+    (-MAX_PITCH..=MAX_PITCH).contains(&pitch)
+}
+
+/// The pitch as radians above level, the unit the actors' poses take.
+#[allow(clippy::cast_precision_loss)] // a power of two
+pub fn pitch_radians(pitch: i16) -> f32 {
+    f32::from(pitch) * (std::f32::consts::TAU / YAW_STEPS as f32)
 }
 
 /// An actor's collider: its box, in a frame whose origin is its chunk's low corner: `position` is where it stands,
@@ -233,9 +253,9 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
     }
 
     match (MorkPosition { chunk, offset: position }).moved([0.0; 3]) {
-        Some(position) => ActorState { position, velocity, grounded, yaw: input.yaw },
+        Some(position) => ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch },
         // A step that leaves the numbers stops the actor where it stands, rather than carrying on at a speed it cannot use.
-        None => ActorState { velocity: [0.0; 3], yaw: input.yaw, ..*state },
+        None => ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state },
     }
 }
 
@@ -286,7 +306,7 @@ mod tests {
         MorkPosition::default().to(&state.position)
     }
 
-    const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };
+    const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false };
 
     #[test]
     fn an_actor_on_the_floor_stays_on_it() {
@@ -317,6 +337,19 @@ mod tests {
         let east = MoveInput { yaw: 16384, ..FORWARD };
         let state = run(&floor(), standing_at(1.0, 4.0), east, 30);
         assert!(metres(&state)[X] > 3.0 && (metres(&state)[Z] - 4.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn pitch_is_where_the_actor_looks_and_moves_nothing() {
+        let level = run(&floor(), standing_at(4.0, 1.0), FORWARD, 30);
+        for pitch in [MAX_PITCH, 4000, -MAX_PITCH] {
+            let looking = run(&floor(), standing_at(4.0, 1.0), MoveInput { pitch, ..FORWARD }, 30);
+            assert_eq!(looking.pitch, pitch);
+            assert_eq!((looking.position, looking.velocity), (level.position, level.velocity));
+        }
+        assert!((pitch_radians(MAX_PITCH) - std::f32::consts::FRAC_PI_2).abs() < 1e-6, "a quarter turn is straight up");
+        assert!(pitch_is_valid(MAX_PITCH) && pitch_is_valid(-MAX_PITCH));
+        assert!(!pitch_is_valid(MAX_PITCH + 1) && !pitch_is_valid(-MAX_PITCH - 1));
     }
 
     #[test]
@@ -391,14 +424,14 @@ mod tests {
     }
 
     #[test]
-    fn a_step_that_cannot_be_placed_leaves_the_actor_where_it_was_stopped_and_facing_as_wanted() {
+    fn a_step_that_cannot_be_placed_leaves_the_actor_where_it_was_stopped_and_looking_as_wanted() {
         // The far edge of the numbers, which a step east would leave.
         let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.99, 0.0, 0.0] };
         let state = ActorState { position: edge, velocity: [1.0, 0.0, 0.0], ..ActorState::default() };
-        let east = MoveInput { forward: 127, strafe: 0, yaw: 16384, jump: false };
+        let east = MoveInput { forward: 127, strafe: 0, yaw: 16384, pitch: -MAX_PITCH, jump: false };
         let stepped = step(&habitus(), DT, &state, east, &Scene { solid: vec![] });
         assert_eq!((stepped.position, stepped.velocity), (state.position, [0.0; 3]));
-        assert_eq!(stepped.yaw, east.yaw);
+        assert_eq!((stepped.yaw, stepped.pitch), (east.yaw, east.pitch));
     }
 
     #[test]
@@ -453,7 +486,7 @@ mod tests {
     #[test]
     fn the_same_steps_give_the_same_state() {
         let script = |state: ActorState| {
-            let wander = MoveInput { forward: 100, strafe: -60, yaw: 12345, jump: true };
+            let wander = MoveInput { forward: 100, strafe: -60, yaw: 12345, pitch: -1234, jump: true };
             run(&floor(), run(&floor(), state, wander, 50), FORWARD, 50)
         };
         assert_eq!(script(standing_at(3.0, 3.0)), script(standing_at(3.0, 3.0)));

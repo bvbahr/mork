@@ -23,7 +23,7 @@ use mork_core::content::{
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
+use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
@@ -48,7 +48,7 @@ use crate::timings::{MorkTiming, Timings};
 
 /// The version of what crosses the C API: any change to it, a record's layout, a constant or a
 /// type the header gives, bumps it, so that a client built against another gets an error at init.
-pub const MORK_API_VERSION: u32 = 19;
+pub const MORK_API_VERSION: u32 = 20;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -107,9 +107,12 @@ pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
 /// The facings a player's `yaw` tells apart: a whole turn.
 pub const MORK_YAW_STEPS: u32 = 65536;
+/// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
+pub const MORK_MAX_PITCH: i16 = 16384;
 
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
+    assert!(MORK_MAX_PITCH == MAX_PITCH);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_RUN_QUADS == RUN_QUADS);
     assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);

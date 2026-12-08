@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{
-    MORK_API_VERSION, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint, MorkResult,
-    MorkSessionState, MorkTrustVerdict, MorkView,
+    MORK_API_VERSION, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore,
+    MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
@@ -651,11 +651,12 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         // SAFETY: the handle is null or live; the pointers are null or references.
         (unsafe { mork_core_aim(core, direction, &raw mut out) }, out)
     };
-    let send_jumping = |jump: u8, build: *const MorkBuild| {
+    let send_looking = |pitch: i16, jump: u8, build: *const MorkBuild| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, jump, build, &raw mut seq) }, seq)
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, build, &raw mut seq) }, seq)
     };
+    let send_jumping = |jump: u8, build: *const MorkBuild| send_looking(0, jump, build);
     let send = |build: *const MorkBuild| send_jumping(0, build);
     assert_eq!(aim(null_mut(), ahead.as_ptr()), (MorkResult::BadArgument, untouched));
     assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no world yet");
@@ -687,12 +688,17 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
     }
     assert_eq!(send_jumping(2, null()), (MorkResult::BadArgument, 0), "a jump is 1 or 0");
+    for past in [MORK_MAX_PITCH + 1, -MORK_MAX_PITCH - 1, i16::MIN] {
+        assert_eq!(send_looking(past, 0, null()), (MorkResult::BadArgument, 0), "a pitch past straight up or down");
+    }
     assert_eq!(send(null()), (MorkResult::Ok, 1));
     let (placing, breaking) = (place(placed, 1), place(u16::MAX, 0));
     assert_eq!(send(&raw const placing), (MorkResult::Ok, 2));
     assert_eq!(send(&raw const breaking), (MorkResult::Ok, 3), "a break reads no block");
+    assert_eq!(send_looking(MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 4), "straight up");
+    assert_eq!(send_looking(-MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 5), "straight down");
     // SAFETY: the handle is live; the pointers are references but for the null `seq`.
-    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, null(), null_mut()) };
+    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, null(), null_mut()) };
     assert_eq!(no_seq, MorkResult::BadArgument);
 
     // SAFETY: the handle is live.

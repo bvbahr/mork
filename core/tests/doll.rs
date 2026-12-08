@@ -296,6 +296,25 @@ fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn(
 }
 
 #[test]
+fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
+    let files = files();
+    let base = fixtures::doll_figure();
+    let shares = load_figure(&files, &base, |doll| {
+        doll.pitch.iter().map(|share| (doll.rig.body.names[share.bone].to_owned(), share.share)).collect::<Vec<_>>()
+    })
+    .expect("the base figure loads");
+    let expected = base.pitch.share_percent.iter().map(|(bone, &percent)| (bone.clone(), f64::from(percent) / 100.0));
+    assert_eq!(shares, expected.collect::<Vec<_>>());
+    let with = |bone: &str| {
+        let mut figure = base.clone();
+        figure.pitch.share_percent = [(bone.to_owned(), 100)].into();
+        load_figure(&files, &figure, |_| ()).expect_err("refused")
+    };
+    assert_names(&with("tail"), &files.rig, "pitch.share_percent.tail: no bone of the rig");
+    assert_names(&with("forearm.L"), &files.rig, "pitch.share_percent.forearm.L: twists last");
+}
+
+#[test]
 fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
     let files = files();
     let duplicate = RoleMap { gaits: vec![clip("doll_locomotion/walk"); 2], ..roles() };

@@ -210,8 +210,9 @@ fn replicated_velocity_moves_the_actor_without_changing_its_facing() {
         ..mork_core::movement::ActorState::default()
     });
     table.set_motion(handle, motion).expect("valid motion");
-    let invalid = Motion { velocity: [f32::NAN, 0.0, 0.0], ..motion };
-    assert_eq!(table.set_motion(handle, invalid), Err(ActorError::BadArgument));
+    for invalid in [Motion { velocity: [f32::NAN, 0.0, 0.0], ..motion }, Motion { pitch: 2.0, ..motion }] {
+        assert_eq!(table.set_motion(handle, invalid), Err(ActorError::BadArgument));
+    }
     assert_eq!(table.set_motion(MorkActorHandle::default(), motion), Err(ActorError::StaleHandle));
     table.pump(&rigs, 0.25, FAR).expect("pumped");
     assert_eq!(FAR.to(&table.position_of(handle).expect("live actor")), [0.5, 0.75, -1.0]);
@@ -298,7 +299,10 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
         assert!(yaw_limit > 0.0 && yaw_limit < FRAC_PI_2, "the player's turn is short of a quarter turn: {yaw_limit}");
         // Facing +z, travelling +x: a quarter turn off, which the legs take as far as they may.
         table
-            .set_motion(handle, Motion { velocity: [2.0, 0.0, 0.0], heading: 0.0, grounded: true, chasing: false })
+            .set_motion(
+                handle,
+                Motion { velocity: [2.0, 0.0, 0.0], heading: 0.0, pitch: 0.0, grounded: true, chasing: false },
+            )
             .expect("strafing");
         let dt = 0.05f32;
         table.pump(rigs, dt, FAR).expect("pumped");
@@ -312,7 +316,10 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
         assert!((turned.lower_body_turn - yaw_limit).abs() < 1e-12, "held at the limit: {turned:?}");
         // Travel ahead and a little to the left turns the legs that little.
         table
-            .set_motion(handle, Motion { velocity: [-1.0, 0.0, 2.0], heading: 0.0, grounded: true, chasing: false })
+            .set_motion(
+                handle,
+                Motion { velocity: [-1.0, 0.0, 2.0], heading: 0.0, pitch: 0.0, grounded: true, chasing: false },
+            )
             .expect("veering");
         for _ in 0..100 {
             table.pump(rigs, dt, FAR).expect("pumped");
@@ -336,7 +343,8 @@ fn a_doll_backing_away_plays_its_gait_backwards_with_its_legs_under_the_facing()
         let speed = doll.clips.gaits[0].speed_metres_per_second as f32;
         let dt = 0.125f32;
         // Facing +z, backing toward -z, a little to the right: the legs turn that little the other way.
-        let back = Motion { velocity: [0.2 * speed, 0.0, -speed], heading: 0.0, grounded: true, chasing: false };
+        let back =
+            Motion { velocity: [0.2 * speed, 0.0, -speed], heading: 0.0, pitch: 0.0, grounded: true, chasing: false };
         table.set_motion(handle, back).expect("backing");
         table.pump(rigs, dt, FAR).expect("pumped");
         let (phase, state) = doll_input(table, rigs, handle);

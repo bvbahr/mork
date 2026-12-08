@@ -19,6 +19,10 @@
       // The rig's spine twists 80 degrees either way; the hips take 60 of a sideways move and the spine
       // gives them back, so the chest keeps the facing.
       lower_body: { counter_bone: 'spine', yaw_limit_degrees: 60, turn_rate_degrees_per_second: 360 },
+      // The look bends the spine, the neck and the head, the head most, as a body looks up without leaning. Each
+      // stops at its joint's limit: the rig bends them 30 degrees each back, so straight up shows about as far as
+      // a body can lean back, and straight down (60, 40, 30 forward) shows a bow.
+      pitch: { share_percent: { spine: 30, neck: 30, head: 40 } },
     },
   },
   actors: {

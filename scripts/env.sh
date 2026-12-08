@@ -46,19 +46,21 @@ server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
 # The optimised world scenarios are a third artefact, with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 
-# server_start <log> [seconds]: starts the Linux server for one session on a free local port, logging
-# to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
-# a hung run cannot hold the machine. The server is stopped when the script exits.
+# server_start <log> [seconds [sessions [content set]]]: starts the Linux server for that many sessions
+# (one by default) on a free local port, on the base content unless a set is named, logging to <log>,
+# and sets server_pid and address; with a time limit it is ended once that has passed, so a hung run
+# cannot hold the machine. The server is stopped when the script exits.
 server_start() {
     server_log_fresh "$1"
     server_start_data=$(server_data "$1")
-    server_start_content=$(content_dir base)
+    server_start_content=$(content_dir "${4:-base}")
+    server_start_sessions=${3:-1}
     if [ -n "${2:-}" ]; then
-        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
-            --data "$server_start_data" > "$1" 2>&1 &
+        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
+            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
     else
-        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
-            --data "$server_start_data" > "$1" 2>&1 &
+        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
+            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
     fi
     server_pid=$!
     trap 'kill "$server_pid" 2> /dev/null || true' EXIT

@@ -820,7 +820,7 @@ fn walk_for(span: Duration, players: &mut [ScriptedClient]) {
         for (n, player) in players.iter_mut().enumerate() {
             let yaw = way * u16::try_from(n).expect("a few players");
             // Jumping, so that the hills of the terrain do not stop a walker for the run.
-            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: true });
+            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true });
         }
         std::thread::sleep(Duration::from_millis(2));
     }

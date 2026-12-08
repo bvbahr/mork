@@ -120,7 +120,8 @@ impl Pilot {
 
     /// Applies the inputs whose tick has come, in order, and returns what the player does this
     /// tick. An intent that goes `stale_after` ticks without a new input stops moving the player,
-    /// so that a client that fell silent does not walk on forever. A player builds once a tick,
+    /// so that a client that fell silent does not walk on forever; it keeps facing and looking where
+    /// it did. A player builds once a tick,
     /// so that a tick's work is bounded whatever a client sends: the inputs behind one that
     /// builds wait for the next.
     pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
@@ -136,7 +137,7 @@ impl Pilot {
         } else {
             self.quiet_ticks = self.quiet_ticks.saturating_add(1);
             if self.quiet_ticks > stale_after {
-                self.intent = MoveInput { yaw: self.intent.yaw, ..MoveInput::default() };
+                self.intent = MoveInput { yaw: self.intent.yaw, pitch: self.intent.pitch, ..MoveInput::default() };
             }
         }
         Due { intent: self.intent, build }
@@ -240,12 +241,17 @@ mod tests {
         let mut pilot = Pilot::new(8);
         let mut first = forward(1, 1);
         first.input.yaw = 9;
+        first.input.pitch = -7;
         pilot.receive(first, 1, LEAD);
         for tick in 1..=1 + u64::from(LEAD) {
             assert_eq!(intent(&mut pilot, tick).forward, 127, "held at tick {tick}");
         }
         let stale = intent(&mut pilot, 2 + u64::from(LEAD));
-        assert_eq!((stale.forward, stale.yaw), (0, 9), "stopped, still facing the way it was");
+        assert_eq!(
+            (stale.forward, stale.yaw, stale.pitch),
+            (0, 9, -7),
+            "stopped, still facing and looking the way it was"
+        );
     }
 
     #[test]

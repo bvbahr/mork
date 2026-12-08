@@ -10,6 +10,7 @@
 #include "platform.h"
 #include "report.h"
 #include "visit.h"
+#include "walk.h"
 
 constexpr unsigned PUMP_INTERVAL_MS = 1;
 
@@ -40,6 +41,9 @@ int main(int argc, char **argv)
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
+    /* A looking player stands where the server put it, and looks. */
+    Walk walk = {};
+    walk_look(&walk, options.pitch_turns);
     bool pumped = true;
     while (!visit_done(&visit)) {
         MorkResult result = mork_core_pump(host.core);
@@ -51,6 +55,11 @@ int main(int argc, char **argv)
         CpuScope scope = cpu_scope_begin();
         visit_step(&visit);
         cpu_scope_end(host.core, MorkTiming_Visit, scope);
+        if (options.looking && visit.stage == VISIT_LISTEN &&
+            !walk_step(&walk, host.core, mork_core_view(host.core), 0.0f)) {
+            pumped = false;
+            break;
+        }
         if (options.crash_test && visit.stage == VISIT_LISTEN) {
             /* The signal a failed assert raises, in the middle of a visit, so the server loses a
                session it had; a bad pointer would be caught by the sanitizers first. */

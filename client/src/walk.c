@@ -59,9 +59,11 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     }
     /* A turn lands exactly on a whole turn of steps, which the facing wraps to 0. */
     uint16_t yaw = (uint16_t)(uint32_t)(walk->turns * (float)MORK_YAW_STEPS);
+    /* Within the limit, short of straight up or down, so within MORK_MAX_PITCH. */
+    int16_t pitch = (int16_t)lrintf(walk->pitch_turns * (float)MORK_YAW_STEPS);
     uint32_t seq = 0;
     MorkResult sent = mork_core_send_input(core, tick, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK]),
-                                           axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT]), yaw,
+                                           axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT]), yaw, pitch,
                                            walk->held[WALK_JUMP] ? 1 : 0, walk->building ? &walk->build : nullptr,
                                            &seq);
     /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the
