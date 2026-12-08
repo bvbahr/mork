@@ -2,10 +2,11 @@
 created: 2026-12-04
 ---
 
-# B-YPZKNWQ6F4WOIWVI Move worker scratch into the process block
+# B-YPZKNWQ6F4WOIWVI The last Rust-heap tables move into their blocks: worker scratch and capi's remote actors
 
 ## Why
-Each meshing worker's scratch, about 2 MB, lives on the Rust heap outside every footprint, so the client's stated total (D-VJ4AJBXXRDPTBKNA, D-CBCY4M2MH23FPM7A) is short by it and it is not frozen.
+Each meshing worker's scratch, about 2 MB, lives on the Rust heap outside every footprint, so the client's stated total (D-VJ4AJBXXRDPTBKNA, D-CBCY4M2MH23FPM7A) is short by it and it is not frozen. The frozen session block is meant to hold everything mork owns of a session, and the capi's table of remote actors (capi/src/remotes.rs) is not in it either.
 
 ## Notes
 perf. Each meshing worker allocates a LightVolume, a Mesher and quad buffers on the Rust heap (core/src/workers.rs). Lay them in the process block, guarded by the counting-allocator test. The replica's own tables moved into the session block with the interest slice (was B-NM7PKKTUHM2WPBKO).
+- Merged from B-MNF7EVJPOPT7P4UI: capi's remote-actor table (capi/src/remotes.rs, `Vec<Remote>`) is laid in the session block, sized from the announced actor cap, and held by the counting-allocator test. Its datagram half was done: every message at its fullest is held to the datagram by a test (core/src/protocol.rs, every_datagram_message_at_its_fullest_fits_a_datagram).

@@ -24,4 +24,4 @@ The windowed client can fail before any session: the player's key unusable, no m
 Player-facing text is content so it can be worded, translated and modded without a rebuild, and one place holds it. A quit from a failure that exits 0 hides the failure from every script that launched the game.
 
 ## Consequences
-A new start failure adds a content entry and its C API code together. Finer key failures are B-3AB3WB76CQYZ3UPO.
+A new start failure adds a content entry and its C API code together. Finer key failures are B-A2YWMX5VSPGOS5YM's.
