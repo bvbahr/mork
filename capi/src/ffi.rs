@@ -650,7 +650,8 @@ pub unsafe extern "C" fn mork_core_actor_despawn(core: *mut MorkCore, actor: Mor
 
 /// Sets how the actor moves: `speed` metres a second along `heading` radians (about +y, from +z
 /// toward +x), holding its aggravated stance when `chasing` is 1 and not when it is 0; anything
-/// else is `MorkResult_BadArgument`.
+/// else, a negative or non-finite `speed`, or a non-finite `heading` is `MorkResult_BadArgument`.
+/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -671,8 +672,8 @@ pub unsafe extern "C" fn mork_core_actor_set_motion(
 
 /// Starts the actor's attack, landing its hit `windup_seconds` from now, or at the attack clip's
 /// hit time when that is sooner; `windup_seconds` is at most `MORK_MAX_WINDUP_SECONDS`.
-/// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6). The call is the crowd bench's, and
-/// leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
+/// A doll ignores it: its action and its pitch come from the server's state, never from this call.
+/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -688,8 +689,8 @@ pub unsafe extern "C" fn mork_core_actor_start_attack(
 }
 
 /// Starts the actor's flinch.
-/// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6). The call is the crowd bench's, and
-/// leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
+/// A doll ignores it: its action and its pitch come from the server's state, never from this call.
+/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -702,8 +703,8 @@ pub unsafe extern "C" fn mork_core_actor_start_flinch(core: *mut MorkCore, actor
 
 /// Turns the actor's head toward `radians` from its heading, at its body's rate and within its
 /// body's limit.
-/// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6). The call is the crowd bench's, and
-/// leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
+/// A doll ignores it: its action and its pitch come from the server's state, never from this call.
+/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

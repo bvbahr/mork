@@ -88,7 +88,7 @@ fn the_player_doll_loads_its_rig_eye_and_named_clips() {
         let mut bones = vec![BoneXform::IDENTITY; doll.rig.body.bones.len()];
         let eye = doll.eye_in(doll.clips.idle.base.pose(), &mut bones);
         println!("the standing eye: {eye:?}");
-        // Within PLAN.md's 1 mm of the reference's figure, [0, 1.7079, 0.102]; the head stands upright in the base.
+        // Within 1 mm of the reference's figure, [0, 1.7079, 0.102]; the head stands upright in the base.
         let reference = [0.0, 1.7079, 0.102];
         assert!(eye.iter().zip(reference).all(|(at, there)| (at - there).abs() < 1e-3), "{eye:?}");
     })
@@ -326,7 +326,7 @@ fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T)
     rigs
 }
 
-/// The standing eye of the shipped doll, as the reference figures it (PLAN.md step 1).
+/// The standing eye of the shipped doll: the reference's figure, within 1 mm.
 const STANDING_EYE: f64 = 1.7079;
 
 /// Every vertex the assembler seats lies in the box the rig ships for its bone's part, and every triangle still

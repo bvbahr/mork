@@ -1,5 +1,5 @@
 //! Client-only doll presentation. Before authoritative posing reads selection, this must become
-//! peer-shared and identity-covered (D-BRIC); Local selection must never influence gameplay.
+//! peer-shared and identity-covered (D-BRIC4XEFD4VCJ7SO); Local selection must never influence gameplay.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -128,7 +128,8 @@ impl TryFrom<String> for ClipName {
     }
 }
 
-/// Explicitly play a clip or hold the gait pose; a missing airborne clip is not a fallback.
+/// Explicitly play a clip, or hold: the gait phase holds and the pose fades to the idle; a missing airborne clip is
+/// not a fallback.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "String")]
 pub enum Airborne {

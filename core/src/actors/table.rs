@@ -1,5 +1,5 @@
 //! The live actors: a fixed number of slots keyed by generational handle (D-JVZKFAZKHJMQBQBJ),
-//! placed in the session block, each actor a humanoid of a loaded kind. A pump advances every
+//! placed in the session block, each actor a figure of a loaded kind. A pump advances every
 //! actor's clocks and position, composes it, and writes the frame's view: one palette row and one
 //! camera-relative placement per actor, grouped by kind so that a client draws each kind with one
 //! instanced call. Nothing here allocates.
@@ -441,7 +441,7 @@ impl<'a> Table<'a> {
 
     /// Starts an attack that hits after `windup_seconds`, or at its clip's `hit_at` when that is
     /// sooner (`compose::attack_clip_time`); one already under way starts over.
-    /// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6; B-TMKXP2T44GQ4IJ27).
+    /// A doll ignores it: its action and its pitch come from the server's state, never from this call.
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
         if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
             return Err(ActorError::BadArgument);
@@ -453,7 +453,7 @@ impl<'a> Table<'a> {
     }
 
     /// Starts a flinch.
-    /// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6; B-TMKXP2T44GQ4IJ27).
+    /// A doll ignores it: its action and its pitch come from the server's state, never from this call.
     pub fn start_flinch(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
         if let FigureState::Mob(mob) = &mut self.actor_mut(handle)?.figure {
             mob.flinch_time = Some(0.0);
@@ -463,7 +463,7 @@ impl<'a> Table<'a> {
 
     /// Where the head should turn, in radians from the heading; it turns there at the body's rate, as far as
     /// the body allows.
-    /// A doll ignores it until its own layers exist (slice/avatar tasks 4 to 6; B-TMKXP2T44GQ4IJ27).
+    /// A doll ignores it: its action and its pitch come from the server's state, never from this call.
     pub fn set_head_yaw(&mut self, handle: MorkActorHandle, radians: f32) -> Result<(), ActorError> {
         if !radians.is_finite() {
             return Err(ActorError::BadArgument);

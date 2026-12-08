@@ -6,7 +6,7 @@
 //! a wrong name fails before play and both find a model the one way.
 //!
 //! The placed copy is the release's manifest trimmed to the lists read here, and in them to the entries
-//! of the pinned packs (`trim`): the whole is 4.55 MB, the trimmed about 73 KB, in the same shape. Only
+//! of the pinned packs (`trim`), megabytes to kilobytes, in the same shape. Only
 //! the fields the lookup reads are parsed, in skelly-assets' own names; the manifest is the release's,
 //! pinned by its digest, so fields it adds are skipped rather than refused.
 
