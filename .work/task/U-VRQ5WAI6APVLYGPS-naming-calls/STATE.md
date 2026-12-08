@@ -31,12 +31,12 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 
 
 ## Next
-Sheets 2 and 3 are applied on task/naming-calls-2 with the Fable review's fixes, and main (f538cd8) is merged in, MORK_API_VERSION 20 over locomotion's 19. Then the lead merges it and updates the records:
-- D-WBK5FRXWG7ZVCJJW: its refs and its "not in the code yet" line.
+Sheets 2, 3 and 4 are applied on task/naming-calls-2 with the Fable review's fixes, and main (f538cd8) is merged in, MORK_API_VERSION 20 over locomotion's 19; D-WBK5FRXWG7ZVCJJW carries the calls, dolls.json and the two senses of extent among them, and D-BRIC4XEFD4VCJ7SO and D-KRHM3ETE3FE6CWUA ref dolls.rs. Then the lead merges it and updates the records:
 - B-TGJ3WLXDKC3CF33B narrowed, not done: the server's extents nest and the pack words are qualified; left are the test content pack in the base set's content packs' shape, assembled by a set, one Jsonnet style across content/local, content/shared and the packs, and the decline saying which of the two packs differs (Harvest).
 - B-B5CAF5MOADMQS6X2's remainder: the overlay's argument named for any set, the pack list (mork.deadvox.libsonnet) moved out of content/packs/, and "test set" where a set is meant.
 - B-AIOMJ7QD6BYJOW3U narrowed to what is left (Harvest).
-- B-I7UWNYQ6KRCGTOBA stands: the other boxes of chunks called reach; ExtentContent beside rig::Extent is on the coordinator's owner sheet.
+- B-I7UWNYQ6KRCGTOBA stands: the other boxes of chunks called reach (extent's two senses are settled in D-WBK5FRXWG7ZVCJJW).
+- The prose that still says figures.json in other units and records (avatar DESIGN and STATE, doll-mesh and locomotion STATE, B-TGJ3WLXDKC3CF33B, B-RGCSSBQX57QJH62L, review-overarching-2026-12-08e) is history or the lead's to bring up.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -84,3 +84,4 @@ Sheets 2 and 3 are applied on task/naming-calls-2 with the Fable review's fixes,
 - 2026-12-08 look-word: the pump's unit of work is a check: MorkPumpLimits::view_distance_checks, held_checks and mesh_checks (client.json's pump keys too), the replica's held_checks_left, next_held_check and check_again, and the prose and test names about them; the scan for chunks to let go is a scan; the generated header changes under the pack commit's bump of MORK_API_VERSION (20 on the merge of main)
 - 2026-12-08 review fixes (Fable): the structural decline names content packs or asset packs; ExtentContent's docs keep interest out of chunks; block.rs's plain options; c_api.rs's common files; prerequisites' asset packs; manifest.rs's pack read as asset_pack; the sim's reach in metres; an actor's interest everywhere; interest.rs's base set; ui_test_main.c's banner; cache.rs's payload
 - 2026-12-08 merged origin/main f538cd8 (locomotion, review 4's fixes): MORK_API_VERSION 20, doll_gaits.rs reads asset_pack, main's text kept in the conflicts with this branch's words
+- 2026-12-08 overarching-4 calls: figures.json is dolls.json (DollsContent, DollContent, content/dolls.rs, the dolls key of the body content pack, KindFiles::Doll's content, fixtures::player_doll); figure stays the actor's mob-or-doll. Extent keeps its two senses in disjoint modules. Both in D-WBK5FRXWG7ZVCJJW; D-BRIC4XEFD4VCJ7SO and D-KRHM3ETE3FE6CWUA ref dolls.rs. dolls.json is Local, so no identity changes

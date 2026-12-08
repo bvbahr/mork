@@ -7,7 +7,7 @@ use mork_test_support::Scratch;
 
 fn selection(kind: &str, placing: &str) -> String {
     format!(
-        "{{ 'figures.json': {{ kinds: {{ '{kind}': overlay.new({{ clips: {{
+        "{{ 'dolls.json': {{ kinds: {{ '{kind}': overlay.new({{ clips: {{
             idle: 'doll_locomotion/idle',
             gaits: ['doll_locomotion/walk', 'doll_locomotion/run'],
             rising: 'hold', falling: 'hold', landing: 'hold',
@@ -18,16 +18,16 @@ fn selection(kind: &str, placing: &str) -> String {
 }
 
 #[test]
-fn a_figure_cannot_name_an_unknown_actor_kind() {
-    let scratch = Scratch::new("figure-kind");
+fn a_doll_entry_cannot_name_an_unknown_actor_kind() {
+    let scratch = Scratch::new("doll-kind");
     let error = support::overlaid(scratch.path(), "unknown", &selection("missing:kind", "motion/clip"))
         .expect_err("unknown kind");
-    assert!(error.contains("figures.json") && error.contains("missing:kind"), "{error}");
+    assert!(error.contains("dolls.json") && error.contains("missing:kind"), "{error}");
 }
 
 #[test]
 fn changing_a_local_clip_selection_changes_neither_identity() {
-    let scratch = Scratch::new("figure-identity");
+    let scratch = Scratch::new("doll-identity");
     let identity = |name, placing| {
         // Both variants make the same test actor a doll. Only its local clip choice differs.
         let changes = format!(

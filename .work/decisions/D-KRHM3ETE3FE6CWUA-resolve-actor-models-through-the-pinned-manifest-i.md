@@ -6,7 +6,7 @@ read_if:
 refs:
   - core/src/actors/manifest.rs#resolve
   - tools/assets/src/main.rs
-  - core/src/content/figures.rs
+  - core/src/content/dolls.rs
   - tools/fixtures/reference.mjs
 ---
 
@@ -19,7 +19,7 @@ The runtime formerly reconstructed mob paths from release layout while the asset
 The pinned manifest is the authority for whether an actor kind's configured model is a mob or a doll and which pack/files supply it. Fetch and runtime use the core's resolution rather than maintaining separate layout rules or a duplicate list of models. An unavailable or ambiguous model is an error, never a fallback figure.
 
 ## Why
-One resolution contract keeps build-time acceptance and runtime loading aligned as assets evolve. The manifest owns asset identity and layout; typed per-kind figures content owns game clip selection, so neither needs to duplicate the other's choices.
+One resolution contract keeps build-time acceptance and runtime loading aligned as assets evolve. The manifest owns asset identity and layout; typed per-kind dolls content (dolls.json) owns game clip selection, so neither needs to duplicate the other's choices.
 
 ## Consequences
 Changing asset layout must preserve or deliberately update that shared resolution contract and its tests. The placed manifest is derived from the verified release, not a separately authored authority. The fixture generator reads the placed manifest by the same rule and changes with it.

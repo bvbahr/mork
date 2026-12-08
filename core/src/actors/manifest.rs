@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 
 use super::files;
-use crate::content::{ActorsContent, AssetsContent, Content, FigureContent, FiguresContent, KindModel};
+use crate::content::{ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel};
 
 /// The manifest's file name, in the release and beside the asset packs the asset tool unpacks.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -117,7 +117,8 @@ pub enum KindFiles {
         /// The kind's key in content, which an error about its eye names.
         kind: String,
         files: DollFiles,
-        figure: FigureContent,
+        /// The kind's entry of `dolls.json`: the clips its roles play and how its layers are tuned.
+        content: DollContent,
         /// Metres above the feet, the kind's habitus's.
         eye_height: f64,
     },
@@ -232,29 +233,29 @@ impl Manifest {
         &self,
         assets: &Path,
         actors: &ActorsContent,
-        content: &AssetsContent,
-        figures: &FiguresContent,
+        assets_content: &AssetsContent,
+        dolls: &DollsContent,
     ) -> Result<Vec<KindFiles>, String> {
-        figures.validate()?;
-        figures.check_kinds(actors)?;
+        dolls.validate()?;
+        dolls.check_kinds(actors)?;
         actors
             .kinds
             .iter()
-            .zip(self.kinds(actors, content)?)
+            .zip(self.kinds(actors, assets_content)?)
             .map(|((key, kind), drawn)| match drawn {
                 Drawn::Mob(mob) => {
-                    if figures.kinds.contains_key(key) {
-                        return Err(format!("{}: actor kind {key} is not a doll", FiguresContent::FILE));
+                    if dolls.kinds.contains_key(key) {
+                        return Err(format!("{}: actor kind {key} is not a doll", DollsContent::FILE));
                     }
                     self.mob_files(assets, mob).map(KindFiles::Mob)
                 }
-                Drawn::Doll(doll) => Ok(KindFiles::Doll {
+                Drawn::Doll(entry) => Ok(KindFiles::Doll {
                     kind: key.clone(),
-                    files: self.doll_files(assets, doll)?,
-                    figure: figures
+                    files: self.doll_files(assets, entry)?,
+                    content: dolls
                         .kinds
                         .get(key)
-                        .ok_or_else(|| format!("{}: doll kind {key} has no figure entry", FiguresContent::FILE))?
+                        .ok_or_else(|| format!("{}: doll kind {key} has no entry", DollsContent::FILE))?
                         .clone(),
                     eye_height: f64::from(kind.habitus.eye_height),
                 }),

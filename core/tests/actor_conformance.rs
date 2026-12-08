@@ -276,11 +276,11 @@ fn with_doll<T>(asset_pack: &str, doll: &str, stance: &str, check: impl for<'a> 
         panic!("{asset_pack}/{doll} is no doll of the placed manifest");
     };
     let files = manifest.doll_files(&assets, entry).expect("its files");
-    let mut figure = fixtures::doll_figure();
-    figure.clips.idle = ClipName::try_from(stance).expect("motions/clip");
-    let mut block = OwnedBlock::new(Doll::footprint(&files, &figure).expect("the doll measures"));
+    let mut content = fixtures::player_doll();
+    content.clips.idle = ClipName::try_from(stance).expect("motions/clip");
+    let mut block = OwnedBlock::new(Doll::footprint(&files, &content).expect("the doll measures"));
     let arena: Arena<'_> = block.arena();
-    check(Doll::load(&arena, &files, &figure).unwrap_or_else(|e| panic!("{asset_pack}/{doll}: {e}")))
+    check(Doll::load(&arena, &files, &content).unwrap_or_else(|e| panic!("{asset_pack}/{doll}: {e}")))
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn doll_cases_match() {
             *kinds.entry(kind).or_default() += 1;
             // A case of no stance reads the configured idle, which it never poses.
             let stance =
-                case["clip"].as_str().map_or_else(|| fixtures::doll_figure().clips.idle.to_string(), str::to_owned);
+                case["clip"].as_str().map_or_else(|| fixtures::player_doll().clips.idle.to_string(), str::to_owned);
             with_doll(asset_pack, name, &stance, |doll| {
                 let body = &doll.rig.body;
                 let rest = vec![[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]; body.bones.len()];

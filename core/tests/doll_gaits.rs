@@ -24,9 +24,9 @@ fn with_doll(run: impl FnOnce(Doll<'_>)) {
         panic!("the player is a doll");
     };
     let files = manifest.doll_files(&assets, entry).expect("files");
-    let figure = fixtures::doll_figure();
-    let mut block = OwnedBlock::new(Doll::footprint(&files, &figure).expect("footprint"));
-    let doll = Doll::load(&block.arena(), &files, &figure).expect("doll");
+    let content = fixtures::player_doll();
+    let mut block = OwnedBlock::new(Doll::footprint(&files, &content).expect("footprint"));
+    let doll = Doll::load(&block.arena(), &files, &content).expect("doll");
     run(doll);
 }
 
@@ -43,7 +43,7 @@ fn same_pose(actual: PoseRef<'_>, expected: PoseRef<'_>) {
 fn gait_selection_clamps_and_interpolates_the_authored_speeds_and_strides() {
     with_doll(|doll| {
         let gaits = doll.clips.gaits;
-        assert!(gaits.len() >= 2, "the player figure exercises blending");
+        assert!(gaits.len() >= 2, "the player doll exercises blending");
         let slow = doll.clips.gait_blend(0.0);
         assert_eq!(slow.lower.speed_metres_per_second, gaits[0].speed_metres_per_second);
         assert_eq!(slow.stride_metres(), gaits[0].stride_metres);
@@ -103,7 +103,7 @@ fn posed(doll: &Doll<'_>, input: &CommonInput, state: &DollInput, scratch: &mut 
 #[test]
 fn off_the_ground_the_pose_fades_to_the_held_idle() {
     with_doll(|doll| {
-        assert!(doll.clips.rising.is_none() && doll.clips.falling.is_none(), "the player figure's airborne roles hold");
+        assert!(doll.clips.rising.is_none() && doll.clips.falling.is_none(), "the player doll's airborne roles hold");
         let bones = doll.rig.body.bones.len();
         let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
         let mut scratch = Scratch::new(&block.arena(), bones, doll.rig.body.extents.len()).expect("scratch");

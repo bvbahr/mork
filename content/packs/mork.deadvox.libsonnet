@@ -14,7 +14,7 @@ local contentPacks = [
 ];
 
 {
-  'figures.json': { kinds: contentPack.merged(contentPacks, 'figures') },
+  'dolls.json': { kinds: contentPack.merged(contentPacks, 'dolls') },
   'blocks.json': contentPack.merged(contentPacks, 'blocks'),
   'worldgen.json': siteGeneration.worldgen,
   'actors.json': {
