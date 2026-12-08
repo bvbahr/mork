@@ -135,18 +135,25 @@ governed empty "governor unknown: no core is described"
 repo=$work/repo
 mkdir -p "$repo/scripts"
 git -C "$repo" init -q
+# The file, its entry and the index share one past second, and every same-size edit below is put
+# back in that second, so git's racy-entry check is what finds the edits, every run: a copy of the
+# index that lost its time would read them clean. Ctime is left out, as it moves with every write.
+git -C "$repo" config core.trustctime false
 cp "$stamp" "$repo/scripts/stamp.sh"
 echo one > "$repo/file"
+touch -t 200101010000 "$repo/file"
 git -C "$repo" add -A
 git -C "$repo" -c user.name=test -c user.email=test@test commit -q -m first
+touch -r "$repo/file" "$repo/.git/index"
+rewrite() { echo "$1" > "$repo/file" && touch -r "$repo/.git/index" "$repo/file"; }
 changes() { "$repo/scripts/stamp.sh" identity | awk '$1 == "changes" { print $2 }'; }
 [ "$(changes)" = clean ] || { echo "stamp-test: a clean checkout does not read clean" >&2; failed=1; }
-echo two > "$repo/file"
+rewrite two
 edited=$(changes)
 [ "$edited" != clean ] || { echo "stamp-test: an edit left the checkout clean" >&2; failed=1; }
-echo three > "$repo/file"
+rewrite three
 [ "$(changes)" != "$edited" ] || { echo "stamp-test: two different edits have one hash" >&2; failed=1; }
-echo one > "$repo/file"
+rewrite one
 [ "$(changes)" = clean ] || { echo "stamp-test: undoing an edit does not read clean" >&2; failed=1; }
 echo new > "$repo/untracked"
 [ "$(changes)" != clean ] || { echo "stamp-test: an untracked file left the checkout clean" >&2; failed=1; }
