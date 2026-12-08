@@ -9,6 +9,7 @@
 
 pub mod arena;
 pub mod compose;
+pub mod doll;
 pub mod glb;
 pub mod layers;
 pub mod manifest;

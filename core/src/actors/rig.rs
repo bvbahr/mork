@@ -339,7 +339,11 @@ fn resolve_frame<'a>(arena: &Arena<'a>, body: &Body<'_>, frame: &raw::PoseFrame)
     Ok(Frame { root: frame.root, quat, mat })
 }
 
-fn resolve_stance<'a>(arena: &Arena<'a>, body: &Body<'_>, stance: &raw::Stance) -> Result<Stance<'a>, LoadError> {
+pub(super) fn resolve_stance<'a>(
+    arena: &Arena<'a>,
+    body: &Body<'_>,
+    stance: &raw::Stance,
+) -> Result<Stance<'a>, LoadError> {
     let motion = arena.collect(stance.motion.iter(), |oscillator| {
         let bones = arena.collect(oscillator.bones.iter(), |target| {
             let axis = match target.axis.as_str() {
@@ -371,7 +375,7 @@ fn easing_named(name: &str) -> Result<Easing, LoadError> {
 
 #[allow(clippy::cast_precision_loss)] // frame counts are small
 #[allow(clippy::float_cmp)] // the key phases must be exactly 0 and 1 at the ends, as skelly-assets writes them
-fn resolve_pose_clip<'a>(
+pub(super) fn resolve_pose_clip<'a>(
     arena: &Arena<'a>,
     body: &Body<'_>,
     clip: &raw::PoseClip,
