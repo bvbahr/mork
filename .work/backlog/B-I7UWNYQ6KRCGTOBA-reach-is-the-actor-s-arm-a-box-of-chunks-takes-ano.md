@@ -9,3 +9,4 @@ created: 2026-12-08
 
 ## Notes
 From the second overarching review of 2026-12-08 (part 3, N13). The arm keeps "reach", the content-facing word; the box takes "extent" or "span" (reach.rs renamed with it). One rename pass with B-AIOMJ7QD6BYJOW3U if both are taken up together.
+- The box of chunks the sim keeps around a player is also "the sim's hold" in code (server/src/residency.rs) and "resident" in B-UFHUBB5Q6G5HGA45; with B-J2UKKBPN2QHK5ZDR, one owner call on the word for the sim's chunks (overarching review 3, R3-C1) and one pass for the three (R3-B6).

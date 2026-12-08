@@ -21,7 +21,7 @@ refs:
 Characters in a save must be keyed by something, and QUIC requires TLS, so self-hosted servers need a certificate story. No accounts or services are in scope. Slice identity built it, and the owner settled what it left open (2026-12-07).
 
 ## Decision
-- A client-generated keypair is the player's identity, one key for every server, kept with the known servers in the player's data folder (owner, 2026-12-07).
+- A player is known by a client-generated keypair, the player's key: one key for every server, kept with the known servers in the player's folder (owner, 2026-12-07).
 - A player is its key's fingerprint, taken from the TLS handshake in which each side proves the key it shows; a server keys characters by it.
 - When a player joins while an earlier session of theirs plays, the earlier session is ended and the newest takes the character over (owner, 2026-12-07).
 - A client trusts a server's key on first use and pins it to the address. While the player is asked, no connection is held: a key trusted is pinned and the join begins again.
