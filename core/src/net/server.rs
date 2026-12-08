@@ -310,23 +310,23 @@ impl Inputs {
     /// `Transport` once the connection ends, and with `Protocol` for anything a stream of whole
     /// inputs cannot be: another message, refused at its tag before its body is read, an input
     /// that does not decode, or the stream's end, whether the client finished it or reset it.
-    pub async fn next(&mut self) -> Result<Move, Failure> {
+    pub async fn next(&mut self) -> Result<Input, Failure> {
         let stream = match &mut self.stream {
             Some(stream) => stream,
             None => self.stream.insert(self.connection.accept_uni().await?),
         };
         read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
         match Message::decode(&self.frame) {
-            Some(Message::Input { seq, tick, input, build }) => Ok(Move { seq, tick, input, build }),
+            Some(Message::Input { seq, tick, input, build }) => Ok(Input { seq, tick, input, build }),
             _ => Err(Failure(MorkFailure::Protocol)),
         }
     }
 }
 
-/// What a client's player wants for a tick, as the client stamped it: an input as the server reads
-/// it off the input stream.
+/// An input as the server reads it off the input stream: what a client's player wants for a tick,
+/// as the client stamped it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Move {
+pub struct Input {
     /// Counts the client's inputs from 1; the sim applies them in this order.
     pub seq: u32,
     /// The tick the input was made for.

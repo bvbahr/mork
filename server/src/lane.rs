@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
 
 use mork_core::content::ServerCapacityContent;
-use mork_core::net::server::{Move, Ticker, Traffic};
+use mork_core::net::server::{Input, Ticker, Traffic};
 use mork_core::protocol::{
     ActorWire, ActorsHeader, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors,
     encode_column_digests, encode_digests,
@@ -237,10 +237,10 @@ impl AnswerSlot {
 pub(crate) struct Lane {
     /// Network task to sim: the chunks the client asks for.
     pub(crate) wants: Spsc<Want>,
-    /// Network task to sim: what the client's player wants. These come on a stream of their own
-    /// into a ring of their own, so that chunk asks waiting for an answer slot never hold a step
-    /// back.
-    pub(crate) moves: Spsc<Move>,
+    /// Network task to sim: the client's inputs, what its player wants for each tick. These come
+    /// on a stream of their own into a ring of their own, so that chunk asks waiting for an answer
+    /// slot never hold an input back.
+    pub(crate) inputs: Spsc<Input>,
     /// Sim to network task. Datagrams only: what a lost one costs digests repair.
     pub(crate) outbox: Spsc<Datagram>,
     pub(crate) answers: Box<[AnswerSlot]>,
@@ -251,7 +251,7 @@ pub(crate) struct Lane {
     /// The sim has taken from a ring, so a network task holding one of its asks back may try
     /// again. One each, as each has a waiter of its own and a notification wakes only one.
     pub(crate) want_room: Notify,
-    pub(crate) move_room: Notify,
+    pub(crate) input_room: Notify,
     /// The client is gone: set by its network task once it has let go of the lane, and read by
     /// the sim first, ahead of the ring, which may be full of asks no one will ever answer.
     left: AtomicBool,
@@ -267,13 +267,13 @@ impl Lane {
     pub(crate) fn new(capacity: &ServerCapacityContent) -> Self {
         Self {
             wants: Spsc::new(capacity.input_ring as usize),
-            moves: Spsc::new(capacity.input_ring as usize),
+            inputs: Spsc::new(capacity.input_ring as usize),
             outbox: Spsc::new(capacity.outbox as usize),
             answers: (0..capacity.answers_in_flight).map(|_| AnswerSlot::new()).collect(),
             chunks: (0..capacity.chunk_answers_in_flight).map(|_| Mutex::new(ChunkBuffer::new())).collect(),
             wake: Notify::new(),
             want_room: Notify::new(),
-            move_room: Notify::new(),
+            input_room: Notify::new(),
             left: AtomicBool::new(false),
             superseded: AtomicBool::new(false),
             superseding: Notify::new(),
@@ -285,7 +285,7 @@ impl Lane {
     pub(crate) fn bytes(capacity: &ServerCapacityContent) -> usize {
         size_of::<Self>()
             + Spsc::<Want>::bytes(capacity.input_ring as usize)
-            + Spsc::<Move>::bytes(capacity.input_ring as usize)
+            + Spsc::<Input>::bytes(capacity.input_ring as usize)
             + Spsc::<Datagram>::bytes(capacity.outbox as usize)
             + capacity.answers_in_flight as usize * AnswerSlot::bytes()
             + capacity.chunk_answers_in_flight as usize * ChunkBuffer::bytes()

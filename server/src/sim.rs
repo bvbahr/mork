@@ -629,7 +629,7 @@ impl Sim {
             Seat::Occupied => {
                 self.reclaim(seat, lane);
                 let started = self.apply_wants(seat, lane, shared, part);
-                self.take_moves(seat, lane, shared, tick);
+                self.take_inputs(seat, lane, shared, tick);
                 started
             }
         }
@@ -860,19 +860,19 @@ impl Sim {
 
     /// Hands the client's player the inputs it sent, to apply when their tick comes. One that
     /// finds no room, or is stamped too far ahead, is refused and the client is told which.
-    fn take_moves(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
+    fn take_inputs(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
         let lead = shared.options.content.players.input_lead_ticks;
         let mut popped = false;
-        while let Some(step) = lane.moves.pop() {
+        while let Some(input) = lane.inputs.pop() {
             popped = true;
-            match self.clients[seat].pilot.receive(step, tick, lead) {
+            match self.clients[seat].pilot.receive(input, tick, lead) {
                 Received::Refused => shared.stats.input_refused(),
                 Received::Late => shared.stats.input_late(),
                 Received::Waiting | Received::Repeat => {}
             }
         }
         if popped {
-            lane.move_room.notify_one();
+            lane.input_room.notify_one();
         }
     }
 
@@ -932,7 +932,7 @@ impl Sim {
         }
         while lane.outbox.pop().is_some() {}
         while lane.wants.pop().is_some() {}
-        while lane.moves.pop().is_some() {}
+        while lane.inputs.pop().is_some() {}
         lane.forget_leaving();
         if let Some(character) = self.clients[seat].character {
             self.characters.let_go(character, tick);
@@ -971,7 +971,7 @@ mod tests {
     use mork_core::build::{Denied, Look, aim_from, eyes};
     use mork_core::movement::MoveInput;
     use mork_core::net::MorkLinkStats;
-    use mork_core::net::server::Move;
+    use mork_core::net::server::Input;
     use mork_core::world::block::{AIR, BRICK, STONE, is_solid};
 
     use super::*;
@@ -1027,7 +1027,7 @@ mod tests {
                 let stamp = stamp(tick, u64::from(options.content.players.input_lead_ticks));
                 let input =
                     MoveInput { forward: 127, strafe: if tick % 40 < 20 { 0 } else { 60 }, ..MoveInput::default() };
-                assert!(shared.lanes[0].moves.push(Move {
+                assert!(shared.lanes[0].inputs.push(Input {
                     seq: u32::try_from(tick).expect("few"),
                     tick: stamp,
                     input,
@@ -1098,7 +1098,7 @@ mod tests {
             let (tick, lanes) = (self.tick, &self.shared.lanes[..self.actors.len()]);
             for lane in lanes {
                 let seq = u32::try_from(tick).expect("few");
-                assert!(lane.moves.push(Move { seq, tick, input: MoveInput::default(), build }));
+                assert!(lane.inputs.push(Input { seq, tick, input: MoveInput::default(), build }));
             }
             self.sim.run_tick(&self.shared, tick);
             for lane in lanes {

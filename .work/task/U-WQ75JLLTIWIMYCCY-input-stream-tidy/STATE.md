@@ -43,9 +43,9 @@ CI on task/input-stream-tidy, then review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Criterion 1: `pump_current(server, players)` (server/tests/world.rs) waits until every player has heard `server.stats().last_tick()`, read after the residency wait; `ServerStats::last_tick` (server/src/stats.rs) is `ticks + missed_ticks`, the number of the last tick the sim ended (D-ACRGUUGY43XFEXGW). The next tick's number exceeds it, so the wait always ends. No `unwrap_or` is left.
+- Criterion 1: `pump_current(server, players)` (server/tests/world.rs) waits until every player has heard `server.stats().last_tick()`, read after the residency wait; `ServerStats::last_tick` (server/src/stats.rs) is `ticks + missed_ticks`, the number of the tick last ended or of the last period skipped since (D-ACRGUUGY43XFEXGW), which clients hear, or the next tick if it was a period skipped. The next tick's number exceeds it, so the wait always ends. No `unwrap_or` is left.
 - Criterion 2: server/tests/allocation.rs has one `pump_for(clients, span, each)`, doing `each` before every client's pump; the standing warm-up, the leave-and-join's idle pumps and `play_span`'s walking span all go through it (`stand_for` and `play_span`'s own loop are gone).
-- Criterion 3: `Inputs::next` (core/src/net/server.rs) returns a `Move`, the input record moved from server/src/lane.rs into core beside it; the tag filter and the decode into a `Move` are both there, and the arm that is not an input is reachable (an input that does not decode). `carry_inputs` (server/src/session.rs) has no message arm and `move_of` is gone.
+- Criterion 3: `Inputs::next` (core/src/net/server.rs) returns an `Input`, the input record moved from server/src/lane.rs (where it was `Move`) into core beside it; the tag filter and the decode into an `Input` are both there, and the arm that is not an input is reachable (an input that does not decode). `carry_inputs` (server/src/session.rs) has no message arm and `move_of` is gone. The server names the same value input throughout: `lane.inputs`, `input_room`, `Sim::take_inputs`, `ServerStats::input_pushbacks` (was `move_pushbacks`), and the `input` variables of `carry_inputs` and `take_inputs`.
 - Criterion 4: `refused_as_a_breach`'s doc says what it checks (the breach, the seat freed alone, the stranger who joined first still hearing ticks); `InputWriter::finish` and `reset` return `Result<(), Failure>` and the scenarios expect them.
 - Local, targeted: clippy clean over the workspace; `cargo nextest run -p mork-server --release` on the input scenarios, the allocation binary, pilot's units and `eight_players_building_at_every_tick_hold_the_tick_budget`: 25 passed.
 - CI run 47949706853 on 6cd30d8: success, linux and windows; the suite 372 passed in 65.6 s.
@@ -59,8 +59,10 @@ CI on task/input-stream-tidy, then review.
 -->
 
 - [ ] learning: a ScriptedClient that waits unpumped fills its event ring and its `last_server_tick` stops at the tick the ring filled at; a test that needs the current tick reads the server's (`ServerStats::last_tick`), not a client's.
+- [ ] decision: D-Y44D3GMEBBFV7MLS's refs gain core/src/net/server.rs#Inputs, where the input stream's "inputs only, refused at the tag" is now held alone.
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 the four should-fixes done on task/input-stream-tidy, from merge/fit with main merged in
+- 2026-12-08 review's should-fixes: the core type named `Input` and the server's words for it aligned; last_tick's doc covers a skipped period

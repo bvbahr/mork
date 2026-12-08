@@ -1407,7 +1407,8 @@ mod dig {
         assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");
     }
 
-    /// Pumps every player until each has heard the tick the server has ended. Players joined one
+    /// Pumps every player until each has heard the server's last tick (`ServerStats::last_tick`),
+    /// or the next if that was a period skipped, which no client hears. Players joined one
     /// after another, and waited, unpumped, while the ones after them joined and the ground was
     /// generated: a client that many ticks behind stamps its inputs late and aims from a world
     /// that has moved on, which is the test's staleness, not the server's. The tick is the
@@ -1415,9 +1416,9 @@ mod dig {
     /// that filled while it waited holds the ticks of when it filled, and one pump takes only part
     /// of the ring.
     fn pump_current(server: &Server, players: &mut [ScriptedClient]) {
-        let ended = server.stats().last_tick();
+        let last = server.stats().last_tick();
         for player in players {
-            player.pump_until("the player to hear the server's tick", |view| view.last_server_tick >= ended);
+            player.pump_until("the player to hear the server's tick", |view| view.last_server_tick >= last);
         }
     }
 

@@ -1,8 +1,8 @@
 //! A client's session on the network runtime: the handshake, then a task that carries between the
-//! connection and the client's lane. It decodes the control stream into the lane's ring of wants
-//! and carries the input stream's moves into its ring of them, sends what the sim left in the outbox, and
-//! delivers chunk answers paced to the content's stream rate. It holds no world state, and nothing
-//! is allocated for a client before its join is answered.
+//! connection and the client's lane. It decodes the control stream into the lane's ring of wants,
+//! carries the input stream's inputs into its ring of them, sends what the sim left in the outbox,
+//! and delivers chunk answers paced to the content's stream rate. It holds no world state, and
+//! nothing is allocated for a client before its join is answered.
 
 use std::pin::pin;
 use std::sync::Arc;
@@ -145,15 +145,15 @@ fn want_of(message: &Message) -> Option<Want> {
 /// tell of, which knows a goodbye from a loss.
 async fn carry_inputs(mut inputs: Inputs, shared: &Shared, lane: &Lane) -> SessionEnd {
     loop {
-        let step = match inputs.next().await {
-            Ok(step) => step,
+        let input = match inputs.next().await {
+            Ok(input) => input,
             Err(Failure(MorkFailure::Transport)) => return std::future::pending().await,
             Err(_) => return SessionEnd::Lost,
         };
-        if !lane.moves.push(step) {
-            shared.stats.move_pushed_back();
-            while !lane.moves.push(step) {
-                lane.move_room.notified().await;
+        if !lane.inputs.push(input) {
+            shared.stats.input_pushed_back();
+            while !lane.inputs.push(input) {
+                lane.input_room.notified().await;
             }
         }
     }
