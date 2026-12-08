@@ -22,10 +22,13 @@ env:
   # folder inside it, so each job asks mise where cargo builds and hands that to the cache.
   MORK_BUILD: ${{ github.workspace }}/build
 
+# Each job's timeout is at least 1.5× its slowest run of any kind and 2× its slowest warm run,
+# rounded up to the minute: a killed job saves no cache, so a timeout under a cold run stays red
+# (L-KOS7KNWLXVIYVDF3). Each job's comment says which bound binds.
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # 1.5× the slowest run of 2026-12-08, every cache cold (14.9 min), rounded up; 2.4× the slowest warm one.
+    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min); 2.4× the slowest warm one (9.6 min).
     timeout-minutes: 23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,7 +72,7 @@ jobs:
 
   windows:
     runs-on: ubuntu-24.04
-    # Twice the slowest run of 2026-12-08, a warm one (4.1 min), rounded up; a cold run took 3.1 min.
+    # The warm bound binds: 2× the slowest run of 2026-12-08, a warm one (4.1 min); a cold run took 3.1 min.
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
