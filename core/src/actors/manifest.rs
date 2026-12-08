@@ -17,7 +17,6 @@ use serde::Deserialize;
 
 use super::doll::RoleMap;
 use super::files;
-use super::rigs::{KindFiles, MobFiles};
 use crate::content::{ActorsContent, AssetsContent, KindModel};
 
 /// The manifest's file name, in the release and beside the packs the asset tool unpacks.
@@ -79,6 +78,44 @@ pub struct MotionsEntry {
 pub enum Drawn<'m> {
     Mob(&'m ModelEntry),
     Doll(&'m DollEntry),
+}
+
+/// Where one mob's files are: as the release's manifest names them (`Manifest::mob_files`),
+/// or as the conformance fixtures keep them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MobFiles {
+    pub name: String,
+    pub body: PathBuf,
+    pub clips: PathBuf,
+    pub mesh: PathBuf,
+}
+
+impl MobFiles {
+    /// The kind `name` with all its files in `dir`, as the conformance fixtures keep them.
+    pub fn flat(dir: &Path, name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            body: dir.join(format!("{name}.body.json")),
+            clips: dir.join(format!("{name}.clips.json")),
+            mesh: dir.join(format!("{name}.glb")),
+        }
+    }
+}
+
+/// What a kind is loaded from: a mob's files, or a doll's with the clips its roles play and the eye
+/// height of the kind, which the doll's standing eye is checked against.
+#[allow(clippy::large_enum_variant)] // one per kind, on the heap for the length of a load
+#[derive(Clone, Debug, PartialEq)]
+pub enum KindFiles {
+    Mob(MobFiles),
+    Doll {
+        /// The kind's key in content, which an error about its eye names.
+        kind: String,
+        files: DollFiles,
+        roles: RoleMap,
+        /// Metres above the feet, the kind's habitus's.
+        eye_height: f64,
+    },
 }
 
 /// Where a doll's files are, every path inside the unpacked assets.

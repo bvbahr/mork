@@ -1,0 +1,90 @@
+// The doll cases (slice/avatar, task doll-load step 8): each doll a kind is drawn as, posed by skelly-assets' own doll
+// kinematics (site/kinematics.mjs, boneTransforms) from the release's rig and motions files, the files the core loads.
+// They hold what does not hang on which clip plays a role: the rig at rest, every stance's base with its oscillators
+// over it, and the eye, at rest and standing in each stance's base. A clip a role plays is the role map's, which
+// doll-load step 7 settles; its cases come with it.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import * as ref from './reference.mjs';
+
+const kinematics = await import(path.join(ref.ASSETS, 'site/kinematics.mjs'));
+const dollRig = await import(path.join(ref.ASSETS, 'tools/dollRig.mjs'));
+
+// The bone that carries the eye and the bust's anchors it sits between (core/src/actors/doll.rs, HEAD_BONE and
+// EYE_ANCHORS), and where a pack keeps its things' index (core/src/actors/manifest.rs, THINGS_INDEX).
+const HEAD_BONE = 'head';
+const EYE_ANCHORS = ['eye_left', 'eye_right'];
+const THINGS_INDEX = 'things/index.json';
+
+/** The times and seeds a stance's oscillators are sampled at, as the mob's motion cases are. */
+const STANCE_SAMPLES = [
+  [0, 0],
+  [0.7, 17],
+  [3.3, 4093],
+  [25, 250],
+  [601.25, 123456],
+];
+
+const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+/** Per bone in rig order: r (9) then t (3), rest to posed. */
+const world = (bones, pose) => {
+  const transforms = kinematics.boneTransforms(bones, pose);
+  return bones.map((bone) => {
+    const { r, t } = transforms.get(bone.id);
+    return [...r, ...t];
+  });
+};
+
+/**
+ * The eye at rest in the doll's frame: the bust's eye anchors' midpoint, in the bust's model frame, placed as the head
+ * bone's site places the bust, by the reference's own placing (tools/dollRig.mjs, restMeshes). The midpoint stands in
+ * for every part's mesh, so the head bone's copy of it is the eye.
+ */
+const restEye = (doll, rig) => {
+  const things = read(path.join(ref.UNPACKED, doll.pack, THINGS_INDEX));
+  const bust = things.find((thing) => thing.id === doll.models.bust);
+  const [left, right] = EYE_ANCHORS.map((name) => bust?.anchors?.[name]);
+  if (!left || !right) throw new Error(`doll ${doll.id}: the bust has no ${EYE_ANCHORS.join(' and ')} anchors`);
+  const mid = left.map((at, i) => (at + right[i]) / 2);
+  const parts = [...new Set(rig.bones.map((bone) => bone.bind.part))];
+  const meshesOf = () => parts.map((part) => ({ part, positions: mid, indices: [] }));
+  const { body } = dollRig.restMeshes(rig, rig.doll, meshesOf);
+  const head = body.find(({ bone }) => bone === HEAD_BONE);
+  if (!head) throw new Error(`doll ${doll.id}: the rig has no bone ${HEAD_BONE}`);
+  return { bone: HEAD_BONE, at: head.mesh.positions };
+};
+
+const eyeIn = (bones, pose, eye) => kinematics.applyPoint(kinematics.boneTransforms(bones, pose).get(eye.bone), eye.at);
+
+/** The doll's cases, each with what the reference makes of it. */
+const dollCases = (doll) => {
+  const rig = read(doll.rigPath);
+  const { bones } = rig;
+  const rest = { root: [0, 0, 0], rotations: {} };
+  const eye = restEye(doll, rig);
+  const cases = [
+    { kind: 'rest', expected: { root: rest.root, world: world(bones, rest) } },
+    { kind: 'eye', expected: { at: eye.at } },
+  ];
+  for (const motions of doll.motions) {
+    const { clips } = read(motions.path);
+    for (const [name, clip] of Object.entries(clips)) {
+      if (!clip.base || !Array.isArray(clip.motion)) continue;
+      const clipName = `${motions.id}/${name}`;
+      const base = ref.decodeFrame(clip.base);
+      for (const [time, seed] of STANCE_SAMPLES) {
+        const pose = ref.applyMotion(base, clip.motion, time, seed);
+        const expected = { root: pose.root, world: world(bones, pose) };
+        cases.push({ kind: 'stance', clip: clipName, time, seed, expected });
+      }
+      cases.push({ kind: 'standingEye', clip: clipName, expected: { at: eyeIn(bones, base, eye) } });
+    }
+  }
+  if (!cases.some((c) => c.kind === 'stance')) throw new Error(`doll ${doll.id}: its motions hold no stance`);
+  return { doll: doll.id, pack: doll.pack, cases };
+};
+
+/** Every doll's cases, for dolls.json. */
+export const dolls = () => ref.DOLLS.map(dollCases);

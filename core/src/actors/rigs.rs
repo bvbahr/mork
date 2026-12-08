@@ -4,57 +4,18 @@
 //! cannot compose.
 
 use std::f64::consts::TAU;
-use std::path::{Path, PathBuf};
 
 use super::arena::Arena;
 use super::assemble::assemble;
-use super::doll::{Doll, RoleMap};
+use super::doll::Doll;
 use super::files;
 use super::glb::Mesh;
-use super::manifest::DollFiles;
+use super::manifest::{KindFiles, MobFiles};
 use super::rig::{Body, Humanoid, LoadError, positive};
 
 /// The most bones a rig may have. A palette row holds as many transforms as the loaded rig with the
 /// most bones (`Rigs::max_bones`).
 pub const MAX_BONES: usize = 64;
-
-/// Where one mob's files are: as the release's manifest names them (`manifest::Manifest::mob_files`),
-/// or as the conformance fixtures keep them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MobFiles {
-    pub name: String,
-    pub body: PathBuf,
-    pub clips: PathBuf,
-    pub mesh: PathBuf,
-}
-
-impl MobFiles {
-    /// The kind `name` with all its files in `dir`, as the conformance fixtures keep them.
-    pub fn flat(dir: &Path, name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            body: dir.join(format!("{name}.body.json")),
-            clips: dir.join(format!("{name}.clips.json")),
-            mesh: dir.join(format!("{name}.glb")),
-        }
-    }
-}
-
-/// What a kind is loaded from: a mob's files, or a doll's with the clips its roles play and the eye
-/// height of the kind, which the doll's standing eye is checked against.
-#[allow(clippy::large_enum_variant)] // one per kind, on the heap for the length of a load
-#[derive(Clone, Debug, PartialEq)]
-pub enum KindFiles {
-    Mob(MobFiles),
-    Doll {
-        /// The kind's key in content, which an error about its eye names.
-        kind: String,
-        files: DollFiles,
-        roles: RoleMap,
-        /// Metres above the feet, the kind's habitus's.
-        eye_height: f64,
-    },
-}
 
 /// A kind's poser.
 #[allow(clippy::large_enum_variant)] // one per kind in the content block: a few hundred bytes in all

@@ -142,13 +142,15 @@ impl Actor {
             head_yaw: self.head_yaw,
             ..ActorInput::default()
         };
-        if let (Some(attack), Figure::Mob { humanoid, .. }) = (&self.attack, &kind.figure) {
-            // The cooldown fields carry the attack past its wind-up, as a persisted cooldown does in skelly.
-            let cooldown = attack.windup_seconds + humanoid.attack.duration;
+        if let Some(attack) = &self.attack {
             input.attack_windup = 0f64.max(attack.windup_seconds - attack.elapsed);
             input.attack_windup_seconds = attack.windup_seconds;
-            input.attack_cooldown = Some(cooldown);
-            input.attack_wait = Some(cooldown - attack.elapsed);
+            if let Figure::Mob { humanoid, .. } = &kind.figure {
+                // The cooldown fields carry the attack past its wind-up, as a persisted cooldown does in skelly.
+                let cooldown = attack.windup_seconds + humanoid.attack.duration;
+                input.attack_cooldown = Some(cooldown);
+                input.attack_wait = Some(cooldown - attack.elapsed);
+            }
         }
         input
     }
@@ -164,7 +166,8 @@ impl Actor {
         }
         self.idle_time += dt;
         let Figure::Mob { humanoid, stride_metres, gait_period } = &kind.figure else {
-            // A doll stands in its idle (`Doll::compose_pose`): a mob's attack, flinch and head yaw are let go.
+            // A doll stands in its idle (`Doll::compose_pose`) until its own layers exist: a mob's attack and
+            // flinch are dropped, and its head target is kept but never turned toward (B-TMKXP2T44GQ4IJ27).
             self.attack = None;
             self.flinch_time = None;
             return;
@@ -342,6 +345,7 @@ impl<'a> Table<'a> {
 
     /// Starts an attack that hits after `windup_seconds`, or at its clip's `hit_at` when that is
     /// sooner (`compose::attack_clip_time`); one already under way starts over.
+    /// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6; B-TMKXP2T44GQ4IJ27).
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
         if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
             return Err(ActorError::BadArgument);
@@ -350,6 +354,8 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
+    /// Starts a flinch.
+    /// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6; B-TMKXP2T44GQ4IJ27).
     pub fn start_flinch(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
         self.actor_mut(handle)?.flinch_time = Some(0.0);
         Ok(())
@@ -357,6 +363,7 @@ impl<'a> Table<'a> {
 
     /// Where the head should turn, in radians from the heading; it turns there at the body's rate, as far as
     /// the body allows.
+    /// A doll ignores it until its own layers exist (slice/avatar tasks 3 to 6; B-TMKXP2T44GQ4IJ27).
     pub fn set_head_yaw(&mut self, handle: MorkActorHandle, radians: f32) -> Result<(), ActorError> {
         if !radians.is_finite() {
             return Err(ActorError::BadArgument);

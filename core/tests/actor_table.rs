@@ -1,15 +1,16 @@
-//! The actor table with the shipped kinds, the real mobs and the player doll: its blocks hold exactly what was measured, its f32 palette
-//! is the f64 composer's, its placements follow the chunk arithmetic, and a pump allocates nothing.
+//! The actor table with the shipped kinds, the real mobs and the player doll: its blocks hold exactly what was
+//! measured, its f32 palette is the f64 composer's, its placements follow the chunk arithmetic, and a pump allocates
+//! nothing.
 
 mod fixtures;
 
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::Scratch;
-use mork_core::actors::manifest::Manifest;
+use mork_core::actors::manifest::{KindFiles, Manifest, MobFiles};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
-use mork_core::actors::rigs::{Figure, KindFiles, MobFiles, Rigs};
+use mork_core::actors::rigs::{Figure, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, Table};
 use mork_core::content::{ActorsContent, AssetsContent, Content};
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
@@ -73,10 +74,10 @@ struct Loaded {
 impl Loaded {
     fn new(capacity: u32) -> Self {
         let files = files();
-        let rigs_bytes = Rigs::footprint(&files).expect("the mobs load");
+        let rigs_bytes = Rigs::footprint(&files).expect("the kinds load");
         let mut rigs_block = OwnedBlock::new(rigs_bytes);
         let arena = rigs_block.arena();
-        let rigs = Rigs::load(&arena, &files).expect("the mobs fit what was measured");
+        let rigs = Rigs::load(&arena, &files).expect("the kinds fit what was measured");
         assert_eq!(arena.used(), rigs_bytes, "the rigs fill exactly what was measured");
         let table_bytes = Table::footprint(capacity, &rigs).expect("measured");
         drop(arena);
@@ -90,7 +91,7 @@ impl Loaded {
 
     /// The rigs and an empty table whose slots start at `first_generation`, borrowing the blocks.
     fn open_after(&mut self, capacity: u32, first_generation: u32) -> (Rigs<'_>, Table<'_>) {
-        let rigs = Rigs::load(&self.rigs_block.arena(), &files()).expect("the mobs load");
+        let rigs = Rigs::load(&self.rigs_block.arena(), &files()).expect("the kinds load");
         let arena = self.table_block.arena();
         let table = Table::new(&arena, capacity, &rigs, first_generation).expect("the table fits what was measured");
         (rigs, table)
@@ -252,18 +253,33 @@ fn an_attack_runs_its_clip_and_ends() {
 }
 
 /// A doll stands in its idle until its layers come (slice/avatar tasks 3 to 6): a mob's attack and flinch, which
-/// the C API takes for every kind, are let go at the next pump, and its palette moves only by the idle.
+/// the C API takes for every kind (B-TMKXP2T44GQ4IJ27), are dropped at the next pump, and a head yaw is not turned
+/// toward, so its palette moves only by the idle: a twin of the same seed that was told nothing poses alike.
 #[test]
 fn a_doll_lets_a_mobs_attack_and_flinch_go_and_stands() {
-    let mut loaded = Loaded::new(1);
-    let (rigs, mut table) = loaded.open(1);
-    let handle = table.spawn(&rigs, doll_kind(&rigs), 9, FAR, 0.0).expect("room");
-    table.start_attack(handle, 0.3).expect("a live actor");
-    table.start_flinch(handle).expect("a live actor");
-    table.pump(&rigs, 1.0 / 60.0, FAR).expect("pumped");
-    let input = table.input_of(&rigs, handle).expect("a live actor");
-    assert!(input.attack_cooldown.is_none() && input.attack_windup <= 0.0, "{input:?}");
-    assert!(input.hit_flinch_time.is_none(), "{input:?}");
+    let mut loaded = Loaded::new(2);
+    let (rigs, mut table) = loaded.open(2);
+    let doll = doll_kind(&rigs);
+    let told = table.spawn(&rigs, doll, 9, FAR, 0.0).expect("room");
+    let twin = table.spawn(&rigs, doll, 9, FAR.moved([3.0, 0.0, 0.0]).expect("a short move"), 0.0).expect("room");
+    table.start_attack(told, 0.3).expect("a live actor");
+    table.start_flinch(told).expect("a live actor");
+    table.set_head_yaw(told, 1.0).expect("a live actor");
+    let before = table.input_of(&rigs, told).expect("a live actor");
+    assert!(before.attack_windup > 0.0 && before.hit_flinch_time.is_some(), "told: {before:?}");
+    let row_of = |table: &Table<'_>, handle| table.row_handles().iter().position(|h| *h == handle).expect("a row");
+    let mut first = None;
+    for _ in 0..30 {
+        table.pump(&rigs, 1.0 / 60.0, FAR).expect("pumped");
+        let input = table.input_of(&rigs, told).expect("a live actor");
+        assert!(input.attack_windup_seconds == 0.0 && input.attack_cooldown.is_none(), "{input:?}");
+        assert!(input.hit_flinch_time.is_none() && input.head_yaw == 0.0, "{input:?}");
+        let (told_row, twin_row) = (row_of(&table, told), row_of(&table, twin));
+        assert_eq!(table.palette_row(told_row), table.palette_row(twin_row), "the told doll poses as its twin");
+        first.get_or_insert_with(|| table.palette_row(told_row).to_vec());
+    }
+    let last = table.palette_row(row_of(&table, told));
+    assert_ne!(first.as_deref(), Some(last), "the idle moves the doll");
 }
 
 /// A content load parses on the heap and keeps only what it placed in the block (D-VJ4AJBXXRDPTBKNA).
@@ -273,7 +289,7 @@ fn loading_the_kinds_leaves_the_heap_as_it_found_it() {
     let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
     let before = thread_live_bytes();
     let arena = block.arena();
-    Rigs::load(&arena, &files).expect("the mobs load");
+    Rigs::load(&arena, &files).expect("the kinds load");
     drop(arena);
     assert_eq!(thread_live_bytes() - before, 0, "bytes a content load left on the heap");
 }

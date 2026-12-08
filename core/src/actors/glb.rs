@@ -1,8 +1,8 @@
 //! skelly-assets' GLB files, read into neutral vertex data; the client chooses how it goes to the GPU
 //! (D-WAITJHUJJGGWCIPM). A mob's is its static mesh: one indexed triangle list whose vertices each belong to one
-//! bone, named in the node's `extras.bones` and indexed by `TEXCOORD_1.x`. A doll's part model is a thing: a node
-//! per part, each with a mesh of its own in the node's frame, coloured by material, which the doll assembler
-//! (`assemble`) seats on the rig's bones.
+//! bone, named in the node's `extras.bones` and indexed by `TEXCOORD_1.x`. A doll's part model is a thing: mesh
+//! nodes, each named in its `extras.part` with a mesh in its own frame, coloured by material, which the doll
+//! assembler (`assemble`) seats on the rig's bones by `Bind::node`.
 
 use serde::Deserialize;
 
@@ -273,11 +273,13 @@ impl<'a> Mesh<'a> {
     }
 }
 
-/// A thing's file as skelly's thing-authoring tool writes it: only what the assembler reads.
+/// A thing's file as skelly's thing-authoring tool writes it: only what the assembler reads. A material's
+/// `extras.colourMultiplier` (always [1, 1, 1] at the pinned release) and any sheen are ignored: a vertex's colour is
+/// the base colour alone.
 #[derive(Deserialize)]
 struct ThingGltf {
     meshes: Vec<ThingMesh>,
-    nodes: Vec<ThingNode>,
+    nodes: Vec<GltfNode>,
     materials: Vec<Material>,
     #[serde(flatten)]
     store: Store,
@@ -305,15 +307,19 @@ struct ThingAttributes {
     normal: usize,
 }
 
+/// A node as glTF writes it. Its translation is read by nobody: a bind's rest seats the node's own frame on its bone.
 #[derive(Deserialize)]
-struct ThingNode {
+struct GltfNode {
     mesh: Option<usize>,
-    extras: Option<PartExtras>,
+    extras: Option<NodeExtras>,
+    rotation: Option<[f64; 4]>,
+    scale: Option<[f64; 3]>,
+    matrix: Option<Vec<f64>>,
 }
 
-/// A part node's extras: the part's name, which a doll's bind names as its node.
+/// A mesh node's extras: its name, in skelly's `part` key, which a doll's `Bind::node` names.
 #[derive(Deserialize)]
-struct PartExtras {
+struct NodeExtras {
     part: Option<String>,
 }
 
@@ -329,10 +335,11 @@ struct Pbr {
     base_color: Option<[f32; 4]>,
 }
 
-/// One part of a thing, in its node's frame: indexed triangles with a colour per vertex, its material's linear
-/// base colour.
+/// One mesh node of a thing, in the node's own frame: indexed triangles with a normal and a colour per vertex, the
+/// colour its material's linear base colour.
 #[derive(Debug, Default)]
-pub struct Part {
+pub struct ThingNode {
+    /// The node's `extras.part`, which `Bind::node` names.
     pub name: String,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -340,15 +347,16 @@ pub struct Part {
     pub indices: Vec<u32>,
 }
 
-/// A thing's parts, each read once at load and seated by the assembler; nothing of it is kept.
+/// A thing's mesh nodes, read once at load and seated by the assembler; nothing of it is kept.
 #[derive(Debug)]
 pub struct Thing {
-    pub parts: Vec<Part>,
+    pub nodes: Vec<ThingNode>,
 }
 
 impl Thing {
-    /// Parses a thing's GLB: every node with a mesh is a part, named by its `extras.part`, its primitives' triangles
-    /// one list over their vertices.
+    /// Parses a thing's GLB: every node with a mesh is read, named by its `extras.part`, its primitives' triangles one
+    /// list over their vertices. A mesh node that rotates, scales or carries a matrix is an error: its own frame is
+    /// the one a bind seats.
     pub fn from_glb(bytes: &[u8]) -> Result<Self, LoadError> {
         let (json, bin) = chunks(bytes)?;
         let gltf: ThingGltf = serde_json::from_slice(json).map_err(|e| LoadError(format!("glb json: {e}")))?;
@@ -361,45 +369,71 @@ impl Thing {
                 _ => fail(format!("material {index} states no finite baseColorFactor")),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut parts: Vec<Part> = Vec::new();
+        let mut nodes: Vec<ThingNode> = Vec::new();
         for node in &gltf.nodes {
             let Some(mesh) = node.mesh else { continue };
             let Some(name) = node.extras.as_ref().and_then(|extras| extras.part.clone()) else {
-                return fail(format!("the node of mesh {mesh} names no part in extras.part"));
+                return fail(format!("the node of mesh {mesh} has no name in extras.part"));
             };
-            if parts.iter().any(|part| part.name == name) {
-                return fail(format!("two nodes are part {name}"));
+            if nodes.iter().any(|node| node.name == name) {
+                return fail(format!("two mesh nodes are named {name}"));
             }
-            let Some(mesh) = gltf.meshes.get(mesh) else { return fail(format!("part {name} has no mesh {mesh}")) };
-            let mut part = Part { name, ..Part::default() };
+            // glTF writes the identity exactly where it writes one at all, so anything else turns or scales.
+            #[allow(clippy::float_cmp)]
+            let turned = node.rotation.is_some_and(|q| q != [0.0, 0.0, 0.0, 1.0]);
+            #[allow(clippy::float_cmp)]
+            let scaled = node.scale.is_some_and(|s| s != [1.0; 3]);
+            if turned || scaled || node.matrix.is_some() {
+                return fail(format!("node {name} rotates, scales or carries a matrix"));
+            }
+            let Some(mesh) = gltf.meshes.get(mesh) else { return fail(format!("node {name} has no mesh {mesh}")) };
+            let mut read = ThingNode { name, ..ThingNode::default() };
             for primitive in &mesh.primitives {
-                if primitive.mode != TRIANGLES {
-                    return fail(format!("a primitive of part {} is not a triangle list", part.name));
-                }
-                let Some(&color) = colors.get(primitive.material) else {
-                    return fail(format!("part {} names no material {}", part.name, primitive.material));
-                };
-                let (a, store) = (&primitive.attributes, &gltf.store);
-                let positions = grouped::<3>(&elements(store, bin, a.position, "VEC3", FLOAT, f32_of)?);
-                let normals = grouped::<3>(&elements(store, bin, a.normal, "VEC3", FLOAT, f32_of)?);
-                if normals.len() != positions.len() {
-                    return fail(format!("part {}'s vertex attributes differ in count", part.name));
-                }
-                let first =
-                    u32::try_from(part.positions.len()).map_err(|_| LoadError("glb: too many vertices".into()))?;
-                let indices = triangle_indices(store, bin, primitive.indices, positions.len())?;
-                part.indices.extend(indices.into_iter().map(|index| first + index));
-                part.colors.extend(std::iter::repeat_n(color, positions.len()));
-                part.positions.extend(positions);
-                part.normals.extend(normals);
+                read.add(primitive, &colors, &gltf.store, bin)?;
             }
-            parts.push(part);
+            nodes.push(read);
         }
-        Ok(Self { parts })
+        Ok(Self { nodes })
     }
 
-    pub fn part(&self, name: &str) -> Option<&Part> {
-        self.parts.iter().find(|part| part.name == name)
+    pub fn node(&self, name: &str) -> Option<&ThingNode> {
+        self.nodes.iter().find(|node| node.name == name)
+    }
+}
+
+impl ThingNode {
+    /// Appends `primitive`'s vertices and triangles.
+    fn add(
+        &mut self,
+        primitive: &ThingPrimitive,
+        colors: &[[f32; 4]],
+        store: &Store,
+        bin: &[u8],
+    ) -> Result<(), LoadError> {
+        let name = &self.name;
+        if primitive.mode != TRIANGLES {
+            return fail(format!("a primitive of node {name} is not a triangle list"));
+        }
+        let Some(&color) = colors.get(primitive.material) else {
+            return fail(format!("node {name} names no material {}", primitive.material));
+        };
+        let attributes = &primitive.attributes;
+        let positions = grouped::<3>(&elements(store, bin, attributes.position, "VEC3", FLOAT, f32_of)?);
+        let normals = grouped::<3>(&elements(store, bin, attributes.normal, "VEC3", FLOAT, f32_of)?);
+        if normals.len() != positions.len() {
+            return fail(format!("node {name}'s vertex attributes differ in count"));
+        }
+        // A normal of no length, or not finite, has no direction to turn; any other is made a unit in f64 at the seat.
+        if let Some(at) = normals.iter().position(|n| n.iter().all(|c| *c == 0.0) || n.iter().any(|c| !c.is_finite())) {
+            return fail(format!("node {name}'s normal {at} has no direction"));
+        }
+        let first = u32::try_from(self.positions.len()).map_err(|_| LoadError("glb: too many vertices".into()))?;
+        let indices = triangle_indices(store, bin, primitive.indices, positions.len())?;
+        self.indices.extend(indices.into_iter().map(|index| first + index));
+        self.colors.extend(std::iter::repeat_n(color, positions.len()));
+        self.positions.extend(positions);
+        self.normals.extend(normals);
+        Ok(())
     }
 }
 

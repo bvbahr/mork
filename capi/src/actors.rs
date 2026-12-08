@@ -11,9 +11,10 @@
 use std::path::Path;
 
 use mork_core::actors::arena::Arena;
+use mork_core::actors::manifest::KindFiles;
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
+use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ActorsContent, AssetsContent, Content};

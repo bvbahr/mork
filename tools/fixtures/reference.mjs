@@ -21,22 +21,43 @@ export const ASSETS = required('SKELLY_ASSETS', 'a skelly-assets checkout at the
 export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's posedActor cross-checks the reference");
 
 /**
- * The pack and the real mob kinds' models in the kinds' number order, as the shipped content names them:
- * the fixtures hold the mobs the client draws. A kind drawn as a doll (one of the checkout's models/dolls) is
- * not a mob; its figure is checked by core/tests/doll.rs, not against the reference. A kind's number is its
- * key's rank, and the keys are ASCII, so the default sort, by UTF-16 code units, ranks them as the core does.
+ * The release's packs as the asset tool unpacks them, with the pinned manifest it places beside them
+ * (core/src/actors/manifest.rs): what a kind's model is drawn as is the manifest's to say, as it is the core's.
+ */
+export const UNPACKED = required('MORK_ASSETS', 'the unpacked assets, with the placed manifest beside them');
+const manifest = JSON.parse(fs.readFileSync(path.join(UNPACKED, 'manifest.json'), 'utf8'));
+
+/**
+ * The shipped kinds' models in the kinds' number order, as the shipped content names them, each `[pack, name]`. A
+ * kind's number is its key's rank, and the keys are ASCII, so the default sort, by UTF-16 code units, ranks them as
+ * the core does.
  */
 const contentDir = required('MORK_CONTENT', 'the compiled shipped content');
 const content = JSON.parse(fs.readFileSync(path.join(contentDir, 'actors.json'), 'utf8'));
 const models = Object.keys(content.kinds)
   .sort()
-  .map((key) => content.kinds[key].model.split('/'))
-  .filter(([, name]) => !fs.existsSync(path.join(ASSETS, 'models/dolls', name)));
-// The mob build makes one pack, so every kind's model must come from it.
-const packs = [...new Set(models.map(([pack]) => pack))];
-if (packs.length !== 1) throw new Error(`the kinds' models come from the packs ${packs.join(', ')}, not one`);
+  .map((key) => content.kinds[key].model.split('/'));
+const dollOf = ([pack, name]) => manifest.dolls.find((doll) => doll.pack === pack && doll.id === name);
+
+/**
+ * The dolls the kinds are drawn as, each its manifest entry with its rig and motions files' paths in the unpacked
+ * packs, found as `Manifest::doll_files` finds them. Their cases are doll-load step 8's (dolls.mjs).
+ */
+export const DOLLS = models.map(dollOf).filter(Boolean).map((doll) => ({
+  ...doll,
+  rigPath: path.join(UNPACKED, doll.pack, doll.rig),
+  motions: manifest.motions
+    .filter((motions) => motions.pack === doll.pack && motions.rig === doll.rig)
+    .map((motions) => ({ id: motions.id, path: path.join(UNPACKED, motions.pack, motions.path) })),
+}));
+
+// The fixtures hold the mobs the client draws: every kind not drawn as a doll. The mob build makes one pack, so every
+// mob's model must come from it.
+const mobs = models.filter((model) => !dollOf(model));
+const packs = [...new Set(mobs.map(([pack]) => pack))];
+if (packs.length !== 1) throw new Error(`the mobs' models come from the packs ${packs.join(', ')}, not one`);
 export const [PACK] = packs;
-export const KINDS = models.map(([, name]) => name);
+export const KINDS = mobs.map(([, name]) => name);
 
 /** The commits reference.pin names, by repository: { tag, commit } for each. */
 export const PINNED = (() => {

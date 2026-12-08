@@ -817,9 +817,13 @@ fn the_content_footprint_explains_an_error() {
     assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
 }
 
-/// The test content with its first actor kind drawn as `model` and only `packs` listed, in a folder of its own, and
-/// that kind's key.
-fn content_drawing(scratch: &mork_test_support::Scratch, model: &str, packs: &[&str]) -> (CString, String) {
+/// The test content with only `packs` listed and its actor kinds changed by `change`, in a folder of its own, and the
+/// key `change` returns.
+fn content_with(
+    scratch: &mork_test_support::Scratch,
+    packs: &[&str],
+    change: impl FnOnce(&mut serde_json::Value) -> String,
+) -> (CString, String) {
     let content = content_folder();
     let read = |file: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
@@ -828,34 +832,34 @@ fn content_drawing(scratch: &mork_test_support::Scratch, model: &str, packs: &[&
     assets["packs"] = serde_json::json!(packs);
     std::fs::write(scratch.path().join("assets.json"), assets.to_string()).expect("writes assets.json");
     let mut actors = read("actors.json");
-    let kinds = actors["kinds"].as_object_mut().expect("kinds");
-    let (key, kind) = kinds.iter_mut().next().expect("a kind");
-    kind["model"] = serde_json::json!(model);
-    let key = key.clone();
+    let key = change(&mut actors);
     std::fs::write(scratch.path().join("actors.json"), actors.to_string()).expect("writes actors.json");
     (CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path"), key)
 }
 
+/// Why the client's content measure refuses `content` with the test's assets.
+fn refused(content: &CString) -> String {
+    let assets = assets_dir();
+    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    let mut why = [b'?'.cast_signed(); 1024];
+    // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
+    let result = unsafe {
+        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
+    };
+    assert_eq!(result, MorkResult::BadContent);
+    text_of(&why)
+}
+
 #[test]
 fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model() {
-    let assets = assets_dir();
     let reason_with = |model: &str, packs: &[&str]| {
         let scratch = mork_test_support::Scratch::new("capi-kind-model");
-        let (content, key) = content_drawing(&scratch, model, packs);
-        let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-        let mut why = [b'?'.cast_signed(); 1024];
-        // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
-        let result = unsafe {
-            mork_core_content_footprint(
-                content.as_ptr(),
-                assets.as_ptr(),
-                &raw mut measured,
-                why.as_mut_ptr(),
-                why.len(),
-            )
-        };
-        assert_eq!(result, MorkResult::BadContent, "{model}");
-        (key, text_of(&why))
+        let (content, key) = content_with(&scratch, packs, |actors| {
+            let (key, kind) = actors["kinds"].as_object_mut().expect("kinds").iter_mut().next().expect("a kind");
+            kind["model"] = serde_json::json!(model);
+            key.clone()
+        });
+        (key, refused(&content))
     };
     let reason = |model: &str| reason_with(model, &["skelly.bestiary", "skelly.body"]);
     let (key, why) = reason("skelly.bestiary/nobody");
@@ -872,6 +876,24 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
     assert_eq!(
         why,
         format!("actor kind {key}: model skelly.body/player is in pack skelly.body, which the assets do not list")
+    );
+}
+
+/// A kind's eye height off its doll's standing eye reaches the caller in `why`, naming the kind and both heights.
+#[test]
+fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
+    let scratch = mork_test_support::Scratch::new("capi-kind-eye");
+    let (content, key) = content_with(&scratch, &["skelly.bestiary", "skelly.body"], |actors| {
+        let key = actors["player"].as_str().expect("the player kind").to_owned();
+        // The test content draws its player as a mob, so it is drawn as the doll here.
+        actors["kinds"][&key]["model"] = serde_json::json!("skelly.body/player");
+        actors["kinds"][&key]["habitus"]["eye_height"] = serde_json::json!(1.6);
+        key
+    });
+    let why = refused(&content);
+    assert!(
+        why.starts_with(&format!("actor kind {key}: its eye_height 1.6000 m is 0.1079 m from doll player's")),
+        "{why}"
     );
 }
 

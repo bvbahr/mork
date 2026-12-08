@@ -57,15 +57,13 @@ pub struct Seat {
 pub struct Bind<'a> {
     /// The part's model, by its index in `Doll::parts`.
     pub model: usize,
-    /// The model's node the bone moves.
+    /// The model's node the bone moves: a thing's mesh node by its name (`glb::ThingNode::name`).
     pub node: &'a str,
-    /// The copy's place among the rig's sites, which tells a mirrored copy from the other.
-    pub site: usize,
+    /// Whether the copy is mirrored, which its rest's scale says again: the assembler holds the two to agree.
     pub mirror: bool,
     pub rest: Seat,
-    /// What the copy's site turns it by after any mirror; the identity where the rig names none.
-    pub turn: Quat,
-    /// The part's box at rest in the doll's model frame, on this bone.
+    /// The node's box at rest in the doll's model frame, on this bone, as the rig ships it. Only the tests read it,
+    /// holding the assembled mesh to it (core/tests/doll.rs); it is kept because that check needs it from content.
     pub extent: Extent,
 }
 
@@ -230,10 +228,12 @@ impl<'a> Doll<'a> {
         if (eye_height - standing).abs() <= EYE_SLACK_METRES {
             return Ok(());
         }
+        // To a tenth of a millimetre, every height alike: the kind's is read as an f32, so its own digits would
+        // not show.
+        let off = (eye_height - standing).abs();
         Err(LoadError(format!(
-            "actor kind {kind}: its eye_height {eye_height} m is {:.4} m from doll {}'s standing eye at {standing:.4} m, \
-             more than the {EYE_SLACK_METRES} m they may differ by",
-            (eye_height - standing).abs(),
+            "actor kind {kind}: its eye_height {eye_height:.4} m is {off:.4} m from doll {}'s standing eye at \
+             {standing:.4} m, more than the {EYE_SLACK_METRES} m they may differ by",
             self.name
         )))
     }
@@ -281,10 +281,8 @@ fn resolve_rig<'a>(
         Ok(Bind {
             model,
             node: arena.str(&bind.node)?,
-            site: bind.site,
             mirror: bind.mirror,
             rest: bind.rest,
-            turn: bind.turn.unwrap_or(IDENTITY_Q),
             extent: Extent { bone: index, min: bind.extent.min, max: bind.extent.max },
         })
     })?;
@@ -322,7 +320,8 @@ fn read_eye(files: &DollFiles, rig: &raw::DollRig, parts: &[&str], resolved: &Do
     };
     let mid = [0, 1, 2].map(|i| f64::midpoint(left[i], right[i]));
     // A site mirrors its copy across x, then turns it, then stands it at its point (tools/dollRig.mjs, restOffset).
-    let site = &rig.doll[bind.site];
+    // The site is read here alone, from the file: `resolve_rig` held it to be a site of the bust.
+    let site = &rig.doll[rig.bones[bone].bind.site];
     let mirrored = if site.mirror { [-mid[0], mid[1], mid[2]] } else { mid };
     let turned = mul_mv(&quat_to_mat(&site.turn.unwrap_or(IDENTITY_Q)), &mirrored);
     Ok(Eye { bone, at: [site.at[0] + turned[0], site.at[1] + turned[1], site.at[2] + turned[2]] })

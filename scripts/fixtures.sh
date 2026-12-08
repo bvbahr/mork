@@ -3,7 +3,7 @@
 # hold) from the reference tools/fixtures/reference.pin names: `fixtures.sh`. A set this generator
 # made from the pinned commits is kept. `fixtures.sh --key` prints only the key a set is kept on, so a
 # cache of the set (ci.yml) is keyed on exactly what decides whether it is kept; it needs the content
-# compiled (content.sh).
+# compiled (content.sh), and a set made needs the assets unpacked beside it (test.sh unpacks them first).
 # The reference checkouts are SKELLY_ASSETS and SKELLY when set, which must be at the pin, clean and
 # prepared; otherwise the pipeline fetches and prepares its own, once per pinned commit, under
 # MORK_BUILD, where every checkout on the host shares them. Every check runs before node does, so an
@@ -25,11 +25,14 @@ skelly_commit=$(pinned skelly 3)
 fixtures=$out/fixtures
 MORK_CONTENT=$(content_dir base)
 export MORK_CONTENT
+# The dolls' cases read the release's files as the asset tool unpacks them (dolls.mjs).
+MORK_ASSETS=$assets_dir
+export MORK_ASSETS
 # What made a set besides the pinned commits: every module of the generator, by name in byte order, then
-# the content naming the mobs, and node, whose floating point the expected values come from. gen.mjs
-# records them all.
+# the content naming the kinds, the pinned release the dolls come from, and node, whose floating point
+# the expected values come from. gen.mjs records them all.
 generator=$(cd "$here" && { find tools/fixtures -maxdepth 1 -name '*.mjs' -print0 | LC_ALL=C sort -z \
-    | xargs -0 cat; cat "$MORK_CONTENT/actors.json"; } | sha256sum | cut -d' ' -f1)
+    | xargs -0 cat; cat "$MORK_CONTENT/actors.json" assets/skelly-release.json; } | sha256sum | cut -d' ' -f1)
 node_version=$(node --version)
 if [ "${1:-}" = --key ]; then
     printf '%s %s %s %s\n' "$assets_commit" "$skelly_commit" "$generator" "$node_version" | sha256sum | cut -d' ' -f1
@@ -43,6 +46,7 @@ if grep -qs "\"commit\":\"$assets_commit\"" "$manifest" && grep -qs "\"commit\":
 fi
 
 die() { echo "fixtures: $*" >&2; exit 1; }
+[ -f "$assets_dir/.unpacked" ] || die "no unpacked assets in $assets_dir; mise run test unpacks them first"
 
 # fetch <repository> <commit> <dir> <prepare>: a checkout of the commit alone in <dir>, prepared by the
 # function <prepare>, which runs inside it. It is made beside <dir> and moved there only once prepared,

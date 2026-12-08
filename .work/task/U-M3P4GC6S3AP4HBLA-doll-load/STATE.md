@@ -30,9 +30,10 @@ Out: PLAN.md's Out list; the role map's source (step 7's map, pending the owner'
 
 ## Next
 Steps 1 to 6 committed with the review's changes, the motions reader and clip resolution behind `RoleMap`; step 7's
-map source waits on the owner's doll-clips answer, then step 8. Before the joint merge with task 2: the doll stub in
-`capi/src/actors.rs#kind_files` and its comment are gone, and the `is a doll, which is not drawn yet` case of
-`a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model` with them.
+map source waits on the owner's doll-clips answer, and with it step 8's cases of the clips the roles play. Step 8's
+role-map-independent cases are landed (Evidence). Task 2 removed the doll stub in `capi/src/actors.rs#kind_files` and
+the `is a doll, which is not drawn yet` case of
+`a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model`.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -66,7 +67,8 @@ map source waits on the owner's doll-clips answer, then step 8. Before the joint
   holds for dolls.
 - Steps 5 and 6, and the motions reader (`core/src/actors/doll.rs`, `core/tests/doll.rs`): `Doll::load` reads the rig
   into the mob body's shape (`rig::Body`, its bones resolved by the mob's `rig::resolve_bone`) plus each bone's bind
-  (model, node, site, mirror, rest seat, turn, extent) and `pronates`, the eye, and only the clips a `RoleMap` names,
+  (model, node, site, mirror, rest seat, turn, extent; task 2 keeps the model, node, mirror, rest seat and extent, the
+  site read at the eye alone) and `pronates`, the eye, and only the clips a `RoleMap` names,
   resolved by the mob's `resolve_stance`/`resolve_pose_clip`. The player doll loads: 50 bones, every bind a player
   part, four gaits with their pace, stride and period (checked as the mob's walk is), the eye at the bust's eye
   anchors' midpoint [0, 0.87, 0.102] on `head`, and at [0, 1.7079, 0.102] in the idle's base frame (the reference
@@ -76,6 +78,14 @@ map source waits on the owner's doll-clips answer, then step 8. Before the joint
   anchors, a motions file of another rig, a clip the motions lack or motions the rig has none of, a map with no gait
   or a name not `motions/clip`, a gait without its speed, stride or cycles or not a loop, an idle naming a pose clip,
   a pose role naming a stance. 12 tests pass. Every actors file is read by `actors/files.rs`, its path in the error.
+- Step 8, the cases that do not hang on the role map (task 2's commit, at the review's ask): the fixtures hold
+  `dolls.json` (`tools/fixtures/dolls.mjs`), each doll a shipped kind is drawn as, found through the placed manifest
+  and posed from the release's own files by `site/kinematics.mjs#boneTransforms`: the rig at rest, each stance
+  (`doll_locomotion/idle`) at five times and seeds with its oscillators (`tools/actorCompose.mjs#applyMotion`), the eye
+  at rest, placed by `tools/dollRig.mjs#restMeshes` as the bust's site places it, and standing in the stance's base.
+  `core/tests/actor_conformance.rs#doll_cases_match` loads each doll through `Manifest::doll_files` and matches all
+  eight within 1e-11 (worst 1.1e-16; the standing eye 1.7079 m exactly). So the fixtures read the unpacked release:
+  `scripts/test.sh` unpacks before it makes them, and their key covers `assets/skelly-release.json`.
 - Footprint: the player doll with the test's map (idle, four gaits, airborne held, two melee strikes) places
   879,488 bytes (`Doll::footprint`); a map's own clips change it.
 - CI: step 1 (0c78bd7) green in run 47985990623 (its linux job rerun after the 15-minute job limit cut its
@@ -110,3 +120,4 @@ map source waits on the owner's doll-clips answer, then step 8. Before the joint
 - 2026-12-08 steps 4-6: the doll reference named; the rig reader, the eye, and the motions reader behind a role map
 - 2026-12-08 review: main merged (step 1 merged as f298e7b); the manifest trimmed at unpack; MobFiles, Bind::node,
   a part's name; one file reader, one bone resolver; criterion 2 tested at load; faults and role names in errors
+- 2026-12-08 step 8 in part (on task/doll-mesh, at its review): the doll's rest, stance and eye cases against the reference

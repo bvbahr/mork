@@ -6,8 +6,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::doll::RoleMap;
-use mork_core::actors::manifest::{Drawn, Manifest};
-use mork_core::actors::rigs::KindFiles;
+use mork_core::actors::manifest::{Drawn, KindFiles, Manifest};
 use mork_core::content::{ActorsContent, AssetsContent, Content, KindModel};
 
 fn manifest() -> Manifest {

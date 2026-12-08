@@ -25,8 +25,9 @@ set -eu
 cd "$here"
 
 prepare "content" scripts/content.sh
-prepare "actor fixtures" scripts/fixtures.sh
+# The fixtures' doll cases read the unpacked release.
 prepare "unpack assets" cargo run --quiet --release -p mork-assets -- unpack "$(content_dir base)" "$assets_dir"
+prepare "actor fixtures" scripts/fixtures.sh
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan

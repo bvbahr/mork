@@ -8,10 +8,10 @@ use std::time::Instant;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
 use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, RIG_REVISION, RoleMap};
-use mork_core::actors::manifest::{DollFiles, Drawn, Manifest};
+use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
-use mork_core::actors::rigs::{Figure, KindFiles, MAX_BONES, Rigs};
+use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::content::{ActorsContent, AssetsContent, Content, KindModel};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
@@ -308,6 +308,178 @@ fn a_kind_whose_eye_is_two_centimetres_off_the_dolls_fails_at_load() {
         assert!(error.contains(&format!("the {EYE_SLACK_METRES} m")), "{error}");
     }
     load_kinds(&[kind_files(STANDING_EYE + EYE_SLACK_METRES * 0.9)], |_| ()).expect("within the slack");
+}
+
+/// The player kind of `files`, refused at load: its error.
+fn kind_refused(files: DollFiles) -> String {
+    let kind =
+        KindFiles::Doll { kind: "player".to_owned(), files, roles: RoleMap::interim(), eye_height: STANDING_EYE };
+    load_kinds(&[kind], |_| ()).expect_err("the kind is refused")
+}
+
+/// A copy of the GLB `file`, its JSON chunk and binary chunk changed by `change`, written into `scratch` under `name`.
+fn glb_changed(
+    scratch: &Scratch,
+    file: &Path,
+    name: &str,
+    change: impl FnOnce(&mut Value, &mut [u8]),
+) -> std::path::PathBuf {
+    let bytes = std::fs::read(file).expect("the GLB");
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes")) as usize;
+    let json_end = 20 + word(12);
+    let mut json: Value = serde_json::from_slice(&bytes[20..json_end]).expect("its JSON chunk");
+    let mut bin = bytes[json_end + 8..json_end + 8 + word(json_end)].to_vec();
+    change(&mut json, &mut bin);
+    // A chunk is padded to four bytes, the JSON's with spaces.
+    let mut text = json.to_string().into_bytes();
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let chunk = |kind: &[u8; 4], data: &[u8]| {
+        let length = u32::try_from(data.len()).expect("a small chunk").to_le_bytes();
+        [&length[..], kind, data].concat()
+    };
+    let body = [chunk(b"JSON", &text), chunk(b"BIN\0", &bin)].concat();
+    let total = u32::try_from(12 + body.len()).expect("a small file").to_le_bytes();
+    let to = scratch.path().join(name);
+    std::fs::write(&to, [&bytes[..8], &total[..], &body].concat()).expect("the copy");
+    to
+}
+
+/// The index of the `nth` node of `glb` that carries a mesh.
+fn mesh_node(glb: &Value, nth: usize) -> usize {
+    let nodes = glb["nodes"].as_array().expect("nodes");
+    (0..nodes.len()).filter(|&at| nodes[at].get("mesh").is_some()).nth(nth).expect("a mesh node")
+}
+
+/// `value` as an index.
+fn index(value: &Value) -> usize {
+    usize::try_from(value.as_u64().unwrap_or_else(|| panic!("{value} is no index"))).expect("an index fits")
+}
+
+/// The arm's first primitive's normals' accessor.
+fn normals(glb: &Value) -> usize {
+    index(&glb["meshes"][0]["primitives"][0]["attributes"]["NORMAL"])
+}
+
+/// A fault of a GLB, written into its JSON and binary chunks.
+type GlbFault = fn(&mut Value, &mut [u8]);
+/// A fault of a rig, written into its JSON.
+type RigFault = fn(&mut Value);
+
+/// The arm's first mesh node, `fore`.
+fn fore(glb: &mut Value) -> &mut Value {
+    let at = mesh_node(glb, 0);
+    &mut glb["nodes"][at]
+}
+
+/// Every fault of a part's GLB the thing reader refuses is an error at load naming the GLB and the fault.
+#[test]
+fn a_part_glb_at_fault_is_refused_naming_its_file_and_fault() {
+    let scratch = Scratch::new("doll-thing");
+    let arm = files().parts.iter().position(|part| part.name == "arm").expect("an arm");
+    let faults: [(&str, GlbFault, &str); 11] = [
+        (
+            "no-name",
+            |glb, _| drop(fore(glb)["extras"].as_object_mut().expect("extras").remove("part")),
+            "the node of mesh 0 has no name in extras.part",
+        ),
+        (
+            "twice",
+            |glb, _| {
+                let second = mesh_node(glb, 1);
+                glb["nodes"][second]["extras"]["part"] = json!("fore");
+            },
+            "two mesh nodes are named fore",
+        ),
+        (
+            "turned",
+            |glb, _| fore(glb)["rotation"] = json!([0.0, 0.0, 0.6, 0.8]),
+            "node fore rotates, scales or carries a matrix",
+        ),
+        (
+            "scaled",
+            |glb, _| fore(glb)["scale"] = json!([1.0, 2.0, 1.0]),
+            "node fore rotates, scales or carries a matrix",
+        ),
+        (
+            "matrix",
+            |glb, _| fore(glb)["matrix"] = json!(vec![1.0; 16]),
+            "node fore rotates, scales or carries a matrix",
+        ),
+        ("no-mesh", |glb, _| fore(glb)["mesh"] = json!(99), "node fore has no mesh 99"),
+        (
+            "lines",
+            |glb, _| glb["meshes"][0]["primitives"][0]["mode"] = json!(1),
+            "a primitive of node fore is not a triangle list",
+        ),
+        (
+            "no-material",
+            |glb, _| glb["meshes"][0]["primitives"][0]["material"] = json!(9),
+            "node fore names no material 9",
+        ),
+        (
+            "no-colour",
+            |glb, _| {
+                drop(
+                    glb["materials"][0]["pbrMetallicRoughness"].as_object_mut().expect("pbr").remove("baseColorFactor"),
+                );
+            },
+            "material 0 states no finite baseColorFactor",
+        ),
+        (
+            "counts",
+            |glb, _| {
+                let normal = normals(glb);
+                let count = glb["accessors"][normal]["count"].as_u64().expect("a count");
+                glb["accessors"][normal]["count"] = json!(count - 1);
+            },
+            "node fore's vertex attributes differ in count",
+        ),
+        (
+            "flat-normal",
+            |glb, bin| {
+                let accessor = &glb["accessors"][normals(glb)];
+                let view = &glb["bufferViews"][index(&accessor["bufferView"])];
+                let offset = |value: &Value| value.get("byteOffset").map_or(0, index);
+                let at = offset(view) + offset(accessor);
+                bin[at..at + 12].fill(0);
+            },
+            "node fore's normal 0 has no direction",
+        ),
+    ];
+    for (name, fault, why) in faults {
+        let mut files = files();
+        let mesh = &files.parts[arm].mesh;
+        files.parts[arm].mesh = glb_changed(&scratch, mesh, &format!("{name}.glb"), fault);
+        let path = files.parts[arm].mesh.clone();
+        assert_names(&kind_refused(files), &path, why);
+    }
+}
+
+/// Every fault of a bind the assembler refuses is an error at load naming the rig and the fault. A scale that is not
+/// finite cannot be written in a rig, as JSON has no such number, so a zero scale stands for both.
+#[test]
+fn a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault() {
+    let leg = files().parts.iter().find(|part| part.name == "leg").expect("a leg").mesh.clone();
+    let absent = format!("bone thigh.R binds node knee, which {} has none of", leg.display());
+    let faults: [(&str, RigFault, &str); 3] = [
+        ("absent", |rig| rig["bones"][1]["bind"]["part"] = json!("knee"), &absent),
+        (
+            "flat",
+            |rig| rig["bones"][1]["bind"]["rest"]["scale"] = json!([1.0, 0.0, 1.0]),
+            "bone thigh.R's rest scales node thigh by [1.0, 0.0, 1.0]",
+        ),
+        (
+            "mirror",
+            |rig| rig["bones"][1]["bind"]["mirror"] = json!(true),
+            "bone thigh.R's bind says mirror true, where its rest scale [1.0, 1.0, 1.0] says false",
+        ),
+    ];
+    for (name, fault, why) in faults {
+        let (scratch, mut files) = (Scratch::new(&format!("doll-seat-{name}")), files());
+        files.rig = changed(&scratch, &files.rig, fault);
+        let path = files.rig.clone();
+        assert_names(&kind_refused(files), &path, why);
+    }
 }
 
 /// The shipped content's kinds load, the player as the doll at the eye it states.

@@ -275,7 +275,6 @@ pub struct Bind {
     pub site: usize,
     pub mirror: bool,
     pub rest: Seat,
-    pub turn: Option<Quat>,
     #[serde(rename = "box")]
     pub extent: Extent,
 }
