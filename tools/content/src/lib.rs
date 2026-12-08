@@ -99,8 +99,9 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     }
     let world = WorldContent::load(folder).map_err(text)?;
     client.place_block(&world.blocks).map_err(|why| format!("{}: {why}", folder.display()))?;
+    client.actor_kind(&actors).map_err(|why| format!("{}: {why}", folder.display()))?;
     actors.habitus_table().check_for_tick(server.tick_hz).map_err(|why| format!("{}: {why}", folder.display()))?;
-    let (kept, followed) = (client.world, server.world);
+    let (kept, followed) = (&client.world, server.world);
     if kept.resident_chunks() > followed.max_subscriptions() || kept.columns() > followed.max_column_subscriptions() {
         return Err(format!(
             "{}: a client that keeps {} chunks and {} columns would be refused some of them by a server that lets \

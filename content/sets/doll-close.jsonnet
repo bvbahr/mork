@@ -1,10 +1,13 @@
-// Assembly and gait evidence: the existing crowd's first seeded actor is the base set's player doll, walking
-// as the crowd drives it, forward along its heading; this is not grounded-gameplay evidence.
+// Assembly and gait evidence: a crowd of one, the base set's player doll, walking as the crowd drives
+// it, forward along its heading; this is not grounded-gameplay evidence.
 local base = import 'base.jsonnet';
 local overlay = import '../lib/overlay.libsonnet';
 
 overlay.change(base, {
-  'client.json': { window: { width: 2560, height: 1440 }, world: { actors: 1 } },
+  'client.json': {
+    window: { width: 2560, height: 1440 },
+    world: { actors: 1, actor_kind: base['actors.json'].player },
+  },
   'view.json': {
     render: { width: 2560, height: 1440 },
     fov_y_degrees: 50,
