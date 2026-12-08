@@ -43,7 +43,7 @@ fn roles() -> RoleMap {
     }
 }
 
-/// The shipped figure's tuning with `roles`.
+/// The base set's player figure with `roles`.
 fn figure(roles: &RoleMap) -> FigureContent {
     FigureContent { clips: roles.clone(), ..fixtures::doll_figure() }
 }
@@ -254,6 +254,19 @@ fn a_gait_without_its_speed_stride_or_cycles_is_refused() {
 }
 
 #[test]
+fn a_gait_of_more_than_one_cycle_is_refused() {
+    let (scratch, mut files) = (Scratch::new("doll-gait-cycles"), files());
+    let (_, locomotion) = files.motions.iter_mut().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
+    *locomotion = changed(&scratch, locomotion, |motions| motions["clips"]["walk"]["cycles"] = json!(2));
+    let locomotion = locomotion.clone();
+    assert_names(
+        &refused(&files, &roles()),
+        &locomotion,
+        "role gait's clip walk: cycles 2, where a doll's gait is one cycle",
+    );
+}
+
+#[test]
 fn an_airborne_role_plays_a_clip_once_and_a_looping_one_is_refused() {
     let files = files();
     let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
@@ -267,19 +280,19 @@ fn an_airborne_role_plays_a_clip_once_and_a_looping_one_is_refused() {
 #[test]
 fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn() {
     let files = files();
-    let shipped = fixtures::doll_figure();
-    let lower_body = load_figure(&files, &shipped, |doll| doll.lower_body).expect("the shipped figure loads");
-    assert_eq!(lower_body.most, f64::from(shipped.lower_body.most_degrees).to_radians());
-    let with = |counter_bone: &str, most_degrees| {
-        let mut figure = shipped.clone();
+    let base = fixtures::doll_figure();
+    let lower_body = load_figure(&files, &base, |doll| doll.lower_body).expect("the base figure loads");
+    assert_eq!(lower_body.yaw_limit, f64::from(base.lower_body.yaw_limit_degrees).to_radians());
+    let with = |counter_bone: &str, yaw_limit_degrees| {
+        let mut figure = base.clone();
         figure.lower_body.counter_bone = counter_bone.to_owned();
-        figure.lower_body.most_degrees = most_degrees;
+        figure.lower_body.yaw_limit_degrees = yaw_limit_degrees;
         load_figure(&files, &figure, |_| ()).expect_err("refused")
     };
     assert_names(&with("tail", 60), &files.rig, "lower_body.counter_bone tail: no bone of the rig");
     assert_names(&with("head", 60), &files.rig, "lower_body.counter_bone head: not a child of the rig's root");
     assert_names(&with("pelvis", 60), &files.rig, "not a child of the rig's root");
-    assert_names(&with("spine", 85), &files.rig, "short of lower_body.most_degrees 85");
+    assert_names(&with("spine", 85), &files.rig, "short of lower_body.yaw_limit_degrees 85");
 }
 
 #[test]

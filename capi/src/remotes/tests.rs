@@ -99,7 +99,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 let ai = a.input_of(rigs, ah).expect("left input");
                 let bi = b.input_of(rigs, bh).expect("right input");
                 let speed = f64::from(velocity[0]).hypot(f64::from(velocity[2]));
-                assert_eq!(ai.speed, speed);
+                assert_eq!(ai.common.speed, speed);
                 assert_eq!(ai, bi, "the derived doll state at tick {tick}");
                 let FigureInput::Doll(doll) = &ai.figure else { panic!("a doll's input") };
                 airborne |= doll.airborne > 0.0;
@@ -135,7 +135,7 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
         assert!(table.position_of(old).is_err());
         advance(&mut remotes, rigs, table, 0.05);
         assert_eq!(table.position_of(new), Ok(CAMERA));
-        assert_eq!(table.input_of(rigs, new).expect("new input").speed, 0.0);
+        assert_eq!(table.input_of(rigs, new).expect("new input").common.speed, 0.0);
         assert_eq!(table.placements()[0].yaw, heading_radians(actor.state.yaw));
         receive(&mut remotes, rigs, table, &snapshot(2, &[]));
         advance(&mut remotes, rigs, table, 0.05);

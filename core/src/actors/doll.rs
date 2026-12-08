@@ -143,15 +143,24 @@ impl<'a> DollClips<'a> {
     }
 }
 
-/// How the legs follow travel off the facing (`LowerBodyContent`), in the units the pump turns them in.
+/// How the doll's pose fades off the ground and back (`AirborneContent`), in the units the pump fades it in;
+/// which clip it fades to is the airborne roles' (`Airborne`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AirborneFade {
+    /// Seconds the pose takes to fade into the airborne pose, and out of it on landing.
+    pub seconds: f64,
+}
+
+/// How the legs follow travel off the facing (`LowerBodyContent`), in the units the pump turns them in: a limited,
+/// rate-bounded turn, as a mob's look is (`rig::Look`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LowerBody {
-    /// The bone that turns back, a child of the rig's root, whose twist allows `most`.
+    /// The bone that turns back, a child of the rig's root, whose twist allows `yaw_limit`.
     pub counter_bone: usize,
     /// Radians either side of the facing.
-    pub most: f64,
+    pub yaw_limit: f64,
     /// Radians a second.
-    pub rate: f64,
+    pub turn_rate: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -162,8 +171,7 @@ pub struct Doll<'a> {
     pub rig: DollRig<'a>,
     pub eye: Eye,
     pub clips: DollClips<'a>,
-    /// Seconds the pose takes to fade into the airborne pose, and out of it on landing.
-    pub airborne_fade_seconds: f64,
+    pub airborne_fade: AirborneFade,
     pub lower_body: LowerBody,
 }
 
@@ -183,7 +191,7 @@ impl<'a> Doll<'a> {
             rig: resolved,
             eye,
             clips,
-            airborne_fade_seconds: f64::from(figure.airborne.fade_ms) / 1000.0,
+            airborne_fade: AirborneFade { seconds: f64::from(figure.airborne.fade_ms) / 1000.0 },
             lower_body,
         })
     }
@@ -321,14 +329,18 @@ fn read_lower_body(files: &DollFiles, body: &Body<'_>, content: &LowerBodyConten
     let Some(joint) = bone.joint else {
         return Err(fault(format_args!("states no joint limits")));
     };
-    let most = f64::from(content.most_degrees);
+    let yaw_limit = f64::from(content.yaw_limit_degrees);
     let [least_twist, most_twist] = joint.twist;
-    if most > -least_twist || most > most_twist {
+    if yaw_limit > -least_twist || yaw_limit > most_twist {
         return Err(fault(format_args!(
-            "twists {least_twist} to {most_twist} degrees, short of lower_body.most_degrees {most}"
+            "twists {least_twist} to {most_twist} degrees, short of lower_body.yaw_limit_degrees {yaw_limit}"
         )));
     }
-    Ok(LowerBody { counter_bone, most: most.to_radians(), rate: f64::from(content.degrees_per_second).to_radians() })
+    Ok(LowerBody {
+        counter_bone,
+        yaw_limit: yaw_limit.to_radians(),
+        turn_rate: f64::from(content.turn_rate_degrees_per_second).to_radians(),
+    })
 }
 
 /// A motions file a role names, read once.
@@ -456,9 +468,16 @@ fn read_clips<'a>(
             return Err(role_error(path, role, name, "gait speeds must be distinct and strictly increasing"));
         }
         previous_speed = speed;
-        // A gait states its cycles, as a mob's walk does; the doll's phase turns once over the clip's whole
-        // span, whatever its cycles, so only that they are positive is held.
-        checked("cycles", cycles)?;
+        // The doll's phase turns once over a gait's whole span and every gait plays at that one phase, so a gait
+        // is one cycle: two would put one gait's left step on another's right.
+        if cycles.to_bits() != 1f64.to_bits() {
+            return Err(role_error(
+                path,
+                role,
+                name,
+                format_args!("cycles {cycles}, where a doll's gait is one cycle"),
+            ));
+        }
         Ok(Gait {
             speed_metres_per_second: speed,
             stride_metres: checked("strideMetres", stride)?,

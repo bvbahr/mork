@@ -8,11 +8,12 @@ mod support;
 
 use std::f64::consts::{PI, TAU};
 
-use mork_core::actors::compose::{ActorInput, DollInput, FigureInput};
+use mork_core::actors::compose::{CommonInput, DollInput, FigureInput};
 use mork_core::actors::motion::Support;
 use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
+use mork_core::world::block::AIR;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_server::Server;
 use support::{ScriptedClient, start_server, wait_for};
@@ -37,12 +38,14 @@ fn join(server: &Server) -> ScriptedClient {
     client
 }
 
-/// The walker's figure as the watcher composes it, one frame of the watcher's actors on.
-fn watched(watcher: &mut ScriptedClient) -> Option<(ActorInput, DollInput)> {
+/// What the watcher composes the walker's figure from, one frame of the watcher's actors on.
+type Seen = (CommonInput, DollInput);
+
+fn watched(watcher: &mut ScriptedClient) -> Option<Seen> {
     match &watcher.others_inputs()[..] {
         [] => None,
         [input] => match &input.figure {
-            FigureInput::Doll(doll) => Some((input.clone(), doll.clone())),
+            FigureInput::Doll(doll) => Some((input.common, doll.clone())),
             FigureInput::Mob(_) => panic!("the walker is drawn as the doll"),
         },
         more => panic!("one other player, not {}", more.len()),
@@ -50,12 +53,7 @@ fn watched(watcher: &mut ScriptedClient) -> Option<(ActorInput, DollInput)> {
 }
 
 /// The walker sends `input` for each of the next `ticks` ticks, and the watcher draws a frame after each.
-fn drive(
-    walker: &mut ScriptedClient,
-    watcher: &mut ScriptedClient,
-    input: MoveInput,
-    ticks: u64,
-) -> Vec<(ActorInput, DollInput)> {
+fn drive(walker: &mut ScriptedClient, watcher: &mut ScriptedClient, input: MoveInput, ticks: u64) -> Vec<Seen> {
     (0..ticks)
         .map(|_| {
             let heard = walker.view().last_server_tick;
@@ -74,32 +72,26 @@ fn speed_of(input: MoveInput) -> f64 {
 }
 
 /// The last half of `seen`, where the walker has reached its speed and the watcher's picture caught up.
-fn settled(seen: &[(ActorInput, DollInput)]) -> &[(ActorInput, DollInput)] {
+fn settled(seen: &[Seen]) -> &[Seen] {
     &seen[seen.len() / 2..]
 }
 
-/// A floor under the walker's feet along its way, so that it walks, runs and lands on level ground: across from
-/// `ACROSS` voxels of its own column, and ahead `AHEAD`. The test world's terrain falls away ahead of the seat,
-/// and a doll stepping down a slope would be off the ground as often as on it.
+/// A level floor under the walker's feet along its way, with room above it, so that it walks, runs and lands
+/// on the ground every frame: across from `ACROSS` voxels of its own column, ahead `AHEAD`, and `HEADROOM`
+/// voxels clear above. The test world's terrain falls away ahead of the seat, and a doll stepping down a slope
+/// is off the ground as often as on it.
 const ACROSS: std::ops::RangeInclusive<i32> = -2..=5;
 const AHEAD: std::ops::RangeInclusive<i32> = -6..=28;
-/// Edits in flight at once: the desk takes many a tick, and one caller waits a tick for each.
-const EDITORS: usize = 8;
+const HEADROOM: std::ops::RangeInclusive<i32> = 1..=4;
 
 fn lay_floor(server: &Server, walker: &mut ScriptedClient) {
     let feet = walker.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move");
     let [x, y, z] = feet.voxel();
-    let floor: Vec<VoxelPos> =
-        ACROSS.flat_map(|across| AHEAD.map(move |ahead| VoxelPos::new(x + across, y, z + ahead))).collect();
-    std::thread::scope(|scope| {
-        for part in floor.chunks(floor.len().div_ceil(EDITORS)) {
-            scope.spawn(move || {
-                for &at in part {
-                    let _ = server.edit(at, support::rock()).expect("the edit is allowed");
-                }
-            });
-        }
-    });
+    let layer = |up: i32| -> Vec<VoxelPos> {
+        ACROSS.flat_map(|across| AHEAD.map(move |ahead| VoxelPos::new(x + across, y + up, z + ahead))).collect()
+    };
+    support::fill(server, &layer(0), support::rock());
+    support::fill(server, &HEADROOM.flat_map(layer).collect::<Vec<_>>(), AIR);
 }
 
 #[test]
@@ -118,25 +110,22 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_and_back() {
         assert_eq!(input.speed, 0.0, "the walker stands: {input:?}");
         assert_eq!((doll.support, doll.airborne, doll.lower_body_turn), (Support::Grounded, 0.0, 0.0), "{doll:?}");
     }
-    let phase = settled(&idle)[0].0.gait_phase;
-    assert!(settled(&idle).iter().all(|(input, _)| input.gait_phase == phase), "an idle doll keeps its phase");
+    let phase = settled(&idle)[0].1.gait_phase;
+    assert!(settled(&idle).iter().all(|(_, doll)| doll.gait_phase == phase), "an idle doll keeps its phase");
 
-    // Walk, then run: the speed the server moves the walker at, the phase going round with the distance on the
-    // ground. The test world is not flat, so a step down may take the walker off the ground for a moment.
+    // Walk, then run, on the laid floor: the speed the server moves the walker at, on the ground every frame,
+    // the phase going round with the distance.
     let gait = |walker: &mut ScriptedClient, watcher: &mut ScriptedClient, name: &str, input: MoveInput| {
         let seen = drive(walker, watcher, input, 30);
         let settled = settled(&seen);
         for (input_seen, doll) in settled {
             assert!((input_seen.speed - speed_of(input)).abs() < 1e-3, "{name}: {input_seen:?}");
+            assert_eq!(doll.support, Support::Grounded, "{name} on the floor: {doll:?}");
             assert!(doll.lower_body_turn.abs() < 1e-9, "{name} goes the way it faces: {doll:?}");
         }
-        let grounded: Vec<f64> = settled
-            .windows(2)
-            .filter(|pair| pair.iter().all(|(_, doll)| doll.support == Support::Grounded))
-            .map(|pair| (pair[1].0.gait_phase - pair[0].0.gait_phase).rem_euclid(TAU))
-            .collect();
-        assert!(grounded.len() * 2 > settled.len(), "{name} is mostly on the ground");
-        assert!(grounded.iter().all(|&step| step > 0.0 && step < PI), "{name}: the phase goes round: {grounded:?}");
+        let steps: Vec<f64> =
+            settled.windows(2).map(|pair| (pair[1].1.gait_phase - pair[0].1.gait_phase).rem_euclid(TAU)).collect();
+        assert!(steps.iter().all(|&step| step > 0.0 && step < PI), "{name}: the phase goes round: {steps:?}");
         seen
     };
     let walk = gait(&mut walker, &mut watcher, "walk", WALK);
@@ -151,10 +140,10 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_and_back() {
     let landed = falling
         + jump[falling..].iter().position(|(_, doll)| doll.support == Support::Grounded).expect("the doll lands");
     let air = &jump[rising..landed];
-    assert!(air.iter().all(|(input, _)| input.gait_phase == air[0].0.gait_phase), "the phase holds in the air");
+    assert!(air.iter().all(|(_, doll)| doll.gait_phase == air[0].1.gait_phase), "the phase holds in the air");
     assert!(air.iter().any(|(_, doll)| doll.airborne == 1.0), "the pose fades fully to the airborne one");
     let (input, doll) = &air[air.len() / 2];
-    println!("in the air: speed {:.3} phase {:.3} {doll:?}", input.speed, input.gait_phase);
+    println!("in the air: speed {:.3} {doll:?}", input.speed);
     assert!(jump[landed].1.airborne > 0.0, "the fade back starts on landing");
     assert!(jump[landed..].iter().any(|(_, doll)| doll.airborne == 0.0), "the walk's pose comes back");
 
@@ -168,9 +157,9 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_and_back() {
     // Backing away plays the gait backwards with the legs back under the facing.
     let back = drive(&mut walker, &mut watcher, BACK, 30);
     let settled = settled(&back);
-    let phases: Vec<f64> = settled.iter().map(|(input, _)| input.gait_phase).collect();
-    let backwards = phases.windows(2).filter(|pair| (pair[1] - pair[0]).rem_euclid(TAU) > 3.0).count();
-    assert!(backwards * 2 > phases.len(), "the phase runs backwards: {phases:?}");
+    let phases: Vec<f64> = settled.iter().map(|(_, doll)| doll.gait_phase).collect();
+    let steps: Vec<f64> = phases.windows(2).map(|pair| (pair[1] - pair[0]).rem_euclid(TAU)).collect();
+    assert!(steps.iter().all(|&step| step > PI), "the phase runs backwards: {phases:?}");
     assert!(settled.last().expect("seen").1.lower_body_turn.abs() < 1e-6, "{:?}", settled.last());
 
     // Every stage, as the evidence reads it.
@@ -178,7 +167,7 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_and_back() {
         [("idle", &idle), ("walk", &walk), ("jump", &jump), ("run", &run), ("strafe", &strafe), ("back", &back)];
     for (stage, seen) in stages {
         let (input, doll) = seen.last().expect("seen");
-        println!("{stage}: speed {:.3} phase {:.3} {doll:?}", input.speed, input.gait_phase);
+        println!("{stage}: speed {:.3} {doll:?}", input.speed);
     }
     server.stop();
 }

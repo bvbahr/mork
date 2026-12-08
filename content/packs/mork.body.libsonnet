@@ -18,7 +18,7 @@
       airborne: { fade_ms: 150 },
       // The rig's spine twists 80 degrees either way; the hips take 60 of a sideways move and the spine
       // gives them back, so the chest keeps the facing.
-      lower_body: { counter_bone: 'spine', most_degrees: 60, degrees_per_second: 360 },
+      lower_body: { counter_bone: 'spine', yaw_limit_degrees: 60, turn_rate_degrees_per_second: 360 },
     },
   },
   actors: {

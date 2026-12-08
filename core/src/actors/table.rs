@@ -8,7 +8,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::arena::{Arena, Full};
 use super::compose::{
-    ActorInput, DollInput, FigureInput, MobInput, Scratch, advance_stance_weight, attack_clip_time,
+    ActorInput, CommonInput, DollInput, FigureInput, MobInput, Scratch, advance_stance_weight, attack_clip_time,
     target_stance_weight,
 };
 use super::doll::Doll;
@@ -100,8 +100,6 @@ struct Actor {
     seed: u32,
     position: MorkPosition,
     motion: Motion,
-    /// Radians: a mob's wraps at its walk's period, a doll's at one turn (`ActorInput::gait_phase`).
-    gait_phase: f64,
     idle_time: f64,
     figure: FigureState,
 }
@@ -115,6 +113,8 @@ enum FigureState {
 
 #[derive(Clone, Copy, Default)]
 struct MobState {
+    /// Radians, wrapping at the walk's period (`MobInput::gait_phase`).
+    gait_phase: f64,
     stance_weight: f64,
     attack: Option<Attack>,
     flinch_time: Option<f64>,
@@ -122,8 +122,11 @@ struct MobState {
     head_target: f64,
 }
 
-#[derive(Clone, Copy)]
+/// The default is a doll standing as it spawns.
+#[derive(Clone, Copy, Default)]
 struct DollState {
+    /// Radians, a turn over a gait clip's span (`DollInput::gait_phase`).
+    gait_phase: f64,
     support: Support,
     stage_seconds: f64,
     airborne: f64,
@@ -148,6 +151,12 @@ fn wrapped(angle: f64) -> f64 {
     (angle + PI).rem_euclid(TAU) - PI
 }
 
+/// `angle` wrapped into [0, TAU): `rem_euclid` alone gives TAU itself for a tiny negative angle.
+fn turns(angle: f64) -> f64 {
+    let turned = angle.rem_euclid(TAU);
+    if turned < TAU { turned } else { 0.0 }
+}
+
 /// `from` moved toward `to` by at most `step`.
 fn toward(from: f64, to: f64, step: f64) -> f64 {
     from + (to - from).clamp(-step, step)
@@ -157,13 +166,7 @@ impl FigureState {
     fn of(figure: &Figure<'_>) -> Self {
         match figure {
             Figure::Mob { .. } => Self::Mob(MobState::default()),
-            Figure::Doll(_) => Self::Doll(DollState {
-                support: Support::Grounded,
-                stage_seconds: 0.0,
-                airborne: 0.0,
-                lower_body_turn: 0.0,
-                reversed: false,
-            }),
+            Figure::Doll(_) => Self::Doll(DollState::default()),
         }
     }
 }
@@ -171,19 +174,19 @@ impl FigureState {
 impl Actor {
     fn input(&self, kind: &Kind<'_>) -> ActorInput {
         let figure = match (&kind.figure, &self.figure) {
-            (Figure::Mob { humanoid, .. }, FigureState::Mob(mob)) => FigureInput::Mob(mob.input(humanoid)),
+            (Figure::Mob { humanoid, .. }, FigureState::Mob(mob)) => {
+                FigureInput::Mob(mob.input(humanoid, self.motion.chasing))
+            }
             (Figure::Doll(_), FigureState::Doll(doll)) => FigureInput::Doll(doll.input()),
             _ => unreachable!("an actor's figure state is its kind's figure's, from its spawn"),
         };
-        ActorInput {
+        let common = CommonInput {
             id: Some(self.seed),
             seed: f64::from(self.seed),
-            gait_phase: self.gait_phase,
             speed: self.motion.speed(),
-            chasing: self.motion.chasing,
             idle_time: Some(self.idle_time),
-            figure,
-        }
+        };
+        ActorInput { common, figure }
     }
 
     #[allow(clippy::cast_possible_truncation)] // a step of one frame, in metres
@@ -196,21 +199,22 @@ impl Actor {
             self.position = moved;
         }
         self.idle_time += dt;
-        let Self { motion, gait_phase, figure, .. } = self;
-        match (&kind.figure, figure) {
+        match (&kind.figure, &mut self.figure) {
             (Figure::Mob { humanoid, stride_metres, gait_period }, FigureState::Mob(mob)) => {
-                *gait_phase = (*gait_phase + travelled / stride_metres * TAU) % gait_period;
-                mob.advance(humanoid, motion.chasing, dt);
+                mob.gait_phase = (mob.gait_phase + travelled / stride_metres * TAU) % gait_period;
+                mob.advance(humanoid, self.motion.chasing, dt);
             }
-            (Figure::Doll(doll), FigureState::Doll(state)) => state.advance(doll, *motion, travelled, dt, gait_phase),
+            (Figure::Doll(doll), FigureState::Doll(state)) => state.advance(doll, self.motion, travelled, dt),
             _ => unreachable!("an actor's figure state is its kind's figure's, from its spawn"),
         }
     }
 }
 
 impl MobState {
-    fn input(&self, humanoid: &Humanoid<'_>) -> MobInput {
+    fn input(&self, humanoid: &Humanoid<'_>, chasing: bool) -> MobInput {
         let mut input = MobInput {
+            gait_phase: self.gait_phase,
+            chasing,
             stance_weight: Some(self.stance_weight),
             hit_flinch_time: self.flinch_time,
             head_yaw: self.head_yaw,
@@ -231,14 +235,14 @@ impl MobState {
         if let Some(attack) = &mut self.attack {
             attack.elapsed += dt;
         }
-        if self.attack.is_some() && attack_clip_time(&self.input(humanoid), &humanoid.attack).is_none() {
+        if self.attack.is_some() && attack_clip_time(&self.input(humanoid, chasing), &humanoid.attack).is_none() {
             self.attack = None;
         }
         self.flinch_time = self.flinch_time.map(|t| t + dt).filter(|&t| t <= humanoid.flinch.duration);
         let look = humanoid.body.look;
         let target = wrapped(self.head_target).clamp(-look.yaw_limit, look.yaw_limit);
         self.head_yaw = toward(self.head_yaw, target, look.turn_rate * dt);
-        let stance_target = target_stance_weight(chasing, &self.input(humanoid), &humanoid.attack);
+        let stance_target = target_stance_weight(&self.input(humanoid, chasing), &humanoid.attack);
         self.stance_weight = advance_stance_weight(self.stance_weight, stance_target, dt);
     }
 }
@@ -246,6 +250,7 @@ impl MobState {
 impl DollState {
     fn input(&self) -> DollInput {
         DollInput {
+            gait_phase: self.gait_phase,
             support: self.support,
             stage_seconds: self.stage_seconds,
             airborne: self.airborne,
@@ -254,9 +259,9 @@ impl DollState {
     }
 
     /// Fades toward the airborne pose off the ground and back on it, turns the lower body toward travel, and
-    /// moves `gait_phase` by `travelled` metres over the blended stride, backwards when travel is behind the
-    /// facing; in the air the phase holds.
-    fn advance(&mut self, doll: &Doll<'_>, motion: Motion, travelled: f64, dt: f64, gait_phase: &mut f64) {
+    /// moves the gait phase by `travelled` metres over the blended stride, backwards when travel is behind the
+    /// facing; in the air the phase holds. A doll that stops plays its next move forward until travel says not.
+    fn advance(&mut self, doll: &Doll<'_>, motion: Motion, travelled: f64, dt: f64) {
         let support = motion.support();
         if support == self.support {
             self.stage_seconds += dt;
@@ -265,7 +270,7 @@ impl DollState {
             self.stage_seconds = 0.0;
         }
         let airborne = if motion.grounded { 0.0 } else { 1.0 };
-        self.airborne = toward(self.airborne, airborne, dt / doll.airborne_fade_seconds);
+        self.airborne = toward(self.airborne, airborne, dt / doll.airborne_fade.seconds);
         let speed = motion.speed();
         let mut turn = 0.0;
         if speed > 0.0 {
@@ -277,14 +282,16 @@ impl DollState {
                 self.reversed = false;
             }
             let legs = if self.reversed { wrapped(off + PI) } else { off };
-            turn = legs.clamp(-doll.lower_body.most, doll.lower_body.most);
+            turn = legs.clamp(-doll.lower_body.yaw_limit, doll.lower_body.yaw_limit);
+        } else {
+            self.reversed = false;
         }
-        self.lower_body_turn = toward(self.lower_body_turn, turn, doll.lower_body.rate * dt);
+        self.lower_body_turn = toward(self.lower_body_turn, turn, doll.lower_body.turn_rate * dt);
         if motion.grounded {
             let stride = doll.clips.gait_blend(speed).stride_metres();
             // Reduce distance first: a positive subnormal authored stride must not overflow phase.
             let step = (travelled % stride) / stride * TAU;
-            *gait_phase = (*gait_phase + if self.reversed { -step } else { step }).rem_euclid(TAU);
+            self.gait_phase = turns(self.gait_phase + if self.reversed { -step } else { step });
         }
     }
 }
@@ -380,7 +387,6 @@ impl<'a> Table<'a> {
             seed,
             position,
             motion: Motion::walking(0.0, heading, false).expect("the heading was checked"),
-            gait_phase: 0.0,
             idle_time: 0.0,
             figure: FigureState::of(&rigs.kinds[kind].figure),
         });

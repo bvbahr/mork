@@ -656,7 +656,7 @@ pub unsafe extern "C" fn mork_core_actor_despawn(core: *mut MorkCore, actor: Mor
 /// `core` must be null or a handle from `mork_core_init`.
 #[must_use = "an error means the actor's movement is unchanged"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_set_locomotion(
+pub unsafe extern "C" fn mork_core_actor_set_motion(
     core: *mut MorkCore,
     actor: MorkActorHandle,
     speed: f32,

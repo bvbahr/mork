@@ -127,21 +127,24 @@ pitch.**
 - Prediction: the derivation takes a state and an action, so slice 8 feeds it the predicted own state, slice 9 a
   locally started action. This slice already starts the **own** action at the click (the build the walk hands the
   server) and ignores the server's echo for the own actor; a denied build still plays its swing, intended.
-- One rule for every actor (D-PEN2IMC2LDAPWBO2): the derived motion is kind-independent and **replaces**
-  `table::Locomotion` as the table's per-actor input; `compose::ActorInput` is reshaped to take it rather than a
-  second input type being added. Each figure maps it to clips. The crowd's direct calls (`set_locomotion`,
+- One rule for every actor (D-PEN2IMC2LDAPWBO2): the derived motion (`actors::motion::Motion`) is kind-independent
+  and is the table's per-actor input, replacing the table's former `Locomotion`; `compose::ActorInput` is reshaped
+  rather than a second input type being added: what every figure reads (`CommonInput`) and a figure's own
+  (`FigureInput::{Mob, Doll}`). Each figure maps it to clips. The crowd's direct calls (`mork_core_actor_set_motion`,
   `start_attack`, `start_flinch`, `set_head_yaw`, through `client/src/crowd.c`) leave the public header once the
   server drives mobs (slice 12): a backlog item before task 3 merges (in the Harvest).
 
 ## 3. Clip playback in the composer
 
 - **One table, a figure variant.** The table's `Actor` (`core/src/actors/table.rs`) keeps the shared fields (position,
-  derived motion, clocks) and a fixed-size figure state, a variant per figure (mob: stance, attack, flinch, head yaw;
-  doll: gait phase, action, blends). Rows must be grouped by kind in one view (L-DKE6PW55RUZ5O5UH) and the variant is
+  derived motion, clocks) and a fixed-size figure state, a variant per figure (mob: gait phase, stance, attack, flinch,
+  head yaw; doll: gait phase, support stage, airborne fade, lower-body turn, reverse, later the action). Rows must be grouped by kind in one view (L-DKE6PW55RUZ5O5UH) and the variant is
   fixed size; a second mechanism table would split one view's rows across two tables. Revisit if figures multiply.
 - **Doll layers, in order:** idle (oscillators) → gaits blended by speed between the two nearest by their own
   `speedMetresPerSecond`, phase-synchronised on one normalised gait phase advanced by distance over the blended stride
-  (at `walk_speed` 5 the player is always on the run) → airborne hold → **action layer** (strike frames on the bone
+  (at `walk_speed` 5 the player is always on the run) → airborne hold (off the ground the phase holds and one weight
+  fades the pose over `figures.json`'s `airborne.fade_ms` to the support stage's role, rising, falling or landing,
+  or the idle where it holds) → lower-body turn (below) → **action layer** (strike frames on the bone
   subtree `figures.json` names, `spine`, cross-faded in and out, so legs keep walking) → **pitch layer** (pitch shared
   over spine, neck and head by content shares, clamped to joint limits as `layers::apply_head_yaw` clamps; an action
   adds the residual pitch at the striking shoulder so the fist meets the aim line at the hit). The mob's head yaw stays
@@ -203,8 +206,13 @@ pitch.**
   do (pelvis, spine; spine flex to 60°, neck 40°, head 30°), and the horizontal anchor moves the hips back under the
   eye, so the chest falls behind the eye and the feet come into view.
 - **Yaw:** the body faces the facing (the own body takes the first-person eye's yaw this frame). Moving sideways turns
-  the lower body toward travel within the spine's twist (content cap, e.g. 60°), the spine counter-turning; moving
-  backward plays the gait in reverse. No turn-in-place dead zone.
+  the lower body toward travel within the spine's twist, the spine counter-turning; moving backward plays the gait in
+  reverse. No turn-in-place dead zone. The turn is the root bone's, about the vertical through its head, and the
+  counter bone (`figures.json`'s `lower_body.counter_bone`, a child of the root) turns back by as much, so the body
+  above keeps the facing; it is limited and rate-bounded as the mob's look is: `lower_body.yaw_limit_degrees` (60 for
+  the player, checked at load against the counter bone's twist) and `lower_body.turn_rate_degrees_per_second`. The
+  gait reverses past a quarter turn between travel and facing by `REVERSE_SLACK` (10°, `table.rs`) either way, so
+  the wire's quantised yaw cannot flicker it; a stop forgets it.
 - **Near plane.** A view corner lies `near·√(1 + tan²(fovy/2)(1 + aspect²))` from the eye: 0.174 m at `near_m` 0.1,
   70°, 16:9 (`content/local/view.libsonnet`). A core test sweeps pitch -90°..90° × every mapped clip's phases,
   including the strike's guard frames, at the base set's fov and the widest aspect the test names, and asserts no
@@ -247,7 +255,8 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
    reference found; rig, eye and mapped clips resolved; every fault an error at load.
 2. **doll-mesh:** the assembler; the player kind drawn as the idle doll; eye height, box height, the load check;
    crowd bench and load time measured.
-3. **locomotion:** the derived motion replaces `Locomotion`; gaits, airborne hold, lower-body turn, reverse.
+3. **locomotion:** the derived motion (`actors::motion::Motion`) replaces the table's `Locomotion`; gaits, airborne
+   hold, lower-body turn, reverse.
 4. **pitch:** `pitch` on the wire and the pitch layer.
 5. **action:** the server's build state, the wire record, the protocol bump, the action layer.
 6. **first-person:** own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.

@@ -35,7 +35,7 @@ use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
-use mork_core::world::{ChunkPos, ColumnPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{Server, ServerOptions};
 use mork_test_support::Scratch;
 
@@ -50,9 +50,9 @@ fn crash_log_path() -> PathBuf {
     std::env::temp_dir().join(format!("scenario-crash-{}.log", std::process::id()))
 }
 
-/// The content the scenarios run on: the checkout's test set (D-4YGMDV6C6WHJW46H), unless the run
-/// says which, as `scripts/world.sh` has its budgets measured on the shipped content, or the test
-/// binary chose a set (`choose_content`).
+/// The content the scenarios run on: the set the test binary chose (`choose_content`), which wins over
+/// the run's `MORK_CONTENT`; else that folder, as `scripts/world.sh` has its budgets measured on the base
+/// content; else the checkout's test set (D-4YGMDV6C6WHJW46H).
 fn content_folder() -> PathBuf {
     CONTENT
         .get_or_init(|| {
@@ -619,6 +619,22 @@ pub fn server_content() -> ServerContent {
 /// How many of the operators' requests the content has a server take in a tick.
 pub fn desk_requests_per_tick() -> u32 {
     server_content().world.desk_requests_per_tick
+}
+
+/// Sets every voxel of `voxels` to `block` on `server`, and returns once all of them are set. An edit is
+/// answered once the sim has applied it, so a caller waits a tick for each; the desk takes
+/// `desk_requests_per_tick` a tick, so that many callers at once fill each tick it has.
+pub fn fill(server: &Server, voxels: &[VoxelPos], block: MorkBlockId) {
+    let callers = desk_requests_per_tick() as usize;
+    std::thread::scope(|scope| {
+        for part in voxels.chunks(voxels.len().div_ceil(callers).max(1)) {
+            scope.spawn(move || {
+                for &at in part {
+                    let _ = server.edit(at, block).expect("the edit is allowed");
+                }
+            });
+        }
+    });
 }
 
 /// A server on a free local port with the given tick rate and link conditions.

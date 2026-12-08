@@ -226,11 +226,10 @@ fn mob_input(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> Mob
     }
 }
 
-/// The doll input of a doll's actor, with the shared input's gait phase.
+/// The doll input of a doll's actor, and its gait phase apart, which most checks read alone.
 fn doll_input(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> (f64, DollInput) {
-    let input = table.input_of(rigs, handle).expect("a live actor");
-    match input.figure {
-        FigureInput::Doll(doll) => (input.gait_phase, doll),
+    match table.input_of(rigs, handle).expect("a live actor").figure {
+        FigureInput::Doll(doll) => (doll.gait_phase, doll),
         FigureInput::Mob(_) => panic!("a doll"),
     }
 }
@@ -262,12 +261,12 @@ fn a_dolls_gait_phase_follows_distance_and_holds_in_the_air_while_the_pose_fades
         let ground_palette = table.palette_row(0).to_vec();
         // Off the ground: the phase holds, the stage starts and the pose fades over the content's fade.
         table.set_motion(handle, Motion { grounded: false, velocity: [0.0, 3.0, speed], ..motion }).expect("airborne");
-        let step = doll.airborne_fade_seconds / 4.0;
+        let step = doll.airborne_fade.seconds / 4.0;
         table.pump(rigs, step as f32, FAR).expect("pumped");
         let (held, rising) = doll_input(table, rigs, handle);
         assert_eq!(held, phase, "the phase holds in the air");
         assert_eq!((rising.support, rising.stage_seconds), (Support::Rising, 0.0));
-        assert!((rising.airborne - f64::from(step as f32) / doll.airborne_fade_seconds).abs() < 1e-6, "{rising:?}");
+        assert!((rising.airborne - f64::from(step as f32) / doll.airborne_fade.seconds).abs() < 1e-6, "{rising:?}");
         assert_ne!(table.palette_row(0), ground_palette, "the pose fades toward the airborne pose");
         for _ in 0..4 {
             table.pump(rigs, step as f32, FAR).expect("pumped");
@@ -295,8 +294,8 @@ fn a_dolls_gait_phase_follows_distance_and_holds_in_the_air_while_the_pose_fades
 #[test]
 fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate() {
     with_one_doll(|rigs, table, handle, doll| {
-        let most = doll.lower_body.most;
-        assert!(most > 0.0 && most < FRAC_PI_2, "the shipped turn is short of a quarter turn: {most}");
+        let yaw_limit = doll.lower_body.yaw_limit;
+        assert!(yaw_limit > 0.0 && yaw_limit < FRAC_PI_2, "the player's turn is short of a quarter turn: {yaw_limit}");
         // Facing +z, travelling +x: a quarter turn off, which the legs take as far as they may.
         table
             .set_motion(handle, Motion { velocity: [2.0, 0.0, 0.0], heading: 0.0, grounded: true, chasing: false })
@@ -304,13 +303,13 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
         let dt = 0.05f32;
         table.pump(rigs, dt, FAR).expect("pumped");
         let (_, first) = doll_input(table, rigs, handle);
-        let rate_step = doll.lower_body.rate * f64::from(dt);
-        assert!((first.lower_body_turn - rate_step.min(most)).abs() < 1e-12, "{first:?}");
+        let rate_step = doll.lower_body.turn_rate * f64::from(dt);
+        assert!((first.lower_body_turn - rate_step.min(yaw_limit)).abs() < 1e-12, "{first:?}");
         for _ in 0..100 {
             table.pump(rigs, dt, FAR).expect("pumped");
         }
         let (phase, turned) = doll_input(table, rigs, handle);
-        assert!((turned.lower_body_turn - most).abs() < 1e-12, "held at the limit: {turned:?}");
+        assert!((turned.lower_body_turn - yaw_limit).abs() < 1e-12, "held at the limit: {turned:?}");
         // Travel ahead and a little to the left turns the legs that little.
         table
             .set_motion(handle, Motion { velocity: [-1.0, 0.0, 2.0], heading: 0.0, grounded: true, chasing: false })
@@ -345,13 +344,30 @@ fn a_doll_backing_away_plays_its_gait_backwards_with_its_legs_under_the_facing()
         let step = back.speed() * f64::from(dt) / stride * TAU;
         assert!((phase - (TAU - step)).abs() < 1e-9, "the phase runs backwards: {phase} against {}", TAU - step);
         let off = (-0.2f64).atan2(1.0);
-        let expected = off.clamp(-doll.lower_body.rate * f64::from(dt), doll.lower_body.rate * f64::from(dt));
+        let expected = off.clamp(-doll.lower_body.turn_rate * f64::from(dt), doll.lower_body.turn_rate * f64::from(dt));
         assert!((state.lower_body_turn - expected).abs() < 1e-6, "{state:?} against {expected}");
         // Sideways again, the gait keeps playing backwards within the slack past the quarter turn.
         let slack = Motion { velocity: [speed, 0.0, -0.1 * speed], ..back };
         table.set_motion(handle, slack).expect("sideways");
         table.pump(rigs, dt, FAR).expect("pumped");
-        assert!(doll_input(table, rigs, handle).0 < phase, "still backwards near the quarter turn");
+        let (near, _) = doll_input(table, rigs, handle);
+        assert!(near < phase, "still backwards near the quarter turn");
+        // Below the slack the gait plays forward again.
+        let ahead = Motion { velocity: [speed, 0.0, 0.25 * speed], ..back };
+        table.set_motion(handle, ahead).expect("ahead of the quarter turn");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (forward, _) = doll_input(table, rigs, handle);
+        assert!(forward > near, "forward again 14 degrees ahead of the quarter turn");
+        // A stop forgets the reverse: travel just behind the quarter turn plays forward from a standstill.
+        table.set_motion(handle, back).expect("backing");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        table.set_motion(handle, Motion::walking(0.0, 0.0, false).expect("standing")).expect("stopped");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (stopped, _) = doll_input(table, rigs, handle);
+        table.set_motion(handle, slack).expect("sideways");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (after, _) = doll_input(table, rigs, handle);
+        assert!(after > stopped, "a stopped doll does not stay reversed");
     });
 }
 

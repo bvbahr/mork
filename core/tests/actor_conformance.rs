@@ -12,7 +12,7 @@ mod fixtures;
 use std::collections::BTreeMap;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::compose::{ActorInput, FigureInput, MobInput, Scratch, flinch_side_for_id};
+use mork_core::actors::compose::{CommonInput, MobInput, Scratch, flinch_side_for_id};
 use mork_core::actors::doll::{ClipName, Doll};
 use mork_core::actors::layers::{FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, phase_for};
 use mork_core::actors::manifest::{Drawn, Manifest};
@@ -202,10 +202,19 @@ fn low_level_cases_match() {
     worst.report();
 }
 
-fn input_of(spec: &Value) -> ActorInput {
+/// A case's input, as the mob's composer takes it.
+fn input_of(spec: &Value) -> (CommonInput, MobInput) {
     let opt = |key: &str| spec.get(key).and_then(Value::as_f64);
     let required = |key: &str| opt(key).unwrap_or_else(|| panic!("{key} of {spec}"));
+    let common = CommonInput {
+        id: spec.get("id").and_then(Value::as_u64).map(|id| u32::try_from(id).expect("a u32 id")),
+        seed: required("seed"),
+        speed: required("speed"),
+        idle_time: opt("idleTime"),
+    };
     let mob = MobInput {
+        gait_phase: required("gaitPhase"),
+        chasing: spec["chasing"].as_bool().expect("chasing"),
         attack_windup: required("attackWindup"),
         attack_windup_seconds: required("attackWindupSeconds"),
         attack_wait: opt("attackWait"),
@@ -214,15 +223,7 @@ fn input_of(spec: &Value) -> ActorInput {
         hit_flinch_time: opt("hitFlinchTime"),
         head_yaw: required("headYaw"),
     };
-    ActorInput {
-        id: spec.get("id").and_then(Value::as_u64).map(|id| u32::try_from(id).expect("a u32 id")),
-        seed: required("seed"),
-        gait_phase: required("gaitPhase"),
-        speed: required("speed"),
-        chasing: spec["chasing"].as_bool().expect("chasing"),
-        idle_time: opt("idleTime"),
-        figure: FigureInput::Mob(mob),
-    }
+    (common, mob)
 }
 
 #[test]
@@ -239,9 +240,8 @@ fn orchestrated_humanoids_match() {
         let figure = &figures[case["mob"].as_str().expect("a mob")];
         let bones = figure.body.bones.len();
         let mut out = vec![BoneXform::IDENTITY; bones];
-        let input = input_of(&case["input"]);
-        let FigureInput::Mob(mob) = &input.figure else { unreachable!("a mob's input") };
-        figure.compose(&input, mob, &mut scratch, &mut out);
+        let (common, mob) = input_of(&case["input"]);
+        figure.compose(&common, &mob, &mut scratch, &mut out);
         let world: Vec<f64> = out.iter().flat_map(|x| x.r.into_iter().chain(x.t)).collect();
         worst.check("bone transforms", case, &world, &case["expected"]["world"]);
         worst.check("root", case, &scratch.pose(bones).root, &case["expected"]["root"]);

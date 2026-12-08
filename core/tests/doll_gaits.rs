@@ -5,7 +5,7 @@ mod fixtures;
 use std::f64::consts::TAU;
 
 use mork_core::actors::arena::OwnedBlock;
-use mork_core::actors::compose::{ActorInput, DollInput, Scratch};
+use mork_core::actors::compose::{CommonInput, DollInput, Scratch};
 use mork_core::actors::doll::Doll;
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{IDENTITY, mul_mm, mul_mv, rot_y};
@@ -43,7 +43,7 @@ fn same_pose(actual: PoseRef<'_>, expected: PoseRef<'_>) {
 fn gait_selection_clamps_and_interpolates_the_authored_speeds_and_strides() {
     with_doll(|doll| {
         let gaits = doll.clips.gaits;
-        assert!(gaits.len() >= 2, "the shipped figure exercises blending");
+        assert!(gaits.len() >= 2, "the player figure exercises blending");
         let slow = doll.clips.gait_blend(0.0);
         assert_eq!(slow.lower.speed_metres_per_second, gaits[0].speed_metres_per_second);
         assert_eq!(slow.stride_metres(), gaits[0].stride_metres);
@@ -73,12 +73,9 @@ fn authored_speeds_sample_their_own_clip_and_intermediate_speeds_share_one_phase
             for gait in doll.clips.gaits {
                 let mut expected = Pose { root: [0.0; 3], rot: &mut expected };
                 sample_clip(&gait.clip, cursor, &mut expected);
-                let input = ActorInput {
-                    speed: gait.speed_metres_per_second,
-                    gait_phase: cursor * TAU,
-                    ..ActorInput::default()
-                };
-                same_pose(doll.compose_pose(&input, &DollInput::default(), &mut scratch), expected.as_ref());
+                let input = CommonInput { speed: gait.speed_metres_per_second, ..CommonInput::default() };
+                let state = DollInput { gait_phase: cursor * TAU, ..DollInput::default() };
+                same_pose(doll.compose_pose(&input, &state, &mut scratch), expected.as_ref());
             }
             for pair in doll.clips.gaits.windows(2) {
                 let mut a = Pose { root: [0.0; 3], rot: &mut a };
@@ -87,19 +84,17 @@ fn authored_speeds_sample_their_own_clip_and_intermediate_speeds_share_one_phase
                 sample_clip(&pair[0].clip, cursor, &mut a);
                 sample_clip(&pair[1].clip, cursor, &mut b);
                 blend(a.as_ref(), b.as_ref(), 0.5, &mut expected);
-                let input = ActorInput {
-                    speed: pair[0].speed_metres_per_second.midpoint(pair[1].speed_metres_per_second),
-                    gait_phase: cursor * TAU,
-                    ..ActorInput::default()
-                };
-                same_pose(doll.compose_pose(&input, &DollInput::default(), &mut scratch), expected.as_ref());
+                let speed = pair[0].speed_metres_per_second.midpoint(pair[1].speed_metres_per_second);
+                let input = CommonInput { speed, ..CommonInput::default() };
+                let state = DollInput { gait_phase: cursor * TAU, ..DollInput::default() };
+                same_pose(doll.compose_pose(&input, &state, &mut scratch), expected.as_ref());
             }
         }
     });
 }
 
 /// The doll's pose for `input` and `doll`, as world transforms.
-fn posed(doll: &Doll<'_>, input: &ActorInput, state: &DollInput, scratch: &mut Scratch<'_>) -> Vec<BoneXform> {
+fn posed(doll: &Doll<'_>, input: &CommonInput, state: &DollInput, scratch: &mut Scratch<'_>) -> Vec<BoneXform> {
     let mut out = vec![BoneXform::IDENTITY; doll.rig.body.bones.len()];
     doll.compose(input, state, scratch, &mut out);
     out
@@ -108,21 +103,22 @@ fn posed(doll: &Doll<'_>, input: &ActorInput, state: &DollInput, scratch: &mut S
 #[test]
 fn off_the_ground_the_pose_fades_to_the_held_idle() {
     with_doll(|doll| {
-        assert!(doll.clips.rising.is_none() && doll.clips.falling.is_none(), "the shipped airborne roles hold");
+        assert!(doll.clips.rising.is_none() && doll.clips.falling.is_none(), "the player figure's airborne roles hold");
         let bones = doll.rig.body.bones.len();
         let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
         let mut scratch = Scratch::new(&block.arena(), bones, doll.rig.body.extents.len()).expect("scratch");
         let gait = doll.clips.gaits[0];
-        let moving = ActorInput { speed: gait.speed_metres_per_second, gait_phase: 1.0, ..ActorInput::default() };
-        let standing = ActorInput { speed: 0.0, ..moving.clone() };
+        let moving = CommonInput { speed: gait.speed_metres_per_second, ..CommonInput::default() };
+        let standing = CommonInput { speed: 0.0, ..moving };
+        let phased = DollInput { gait_phase: 1.0, ..DollInput::default() };
         let mut ground = vec![IDENTITY; bones];
         let mut ground = Pose { root: [0.0; 3], rot: &mut ground };
-        ground.copy_from(doll.compose_pose(&moving, &DollInput::default(), &mut scratch));
+        ground.copy_from(doll.compose_pose(&moving, &phased, &mut scratch));
         let mut idle = vec![IDENTITY; bones];
         let mut idle = Pose { root: [0.0; 3], rot: &mut idle };
-        idle.copy_from(doll.compose_pose(&standing, &DollInput::default(), &mut scratch));
+        idle.copy_from(doll.compose_pose(&standing, &phased, &mut scratch));
         for support in [Support::Rising, Support::Falling, Support::Grounded] {
-            let air = DollInput { support, stage_seconds: 0.2, airborne: 1.0, ..DollInput::default() };
+            let air = DollInput { support, stage_seconds: 0.2, airborne: 1.0, ..phased.clone() };
             same_pose(doll.compose_pose(&moving, &air, &mut scratch), idle.as_ref());
             let mut half = vec![IDENTITY; bones];
             let mut half = Pose { root: [0.0; 3], rot: &mut half };
@@ -139,14 +135,13 @@ fn the_lower_body_turns_about_the_root_and_the_counter_bone_keeps_the_body_above
         let body = &doll.rig.body;
         let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
         let mut scratch = Scratch::new(&block.arena(), body.bones.len(), body.extents.len()).expect("scratch");
-        let input =
-            ActorInput { speed: doll.clips.gaits[0].speed_metres_per_second, gait_phase: 2.0, ..ActorInput::default() };
+        let input = CommonInput { speed: doll.clips.gaits[0].speed_metres_per_second, ..CommonInput::default() };
+        let phased = DollInput { gait_phase: 2.0, ..DollInput::default() };
         let counter = doll.lower_body.counter_bone;
         let root = body.bones[counter].parent.expect("the root's child");
-        let straight = posed(&doll, &input, &DollInput::default(), &mut scratch);
-        let radians = doll.lower_body.most;
-        let turned =
-            posed(&doll, &input, &DollInput { lower_body_turn: radians, ..DollInput::default() }, &mut scratch);
+        let straight = posed(&doll, &input, &phased, &mut scratch);
+        let radians = doll.lower_body.yaw_limit;
+        let turned = posed(&doll, &input, &DollInput { lower_body_turn: radians, ..phased }, &mut scratch);
         let turn = rot_y(radians.to_degrees());
         let close = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
         assert!(close(&turned[root].r, &mul_mm(&turn, &straight[root].r)), "the root turns");

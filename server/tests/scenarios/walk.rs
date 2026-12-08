@@ -76,12 +76,8 @@ fn a_player_falls_to_the_ground_walks_and_is_stopped_by_a_wall() {
     let radius = f64::from(support::player_habitus().radius);
     let [vx, vy, vz] = voxel_of(&start.position);
     let wall_z = vz + 8;
-    // An edit is answered once the sim has applied it, so the wall stands when the loop ends.
-    for x in WALL_X.map(|at| vx + at) {
-        for y in WALL_Y.map(|at| vy + at) {
-            let _ = server.edit(VoxelPos::new(x, y, wall_z), support::lamp()).expect("the edit is allowed");
-        }
-    }
+    let wall: Vec<VoxelPos> = WALL_X.flat_map(|x| WALL_Y.map(move |y| VoxelPos::new(vx + x, vy + y, wall_z))).collect();
+    support::fill(&server, &wall, support::lamp());
 
     hold(&mut client, FORWARD, 75);
     let player = client.player();
@@ -114,11 +110,10 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
     // at the layer the player's feet are in.
     let [vx, vy, vz] = voxel_of(&start.position);
     let face = vz + 8;
-    for x in vx - LEDGE_SIDE..=vx + LEDGE_SIDE {
-        for z in face..face + LEDGE_DEPTH {
-            let _ = server.edit(VoxelPos::new(x, vy, z), support::lamp()).expect("the edit is allowed");
-        }
-    }
+    let ledge: Vec<VoxelPos> = (vx - LEDGE_SIDE..=vx + LEDGE_SIDE)
+        .flat_map(|x| (face..face + LEDGE_DEPTH).map(move |z| VoxelPos::new(x, vy, z)))
+        .collect();
+    support::fill(&server, &ledge, support::lamp());
 
     hold(&mut client, FORWARD, WALKING_TICKS);
     let player = client.player();

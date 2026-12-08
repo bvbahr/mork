@@ -28,7 +28,7 @@ pub fn read(path: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// The shipped player's configured doll figure, its roles and tuning; no production fallback is used by fixtures.
+/// The base set's player figure, its roles and tuning; no production fallback is used by fixtures.
 pub fn doll_figure() -> mork_core::content::FigureContent {
     use mork_core::content::{ActorsContent, Content, FiguresContent};
     let folder = mork_test_support::content::compiled("base");
