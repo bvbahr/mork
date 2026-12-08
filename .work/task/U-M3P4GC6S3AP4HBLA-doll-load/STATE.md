@@ -1,5 +1,4 @@
 ---
-awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -20,17 +19,20 @@ The core loads the player doll from the pinned release, and every kind's model r
 In: slice/avatar PLAN.md "Task 1: doll-load", its In list: B-PNP4AKH5PAA6JZVW widened to dolls (step 1, which may merge
 alone); the manifest placed beside the packs and every kind resolved from it; `skelly.body` pinned; the doll reference
 named; the rig reader, the eye, the motions reader and clip resolution behind a role map the caller hands in.
-Out: PLAN.md's Out list; the role map's source (step 7's map, pending the owner's doll-clips answer).
+In also: step 7's typed per-kind content map, approved on the avatar-inline sheet after sol-6 review, including schema
+and asset-resolution validation and removal of the hardcoded production map.
+Out: PLAN.md's Out list; playback layers and visual acceptance.
 
 ## Context & constraints
 - The lookup of a kind's model is the core's (`core/src/actors/manifest.rs#Manifest::resolve`), and the asset tool
   calls it at fetch: one way to find a model, read from the release's own manifest.
-- Steps 1 to 6 do not wait on doll-clips; step 7's map source does (A: `figures.json`, B: a table in code).
+- Step 7 uses typed Local figures content per the owner's avatar-inline approval. Before any authoritative server
+  posing consumes selection, it must become peer-shared and covered by the full digest (D-BRIC).
 - Tasks 1 and 2 merge together, so main never holds a loader nothing calls; step 1 merges alone.
 
 
 ## Next
-Held for owner approval of typed per-kind clip content after the inline debt investigation. Review sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/avatar.ask.json, question doll-clips-after-investigation. No map-source approval assumed. Work now runs inline; the earlier Opus quota is no longer a blocker.
+Implement approved typed per-kind figures content and load-time schema/asset validation; remove the production interim map. Source decision and scoped D-BRIC amendment approved on avatar-inline at 2026-12-08T17:44:07Z. Reuse loaders, keep Local strictly presentation-only and require full-digest shared selection before any authoritative posing consumes it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
