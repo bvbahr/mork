@@ -24,7 +24,7 @@ The assembled doll and loader are on main. Keep one actor table and one motion i
 
 
 ## Next
-Input increment at 94f1b5c is reviewed inline and CI-green on task/avatar-motion-inline, not merged. Continue with gait/airborne/turn playback once the doll-clips source is settled; review sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/avatar.ask.json, question doll-clips-after-investigation. Do not close this task on the stateless motion test: it still needs playback-state replicas, scripted idle/walk/run/jump and owner shots. Integrating this branch would be merge 3 of 3, requiring the overarching review.
+Priority 1: continue independent work now. Replace the stateless same-datagram replica claim with two separate Remotes/Table instances, decode identical snapshots through the real receive path, advance persistent presentation state, and cover actor lifecycle. Validate and review the increment for integration without closing locomotion; integration still needs the third-merge overarching review. The pending clip-source decision blocks choosing that source, not these tests or generic playback mechanisms.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
