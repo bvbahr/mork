@@ -36,11 +36,11 @@ typedef struct ActorsScene {
 bool actors_scene_possible(const Options *options);
 
 /* Loads the kinds into a content block, before any session that holds actors is sized, and makes
-   room for a crowd of `count` and `remotes` other players the server tells of, lit and fogged as
-   `view` says, which must outlive the scene. False, after saying why on stderr, when the content or
-   the core gives an error. */
+   room for a crowd of `count`, of `kind` (crowd.h), and `remotes` other players the server tells
+   of, lit and fogged as `view` says, which must outlive the scene. False, after saying why on
+   stderr, when the content or the core gives an error. */
 bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
-                       uint32_t remotes, const MorkViewSettings *view);
+                       uint32_t kind, uint32_t remotes, const MorkViewSettings *view);
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
