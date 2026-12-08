@@ -60,8 +60,10 @@ identity() {
     index=$(mktemp -d)
     trap 'rm -f "$index/index"; rmdir "$index"' EXIT
     # The throwaway index starts as a copy of the real one, so that the files git already knows are
-    # not hashed again, and only the changed ones are written to the repository.
-    cp "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null || true
+    # not hashed again, and only the changed ones are written to the repository. The copy keeps the
+    # index's time (-p): git trusts a file whose size and second match its entry unless the file is
+    # no older than the index, so a fresh time would hide a same-size edit made in the index's second.
+    cp -p "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null || true
     tree=$(
         export GIT_INDEX_FILE="$index"/index
         git -C "$here" add -A && git -C "$here" write-tree
