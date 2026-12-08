@@ -27,7 +27,7 @@ use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
-use mork_core::replica::MorkViewShape;
+use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::hash::chunk_hash;
@@ -149,19 +149,21 @@ pub struct ScriptedClient {
     applied_after: Vec<Duration>,
 }
 
-/// The view the client opens a session with: the session's spec, the chunk it looks from
+/// The view distance the client opens a session with: the session's spec, the chunk it looks from
 /// first, and how far from there it sees.
-pub fn client_view() -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
-    client_view_with(|_| {})
+pub fn client_view_distance() -> (MorkSessionSpec, ChunkPos, MorkViewDistance) {
+    client_view_distance_with(|_| {})
 }
 
-/// The client's view as `change` leaves its content.
-pub fn client_view_with(change: impl FnOnce(&mut ClientContent)) -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
+/// The client's view distance as `change` leaves its content.
+pub fn client_view_distance_with(
+    change: impl FnOnce(&mut ClientContent),
+) -> (MorkSessionSpec, ChunkPos, MorkViewDistance) {
     let mut client = ClientContent::load(&content_folder()).expect("the client content loads");
     change(&mut client);
     let spec = MorkSessionSpec { actors: 0, ..client.world.session() };
     let [x, y, z] = client.visit.centre;
-    (spec, ChunkPos::new(x, y, z), client.world.view.shape())
+    (spec, ChunkPos::new(x, y, z), client.world.view_distance.in_chunks())
 }
 
 /// What the content announces: what a scripted client is, and what a scripted server says.
@@ -360,8 +362,8 @@ impl ScriptedClient {
     }
 
     /// Says where the client looks from and how far.
-    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) {
-        assert_eq!(self.core().look_from(centre, shape), MorkResult::Ok, "the view fits the session");
+    pub fn look_from(&mut self, centre: ChunkPos, view_distance: MorkViewDistance) {
+        assert_eq!(self.core().look_from(centre, view_distance), MorkResult::Ok, "the view distance fits the session");
     }
 
     /// The chunk as the client holds it: its state, and the hash of the voxels it really holds.

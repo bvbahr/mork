@@ -98,13 +98,13 @@ frames_run() {
         *) echo "frames_run: '$frames_sync' is neither synced nor unsynced" >&2; exit 2 ;;
     esac
     # The visit ends in a shot, which is what makes the windowed client quit on its own, once its
-    # camera has flown content's views and shot each of them.
-    frames_views=$run_dir/$frames_name-views
-    rm -rf -- "$frames_views"
-    mkdir -p "$frames_views"
+    # camera has flown content's viewpoints and shot each of them.
+    frames_viewpoints=$run_dir/$frames_name-viewpoints
+    rm -rf -- "$frames_viewpoints"
+    mkdir -p "$frames_viewpoints"
     frames_status=0
     window_client "$frames_client_log" "$frames_guard" --ui-clicks trust --ticks "$frames_ticks" --shot "$run_dir/$frames_name.png" \
-        --view-shots "$frames_views" "$@" "$address" || frames_status=$?
+        --viewpoint-shots "$frames_viewpoints" "$@" "$address" || frames_status=$?
     if [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi

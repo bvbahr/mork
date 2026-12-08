@@ -206,7 +206,7 @@ mod tests {
         ("answers_in_flight", |content| content.capacity.answers_in_flight += 1),
         ("operator_requests", |content| content.capacity.operator_requests += 1),
         ("max_edited_chunks", |content| content.world.max_edited_chunks += 1),
-        ("view", |content| content.world.view_horizontal_m += CHUNK_EDGE_METRES),
+        ("view_distance", |content| content.world.view_distance_horizontal_m += CHUNK_EDGE_METRES),
         ("generation_threads", |content| content.world.generation_threads += 1),
     ];
 

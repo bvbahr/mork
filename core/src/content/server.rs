@@ -40,8 +40,9 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
-/// The farthest a view may reach: the world is this many metres tall (D-IBHNQ4KHH6FS5FEP).
-pub const MAX_VIEW_METRES: u32 = 1024;
+/// The farthest a view distance, the sim's hold or an actor's interest may reach: the world is this
+/// many metres tall (D-IBHNQ4KHH6FS5FEP).
+pub const MAX_DISTANCE_METRES: u32 = 1024;
 
 /// The fewest datagrams an outbox must hold: a tick sends its tick, its actors and its digests, and
 /// an edit another.
@@ -101,12 +102,12 @@ pub struct ServerWorldContent {
     pub terrain_seed: u64,
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
-    /// How far a client sees on the ground, in metres (D-CBCY4M2MH23FPM7A sets 128). Each client
-    /// may follow every chunk of that view, and one that asks for more is refused the extra
-    /// ones and stays connected.
-    pub view_horizontal_m: u32,
-    /// How far a client sees up and down, in metres (D-CBCY4M2MH23FPM7A sets 48).
-    pub view_vertical_m: u32,
+    /// The view distance on the ground: how far a client sees, in metres (D-CBCY4M2MH23FPM7A sets
+    /// 128). Each client may follow every chunk within it, and one that asks for more is refused
+    /// the extra ones and stays connected.
+    pub view_distance_horizontal_m: u32,
+    /// The view distance up and down, in metres (D-CBCY4M2MH23FPM7A sets 48).
+    pub view_distance_vertical_m: u32,
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
     pub generation_threads: u32,
@@ -122,13 +123,13 @@ pub struct ServerWorldContent {
     /// The most answers the sim starts in a tick. Each seated client may start an equal part of
     /// them; what is left is shared, round after round, among those that want more. So a lone
     /// client, or one joining among idle ones, may start all of them, as far as its answer slots
-    /// (`capacity.answers_in_flight`) allow; but players who open their views together would
-    /// otherwise start all of theirs in one tick, which the tick's budget does not hold.
+    /// (`capacity.answers_in_flight`) allow; but players who open their view distances together
+    /// would otherwise start all of theirs in one tick, which the tick's budget does not hold.
     pub answers_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
     /// How far around each player the sim holds the world resident for collision, in metres: whole
-    /// chunks, as the view's are. An actor moves only while all of them are held.
+    /// chunks, as the view distance's are. An actor moves only while all of them are held.
     /// The vertical reach must be more than `STEP_REACH_CHUNKS`: a player at a chunk's edge steps
     /// into the next, and ground that is only just the step's is never loaded ahead of it.
     pub sim_horizontal_m: u32,
@@ -152,11 +153,11 @@ impl ServerWorldContent {
         chunks_in_reach(self.sim_horizontal_m, self.sim_vertical_m)
     }
 
-    /// The chunks a client follows when it sees the whole view: a box of chunks around it, each
-    /// side reaching as many whole chunks as cover the view's metres, and the ring it keeps around
-    /// that. At least one, its own.
+    /// The chunks a client follows when it sees the whole view distance: a box of chunks around
+    /// it, each side reaching as many whole chunks as cover the view distance's metres, and the
+    /// ring it keeps around that. At least one, its own.
     pub fn max_subscriptions(&self) -> u32 {
-        chunks_in_reach(self.view_horizontal_m + KEPT_RING_METRES, self.view_vertical_m)
+        chunks_in_reach(self.view_distance_horizontal_m + KEPT_RING_METRES, self.view_distance_vertical_m)
     }
 
     /// How many chunks the sim holds each way around a player, horizontally and vertically.
@@ -165,10 +166,10 @@ impl ServerWorldContent {
         (reach(self.sim_horizontal_m), reach(self.sim_vertical_m))
     }
 
-    /// The columns a client follows when it sees the whole view: those of the chunks it keeps,
-    /// and the ring around them that the outermost chunks are lit from.
+    /// The columns a client follows when it sees the whole view distance: those of the chunks it
+    /// keeps, and the ring around them that the outermost chunks are lit from.
     pub fn max_column_subscriptions(&self) -> u32 {
-        columns_lighting(self.view_horizontal_m + KEPT_RING_METRES)
+        columns_lighting(self.view_distance_horizontal_m + KEPT_RING_METRES)
     }
 }
 
@@ -288,9 +289,9 @@ impl Content for ServerContent {
         between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
-        between("world.view_horizontal_m", world.view_horizontal_m, 0, MAX_VIEW_METRES)?;
-        between("world.view_vertical_m", world.view_vertical_m, 0, MAX_VIEW_METRES)?;
-        within("the view's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
+        between("world.view_distance_horizontal_m", world.view_distance_horizontal_m, 0, MAX_DISTANCE_METRES)?;
+        between("world.view_distance_vertical_m", world.view_distance_vertical_m, 0, MAX_DISTANCE_METRES)?;
+        within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.column_digests_per_tick", world.column_digests_per_tick, MAX_DIGESTS_PER_TICK)?;
@@ -298,8 +299,8 @@ impl Content for ServerContent {
         // Each seat's part of it is at least an answer, so no client waits on the others.
         between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
-        between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_VIEW_METRES)?;
-        between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_VIEW_METRES)?;
+        between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_DISTANCE_METRES)?;
+        between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_DISTANCE_METRES)?;
         let (_, vertical_reach) = world.sim_reach_chunks();
         if vertical_reach <= STEP_REACH_CHUNKS {
             return Err(format!(
@@ -316,12 +317,12 @@ impl Content for ServerContent {
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         between("world.load_ticks", world.load_ticks, 1, MAX_LOAD_TICKS)?;
-        between("world.interest_horizontal_m", world.interest_horizontal_m, 0, MAX_VIEW_METRES)?;
-        between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_VIEW_METRES)?;
+        between("world.interest_horizontal_m", world.interest_horizontal_m, 0, MAX_DISTANCE_METRES)?;
+        between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_DISTANCE_METRES)?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
-        between("players.spawn_height_m", players.spawn_height_m, 0, MAX_VIEW_METRES)?;
+        between("players.spawn_height_m", players.spawn_height_m, 0, MAX_DISTANCE_METRES)?;
         between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
         let last_x =
             i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
@@ -345,10 +346,10 @@ mod tests {
     use super::*;
     use crate::world::coords::CHUNK_EDGE_METRES;
 
-    fn world(edited: u32, view_m: u32, digests: u32, kbit: u32) -> String {
+    fn world(edited: u32, view_distance_m: u32, digests: u32, kbit: u32) -> String {
         format!(
-            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_horizontal_m": {view_m},
-                "view_vertical_m": 0,
+            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_distance_horizontal_m": {view_distance_m},
+                "view_distance_vertical_m": 0,
                 "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
                 "desk_requests_per_tick": 4, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
                 "sim_horizontal_m": 8, "sim_vertical_m": 16, "chunk_loads_per_tick": 4, "load_ticks": 2,
@@ -414,13 +415,13 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_view_is_followed_whole() {
+    fn the_shipped_view_distance_is_followed_whole() {
         let shipped = ServerContent::load(&shipped()).expect("the shipped server content loads");
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them.
         assert_eq!(shipped.world.max_subscriptions(), 35 * 35 * 13);
         assert_eq!(shipped.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
-        let near = ServerWorldContent { view_horizontal_m: 1, view_vertical_m: 0, ..shipped.world };
-        assert_eq!(near.max_subscriptions(), 25, "a view reaches whole chunks, and 1 m reaches into the next");
+        let near = ServerWorldContent { view_distance_horizontal_m: 1, view_distance_vertical_m: 0, ..shipped.world };
+        assert_eq!(near.max_subscriptions(), 25, "a view distance reaches whole chunks, and 1 m reaches into the next");
     }
 
     #[test]
@@ -432,8 +433,8 @@ mod tests {
         assert!(!checked(world(0, 1, 1, 1)));
         assert!(!checked(world(MAX_EDITED_CHUNKS + 1, 1, 1, 1)));
         assert!(checked(world(1, 0, 1, 1)), "a client may see only the chunk it stands in");
-        assert!(!checked(world(1, MAX_VIEW_METRES + 1, 1, 1)));
-        assert!(!checked(world(1, MAX_VIEW_METRES, 1, 1)), "257 by 257 chunks are more than a client follows");
+        assert!(!checked(world(1, MAX_DISTANCE_METRES + 1, 1, 1)));
+        assert!(!checked(world(1, MAX_DISTANCE_METRES, 1, 1)), "257 by 257 chunks are more than a client follows");
         assert!(!checked(world(1, 1, 0, 1)));
         assert!(!checked(world(1, 1, digests + 1, 1)));
         assert!(!checked(world(1, 1, 1, 0)));

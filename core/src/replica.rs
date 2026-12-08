@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
-use crate::content::{MAX_VIEW_CHANGES_PER_PUMP, MorkPumpLimits};
+use crate::content::{MAX_VIEW_DISTANCE_CHANGES_PER_PUMP, MorkPumpLimits};
 use crate::inbox::Parcel;
 use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
@@ -67,14 +67,14 @@ pub struct MorkWorldStats {
     pub chunks_wanted: u32,
     /// Chunks whose current state the client holds.
     pub chunks_resident: u32,
-    /// Chunks of the world within the view the client looks from, how many of them it holds, and
-    /// how many it has a mesh of as it holds them: all equal once what the view shows is there
-    /// to draw. Zero while it looks from nowhere.
-    pub view_chunks: u32,
-    pub view_resident: u32,
-    pub view_meshed: u32,
-    /// The same for the chunks of the view meshed voxel by voxel, the nearest: the ground a player
-    /// stands, walks and digs on, before the distance around it.
+    /// Chunks of the world within the view distance of the chunk the client looks from, how many
+    /// of them it holds, and how many it has a mesh of as it holds them: all equal once all within
+    /// the view distance is there to draw. Zero while it looks from nowhere.
+    pub view_distance_chunks: u32,
+    pub view_distance_resident: u32,
+    pub view_distance_meshed: u32,
+    /// The same for the chunks of the view distance meshed voxel by voxel, the nearest: the ground
+    /// a player stands, walks and digs on, before the distance around it.
     pub near_chunks: u32,
     pub near_resident: u32,
     pub near_meshed: u32,
@@ -195,25 +195,27 @@ struct Drawing {
     awaits_columns: bool,
 }
 
-/// What one chunk adds to the counts of what the view holds (`MorkWorldStats`), as last counted.
+/// What one chunk adds to the counts of what the view distance holds (`MorkWorldStats`), as last
+/// counted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Tally {
-    view_resident: u32,
-    view_meshed: u32,
+    view_distance_resident: u32,
+    view_distance_meshed: u32,
     near_resident: u32,
     near_meshed: u32,
 }
 
 impl Tally {
-    const NONE: Self = Self { view_resident: 0, view_meshed: 0, near_resident: 0, near_meshed: 0 };
+    const NONE: Self = Self { view_distance_resident: 0, view_distance_meshed: 0, near_resident: 0, near_meshed: 0 };
 
-    /// What the chunk at `pos` adds, held or not and meshed as it is held or not, to the counts of `view`.
-    fn of(view: &View, pos: ChunkPos, resident: bool, meshed: bool) -> Self {
-        let (seen, near) = (view.holds(pos), view.level(pos) == 0);
+    /// What the chunk at `pos` adds, held or not and meshed as it is held or not, to the counts of
+    /// `view_distance`.
+    fn of(view_distance: &ViewDistanceFrom, pos: ChunkPos, resident: bool, meshed: bool) -> Self {
+        let (seen, near) = (view_distance.holds(pos), view_distance.level(pos) == 0);
         let count = |part: bool, of: bool| u32::from(part && of);
         Self {
-            view_resident: count(seen, resident),
-            view_meshed: count(seen, meshed),
+            view_distance_resident: count(seen, resident),
+            view_distance_meshed: count(seen, meshed),
             near_resident: count(seen && near, resident),
             near_meshed: count(seen && near, meshed),
         }
@@ -221,8 +223,10 @@ impl Tally {
 
     /// Takes `before` out of `stats` and puts this in.
     fn replace_in(self, before: Self, stats: &mut MorkWorldStats) {
-        stats.view_resident = stats.view_resident - before.view_resident + self.view_resident;
-        stats.view_meshed = stats.view_meshed - before.view_meshed + self.view_meshed;
+        stats.view_distance_resident =
+            stats.view_distance_resident - before.view_distance_resident + self.view_distance_resident;
+        stats.view_distance_meshed =
+            stats.view_distance_meshed - before.view_distance_meshed + self.view_distance_meshed;
         stats.near_resident = stats.near_resident - before.near_resident + self.near_resident;
         stats.near_meshed = stats.near_meshed - before.near_meshed + self.near_meshed;
     }
@@ -350,8 +354,9 @@ struct Entry {
     /// The column records of the neighbouring chunk columns, by `light::neighbour_column`.
     columns: [u32; NEIGHBOUR_COLUMNS],
     drawing: Drawing,
-    /// What the chunk adds to the counts of what the view holds, and which of the views it was
-    /// counted in: a count of a view since moved from is in the counts no more.
+    /// What the chunk adds to the counts of what the view distance holds, and after which of its
+    /// moves it was counted: a count from before the view distance last moved is in the counts no
+    /// more.
     counted: Tally,
     counted_in: u32,
 }
@@ -413,18 +418,19 @@ pub enum WantError {
     QueueFull,
 }
 
-/// The view asked for is more than the session was sized to hold.
+/// The view distance asked for is more than the session was sized to hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooWide;
 
 /// `COARSE_LEVELS`, by the name the C API's header gives it.
 pub const MORK_COARSE_LEVELS: usize = COARSE_LEVELS;
 
-/// How far a client sees, in chunks each way from the one it looks from: a box, wider than it is
-/// tall, since the ground reaches farther than what lies above and below it (D-CBCY4M2MH23FPM7A).
+/// The view distance: how far a client sees, in chunks each way from the one it looks from: a box,
+/// wider than it is tall, since the ground reaches farther than what lies above and below it
+/// (D-CBCY4M2MH23FPM7A).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MorkViewShape {
+pub struct MorkViewDistance {
     pub horizontal: u32,
     pub vertical: u32,
     /// How many chunks out each step coarser begins, nearest first: a chunk farther than that
@@ -432,14 +438,14 @@ pub struct MorkViewShape {
     pub coarse_beyond: [u32; MORK_COARSE_LEVELS],
 }
 
-impl MorkViewShape {
-    /// A view that reaches `radius` chunks every way, all of it meshed voxel by voxel.
+impl MorkViewDistance {
+    /// A view distance that reaches `radius` chunks every way, all of it meshed voxel by voxel.
     pub const fn cube(radius: u32) -> Self {
         Self { horizontal: radius, vertical: radius, coarse_beyond: [u32::MAX; COARSE_LEVELS] }
     }
 
-    /// The chunks and the columns a session must have room for to hold the view; `None` past
-    /// what a count can say.
+    /// The chunks and the columns a session must have room for to hold the view distance; `None`
+    /// past what a count can say.
     fn room(self) -> Option<(u64, u64)> {
         let across = 2 * u64::from(self.horizontal) + 1;
         let tall = 2 * u64::from(self.vertical) + 1;
@@ -447,24 +453,27 @@ impl MorkViewShape {
     }
 }
 
-/// Where the client looks from and how far, and how far the window has come in following it.
+/// Where the client looks from and its view distance around it, and how far the walk of its chunks
+/// has come.
 #[derive(Clone, Copy)]
-struct View {
+struct ViewDistanceFrom {
     centre: ChunkPos,
-    /// How many chunks each way from the centre's the window reaches, on the ground and up and down.
+    /// How many chunks each way from the centre's the view distance reaches, on the ground and up
+    /// and down.
     horizontal: i32,
     vertical: i32,
     coarse_beyond: [u32; COARSE_LEVELS],
-    /// The chunks of the window that lie in the world, and those of them meshed voxel by voxel.
+    /// The chunks of the view distance that lie in the world, and those of them meshed voxel by
+    /// voxel.
     chunks: u32,
     near: u32,
-    /// The next chunk of the window to look at: its ring around the centre, and its place in the
-    /// part of the window that ring bounds.
+    /// The next chunk of the view distance to look at: its ring around the centre, and its place
+    /// in the part of the view distance that ring bounds.
     ring: i32,
     at: i32,
 }
 
-impl View {
+impl ViewDistanceFrom {
     /// How many chunks `pos` is from the centre: the ring around the centre it lies on.
     fn distance(&self, pos: ChunkPos) -> i32 {
         let ChunkPos { x, y, z } = self.centre;
@@ -494,11 +503,11 @@ impl View {
         (pos.x - x).abs().max((pos.z - z).abs()) <= self.horizontal && (pos.y - y).abs() <= self.vertical
     }
 
-    /// The window's chunks from where the walk of them stands, nearest ring first; it ends when
-    /// the window has been walked whole.
+    /// The view distance's chunks from where the walk of them stands, nearest ring first; it ends
+    /// when the view distance has been walked whole.
     fn next(&mut self) -> Option<ChunkPos> {
         while self.ring <= self.horizontal.max(self.vertical) {
-            // The ring's part of the window: no wider or taller than the window is.
+            // The ring's part of the view distance: no wider or taller than the view distance is.
             let (wide, tall) = (self.ring.min(self.horizontal), self.ring.min(self.vertical));
             let (across, up) = (2 * wide + 1, 2 * tall + 1);
             while self.at < across * across * up {
@@ -523,10 +532,10 @@ impl View {
     }
 }
 
-/// The farthest of the chunks offered, as many as it keeps, by their distance from a view, nearest
-/// of them first.
+/// The farthest of the chunks offered, as many as it keeps, by their distance from the chunk looked
+/// from, nearest of them first.
 struct Farthest {
-    chunks: [(i32, ChunkPos); MAX_VIEW_CHANGES_PER_PUMP as usize],
+    chunks: [(i32, ChunkPos); MAX_VIEW_DISTANCE_CHANGES_PER_PUMP as usize],
     keeps: usize,
     len: usize,
 }
@@ -534,8 +543,8 @@ struct Farthest {
 impl Farthest {
     /// Keeping at least one, and no more than there is room for.
     fn keeping(keeps: u32) -> Self {
-        let keeps = (keeps as usize).clamp(1, MAX_VIEW_CHANGES_PER_PUMP as usize);
-        Self { chunks: [(0, ChunkPos::new(0, 0, 0)); MAX_VIEW_CHANGES_PER_PUMP as usize], keeps, len: 0 }
+        let keeps = (keeps as usize).clamp(1, MAX_VIEW_DISTANCE_CHANGES_PER_PUMP as usize);
+        Self { chunks: [(0, ChunkPos::new(0, 0, 0)); MAX_VIEW_DISTANCE_CHANGES_PER_PUMP as usize], keeps, len: 0 }
     }
 
     fn offer(&mut self, distance: i32, pos: ChunkPos) {
@@ -642,12 +651,13 @@ pub struct Replica {
     terrain_seed: u64,
     tables: Tables<'static>,
     limits: MorkPumpLimits,
-    /// Where the client looks from, once it has said.
-    view: Option<View>,
-    /// How many times the view has moved, which names the view each entry was last counted in.
-    views: u32,
-    /// The entry looked at next once the view has moved, and how many are left to look at: each
-    /// is looked at once after the view last moved, a bounded few each pump.
+    /// Where the client looks from and its view distance, once it has said.
+    view_distance: Option<ViewDistanceFrom>,
+    /// How many times the view distance has moved, which names the move after which each entry was
+    /// last counted.
+    view_distance_moves: u32,
+    /// The entry looked at next once the view distance has moved, and how many are left to look
+    /// at: each is looked at once after the view distance last moved, a bounded few each pump.
     next_held_look: usize,
     held_looks_left: usize,
     /// The next of `meshing` to look at.
@@ -692,8 +702,8 @@ impl Replica {
             terrain_seed,
             tables,
             limits,
-            view: None,
-            views: 0,
+            view_distance: None,
+            view_distance_moves: 0,
             next_held_look: 0,
             held_looks_left: 0,
             next_to_mesh: 0,
@@ -705,36 +715,40 @@ impl Replica {
         }
     }
 
-    /// What the replica holds and has done. What the view holds is counted as chunks change, and
-    /// from none again over the pumps after the view moves, as each chunk is looked at: it is
-    /// never more than the view holds.
+    /// What the replica holds and has done. What the view distance holds is counted as chunks
+    /// change, and from none again over the pumps after the view distance moves, as each chunk is
+    /// looked at: it is never more than the view distance holds.
     pub fn stats(&self) -> MorkWorldStats {
-        let (view_chunks, near_chunks) = self.view.map_or((0, 0), |view| (view.chunks, view.near));
+        let (view_distance_chunks, near_chunks) =
+            self.view_distance.map_or((0, 0), |view_distance| (view_distance.chunks, view_distance.near));
         MorkWorldStats {
             pages_live: u32::try_from(self.tables.pages.live_count()).expect("pages are u32"),
-            view_chunks,
+            view_distance_chunks,
             near_chunks,
             ..self.stats
         }
     }
 
-    /// Counts the chunk of the entry at `index` anew in what the view holds: none for an entry
-    /// that is no chunk's.
+    /// Counts the chunk of the entry at `index` anew in what the view distance holds: none for an
+    /// entry that is no chunk's.
     fn recount(&mut self, index: usize) {
         let entry = &self.tables.entries[index];
-        let now = match (self.view, self.tables.places[index]) {
-            (Some(view), Some(pos)) => {
+        let now = match (self.view_distance, self.tables.places[index]) {
+            (Some(view_distance), Some(pos)) => {
                 let meshed = entry
                     .resident
                     .is_some_and(|held| entry.drawing.mesh.is_some_and(|mesh| mesh.version == held.state.version));
-                Tally::of(&view, pos, entry.resident.is_some(), meshed)
+                Tally::of(&view_distance, pos, entry.resident.is_some(), meshed)
             }
             _ => Tally::NONE,
         };
         let entry = &mut self.tables.entries[index];
         let before = std::mem::replace(&mut entry.counted, now);
-        let before =
-            if std::mem::replace(&mut entry.counted_in, self.views) == self.views { before } else { Tally::NONE };
+        let before = if std::mem::replace(&mut entry.counted_in, self.view_distance_moves) == self.view_distance_moves {
+            before
+        } else {
+            Tally::NONE
+        };
         now.replace_in(before, &mut self.stats);
     }
 
@@ -839,54 +853,57 @@ impl Replica {
     /// Says where the client looks from, and how many chunks each way it sees: the window follows,
     /// a bounded part of the way each pump. A client that looks from somewhere leaves wanting and
     /// letting go to the replica.
-    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) -> Result<(), TooWide> {
-        let fits = shape.room().is_some_and(|(chunks, columns)| {
+    pub fn look_from(&mut self, centre: ChunkPos, view_distance: MorkViewDistance) -> Result<(), TooWide> {
+        let fits = view_distance.room().is_some_and(|(chunks, columns)| {
             chunks <= self.tables.entries.len() as u64 && columns <= self.tables.columns.len() as u64
         });
         let reach = |chunks: u32| i32::try_from(chunks).ok().filter(|_| fits).ok_or(TooWide);
-        let (horizontal, vertical) = (reach(shape.horizontal)?, reach(shape.vertical)?);
-        let coarse_beyond = shape.coarse_beyond;
-        if self.view.is_some_and(|view| {
-            (view.centre, view.horizontal, view.vertical, view.coarse_beyond)
+        let (horizontal, vertical) = (reach(view_distance.horizontal)?, reach(view_distance.vertical)?);
+        let coarse_beyond = view_distance.coarse_beyond;
+        if self.view_distance.is_some_and(|from| {
+            (from.centre, from.horizontal, from.vertical, from.coarse_beyond)
                 == (centre, horizontal, vertical, coarse_beyond)
         }) {
             return Ok(());
         }
-        // The level-0 part of the view is the box its first distance bounds.
+        // The level-0 part of the view distance is the box its first coarse distance bounds.
         let near = |reach: i32| reach.min(i32::try_from(coarse_beyond[0]).unwrap_or(i32::MAX));
         let chunks = centre.chunks_in_world_around(horizontal, vertical);
         let near = centre.chunks_in_world_around(near(horizontal), near(vertical));
-        self.view = Some(View { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0 });
-        // Each entry's count is of the view moved from until it is looked at.
-        self.views = self.views.wrapping_add(1);
+        self.view_distance =
+            Some(ViewDistanceFrom { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0 });
+        // Each entry's count is of the view distance moved from until it is looked at.
+        self.view_distance_moves = self.view_distance_moves.wrapping_add(1);
         let stats = &mut self.stats;
-        (stats.view_resident, stats.view_meshed, stats.near_resident, stats.near_meshed) = (0, 0, 0, 0);
+        (stats.view_distance_resident, stats.view_distance_meshed, stats.near_resident, stats.near_meshed) =
+            (0, 0, 0, 0);
         self.held_looks_left = self.tables.entries.len();
         Ok(())
     }
 
-    /// Looks at the next of the chunks held since the view moved, as many as a pump may: each is
-    /// meshed at the level the view keeps it at, and counted in what the view holds.
+    /// Looks at the next of the chunks held since the view distance moved, as many as a pump may:
+    /// each is meshed at the level the view distance keeps it at, and counted in what it holds.
     fn look_again(&mut self) {
-        let Some(view) = self.view else { return };
+        let Some(view_distance) = self.view_distance else { return };
         let looks = self.held_looks_left.min(self.limits.held_looks as usize);
         for _ in 0..looks {
             let index = self.next_held_look;
             self.next_held_look = (index + 1) % self.tables.entries.len();
             if self.tables.places[index].is_some() {
-                self.relevel(&view, index);
+                self.relevel(&view_distance, index);
                 self.recount(index);
             }
         }
         self.held_looks_left -= looks;
     }
 
-    /// The chunk at `index` is due a mesh if its mesh is of another level than `view` keeps it at.
-    /// Its neighbours keep theirs, as no mesh depends on how coarse the chunks around it are drawn.
-    fn relevel(&mut self, view: &View, index: usize) {
+    /// The chunk at `index` is due a mesh if its mesh is of another level than `view_distance`
+    /// keeps it at. Its neighbours keep theirs, as no mesh depends on how coarse the chunks around
+    /// it are drawn.
+    fn relevel(&mut self, view_distance: &ViewDistanceFrom, index: usize) {
         let entry = &self.tables.entries[index];
         let drawing = entry.drawing;
-        if entry.resident.is_none() || drawing.level == view.level_keeping(entry.pos, drawing.level) {
+        if entry.resident.is_none() || drawing.level == view_distance.level_keeping(entry.pos, drawing.level) {
             return;
         }
         // A chunk none of whose voxels shows a face shows none coarser either.
@@ -899,14 +916,14 @@ impl Replica {
         }
     }
 
-    /// Takes the window a bounded step towards the view: wants the nearest chunks of it not yet
-    /// wanted, and makes room for them by letting go the chunk farthest outside it.
-    fn follow_view(&mut self) {
-        let Some(mut view) = self.view else { return };
+    /// Takes the window a bounded step towards the view distance: wants the nearest chunks of it
+    /// not yet wanted, and makes room for them by letting go the chunk farthest outside it.
+    fn follow_view_distance(&mut self) {
+        let Some(mut view_distance) = self.view_distance else { return };
         let (mut changes, mut looks) = (0, 0);
         let mut outside = None;
-        while changes < self.limits.view_changes && looks < self.limits.view_looks {
-            let Some(pos) = view.next() else { break };
+        while changes < self.limits.view_distance_changes && looks < self.limits.view_distance_looks {
+            let Some(pos) = view_distance.next() else { break };
             looks += 1;
             if !pos.in_world() || self.entry_of(pos).is_some() {
                 continue;
@@ -914,7 +931,7 @@ impl Replica {
             match self.want(pos) {
                 Ok(()) => changes += 1,
                 Err(WantError::Full) => {
-                    view.back();
+                    view_distance.back();
                     // Records on their way to being free make the room without another chunk let go.
                     let room_is_coming = !self.tables.free_entries.is_empty()
                         && self.tables.free_columns.len() + self.dying_columns >= NEIGHBOUR_COLUMNS;
@@ -923,7 +940,7 @@ impl Replica {
                     }
                     // Nothing comes outside the window while it is followed, so one look finds
                     // all the chunks this pump may let go.
-                    let outside = outside.get_or_insert_with(|| self.farthest_outside(&view));
+                    let outside = outside.get_or_insert_with(|| self.farthest_outside(&view_distance));
                     let Some(farthest) = outside.pop() else { break };
                     if self.unwant(farthest).is_err() {
                         break;
@@ -931,19 +948,19 @@ impl Replica {
                     changes += 1;
                 }
                 Err(WantError::QueueFull | WantError::OutOfWorld) => {
-                    view.back();
+                    view_distance.back();
                     break;
                 }
             }
         }
-        self.view = Some(view);
+        self.view_distance = Some(view_distance);
     }
 
-    /// The wanted chunks farthest outside the view's window, as many as a pump may let go.
-    fn farthest_outside(&self, view: &View) -> Farthest {
-        let mut farthest = Farthest::keeping(self.limits.view_changes);
-        for &pos in self.tables.places.iter().flatten().filter(|&&pos| !view.holds(pos)) {
-            farthest.offer(view.distance(pos), pos);
+    /// The wanted chunks farthest outside the view distance, as many as a pump may let go.
+    fn farthest_outside(&self, view_distance: &ViewDistanceFrom) -> Farthest {
+        let mut farthest = Farthest::keeping(self.limits.view_distance_changes);
+        for &pos in self.tables.places.iter().flatten().filter(|&&pos| !view_distance.holds(pos)) {
+            farthest.offer(view_distance.distance(pos), pos);
         }
         farthest
     }
@@ -1411,8 +1428,8 @@ impl Replica {
         true
     }
 
-    /// Takes what the workers have finished, tries again what found no room, follows the view and
-    /// meshes what is due, each as far as a pump may.
+    /// Takes what the workers have finished, tries again what found no room, follows the view
+    /// distance and meshes what is due, each as far as a pump may.
     pub fn advance(&mut self) {
         for _ in 0..self.limits.completions {
             let Some(task) = self.pool.next_done() else { break };
@@ -1424,7 +1441,7 @@ impl Replica {
         }
         self.try_again();
         self.wake_out_of_pages();
-        self.follow_view();
+        self.follow_view_distance();
         self.look_again();
         self.mesh_listed();
     }
@@ -1522,9 +1539,9 @@ impl Replica {
                 .flatten()
                 .map_or(NO_SLOT, |held| held.slot)
         });
-        let level = self.view.map_or(0, |view| match entry.drawing.mesh {
-            Some(_) => view.level_keeping(entry.pos, entry.drawing.level),
-            None => view.level(entry.pos),
+        let level = self.view_distance.map_or(0, |view_distance| match entry.drawing.mesh {
+            Some(_) => view_distance.level_keeping(entry.pos, entry.drawing.level),
+            None => view_distance.level(entry.pos),
         });
         let job = MeshJob {
             pos: entry.pos,
@@ -1660,7 +1677,7 @@ impl Replica {
         let relit = (!changed.is_none())
             .then(|| (changed.lowest.saturating_sub(reach) >> SHIFT, changed.highest.saturating_add(reach) >> SHIFT));
         // Looked up where they can be rather than looked for among all the entries, which is the
-        // whole view: a join tops every column of it.
+        // whole view distance: a join tops every column of it.
         let Column { pos, lit, .. } = self.tables.columns[column as usize];
         for c in 0..NEIGHBOUR_COLUMNS {
             let [dx, dz] = neighbour_column_offset(c);
@@ -1808,7 +1825,7 @@ mod tests {
     }
 
     /// Room for a window that reaches one chunk each way, with three chunks kept behind it.
-    const VIEW_SPEC: MorkSessionSpec =
+    const VIEW_DISTANCE_SPEC: MorkSessionSpec =
         MorkSessionSpec { resident_chunks: 30, spare_slots: 1, actors: 0, columns: 30, mesh_pages: 8 };
 
     fn replica_of(spec: &MorkSessionSpec) -> Replica {
@@ -2055,14 +2072,14 @@ mod tests {
     }
 
     #[test]
-    fn the_view_counts_what_it_holds_a_bounded_few_chunks_a_pump_after_it_moves() {
-        let mut replica = replica_of(&VIEW_SPEC);
+    fn the_view_distance_counts_what_it_holds_a_bounded_few_chunks_a_pump_after_it_moves() {
+        let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
         replica.limits.held_looks = 2;
         hold(&mut replica, 0, 0, &[-1, 0, 1]);
-        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
-        assert_eq!(replica.stats().view_resident, 0, "moving the view looks at no chunk");
+        replica.look_from(ORIGIN, MorkViewDistance::cube(1)).expect("the view distance fits");
+        assert_eq!(replica.stats().view_distance_resident, 0, "moving the view distance looks at no chunk");
         let mut pumps = 0;
-        while replica.stats().view_resident < 3 {
+        while replica.stats().view_distance_resident < 3 {
             replica.advance();
             pumps += 1;
         }
@@ -2071,8 +2088,8 @@ mod tests {
         for _ in 0..rest {
             replica.advance();
         }
-        assert_eq!(replica.held_looks_left, 0, "each entry is looked at once after the view moved");
-        assert_eq!((replica.stats().view_resident, replica.stats().near_resident), (3, 3));
+        assert_eq!(replica.held_looks_left, 0, "each entry is looked at once after the view distance moved");
+        assert_eq!((replica.stats().view_distance_resident, replica.stats().near_resident), (3, 3));
     }
 
     const ORIGIN: ChunkPos = ChunkPos::new(0, 0, 0);
@@ -2144,13 +2161,13 @@ mod tests {
         assert!(entry.refused.is_none() && entry.inflight.is_some(), "the chunk is being built");
     }
 
-    /// A view from (5, 0, -5) that has not been walked.
-    fn view_of(shape: MorkViewShape) -> View {
-        View {
+    /// A view distance from (5, 0, -5) that has not been walked.
+    fn view_distance_of(chunks: MorkViewDistance) -> ViewDistanceFrom {
+        ViewDistanceFrom {
             centre: ChunkPos::new(5, 0, -5),
-            horizontal: shape.horizontal.cast_signed(),
-            vertical: shape.vertical.cast_signed(),
-            coarse_beyond: shape.coarse_beyond,
+            horizontal: chunks.horizontal.cast_signed(),
+            vertical: chunks.vertical.cast_signed(),
+            coarse_beyond: chunks.coarse_beyond,
             chunks: 0,
             near: 0,
             ring: 0,
@@ -2160,20 +2177,24 @@ mod tests {
 
     #[test]
     fn a_chunk_is_meshed_coarser_the_farther_it_is_from_the_view() {
-        let view = view_of(MorkViewShape { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
-        let level = |x: i32, y: i32, z: i32| view.level(ChunkPos::new(5 + x, y, z - 5));
+        let view_distance = view_distance_of(MorkViewDistance { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
+        let level = |x: i32, y: i32, z: i32| view_distance.level(ChunkPos::new(5 + x, y, z - 5));
         assert_eq!(
             (level(0, 0, 0), level(2, -2, 2), level(-3, 0, 0), level(0, 0, 5), level(1, 0, -6)),
             (0, 0, 1, 1, 2)
         );
-        let fine = view_of(MorkViewShape::cube(8));
-        assert_eq!(fine.level(ChunkPos::new(13, 8, 3)), 0, "a view that names no distance is meshed voxel by voxel");
+        let fine = view_distance_of(MorkViewDistance::cube(8));
+        assert_eq!(
+            fine.level(ChunkPos::new(13, 8, 3)),
+            0,
+            "a view distance that names no distance is meshed voxel by voxel"
+        );
     }
 
     #[test]
     fn a_chunk_keeps_its_level_until_it_is_a_whole_chunk_past_the_border() {
-        let view = view_of(MorkViewShape { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
-        let keeping = |x: i32, drawn: u8| view.level_keeping(ChunkPos::new(5 + x, 0, -5), drawn);
+        let view_distance = view_distance_of(MorkViewDistance { horizontal: 8, vertical: 2, coarse_beyond: [2, 5] });
+        let keeping = |x: i32, drawn: u8| view_distance.level_keeping(ChunkPos::new(5 + x, 0, -5), drawn);
         assert_eq!((keeping(3, 0), keeping(4, 0)), (0, 1), "the first ring coarser keeps a fine mesh, the next not");
         assert_eq!((keeping(2, 1), keeping(1, 1)), (1, 0), "and the last ring finer a coarse one");
         assert_eq!((keeping(0, 2), keeping(6, 0), keeping(6, 2)), (0, 2, 2), "a level two away is never kept");
@@ -2181,33 +2202,35 @@ mod tests {
 
     #[test]
     fn a_view_is_walked_from_its_centre_out() {
-        let mut view = view_of(MorkViewShape::cube(1));
-        assert_eq!(view.next(), Some(view.centre));
-        let first = view.next();
-        view.back();
-        assert_eq!(view.next(), first, "the chunk gone back to is given again");
-        let ring: Vec<_> = first.into_iter().chain(std::iter::from_fn(|| view.next())).collect();
+        let mut view_distance = view_distance_of(MorkViewDistance::cube(1));
+        assert_eq!(view_distance.next(), Some(view_distance.centre));
+        let first = view_distance.next();
+        view_distance.back();
+        assert_eq!(view_distance.next(), first, "the chunk gone back to is given again");
+        let ring: Vec<_> = first.into_iter().chain(std::iter::from_fn(|| view_distance.next())).collect();
         assert_eq!(ring.len(), 26);
-        assert!(ring.iter().all(|&pos| view.distance(pos) == 1));
-        assert_eq!(view.next(), None, "the walk stays ended");
+        assert!(ring.iter().all(|&pos| view_distance.distance(pos) == 1));
+        assert_eq!(view_distance.next(), None, "the walk stays ended");
     }
 
     #[test]
     fn a_view_of_any_shape_is_walked_whole_and_no_further() {
         for (horizontal, vertical) in [(3, 1), (1, 3), (4, 4)] {
-            let mut view = view_of(MorkViewShape { horizontal, vertical, ..MorkViewShape::cube(0) });
-            let walked: Vec<_> = std::iter::from_fn(|| view.next()).collect();
+            let mut view_distance =
+                view_distance_of(MorkViewDistance { horizontal, vertical, ..MorkViewDistance::cube(0) });
+            let walked: Vec<_> = std::iter::from_fn(|| view_distance.next()).collect();
             let (across, up) = (2 * horizontal as usize + 1, 2 * vertical as usize + 1);
             assert_eq!(walked.len(), across * across * up);
-            assert!(walked.iter().all(|&pos| view.holds(pos)));
-            assert!(walked.is_sorted_by_key(|&pos| view.distance(pos)), "nearest ring first");
+            assert!(walked.iter().all(|&pos| view_distance.holds(pos)));
+            assert!(walked.is_sorted_by_key(|&pos| view_distance.distance(pos)), "nearest ring first");
             let mut once = walked.clone();
             once.sort();
             once.dedup();
             assert_eq!(once.len(), walked.len(), "no chunk is walked twice");
         }
-        let view = view_of(MorkViewShape { horizontal: 3, vertical: 1, ..MorkViewShape::cube(0) });
-        assert!(!view.holds(ChunkPos::new(5, 2, -5)) && view.holds(ChunkPos::new(8, 1, -8)));
+        let view_distance =
+            view_distance_of(MorkViewDistance { horizontal: 3, vertical: 1, ..MorkViewDistance::cube(0) });
+        assert!(!view_distance.holds(ChunkPos::new(5, 2, -5)) && view_distance.holds(ChunkPos::new(8, 1, -8)));
     }
 
     fn wanted(replica: &Replica) -> Vec<ChunkPos> {
@@ -2228,61 +2251,72 @@ mod tests {
     }
 
     #[test]
-    fn the_window_follows_the_view_and_lets_go_the_farthest_when_it_is_out_of_room() {
-        let mut replica = replica_of(&VIEW_SPEC);
-        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
+    fn the_window_follows_the_view_distance_and_lets_go_the_farthest_when_it_is_out_of_room() {
+        let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
+        replica.look_from(ORIGIN, MorkViewDistance::cube(1)).expect("the view distance fits");
         replica.advance();
         assert_eq!(wanted(&replica), cube(ORIGIN, 1));
-        assert_eq!(replica.stats().view_chunks, 27);
+        assert_eq!(replica.stats().view_distance_chunks, 27);
 
         // A step along x: nine chunks come into the window, and three entries are free for them.
         let stepped = ChunkPos::new(1, 0, 0);
-        replica.look_from(stepped, MorkViewShape::cube(1)).expect("the view fits");
+        replica.look_from(stepped, MorkViewDistance::cube(1)).expect("the view distance fits");
         replica.advance();
         let held = wanted(&replica);
         assert!(cube(stepped, 1).iter().all(|pos| held.contains(pos)), "the window is wanted whole");
-        assert_eq!(held.len(), VIEW_SPEC.resident_chunks as usize, "what room there is beyond it is chunks kept");
+        assert_eq!(
+            held.len(),
+            VIEW_DISTANCE_SPEC.resident_chunks as usize,
+            "what room there is beyond it is chunks kept"
+        );
         assert_eq!(replica.stats().chunks_let_go, 6);
         assert!(held.iter().all(|pos| (-1..=2).contains(&pos.x)));
 
         // Back again: the chunks kept are still there, and only what the room needs is let go.
-        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
+        replica.look_from(ORIGIN, MorkViewDistance::cube(1)).expect("the view distance fits");
         replica.advance();
         assert!(cube(ORIGIN, 1).iter().all(|pos| wanted(&replica).contains(pos)));
         assert_eq!(replica.stats().chunks_let_go, 12);
     }
 
     #[test]
-    fn a_view_at_the_worlds_floor_wants_only_what_is_in_the_world() {
-        let mut replica = replica_of(&VIEW_SPEC);
+    fn a_view_distance_at_the_worlds_floor_wants_only_what_is_in_the_world() {
+        let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
         replica
-            .look_from(crate::world::VoxelPos::new(0, crate::world::coords::MIN_Y, 0).chunk(), MorkViewShape::cube(1))
-            .expect("the view fits");
+            .look_from(
+                crate::world::VoxelPos::new(0, crate::world::coords::MIN_Y, 0).chunk(),
+                MorkViewDistance::cube(1),
+            )
+            .expect("the view distance fits");
         replica.advance();
-        assert_eq!((replica.stats().view_chunks, replica.stats().chunks_wanted), (18, 18));
+        assert_eq!((replica.stats().view_distance_chunks, replica.stats().chunks_wanted), (18, 18));
     }
 
     #[test]
-    fn the_near_view_is_the_part_of_the_view_meshed_voxel_by_voxel() {
-        let mut replica = replica_of(&VIEW_SPEC);
-        let shape = MorkViewShape { coarse_beyond: [0, 1], ..MorkViewShape::cube(1) };
-        replica.look_from(ORIGIN, shape).expect("the view fits");
-        assert_eq!((replica.stats().view_chunks, replica.stats().near_chunks), (27, 1));
-        replica.look_from(ORIGIN, MorkViewShape::cube(1)).expect("the view fits");
-        assert_eq!(replica.stats().near_chunks, 27, "a view that names no distance is near throughout");
+    fn the_near_view_is_the_part_of_the_view_distance_meshed_voxel_by_voxel() {
+        let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
+        let near_one = MorkViewDistance { coarse_beyond: [0, 1], ..MorkViewDistance::cube(1) };
+        replica.look_from(ORIGIN, near_one).expect("the view distance fits");
+        assert_eq!((replica.stats().view_distance_chunks, replica.stats().near_chunks), (27, 1));
+        replica.look_from(ORIGIN, MorkViewDistance::cube(1)).expect("the view distance fits");
+        assert_eq!(replica.stats().near_chunks, 27, "a view distance that names no distance is near throughout");
     }
 
     #[test]
-    fn a_view_wider_than_the_session_is_refused() {
+    fn a_view_distance_wider_than_the_session_is_refused() {
         let mut replica = replica();
-        assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "27 chunks do not fit 12");
-        assert_eq!(replica.look_from(ORIGIN, MorkViewShape::cube(0)), Ok(()));
-        let mut flat = replica_of(&MorkSessionSpec { resident_chunks: 9, ..VIEW_SPEC });
-        let flat_view = MorkViewShape { horizontal: 1, vertical: 0, ..MorkViewShape::cube(0) };
-        assert_eq!(flat.look_from(ORIGIN, flat_view), Ok(()), "9 chunks fit 9");
-        assert_eq!(flat.look_from(ORIGIN, MorkViewShape::cube(u32::MAX)), Err(TooWide));
-        let mut narrow = replica_of(&MorkSessionSpec { columns: 24, ..VIEW_SPEC });
-        assert_eq!(narrow.look_from(ORIGIN, MorkViewShape::cube(1)), Err(TooWide), "the window is lit from 25 columns");
+        assert_eq!(replica.look_from(ORIGIN, MorkViewDistance::cube(1)), Err(TooWide), "27 chunks do not fit 12");
+        assert_eq!(replica.look_from(ORIGIN, MorkViewDistance::cube(0)), Ok(()));
+        let mut flat = replica_of(&MorkSessionSpec { resident_chunks: 9, ..VIEW_DISTANCE_SPEC });
+        let flat_view_distance = MorkViewDistance { horizontal: 1, vertical: 0, ..MorkViewDistance::cube(0) };
+        assert_eq!(flat.look_from(ORIGIN, flat_view_distance), Ok(()), "9 chunks fit 9");
+        assert_eq!(flat.look_from(ORIGIN, MorkViewDistance::cube(u32::MAX)), Err(TooWide));
+        let mut narrow = replica_of(&MorkSessionSpec { columns: 24, ..VIEW_DISTANCE_SPEC });
+        assert_eq!(
+            narrow.look_from(ORIGIN, MorkViewDistance::cube(1)),
+            Err(TooWide),
+            "the window is lit from 25 columns"
+        );
     }
 
     /// Advances until `done`, while a worker serves the replica's jobs.
@@ -2449,7 +2483,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_is_meshed_again_when_the_view_gives_it_another_level() {
+    fn a_chunk_is_meshed_again_when_the_view_distance_gives_it_another_level() {
         clock::start();
         let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
@@ -2476,15 +2510,15 @@ mod tests {
         };
         let fine = drawn_at(&mut replica, 0);
 
-        // Views of one chunk, away from the one held, which there is room to keep. None is of a
-        // chunk next to it, which it would wait for before it is meshed.
-        let far = MorkViewShape { coarse_beyond: [1, 3], ..MorkViewShape::cube(0) };
-        replica.look_from(ChunkPos::new(4, 0, 0), far).expect("the view fits");
+        // View distances of one chunk, away from the one held, which there is room to keep. None is
+        // of a chunk next to it, which it would wait for before it is meshed.
+        let far = MorkViewDistance { coarse_beyond: [1, 3], ..MorkViewDistance::cube(0) };
+        replica.look_from(ChunkPos::new(4, 0, 0), far).expect("the view distance fits");
         let coarsest = drawn_at(&mut replica, 2);
-        replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view fits");
+        replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view distance fits");
         let coarse = drawn_at(&mut replica, 1);
         assert!(0 < coarsest && coarsest < coarse && coarse < fine, "{coarsest} {coarse} {fine} quads");
-        replica.look_from(ORIGIN, far).expect("the view fits");
+        replica.look_from(ORIGIN, far).expect("the view distance fits");
         assert_eq!(drawn_at(&mut replica, 0), fine, "looked from again, it is drawn voxel by voxel");
 
         pool.stop();
@@ -2542,19 +2576,21 @@ mod tests {
             let index = u16::try_from(index).expect("a chunk's voxel");
             replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, block: 1, hash }));
         };
-        // Drawn at each level in turn, from views of one chunk away from the one held.
-        let far = MorkViewShape { coarse_beyond: [1, 3], ..MorkViewShape::cube(0) };
+        // Drawn at each level in turn, from view distances of one chunk away from the one held.
+        let far = MorkViewDistance { coarse_beyond: [1, 3], ..MorkViewDistance::cube(0) };
         let anew = |replica: &mut Replica, level: u8, version: u32| {
-            let (other, view) = if level == 0 { (2, ChunkPos::new(4, 0, 0)) } else { (0, ORIGIN) };
-            replica.look_from(view, far).expect("the view fits");
+            let (other, centre) = if level == 0 { (2, ChunkPos::new(4, 0, 0)) } else { (0, ORIGIN) };
+            replica.look_from(centre, far).expect("the view distance fits");
             drawn_at(replica, other, version);
-            replica.look_from(if level == 0 { ORIGIN } else { ChunkPos::new(4, 0, 0) }, far).expect("the view fits");
+            replica
+                .look_from(if level == 0 { ORIGIN } else { ChunkPos::new(4, 0, 0) }, far)
+                .expect("the view distance fits");
             drawn_at(replica, level, version)
         };
         let fine = drawn_at(&mut replica, 0, 0);
 
         // At the border of the first coarse level, where a chunk drawn voxel by voxel stays so.
-        replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view fits");
+        replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view distance fits");
         place(&mut replica, 1, &|blocks, index| {
             let (x, y, z) = local_xyz(index);
             blocks[index] == AIR && y > 0 && blocks[local_index(x, y - 1, z)] != AIR
@@ -2564,7 +2600,7 @@ mod tests {
         assert_eq!(edited, anew(&mut replica, 0, 1), "at the border");
 
         // In a chunk drawn at the coarsest level, in a cell that was all air.
-        replica.look_from(ChunkPos::new(4, 0, 0), far).expect("the view fits");
+        replica.look_from(ChunkPos::new(4, 0, 0), far).expect("the view distance fits");
         let coarsest = drawn_at(&mut replica, 2, 1);
         let cell = 1 << 2;
         place(&mut replica, 2, &|blocks, index| {

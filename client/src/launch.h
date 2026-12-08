@@ -25,10 +25,10 @@ typedef struct Options {
     const char *crash_log;
     /* Written by the windowed client once the visit is done; nullptr for none. */
     const char *shot_path;
-    /* The folder the windowed client writes each content view's shot to, as `<view>.png`, as its
-       camera holds the view; nullptr for none. A client asked for them flies every view before
-       it quits. */
-    const char *view_shots_dir;
+    /* The folder the windowed client writes each content viewpoint's shot to, as `<viewpoint>.png`,
+       as its camera holds the viewpoint; nullptr for none. A client asked for them flies every
+       viewpoint before it quits. */
+    const char *viewpoint_shots_dir;
     /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, comma
        separated and in order, each once such a button is up: the scenarios play the player's part
        with it. Nullptr for none. */

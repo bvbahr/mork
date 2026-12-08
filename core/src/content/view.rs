@@ -1,28 +1,30 @@
 use serde::Deserialize;
 
-use super::{Content, Local, MAX_VIEW_METRES, MAX_WINDOW_EDGE, WindowContent, between, within};
+use super::{Content, Local, MAX_DISTANCE_METRES, MAX_WINDOW_EDGE, WindowContent, between, within};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::world::light::MAX_LIGHT;
 
-/// The most views a scripted camera flies.
-pub const MORK_MAX_VIEWS: usize = 8;
-/// The field a view's name sits in, its NUL included; the name also names the view's shot file.
-pub const MORK_VIEW_NAME_BYTES: usize = 32;
+/// The most viewpoints a scripted camera flies.
+pub const MORK_MAX_VIEWPOINTS: usize = 8;
+/// The field a viewpoint's name sits in, its NUL included; the name also names the viewpoint's
+/// shot file.
+pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 /// The vertical fields of view content may ask for, in degrees: past these a picture is a slit or
 /// a fisheye.
 const FOV_Y_DEGREES: std::ops::RangeInclusive<f32> = 20.0..=120.0;
-/// The farthest fog may reach, in metres: no view reaches farther, so a fog past it hides nothing.
-#[expect(clippy::cast_precision_loss, reason = "the view's metres are exact in an f32")]
-const MAX_FOG_METRES: f32 = MAX_VIEW_METRES as f32;
+/// The farthest fog may reach, in metres: no view distance reaches farther, so a fog past it hides
+/// nothing.
+#[expect(clippy::cast_precision_loss, reason = "the view distance's metres are exact in an f32")]
+const MAX_FOG_METRES: f32 = MAX_DISTANCE_METRES as f32;
 /// The camera's near plane, in metres: past a quarter of a voxel an eye that stands against a wall
 /// sees through it, and below a centimetre the depth buffer loses what lies near the fog's end.
 const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;
-/// The steepest a view may look up or down, in degrees, at a view or on the way between two: a
-/// camera looking straight up or down has no way that is right.
+/// The steepest a viewpoint may look up or down, in degrees, at a viewpoint or on the way between
+/// two: a camera looking straight up or down has no way that is right.
 const MAX_PITCH_DEGREES: f32 = 85.0;
 
 /// `view.json`: how the client shows the world: the resolution it draws it at, the air and light
-/// it is seen through, and the views a scripted camera flies. Local: how one
+/// it is seen through, and the viewpoints a scripted camera flies. Local: how one
 /// client shows the world is no other peer's concern.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -108,16 +110,16 @@ pub struct ActorLightContent {
 pub struct CameraContent {
     /// Metres from the eye to the nearest that is drawn; the farthest is the fog's end.
     pub near_m: f32,
-    /// How long the camera takes from one view to the next.
+    /// How long the camera takes from one viewpoint to the next.
     pub travel_ms: u32,
-    pub views: Vec<ViewPointContent>,
+    pub viewpoints: Vec<ViewpointContent>,
 }
 
-/// A view the camera holds: where the eye is and what it looks at, in metres from the world's
+/// A viewpoint the camera holds: where the eye is and what it looks at, in metres from the world's
 /// origin, and for how long.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct ViewPointContent {
+pub struct ViewpointContent {
     pub name: String,
     pub eye_m: [f64; 3],
     pub target_m: [f64; 3],
@@ -169,41 +171,51 @@ impl Content for ViewContent {
                 actor.sun, actor.sky_below, actor.sky_above
             ));
         }
-        let views = &self.camera.views;
-        if !(1..=MORK_MAX_VIEWS).contains(&views.len()) {
-            return Err(format!("camera.views holds {} views, outside 1..={MORK_MAX_VIEWS}", views.len()));
+        let viewpoints = &self.camera.viewpoints;
+        if !(1..=MORK_MAX_VIEWPOINTS).contains(&viewpoints.len()) {
+            return Err(format!(
+                "camera.viewpoints holds {} viewpoints, outside 1..={MORK_MAX_VIEWPOINTS}",
+                viewpoints.len()
+            ));
         }
-        let mut aims = Vec::with_capacity(views.len());
-        for view in views {
-            let named = (1..MORK_VIEW_NAME_BYTES).contains(&view.name.len())
-                && view.name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        let mut aims = Vec::with_capacity(viewpoints.len());
+        for viewpoint in viewpoints {
+            let named = (1..MORK_VIEWPOINT_NAME_BYTES).contains(&viewpoint.name.len())
+                && viewpoint
+                    .name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
             if !named {
                 return Err(format!(
-                    "view {:?} is not a name of a-z, 0-9 and '-' shorter than {MORK_VIEW_NAME_BYTES}",
-                    view.name
+                    "viewpoint {:?} is not a name of a-z, 0-9 and '-' shorter than {MORK_VIEWPOINT_NAME_BYTES}",
+                    viewpoint.name
                 ));
             }
             let (Some(eye), Some(target)) =
-                (MorkPosition::at_metres(view.eye_m), MorkPosition::at_metres(view.target_m))
+                (MorkPosition::at_metres(viewpoint.eye_m), MorkPosition::at_metres(viewpoint.target_m))
             else {
-                return Err(format!("view {} lies outside the world", view.name));
+                return Err(format!("viewpoint {} lies outside the world", viewpoint.name));
             };
             let aim = eye.to(&target);
             if aim.iter().any(|d| d.abs() > MAX_MOVE_METRES) || aim.iter().all(|d| *d == 0.0) {
-                return Err(format!("view {} looks at itself, or at a point too far to aim at", view.name));
+                return Err(format!("viewpoint {} looks at itself, or at a point too far to aim at", viewpoint.name));
             }
             if steepest_pitch_degrees(aim, aim) > MAX_PITCH_DEGREES {
-                return Err(format!("view {} looks steeper than {MAX_PITCH_DEGREES} degrees up or down", view.name));
+                return Err(format!(
+                    "viewpoint {} looks steeper than {MAX_PITCH_DEGREES} degrees up or down",
+                    viewpoint.name
+                ));
             }
             aims.push(aim);
         }
-        // The camera travels from each view to the next, its aim moving straight between theirs.
+        // The camera travels from each viewpoint to the next, its aim moving straight between
+        // theirs.
         for (at, pair) in aims.windows(2).enumerate() {
             if steepest_pitch_degrees(pair[0], pair[1]) > MAX_PITCH_DEGREES {
                 return Err(format!(
-                    "the camera may look steeper than {MAX_PITCH_DEGREES} degrees up or down on its way from view {} to {}",
-                    views[at].name,
-                    views[at + 1].name
+                    "the camera may look steeper than {MAX_PITCH_DEGREES} degrees up or down on its way from viewpoint {} to {}",
+                    viewpoints[at].name,
+                    viewpoints[at + 1].name
                 ));
             }
         }
@@ -239,28 +251,34 @@ mod tests {
     /// The camera's right is level and square to its aim, which an aim straight up or down, or no
     /// aim at all, does not give.
     #[test]
-    fn every_view_and_the_way_between_them_has_an_aim_that_is_not_straight_up_or_down() {
+    fn every_viewpoint_and_the_way_between_them_has_an_aim_that_is_not_straight_up_or_down() {
         let shipped = std::fs::read_to_string(shipped().join(ViewContent::FILE)).expect("the shipped view");
-        let views = |views: serde_json::Value| {
+        let viewpoints = |viewpoints: serde_json::Value| {
             let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
-            values["camera"]["views"] = views;
+            values["camera"]["viewpoints"] = viewpoints;
             ViewContent::parse(&values.to_string())
         };
-        let view = |eye: [f64; 3], target: [f64; 3]| serde_json::json!({ "name": "v", "eye_m": eye, "target_m": target, "hold_ms": 1 });
-        assert!(views(serde_json::json!([view([0.0, 10.0, 0.0], [1.0, 0.0, 1.0])])).is_ok());
-        assert!(views(serde_json::json!([view([0.0, 10.0, 0.0], [0.0, 0.0, 0.0])])).is_err(), "straight down");
-        assert!(views(serde_json::json!([view([0.0, 0.0, 0.0], [0.0, 10.0, 0.5])])).is_err(), "nearly straight up");
-        assert!(views(serde_json::json!([view([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])])).is_err(), "no aim");
-        let level = |x: f64| view([0.0, 10.0, 0.0], [x, 0.0, 10.0]);
-        assert!(views(serde_json::json!([level(-10.0), level(10.0)])).is_ok());
-        let turning = views(serde_json::json!([
-            view([0.0, 10.0, 0.0], [10.0, 0.0, 0.0]),
-            view([0.0, 10.0, 0.0], [-10.0, 0.0, 0.0])
+        let viewpoint = |eye: [f64; 3], target: [f64; 3]| serde_json::json!({ "name": "v", "eye_m": eye, "target_m": target, "hold_ms": 1 });
+        assert!(viewpoints(serde_json::json!([viewpoint([0.0, 10.0, 0.0], [1.0, 0.0, 1.0])])).is_ok());
+        assert!(
+            viewpoints(serde_json::json!([viewpoint([0.0, 10.0, 0.0], [0.0, 0.0, 0.0])])).is_err(),
+            "straight down"
+        );
+        assert!(
+            viewpoints(serde_json::json!([viewpoint([0.0, 0.0, 0.0], [0.0, 10.0, 0.5])])).is_err(),
+            "nearly straight up"
+        );
+        assert!(viewpoints(serde_json::json!([viewpoint([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])])).is_err(), "no aim");
+        let level = |x: f64| viewpoint([0.0, 10.0, 0.0], [x, 0.0, 10.0]);
+        assert!(viewpoints(serde_json::json!([level(-10.0), level(10.0)])).is_ok());
+        let turning = viewpoints(serde_json::json!([
+            viewpoint([0.0, 10.0, 0.0], [10.0, 0.0, 0.0]),
+            viewpoint([0.0, 10.0, 0.0], [-10.0, 0.0, 0.0])
         ]));
-        assert!(turning.is_err(), "the way from one view to the other passes straight down");
-        let level_from = |eye_x: f64, target_x: f64| view([eye_x, 0.0, 0.0], [target_x, 0.0, 0.0]);
-        let reversing = views(serde_json::json!([level_from(0.0, 10.0), level_from(10.0, 0.0)]));
-        assert!(reversing.is_err(), "the way from one view to the other passes an aim of no length");
+        assert!(turning.is_err(), "the way from one viewpoint to the other passes straight down");
+        let level_from = |eye_x: f64, target_x: f64| viewpoint([eye_x, 0.0, 0.0], [target_x, 0.0, 0.0]);
+        let reversing = viewpoints(serde_json::json!([level_from(0.0, 10.0), level_from(10.0, 0.0)]));
+        assert!(reversing.is_err(), "the way from one viewpoint to the other passes an aim of no length");
         let shipped = ViewContent::parse(&shipped).expect("the shipped view");
         let near =
             |near_m| ViewContent { camera: CameraContent { near_m, ..shipped.camera.clone() }, ..shipped.clone() };

@@ -145,8 +145,8 @@ impl Content for ActorsContent {
 impl Identified for ActorsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { kinds, player: _ } = self;
-        // A kind is told by its number, which its key gives. What it is drawn as is its look, which
-        // is tuning (D-4LRBHAGACUTIZZP6), as its habitus is.
+        // A kind is told by its number, which its key gives. What it is drawn as is its model,
+        // which is tuning (D-4LRBHAGACUTIZZP6), as its habitus is.
         into.texts(kinds.keys().map(String::as_str));
     }
 

@@ -11,7 +11,7 @@
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 
-/* The largest storage buffer a shader may read: GL guarantees only 16 MiB, short of a view's pages. */
+/* The largest storage buffer a shader may read: GL guarantees only 16 MiB, short of a view distance's pages. */
 static uint64_t storage_block_limit(void)
 {
     GLint64 most = 0;

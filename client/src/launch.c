@@ -97,8 +97,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->shot_path = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
-        } else if (strcmp(argv[i], "--view-shots") == 0) {
-            if ((options->view_shots_dir = flag_value(argc, argv, &i)) == nullptr) {
+        } else if (strcmp(argv[i], "--viewpoint-shots") == 0) {
+            if ((options->viewpoint_shots_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
         } else if (strcmp(argv[i], "--ui-clicks") == 0) {
@@ -148,7 +148,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
-                        "[--loss-permille N] [--seed N] [--shot PATH] [--view-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test] "
                         "[--actors N] ADDRESS\n",
                 argv[0]);

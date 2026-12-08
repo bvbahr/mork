@@ -19,8 +19,8 @@
   "world": {
     "terrain_seed": 1618033988749,
     "max_edited_chunks": 1024,
-    "view_horizontal_m": 128,
-    "view_vertical_m": 48,
+    "view_distance_horizontal_m": 128,
+    "view_distance_vertical_m": 48,
     "generation_threads": 2,
     "digests_per_tick": 8,
     "column_digests_per_tick": 2,

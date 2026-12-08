@@ -23,9 +23,10 @@ server=$(server_binary "$variant")
 # Every server unless a scenario says otherwise, and every client a scenario starts itself, runs on
 # the shipped content.
 shipped=$(content_dir base)
-# A visit ends once the client holds all its view, and the shipped view takes longer to fill than
-# these scenarios, which are about how a session starts and ends, have: they see a small one.
-small_view=$(content_dir small-view)
+# A visit ends once the client holds all its view distance, and the shipped view distance takes
+# longer to fill than these scenarios, which are about how a session starts and ends, have: they
+# see a short one.
+short_view_distance=$(content_dir short-view-distance)
 
 # A scenario that fails must not leave its server, or the client it is to kill, behind.
 server_pid=""
@@ -74,7 +75,7 @@ run_client() {
     name=$1
     shift
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" --content "$small_view" --player "$(player "$name")" "$@" "$server_addr" \
+    timeout 60 $runner "$client" --content "$short_view_distance" --player "$(player "$name")" "$@" "$server_addr" \
         > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
@@ -106,7 +107,7 @@ if [ "$variant" = windows ]; then
     mkdir -p "$appdata"
     start_server appdata
     timeout 60 env LC_ALL=C.UTF-8 MORK_PLAIN_UDP=1 wine cmd /c \
-        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --content $(winepath -w "$small_view") --ticks 10 $server_addr" \
+        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --content $(winepath -w "$short_view_distance") --ticks 10 $server_addr" \
         > "$run_dir/client-appdata.log" 2>&1 \
         || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
     tr -d '\r' < "$run_dir/client-appdata.log" | grep -q '^visit-result OK' \

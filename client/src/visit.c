@@ -228,9 +228,9 @@ static void forget_step(Visit *visit, const MorkView *view)
 static bool look(Visit *visit)
 {
     const int32_t *centre = visit->centre;
-    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view)
+    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view_distance)
         != MorkResult_Ok) {
-        fail(visit, "the core refused the view");
+        fail(visit, "the core refused the view distance");
         return false;
     }
     return true;
@@ -268,7 +268,7 @@ static bool open_session(Visit *visit, const MorkView *view)
     }
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
-    MorkViewShape seen = visit->settings->visit_view;
+    MorkViewDistance seen = visit->settings->visit_view_distance;
     visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
                      " up and down",
               visit->session_bytes, seen.horizontal, seen.vertical);
@@ -302,8 +302,9 @@ static void listen_step(Visit *visit, const MorkView *view)
         visit->near_drawn = true;
         report_mark("connect-to-near-view", visit->connect_ns);
     }
-    /* Playable until slice 6 says more: every chunk the view shows is in. */
-    if (!visit->playable && view->world.view_chunks > 0 && view->world.view_resident >= view->world.view_chunks) {
+    /* Playable until slice 6 says more: every chunk within the view distance is in. */
+    if (!visit->playable && world->view_distance_chunks > 0
+        && world->view_distance_resident >= world->view_distance_chunks) {
         visit->playable = true;
         report_mark("connect-to-playable", visit->connect_ns);
     }
