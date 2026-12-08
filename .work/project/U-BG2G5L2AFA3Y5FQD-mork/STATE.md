@@ -137,3 +137,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: overarching review 4 at 5bafd87 (review-overarching-2026-12-08e.md); merge count restarts
 - 2026-12-08 drive: merge 1 of 3 since the review at 5bafd87 (task/suite-stamp: wait-quiet, failures judged); its judged rob1 run starts
 - 2026-12-08 drive: overarching-4 answered (standing-key, dolls, judge-overruns, keep-both); started task/pitch (U-5RFFBTIRJM24MQII) and task/tick-waits (U-B4CUBGCUFJLCADF7)
+- 2026-12-08 drive: deploy to localhost waits on the owner running $(dert shelf)/drive-calls/deploy-key-setup.sh (standing key, Fable-reviewed); until then rob1 runs go through local flock runs, not deploy
