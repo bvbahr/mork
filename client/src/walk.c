@@ -5,17 +5,15 @@
 
 constexpr int8_t FULL = 127;
 constexpr float RADIANS_PER_TURN = 6.2831853f;
-/* Short of straight up or down, where the camera would have no way up left. */
-constexpr float PITCH_LIMIT_TURNS = 0.24f;
 
 void walk_key(Walk *walk, WalkKey key, bool down)
 {
     walk->held[key] = down;
 }
 
-void walk_look(Walk *walk, float turns)
+void walk_pitch(Walk *walk, float turns)
 {
-    walk->pitch_turns = fminf(fmaxf(turns, -PITCH_LIMIT_TURNS), PITCH_LIMIT_TURNS);
+    walk->pitch_turns = fminf(fmaxf(turns, -WALK_PITCH_LIMIT_TURNS), WALK_PITCH_LIMIT_TURNS);
 }
 
 float walk_pitch_radians(const Walk *walk)
@@ -46,7 +44,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
        the way it decreases. */
     walk->turns += turned(walk, WALK_TURN_LEFT, WALK_TURN_RIGHT, dt);
     walk->turns -= floorf(walk->turns);
-    walk_look(walk, walk->pitch_turns + turned(walk, WALK_LOOK_UP, WALK_LOOK_DOWN, dt));
+    walk_pitch(walk, walk->pitch_turns + turned(walk, WALK_PITCH_UP, WALK_PITCH_DOWN, dt));
     /* A server that has not said where the player is has not put it in the world. A build asked
        for meanwhile was aimed at a world the player is not in, so it is dropped, not carried. */
     if (view->state != MorkConnState_Connected || view->player.tick == 0) {

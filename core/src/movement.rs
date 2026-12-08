@@ -67,7 +67,7 @@ pub fn heading_radians(yaw: u16) -> f32 {
     f32::from(yaw) * (std::f32::consts::TAU / YAW_STEPS as f32)
 }
 
-/// The steepest a `pitch` is: a quarter turn, straight up or straight down. Past it the look would turn over.
+/// The steepest a `pitch` is: a quarter turn, straight up or straight down. Past it the pitch would turn over.
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // a quarter of the steps fits i16
 pub const MAX_PITCH: i16 = (YAW_STEPS / 4) as i16;
 
@@ -343,9 +343,9 @@ mod tests {
     fn pitch_is_where_the_actor_looks_and_moves_nothing() {
         let level = run(&floor(), standing_at(4.0, 1.0), FORWARD, 30);
         for pitch in [MAX_PITCH, 4000, -MAX_PITCH] {
-            let looking = run(&floor(), standing_at(4.0, 1.0), MoveInput { pitch, ..FORWARD }, 30);
-            assert_eq!(looking.pitch, pitch);
-            assert_eq!((looking.position, looking.velocity), (level.position, level.velocity));
+            let pitched = run(&floor(), standing_at(4.0, 1.0), MoveInput { pitch, ..FORWARD }, 30);
+            assert_eq!(pitched.pitch, pitch);
+            assert_eq!((pitched.position, pitched.velocity), (level.position, level.velocity));
         }
         assert!((pitch_radians(MAX_PITCH) - std::f32::consts::FRAC_PI_2).abs() < 1e-6, "a quarter turn is straight up");
         assert!(pitch_is_valid(MAX_PITCH) && pitch_is_valid(-MAX_PITCH));

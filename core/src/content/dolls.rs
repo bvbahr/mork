@@ -55,7 +55,7 @@ pub struct LowerBodyContent {
 }
 
 /// How the upper body bends to where the player looks: each bone named takes `share_percent` of the pitch, and the
-/// shares make the whole of it. Each bend is held to its bone's joint limits, so a steep look bends as far as the
+/// shares make the whole of it. Each bend is held to its bone's joint limits, so a steep pitch bends as far as the
 /// rig allows and no further. Asset resolution checks each bone is a joint that the limits hold
 /// (`doll::read_pitch`).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

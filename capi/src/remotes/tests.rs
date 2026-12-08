@@ -80,7 +80,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
             ([2.0, 0.0, 0.5], true, 0, 9000),
             ([0.0, 0.0, 0.0], true, 32768, 0),
         ];
-        let (mut airborne, mut turned, mut looked) = (false, false, false);
+        let (mut airborne, mut turned, mut pitched) = (false, false, false);
         for (tick, (velocity, grounded, yaw, pitch)) in (0u64..).zip(stream) {
             state = ActorState { velocity, grounded, yaw, pitch, ..state };
             let remote = ActorWire { id: 1, incarnation: 0, kind, state };
@@ -108,13 +108,13 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 airborne |= doll.airborne > 0.0;
                 turned |= doll.lower_body_turn != 0.0;
                 assert_eq!(doll.pitch, f64::from(pitch_radians(pitch)), "the pitch heard at tick {tick}");
-                looked |= doll.pitch != 0.0;
+                pitched |= doll.pitch != 0.0;
                 assert_eq!(left.entries[0].told, right.entries[0].told);
             }
             state.position = state.position.moved(velocity.map(|v| v * 0.05)).expect("short step");
         }
         assert!(
-            airborne && turned && looked,
+            airborne && turned && pitched,
             "the stream reaches the airborne fade, the lower-body turn and the pitch"
         );
     });

@@ -41,9 +41,9 @@ int main(int argc, char **argv)
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
-    /* A looking player stands where the server put it, and looks. */
+    /* A player given a pitch stands where the server put it, and holds that pitch. */
     Walk walk = {};
-    walk_look(&walk, options.pitch_turns);
+    walk_pitch(&walk, options.pitch_turns);
     bool pumped = true;
     while (!visit_done(&visit)) {
         MorkResult result = mork_core_pump(host.core);
@@ -55,7 +55,7 @@ int main(int argc, char **argv)
         CpuScope scope = cpu_scope_begin();
         visit_step(&visit);
         cpu_scope_end(host.core, MorkTiming_Visit, scope);
-        if (options.looking && visit.stage == VISIT_LISTEN &&
+        if (options.pitch_given && visit.stage == VISIT_LISTEN &&
             !walk_step(&walk, host.core, mork_core_view(host.core), 0.0f)) {
             pumped = false;
             break;

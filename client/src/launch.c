@@ -7,6 +7,7 @@
 
 #include "platform.h"
 #include "report.h"
+#include "walk.h"
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
@@ -65,9 +66,6 @@ static bool u32_flag(int argc, char **argv, int *i, uint32_t *out)
     return true;
 }
 
-/* The most a --pitch is, in turns: straight up or down. The walk holds a look short of it. */
-constexpr double MAX_PITCH_TURNS = 0.25;
-
 static bool pitch_flag(int argc, char **argv, int *i, float *out)
 {
     const char *flag = argv[*i];
@@ -78,8 +76,9 @@ static bool pitch_flag(int argc, char **argv, int *i, float *out)
     char *end = nullptr;
     errno = 0;
     double turns = strtod(text, &end);
-    if (errno != 0 || end == text || *end != '\0' || !(turns >= -MAX_PITCH_TURNS && turns <= MAX_PITCH_TURNS)) {
-        fprintf(stderr, "%s needs turns from -0.25 to 0.25, not '%s'\n", flag, text);
+    if (errno != 0 || end == text || *end != '\0' || !(turns >= -WALK_PITCH_LIMIT_TURNS && turns <= WALK_PITCH_LIMIT_TURNS)) {
+        fprintf(stderr, "%s needs turns from %g to %g, not '%s'\n", flag, -(double)WALK_PITCH_LIMIT_TURNS,
+                (double)WALK_PITCH_LIMIT_TURNS, text);
         return false;
     }
     *out = (float)turns;
@@ -164,7 +163,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!pitch_flag(argc, argv, &i, &options->pitch_turns)) {
                 return false;
             }
-            options->looking = true;
+            options->pitch_given = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {

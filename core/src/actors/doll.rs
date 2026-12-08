@@ -289,7 +289,7 @@ fn resolve_rig<'a>(
         return Err(at(path, format_args!("the rig has no bone {HEAD_BONE}")));
     };
     Ok(DollRig {
-        // A doll's frames stand it on the ground, so it has no extents to fit; it looks by its pitch
+        // A doll's frames stand it on the ground, so it has no extents to fit; it bends to its pitch
         // (`Doll::pitch`), not by the mob's head yaw.
         body: Body { names, bones, extents: &[], head, look: Look::default() },
         pronates: arena.collect(rig.bones.iter(), |bone| Ok::<_, LoadError>(bone.pronates))?,

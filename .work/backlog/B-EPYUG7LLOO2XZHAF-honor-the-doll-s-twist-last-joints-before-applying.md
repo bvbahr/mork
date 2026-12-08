@@ -9,3 +9,6 @@ Doll forearms twist last in skelly-assets, whereas the shared layer helpers assu
 
 ## Notes
 From task/doll-load U-M3P4GC6S3AP4HBLA. Inspect core/src/actors/layers.rs#joint_angles and #joint_rotation against DollRig::pronates and the reference localRotation. Cover both orders with reference-derived tests; do not alter the mob convention. Avatar pitch/action layers must account for this prerequisite.
+- task/pitch (U-5RFFBTIRJM24MQII) keeps out of it by a load-time refusal: a pitch bone that twists last is refused
+  (core/src/actors/doll.rs#read_pitch). The action layer still needs the fix, and the reference-derived test of both
+  orders is still to write.

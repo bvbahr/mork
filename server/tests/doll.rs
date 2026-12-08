@@ -1,8 +1,8 @@
 //! A player drawn as the doll, watched by a second client: a scripted walker stands, walks, runs, jumps,
 //! strafes, backs away and looks up and down against a real server, and the watcher's core derives the
-//! walker's doll from the snapshots it hears, as the C client draws it. Its own binary, because every scenario here runs on the
-//! test set with its player drawn as the doll (content/sets/test-doll.jsonnet), and a process runs on one
-//! content set.
+//! walker's doll from the snapshots it hears, as the C client draws it. Its own binary, because every
+//! scenario here runs on the test set with its player drawn as the doll (content/sets/test-doll.jsonnet),
+//! and a process runs on one content set.
 
 mod support;
 
@@ -96,7 +96,7 @@ fn lay_floor(server: &Server, walker: &mut ScriptedClient) {
 
 #[test]
 #[allow(clippy::float_cmp)] // a held phase and a full fade are exact, not near
-fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_look() {
+fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pitch() {
     support::choose_content("test-doll");
     let server = start_server(TICK_HZ, None);
     let mut walker = join(&server);
@@ -163,12 +163,12 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_lo
     assert!(settled.last().expect("seen").1.lower_body_turn.abs() < 1e-6, "{:?}", settled.last());
 
     // Standing, it looks up, level and down: the watcher's doll takes each pitch the server carries.
-    let mut look = Vec::new();
+    let mut pitched = Vec::new();
     for pitch in [MAX_PITCH / 4, 0, -MAX_PITCH / 4] {
         let seen = drive(&mut walker, &mut watcher, MoveInput { pitch, ..STILL }, 10);
         let (_, doll) = seen.last().expect("seen");
         assert_eq!(doll.pitch, f64::from(pitch_radians(pitch)), "the walker looks {pitch}: {doll:?}");
-        look.extend(seen);
+        pitched.extend(seen);
     }
 
     // Every stage, as the evidence reads it.
@@ -179,7 +179,7 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_lo
         ("run", &run),
         ("strafe", &strafe),
         ("back", &back),
-        ("look", &look),
+        ("pitch", &pitched),
     ];
     for (stage, seen) in stages {
         let (input, doll) = seen.last().expect("seen");

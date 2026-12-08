@@ -1,8 +1,8 @@
 //! A figure's pose from its game inputs. A mob's is layered in skelly's order: the walk cross-faded into the
 //! stance idle, then the attack overlay, the head yaw, and the hit flinch. A doll's is its gaits blended by speed
 //! into its idle, faded to its airborne pose off the ground, its lower body turned toward travel, and its upper body
-//! bent to its pitch. Poses are in
-//! the actor's own frame, facing +z; `yaw_of` is the turn that puts it into the world.
+//! bent to its pitch. Poses are in the actor's own frame, facing +z; `yaw_of` is the turn that puts it into the
+//! world.
 
 use std::f64::consts::PI;
 

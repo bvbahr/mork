@@ -120,10 +120,9 @@ impl Pilot {
 
     /// Applies the inputs whose tick has come, in order, and returns what the player does this
     /// tick. An intent that goes `stale_after` ticks without a new input stops moving the player,
-    /// so that a client that fell silent does not walk on forever; it keeps facing and looking where
-    /// it did. A player builds once a tick,
-    /// so that a tick's work is bounded whatever a client sends: the inputs behind one that
-    /// builds wait for the next.
+    /// so that a client that fell silent does not walk on forever; it keeps its facing and its
+    /// pitch. A player builds once a tick, so that a tick's work is bounded whatever a client
+    /// sends: the inputs behind one that builds wait for the next.
     pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
         let due = self.due(tick);
         let taken = self.waiting[..due].iter().position(|input| input.build.is_some()).map_or(due, |at| at + 1);

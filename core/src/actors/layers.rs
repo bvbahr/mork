@@ -171,7 +171,9 @@ pub fn apply_head_yaw(body: &Body<'_>, pose: &mut Pose<'_>, yaw: f64) {
 
 /// Bends the framed joint `bone` `radians` up, innermost (down when negative), held to its limits. A rig's flex
 /// is forward, so up is against it. The limits hold in flex, twist, abduct order, which a bone that twists last
-/// (`DollRig::pronates`) does not keep, so the doll's loading refuses to bend one.
+/// (`DollRig::pronates`) does not keep, so the doll's loading refuses to bend one. The pose bent is taken to be
+/// within the limits already, as the clips' authored poses are: the limits hold the bent pose, so a clip past them
+/// would be pulled back to them by any bend at all.
 pub fn apply_bend(body: &Body<'_>, pose: &mut Pose<'_>, bone: usize, radians: f64) {
     if radians == 0.0 {
         return;

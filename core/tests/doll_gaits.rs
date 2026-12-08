@@ -2,13 +2,13 @@
 
 mod fixtures;
 
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::{CommonInput, DollInput, Scratch};
 use mork_core::actors::doll::Doll;
 use mork_core::actors::manifest::{Drawn, Manifest};
-use mork_core::actors::math::{IDENTITY, mul_mm, mul_mv, rot_y};
+use mork_core::actors::math::{IDENTITY, Mat3, mul_mm, mul_mv, rot_y, transpose};
 use mork_core::actors::motion::Support;
 use mork_core::actors::pose::{BoneXform, blend, sample_clip};
 use mork_core::actors::rig::{Pose, PoseRef};
@@ -174,21 +174,33 @@ fn the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints()
         let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
         let mut scratch = Scratch::new(&block.arena(), body.bones.len(), body.extents.len()).expect("scratch");
         let still = CommonInput::default();
-        let mut looking = |pitch| posed(&doll, &still, &DollInput { pitch, ..DollInput::default() }, &mut scratch);
-        let level = looking(0.0);
+        let mut pitched = |pitch| posed(&doll, &still, &DollInput { pitch, ..DollInput::default() }, &mut scratch);
+        let level = pitched(0.0);
         // Where the head looks, as the height of its forward over the ground.
         let rise = |pose: &[BoneXform]| mul_mv(&pose[body.head].r, &[0.0, 0.0, 1.0])[1];
-        let (up, down) = (looking(0.3), looking(-0.3));
+        let (up, down) = (pitched(0.3), pitched(-0.3));
         assert!(rise(&up) > rise(&level) + 0.1 && rise(&down) < rise(&level) - 0.1, "up and down");
-        assert!(rise(&looking(0.6)) > rise(&up), "further up");
+        assert!(rise(&pitched(0.6)) > rise(&up), "further up");
         // The legs are no pitch bone's, so they stand as they were.
         let foot = body.bone_index("foot.L").expect("a foot");
-        assert_eq!(up[foot].r, level[foot].r);
+        assert_eq!((up[foot].r, up[foot].t), (level[foot].r, level[foot].t));
         for share in doll.pitch {
             assert_ne!(up[share.bone].r, level[share.bone].r, "bone {} bends", body.names[share.bone]);
         }
-        // Past what every pitch bone's joint bends back, a steeper look bends no further.
-        same_bones(&looking(2.8), &looking(3.1));
+        // Straight up asks the head, the largest share, for more than its joint bends back, so it stops at its
+        // limit while the neck, whose share is still within its own, bends on.
+        let (neck, head) = (body.bone_index("neck").expect("a neck"), body.head);
+        let local = |pose: &[BoneXform], bone: usize| -> Mat3 {
+            let parent = body.bones[bone].parent.expect("a pitch bone has a parent");
+            mul_mm(&transpose(&pose[parent].r), &pose[bone].r)
+        };
+        let (steep, straight_up) = (pitched(FRAC_PI_2 - 0.05), pitched(FRAC_PI_2));
+        for (a, b) in local(&steep, head).iter().zip(&local(&straight_up, head)) {
+            assert!((a - b).abs() < 1e-9, "the head is held at its limit: {a} versus {b}");
+        }
+        assert_ne!(local(&steep, neck), local(&straight_up, neck), "the neck bends on");
+        // Past what every pitch bone's joint bends back, a steeper pitch bends no further.
+        same_bones(&pitched(2.8), &pitched(3.1));
     });
 }
 

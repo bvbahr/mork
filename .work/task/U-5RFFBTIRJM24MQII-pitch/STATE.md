@@ -22,30 +22,32 @@ Avatar task 4 (slice/avatar PLAN.md): pitch in MoveInput and ActorState, carried
 In: `pitch: i16` in MoveInput and ActorState (65536ths of a turn, positive up, at most `MAX_PITCH`, a quarter turn,
 either way; decode refuses past it), carried in Input and in each actor of Actors (PROTOCOL_VERSION 13); the stale
 pilot keeps it as it keeps yaw; capi `mork_core_send_input` takes it and refuses past `MORK_MAX_PITCH`; the C walk
-sends its look. `Motion::pitch` and `DollInput::pitch` carry it to the doll's pose; `layers::apply_bend` bends each
+sends its pitch, held within `WALK_PITCH_LIMIT_TURNS` (`walk_pitch`, the keys `WALK_PITCH_UP`/`DOWN`). `Motion::pitch` and `DollInput::pitch` carry it to the doll's pose; `layers::apply_bend` bends each
 pitch bone its content share (dolls.json `pitch.share_percent`, which make 100) and holds it to the rig's joint
 limits, the clamp factored out of `apply_head_yaw`. Doll loading holds each pitch bone to be a framed joint that does
-not twist last. Shot: content/sets/pitch.jsonnet and scripts/pitch.sh, with three headless players looking by the
-headless client's new `--pitch TURNS`, and `server_start` taking sessions and a content set; the script runs in
-CI's Scenarios step (task/ci-shots), whose `shots-linux` artifact keeps its shots.
-Out: the action layer and its residual pitch at the shoulder (task 5); saving the pitch with the character (a look is
+not twist last. Shot: content/sets/pitch.jsonnet and scripts/pitch.sh, with three headless players pitched by the
+headless client's new `--pitch TURNS` (the window client refuses it), on level ground; the script shoots through
+frames.sh's `frames_shoot` and `frames_held`, which frames_run shares, and takes env.sh's `stop_on_exit` and
+`server_start <log> <seconds> [set] [sessions]` word for word from task/doll-proportions. It runs in CI's Scenarios
+step (task/ci-shots), whose `shots-linux` artifact keeps its shots, and on rob1 as bundle-run.sh's `pitch`.
+Out: the action layer and its residual pitch at the shoulder (task 5); saving the pitch with the character (a pitch is
 not kept across sessions); easing the pitch between snapshots (the doll takes each pitch as heard, as it takes yaw).
 
 ## Context & constraints
 - task 3's patterns: ActorInput{common, figure}, the `lower_body.*` content keys and their load-time faults.
 - The rig (skelly.body doll.rig.json): spine flex -30..60, neck -30..40, head -30..30 degrees, positive forward;
   forearms twist last (`pronates`).
-- Byte budget: ACTOR_BYTES 34 to 36, so MAX_ACTORS = (1150 - 27) / 36 = 31, exactly the `MAX_ACTORS >= 31` assert.
-  Task 5's 2 action bytes would take it to 38 and MAX_ACTORS to 29, under that assert: task 5 must revisit it (the
-  design's 33 assumed a 30-byte base). Input grows by 2 bytes.
+- Byte budget: ACTOR_BYTES 30 to 32, so MAX_ACTORS = (1150 - 26) / 32 = 35, down from 37, above the
+  `MAX_ACTORS >= 31` assert. Task 5's 2 action bytes take it to 34 bytes and MAX_ACTORS to 33, as slice/avatar
+  DESIGN.md's budget has it. Input grows by 2 bytes.
 - Owner's order: nothing built or tested on this host; CI only.
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Waiting on the lead's Fable review of the branch: address its findings, then run CI on the merged result (main at
-1625f73, MORK_API_VERSION 22).
+The Fable review's findings are addressed: CI on the head, the new shot from level ground for the owner's call on
+the bend's size.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -54,22 +56,23 @@ Waiting on the lead's Fable review of the branch: address its findings, then run
 - 1, on the wire: core/src/protocol.rs `a_pitch_past_straight_up_or_down_is_refused` and the round trips of every
   message (an actor at -MAX_PITCH, an input at MAX_PITCH); core/src/movement.rs
   `pitch_is_where_the_actor_looks_and_moves_nothing`; server/src/pilot.rs's stale input keeps the pitch;
-  capi/tests/c_api.rs refuses a pitch past MORK_MAX_PITCH and sends one at either end; server/tests/doll.rs's look
+  capi/tests/c_api.rs refuses a pitch past MORK_MAX_PITCH and sends one at either end; server/tests/doll.rs's pitch
   stage: the watcher's DollInput takes each pitch the walker sends (up, level, down). PROTOCOL_VERSION 13,
   MORK_API_VERSION 22 (main's 21 plus one at the merge of 1625f73, after task/naming-calls).
 - 2, the layer within content's limits: core/tests/doll_gaits.rs
   `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
-  lowers it, the legs stay, every share bone bends, and past the joints' limits a steeper look bends no further);
+  lowers it, the legs stay, every share bone bends, and the head held at its limit straight up while the neck bends on, and past every joint's limit a
+  steeper pitch bends no further);
   core/tests/doll.rs `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares`; core/src/content/dolls.rs
   `the_pitch_shares_are_each_some_and_make_the_whole`.
 - 3, two replicas: capi/src/remotes/tests.rs `separate_replicas_keep_the_same_presentation_through_a_snapshot_stream`
   now streams a changing pitch (0, 4000, MAX_PITCH, 2000, -6000, -MAX_PITCH, -1, 9000, 0) and compares DollInput,
   placements and palettes every frame.
 - 4, the shot: CI run 48179010201 (https://github.com/roobie/mork/actions/runs/48179010201) on 5fc5eda: the Scenarios
-  step's scripts/pitch.sh, with three headless lookers (--pitch 0.2, 0, -0.2) and a window client, shot
+  step's scripts/pitch.sh, with three headless pitched players (--pitch 0.2, 0, -0.2) and a window client, shot
   pitch-viewpoints/right.png and front.png in the shots-linux artifact. Both show the up doll's head and chest thrown
-  back, the level doll upright, and the down doll bent over its feet. The run before it (48174120550) had a left
-  viewpoint inside the hill to the west, so both viewpoints now stand east of the dolls.
+  back, the level doll upright, and the down doll bent over its feet, but on uneven ground (feet at about -25.5,
+  -27.0 and -27.5 m), so the up doll floats. Open again for the shot from level ground.
 - 5: CI run 48179010201 on the branch merged with main and task/ci-shots: linux (12m25s) and windows green. Open again
   after the merge of main at 1625f73 (task/naming-calls), not yet run on CI.
 
@@ -80,10 +83,14 @@ Waiting on the lead's Fable review of the branch: address its findings, then run
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a look bends the doll by content shares over named joints, each held to its rig limits; past the
-  limits a steeper look bends no further (refs core/src/actors/layers.rs#apply_bend, core/src/actors/doll.rs#read_pitch)
-- [ ] backlog: the Actors byte budget: with pitch an actor is 36 bytes and MAX_ACTORS 31, exactly the assert; task
-  5's action bytes break it, so the assert or the datagram's layout must be revisited there
+- [ ] decision: a pitch bends the doll by content shares over named joints, each held to its rig limits; past the
+  limits a steeper pitch bends no further (refs core/src/actors/layers.rs#apply_bend, core/src/actors/doll.rs#read_pitch)
+- [ ] backlog: a player spawns on its own column's surface height, though its collider is wider than a voxel, so
+  one spawned on a slope or beside a rise stands on a higher neighbour (refs server/src/actors.rs#spawn_state); the
+  pitch set's first seats stood on uneven ground for it
+- [ ] backlog: pitch.sh delivers most of B-CIRWSNYZCCMJIJB7's second note (scripted players a windowed client
+  watches and shoots, in CI's Scenarios step and on rob1): note it there, leaving the walking player and the
+  two-windowed-client check
 - [ ] perf: pitch adds 2 bytes an actor in Actors and 2 to an Input, and at most three bends (one Euler decomposition
   each) per doll per frame; nothing measured, as the order keeps measurement off this host and the change is below
   the frame's noise
@@ -96,3 +103,6 @@ Waiting on the lead's Fable review of the branch: address its findings, then run
   48179010201
 - 2026-12-09 merged main at 1625f73 (task/naming-calls): the branch's additions take its names (dolls.json,
   DollsContent, the base set); MORK_API_VERSION 22
+- 2026-12-09 Fable review fixes: the byte budget corrected; "pitch" for the datum, not "look"; one --pitch bound;
+  pitch.sh through frames_shoot and stop_on_exit; the seats on level ground; the bend's clamp and the foot's place
+  tested
