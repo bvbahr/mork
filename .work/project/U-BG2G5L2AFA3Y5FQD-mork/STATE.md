@@ -144,3 +144,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: merge 1 of 3 since the review at 93a4f01 (task/stamp-racy-index into suite-stamp's work); overarching review 5 running on 93a4f01
 - 2026-12-08 drive: merge 2 of 3 since the review at 93a4f01 (task/tick-waits, CI 48174267451); review 5's D-CBCY fixes applied with it
 - 2026-12-09 drive: merge 3 of 3 since the review at 93a4f01 (task/naming-calls via naming-calls-2, a334563, CI 48179505055); overarching review 6 due, the first by pi -p with the review-model
+- 2026-12-09 drive: owner (2026-12-09) asks each stack-retrospective friction looked into properly, and reserves every slot that frees for these four meta units before other work
