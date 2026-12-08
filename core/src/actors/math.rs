@@ -32,6 +32,15 @@ pub fn mul_mm(a: &Mat3, b: &Mat3) -> Mat3 {
     out
 }
 
+/// `m * v`, as site/kinematics.mjs's `mulMV`.
+pub fn mul_mv(m: &Mat3, v: &Vec3) -> Vec3 {
+    [
+        m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+        m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+        m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+    ]
+}
+
 pub fn transpose(m: &Mat3) -> Mat3 {
     [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]
 }

@@ -11,11 +11,13 @@
 use std::path::Path;
 
 use mork_core::actors::arena::Arena;
+use mork_core::actors::manifest::KindFiles;
+use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::rigs::{Kind, KindFiles, Rigs};
+use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, Content};
+use mork_core::content::{ActorsContent, AssetsContent, Content};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
 use mork_core::protocol::ActorWire;
@@ -36,10 +38,12 @@ const _: () = assert!(MORK_MAX_ACTOR_KINDS as usize == mork_core::content::MAX_A
 #[allow(clippy::float_cmp)] // the same literal, restated
 const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
 
-/// The kinds' files, as the content names them under the unpacked assets.
+/// The kinds' files under the unpacked assets, each kind's model looked up in the release's manifest
+/// beside them.
 fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
     let actors = ActorsContent::load(content_dir).map_err(|error| error.to_string())?;
-    Ok(actors.models().map(|model| KindFiles::in_pack(assets_dir, &model.pack, &model.name)).collect())
+    let assets = AssetsContent::load(content_dir).map_err(|error| error.to_string())?;
+    Manifest::load(assets_dir)?.kind_files(assets_dir, &actors, &assets)
 }
 
 /// The bytes the content block must have for the content and assets as they are now.

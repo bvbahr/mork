@@ -1,14 +1,22 @@
 //! The pinned skelly-assets release's manifest, read for what each actor kind is drawn as. A kind's
 //! model is named `pack/name` in content (D-X2RP3UPR2HQ62XAI); whether that name is a mob or a doll,
-//! and where its files lie in its pack, is the manifest's to say, so mork copies none of skelly-assets'
-//! layout. The asset tool looks every kind up here at fetch and the core again at load, so a wrong
-//! name fails before play and both find a model the one way.
+//! and where its files lie in its pack, is the manifest's to say, so mork copies skelly-assets' layout
+//! nowhere but in `THINGS_INDEX`, which the manifest does not name. The asset tool looks every kind up
+//! here at fetch, and the core again at load from the copy the tool places beside the unpacked packs, so
+//! a wrong name fails before play and both find a model the one way.
 //!
-//! Only the fields the lookup reads are parsed, in skelly-assets' own names; the manifest is the
-//! release's, pinned by its digest, so fields it adds are skipped rather than refused.
+//! The placed copy is the release's manifest trimmed to the lists read here, and in them to the entries
+//! of the pinned packs (`trim`): the whole is 4.55 MB, the trimmed about 73 KB, in the same shape. Only
+//! the fields the lookup reads are parsed, in skelly-assets' own names; the manifest is the release's,
+//! pinned by its digest, so fields it adds are skipped rather than refused.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
+use super::doll::RoleMap;
+use super::files;
 use crate::content::{ActorsContent, AssetsContent, KindModel};
 
 /// The manifest's file name, in the release and beside the packs the asset tool unpacks.
@@ -17,11 +25,17 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 /// The manifest's `kind` of a model drawn as a mob: one GLB of rigid bones, with its body and clips.
 const MOB: &str = "mob";
 
+/// The pack's index of its things, which holds each model's anchors: the one file of a doll read
+/// from the pack's layout rather than from the manifest, which names no model's anchors. It is read
+/// for the bust's eyes until skelly-assets exports the eye with the rig (its issue 499).
+const THINGS_INDEX: &str = "things/index.json";
+
 /// What the manifest says of the models, dolls and motions a kind can be drawn with.
 #[derive(Debug, Deserialize)]
 pub struct Manifest {
     pub models: Vec<ModelEntry>,
     pub dolls: Vec<DollEntry>,
+    pub motions: Vec<MotionsEntry>,
 }
 
 /// A model of the release. Paths are under its pack's folder.
@@ -30,6 +44,7 @@ pub struct ModelEntry {
     pub id: String,
     pub kind: String,
     pub pack: String,
+    /// The model's GLB.
     pub path: String,
     /// A mob's body file.
     pub body: Option<String>,
@@ -41,8 +56,20 @@ pub struct ModelEntry {
 #[derive(Debug, Deserialize)]
 pub struct DollEntry {
     pub id: String,
+    /// The pack of the doll's rig and its part models.
     pub pack: String,
-    /// The rig file, under the pack's folder.
+    /// The rig file.
+    pub rig: String,
+    /// Each part's model id, by the part's name in the doll (`bust`, `arm`, `leg`, ...).
+    pub models: BTreeMap<String, String>,
+}
+
+/// A file of clips that pose the rig it names.
+#[derive(Debug, Deserialize)]
+pub struct MotionsEntry {
+    pub id: String,
+    pub pack: String,
+    pub path: String,
     pub rig: String,
 }
 
@@ -53,9 +80,109 @@ pub enum Drawn<'m> {
     Doll(&'m DollEntry),
 }
 
+/// Where one mob's files are: as the release's manifest names them (`Manifest::mob_files`),
+/// or as the conformance fixtures keep them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MobFiles {
+    pub name: String,
+    pub body: PathBuf,
+    pub clips: PathBuf,
+    pub mesh: PathBuf,
+}
+
+impl MobFiles {
+    /// The kind `name` with all its files in `dir`, as the conformance fixtures keep them.
+    pub fn flat(dir: &Path, name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            body: dir.join(format!("{name}.body.json")),
+            clips: dir.join(format!("{name}.clips.json")),
+            mesh: dir.join(format!("{name}.glb")),
+        }
+    }
+}
+
+/// What a kind is loaded from: a mob's files, or a doll's with the clips its roles play and the eye
+/// height of the kind, which the doll's standing eye is checked against.
+#[allow(clippy::large_enum_variant)] // one per kind, on the heap for the length of a load
+#[derive(Clone, Debug, PartialEq)]
+pub enum KindFiles {
+    Mob(MobFiles),
+    Doll {
+        /// The kind's key in content, which an error about its eye names.
+        kind: String,
+        files: DollFiles,
+        roles: RoleMap,
+        /// Metres above the feet, the kind's habitus's.
+        eye_height: f64,
+    },
+}
+
+/// Where a doll's files are, every path inside the unpacked assets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DollFiles {
+    pub name: String,
+    pub rig: PathBuf,
+    /// Each part's model by its id, with its GLB, in the order of the parts' names.
+    pub parts: Vec<PartFile>,
+    /// The pack's index of things (`THINGS_INDEX`).
+    pub things: PathBuf,
+    /// The motions files that name the doll's rig, by their id.
+    pub motions: Vec<(String, PathBuf)>,
+}
+
+/// A part of a doll: the bust, or a limb hung on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartFile {
+    /// The part's name in the doll (`bust`, `arm`, `leg`, ...), as skelly-assets' doll record names its limbs.
+    pub name: String,
+    pub model: String,
+    pub mesh: PathBuf,
+}
+
+/// `path`, a path of the manifest under `pack`, inside `assets`; a path that would leave its pack's
+/// folder is refused, though the manifest is pinned, because the core reads the files it names.
+fn in_pack(assets: &Path, pack: &str, path: &str) -> Result<PathBuf, String> {
+    let plain = |relative: &str| {
+        let mut parts = Path::new(relative).components().peekable();
+        parts.peek().is_some() && parts.all(|part| matches!(part, Component::Normal(_)))
+    };
+    if plain(pack) && Path::new(pack).components().count() == 1 && plain(path) {
+        Ok(assets.join(pack).join(path))
+    } else {
+        Err(format!("{MANIFEST_FILE}: {pack}/{path} is not a path inside its pack"))
+    }
+}
+
+/// The lists of the manifest the lookup reads, each of entries that name their pack.
+const LISTS: [&str; 3] = ["models", "dolls", "motions"];
+
+/// The release's manifest `text` trimmed to `LISTS`, and in them to the entries of `packs`, in the same shape:
+/// what the asset tool places beside the packs, so a client start parses kilobytes, not the release's megabytes.
+pub fn trim(text: &str, packs: &[&str]) -> Result<String, String> {
+    let mut whole: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(text).map_err(|error| format!("{MANIFEST_FILE}: {error}"))?;
+    let mut trimmed = serde_json::Map::new();
+    for list in LISTS {
+        let Some(serde_json::Value::Array(entries)) = whole.remove(list) else {
+            return Err(format!("{MANIFEST_FILE}: no list {list}"));
+        };
+        let pinned = |entry: &serde_json::Value| entry["pack"].as_str().is_some_and(|pack| packs.contains(&pack));
+        trimmed.insert(list.to_owned(), entries.into_iter().filter(pinned).collect());
+    }
+    serde_json::to_string(&trimmed).map_err(|error| format!("{MANIFEST_FILE}: {error}"))
+}
+
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, String> {
         serde_json::from_str(text).map_err(|error| format!("{MANIFEST_FILE}: {error}"))
+    }
+
+    /// The manifest the asset tool placed beside the packs it unpacked into `assets`.
+    pub fn load(assets: &Path) -> Result<Self, String> {
+        let path = assets.join(MANIFEST_FILE);
+        let text = files::text(&path).map_err(|error| error.to_string())?;
+        files::json(&path, &text).map_err(|error| error.to_string())
     }
 
     /// What `model` is: a mob or a doll of the release in its pack, which must be one of `packs`.
@@ -88,24 +215,99 @@ impl Manifest {
             })
             .collect()
     }
+
+    /// What each kind of `actors` is loaded from inside the unpacked `assets`, in the order the kinds are
+    /// numbered: a mob's files, or a doll's with its role map and its kind's eye height.
+    pub fn kind_files(
+        &self,
+        assets: &Path,
+        actors: &ActorsContent,
+        content: &AssetsContent,
+    ) -> Result<Vec<KindFiles>, String> {
+        actors
+            .kinds
+            .iter()
+            .zip(self.kinds(actors, content)?)
+            .map(|((key, kind), drawn)| match drawn {
+                Drawn::Mob(mob) => self.mob_files(assets, mob).map(KindFiles::Mob),
+                Drawn::Doll(doll) => Ok(KindFiles::Doll {
+                    kind: key.clone(),
+                    files: self.doll_files(assets, doll)?,
+                    roles: RoleMap::interim(),
+                    eye_height: f64::from(kind.habitus.eye_height),
+                }),
+            })
+            .collect()
+    }
+
+    /// A mob's files inside the unpacked `assets`.
+    pub fn mob_files(&self, assets: &Path, mob: &ModelEntry) -> Result<MobFiles, String> {
+        let (Some(body), Some(clips)) = (&mob.body, &mob.clips) else {
+            return Err(format!("{MANIFEST_FILE}: mob {} names no body or no clips", mob.id));
+        };
+        Ok(MobFiles {
+            name: mob.id.clone(),
+            body: in_pack(assets, &mob.pack, body)?,
+            clips: in_pack(assets, &mob.pack, clips)?,
+            mesh: in_pack(assets, &mob.pack, &mob.path)?,
+        })
+    }
+
+    /// A doll's files inside the unpacked `assets`: its rig, each part model the manifest names in the
+    /// doll's pack, and every motions file of that pack that names the doll's rig.
+    pub fn doll_files(&self, assets: &Path, doll: &DollEntry) -> Result<DollFiles, String> {
+        let parts = doll
+            .models
+            .iter()
+            .map(|(name, id)| {
+                let model =
+                    self.models.iter().find(|model| model.id == *id && model.pack == doll.pack).ok_or_else(|| {
+                        format!(
+                            "{MANIFEST_FILE}: doll {} has a {name} {id}, which is no model of pack {}",
+                            doll.id, doll.pack
+                        )
+                    })?;
+                Ok(PartFile { name: name.clone(), model: id.clone(), mesh: in_pack(assets, &doll.pack, &model.path)? })
+            })
+            .collect::<Result<_, String>>()?;
+        let motions = self
+            .motions
+            .iter()
+            .filter(|motions| motions.pack == doll.pack && motions.rig == doll.rig)
+            .map(|motions| Ok((motions.id.clone(), in_pack(assets, &doll.pack, &motions.path)?)))
+            .collect::<Result<_, String>>()?;
+        Ok(DollFiles {
+            name: doll.id.clone(),
+            rig: in_pack(assets, &doll.pack, &doll.rig)?,
+            parts,
+            things: in_pack(assets, &doll.pack, THINGS_INDEX)?,
+            motions,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A manifest of a mob and an item in `p`, a doll in `q`, and a name that is both a mob and a doll.
+    /// A manifest of a mob and an item in `p`, a doll in `q` with its motions, and a name that is both
+    /// a mob and a doll.
     const MANIFEST: &str = r#"{
         "models": [
             {"id": "shambler", "kind": "mob", "pack": "p", "path": "a/shambler.glb", "body": "b.json", "clips": "c.json"},
             {"id": "bust", "kind": "item", "pack": "q", "path": "a/bust.glb"},
-            {"id": "twin", "kind": "mob", "pack": "p", "path": "a/twin.glb", "body": "b.json", "clips": "c.json"}
+            {"id": "twin", "kind": "mob", "pack": "p", "path": "a/twin.glb", "body": "b.json", "clips": "c.json"},
+            {"id": "faraway", "kind": "mob", "pack": "p", "path": "../../etc/passwd", "body": "b.json", "clips": "c.json"}
         ],
         "dolls": [
-            {"id": "player", "pack": "q", "rig": "motions/doll.rig.json", "models": {"bust": "bust"}},
-            {"id": "twin", "pack": "p", "rig": "r.json", "models": {}}
+            {"id": "player", "pack": "q", "rig": "m/rig.json", "models": {"bust": "bust"}},
+            {"id": "twin", "pack": "p", "rig": "r.json", "models": {}},
+            {"id": "partless", "pack": "q", "rig": "m/rig.json", "models": {"bust": "shambler"}}
         ],
-        "motions": []
+        "motions": [
+            {"id": "walking", "pack": "q", "path": "m/walking.json", "rig": "m/rig.json"},
+            {"id": "other", "pack": "q", "path": "m/other.json", "rig": "m/other.rig.json"}
+        ]
     }"#;
 
     fn model(text: &str) -> KindModel {
@@ -124,7 +326,7 @@ mod tests {
             matches!(manifest.resolve(&model("p/shambler"), &listed), Ok(Drawn::Mob(mob)) if mob.path == "a/shambler.glb")
         );
         assert!(
-            matches!(manifest.resolve(&model("q/player"), &listed), Ok(Drawn::Doll(doll)) if doll.rig == "motions/doll.rig.json")
+            matches!(manifest.resolve(&model("q/player"), &listed), Ok(Drawn::Doll(doll)) if doll.rig == "m/rig.json")
         );
     }
 
@@ -138,5 +340,67 @@ mod tests {
         assert!(refused("p/twin", &listed).contains("p/twin is both a mob and a doll"));
         assert!(refused("p/player", &listed).contains("is in pack q of the release, not in p"));
         assert!(refused("q/player", &packs(&["p"])).contains("q/player is in pack q, which the assets do not list"));
+    }
+
+    #[test]
+    fn a_mob_and_a_doll_resolve_to_their_files_inside_their_pack() {
+        let manifest = Manifest::parse(MANIFEST).expect("parses");
+        let assets = Path::new("/assets");
+        let Drawn::Mob(mob) = manifest.resolve(&model("p/shambler"), &packs(&["p"])).expect("a mob") else {
+            panic!("shambler is a mob");
+        };
+        let files = manifest.mob_files(assets, mob).expect("its files");
+        assert_eq!(
+            (files.body, files.clips, files.mesh),
+            (assets.join("p/b.json"), assets.join("p/c.json"), assets.join("p/a/shambler.glb"))
+        );
+        let faraway = manifest.models.iter().find(|model| model.id == "faraway").expect("listed");
+        assert!(manifest.mob_files(assets, faraway).expect_err("outside").contains("not a path inside its pack"));
+
+        let Drawn::Doll(doll) = manifest.resolve(&model("q/player"), &packs(&["q"])).expect("a doll") else {
+            panic!("player is a doll");
+        };
+        let files = manifest.doll_files(assets, doll).expect("its files");
+        assert_eq!(files.rig, assets.join("q/m/rig.json"));
+        assert_eq!(
+            files.parts,
+            [PartFile { name: "bust".into(), model: "bust".into(), mesh: assets.join("q/a/bust.glb") }]
+        );
+        assert_eq!(files.motions, [("walking".to_owned(), assets.join("q/m/walking.json"))], "only its rig's");
+        assert_eq!(files.things, assets.join("q").join(THINGS_INDEX));
+        let partless = manifest.dolls.iter().find(|doll| doll.id == "partless").expect("listed");
+        let refused = manifest.doll_files(assets, partless).expect_err("a part of another pack");
+        assert!(refused.contains("doll partless has a bust shambler, which is no model of pack q"), "{refused}");
+    }
+
+    #[test]
+    fn a_kind_whose_model_is_not_found_is_named_with_its_key() {
+        let manifest = Manifest::parse(MANIFEST).expect("parses");
+        let mut actors = crate::content::tests_support::test_actors();
+        let assets = AssetsContent { release: "v1".into(), packs: packs(&["p", "q"]) };
+        let (key, kind) = actors.kinds.iter_mut().next().expect("a kind");
+        kind.model = model("p/shambler");
+        let key = key.clone();
+        for other in actors.kinds.values_mut().skip(1) {
+            other.model = model("q/player");
+        }
+        assert_eq!(manifest.kinds(&actors, &assets).expect("all found").len(), actors.kinds.len());
+        actors.kinds.get_mut(&key).expect("the kind").model = model("p/ghost");
+        let refused = manifest.kinds(&actors, &assets).expect_err("a model in neither list");
+        assert_eq!(refused, format!("actor kind {key}: model p/ghost is neither a mob nor a doll of the release"));
+    }
+
+    #[test]
+    fn the_placed_manifest_keeps_the_pinned_packs_entries_of_the_lists_read() {
+        let release = r#"{"_doc": "...", "vehicles": [{"id": "cart", "pack": "q"}],
+            "models": [{"id": "a", "pack": "p", "extra": 1}, {"id": "b", "pack": "r"}],
+            "dolls": [{"id": "d", "pack": "q"}], "motions": [{"id": "m", "pack": "r"}]}"#;
+        let trimmed: serde_json::Value =
+            serde_json::from_str(&trim(release, &["p", "q"]).expect("trims")).expect("JSON");
+        assert_eq!(
+            trimmed,
+            serde_json::json!({"models": [{"id": "a", "pack": "p", "extra": 1}], "dolls": [{"id": "d", "pack": "q"}], "motions": []})
+        );
+        assert!(trim(r#"{"models": [], "dolls": []}"#, &["p"]).expect_err("no motions").contains("no list motions"));
     }
 }

@@ -1,14 +1,16 @@
-//! A standing humanoid's pose from its game inputs, layered in skelly's order: the walk cross-faded into the
-//! stance idle, then the attack overlay, the head yaw, and the hit flinch. Poses are in the actor's own frame,
-//! facing +z; `yaw_of` is the turn that puts it into the world.
+//! A figure's pose from its game inputs. A mob's is layered in skelly's order: the walk cross-faded into the
+//! stance idle, then the attack overlay, the head yaw, and the hit flinch. A doll's is its idle. Poses are in the
+//! actor's own frame, facing +z; `yaw_of` is the turn that puts it into the world.
 
 use std::f64::consts::PI;
 
 use super::arena::{Arena, Full};
+use super::doll::Doll;
 use super::layers::{FitScratch, GROUND_SMOOTHING, apply_head_yaw, apply_motion, apply_overlay, ground_offset};
 use super::math::{IDENTITY, Mat3, Vec3, clamp, rot_y};
 use super::pose::{BoneXform, blend, forward_kinematics, sample_clip};
 use super::rig::{Humanoid, OverlayClip, Pose, PoseRef};
+use super::rigs::Figure;
 
 /// What the game says about one actor this frame.
 #[derive(Clone, Debug, Default)]
@@ -164,5 +166,39 @@ impl Humanoid<'_> {
     pub fn compose(&self, input: &ActorInput, scratch: &mut Scratch<'_>, out: &mut [BoneXform]) {
         let pose = self.compose_pose(input, scratch);
         forward_kinematics(&self.body, pose.root, pose.rot, out);
+    }
+}
+
+impl Doll<'_> {
+    /// The doll's pose: its idle, the stance's base with the oscillators over it, in `scratch`. The doll stands so
+    /// until its layers come (slice/avatar tasks 3 to 6); a mob's attack, flinch and head yaw do not reach it.
+    ///
+    /// # Panics
+    /// If the rig is larger than `scratch` was placed for.
+    pub fn compose_pose<'s>(&self, input: &ActorInput, scratch: &'s mut Scratch<'_>) -> PoseRef<'s> {
+        let bones = self.rig.body.bones.len();
+        let Scratch { pose, root, .. } = scratch;
+        let mut pose = Pose { root: *root, rot: &mut pose[..bones] };
+        let idle = &self.clips.idle;
+        pose.copy_from(idle.base.pose());
+        apply_motion(idle.motion, &mut pose, input.idle_time.unwrap_or(0.0), input.id.map_or(input.seed, f64::from));
+        *root = pose.root;
+        PoseRef { root: *root, rot: pose.rot }
+    }
+
+    /// Composes the actor and writes every bone's rigid transform, in body order, to `out`.
+    pub fn compose(&self, input: &ActorInput, scratch: &mut Scratch<'_>, out: &mut [BoneXform]) {
+        let pose = self.compose_pose(input, scratch);
+        forward_kinematics(&self.rig.body, pose.root, pose.rot, out);
+    }
+}
+
+impl Figure<'_> {
+    /// Composes the actor and writes every bone's rigid transform, in body order, to `out`.
+    pub fn compose(&self, input: &ActorInput, scratch: &mut Scratch<'_>, out: &mut [BoneXform]) {
+        match self {
+            Figure::Mob { humanoid, .. } => humanoid.compose(input, scratch, out),
+            Figure::Doll(doll) => doll.compose(input, scratch, out),
+        }
     }
 }

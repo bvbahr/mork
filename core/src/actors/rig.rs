@@ -51,7 +51,7 @@ pub struct Bone {
     pub joint: Option<Joint>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Extent {
     pub bone: usize,
     pub min: Vec3,
@@ -297,23 +297,14 @@ fn parse_clip<'r, T: serde::Deserialize<'r>>(
 fn resolve_body<'a>(arena: &Arena<'a>, raw: &raw::Body) -> Result<Body<'a>, LoadError> {
     let names = arena.collect(raw.bones.iter(), |bone| arena.str(&bone.id))?;
     let bones = arena.collect(raw.bones.iter().enumerate(), |(index, bone)| {
-        let parent = match &bone.parent {
-            None => None,
-            Some(id) => match names.iter().position(|name| name == id) {
-                Some(parent) if parent < index => Some(parent),
-                _ => return fail(format!("bone {} has parent {id}, which is not placed before it", bone.id)),
-            },
-        };
-        let joint = match (&bone.frame, &bone.limits) {
-            (Some(f), Some(l)) => Some(Joint {
-                frame: [f.x[0], f.y[0], f.z[0], f.x[1], f.y[1], f.z[1], f.x[2], f.y[2], f.z[2]],
-                flex: l.flex,
-                twist: l.twist,
-                abduct: l.abduct,
-            }),
-            _ => None,
-        };
-        Ok(Bone { parent, head: bone.head, joint })
+        resolve_bone(
+            names,
+            index,
+            &bone.id,
+            bone.parent.as_deref(),
+            bone.head,
+            bone.frame.as_ref().zip(bone.limits.as_ref()),
+        )
     })?;
     let look = match &raw.look_at {
         Some(raw::LookAt { head: Some(limit), turn_rate: Some(rate), .. }) => {
@@ -330,6 +321,33 @@ fn resolve_body<'a>(arena: &Arena<'a>, raw: &raw::Body) -> Result<Body<'a>, Load
     Ok(body)
 }
 
+/// The bone `id` at `index` of a rig whose bones are `names`, parents first: its parent placed before it, and its joint
+/// where it states both a frame and limits.
+pub(super) fn resolve_bone(
+    names: &[&str],
+    index: usize,
+    id: &str,
+    parent: Option<&str>,
+    head: Vec3,
+    joint: Option<(&raw::JointFrame, &raw::Limits)>,
+) -> Result<Bone, LoadError> {
+    let parent = match parent {
+        None => None,
+        Some(parent) => match names.iter().position(|name| *name == parent) {
+            Some(at) if at < index => Some(at),
+            _ => return fail(format!("bone {id} has parent {parent}, which is not placed before it")),
+        },
+    };
+    let joint = joint.map(|(f, l)| Joint {
+        // The frame's axes as columns.
+        frame: [f.x[0], f.y[0], f.z[0], f.x[1], f.y[1], f.z[1], f.x[2], f.y[2], f.z[2]],
+        flex: l.flex,
+        twist: l.twist,
+        abduct: l.abduct,
+    });
+    Ok(Bone { parent, head, joint })
+}
+
 fn resolve_frame<'a>(arena: &Arena<'a>, body: &Body<'_>, frame: &raw::PoseFrame) -> Result<Frame<'a>, LoadError> {
     let quat = arena.slice(body.bones.len(), IDENTITY_Q)?;
     for (id, value) in &frame.rotations {
@@ -339,7 +357,11 @@ fn resolve_frame<'a>(arena: &Arena<'a>, body: &Body<'_>, frame: &raw::PoseFrame)
     Ok(Frame { root: frame.root, quat, mat })
 }
 
-fn resolve_stance<'a>(arena: &Arena<'a>, body: &Body<'_>, stance: &raw::Stance) -> Result<Stance<'a>, LoadError> {
+pub(super) fn resolve_stance<'a>(
+    arena: &Arena<'a>,
+    body: &Body<'_>,
+    stance: &raw::Stance,
+) -> Result<Stance<'a>, LoadError> {
     let motion = arena.collect(stance.motion.iter(), |oscillator| {
         let bones = arena.collect(oscillator.bones.iter(), |target| {
             let axis = match target.axis.as_str() {
@@ -371,7 +393,7 @@ fn easing_named(name: &str) -> Result<Easing, LoadError> {
 
 #[allow(clippy::cast_precision_loss)] // frame counts are small
 #[allow(clippy::float_cmp)] // the key phases must be exactly 0 and 1 at the ends, as skelly-assets writes them
-fn resolve_pose_clip<'a>(
+pub(super) fn resolve_pose_clip<'a>(
     arena: &Arena<'a>,
     body: &Body<'_>,
     clip: &raw::PoseClip,

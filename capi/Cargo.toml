@@ -18,3 +18,5 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 mork-test-support = { path = "../test-support" }
+# The test content, changed in a test to name a model that cannot be drawn.
+serde_json = "1"

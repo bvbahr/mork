@@ -1,6 +1,6 @@
-//! The built body and clips files of skelly-assets, as they are written: only the fields the composer reads, in
-//! skelly-assets' own names. Everything else (voxel lists, regions, boxes, other clip sets) is skipped by the
-//! parser. Content is loaded as data; nothing here is logic.
+//! The built body and clips files of skelly-assets, and a doll's rig, motions and things index, as they are
+//! written: only the fields the composer reads, in skelly-assets' own names. Everything else (voxel lists, regions,
+//! boxes, other clip sets) is skipped by the parser. Content is loaded as data; nothing here is logic.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,7 +9,8 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use super::math::Vec3;
+use super::doll::Seat;
+use super::math::{Quat, Vec3};
 
 /// A JSON object kept in file order, which a plain map would lose. The ground fit sums over the extents in
 /// that order, and floating-point sums depend on it.
@@ -214,6 +215,9 @@ pub struct PoseClip {
     pub idle_blend_speed: Option<f64>,
     #[serde(rename = "strideMetres")]
     pub stride_metres: Option<f64>,
+    /// The pace a doll's gait was drawn for.
+    #[serde(rename = "speedMetresPerSecond")]
+    pub speed_metres_per_second: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -236,4 +240,78 @@ pub struct OverlayFrame {
     pub walk_blend_weight: f64,
     #[serde(rename = "dropMetres")]
     pub drop_metres: f64,
+}
+
+/// A doll's rig file (`motions/doll.rig.json`): its bones, parents first, in the frame of the doll's model.
+#[derive(Debug, Deserialize)]
+pub struct DollRig {
+    pub id: String,
+    pub revision: u32,
+    pub bones: Vec<DollBone>,
+    /// Where each part model stands at rest, by the index a bind's `site` names.
+    pub doll: Vec<DollSite>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DollBone {
+    pub id: String,
+    pub parent: Option<String>,
+    pub head: Vec3,
+    pub frame: JointFrame,
+    pub limits: Limits,
+    /// Whether the joint twists last, as a forearm turns the hand (skelly-assets' site/kinematics.mjs).
+    #[serde(default)]
+    pub pronates: bool,
+    pub bind: Bind,
+}
+
+/// The part a bone moves: which model and which of its nodes, the copy's site, and where it rests.
+#[derive(Debug, Deserialize)]
+pub struct Bind {
+    pub model: String,
+    /// The model's node the bone moves, which skelly-assets calls the part.
+    #[serde(rename = "part")]
+    pub node: String,
+    pub site: usize,
+    pub mirror: bool,
+    pub rest: Seat,
+    #[serde(rename = "box")]
+    pub extent: Extent,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DollSite {
+    pub model: String,
+    pub at: Vec3,
+    #[serde(default)]
+    pub mirror: bool,
+    pub turn: Option<Quat>,
+}
+
+/// A motions file: the rig its clips pose, and its clips by name, each kept as its text until a role names it.
+#[derive(Debug, Deserialize)]
+pub struct Motions {
+    pub rig: RigRef,
+    pub clips: BTreeMap<String, Box<RawValue>>,
+}
+
+/// The kind a motions file's clip names: `pose` for one read as a `PoseClip`; none for an idle.
+#[derive(Debug, Deserialize)]
+pub struct ClipKind {
+    pub kind: Option<String>,
+}
+
+/// The rig a motions file's clips pose, by the rig file's id and revision.
+#[derive(Debug, Deserialize)]
+pub struct RigRef {
+    pub id: String,
+    pub revision: u32,
+}
+
+/// An entry of a pack's things index: a model's anchors, by the model's id.
+#[derive(Debug, Deserialize)]
+pub struct Thing {
+    pub id: String,
+    #[serde(default)]
+    pub anchors: BTreeMap<String, Vec3>,
 }

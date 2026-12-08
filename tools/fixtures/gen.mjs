@@ -9,20 +9,25 @@
 //   mobs/<name>.glb      the real mobs' meshes, as skelly-assets ships them, for the client
 //   low.json             layer 1: clip sampling, oscillators, overlays, ground fit, blends, head yaw
 //   orchestrated.json    layer 2: whole humanoid poses from game inputs
+//   dolls.json           the dolls the kinds are drawn as, from the release's files: the rig at rest, each stance
+//                        sampled, and the eye (dolls.mjs)
 //
-// Everything expected comes from skelly-assets' JavaScript (reference.mjs). The orchestrated cases are
+// Everything expected comes from skelly-assets' JavaScript (reference.mjs, dolls.mjs). The orchestrated cases are
 // also composed by skelly's own `posedActor`, and the generator fails if the two disagree.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { lowLevelCases, orchestratedCases } from './cases.mjs';
+import { dolls as dollCases } from './dolls.mjs';
 import * as ref from './reference.mjs';
 
 const [out, built, generator] = process.argv.slice(2);
 if (!out || !built || !generator) throw new Error('usage: node gen.mjs <out dir> <mob build dir> <generator digest>');
 
 const REAL = ref.KINDS;
-const SYNTHETIC = 'shambler-synthetic';
+/** The mob the synthetic one is made from, built whether or not a kind draws it. */
+const SYNTHETIC_FROM = 'shambler';
+const SYNTHETIC = `${SYNTHETIC_FROM}-synthetic`;
 const SK_AGREEMENT = 1e-12;
 
 /** What the composer reads of a built body. */
@@ -65,10 +70,10 @@ const synthesise = ({ body, clips }) => {
 };
 
 const load = () => {
-  ref.buildMobs(REAL, built);
+  ref.buildMobs([...new Set([...REAL, SYNTHETIC_FROM])], built);
   const byName = {};
   for (const name of REAL) byName[name] = ref.prepare(ref.readMob(built, name));
-  byName[SYNTHETIC] = ref.prepare(synthesise(ref.readMob(built, 'shambler')));
+  byName[SYNTHETIC] = ref.prepare(synthesise(ref.readMob(built, SYNTHETIC_FROM)));
   return { real: REAL, synthetic: SYNTHETIC, all: [...REAL, SYNTHETIC], byName };
 };
 
@@ -178,6 +183,9 @@ const orchestrated = orchestratedCases(mobs, { real: 80, synthetic: 60 }).map(({
 if (worst > SK_AGREEMENT) throw new Error(`skelly's posedActor differs from the skelly-assets composition by ${worst}`);
 write('orchestrated.json', orchestrated);
 
+const dolls = dollCases();
+write('dolls.json', dolls);
+
 write('manifest.json', {
   reference: ref.PINNED,
   generator,
@@ -191,9 +199,14 @@ write('manifest.json', {
       Object.fromEntries(Object.entries(mobs.byName[name].roles).map(([role, { path: clipPath }]) => [role, clipPath])),
     ]),
   ),
-  counts: { low: low.length, orchestrated: orchestrated.length },
+  dolls: dolls.map(({ doll }) => doll),
+  counts: { low: low.length, orchestrated: orchestrated.length, dolls: dolls.map(({ cases }) => cases.length) },
   posedActorAgreement: worst,
 });
 fs.rmSync(out, { recursive: true, force: true });
 fs.renameSync(making, out);
-console.log(`fixtures: ${low.length} low-level, ${orchestrated.length} orchestrated; skelly posedActor agrees within ${worst}`);
+const dollCount = dolls.reduce((sum, { cases }) => sum + cases.length, 0);
+console.log(
+  `fixtures: ${low.length} low-level, ${orchestrated.length} orchestrated, ${dollCount} doll; ` +
+    `skelly posedActor agrees within ${worst}`,
+);

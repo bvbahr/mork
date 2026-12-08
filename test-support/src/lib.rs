@@ -15,6 +15,7 @@
 // An allocator is unsafe by its trait's contract; it only counts, and hands every call to the system's.
 #![allow(unsafe_code)]
 
+pub mod assets;
 pub mod content;
 mod scratch;
 

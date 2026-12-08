@@ -17,28 +17,91 @@ success_criteria:
 The player is drawn as skelly's doll: the core assembles its mesh, and the player kind's model, eye height and eye check follow the doll
 
 ## Scope
-In: TODO
-Out: TODO
+In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#Thing) and the assembler
+(core/src/actors/assemble.rs#assemble) into the content block; a kind is a mob or a doll
+(core/src/actors/rigs.rs#KindFiles, #Figure), the doll standing in its idle (core/src/actors/compose.rs#Doll::compose);
+the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
+`skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
+test case removed.
+Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.json entry and the role map's source
+(doll-load step 7); rob1 measurements (the owner's).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
+  which the C API and the tests call.
+- The role map is the interim core/src/actors/doll.rs#RoleMap::interim, the owner's DESIGN section 1 interims, in that
+  one place until doll-load step 7 replaces it.
+- A doll takes the C API's mob calls: locomotion moves it; an attack and a flinch are dropped at the pump and a head
+  target kept but never turned toward (core/src/actors/table.rs#Actor::advance) until its layers come (tasks 3 to 6).
+  The calls' docs say so, in the header too (capi/src/ffi.rs); they are the crowd bench's, and leave the public header
+  once the server drives mobs (B-TMKXP2T44GQ4IJ27).
+- The conformance fixtures hold the mobs the client draws, now bogling and gorehorn; the synthetic mob is still made
+  from the shambler, which is built for it alone (tools/fixtures/gen.mjs, SYNTHETIC_FROM). A kind drawn as a doll is
+  told from a mob by the placed manifest, as the core tells it (tools/fixtures/reference.mjs, DOLLS), and has its own
+  cases (tools/fixtures/dolls.mjs, doll-load step 8), so the fixtures are made after the assets are unpacked.
+- The structural content identity changed with task 1's pack list (`skelly.body`); this task moves only the full
+  digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+- The review's changes are in; the lead's merge.
+- Held for the lead: the rob1 crowd bench and first frame, which the lead runs once the host can be kept quiet (owner
+  call quiet-rob1), the crowd's kinds drawn uniformly from every shipped kind, dolls included (client/src/crowd.c):
+  `flock -x /home/agent1/scratch/mork/rob1.lock mise run build && flock -x /home/agent1/scratch/mork/rob1.lock scripts/crowd.sh 300 600`
+  (the crowd bench) and `flock -x /home/agent1/scratch/mork/rob1.lock mise run frame` (the first frame).
+- Held for the owner: box height stays 1.8 (1.85 is the open ask); the role map's source and the figures.json entry
+  (doll-load step 7 replaces RoleMap::interim).
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
+  normals (mirrored copies' windings reversed): core/tests/doll.rs#every_assembled_vertex_lies_in_its_bones_shipped_bind_box,
+  29,828 vertices, 14,914 triangles.
+- A kind 2 cm off the doll's standing eye (1.7079 m) fails at load, either way, naming the kind, both heights and the
+  slack; 0.9 cm off loads: core/tests/doll.rs#a_kind_whose_eye_is_two_centimetres_off_the_dolls_fails_at_load.
+- The shipped set loads, the player as the doll within the slack of its eye: core/tests/doll.rs#the_shipped_set_loads;
+  every shipped kind resolves: core/tests/manifest.rs#the_shipped_kinds_resolve_to_their_files_in_their_pack.
+- The table drives the doll beside the mobs: its palette is the composer's in f32, a pump allocates nothing, a load
+  leaves the heap as it found it, and a doll lets a mob's attack and flinch go: core/tests/actor_table.rs.
+- The stub and its case are gone: capi/src/actors.rs#kind_files, capi/tests/c_api.rs (`cargo test -p mork-capi --test
+  c_api -- --test-threads=1`, 16 passed; nextest runs each in its own process).
+- Shot: `MORK_SOFTWARE_RENDER=1 scripts/crowd.sh 30 300` under Xvfb at the branch's commit, viewpoint `near`: the
+  dolls stand among the bogling and gorehorn, kept at /home/agent1/scratch/mork/U-2PXDSVTF7DRXZ6MB/crowd-near.png.
+
+- The crowd's 5.6 ms baseline (D-BRIC4XEFD4VCJ7SO, 300 posed humanoids, 733k triangles, triangle-bound) is not
+  comparable to a crowd with dolls: a doll is 14,914 triangles against a shipped mob's 2,060 (bogling) or 2,814
+  (gorehorn), so a uniform 300 of the three kinds is about 1.98M triangles, some 2.7 times the baseline's. The bench
+  at this commit is a new baseline, not a regression check.
+- Review (Fable): the mob calls' doll behaviour stated in their docs; one word, node, for a thing's mesh node
+  (`glb::ThingNode`, `Thing::node`, the assembler's errors); `Bind` keeps only what is read (`site` and `turn` gone;
+  `mirror` held against the rest scale's determinant in the assembler; `extent` test-only, kept because the bind-box
+  test needs it from content); every fault of a part's GLB and of a bind the assembler cannot seat is an error naming
+  its file and fault (core/tests/doll.rs#a_part_glb_at_fault_is_refused_naming_its_file_and_fault, 11 faults, and
+  #a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault, 3; a non-finite scale has no JSON spelling,
+  so a zero scale stands for it); a doll drops an attack and a flinch and never turns its head, its palette moving by
+  the idle alone, as its untold twin's (core/tests/actor_table.rs#a_doll_lets_a_mobs_attack_and_flinch_go_and_stands);
+  the eye error reaches the C API's `why`
+  (capi/tests/c_api.rs#a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights); the doll's rest, stance
+  and eye match the reference (doll-load step 8's role-map-independent cases,
+  core/tests/actor_conformance.rs#doll_cases_match). Local: clippy clean; core lib 208, doll 17, actor_table 9,
+  conformance 5, manifest 2, c_api 17 (serial) pass.
+- CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
+- CI green at f2a58f7 (the review's changes): https://github.com/roobie/mork/actions/runs/48004072205.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] backlog: a walking doll slides in its idle until the gait layer (task 3); the crowd shows it.
+- [ ] learning: a thing GLB's part is its node's `extras.part`; it is seated by the bind's rest on the bone's head,
+  without the node's own translation, and a mirrored copy's rest scale is negative, so its winding reverses.
+- [ ] learning: the conformance fixtures follow the content's kinds, so a kind's model change moves them; the synthetic
+  mob's source is now built on its own.
+- [ ] perf: the shipped kinds take 2,660,672 bytes of the content block (the player doll's rig and clips 879,488; its
+  mesh about 1.49 MB, 29,828 vertices of 44 bytes and 44,742 indices), measured in 37 ms on the debug build; palette rows
+  grow from the mobs' 18 bones (216 floats) to the doll's 50 (600); the crowd's software run pumped 30 actors at p50 102 us (not a measurement:
+  rob1's runs are the owner's).
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
+- 2026-12-08 the doll assembled into the content block and drawn as the player kind, its eye checked at load
+- 2026-12-08 CI green at 9e19cd2
+- 2026-12-08 review (Fable, approved with changes): the doll's dropped calls documented, node for the mesh node, fault
+  tests, the doll cases of doll-load step 8, the bench held for the lead
+- 2026-12-08 CI green at f2a58f7

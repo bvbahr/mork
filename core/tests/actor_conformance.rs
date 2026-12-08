@@ -1,7 +1,8 @@
 //! The Rust composer against fixtures that skelly-assets' own JavaScript generates
 //! (tools/fixtures/gen.mjs): every output within 1e-11 of the JavaScript's, as matrix entries and
 //! metres (D-BRIC4XEFD4VCJ7SO). The port is f64 like the JavaScript, so observed differences are
-//! rounding noise, near 1e-15; 1e-11 still catches any logic error.
+//! rounding noise, near 1e-15; 1e-11 still catches any logic error. The dolls are read from the
+//! unpacked release, as a kind draws them, and checked against the same JavaScript (tools/fixtures/dolls.mjs).
 
 // A pose's `root` and `rot` keep the composer's names.
 #![allow(clippy::similar_names)]
@@ -12,10 +13,13 @@ use std::collections::BTreeMap;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
 use mork_core::actors::compose::{ActorInput, Scratch, flinch_side_for_id};
+use mork_core::actors::doll::{ClipName, Doll, RoleMap};
 use mork_core::actors::layers::{FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, phase_for};
+use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{Mat3, clamp};
 use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
-use mork_core::actors::rig::{Humanoid, Pose, PoseClip, PoseRef};
+use mork_core::actors::rig::{Body, Humanoid, Pose, PoseClip, PoseRef};
+use mork_core::content::KindModel;
 use serde_json::Value;
 
 const TOLERANCE: f64 = 1e-11;
@@ -64,9 +68,9 @@ impl Worst {
     }
 }
 
-fn world_of(figure: &Humanoid<'_>, pose: PoseRef<'_>) -> Vec<f64> {
+fn world_of(body: &Body<'_>, pose: PoseRef<'_>) -> Vec<f64> {
     let mut out = vec![BoneXform::IDENTITY; pose.rot.len()];
-    forward_kinematics(&figure.body, pose.root, pose.rot, &mut out);
+    forward_kinematics(body, pose.root, pose.rot, &mut out);
     out.iter().flat_map(|x| x.r.into_iter().chain(x.t)).collect()
 }
 
@@ -79,7 +83,7 @@ fn check_pose(worst: &mut Worst, kind: &str, case: &Value, figure: &Humanoid<'_>
     worst.check(&format!("{kind} root"), case, &pose.root, &expected["root"]);
     let rotations: Vec<f64> = pose.rot.iter().flatten().copied().collect();
     worst.check(&format!("{kind} rotations"), case, &rotations, &expected["rotations"]);
-    worst.check(&format!("{kind} bone transforms"), case, &world_of(figure, pose), &expected["world"]);
+    worst.check(&format!("{kind} bone transforms"), case, &world_of(&figure.body, pose), &expected["world"]);
 }
 
 /// Room for one pose of a rig.
@@ -126,11 +130,13 @@ fn low_level_cases_match() {
     let mut worst = Worst::default();
     for case in fixtures::read("low.json").as_array().expect("cases") {
         let kind = case["kind"].as_str().expect("a kind");
-        let name = case["mob"].as_str().unwrap_or("shambler").to_string();
-        let figure = &figures[&name];
-        let mut rot = rotations(figure);
+        // A case of no mob (a phase, a flinch side) reads no figure.
+        let name = || case["mob"].as_str().expect("a mob").to_string();
+        let figure = || &figures[&name()];
         match kind {
             "clip" => {
+                let (name, figure) = (name(), figure());
+                let mut rot = rotations(figure);
                 let path = case["clip"].as_str().expect("a clip path").to_string();
                 let clip = clips.entry((name.clone(), path.clone())).or_insert_with(|| {
                     figure.pose_clip(&arena, &fixtures::mob_text(&name, "clips"), &path).expect("the clip")
@@ -139,6 +145,7 @@ fn low_level_cases_match() {
                 check_pose(&mut worst, kind, case, figure, PoseRef { root, rot: &rot });
             }
             "motion" => {
+                let figure = figure();
                 let stance = if case["stance"] == "slack" { &figure.slack } else { &figure.aggravated };
                 let (mut rot, root) = copied(stance.base.pose());
                 let mut pose = Pose { root, rot: &mut rot };
@@ -146,6 +153,7 @@ fn low_level_cases_match() {
                 check_pose(&mut worst, kind, case, figure, pose.as_ref());
             }
             "overlay" => {
+                let figure = figure();
                 let clip = if case["role"] == "attack" { &figure.attack } else { &figure.flinch };
                 let (mut rot, root) = copied(figure.slack.base.pose());
                 let mut pose = Pose { root, rot: &mut rot };
@@ -153,11 +161,15 @@ fn low_level_cases_match() {
                 check_pose(&mut worst, kind, case, figure, pose.as_ref());
             }
             "ground" => {
+                let figure = figure();
+                let mut rot = rotations(figure);
                 sampled(&figure.walk, f(case, "cursor"), &mut rot);
                 let value = ground_offset(&figure.body, &rot, f(case, "smoothing"), &mut fit);
                 worst.check(kind, case, &[value], &case["expected"]["value"]);
             }
             "walkToIdle" => {
+                let figure = figure();
+                let mut rot = rotations(figure);
                 let walk_root = sampled(&figure.walk, f(case, "cursor"), &mut rot);
                 let mut idle_rot = rotations(figure);
                 let mut idle = Pose { root: [0.0; 3], rot: &mut idle_rot };
@@ -170,6 +182,8 @@ fn low_level_cases_match() {
                 check_pose(&mut worst, kind, case, figure, out.as_ref());
             }
             "headYaw" => {
+                let figure = figure();
+                let mut rot = rotations(figure);
                 let root = sampled(&figure.walk, f(case, "cursor"), &mut rot);
                 let mut pose = Pose { root, rot: &mut rot };
                 apply_head_yaw(&figure.body, &mut pose, f(case, "headYaw"));
@@ -245,4 +259,75 @@ fn walk_and_idle_are_reached_by_the_cases() {
     assert!(any(&|i| i.get("hitFlinchTime").is_some()), "flinch");
     assert!(any(&|i| i["headYaw"].as_f64().is_some_and(|y| y != 0.0)), "head yaw");
     assert!(any(&|i| i.get("stanceWeight").is_none()), "derived stance weight");
+}
+
+/// The doll `doll` of `pack` from the unpacked release, posing `stance` as its idle, handed to `check`: the stance is
+/// the role map's only clip the cases read, so the map is the interim with its idle swapped.
+fn with_doll<T>(pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> T {
+    let assets = mork_test_support::assets::unpacked();
+    let manifest = Manifest::load(&assets).expect("the placed manifest loads");
+    let model = KindModel::try_from(format!("{pack}/{doll}")).expect("pack/name");
+    let Ok(Drawn::Doll(entry)) = manifest.resolve(&model, &[pack.to_owned()]) else {
+        panic!("{pack}/{doll} is no doll of the placed manifest");
+    };
+    let files = manifest.doll_files(&assets, entry).expect("its files");
+    let roles = RoleMap { idle: ClipName::try_from(stance).expect("motions/clip"), ..RoleMap::interim() };
+    let mut block = OwnedBlock::new(Doll::footprint(&files, &roles).expect("the doll measures"));
+    let arena: Arena<'_> = block.arena();
+    check(Doll::load(&arena, &files, &roles).unwrap_or_else(|e| panic!("{pack}/{doll}: {e}")))
+}
+
+#[test]
+fn doll_cases_match() {
+    let dolls = fixtures::read("dolls.json");
+    let mut worst = Worst::default();
+    let mut kinds = BTreeMap::<&str, usize>::new();
+    for doll in dolls.as_array().expect("dolls") {
+        let (pack, name) = (doll["pack"].as_str().expect("a pack"), doll["doll"].as_str().expect("a doll"));
+        for case in doll["cases"].as_array().expect("cases") {
+            let kind = case["kind"].as_str().expect("a case kind");
+            *kinds.entry(kind).or_default() += 1;
+            // A case of no stance (the rest, the eye at rest) reads the idle of the interim map, which it never poses.
+            let stance = case["clip"].as_str().map_or_else(|| RoleMap::interim().idle.to_string(), str::to_owned);
+            with_doll(pack, name, &stance, |doll| {
+                let body = &doll.rig.body;
+                let rest = vec![[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]; body.bones.len()];
+                let rest = PoseRef { root: [0.0; 3], rot: &rest };
+                let mut bones = vec![BoneXform::IDENTITY; body.bones.len()];
+                let expected = &case["expected"];
+                match kind {
+                    "rest" => {
+                        worst.check("doll rest", case, &world_of(body, rest), &expected["world"]);
+                    }
+                    "eye" => {
+                        worst.check("doll eye", case, &doll.eye_in(rest, &mut bones), &expected["at"]);
+                    }
+                    "stance" => {
+                        let idle = doll.clips.idle;
+                        let (mut rot, root) = copied(idle.base.pose());
+                        let mut pose = Pose { root, rot: &mut rot };
+                        apply_motion(idle.motion, &mut pose, f(case, "time"), f(case, "seed"));
+                        worst.check("doll stance root", case, &pose.root, &expected["root"]);
+                        worst.check("doll stance", case, &world_of(body, pose.as_ref()), &expected["world"]);
+                    }
+                    "standingEye" => {
+                        let at = doll.eye_in(doll.clips.idle.base.pose(), &mut bones);
+                        worst.check("doll standing eye", case, &at, &expected["at"]);
+                        worst.check(
+                            "doll standing eye height",
+                            case,
+                            &[doll.standing_eye_height()],
+                            &expected["at"][1],
+                        );
+                    }
+                    other => panic!("unknown doll case kind {other}"),
+                }
+            });
+        }
+    }
+    worst.report();
+    // A guard on the fixtures themselves, as for the mobs': every kind of case is reached.
+    for kind in ["rest", "eye", "stance", "standingEye"] {
+        assert!(kinds.contains_key(kind), "no doll case of kind {kind}");
+    }
 }
