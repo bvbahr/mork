@@ -38,7 +38,7 @@ void dig_want(Dig *dig, DigAct act);
 
 /* Finds what the player aims at, and hands the walk the build it asked for when the aim allows
    one. Call while a session holds the world and the server has said where the player is. False
-   when the core refuses. */
+   when the core gives an error. */
 bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkSettings *settings);
 
 /* The step while the player is not in the world: it aims at nothing, and what it asked for then

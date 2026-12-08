@@ -12,8 +12,8 @@ pub enum StartFailure {
     KeyUnusable = 1,
     /// There was no memory for the core's block.
     NoMemory = 2,
-    /// The core refused the config the client's content asked for.
-    ConfigRefused = 3,
+    /// The core gave an error for the config the client's content asked for.
+    ConfigError = 3,
     /// The core did not start, for any other reason.
     CoreNotStarted = 4,
 }
@@ -21,7 +21,7 @@ pub enum StartFailure {
 impl StartFailure {
     /// Every failure, a function and not a constant because the C header would export the constant.
     pub const fn all() -> [Self; 4] {
-        [Self::KeyUnusable, Self::NoMemory, Self::ConfigRefused, Self::CoreNotStarted]
+        [Self::KeyUnusable, Self::NoMemory, Self::ConfigError, Self::CoreNotStarted]
     }
 }
 
@@ -33,7 +33,7 @@ impl StartFailure {
 pub struct StartFailureContent {
     pub key_unusable: String,
     pub no_memory: String,
-    pub config_refused: String,
+    pub config_error: String,
     pub core_not_started: String,
 }
 
@@ -43,7 +43,7 @@ impl StartFailureContent {
         match failure {
             StartFailure::KeyUnusable => &self.key_unusable,
             StartFailure::NoMemory => &self.no_memory,
-            StartFailure::ConfigRefused => &self.config_refused,
+            StartFailure::ConfigError => &self.config_error,
             StartFailure::CoreNotStarted => &self.core_not_started,
         }
     }
@@ -67,7 +67,7 @@ mod tests {
         let said = |text: &str| StartFailureContent {
             key_unusable: "x".to_owned(),
             no_memory: "x".to_owned(),
-            config_refused: "x".to_owned(),
+            config_error: "x".to_owned(),
             core_not_started: text.to_owned(),
         };
         assert!(said("Das Spiel startete nicht: 古い").validate().is_ok());

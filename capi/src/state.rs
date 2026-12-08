@@ -683,7 +683,7 @@ impl CoreApi {
             std::thread::sleep(GOODBYE_POLL);
             self.pump();
         }
-        // The one call that waits for the workers: after it the core refuses every call.
+        // The one call that waits for the workers: after it every call is an error.
         self.end_session_and_wait();
         // The content block is the client's again once shutdown returns.
         self.actors = Actors::new(self.actors.easing());

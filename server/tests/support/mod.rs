@@ -311,7 +311,7 @@ impl ScriptedClient {
                     return seq;
                 }
                 Err(MorkResult::QueueFull) => self.core().pump(),
-                Err(other) => panic!("the core refused an input: {other:?}"),
+                Err(other) => panic!("the core gave an error for an input: {other:?}"),
             }
         }
     }
@@ -345,7 +345,7 @@ impl ScriptedClient {
             match self.core().want_chunk(pos) {
                 MorkResult::Ok => return,
                 MorkResult::QueueFull => self.core().pump(),
-                other => panic!("the core refused a want: {other:?}"),
+                other => panic!("the core gave an error for a want: {other:?}"),
             }
         }
     }
@@ -356,7 +356,7 @@ impl ScriptedClient {
             match self.core().unwant_chunk(pos) {
                 MorkResult::Ok => return,
                 MorkResult::QueueFull => self.core().pump(),
-                other => panic!("the core refused to let a chunk go: {other:?}"),
+                other => panic!("the core gave an error when asked to let a chunk go: {other:?}"),
             }
         }
     }

@@ -164,7 +164,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
     for (uint32_t kind = 0; kind < kinds; kind++) {
         MorkActorMesh mesh = {};
         if (mork_core_actor_mesh(core, kind, &mesh) != MorkResult_Ok) {
-            fprintf(stderr, "actors: the core refused kind %u's mesh\n", (unsigned)kind);
+            fprintf(stderr, "actors: the core gave an error for kind %u's mesh\n", (unsigned)kind);
             return false;
         }
         renderer->vertices[kind] = sg_make_buffer(&(sg_buffer_desc){

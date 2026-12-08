@@ -97,7 +97,7 @@ static struct {
     uint64_t frame_start_ns;
     int frames_after_done;
     bool shot_failed;
-    bool core_refused;
+    bool core_erred;
 } app;
 
 /* The world's target, terrain and camera, when this backend can draw them. False, after saying why,
@@ -275,7 +275,7 @@ static bool play_step(MorkCore *core, const MorkView *view)
     if (!playing(view)) {
         dig_rest(&app.dig);
     } else if (!dig_step(&app.dig, &app.walk, core, view, &app.settings)) {
-        fprintf(stderr, "the core refused the player's aim\n");
+        fprintf(stderr, "the core gave an error for the player's aim\n");
         return false;
     }
     return walk_step(&app.walk, core, view, (float)sapp_frame_duration());
@@ -496,8 +496,8 @@ static void frame(void)
     MorkResult pumped = mork_core_pump(core);
     const MorkView *view = mork_core_view(core);
     if (pumped != MorkResult_Ok || view == nullptr) {
-        fprintf(stderr, "the core refused a frame (result %u)\n", (unsigned)pumped);
-        app.core_refused = true;
+        fprintf(stderr, "the core gave an error for a frame (result %u)\n", (unsigned)pumped);
+        app.core_erred = true;
         sapp_request_quit();
         return;
     }
@@ -505,7 +505,7 @@ static void frame(void)
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
-        app.core_refused = true;
+        app.core_erred = true;
         sapp_request_quit();
         return;
     }
@@ -517,8 +517,8 @@ static void frame(void)
     }
     int32_t viewpoint_ended = -1;
     if (app.world && !place_camera(view, &viewpoint_ended)) {
-        fprintf(stderr, "the core refused the camera's position\n");
-        app.core_refused = true;
+        fprintf(stderr, "the core gave an error for the camera's position\n");
+        app.core_erred = true;
         sapp_request_quit();
     }
     if (app.world) {
@@ -540,7 +540,7 @@ static void frame(void)
     sg_end_pass();
     gpu_span_begin(GPU_SPAN_FRAME);
     if (app.world && !upload_world(core)) {
-        app.core_refused = true;
+        app.core_erred = true;
         sapp_request_quit();
     }
     CpuScope draw = cpu_scope_begin();
@@ -575,7 +575,7 @@ static void cleanup(void)
 {
     bool not_started = app.host.core == nullptr;
     bool failed = not_started || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
-               || app.core_refused || app.actors_failed || app.world_failed || app.ui_failed;
+               || app.core_erred || app.actors_failed || app.world_failed || app.ui_failed;
     /* Shut down first, so that the frames whose results were never read count as untimed. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr) {

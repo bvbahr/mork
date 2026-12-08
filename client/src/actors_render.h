@@ -44,8 +44,8 @@ typedef struct ActorsRenderer {
 bool actors_render_supported(void);
 
 /* Uploads every kind's mesh and makes room for `capacity` actors of at most `row_floats` palette
-   floats each, lit and fogged as `view` says. False, after saying why on stderr, when the core or
-   the GPU refuses. */
+   floats each, lit and fogged as `view` says. False, after saying why on stderr, when the core
+   gives an error or the GPU refuses. */
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
                         const MorkViewSettings *view);
 void actors_render_shutdown(ActorsRenderer *renderer);

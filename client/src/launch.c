@@ -211,8 +211,8 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);
     if (sized != MorkResult_Ok) {
-        fprintf(stderr, "the core refused the config (result %u)\n", (unsigned)sized);
-        *failure = (HostFailure){ .kind = MorkStartFailure_ConfigRefused, .result = sized };
+        fprintf(stderr, "the core gave an error for the config (result %u)\n", (unsigned)sized);
+        *failure = (HostFailure){ .kind = MorkStartFailure_ConfigError, .result = sized };
         return false;
     }
     host->block = block_alloc(footprint.bytes, footprint.alignment);

@@ -44,7 +44,7 @@ int main(int argc, char **argv)
     while (!visit_done(&visit)) {
         MorkResult result = mork_core_pump(host.core);
         if (result != MorkResult_Ok) {
-            fprintf(stderr, "the core refused a pump (result %u)\n", (unsigned)result);
+            fprintf(stderr, "the core gave an error for a pump (result %u)\n", (unsigned)result);
             pumped = false;
             break;
         }

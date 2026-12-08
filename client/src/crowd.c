@@ -60,7 +60,7 @@ static float wrap_angle(float radians)
 static bool check(MorkResult result, const char *what)
 {
     if (result != MorkResult_Ok) {
-        fprintf(stderr, "crowd: the core refused %s (result %u)\n", what, (unsigned)result);
+        fprintf(stderr, "crowd: the core gave an error for %s (result %u)\n", what, (unsigned)result);
         return false;
     }
     return true;

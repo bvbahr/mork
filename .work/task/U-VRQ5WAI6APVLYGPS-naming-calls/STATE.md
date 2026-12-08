@@ -31,7 +31,7 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Call 1, more: `StartFailure::ConfigRefused` and its kin are a C API call that did not succeed, so they take the error's word. Then calls 4 to 6; the look (view.json) waits for the owner's answer on which "look" changes, in a commit of its own, last.
+Calls 4 to 6: the process block, the held volume, no bool across the C API. The look (view.json) waits for the owner's answer on which "look" changes, in a commit of its own, last.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,6 +39,7 @@ Call 1, more: `StartFailure::ConfigRefused` and its kin are a C API call that di
 
 - Call 2, the key folder is the player's: `MorkConfig::player_dir`, the client's `--player` (and `default_player_dir`), `MorkResult::NoPlayerKey`, `state::player_key`; the scripts pass `--player`. The server's own key, also called identity, is `key` (`server_key` in its main, `Server::start(options, key)`), and the scenarios of keys and trust are `server/tests/scenarios/keys.rs`. Local: `mise run check` passes; the c_api init tests pass.
 - Call 3, the words for view, without the look: the camera's named views are viewpoints (`camera.viewpoints` in view.json, `ViewpointContent`, `MorkViewpoint`, `MORK_MAX_VIEWPOINTS`, `MORK_VIEWPOINT_NAME_BYTES`, `MorkViewSettings::viewpoints`, the client's `--viewpoint-shots` and its `shot: viewpoint` line). The chunk volume is the view distance: `MorkViewShape` is `MorkViewDistance`, client.json's `world.view` is `world.view_distance` (`ViewDistanceContent`), server.json's `view_horizontal_m`/`view_vertical_m` are `view_distance_horizontal_m`/`view_distance_vertical_m`, `MorkSettings::visit_view_distance`, the stats `view_distance_chunks`/`_resident`/`_meshed`, the pump limits `view_distance_changes`/`view_distance_looks` (`MAX_VIEW_DISTANCE_CHANGES_PER_PUMP`), the replica's `ViewDistanceFrom`, and the content set `short-view-distance`. `MAX_VIEW_METRES`, which also bounds the sim, interest and spawn height, is `MAX_DISTANCE_METRES`. A kind's model is its model, not its look (`ActorsContent::feed_structural`, tools/content/tests/identity.rs). The look (view.json and its types) is held for the owner. Wire unchanged. Local: `mise run check` passes; core, capi and content tests on content, the replica and settings pass, but for two c_api tests that want unpacked assets; mork-server lib tests pass.
+- Call 1, more (the lead, from the overarching review): a start the core gave an error for is `StartFailure::ConfigError` (`MorkStartFailure_ConfigError`, start_failures.json's `config_error`, the UI's "config-error"), and the client's stderr says "the core gave an error for …" where it said "the core refused …" (`erred` in actors_scene.c, `core_erred` in window_main.c). The GPU still refuses. Within the same `MORK_API_VERSION` 18. Local: `mise run check` passes; start failure, settings and decline tests pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

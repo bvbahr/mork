@@ -28,7 +28,7 @@ const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
 const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
     [MorkStartFailure_KeyUnusable] = "key-unusable",
     [MorkStartFailure_NoMemory] = "no-memory",
-    [MorkStartFailure_ConfigRefused] = "config-refused",
+    [MorkStartFailure_ConfigError] = "config-error",
     [MorkStartFailure_CoreNotStarted] = "core-not-started",
 };
 

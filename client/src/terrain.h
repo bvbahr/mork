@@ -71,7 +71,7 @@ void terrain_shutdown(TerrainRenderer *renderer);
 
 /* Among the frame's uploads (gpu.h), outside any pass, while a session is held: copies the pages
    the core says changed, keeps the live list, and tells the core the pages are taken. They stay
-   drawn after the session ends. False, after saying why on stderr, when the core refuses. */
+   drawn after the session ends. False, after saying why on stderr, when the core gives an error. */
 bool terrain_upload(TerrainRenderer *renderer, MorkCore *core);
 
 /* Among the frame's uploads, after any terrain_upload, every frame, session or not: copies the list

@@ -141,7 +141,7 @@ void visit_trust(Visit *visit, bool trusted)
         return;
     }
     if (mork_core_trust(visit->core, trusted) != MorkResult_Ok) {
-        fail(visit, "the core refused the answer about the server's key");
+        fail(visit, "the core gave an error for the answer about the server's key");
         return;
     }
     visit_log(visit, trusted ? "trusting the server's key" : "not trusting the server's key");
@@ -191,7 +191,7 @@ void visit_forget(Visit *visit)
         return;
     }
     if (mork_core_forget_server(visit->core, visit->address) != MorkResult_Ok) {
-        fail(visit, "the core refused to forget the key trusted at the address");
+        fail(visit, "the core gave an error when asked to forget the key trusted at the address");
         return;
     }
     visit_log(visit, "forgetting the key trusted at %s", visit->address);
@@ -224,13 +224,13 @@ static void forget_step(Visit *visit, const MorkView *view)
 }
 
 /* Tells the core where the visit looks from: it wants the chunks around there, nearest first, and
-   lets go those left behind. False, after failing the visit, when the core refuses. */
+   lets go those left behind. False, after failing the visit, when the core gives an error. */
 static bool look(Visit *visit)
 {
     const int32_t *centre = visit->centre;
     if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view_distance)
         != MorkResult_Ok) {
-        fail(visit, "the core refused the view distance");
+        fail(visit, "the core gave an error for the view distance");
         return false;
     }
     return true;
@@ -252,7 +252,7 @@ static bool open_session(Visit *visit, const MorkView *view)
     const MorkAnnouncement *announcement = &view->announcement;
     MorkFootprint footprint = {};
     if (mork_core_session_footprint(visit->core, &visit->spec, announcement, &footprint) != MorkResult_Ok) {
-        fail(visit, "the core refused the session's spec");
+        fail(visit, "the core gave an error for the session's spec");
         return false;
     }
     visit->session_block = block_alloc(footprint.bytes, footprint.alignment);
@@ -263,7 +263,7 @@ static bool open_session(Visit *visit, const MorkView *view)
     if (mork_core_session_begin(visit->core, visit->session_block, footprint.bytes, &visit->spec) != MorkResult_Ok) {
         block_free(visit->session_block);
         visit->session_block = nullptr;
-        fail(visit, "the core refused the session");
+        fail(visit, "the core gave an error for the session");
         return false;
     }
     visit->session_bytes = footprint.bytes;
@@ -325,7 +325,7 @@ void visit_step(Visit *visit)
     const MorkView *view = mork_core_view(visit->core);
     if (view == nullptr) {
         if (visit->stage != VISIT_DONE) {
-            fail(visit, "the core refused the view");
+            fail(visit, "the core gave an error for the view");
         }
         return;
     }

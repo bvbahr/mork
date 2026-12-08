@@ -68,7 +68,7 @@ pub enum MorkStartFailure {
     None = 0,
     KeyUnusable = 1,
     NoMemory = 2,
-    ConfigRefused = 3,
+    ConfigError = 3,
     CoreNotStarted = 4,
 }
 
@@ -78,7 +78,7 @@ impl MorkStartFailure {
         match failure {
             StartFailure::KeyUnusable => Self::KeyUnusable,
             StartFailure::NoMemory => Self::NoMemory,
-            StartFailure::ConfigRefused => Self::ConfigRefused,
+            StartFailure::ConfigError => Self::ConfigError,
             StartFailure::CoreNotStarted => Self::CoreNotStarted,
         }
     }

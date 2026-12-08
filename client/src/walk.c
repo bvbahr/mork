@@ -72,7 +72,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     }
     walk->building = false;
     if (sent != MorkResult_Ok) {
-        fprintf(stderr, "walk: the core refused an input (result %u)\n", (unsigned)sent);
+        fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)sent);
         return false;
     }
     walk->sent_for = tick;

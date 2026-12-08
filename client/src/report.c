@@ -57,7 +57,7 @@ void report_timing(MorkCore *core, MorkTiming timing, uint64_t nanos)
 {
     MorkResult recorded = mork_core_record_timing(core, (uint32_t)timing, nanos);
     if (recorded != MorkResult_Ok) {
-        fprintf(stderr, "the core refused timing %u (result %u)\n", (unsigned)timing, (unsigned)recorded);
+        fprintf(stderr, "the core gave an error for timing %u (result %u)\n", (unsigned)timing, (unsigned)recorded);
     }
 }
 
@@ -161,7 +161,7 @@ void report_timings(MorkCore *core)
         MorkSummary summary = {};
         MorkResult read = mork_core_timing_summary(core, code, &summary);
         if (read != MorkResult_Ok) {
-            fprintf(stderr, "the core refused timing %s (result %u)\n", timing_name(timing), (unsigned)read);
+            fprintf(stderr, "the core gave an error for timing %s (result %u)\n", timing_name(timing), (unsigned)read);
         } else if (summary.count > 0) {
             printf("timing %s [%s]: p50 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64 " max %" PRIu64
                    " mean %" PRIu64 " us, %" PRIu64 " counted\n",

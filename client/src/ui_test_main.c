@@ -535,7 +535,7 @@ static UiViewModel not_started_view(MorkStartFailure failure, uint64_t revision)
     if (failure == MorkStartFailure_KeyUnusable) {
         snprintf(view.player_folder, sizeof view.player_folder, "%s", "/home/player/.local/share/mork");
     }
-    if (failure == MorkStartFailure_ConfigRefused || failure == MorkStartFailure_CoreNotStarted) {
+    if (failure == MorkStartFailure_ConfigError || failure == MorkStartFailure_CoreNotStarted) {
         view.start_result = MorkResult_StartFailed;
     }
     return view;

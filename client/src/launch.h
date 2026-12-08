@@ -79,7 +79,7 @@ typedef struct Host {
 typedef struct HostFailure {
     MorkStartFailure kind;
     /* What the core answered, where that code is all the player can pass on of why
-       (MorkStartFailure_ConfigRefused, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
+       (MorkStartFailure_ConfigError, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
        The player's folder, for MorkStartFailure_KeyUnusable, is the options' player_dir. */
     MorkResult result;
 } HostFailure;

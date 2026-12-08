@@ -16,8 +16,9 @@
 export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "not-started" | "playing"
 export type Decline = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
 -- Why the game did not start: the player's key cannot be used, there was no memory for the game's
--- engine, the engine refused what the content asks of it, or it did not start for another reason.
-export type StartFailure = "key-unusable" | "no-memory" | "config-refused" | "core-not-started"
+-- engine, the engine gave an error for what the content asks of it, or it did not start for
+-- another reason.
+export type StartFailure = "key-unusable" | "no-memory" | "config-error" | "core-not-started"
 
 export type ViewModel = {
     stage: Stage,

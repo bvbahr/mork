@@ -51,7 +51,7 @@ typedef struct UiViewModel {
     MorkStartFailure start_failure;
     char start_reason[MORK_TEXT_BYTES];
     /* The player's folder, when it is their key that cannot be used, and what the core answered,
-       where that code is all the player can pass on of why (config-refused, core-not-started);
+       where that code is all the player can pass on of why (config-error, core-not-started);
        empty and MorkResult_Ok otherwise. */
     char player_folder[PLAYER_FOLDER_BYTES];
     MorkResult start_result;
