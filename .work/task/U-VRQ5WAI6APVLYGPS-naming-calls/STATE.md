@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -55,6 +55,7 @@ Sheets 2, 3 and 4 are applied on task/naming-calls-2 with the Fable review's fix
 - Sheets 2 and 3 (D-WBK5FRXWG7ZVCJJW), branch task/naming-calls-2 (58d965f base, 98bfbc2 asset and content packs, 675ec98 server extents, 77d6fe6 sim's reach, fce8d63 pump checks, 4a99db0 a clippy fix): CI 48158110207 green (linux and windows); check took 16 s of its 60 s budget, the suite took 119 s of the 120 s it is held to on rob1, the suite but its drawn steps took 81 s of its 105 s budget; the runner's governor is flagged (L-B4FDU6J4UGHQGRBS). The sweep (rg outside .work) finds shipped only for builds and bundles (core/Cargo.toml, core/src/net/client.rs, scripts/stamp.sh), no 'the product', no flat sim/interest/view_distance keys, no _looks, no sim's hold; an unqualified pack only in skelly's manifest field (read through serde rename) and a test's sample name. MORK_API_VERSION moved once (asset pack names, pump checks): 21 on the merge of main, whose locomotion took 19 and ci-shots 20; wire unchanged. The first run 48156862150 failed clippy similar_names (bare beside base in worldgen's test), fixed in 4a99db0.
 - Phase 3 and the review fixes: CI 48167697975 at 330de3a green (linux and windows). CI 48170350947 at 9115a3d (doll_content, merge of bd006f8): its first attempt failed one test on linux, a flake: allocation's steady_ticks_allocate_nothing... saw 4 breaks and 0 placings applied, 3 builds ignored (server/tests/allocation.rs:241), the same test green on this branch at 330de3a and on main at 7a9e076; another agent is looking at dropped player inputs, which may be its cause. The re-run of the failed job was green (linux and windows).
 - The merge of main with ci-shots, 585606b (MORK_API_VERSION 21, ci-shots' tests on base()): CI 48175067154 green (linux and windows).
+- Merged to main as 1b800d3 (task/naming-calls-2 on main 91a5cf1); CI 48179505055 green on the merged result.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -63,14 +64,14 @@ Sheets 2, 3 and 4 are applied on task/naming-calls-2 with the Fable review's fix
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: none: the calls rename and recheck; no code path does more work.
+- [x] perf: none: the calls rename and recheck; no code path does more work.
 - [x] decision: no `bool` crosses the C API either way; a flag is a `u8`, 0 or 1, refused otherwise when it comes in (the owner's call of 2026-12-08; amends D-4SQBHPR4NLSROU5T) → D-4SQBHPR4NLSROU5T edited in place
 - [x] decision: one word for one thing: the owner's calls, the words each keeps, and the verb rule (refuse, reject, decline, deny, fail, an error), so they outlast this task (overarching review 3, R3-A1); the look is added to it when the owner calls it → D-WBK5FRXWG7ZVCJJW
 - [x] backlog: "interest volume" in D-DN5S2O3ILYK6OQWP, D-BRJGP6EVDI7UABQI, D-JVZKFAZKHJMQBQBJ and D-PSG42SGCEEZ762OS names the client's view distance or held volume and the sim's radius alike; one word each, an owner call → B-J2UKKBPN2QHK5ZDR, called (the sim's reach) and applied to the records on main, then dropped
 - [x] backlog: the "near view" (the part of the view distance meshed voxel by voxel) and the bench mark `connect-to-near-view` keep "view"; rename with a break in the mark's series, or keep, an owner call → B-3VBG523NB37VQMDO (needs: owner)
-- [ ] backlog: B-AIOMJ7QD6BYJOW3U's remainder: ExtentContent::check now bounds every extent content states (the view distances, the sim's reach, interest) by WORLD_HEIGHT_METRES in one place, but the box-of-chunks formulas still live in content/reach.rs, the replica and coords, and spawn_height_m borrows the same bound without a reason of its own
-- [ ] backlog: the structural decline says "content packs or asset packs differ", true but not which; say which of the two differs (a second decline code, or the client comparing the announced asset pack names with its own)
-- [ ] process: the unit's branch task/naming-calls was held by a stale locked worktree (agent-a255868b28864f1e3), so this round used task/naming-calls-2; prune stale agent worktrees
+- [x] backlog (noted on the item): B-AIOMJ7QD6BYJOW3U's remainder: ExtentContent::check now bounds every extent content states (the view distances, the sim's reach, interest) by WORLD_HEIGHT_METRES in one place, but the box-of-chunks formulas still live in content/reach.rs, the replica and coords, and spawn_height_m borrows the same bound without a reason of its own
+- [x] backlog (noted on B-TGJ3WLXDKC3CF33B, which holds it): the structural decline says "content packs or asset packs differ", true but not which; say which of the two differs (a second decline code, or the client comparing the announced asset pack names with its own)
+- [x] process (done: the lead pruned merged worktrees and branches, 2026-12-09): the unit's branch task/naming-calls was held by a stale locked worktree (agent-a255868b28864f1e3), so this round used task/naming-calls-2; prune stale agent worktrees
 
 ## Log
 - 2026-12-08 initialized
@@ -89,3 +90,4 @@ Sheets 2, 3 and 4 are applied on task/naming-calls-2 with the Fable review's fix
 - 2026-12-08 overarching-4 calls: figures.json is dolls.json (DollsContent, DollContent, content/dolls.rs, the dolls key of the body content pack, KindFiles::Doll's content, fixtures::player_doll); figure stays the actor's mob-or-doll. Extent keeps its two senses in disjoint modules. Both in D-WBK5FRXWG7ZVCJJW; D-BRIC4XEFD4VCJ7SO and D-KRHM3ETE3FE6CWUA ref dolls.rs. dolls.json is Local, so no identity changes
 - 2026-12-08 review fixes (Fable, 330de3a): the doll's entry is doll_content (KindFiles::Doll, Doll::load and footprint, the tests' doll_content_with and load_with), since bare content is the set or its folder; live prose and backlog say dolls.json; D-KRHM3ETE3FE6CWUA says asset pack; D-WBK5FRXWG7ZVCJJW refs FigureState
 - 2026-12-08 merged origin/main with ci-shots: MORK_API_VERSION 21 by hand (both sides had 20); ci-shots' new tests called shipped(), now base(); prerequisites keep ci-shots' gh line and this branch's asset packs
+- 2026-12-09 phase execute → finalize
