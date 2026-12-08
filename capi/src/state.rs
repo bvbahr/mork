@@ -74,7 +74,7 @@ pub struct MorkConfig {
     pub crash_log_path: *const c_char,
     /// The player's folder: their key, made there by init when there is none, and the servers
     /// they trust. Read once, by init; the key itself never crosses the API.
-    pub identity_dir: *const c_char,
+    pub player_dir: *const c_char,
     /// How quickly the other players' actors close on where the server has them, and how long a
     /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
     pub remote_blend_per_second: u32,
@@ -176,8 +176,8 @@ pub enum MorkResult {
     /// The content held is not the content the session's world announces; release it and load
     /// that world's.
     OtherContent = 13,
-    /// The player's key in the identity folder could not be read, or could not be made there.
-    NoIdentity = 14,
+    /// The player's key in the player's folder could not be read, or could not be made there.
+    NoPlayerKey = 14,
 }
 
 /// A call's error, and the core's words for it where the code alone would not say enough to act on,
@@ -561,16 +561,16 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
 /// an error with the reason, which names the file and says what the player can do about it.
 ///
 /// # Safety
-/// `config.identity_dir` must be null or a NUL-terminated string.
-unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), CallError> {
-    if config.identity_dir.is_null() {
+/// `config.player_dir` must be null or a NUL-terminated string.
+unsafe fn player_key(config: &MorkConfig) -> Result<(Credential, Pins), CallError> {
+    if config.player_dir.is_null() {
         return Err(MorkResult::BadArgument.into());
     }
     // SAFETY: non-null, and the caller promises a NUL-terminated string.
-    let text = unsafe { CStr::from_ptr(config.identity_dir) };
+    let text = unsafe { CStr::from_ptr(config.player_dir) };
     let folder = PathBuf::from(text.to_str().map_err(|_| MorkResult::BadArgument)?);
     let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
-        .map_err(|error| CallError { result: MorkResult::NoIdentity, why: error.to_string() })?;
+        .map_err(|error| CallError { result: MorkResult::NoPlayerKey, why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
 }
 
@@ -579,7 +579,7 @@ unsafe fn identity(config: &MorkConfig) -> Result<(Credential, Pins), CallError>
 ///
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
-/// returned core is shut down; `config.identity_dir` must be null or a NUL-terminated string.
+/// returned core is shut down; `config.player_dir` must be null or a NUL-terminated string.
 pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, CallError> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
@@ -588,7 +588,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         return Err(MorkResult::BadBlock.into());
     }
     // SAFETY: the caller guarantees the config's string.
-    let (player, pins) = unsafe { identity(config) }?;
+    let (player, pins) = unsafe { player_key(config) }?;
     let pins = Arc::new(pins);
     let runtime = Builder::new_multi_thread()
         .worker_threads(config.net_threads as usize)
@@ -1009,7 +1009,7 @@ impl CoreApi {
         MorkResult::Ok
     }
 
-    /// The player's known servers file, as the identity folder the core was given names it; none
+    /// The player's known servers file, as the player's folder the core was given names it; none
     /// once the core is shut down.
     pub fn known_servers(&self) -> Option<&std::path::Path> {
         self.pins.as_deref().map(Pins::path)

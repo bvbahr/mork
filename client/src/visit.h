@@ -13,7 +13,7 @@
 constexpr int VISIT_LOG_LINES = 16;
 /* Wide enough for a decline's text, which is what a player most needs to read whole. */
 constexpr int VISIT_LOG_WIDTH = 280;
-/* Room for a path in the player's folder, wherever --identity puts it. */
+/* Room for a path in the player's folder, wherever --player puts it. */
 constexpr int VISIT_PATH_BYTES = 1024;
 
 typedef enum {

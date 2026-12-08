@@ -74,7 +74,7 @@ run_client() {
     name=$1
     shift
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" --content "$small_view" --identity "$(player "$name")" "$@" "$server_addr" \
+    timeout 60 $runner "$client" --content "$small_view" --player "$(player "$name")" "$@" "$server_addr" \
         > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
@@ -97,7 +97,7 @@ trusted_key=$(logged_key "$server_log")
 [ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
-# With no --identity, a Windows client keeps its player's files under APPDATA, which a user name
+# With no --player, a Windows client keeps its player's files under APPDATA, which a user name
 # outside the code page leaves unreadable to the ANSI calls. Wine sets APPDATA itself, so cmd sets
 # it again for the client it starts. Wine reads the command line in the locale's encoding, which is
 # pinned to UTF-8 so the name arrives whole whatever the host's is.
@@ -122,7 +122,7 @@ fi
 start_server declined 1 "$(content_dir skewed)"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player declined)" --ticks 10 "$server_addr" > "$run_dir/client-declined.log" 2>&1
+timeout 60 $runner "$client" --content "$shipped" --player "$(player declined)" --ticks 10 "$server_addr" > "$run_dir/client-declined.log" 2>&1
 status=$?
 set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a declined join ended with status $status, not 1" >&2; exit 1; }
@@ -141,7 +141,7 @@ echo "ok: declined join"
 start_server changed 1 "$shipped" "$trusted_addr"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
+timeout 60 $runner "$client" --content "$shipped" --player "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
 status=$?
 set -e
 kill "$server_pid"
@@ -162,7 +162,7 @@ if [ "$variant" != windows ]; then
     cp "$(player clean)/player.key" "$exposed/player.key"
     chmod 644 "$exposed/player.key"
     set +e
-    timeout 60 "$client" --content "$shipped" --identity "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
+    timeout 60 "$client" --content "$shipped" --player "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
     status=$?
     set -e
     [ "$status" -ne 0 ] || { echo "FAIL: a client with an exposed key ended well" >&2; exit 1; }
@@ -181,7 +181,7 @@ start_server abrupt 3 "$(content_dir scenario)"
 # The crash must end the process abnormally and leave a record.
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
+timeout 60 $runner "$client" --content "$shipped" --player "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
 status=$?
 set -e
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
@@ -191,7 +191,7 @@ echo "ok: crash log"
 # A client that never says goodbye and never gets to write a report.
 killed_log=$run_dir/client-killed.log
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
+timeout 60 $runner "$client" --content "$shipped" --player "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
 killed_pid=$!
 for _ in $(seq 100); do
     tr -d '\r' < "$killed_log" | grep -q '^joined' && break

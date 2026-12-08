@@ -184,7 +184,7 @@ impl ScriptedClient {
         panic_hook::install();
         panic_hook::set_crash_log(crash_log_path());
         let client = ClientContent::load(&content_folder()).expect("the client content loads");
-        let identity = player.folder();
+        let folder = player.folder();
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
             net_threads: 1,
@@ -195,7 +195,7 @@ impl ScriptedClient {
             link_seed: link.map_or(0, |link| link.seed),
             local: content_announcement().content,
             crash_log_path: std::ptr::null(),
-            identity_dir: identity.as_ptr(),
+            player_dir: folder.as_ptr(),
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: world().table(),
@@ -616,11 +616,11 @@ pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
     start_server_on(content, None, announcement, &Credential::generate(), ANY_PORT)
 }
 
-/// A server that proves it holds `identity`'s key, at `listen`: a server started again where it
+/// A server that proves it holds `key`, at `listen`: a server started again where it
 /// was, with the key it kept or with another.
-pub fn start_server_keyed(tick_hz: u32, identity: &Credential, listen: SocketAddr) -> Server {
+pub fn start_server_keyed(tick_hz: u32, key: &Credential, listen: SocketAddr) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(ServerContent { tick_hz, ..content }, None, &content_announcement(), identity, listen)
+    start_server_on(ServerContent { tick_hz, ..content }, None, &content_announcement(), key, listen)
 }
 
 /// A free local port, for a server whose clients need not find it at an address they know.
@@ -630,7 +630,7 @@ fn start_server_on(
     content: ServerContent,
     link: Option<LinkConditions>,
     announcement: &MorkAnnouncement,
-    identity: &Credential,
+    key: &Credential,
     listen: SocketAddr,
 ) -> Server {
     content.validate().expect("a scenario runs on content a server would load");
@@ -645,7 +645,7 @@ fn start_server_on(
         secret_seed: TEST_SECRET_SEED,
         announcement: *announcement,
     };
-    Server::start(options, identity).expect("the server starts")
+    Server::start(options, key).expect("the server starts")
 }
 
 /// Polls `read` until `done` holds of it, for the server's side of a step.

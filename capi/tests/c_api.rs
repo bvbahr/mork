@@ -93,7 +93,7 @@ fn config() -> MorkConfig {
         link_seed: 0,
         local: announcement().content,
         crash_log_path: null(),
-        identity_dir: idle_player().as_ptr(),
+        player_dir: idle_player().as_ptr(),
         remote_blend_per_second: 12,
         remote_carry_ms: 250,
         blocks: world().table(),
@@ -126,7 +126,7 @@ impl Block {
     }
 
     fn init_as(&self, player: &Player) -> (MorkResult, *mut MorkCore) {
-        init(self.0, self.1.size(), &MorkConfig { identity_dir: player.dir.as_ptr(), ..config() })
+        init(self.0, self.1.size(), &MorkConfig { player_dir: player.dir.as_ptr(), ..config() })
     }
 }
 
@@ -165,7 +165,7 @@ fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *
 /// `mork_core_init` as `player`, and the reason it gives, into a buffer of stale bytes that only
 /// what the core writes ends: its handle comes back with the result.
 fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore, String) {
-    let config = MorkConfig { identity_dir: player.dir.as_ptr(), ..config() };
+    let config = MorkConfig { player_dir: player.dir.as_ptr(), ..config() };
     let mut core = SENTINEL as *mut MorkCore;
     let mut why = [b'?'.cast_signed(); 1024];
     why[1023] = 0;
@@ -687,23 +687,23 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
 }
 
 #[test]
-fn an_unusable_identity_folder_is_refused_at_init() {
+fn an_unusable_player_folder_is_refused_at_init() {
     let core_block = Block::new();
     let player = Player::new();
-    let none = MorkConfig { identity_dir: null(), ..config() };
+    let none = MorkConfig { player_dir: null(), ..config() };
     assert_eq!(init(core_block.0, core_block.1.size(), &raw const none).0, MorkResult::BadArgument);
     let folder = std::path::Path::new(player.dir.to_str().expect("text"));
     let key = folder.join(PLAYER_KEY);
     std::fs::create_dir_all(folder).expect("the folder is made");
     std::fs::write(&key, b"not a key").expect("the key is written");
-    assert_eq!(core_block.init_as(&player).0, MorkResult::NoIdentity, "no reason is asked for");
+    assert_eq!(core_block.init_as(&player).0, MorkResult::NoPlayerKey, "no reason is asked for");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         // The client's log is told what is wrong with which file, and what mends it.
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("the mode is set");
         let (result, _, why) = init_explained(&core_block, &player);
-        assert_eq!(result, MorkResult::NoIdentity);
+        assert_eq!(result, MorkResult::NoPlayerKey);
         assert!(why.contains(key.to_str().expect("text")) && why.contains("holds no key"), "{why}");
         std::fs::remove_file(&key).expect("the key is removed");
         let (result, core, why) = init_explained(&core_block, &player);
@@ -712,7 +712,7 @@ fn an_unusable_identity_folder_is_refused_at_init() {
         assert_eq!(shutdown(core), MorkResult::Ok);
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("the mode is set");
         let (result, _, why) = init_explained(&core_block, &player);
-        assert_eq!(result, MorkResult::NoIdentity);
+        assert_eq!(result, MorkResult::NoPlayerKey);
         assert!(why.contains(&format!("chmod 600 {}", key.display())), "{why}");
     }
 }

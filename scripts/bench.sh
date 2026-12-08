@@ -15,7 +15,7 @@ server_start "$log" 120
 
 client_log=$run_dir/bench-client.log
 player=$(player_folder "$client_log")
-"$(client_binary linux)" --content "$(content_dir base)" --identity "$player" --ticks "$ticks" "$address" > "$client_log" || { cat "$client_log" >&2; exit 1; }
+"$(client_binary linux)" --content "$(content_dir base)" --player "$player" --ticks "$ticks" "$address" > "$client_log" || { cat "$client_log" >&2; exit 1; }
 wait "$server_pid"
 # The numbers are reported only under a complete stamp.
 "$here/scripts/stamp.sh" end "$stamp" $$ headless

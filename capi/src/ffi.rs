@@ -239,13 +239,13 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// `out`, which is written only on `MorkResult_Ok`. One core lives per process: a second init
 /// before the first is shut down is `MorkResult_AlreadyLive`. The calling thread becomes the only
 /// one that may call the API. `why` is written as `mork_core_load_settings` writes it: on
-/// `MorkResult_NoIdentity`, the core's words for the client's log of what is wrong with the
+/// `MorkResult_NoPlayerKey`, the core's words for the client's log of what is wrong with the
 /// player's key (which file, what is wrong with it, and what mends it), empty otherwise; the
 /// player is told content's words for it (`start_failures.json`).
 ///
 /// # Safety
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
-/// be null or valid, with a null or NUL-terminated `crash_log_path` and `identity_dir`; `out` null
+/// be null or valid, with a null or NUL-terminated `crash_log_path` and `player_dir`; `out` null
 /// or valid for a write; `why` null or valid for writes of `why_len` bytes.
 #[must_use = "an error means there is no core and `out` was not written"]
 #[unsafe(no_mangle)]
@@ -379,7 +379,7 @@ pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut 
             let Some(known_servers) = api.known_servers() else {
                 return MorkResult::BadState;
             };
-            // The path came from the identity folder's text, so it is text.
+            // The path came from the player folder's text, so it is text.
             let Some(path) = known_servers.to_str() else {
                 return MorkResult::BadArgument;
             };

@@ -74,10 +74,10 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts the server, which proves to every client that it holds the key of `identity`.
+    /// Starts the server, which proves to every client that it holds `key`.
     /// Options the content's own checks refuse are refused here too, before anything starts: a
     /// palette, a worldgen or a habitus the code cannot run.
-    pub fn start(options: ServerOptions, identity: &Credential) -> io::Result<Self> {
+    pub fn start(options: ServerOptions, key: &Credential) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         if let Some(why) = options.blocks.fault().or_else(|| options.worldgen.fault(&options.blocks)) {
             return Err(refused(why));
@@ -93,7 +93,7 @@ impl Server {
             let _entered = runtime.enter();
             Listener::bind(
                 options.listen,
-                identity,
+                key,
                 options.link,
                 Duration::from_millis(u64::from(options.content.idle_timeout_ms)),
             )?

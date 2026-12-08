@@ -131,7 +131,7 @@ static void init(void)
     }
     HostFailure failure;
     if (!host_open(&app.host, &app.options, &app.settings, &failure)) {
-        ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.identity_dir);
+        ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.player_dir);
         return;
     }
     if (!open_world()) {

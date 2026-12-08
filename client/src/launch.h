@@ -17,10 +17,10 @@ typedef struct Options {
     /* The folder client.json is read from. */
     const char *content_dir;
     /* The player's folder: their key, which is who they are to every server, and the servers they
-       trust. The user's own unless --identity names another, as a test's player or a second
+       trust. The user's own unless --player names another, as a test's player or a second
        player on one machine needs. */
-    const char *identity_dir;
-    char default_identity_dir[PLAYER_FOLDER_BYTES];
+    const char *player_dir;
+    char default_player_dir[PLAYER_FOLDER_BYTES];
     /* Where fatal signals and core panics leave their report; nullptr for nowhere. */
     const char *crash_log;
     /* Written by the windowed client once the visit is done; nullptr for none. */
@@ -80,7 +80,7 @@ typedef struct HostFailure {
     MorkStartFailure kind;
     /* What the core answered, where that code is all the player can pass on of why
        (MorkStartFailure_ConfigRefused, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
-       The player's folder, for MorkStartFailure_KeyUnusable, is the options' identity_dir. */
+       The player's folder, for MorkStartFailure_KeyUnusable, is the options' player_dir. */
     MorkResult result;
 } HostFailure;
 

@@ -31,11 +31,13 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Call 2: the player's key folder becomes "player".
+Call 3: the words for view (viewpoints, the look, the view distance); "look" for a kind's model becomes its model.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Call 1, the join is declined: `JoinRefusal` is `protocol::Decline` (beside the want's `Refusal`), `MorkRefusal` is `MorkDecline`, the view's `refusal` is `decline`, `refusals.json` is `declines.json` (`DeclineContent`), `UI_STAGE_DECLINED` with the stage name "declined", Luau `Decline`; the client logs `declined:`; the server's `Gate::refuse` is `Gate::decline`. `capi::state::Refusal` is `CallError`, and the C API's non-Ok result is "an error" in its `must_use` texts, PILLARS, `header.sh` and `lint-c.sh`. `MORK_API_VERSION` 18. Wire unchanged. Local: `mise run check` passes; core and capi decline, start failure, protocol and settings tests pass.
+
+- Call 2, the key folder is the player's: `MorkConfig::player_dir`, the client's `--player` (and `default_player_dir`), `MorkResult::NoPlayerKey`, `state::player_key`; the scripts pass `--player`. The server's own key, also called identity, is `key` (`server_key` in its main, `Server::start(options, key)`), and the scenarios of keys and trust are `server/tests/scenarios/keys.rs`. Local: `mise run check` passes; the c_api init tests pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

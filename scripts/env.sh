@@ -124,7 +124,7 @@ window_client() {
     # The actors it draws are loaded from the unpacked packs. A later --content or --assets in the
     # arguments is the one the client takes.
     window_content=$(content_dir base) || return 1
-    set -- --content "$window_content" --assets "$assets_dir" --identity "$window_player" "$@"
+    set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"
     if [ -n "${MORK_DISPLAY:-}" ]; then
         # A screen that has gone to sleep holds presentation to about once a second, so its frames
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.
