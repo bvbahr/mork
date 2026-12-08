@@ -39,7 +39,7 @@ Fable review of f4b529d..1740857 (merged as 72421a5), should-fixes:
 
 
 ## Next
-Main merged in (task/ci-budget among it) and CI green: merge (this lands fit's merge too); then finalize fit and this task.
+Close: merged to main as 210b31e, harvest done.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -65,8 +65,9 @@ Main merged in (task/ci-budget among it) and CI green: merge (this lands fit's m
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 
-- [ ] learning: a ScriptedClient that waits unpumped fills its event ring and its `last_server_tick` stops at the tick the ring filled at; a test that needs the current tick reads the server's (`ServerStats::last_tick`), not a client's.
-- [ ] decision: D-Y44D3GMEBBFV7MLS's refs gain core/src/net/server.rs#Inputs, where the input stream's "inputs only, refused at the tag" is now held alone.
+- [x] learning: a ScriptedClient that waits unpumped fills its event ring and its `last_server_tick` stops at the tick the ring filled at; a test that needs the current tick reads the server's (`ServerStats::last_tick`), not a client's. (L-IR7E26O44WORR6HL, edited)
+- [x] decision: D-Y44D3GMEBBFV7MLS's refs gain core/src/net/server.rs#Inputs, where the input stream's "inputs only, refused at the tag" is now held alone. (D-Y44D3GMEBBFV7MLS, edited)
+- [x] perf: no performance surface: test helpers and the input decode moved into core's Inputs::next, the wire and the tick's work unchanged (closing commit)
 
 ## Log
 - 2026-12-08 initialized
@@ -75,3 +76,4 @@ Main merged in (task/ci-budget among it) and CI green: merge (this lands fit's m
 - 2026-12-08 review's should-fixes: the core type named `Input` and the server's words for it aligned; last_tick's doc covers a skipped period
 - 2026-12-08 main merged in (task/ci-budget); MORK_API_VERSION 16
 - 2026-12-08 phase execute → finalize
+- 2026-12-08 harvested: L-IR7E26O44WORR6HL and D-Y44D3GMEBBFV7MLS edited
