@@ -1,7 +1,10 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
    actors, seen from the camera content scripts until the player takes the keys and walks, then
    from the player's eyes, which break and place the block they look at. One core pump per frame.
-   With --shot PATH it saves a screenshot once the visit is done, then quits. */
+   With --shot PATH it saves a screenshot once the visit is done, then quits.
+   It exits 2 on a command line it cannot read, and 1 when the game did not start, as the headless
+   client does: at once when the client's content is unusable, else once the player quits the
+   screen that says why. With --shot, 1 too when the visit failed or a shot did; 0 otherwise. */
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -128,7 +131,7 @@ static void init(void)
     }
     HostFailure failure;
     if (!host_open(&app.host, &app.options, &app.settings, &failure)) {
-        ui_window_show_not_started(&app.ui, &failure, app.options.identity_dir);
+        ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.identity_dir);
         return;
     }
     if (!open_world()) {
@@ -568,7 +571,8 @@ static void frame(void)
 
 static void cleanup(void)
 {
-    bool failed = app.host.core == nullptr || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
+    bool not_started = app.host.core == nullptr;
+    bool failed = not_started || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
                || app.core_refused || app.actors_failed || app.world_failed || app.ui_failed;
     /* Shut down first, so that the frames whose results were never read count as untimed. */
     gpu_timer_shutdown();
@@ -586,8 +590,8 @@ static void cleanup(void)
     terrain_shutdown(&app.terrain);
     sdtx_shutdown();
     sg_shutdown();
-    /* The exit status tells scripts whether the visit held, even though sokol owns main. */
-    if ((app.options.shot_path != nullptr && failed) || app.shot_failed) {
+    /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. */
+    if (not_started || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
         exit(1);
     }
 }

@@ -182,20 +182,15 @@ uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
     return options->ticks != 0 ? options->ticks : settings->visit_ticks;
 }
 
-/* Says on stderr why the core did not start, after `preface` when it is not empty, and keeps the
-   words for the player. */
-static void fail(HostFailure *failure, bool key, const char *preface, const char *why)
-{
-    failure->key = key;
-    snprintf(failure->why, sizeof failure->why, "%s", why);
-    fprintf(stderr, "%s%s\n", preface, why);
-}
+/* What the core says of a key it cannot use, which may name the player's folder twice: in words,
+   and in the command that mends it. */
+constexpr size_t CORE_WHY_BYTES = 2 * PLAYER_FOLDER_BYTES + REASON_CAPACITY;
 
 bool host_open(Host *host, const Options *options, const MorkSettings *settings, HostFailure *failure)
 {
     memset(host, 0, sizeof *host);
-    *failure = (HostFailure){};
-    char why[START_REASON_BYTES] = "";
+    *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
+    char why[CORE_WHY_BYTES] = "";
     MorkConfig config = {
         .api_version = MORK_API_VERSION,
         .net_threads = settings->net_threads,
@@ -214,25 +209,26 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);
     if (sized != MorkResult_Ok) {
-        snprintf(why, sizeof why, "the core refused the config (result %u)", (unsigned)sized);
-        fail(failure, false, "", why);
+        fprintf(stderr, "the core refused the config (result %u)\n", (unsigned)sized);
+        *failure = (HostFailure){ .kind = MorkStartFailure_ConfigRefused, .result = sized };
         return false;
     }
     host->block = block_alloc(footprint.bytes, footprint.alignment);
     if (host->block == nullptr) {
-        fail(failure, false, "", "no memory for the core's block");
+        fprintf(stderr, "no memory for the core's block\n");
+        failure->kind = MorkStartFailure_NoMemory;
         return false;
     }
     MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core, why, sizeof why);
     if (started != MorkResult_Ok) {
         host_close(host);
         if (started == MorkResult_NoIdentity) {
-            fail(failure, true, "the player's key cannot be used: ", why);
-        } else if (why[0] != '\0') {
-            fail(failure, false, "the core did not start: ", why);
+            fprintf(stderr, "the player's key cannot be used: %s\n", why);
+            failure->kind = MorkStartFailure_KeyUnusable;
         } else {
-            snprintf(why, sizeof why, "the core did not start (result %u)", (unsigned)started);
-            fail(failure, false, "", why);
+            fprintf(stderr, "the core did not start (result %u)%s%s\n", (unsigned)started, why[0] != '\0' ? ": " : "",
+                    why);
+            *failure = (HostFailure){ .kind = MorkStartFailure_CoreNotStarted, .result = started };
         }
         return false;
     }

@@ -11,9 +11,6 @@
 constexpr size_t PLAYER_FOLDER_BYTES = 1024;
 /* A reason that names no path. */
 constexpr size_t REASON_CAPACITY = 256;
-/* Why the core did not start, which may name the player's folder twice: in words, and in the
-   command that mends it. */
-constexpr size_t START_REASON_BYTES = 2 * PLAYER_FOLDER_BYTES + REASON_CAPACITY;
 
 typedef struct Options {
     const char *address;
@@ -77,16 +74,18 @@ typedef struct Host {
     MorkCore *core;
 } Host;
 
-/* Why host_open did not start the core. */
+/* Why host_open did not start the core, as data: the player's words for it are the content's
+   (start_failures.json, MorkSettings.start_failure_texts), the core's own on stderr. */
 typedef struct HostFailure {
-    /* Whether it is the player's key that cannot be used: their folder is theirs to mend. */
-    bool key;
-    /* What the player is told: the core's words when it gave any, which for their key name the
-       file, say what is wrong with it and what they can do; the client's otherwise. */
-    char why[START_REASON_BYTES];
+    MorkStartFailure kind;
+    /* What the core answered, where that code is all the player can pass on of why
+       (MorkStartFailure_ConfigRefused, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
+       The player's folder, for MorkStartFailure_KeyUnusable, is the options' identity_dir. */
+    MorkResult result;
 } HostFailure;
 
-/* Starts the core. False, after saying why on stderr and in `failure`, when it did not start. */
+/* Starts the core. False, after saying why on stderr, in the core's words when it gave any, and
+   which failure it was in `failure`, when it did not start. */
 bool host_open(Host *host, const Options *options, const MorkSettings *settings, HostFailure *failure);
 /* Stops the core and frees its block. Safe on a host that did not open. False when the core did
    not stop: it may still run on every block it was given, so none of them may be freed. */

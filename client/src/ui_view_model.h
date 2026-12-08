@@ -25,9 +25,7 @@ typedef enum : uint8_t {
     UI_STAGE_FORGOTTEN,  /* the player forgot that key: the next join asks them afresh */
     /* the player's `known_servers` file could not be read or written, so no server could be judged */
     UI_STAGE_KNOWN_SERVERS_UNUSABLE,
-    /* the game did not start, as the key in the `player_folder` cannot be used, for `start_reason` */
-    UI_STAGE_KEY_UNUSABLE,
-    UI_STAGE_NOT_STARTED, /* the game did not start, for `start_reason` */
+    UI_STAGE_NOT_STARTED, /* the game did not start, for `start_failure` */
 } UiStage;
 
 constexpr int UI_STAGES = UI_STAGE_NOT_STARTED + 1;
@@ -38,27 +36,33 @@ typedef struct UiViewModel {
     uint64_t revision;
     UiStage stage;
     MorkRefusal refusal;
-    /* The server being joined; empty at the stages where the game did not start. */
+    /* The server being joined; empty at the stage where the game did not start. */
     char address[UI_ADDRESS_BYTES];
     /* What the player is told of the refusal: content's text for it. */
-    char reason[MORK_REFUSAL_TEXT_BYTES];
+    char reason[MORK_TEXT_BYTES];
     /* The server's key, at the stages about it, and the key the player trusted at its address,
        when it changed, until they forget it; empty otherwise. Each is the core's text of the key. */
     char key[MORK_KEY_TEXT_BYTES];
     char pinned[MORK_KEY_TEXT_BYTES];
     /* The player's known servers file, at the stage that asks them to mend it; empty otherwise. */
     char known_servers[VISIT_PATH_BYTES];
-    /* Why the game did not start, at the stages that say so, in the core's words when it gave any
-       and the client's otherwise, and the player's folder, when it is their key that cannot be
-       used; empty otherwise. A script reads the reason as lines (ui_script.c). */
-    char start_reason[START_REASON_BYTES];
+    /* Why the game did not start, at the stage that says so, and what the player is told of it:
+       content's text for it (start_failures.json); MorkStartFailure_None and empty otherwise. */
+    MorkStartFailure start_failure;
+    char start_reason[MORK_TEXT_BYTES];
+    /* The player's folder, when it is their key that cannot be used, and what the core answered,
+       where that code is all the player can pass on of why (config-refused, core-not-started);
+       empty and MorkResult_Ok otherwise. */
     char player_folder[PLAYER_FOLDER_BYTES];
+    MorkResult start_result;
 } UiViewModel;
 
 /* The names a script reads them by. */
 extern const char *const UI_STAGE_NAMES[UI_STAGES];
 /* By refusal code; nullptr for MorkRefusal_None. */
 extern const char *const UI_REFUSAL_NAMES[MORK_REFUSAL_TEXTS];
+/* By start failure code; nullptr for MorkStartFailure_None. */
+extern const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS];
 
 /* Whether the two show the same, whatever their revisions. */
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b);

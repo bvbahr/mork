@@ -428,7 +428,7 @@ static void check_names(const char *types, const char *start, const char *end, c
 }
 
 /* content/ui/types.luau restates the client's names for scripts to be checked against: the
-   stages, refusals, verbs and tags must be the client's, no more and no fewer. */
+   stages, refusals, start failures, verbs and tags must be the client's, no more and no fewer. */
 static void test_types(const char *content_dir)
 {
     char path[LINE_BYTES];
@@ -445,6 +445,7 @@ static void test_types(const char *content_dir)
     types[bytes] = '\0';
     check_names(types, "export type Stage =", "\n", "\"", UI_STAGE_NAMES, UI_STAGES);
     check_names(types, "export type Refusal =", "\n", "\"", UI_REFUSAL_NAMES, MORK_REFUSAL_TEXTS);
+    check_names(types, "export type StartFailure =", "\n", "\"", UI_START_FAILURE_NAMES, MORK_START_FAILURE_TEXTS);
     check_names(types, "export type Intent =", "\n", "verb: \"", UI_INTENT_VERBS, UI_INTENTS);
     check_names(types, "export type Node =", "\n\n", "tag: \"", UI_NODE_TAGS, UI_NODE_KINDS);
 }
@@ -506,23 +507,9 @@ static const char OFFERED_KEY[] = "0ffe4ed0 00000000 00000000 00000000 00000000 
 static const char PINNED_KEY[] = "000919ed 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
 static_assert(sizeof OFFERED_KEY == MORK_KEY_TEXT_BYTES && sizeof PINNED_KEY == MORK_KEY_TEXT_BYTES);
 
-/* The core's words for a key in `folder` that others may read, which name its file twice. */
-static void key_unusable(UiViewModel *view, const char *folder)
-{
-    snprintf(view->player_folder, sizeof view->player_folder, "%s", folder);
-    snprintf(view->start_reason, sizeof view->start_reason,
-             "the key file %s/player.key may be read by others than its owner; make it the owner's alone "
-             "(chmod 600 %s/player.key)",
-             folder, folder);
-}
-
 static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revision)
 {
-    UiViewModel view = { .revision = revision, .stage = stage, .refusal = refusal };
-    /* A game that did not start joins no server. */
-    if (stage != UI_STAGE_KEY_UNUSABLE && stage != UI_STAGE_NOT_STARTED) {
-        snprintf(view.address, sizeof view.address, "%s", "203.0.113.7:4000");
-    }
+    UiViewModel view = { .revision = revision, .stage = stage, .refusal = refusal, .address = "203.0.113.7:4000" };
     if (stage == UI_STAGE_REFUSED) {
         snprintf(view.reason, sizeof view.reason, "the reason for %s", UI_REFUSAL_NAMES[refusal]);
     }
@@ -536,11 +523,20 @@ static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revis
     if (stage == UI_STAGE_KNOWN_SERVERS_UNUSABLE) {
         snprintf(view.known_servers, sizeof view.known_servers, "%s", "/home/player/.local/share/mork/known_servers");
     }
-    if (stage == UI_STAGE_KEY_UNUSABLE) {
-        key_unusable(&view, "/home/player/.local/share/mork");
+    return view;
+}
+
+/* The view of a game that did not start for `failure`, as the window fills it: no server, the
+   content's words, the player's folder for their key, and the core's answer where it is one. */
+static UiViewModel not_started_view(MorkStartFailure failure, uint64_t revision)
+{
+    UiViewModel view = { .revision = revision, .stage = UI_STAGE_NOT_STARTED, .start_failure = failure };
+    snprintf(view.start_reason, sizeof view.start_reason, "the words for %s", UI_START_FAILURE_NAMES[failure]);
+    if (failure == MorkStartFailure_KeyUnusable) {
+        snprintf(view.player_folder, sizeof view.player_folder, "%s", "/home/player/.local/share/mork");
     }
-    if (stage == UI_STAGE_NOT_STARTED) {
-        snprintf(view.start_reason, sizeof view.start_reason, "%s", "no memory for the core's block");
+    if (failure == MorkStartFailure_ConfigRefused || failure == MorkStartFailure_CoreNotStarted) {
+        view.start_result = MorkResult_StartFailed;
     }
     return view;
 }
@@ -623,24 +619,24 @@ static void test_shipped_mod(void)
     check_ended(&view, view.known_servers);
     /* A game that did not start says why, and offers only to quit: there is nothing to try again
        until the player has mended it. */
-    view = stage_view(UI_STAGE_KEY_UNUSABLE, MorkRefusal_None, revision++);
-    check_buttons(&view, view.player_folder, (const UiIntent[]){ UI_INTENT_QUIT }, 1);
-    check(holds(&rig_list, UI_DRAW_TEXT, "may be read by others than its owner;")
-              && holds(&rig_list, UI_DRAW_TEXT, "make it the owner's alone (chmod 600 /home/player"),
-          "key-unusable gives the core's reason, a line for each clause");
-    /* In a folder as long as the client takes, a clause of the reason is longer than a line: it is
-       given whole all the same, over two. */
-    char folder[PLAYER_FOLDER_BYTES] = "";
-    memset(folder, 'f', sizeof folder - sizeof "/player.key");
-    folder[0] = '/';
-    key_unusable(&view, folder);
-    view.revision = revision++;
-    check(rig_frame(&view), "the shipped mod draws key-unusable for a long folder: %s", ui_script_error(&rig));
-    check(holds(&rig_list, UI_DRAW_TEXT, "make it the owner's alone (chmod 600 /fff")
-              && holds(&rig_list, UI_DRAW_TEXT, "ff/player.key)") && !holds(&rig_list, UI_DRAW_TEXT, "..."),
-          "key-unusable gives the core's reason whole, though a clause of it is longer than a line");
-    view = stage_view(UI_STAGE_NOT_STARTED, MorkRefusal_None, revision++);
-    check_buttons(&view, view.start_reason, (const UiIntent[]){ UI_INTENT_QUIT }, 1);
+    char answer[32];
+    snprintf(answer, sizeof answer, ": %u", (unsigned)MorkResult_StartFailed);
+    for (int failure = MorkStartFailure_None + 1; failure < MORK_START_FAILURE_TEXTS; failure++) {
+        view = not_started_view((MorkStartFailure)failure, revision++);
+        const char *name = UI_START_FAILURE_NAMES[failure];
+        check_buttons(&view, view.start_reason, (const UiIntent[]){ UI_INTENT_QUIT }, 1);
+        check(holds(&rig_list, UI_DRAW_TEXT, "/home/player/") == (failure == MorkStartFailure_KeyUnusable),
+              "%s names the player's folder only for their key", name);
+        check(holds(&rig_list, UI_DRAW_TEXT, answer) == (view.start_result != MorkResult_Ok),
+              "%s gives the core's answer only where it is one", name);
+    }
+    /* A folder as long as the client takes is shown whole. */
+    view = not_started_view(MorkStartFailure_KeyUnusable, revision++);
+    memset(view.player_folder, 'f', sizeof view.player_folder - 1);
+    view.player_folder[0] = '/';
+    check(rig_frame(&view) && holds(&rig_list, UI_DRAW_TEXT, view.player_folder)
+              && !holds(&rig_list, UI_DRAW_TEXT, "..."),
+          "key-unusable names a folder as long as the client takes whole");
 
     view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");
