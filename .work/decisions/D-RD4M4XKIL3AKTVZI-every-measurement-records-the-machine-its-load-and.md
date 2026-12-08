@@ -22,4 +22,4 @@ By the owner (2026-12-04): every benchmark and measurement records which hardwar
 A number that cannot say what produced it cannot be compared with another, and the wrong GPU, a busy host or a dirty tree each move it more than the change under test.
 
 ## Consequences
-One shared stamp writes the record, so benches cannot each describe themselves differently, and the client must report the GPU it drew on. Numbers already in records carry no stamp and are re-measured before budgets rest on them (B-3VPJ2PY2MRFETFOF).
+One shared stamp writes the record, so benches cannot each describe themselves differently, and the client must report the GPU it drew on. Numbers already in records carry no stamp and are re-measured before budgets rest on them (B-RETNLXFQNLMZ63M3).

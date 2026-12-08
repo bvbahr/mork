@@ -2,7 +2,8 @@
 # Starts a local server and the windowed client against it: `play.sh [shot.png]`.
 # With a path the client saves a screenshot of the finished visit there and quits: on the X display
 # MORK_DISPLAY names when it is set, else under a virtual X server. Without a path it opens a
-# window on the current display. A shot is a measurement of the renderer, so it carries a stamp.
+# window on the current display, in which the player plays until they quit. A shot is a measurement
+# of the renderer, so it carries a stamp.
 set -eu
 . "$(dirname "$0")/env.sh"
 shot=${1:-}

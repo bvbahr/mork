@@ -1,5 +1,6 @@
 ---
 created: 2026-12-08
+priority: '2'
 ---
 
 # B-EPYUG7LLOO2XZHAF Honor the doll's twist-last joints before applying its pose limits
@@ -9,6 +10,4 @@ Doll forearms twist last in skelly-assets, whereas the shared layer helpers assu
 
 ## Notes
 From task/doll-load U-M3P4GC6S3AP4HBLA. Inspect core/src/actors/layers.rs#joint_angles and #joint_rotation against DollRig::pronates and the reference localRotation. Cover both orders with reference-derived tests; do not alter the mob convention. Avatar pitch/action layers must account for this prerequisite.
-- task/pitch (U-5RFFBTIRJM24MQII) keeps out of it by a load-time refusal: a pitch bone that twists last is refused
-  (core/src/actors/doll.rs#read_pitch). The action layer still needs the fix, and the reference-derived test of both
-  orders is still to write.
+- task/pitch sidesteps it: the doll's loading refuses to bend a pronating bone; the order in joint_angles and joint_rotation is unchanged. Due before avatar step 5, the action layer (.work/slice/U-LZQRHTQUBT7L3MAF-avatar/PLAN.md), the first likely to clamp the arms.

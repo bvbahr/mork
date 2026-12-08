@@ -44,7 +44,8 @@ typedef struct Options {
        none. */
     uint32_t break_every;
     uint32_t place_every;
-    /* Ticks a visit listens to; 0 leaves it to the content. */
+    /* Ticks a visit listens to; 0 leaves it to the content. The windowed client given neither these
+       nor --shot is run for play, and its visit stays once it has heard them. */
     uint64_t ticks;
     uint32_t latency_ms;
     uint32_t loss_permille;

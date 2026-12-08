@@ -12,7 +12,7 @@ refs:
 # D-H5IHV2IDAGC7ZF3S How much the client's core does in one pump is client content, held to the mechanism's bounds
 
 ## Context
-The core's pump drains events, takes worker completions, follows the view distance and remeshes, each bounded per pump so the pump stays within a main-thread system's 3 ms (D-CBCY4M2MH23FPM7A). The bounds were constants in the C API; the far view's load needed several of them raised, and raising them fourfold took a pump past 3 ms on rob1.
+The core's pump drains events, takes worker completions, follows the view distance and remeshes, each bounded per pump so the pump stays within a main-thread system's 3 ms (D-CBCY4M2MH23FPM7A). The bounds were constants in the C API; loading the whole view distance needed several of them raised, and raising them fourfold took a pump past 3 ms on rob1.
 
 ## Decision
 Each per-pump bound is a field of the client's content (pump), checked at load against limits of the mechanism itself; the client hands them to the core with the session, and the core holds what it is handed to the same bounds.
