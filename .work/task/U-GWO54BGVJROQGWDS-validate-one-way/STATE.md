@@ -52,14 +52,14 @@ From the overarching reviews of 2026-12-08 (part 3; the second's P10 widened it)
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-B1 (`ExtentContent::validate`) and N1 (`between` and `within` public, used by `MorkConfig::validate`); merge origin/main; CI on the head; then the lead's steps: the Harvest record edits in the merge to main, MORK_API_VERSION, finalize.
+The lead's steps: the Harvest record edits in the merge to main, MORK_API_VERSION, finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - One shape: `rg '\.check\(|\bfault\(|check_pump_limits|check_remote_easing|check_player_text|check_for_tick|\branged\b|\bentry_key\b|\bfile_name\(|check_kinds|check_source|check_eye|remote_blend|blend_per_second'` over the code (not `.work`) finds only: std's `file_name()` (`core/tests/doll.rs`, `core/src/net/trust.rs`); a local closure `fault` in `core/src/actors/doll.rs`; `Worst::check` in `core/tests/actor_conformance.rs`, a test's tolerance comparison, not a validator; and `capi/src/remotes.rs#Easing`'s runtime `blend_per_second: f32`, beside its `carry_seconds`, the converted form, not content. `check_session` stays, as Scope says. `ExtentContent::validate` holds each way to 0..=WORLD_HEIGHT_METRES; the sim reach's floor of 1 is two `between` lines in `ServerContent::validate` ahead of it, so every message keeps its words.
 - The C API: `MorkConfig::validate` (`capi/src/state.rs`), thread ranges through the now public `within`, called once in `footprint` with one `map_err`; `server/src/server.rs#start` three `map_err(refused)?` lines; `core/src/session.rs` reads `validate().is_ok()` and `validate_against_blocks(table).is_ok()`.
 - Messages: the pump's, the easing's and the shape's methods name their own fields and the callers add `pump.`, `world.remote_easing.`, `shape.`, so the pump's and the shape's read as before; the player texts', the keys', the file names', the UI script's, the doll kinds' and the eye height's are unchanged.
-- CI on 9ee0338 (the review's fixes, merged with origin/main at a334563): https://github.com/roobie/mork/actions/runs/48186670688 green, linux 9m36s, windows 2m30s. Earlier: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) before the review's fixes.
+- CI on a5fb8b4 (the re-check's fixes, merged with origin/main at e56d85e): https://github.com/roobie/mork/actions/runs/48188875129 green, linux 9m44s, windows 2m46s. Before: CI on 9ee0338 (the review's fixes, merged with origin/main at a334563): https://github.com/roobie/mork/actions/runs/48186670688 green, linux 9m36s, windows 2m30s. Earlier: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) before the review's fixes.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -82,3 +82,4 @@ B1 (`ExtentContent::validate`) and N1 (`between` and `within` public, used by `M
 - 2026-12-09 the Fable review's fixes: merged origin/main (a334563), PlayerText dropped, check_kinds/check_source/check_eye renamed, validate_against_blocks, MorkConfig::validate, blend_per_s
 - 2026-12-09 CI run 48186670688 green on 9ee0338: linux 9m36s, windows 2m30s
 - 2026-12-09 the Fable re-check's fixes: ExtentContent::validate, between and within public for MorkConfig::validate
+- 2026-12-09 CI run 48188875129 green on a5fb8b4: linux 9m44s, windows 2m46s
