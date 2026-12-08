@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Fit worker merging origin/main (the trim conflicts in server/tests/scenarios/terrain.rs and world.rs), then CI; then merge to main, finalize, then the overarching review.
+Close: merged to main as 210b31e with task/input-stream-tidy; harvest done.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,33 +57,34 @@ Fit worker merging origin/main (the trim conflicts in server/tests/scenarios/ter
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: (perf) the frame that opens a session stalls 22-53 ms initialising the 98 MB block; initialise it lazily or on a worker
-- [ ] backlog: (perf) each server answer slot holds an 8 KB buffer even for a 28 B answer; shrinking it recovers most of the 30 MB the 256 capacities added
-- [ ] backlog: stamp-test can read two same-size edits in one second as clean
-- [ ] learning: tokio's timer step is 1 ms, so a pacer that sleeps per answer caps at about 1000 answers a second
-- [ ] learning: a slow join hides GPU cost, since the heaviest view never finishes loading inside the run
-- [ ] perf: join, pump, walk, frame CPU, memory and bandwidth measured on a quiet rob1 and within budget; terrain GPU is over its 7 ms share in the cave view (8.4-9.0 ms) and is the owner's call; not done: the level-tinted debug shots; gaps: the session-open stall, the server's per-seat memory
-- [ ] backlog: coarse cells hide opaque faces behind glass-only cells and drop or inflate lamps and windows; matters once glass is translucent
-- [ ] learning: terrain GPU time on rob1 is about 1.0 ms plus 1.17 us a page drawn, so the budget is a page count
-- [ ] decision: answer slots and chunk buffers are separate pools (capacity.chunk_answers_in_flight, 32 shipped, at most answers_in_flight); pump limits live in client content
-- [ ] decision: terrain is drawn as runs of 16 quads with a face mask, skipping runs whose faces point away from the eye
-- [ ] learning: a wall-time tick percentile over a few dozen ticks in a test that runs its own clients mostly measures the scheduler
-- [ ] learning: a linear free-slot scan done twice a claim cost about 400 us on the busiest tick
-- [ ] backlog: (perf) record the server's tick busy as thread CPU time beside wall time; the owner decides which one the budget reads
-- [ ] backlog: (perf) farthest_outside scans every place when the window is full; free_answer and next_deliverable are linear scans
-- [ ] backlog: the look_from ring reset starves outer chunks while the centre keeps changing
-- [ ] backlog: the allocation test's 21 KB first-span growth and its 128-byte allocation are unexplained
-- [ ] backlog: the kept ring beyond the view is horizontal only, because of MAX_SLOTS
-- [ ] decision: the answers a tick may start are a server-wide content budget (world.answers_per_tick) shared among seated clients in the tick's order; a per-client cap slowed a lone player's join
-- [ ] learning: on rob1's powersave governor an answer's dispatch costs about 2 us of sim CPU, so a tick can start at most a few thousand
-- [ ] learning: /proc/thread-self/schedstat splits a slow tick into on-CPU time and run-queue wait, with no new dependency
-- [ ] backlog: (perf) a seat that finishes early in the tick's order leaves its share of answers unused that tick; pass it on
-- [ ] backlog: launch-to-first-frame 4.3-5.2 s against 3 s on rob1, mostly the Radeon's cold wake (L-QJRSJPSAI3AV32QW)
-- [ ] perf: both open items closed on powersave (pump p99 at most 1.30 ms of 3, eight joins' worst tick 4.7 ms of 8 in the world run); terrain GPU 4.8-5.5 of 7; gap: launch-to-first-frame is the GPU's cold wake, backlogged
-- [ ] backlog: (perf) the pump's one-frame 3.05 ms spike: recorded as B-MR7P4MBYNIWF7MO2
+- [x] backlog: (perf) the frame that opens a session stalls 22-53 ms initialising the 98 MB block; initialise it lazily or on a worker (B-XPGFJ6GACLA4TNIO)
+- [x] backlog: (perf) each server answer slot holds an 8 KB buffer even for a 28 B answer; shrinking it recovers most of the 30 MB the 256 capacities added (fixed: chunk buffers are a pool of their own, capacity.chunk_answers_in_flight; D-6DMUI2ZACVTNRVOB edited)
+- [x] backlog: stamp-test can read two same-size edits in one second as clean (B-EHWLN2EK7V5OOUNC)
+- [x] learning: tokio's timer step is 1 ms, so a pacer that sleeps per answer caps at about 1000 answers a second (held in code: server/src/pacer.rs#TIMER_GRAIN and Pacer::is_due's doc)
+- [x] learning: a slow join hides GPU cost, since the heaviest view never finishes loading inside the run (L-CXZSX7O7KT4JLZLZ)
+- [x] perf: join, pump, walk, frame CPU, memory and bandwidth measured on a quiet rob1 and within budget; terrain GPU is over its 7 ms share in the cave view (8.4-9.0 ms) and is the owner's call; not done: the level-tinted debug shots; gaps: the session-open stall, the server's per-seat memory (superseded by the later perf line: terrain GPU 4.8-5.5 of 7 in every view; closing commit)
+- [x] backlog: coarse cells hide opaque faces behind glass-only cells and drop or inflate lamps and windows; matters once glass is translucent (B-SNHZZBNG722O3IQE)
+- [x] learning: terrain GPU time on rob1 is about 1.0 ms plus 1.17 us a page drawn, so the budget is a page count (L-GD2FKL5WRNUN7H5R, edited)
+- [x] decision: answer slots and chunk buffers are separate pools (capacity.chunk_answers_in_flight, 32 shipped, at most answers_in_flight); pump limits live in client content (D-6DMUI2ZACVTNRVOB edited; pump limits D-H5IHV2IDAGC7ZF3S)
+- [x] decision: terrain is drawn as runs of 16 quads with a face mask, skipping runs whose faces point away from the eye (D-ZNEPML7YU2PGJMU4, with the coarse levels)
+- [x] learning: a wall-time tick percentile over a few dozen ticks in a test that runs its own clients mostly measures the scheduler (L-2F3F3OPZ7SQ2PKS6, with schedstat)
+- [x] learning: a linear free-slot scan done twice a claim cost about 400 us on the busiest tick (L-5CVFCGR2T44F2Q76, with the dispatch cost)
+- [x] backlog: (perf) record the server's tick busy as thread CPU time beside wall time; the owner decides which one the budget reads (B-7ITDDRXCNE5WEZ4V)
+- [x] backlog: (perf) farthest_outside scans every place when the window is full; free_answer and next_deliverable are linear scans (B-53SRRCD4NPSCCU37)
+- [x] backlog: the look_from ring reset starves outer chunks while the centre keeps changing (B-ZNXGOICAW5UTVY32)
+- [x] backlog: the allocation test's 21 KB first-span growth and its 128-byte allocation are unexplained (B-QRF752VLM37WXGMR)
+- [x] backlog: the kept ring beyond the view is horizontal only, because of MAX_SLOTS (B-KNPYPSBAFAV4TXTJ, narrowed to it)
+- [x] decision: the answers a tick may start are a server-wide content budget (world.answers_per_tick) shared among seated clients in the tick's order; a per-client cap slowed a lone player's join (D-GMUQHCL2EVCVVUDV)
+- [x] learning: on rob1's powersave governor an answer's dispatch costs about 2 us of sim CPU, so a tick can start at most a few thousand (L-5CVFCGR2T44F2Q76)
+- [x] learning: /proc/thread-self/schedstat splits a slow tick into on-CPU time and run-queue wait, with no new dependency (L-2F3F3OPZ7SQ2PKS6)
+- [x] backlog: (perf) a seat that finishes early in the tick's order leaves its share of answers unused that tick; pass it on (fixed: 3f2c2b0, take_all_asks shares the leftover round after round; D-GMUQHCL2EVCVVUDV)
+- [x] backlog: launch-to-first-frame 4.3-5.2 s against 3 s on rob1, mostly the Radeon's cold wake (L-QJRSJPSAI3AV32QW) (B-PYQWHCN7EXOY4HQR, already noted there)
+- [x] perf: both open items closed on powersave (pump p99 at most 1.30 ms of 3, eight joins' worst tick 4.7 ms of 8 in the world run); terrain GPU 4.8-5.5 of 7; gap: launch-to-first-frame is the GPU's cold wake, backlogged (closing commit)
+- [x] backlog: (perf) the pump's one-frame 3.05 ms spike: recorded as B-MR7P4MBYNIWF7MO2 (B-MR7P4MBYNIWF7MO2)
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 approach: four vertices a quad as an instanced strip, then coarse cells of 2 and 4 voxels past 48 m and 96 m; a coarse cell is solid if any voxel in it is, and a face toward another chunk is hidden only by that chunk's real voxels, so levels cannot crack
 - 2026-12-08 phase execute → finalize
+- 2026-12-08 merged to main as 210b31e (with task/input-stream-tidy); harvested; B-WJXZDGOVFF6R4WDU, B-JDA7PR5IRUWZ6O6E and B-32BZUWP7VQ3M5PNZ dropped as done or not needed
