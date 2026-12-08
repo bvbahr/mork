@@ -11,3 +11,4 @@ Two Rust types read the compiled assets.json (from content/shared/assets.libsonn
 From the handshake slice, widened by the second overarching review of 2026-12-08 (part 1's first code finding, part 3 P12, part 4 A2).
 - tools/assets reads AssetsContent (core) instead of its own AssetContent (tools/assets/src/content.rs), and takes the file name from core rather than its own CONTENT constant (tools/assets/src/main.rs).
 - models goes from AssetsContent and the content; fetch checks each kind's model (ActorsContent::models, core/src/content/actors.rs) against the manifest, pack included, which the compiler checks today only as a pack name (tools/content/src/lib.rs, validate).
+- Taken into slice/avatar task 1, widened: the release check looks up mobs and dolls, and the asset tool places the pinned manifest beside the packs so the core resolves every kind's files from it.
