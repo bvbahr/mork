@@ -1,5 +1,4 @@
 ---
-awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -24,8 +23,8 @@ In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#
 the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
 `skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
 test case removed.
-Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.json entry and the role map's source
-(doll-load step 7); rob1 measurements (the owner's).
+Out: the doll's layers (tasks 3 to 6); the figures.json entry and the role map's source (doll-load step 7).
+The owner chose to keep the 1.8 m box and accept ceiling clipping.
 
 ## Context & constraints
 - One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
@@ -44,7 +43,7 @@ Out: the doll's layers (tasks 3 to 6); box height (held, 1.8 kept); the figures.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Held: the box height (owner, avatar-close sheet question player-box-height) and the rob1 crowd bench and first frame (owner call quiet-rob1; the lead runs them on a host kept quiet). Merged to main as baf49ad.
+Measure the rob1 crowd bench and first frame once outside load is below the existing validity limit, holding the measurement lock exclusively; void runs remain invalid and must be repeated. Owner's overarching-2 answers (2026-12-08): keep the 1.8 m box and accept clipping; wait for low load rather than an owner-scheduled quiet window. Merged to main as baf49ad.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its

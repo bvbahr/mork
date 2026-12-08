@@ -17,8 +17,9 @@ the wire, under the datagram ceiling from the transport (task 0); `walk_speed` s
 (a speed that varies at run time is B-ONQ5L45WEYABRBDH); the bare doll now, dressing a later slice; content's per-kind
 movement, size, eye and reach is the kind's habitus (D-X2RP3UPR2HQ62XAI).
 
-Open: **doll-clips** (section 1), which decides only where the doll's role-to-clip map is read from; the player's box
-height (section 4); whether the slice may close on the interim clips. Everything else here holds under any answer.
+Open: **doll-clips** (section 1): the owner asked whether the choice hides tech debt; no option is approved yet.
+Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m player box and accept ceiling clipping; the slice may close
+on interim clips. Measured runs wait for low outside load, retaining the existing validity checks.
 
 ## 0. What the player doll is, and what that means for the core
 
@@ -183,8 +184,7 @@ pitch.**
   fails with the reason; task 1's doll case holds the pinned doll's standing eye at 1.708 ± 0.001 m, so a release that
   moves it fails there first. This is the owner's "a test that they agree", made to hold for every content set and
   mod as well as the shipped one.
-- **Box height (open).** `height` is 1.8 and the doll's crown ≈ 1.83 m, so a jump under a ceiling puts the head 3 cm
-  into it. Recommended: 1.85, which still passes a 2 m gap; it lands with the eye height in task 2.
+- **Box height (owner, overarching-2 sheet).** Keep 1.8 m and accept the doll's head clipping under a ceiling.
 - **Camera stays the gameplay eye** (feet + `eye_height`), which reach is measured from (D-2A5WZM4ZFZPHHUAU) and the
   aim uses. **The own body is anchored horizontally only:** each pump the core shifts the own row in x and z so its
   posed eye lies on the camera's vertical; vertically the row stands on the feet as any actor's, soles on the ground.
@@ -270,7 +270,7 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 
 ## For the owner
 
-To decide: doll-clips (section 1, A recommended); the box height (section 4, 1.85 recommended); whether the slice may
-close with the interim jump and place, criterion 2 reworded to say so, or holds for skelly-assets 497 and 498.
+To resolve: the owner's tech-debt question about doll-clips (section 1), then the map-source decision.
+The box stays 1.8 m and criterion 2 permits interim motions, per the owner's overarching-2 answers.
 To judge in play (task 7): no head bob, cadence at 5 m/s, look-down lean, strafing legs; shots of first person (ahead,
 down, walking, digging, placing) and of another player idle, walking, running, airborne, digging, placing.
