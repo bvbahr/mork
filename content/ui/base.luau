@@ -1,7 +1,7 @@
 --!strict
 -- The base UI: what the player sees while the game joins a server, why a join ended, and why the
 -- game did not start, when it did not. Its words and layout are this mod's to change; the reason a
--- server gives is the content's (refusals.json), as are the words for why the game did not start
+-- server gives is the content's (declines.json), as are the words for why the game did not start
 -- (start_failures.json).
 
 local types = require("@mork/types")
@@ -10,7 +10,7 @@ type ViewModel = types.ViewModel
 
 local TITLE = "Joining a server"
 local CONNECTING = "Connecting to "
-local REFUSED = "Turned away by "
+local DECLINED = "Turned away by "
 local FAILED = "The connection to the server ended."
 local RETRY = "Try again"
 local QUIT = "Quit"
@@ -107,8 +107,8 @@ local function ui(vm: ViewModel): types.Screen
     local server = text(vm.address)
     if vm.stage == "connecting" then
         return window({{tag = "text", text = CONNECTING .. vm.address}})
-    elseif vm.stage == "refused" then
-        return ended({text(REFUSED .. vm.address), if vm.reason then text(vm.reason) else false})
+    elseif vm.stage == "declined" then
+        return ended({text(DECLINED .. vm.address), if vm.reason then text(vm.reason) else false})
     elseif vm.stage == "failed" then
         return ended({text(FAILED)})
     elseif vm.stage == "trust" then

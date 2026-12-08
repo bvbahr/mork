@@ -199,8 +199,8 @@ static void push_view(UiScript *script, const UiViewModel *view)
         lua_createtable(L, 0, 12);
         set_string(L, "stage", UI_STAGE_NAMES[view->stage]);
         set_string(L, "address", view->address);
-        if (view->stage == UI_STAGE_REFUSED) {
-            set_string(L, "refusal", UI_REFUSAL_NAMES[view->refusal]);
+        if (view->stage == UI_STAGE_DECLINED) {
+            set_string(L, "decline", UI_DECLINE_NAMES[view->decline]);
             set_string(L, "reason", view->reason);
         }
         if (view->key[0] != '\0') {

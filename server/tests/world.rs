@@ -1,8 +1,8 @@
-//! The world scenarios: several scripted clients stream a window of the server's world, the server
-//! edits it, and every client must end up holding exactly the server's chunks, clean link or lossy.
-//! Agreement is judged on hashes of the voxels each client really holds, not on what it was told.
-//! The bandwidth and tick figures are printed for the unit's evidence and asserted against the
-//! budgets (D-CBCY4M2MH23FPM7A).
+//! The world scenarios: several scripted clients stream a held volume of the server's world, the
+//! server edits it, and every client must end up holding exactly the server's chunks, clean link or
+//! lossy. Agreement is judged on hashes of the voxels each client really holds, not on what it was
+//! told. The bandwidth and tick figures are printed for the unit's evidence and asserted against
+//! the budgets (D-CBCY4M2MH23FPM7A).
 
 mod support;
 
@@ -15,7 +15,7 @@ use mork_core::build::{Build, Look};
 use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
-use mork_core::replica::{MorkViewShape, MorkWorldStats, Tables};
+use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
 use mork_core::world::coords::{VOLUME, VOXEL_METRES, local_index};
@@ -25,7 +25,7 @@ use mork_server::Server;
 use support::{Latency, STEP_LIMIT, ScriptedClient, start_server, start_server_with, wait_for};
 
 const CLIENTS: usize = 3;
-/// A window of chunks: wide enough to stream a burst, small enough to keep the suite short.
+/// The held volume: wide enough to stream a burst, small enough to keep the suite short.
 const SIDE: i32 = 4;
 const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
@@ -51,7 +51,7 @@ const EDITS_IN_ONE_TICK: i32 = 3;
 const SAMPLE_EVERY: Duration = Duration::from_millis(20);
 const STEADY_SPAN: Duration = Duration::from_secs(1);
 
-fn window() -> Vec<ChunkPos> {
+fn held_volume() -> Vec<ChunkPos> {
     (0..SIDE).flat_map(|x| (0..SIDE).flat_map(move |z| (0..HEIGHT).map(move |y| ChunkPos::new(x, y, z)))).collect()
 }
 
@@ -72,14 +72,14 @@ fn edit_together(server: &Server, voxels: impl IntoIterator<Item = VoxelPos>) ->
     })
 }
 
-/// Joins `client` to `server`, asks for the whole window, and waits until it holds it.
+/// Joins `client` to `server`, asks for the whole held volume, and waits until it holds it.
 fn join_and_stream(client: &mut ScriptedClient, server: &Server) {
     client.enter(server.local_addr());
     client.begin_world(&SPEC);
-    for pos in window() {
+    for pos in held_volume() {
         client.want(pos);
     }
-    client.pump_until("every chunk", |view| view.world.chunks_resident as usize == window().len());
+    client.pump_until("every chunk", |view| view.world.chunks_resident as usize == held_volume().len());
 }
 
 struct Scenario {
@@ -101,16 +101,16 @@ impl Scenario {
         for client in &mut self.clients {
             client.enter(self.server.local_addr());
             client.begin_world(&SPEC);
-            for pos in window() {
+            for pos in held_volume() {
                 client.want(pos);
             }
         }
-        for pos in window() {
+        for pos in held_volume() {
             self.truth.insert(pos, self.server.chunk_state(pos));
         }
     }
 
-    /// Pumps every client until each holds every chunk of the window as the server has it, and
+    /// Pumps every client until each holds every chunk of the held volume as the server has it, and
     /// samples the server's sending rate while it waits.
     fn settle(&mut self, what: &str) -> Duration {
         let started = Instant::now();
@@ -120,7 +120,7 @@ impl Scenario {
                 client.view();
             }
             let agreed = self.clients.iter_mut().all(|client| {
-                window().into_iter().all(|pos| client.held(pos) == Some((self.truth[&pos], self.truth[&pos].hash)))
+                held_volume().into_iter().all(|pos| client.held(pos) == Some((self.truth[&pos], self.truth[&pos].hash)))
             });
             if agreed {
                 return started.elapsed();
@@ -137,10 +137,10 @@ impl Scenario {
         }
     }
 
-    /// Edits one voxel in each of the first `count` chunks of the window.
+    /// Edits one voxel in each of the first `count` chunks of the held volume.
     fn edit_chunks(&mut self, count: usize, salt: i32) -> usize {
         let mut applied = 0;
-        for pos in window().into_iter().step_by(window().len() / count).take(count) {
+        for pos in held_volume().into_iter().step_by(held_volume().len() / count).take(count) {
             let edit = self.server.edit(voxel_in(pos, salt), support::lamp()).expect("the edit is allowed");
             if let Some(edit) = edit {
                 self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
@@ -178,13 +178,13 @@ impl Scenario {
     /// Runs the whole script and returns what it measured, for the caller to judge.
     fn run(&mut self) -> Measured {
         self.join_and_want();
-        let streamed_in = self.settle("streaming the window");
+        let streamed_in = self.settle("streaming the held volume");
         let mut edits = self.edit_chunks(12, 0);
         self.settle("the first edits");
         // The same chunks again: each is now at version 1 on every client, so these edits chain.
         edits += self.edit_chunks(12, 1);
         self.settle("the second edits");
-        edits += self.edit_chunk_in_one_tick(window()[0], 2);
+        edits += self.edit_chunk_in_one_tick(held_volume()[0], 2);
         self.settle("the edits made within one tick");
         for (pos, state) in &self.truth {
             assert_eq!(self.server.chunk_state(*pos), *state, "the scenario's own books and the server disagree");
@@ -196,8 +196,8 @@ impl Scenario {
             let (world, workers) = (view.world, view.workers);
             (applied, refetches, differing) =
                 (applied + world.edits_applied, refetches + world.refetches, differing + world.digests_differing);
-            assert_eq!(world.chunks_resident as usize, window().len());
-            assert_eq!(world.wants_refused, 0, "the window is inside the world and the limits");
+            assert_eq!(world.chunks_resident as usize, held_volume().len());
+            assert_eq!(world.wants_refused, 0, "the held volume is inside the world and the limits");
             // No chunk came out with a hash other than the server's, and none was malformed.
             assert_eq!((workers.mismatched, workers.failed), (0, 0), "{workers:?}");
         }
@@ -224,7 +224,7 @@ impl Scenario {
         println!(
             "world: {} chunks x {CLIENTS} clients streamed in {:?}; peak {} kbit/s, steady {} kbit/s; \
              tick work {}; off-tick work {}; edits {} applied by clients {}, refetches {}, digests differing {}",
-            window().len(),
+            held_volume().len(),
             measured.streamed_in,
             self.peak_kbit,
             measured.steady,
@@ -277,13 +277,13 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     join_and_stream(&mut client, &server);
 
     let stats = server.stats();
-    assert!(stats.want_pushbacks > 0, "a ring of one held a window of wants without ever being full");
+    assert!(stats.want_pushbacks > 0, "a ring of one took a held volume's wants without ever being full");
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
-/// Edits every chunk of the window, so that each is answered whole and so paced.
+/// Edits every chunk of the held volume, so that each is answered whole and so paced.
 fn edit_window(server: &Server) {
-    for pos in window() {
+    for pos in held_volume() {
         server.edit(voxel_in(pos, 0), support::lamp()).expect("the edit is allowed");
     }
 }
@@ -308,7 +308,7 @@ fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pa
 }
 
 /// Answers that carry blocks wait for a chunk buffer while the others go on without one: a
-/// window of edited chunks is still served whole through a single buffer.
+/// held volume of edited chunks is still served whole through a single buffer.
 #[test]
 fn edited_chunks_are_served_through_fewer_buffers_than_answers() {
     let server = start_server_with(TICK_HZ, None, |mut content| {
@@ -338,7 +338,7 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
     let mut leaves = ScriptedClient::start(None);
     leaves.enter(server.local_addr());
     leaves.begin_world(&SPEC);
-    for pos in window() {
+    for pos in held_volume() {
         leaves.want(pos);
     }
     leaves.pump_until("the ring to fill", |_| server.stats().want_pushbacks > 0);
@@ -368,13 +368,13 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     edit_window(&server);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     // Something to break straight below the player's eyes, whatever the terrain has there.
     let [x, y, z] = client.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move").voxel();
     let under = VoxelPos::new(x, y, z);
     server.edit(under, support::lamp()).expect("the edit is allowed");
     client.begin_world(&SPEC);
-    for pos in window() {
+    for pos in held_volume() {
         client.want(pos);
     }
     client.pump_until("the ring of wants to fill", |_| server.stats().want_pushbacks > 0);
@@ -390,8 +390,8 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
 
     let stats = server.stats();
     assert!(
-        (client.view().world.chunks_resident as usize) < window().len(),
-        "the window arrived before the inputs were applied, so nothing was held back"
+        (client.view().world.chunks_resident as usize) < held_volume().len(),
+        "the held volume arrived before the inputs were applied, so nothing was held back"
     );
     assert_eq!((stats.inputs_late, stats.inputs_refused), (0, 0), "an input waited behind the chunk asks");
     assert_eq!(stats.breaks_applied, 1, "the break was not applied: {:?}", stats.denials().collect::<Vec<_>>());
@@ -409,7 +409,7 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
     });
     let mut client = ScriptedClient::start(None);
     join_and_stream(&mut client, &server);
-    let pos = window()[0];
+    let pos = held_volume()[0];
     let started = Instant::now();
     let mut next = 0;
     while server.stats().datagrams_dropped == 0 {
@@ -437,7 +437,7 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
 #[test]
 fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
     let server = start_server(TICK_HZ, None);
-    let chunks: Vec<ChunkPos> = window().into_iter().take(INBOX_BUFFERS + 4).collect();
+    let chunks: Vec<ChunkPos> = held_volume().into_iter().take(INBOX_BUFFERS + 4).collect();
     for pos in &chunks {
         server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
@@ -473,7 +473,7 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
         content
     });
     // Only edited chunks are answered whole, and so paced.
-    let chunks = window();
+    let chunks = held_volume();
     for pos in &chunks {
         server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
@@ -507,11 +507,12 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
 
 #[test]
 fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_others_are_unaffected() {
-    // A view that reaches only the chunk of the client, and the ring of eight kept around it.
+    // A view distance that reaches only the chunk of the client, and the ring of eight kept around
+    // it.
     const LIMIT: usize = 9;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.world.view_horizontal_m = 0;
-        content.world.view_vertical_m = 0;
+        content.world.view_distance_horizontal_m = 0;
+        content.world.view_distance_vertical_m = 0;
         assert_eq!(content.world.max_subscriptions() as usize, LIMIT);
         content
     });
@@ -521,7 +522,7 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
     }
-    let chunks = window();
+    let chunks = held_volume();
     for pos in &chunks[..LIMIT + 2] {
         greedy.want(*pos);
     }
@@ -843,7 +844,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.enter(server.local_addr());
     }
     for player in &mut players {
-        player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+        player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     }
 
     // Joining holds every player while the ground around it comes in; the walk is judged on what
@@ -895,18 +896,19 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     assert_eq!(held_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
 }
 
-/// Eight players open their views at once, each asking for more chunks and columns than the
-/// answers it may have in flight: the ticks that dispatch the answers of all eight keep the rate.
-/// Their work is reported against the budget, not held to it: the eight clients mesh in this
+/// Eight players open their view distances at once, each asking for more chunks and columns than
+/// the answers it may have in flight: the ticks that dispatch the answers of all eight keep the
+/// rate. Their work is reported against the budget, not held to it: the eight clients mesh in this
 /// process on every core, and a tick's work is wall time, so a few dozen ticks' worst is the
 /// scheduler's as much as the sim's.
 #[test]
-fn eight_players_opening_their_views_at_once_keep_the_tick_rate() {
+fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
     const PLAYERS: usize = 8;
-    // The client's view's levels and kept ring over a view small enough for eight clients in one
-    // process, which still asks for several times the answers each may have in flight.
-    let (spec, start, shape) = support::client_view_with(|client| {
-        (client.world.view.horizontal_m, client.world.view.vertical_m) = (40, 24);
+    // The client's view distance's levels and kept ring over a view distance short enough for eight
+    // clients in one process, which still asks for several times the answers each may have in
+    // flight.
+    let (spec, start, view_distance) = support::client_view_distance_with(|client| {
+        (client.world.view_distance.horizontal_m, client.world.view_distance.vertical_m) = (40, 24);
     });
     let server = start_server(TICK_HZ, None);
     let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
@@ -916,40 +918,40 @@ fn eight_players_opening_their_views_at_once_keep_the_tick_rate() {
     }
     let started = Instant::now();
     for player in &mut players {
-        player.look_from(start, shape);
+        player.look_from(start, view_distance);
     }
     let mut opened = vec![false; PLAYERS];
     while opened.contains(&false) {
-        assert!(started.elapsed() < STEP_LIMIT, "the views did not open");
+        assert!(started.elapsed() < STEP_LIMIT, "the view distances did not open");
         for (player, opened) in players.iter_mut().zip(&mut opened) {
             let world = player.view().world;
-            *opened |= world.view_chunks > 0 && is_drawn(&world);
+            *opened |= world.view_distance_chunks > 0 && is_drawn(&world);
         }
         std::thread::sleep(Duration::from_millis(1));
     }
     let took = started.elapsed();
-    let view_chunks = players[0].view().world.view_chunks;
+    let view_distance_chunks = players[0].view().world.view_distance_chunks;
     let stats = server.stop();
     println!(
-        "joins: {PLAYERS} views of {view_chunks} chunks opened at once, all drawn {took:.2?} after; tick work {} \
+        "joins: {PLAYERS} view distances of {view_distance_chunks} chunks opened at once, all drawn {took:.2?} after; tick work {} \
          against a budget of {TICK_P99_LIMIT:?}; answers dropped {}",
         stats.busy, stats.answers_dropped
     );
     assert_eq!(stats.missed_ticks, 0);
 }
 
-/// Enters the server at `address` as `joining`, opens the client's view and pumps it, and `idle`,
-/// until the view is drawn: says how long that took from the start of the join.
+/// Enters the server at `address` as `joining`, opens the client's view distance and pumps it, and
+/// `idle`, until the view distance is drawn: says how long that took from the start of the join.
 fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [ScriptedClient]) -> Duration {
-    let (spec, start, shape) = support::client_view();
+    let (spec, start, view_distance) = support::client_view_distance();
     let started = Instant::now();
     joining.enter(address);
     joining.begin_world(&spec);
-    joining.look_from(start, shape);
+    joining.look_from(start, view_distance);
     loop {
-        assert!(started.elapsed() < STEP_LIMIT, "the view did not open");
+        assert!(started.elapsed() < STEP_LIMIT, "the view distance did not open");
         let world = joining.view().world;
-        if world.view_chunks > 0 && is_drawn(&world) {
+        if world.view_distance_chunks > 0 && is_drawn(&world) {
             return started.elapsed();
         }
         for player in &mut *idle {
@@ -959,11 +961,11 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
     }
 }
 
-/// A player who joins a server where seven players are seated, their views open and drawn, opens
-/// the client's view with no tick missed. How long that takes is reported beside a lone join's,
-/// for a run to compare: the answers a tick may start are shared among the clients that want
-/// them, not among those that hold a seat, so the two should be alike. They are not held to a
-/// ratio, since the seven still mesh and pump in this process.
+/// A player who joins a server where seven players are seated, their view distances open and drawn,
+/// opens the client's view distance with no tick missed. How long that takes is reported beside a
+/// lone join's, for a run to compare: the answers a tick may start are shared among the clients
+/// that want them, not among those that hold a seat, so the two should be alike. They are not held
+/// to a ratio, since the seven still mesh and pump in this process.
 #[test]
 fn a_join_among_seven_idle_players_misses_no_tick() {
     let server = start_server(TICK_HZ, None);
@@ -971,21 +973,21 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
     server.stop();
 
     let server = start_server(TICK_HZ, None);
-    let (spec, start, shape) = support::client_view_with(|client| {
-        (client.world.view.horizontal_m, client.world.view.vertical_m) = (40, 24);
+    let (spec, start, view_distance) = support::client_view_distance_with(|client| {
+        (client.world.view_distance.horizontal_m, client.world.view_distance.vertical_m) = (40, 24);
     });
     let mut idle: Vec<ScriptedClient> = (0..7).map(|_| ScriptedClient::start(None)).collect();
     for player in &mut idle {
         player.enter(server.local_addr());
         player.begin_world(&spec);
-        player.look_from(start, shape);
-        player.pump_until("its view", |view| view.world.view_chunks > 0 && is_drawn(&view.world));
+        player.look_from(start, view_distance);
+        player.pump_until("its view distance", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world));
     }
     let ticks_before = server.stats().ticks;
     let among = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut idle);
     let stats = server.stop();
     println!(
-        "join among idle: the view drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
+        "join among idle: the view distance drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
          seven idle players began, over {} ticks; tick work {} against a budget of {TICK_P99_LIMIT:?}",
         stats.ticks - ticks_before,
         stats.busy
@@ -1014,7 +1016,7 @@ mod drawn {
     /// Frames before the meshes are counted as stuck.
     const SETTLE_FRAMES: u32 = 600;
 
-    fn window() -> impl Iterator<Item = ChunkPos> {
+    fn held_volume() -> impl Iterator<Item = ChunkPos> {
         let span = -RADIUS..=RADIUS;
         span.clone().flat_map(move |dx| {
             let span = span.clone();
@@ -1030,10 +1032,10 @@ mod drawn {
         let mut client = ScriptedClient::start(None);
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
-        for pos in window() {
+        for pos in held_volume() {
             client.want(pos);
         }
-        client.frames_until(FRAME, SETTLE_FRAMES, |client| window().all(|pos| client.mesh_version(pos).is_some()));
+        client.frames_until(FRAME, SETTLE_FRAMES, |client| held_volume().all(|pos| client.mesh_version(pos).is_some()));
         assert!(client.live_pages() > 0, "the surface has faces to draw");
 
         let at = VoxelPos::new(CENTRE.x * 16 + 5, CENTRE.y * 16 + 5, CENTRE.z * 16 + 5);
@@ -1053,9 +1055,9 @@ mod drawn {
 
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
-/// How far the client's view is walked, in chunks, and the frames each chunk of the way takes: a
-/// chunk in half a second is some three times as fast as a player walks, so that play asks less
-/// of the stream and the workers than this does.
+/// How far the client's view distance is walked, in chunks, and the frames each chunk of the way
+/// takes: a chunk in half a second is some three times as fast as a player walks, so that play asks
+/// less of the stream and the workers than this does.
 const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
 /// No system of the main thread takes longer in a frame (D-CBCY4M2MH23FPM7A), which the pump is
@@ -1063,19 +1065,19 @@ const FRAMES_PER_CHUNK: u32 = 30;
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 
-/// The client's view, walked in a straight line: the chunks of each step arrive
+/// The client's view distance, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
 /// the stream within its burst and the server's tick within its budget. `scripts/world.sh` runs it
 /// on the shipped content, where the budgets are measured.
 #[test]
-fn the_client_view_walked_in_a_straight_line_holds_the_budgets() {
-    let (spec, start, shape) = support::client_view();
+fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
+    let (spec, start, view_distance) = support::client_view_distance();
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     client.begin_world(&spec);
-    client.look_from(start, shape);
+    client.look_from(start, view_distance);
     client.take_input_latency();
     let near = client
         .stand_until("the near view", |view| {
@@ -1084,7 +1086,7 @@ fn the_client_view_walked_in_a_straight_line_holds_the_budgets() {
         .as_secs_f64();
     let filled = near
         + client
-            .stand_until("the first view", |view| view.world.view_chunks > 0 && is_drawn(&view.world))
+            .stand_until("the first view distance", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world))
             .as_secs_f64();
     let first = client.view().world;
     let fill = (client.pump_timing(), server.stats().busy, Latency::of(client.take_input_latency()));
@@ -1113,18 +1115,18 @@ fn the_client_view_walked_in_a_straight_line_holds_the_budgets() {
         // which the replica's own tests show, so it is reported here rather than held to a p99
         // that six samples cannot show.
         let looking = Instant::now();
-        client.look_from(ChunkPos::new(start.x + step, start.y, start.z), shape);
+        client.look_from(ChunkPos::new(start.x + step, start.y, start.z), view_distance);
         slowest_look = slowest_look.max(looking.elapsed());
         let mut world = first;
         for _ in 0..FRAMES_PER_CHUNK {
             world = frame(&mut client);
         }
-        missing_at_step.push(world.view_chunks - world.view_meshed);
+        missing_at_step.push(world.view_distance_chunks - world.view_distance_meshed);
     }
     let mut frames_behind = 0_u32;
     while !is_drawn(&frame(&mut client)) {
         frames_behind += 1;
-        assert!(walk_started.elapsed() < STEP_LIMIT, "the view did not arrive after the walk");
+        assert!(walk_started.elapsed() < STEP_LIMIT, "the view distance did not arrive after the walk");
     }
 
     let (world, workers) = (client.view().world, client.view().workers);
@@ -1132,14 +1134,14 @@ fn the_client_view_walked_in_a_straight_line_holds_the_budgets() {
     let walking = Latency::of(client.take_input_latency());
     let stats = server.stop();
     println!(
-        "walk: a view of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for, \
+        "walk: a view distance of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for, \
          its {} near chunks {near:.2} s after (pump {}; tick work {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at \
-         {FRAMES_PER_CHUNK} frames each: chunks of the view not drawn when each step ended {missing_at_step:?}, all drawn \
+         {FRAMES_PER_CHUNK} frames each: chunks of the view distance not drawn when each step ended {missing_at_step:?}, all drawn \
          {frames_behind} frames after the last; {} chunks let go, {} wanted and {} columns held at the end; {} mesh pages \
-         drawn when the view was first drawn, {most_pages} at most while walking; looking from each step took \
+         drawn when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
          {slowest_look:?} at most; pump {pump}; mesh jobs {mesh}; column jobs {column}; inputs applied after {walking}; \
          peak {peak_kbit} kbit/s; tick work {}; off-tick work {}; answers dropped {}; inputs late {}, refused {}",
-        first.view_chunks,
+        first.view_distance_chunks,
         client.session_bytes(),
         Tables::bytes(&spec).expect("the spec is accepted"),
         first.near_chunks,
@@ -1156,24 +1158,24 @@ fn the_client_view_walked_in_a_straight_line_holds_the_budgets() {
         stats.inputs_late,
         stats.inputs_refused,
     );
-    assert_eq!(world.wants_refused, 0, "the server follows what the client's view wants");
+    assert_eq!(world.wants_refused, 0, "the server follows what the client's view distance wants");
     assert!(world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns);
     assert!(world.chunks_let_go > 0, "the walk left chunks behind");
     let pump_p99 = Duration::from_micros(pump.p99_high_us);
     assert!(pump_p99 <= PUMP_P99_LIMIT, "the pump's p99 is {pump_p99:?}: {pump}");
-    assert_eq!(workers.out_of_pages, 0, "the session's pages hold the view walked");
+    assert_eq!(workers.out_of_pages, 0, "the session's pages hold the view distance walked");
     let tick_p99 = stats.busy.percentile(0.99);
     assert!(tick_p99 <= TICK_P99_LIMIT, "tick p99 is {tick_p99:?}: {}", stats.busy);
     assert!(peak_kbit <= BURST_KBIT_LIMIT, "streamed at {peak_kbit} kbit/s");
     assert_eq!(stats.missed_ticks, 0);
 }
 
-/// Whether the client has a mesh, as it holds it, of every chunk its view shows.
+/// Whether the client has a mesh, as it holds it, of every chunk within its view distance.
 fn is_drawn(world: &MorkWorldStats) -> bool {
-    world.view_meshed == world.view_chunks
+    world.view_distance_meshed == world.view_distance_chunks
 }
 
-/// Join to a playable view on a LAN (D-CBCY4M2MH23FPM7A).
+/// Join to a playable view distance on a LAN (D-CBCY4M2MH23FPM7A).
 const JOIN_LIMIT: Duration = Duration::from_secs(5);
 
 /// How long each player took from asking to join to the server's welcome, and to standing on held
@@ -1194,7 +1196,7 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
         assert!(started.elapsed() < STEP_LIMIT, "the players did not all land: {landed:?}");
         for (n, player) in players.iter_mut().enumerate() {
             let view = player.view();
-            let (state, on_ground) = (view.state, view.player.tick > 0 && view.player.grounded);
+            let (state, on_ground) = (view.state, view.player.tick > 0 && view.player.grounded != 0);
             match state {
                 MorkConnState::Trusting => player.trust(true),
                 MorkConnState::Connected => {
@@ -1273,7 +1275,7 @@ mod dig {
     use super::*;
 
     /// The chunks a client follows around where it stands: past the reach of any build.
-    const VIEW: MorkViewShape = MorkViewShape::cube(1);
+    const VIEW: MorkViewDistance = MorkViewDistance::cube(1);
     const SPEC: MorkSessionSpec =
         MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
     /// Where the players look from their eyes as they build: down at the ground around them.
@@ -1283,12 +1285,12 @@ mod dig {
     fn joined(server: &Server, link: Option<LinkConditions>, centre: Option<ChunkPos>) -> (ScriptedClient, ChunkPos) {
         let mut client = ScriptedClient::start(link);
         client.enter(server.local_addr());
-        client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+        client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
         let [x, y, z] = client.player().position.chunk;
         let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
         client.begin_world(&SPEC);
         client.look_from(centre, VIEW);
-        client.pump_until("the chunks around it", |view| view.world.view_chunks > 0 && is_drawn(&view.world));
+        client.pump_until("the chunks around it", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world));
         (client, centre)
     }
 

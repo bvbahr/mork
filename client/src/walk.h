@@ -51,7 +51,7 @@ void walk_build(Walk *walk, const MorkBuild *build);
 
 /* Turns for the keys held over `dt` seconds, and tells the server what the player wants for the
    tick after the last one heard, if it has not been told that yet. Nothing until the server has
-   said where the player is. False, after saying why on stderr, when the core refuses. */
+   said where the player is. False, after saying why on stderr, when the core gives an error. */
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt);
 
 #endif

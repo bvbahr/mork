@@ -1,5 +1,5 @@
 //! Fixed-capacity single-producer single-consumer rings: the allocation-free queues between two
-//! threads. `Ring` has its capacity in its type and lives inside the client's block; `Spsc` has
+//! threads. `Ring` has its capacity in its type and lives inside the process block; `Spsc` has
 //! its capacity from content and is allocated once by its owner, before that owner freezes.
 
 // Slots are written and read through `UnsafeCell` under the ring's single-producer, single-consumer protocol.

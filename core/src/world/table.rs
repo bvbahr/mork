@@ -11,7 +11,7 @@ use std::ops::DerefMut;
 use super::coords::ChunkPos;
 use crate::actors::arena::{Arena, Full};
 
-/// The table is full: its capacity is a refusal, never growth.
+/// The table is full: at its capacity it rejects, never grows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableFull;
 

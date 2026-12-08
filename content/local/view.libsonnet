@@ -9,7 +9,7 @@
   "camera": {
     "near_m": 0.1,
     "travel_ms": 2500,
-    "views": [
+    "viewpoints": [
       { "name": "near", "eye_m": [2, 11, -4], "target_m": [12, 4, 6], "hold_ms": 1500 },
       { "name": "far", "eye_m": [-4, 18, -4], "target_m": [16, 8, 16], "hold_ms": 1500 },
       { "name": "horizon", "eye_m": [0, 44, 24], "target_m": [128, 20, 40], "hold_ms": 1500 },

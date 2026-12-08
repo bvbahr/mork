@@ -32,7 +32,7 @@ static void begin(Visit *visit)
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
     visit->joined = false;
-    visit->refusal = MorkRefusal_None;
+    visit->decline = MorkDecline_None;
     visit->trust = (MorkTrust){};
     visit->forgotten = false;
     visit->failure = MorkFailure_None;
@@ -47,7 +47,7 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->ticks_wanted = ticks_wanted;
     visit->settings = settings;
     visit->spec = settings->session;
-    visit->refusal_texts = settings->refusal_texts;
+    visit->decline_texts = settings->decline_texts;
     visit->asks_trust = asks_trust;
     if (mork_core_known_servers(core, visit->known_servers, sizeof visit->known_servers) != MorkResult_Ok) {
         visit_log(visit, "the player's known servers file has a path too long to show");
@@ -107,7 +107,7 @@ static void finish(Visit *visit, const MorkView *view)
 }
 
 /* Says which build the server is and which packs it runs, which is what a player or an operator
-   needs to tell a server that was refused or joined from one that was meant. */
+   needs to tell a server that declined or joined from one that was meant. */
 static void log_server(Visit *visit, const MorkAnnouncement *announcement)
 {
     char packs[VISIT_LOG_WIDTH] = "";
@@ -130,9 +130,9 @@ static void declined(Visit *visit, const MorkView *view)
     if (view->announcement.build_id[0] != '\0') {
         log_server(visit, &view->announcement);
     }
-    visit->refusal = view->refusal;
-    visit_log(visit, "refused: %s", visit->refusal_texts[view->refusal].chars);
-    fail(visit, "the server refused the join");
+    visit->decline = view->decline;
+    visit_log(visit, "declined: %s", visit->decline_texts[view->decline].chars);
+    fail(visit, "the server declined the join");
 }
 
 void visit_trust(Visit *visit, bool trusted)
@@ -140,8 +140,8 @@ void visit_trust(Visit *visit, bool trusted)
     if (visit->stage != VISIT_TRUST) {
         return;
     }
-    if (mork_core_trust(visit->core, trusted) != MorkResult_Ok) {
-        fail(visit, "the core refused the answer about the server's key");
+    if (mork_core_trust(visit->core, trusted ? 1 : 0) != MorkResult_Ok) {
+        fail(visit, "the core gave an error for the answer about the server's key");
         return;
     }
     visit_log(visit, trusted ? "trusting the server's key" : "not trusting the server's key");
@@ -191,7 +191,7 @@ void visit_forget(Visit *visit)
         return;
     }
     if (mork_core_forget_server(visit->core, visit->address) != MorkResult_Ok) {
-        fail(visit, "the core refused to forget the key trusted at the address");
+        fail(visit, "the core gave an error when asked to forget the key trusted at the address");
         return;
     }
     visit_log(visit, "forgetting the key trusted at %s", visit->address);
@@ -224,13 +224,13 @@ static void forget_step(Visit *visit, const MorkView *view)
 }
 
 /* Tells the core where the visit looks from: it wants the chunks around there, nearest first, and
-   lets go those left behind. False, after failing the visit, when the core refuses. */
+   lets go those left behind. False, after failing the visit, when the core gives an error. */
 static bool look(Visit *visit)
 {
     const int32_t *centre = visit->centre;
-    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view)
+    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view_distance)
         != MorkResult_Ok) {
-        fail(visit, "the core refused the view");
+        fail(visit, "the core gave an error for the view distance");
         return false;
     }
     return true;
@@ -245,14 +245,14 @@ void visit_look_from(Visit *visit, const int32_t chunk[3])
 }
 
 /* Gives the core a block for the session, and looks from the visit's centre. False, after
-   failing the visit, on any refusal; a block given stays the visit's to free. */
+   failing the visit, on any error; a block given stays the visit's to free. */
 static bool open_session(Visit *visit, const MorkView *view)
 {
     /* The world is the one the server announced, which the client has already judged its own. */
     const MorkAnnouncement *announcement = &view->announcement;
     MorkFootprint footprint = {};
     if (mork_core_session_footprint(visit->core, &visit->spec, announcement, &footprint) != MorkResult_Ok) {
-        fail(visit, "the core refused the session's spec");
+        fail(visit, "the core gave an error for the session's spec");
         return false;
     }
     visit->session_block = block_alloc(footprint.bytes, footprint.alignment);
@@ -263,12 +263,12 @@ static bool open_session(Visit *visit, const MorkView *view)
     if (mork_core_session_begin(visit->core, visit->session_block, footprint.bytes, &visit->spec) != MorkResult_Ok) {
         block_free(visit->session_block);
         visit->session_block = nullptr;
-        fail(visit, "the core refused the session");
+        fail(visit, "the core gave an error for the session");
         return false;
     }
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
-    MorkViewShape seen = visit->settings->visit_view;
+    MorkViewDistance seen = visit->settings->visit_view_distance;
     visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
                      " up and down",
               visit->session_bytes, seen.horizontal, seen.vertical);
@@ -302,8 +302,9 @@ static void listen_step(Visit *visit, const MorkView *view)
         visit->near_drawn = true;
         report_mark("connect-to-near-view", visit->connect_ns);
     }
-    /* Playable until slice 6 says more: every chunk the view shows is in. */
-    if (!visit->playable && view->world.view_chunks > 0 && view->world.view_resident >= view->world.view_chunks) {
+    /* Playable until slice 6 says more: every chunk within the view distance is in. */
+    if (!visit->playable && world->view_distance_chunks > 0
+        && world->view_distance_resident >= world->view_distance_chunks) {
         visit->playable = true;
         report_mark("connect-to-playable", visit->connect_ns);
     }
@@ -324,7 +325,7 @@ void visit_step(Visit *visit)
     const MorkView *view = mork_core_view(visit->core);
     if (view == nullptr) {
         if (visit->stage != VISIT_DONE) {
-            fail(visit, "the core refused the view");
+            fail(visit, "the core gave an error for the view");
         }
         return;
     }
@@ -355,7 +356,7 @@ void visit_step(Visit *visit)
         }
         visit->connect_ns = now_ns();
         if (mork_core_connect(visit->core, visit->address) != MorkResult_Ok) {
-            fail(visit, "connect refused");
+            fail(visit, "the core gave an error for the connect");
             return;
         }
         visit_log(visit, "connecting to %s", visit->address);

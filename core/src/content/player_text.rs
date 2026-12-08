@@ -1,5 +1,5 @@
 /// The room the client keeps for a text the player is shown, its NUL included: the words for a
-/// refusal or for a start that failed.
+/// declined join or for a start that failed.
 pub const MORK_TEXT_BYTES: usize = 256;
 
 /// Whether `text` is what the client can show the player: UTF-8, so that a translation is

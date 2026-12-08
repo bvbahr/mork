@@ -220,7 +220,7 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
         if (visit->trust.verdict == MorkTrustVerdict_Refused) {
             return UI_STAGE_UNTRUSTED;
         }
-        return visit->refusal != MorkRefusal_None ? UI_STAGE_REFUSED : UI_STAGE_FAILED;
+        return visit->decline != MorkDecline_None ? UI_STAGE_DECLINED : UI_STAGE_FAILED;
     case VISIT_LISTEN:
     case VISIT_LEAVE:
         return UI_STAGE_PLAYING;
@@ -247,10 +247,10 @@ static UiViewModel visiting(UiWindow *ui, const Visit *visit)
     if (visit->stage != VISIT_DONE && visit->stage != VISIT_FORGET) {
         ui->known_server_shown = false;
     }
-    UiViewModel now = { .stage = stage_of(ui, visit), .refusal = visit->refusal };
+    UiViewModel now = { .stage = stage_of(ui, visit), .decline = visit->decline };
     snprintf(now.address, sizeof now.address, "%s", visit->address);
-    if (now.stage == UI_STAGE_REFUSED) {
-        snprintf(now.reason, sizeof now.reason, "%s", visit->refusal_texts[visit->refusal].chars);
+    if (now.stage == UI_STAGE_DECLINED) {
+        snprintf(now.reason, sizeof now.reason, "%s", visit->decline_texts[visit->decline].chars);
     }
     if (now.stage == UI_STAGE_TRUST || now.stage == UI_STAGE_CHANGED || now.stage == UI_STAGE_UNTRUSTED) {
         snprintf(now.key, sizeof now.key, "%s", visit->trust.offered);

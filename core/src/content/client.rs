@@ -1,13 +1,14 @@
 use serde::Deserialize;
 
 use super::{
-    BlocksContent, Content, KEPT_RING_METRES, Local, MAX_THREADS, MAX_VIEW_METRES, between, chunks_in_reach,
-    columns_lighting, entry_key, reach_chunks, within,
+    BlocksContent, Content, KEPT_RING_METRES, Local, MAX_THREADS, between, chunks_in_reach, columns_lighting,
+    entry_key, reach_chunks, within,
 };
-use crate::replica::MorkViewShape;
+use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockId;
+use crate::world::coords::WORLD_HEIGHT_METRES;
 use crate::world::mesh::COARSE_LEVELS;
 
 /// The core's workers: past this a single queue stops serving them better (B-JYU2O6CFKXEM5CLF).
@@ -16,9 +17,10 @@ pub const MAX_WORKER_THREADS: u32 = 8;
 /// The largest window edge, in pixels, that a graphics API takes.
 pub const MAX_WINDOW_EDGE: u32 = 16384;
 
-/// The most slots a session block holds, resident and spare together: room for the view a frame
-/// is budgeted for (D-CBCY4M2MH23FPM7A), 128 m by 48 m each way, which is 14157 chunks. The
-/// workers' queues are sized by it whatever the view, so it is no larger than that view needs.
+/// The most slots a session block holds, resident and spare together: room for the view distance
+/// a frame is budgeted for (D-CBCY4M2MH23FPM7A), 128 m by 48 m each way, which is 14157 chunks.
+/// The workers' queues are sized by it whatever the view distance, so it is no larger than that
+/// view distance needs.
 pub const MAX_SLOTS: u32 = 1 << 14;
 
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
@@ -47,36 +49,36 @@ pub struct VisitContent {
     pub centre: [i32; 3],
 }
 
-/// How far the client sees (D-CBCY4M2MH23FPM7A): a box of whole chunks around the chunk it looks
-/// from. Everything the session holds of the world is sized from it.
+/// The view distance: how far the client sees (D-CBCY4M2MH23FPM7A), a box of whole chunks around
+/// the chunk it looks from. Everything the session holds of the world is sized from it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ClientViewContent {
+pub struct ViewDistanceContent {
     /// On the ground, in metres.
     pub horizontal_m: u32,
     /// Up and down, in metres.
     pub vertical_m: u32,
     /// The distances, in metres, past which terrain is meshed a step coarser each, nearest first:
-    /// how much of the view at full detail the GPU it is tuned for draws within its budget. A
-    /// distance at or past the view's reach leaves its step unused.
+    /// how much of the view distance at full detail the GPU it is tuned for draws within its
+    /// budget. A distance at or past the view distance's reach leaves its step unused.
     pub coarse_beyond_m: [u32; COARSE_LEVELS],
 }
 
-impl ClientViewContent {
-    /// The view in chunks, as the core follows it.
-    pub fn shape(self) -> MorkViewShape {
-        MorkViewShape {
+impl ViewDistanceContent {
+    /// The view distance in chunks, as the core follows it.
+    pub fn in_chunks(self) -> MorkViewDistance {
+        MorkViewDistance {
             horizontal: reach_chunks(self.horizontal_m),
             vertical: reach_chunks(self.vertical_m),
             coarse_beyond: self.coarse_beyond_m.map(reach_chunks),
         }
     }
 
-    /// Whether every chunk of the view lies inside the world when it is looked at from `centre`:
-    /// whether its two far corners do.
+    /// Whether every chunk of the view distance lies inside the world when it is looked at from
+    /// `centre`: whether its two far corners do.
     fn in_world_from(self, centre: [i32; 3]) -> bool {
-        let shape = self.shape();
-        let reach = [shape.horizontal, shape.vertical, shape.horizontal];
+        let chunks = self.in_chunks();
+        let reach = [chunks.horizontal, chunks.vertical, chunks.horizontal];
         let corner = |sign: i64| {
             let at = |axis: usize| i32::try_from(i64::from(centre[axis]) + sign * i64::from(reach[axis])).ok();
             matches!((at(0), at(1), at(2)), (Some(x), Some(y), Some(z)) if ChunkPos::new(x, y, z).in_world())
@@ -90,9 +92,9 @@ impl ClientViewContent {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientWorldContent {
-    pub view: ClientViewContent,
-    /// Slots beyond the view's chunks, in which a chunk's next version is built while its current
-    /// one is still in use.
+    pub view_distance: ViewDistanceContent,
+    /// Slots beyond the view distance's chunks, in which a chunk's next version is built while its
+    /// current one is still in use.
     pub spare_slots: u32,
     /// How many actors the client draws at once; their table is part of the session block.
     pub actors: u32,
@@ -107,31 +109,32 @@ pub struct ClientWorldContent {
     /// the actor, and walking on would only walk it through walls.
     pub remote_carry_ms: u32,
     /// Pages of quads (`session::PAGE_QUADS` a page) the meshes of one chunk column of the view
-    /// fill at each level of detail, voxel by voxel first: measured on the shipped world, with room
-    /// to spare, since what a mesh takes is known only once it is built (D-VJ4AJBXXRDPTBKNA).
+    /// distance fill at each level of detail, voxel by voxel first: measured on the shipped world,
+    /// with room to spare, since what a mesh takes is known only once it is built
+    /// (D-VJ4AJBXXRDPTBKNA).
     pub mesh_pages_per_column: [u32; COARSE_LEVELS + 1],
 }
 
 impl ClientWorldContent {
-    /// The chunks of the view and the ring kept around it, which are all the session holds: the
-    /// server follows no more for a client (`ServerWorldContent::max_subscriptions`).
+    /// The chunks of the view distance and the ring kept around it, which are all the session
+    /// holds: the server follows no more for a client (`ServerWorldContent::max_subscriptions`).
     pub fn resident_chunks(&self) -> u32 {
-        chunks_in_reach(self.view.horizontal_m + KEPT_RING_METRES, self.view.vertical_m)
+        chunks_in_reach(self.view_distance.horizontal_m + KEPT_RING_METRES, self.view_distance.vertical_m)
     }
 
     /// The chunk columns whose tops the client keeps, where sky light starts: every column of the
     /// chunks it keeps and the ring around them, which the outermost are lit from.
     pub fn columns(&self) -> u32 {
-        columns_lighting(self.view.horizontal_m + KEPT_RING_METRES)
+        columns_lighting(self.view_distance.horizontal_m + KEPT_RING_METRES)
     }
 
     /// The pages the meshes of the chunks kept fill: each column's at the level its distance on
     /// the ground gives it, as none of its chunks is meshed finer than that, give or take the
     /// chunk a level is kept past its border.
     pub fn mesh_pages(&self) -> u32 {
-        let shape = self.view.shape();
-        let kept = shape.horizontal + reach_chunks(KEPT_RING_METRES);
-        let outer_edges = shape.coarse_beyond.map(|edge| edge.saturating_add(1)).into_iter().chain([kept]);
+        let chunks = self.view_distance.in_chunks();
+        let kept = chunks.horizontal + reach_chunks(KEPT_RING_METRES);
+        let outer_edges = chunks.coarse_beyond.map(|edge| edge.saturating_add(1)).into_iter().chain([kept]);
         let (mut nearer, mut pages) = (0_u64, 0_u64);
         for (edge, per_column) in outer_edges.zip(self.mesh_pages_per_column) {
             let across = 2 * u64::from(edge.min(kept)) + 1;
@@ -142,8 +145,8 @@ impl ClientWorldContent {
         u32::try_from(pages).unwrap_or(u32::MAX)
     }
 
-    /// What the client asks of a session: all of it follows from the view, so none of it can be
-    /// stated beside the view and disagree with it.
+    /// What the client asks of a session: all of it follows from the view distance, so none of it
+    /// can be stated beside the view distance and disagree with it.
     pub fn session(&self) -> MorkSessionSpec {
         MorkSessionSpec {
             resident_chunks: self.resident_chunks(),
@@ -170,7 +173,7 @@ pub fn check_remote_easing(blend_per_second: u32, carry_ms: u32) -> Result<(), S
     between("world.remote_carry_ms", carry_ms, 1, MAX_REMOTE_CARRY_MS)
 }
 
-/// How the player steers the client's view.
+/// How the player steers the client's camera.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ControlsContent {
@@ -195,13 +198,14 @@ pub struct MorkPumpLimits {
     pub events: u32,
     /// Jobs the workers finished, taken.
     pub completions: u32,
-    /// Chunks wanted or let go as the window follows the view.
-    pub view_changes: u32,
-    /// Chunks of the window looked at, whether wanted then or found held: once the view moves,
-    /// the walk from its centre finds most of the window held before it finds what is new.
-    pub view_looks: u32,
-    /// Chunks held looked at again once the view has moved, for the level each is meshed at and
-    /// for what the view is said to hold.
+    /// Chunks wanted or let go as the held volume follows the view distance.
+    pub held_changes: u32,
+    /// Chunks within the view distance looked at, whether wanted then or found held: once the held
+    /// volume is centred anew, the walk from its centre finds most of them held before it finds
+    /// what is new.
+    pub view_distance_looks: u32,
+    /// Chunks held looked at again once the held volume is centred anew, for the level each is
+    /// meshed at and for whether it is within the view distance.
     pub held_looks: u32,
     /// Chunks looked at for a mesh.
     pub mesh_looks: u32,
@@ -211,7 +215,7 @@ pub struct MorkPumpLimits {
 
 /// The most chunks a pump may let go, which it picks from all those held in one look: they are
 /// kept in order on the stack while it does.
-pub const MAX_VIEW_CHANGES_PER_PUMP: u32 = 1024;
+pub const MAX_HELD_CHANGES_PER_PUMP: u32 = 1024;
 /// The most of any other kind of work a pump may do, past which a pump is a frame.
 const MAX_PUMP_WORK: u32 = 1 << 16;
 
@@ -220,8 +224,8 @@ const MAX_PUMP_WORK: u32 = 1 << 16;
 pub fn check_pump_limits(limits: &MorkPumpLimits) -> Result<(), String> {
     within("pump.events", limits.events, MAX_PUMP_WORK)?;
     within("pump.completions", limits.completions, MAX_PUMP_WORK)?;
-    within("pump.view_changes", limits.view_changes, MAX_VIEW_CHANGES_PER_PUMP)?;
-    within("pump.view_looks", limits.view_looks, MAX_PUMP_WORK)?;
+    within("pump.held_changes", limits.held_changes, MAX_HELD_CHANGES_PER_PUMP)?;
+    within("pump.view_distance_looks", limits.view_distance_looks, MAX_PUMP_WORK)?;
     within("pump.held_looks", limits.held_looks, MAX_PUMP_WORK)?;
     within("pump.mesh_looks", limits.mesh_looks, MAX_PUMP_WORK)?;
     within("pump.retries", limits.retries, MAX_PUMP_WORK)
@@ -250,22 +254,26 @@ impl Content for ClientContent {
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
-        let view = self.world.view;
-        between("world.view.horizontal_m", view.horizontal_m, 0, MAX_VIEW_METRES)?;
-        between("world.view.vertical_m", view.vertical_m, 0, MAX_VIEW_METRES)?;
-        if !view.coarse_beyond_m.is_sorted() {
+        let view_distance = self.world.view_distance;
+        between("world.view_distance.horizontal_m", view_distance.horizontal_m, 0, WORLD_HEIGHT_METRES)?;
+        between("world.view_distance.vertical_m", view_distance.vertical_m, 0, WORLD_HEIGHT_METRES)?;
+        if !view_distance.coarse_beyond_m.is_sorted() {
             return Err(format!(
-                "world.view.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",
-                view.coarse_beyond_m
+                "world.view_distance.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",
+                view_distance.coarse_beyond_m
             ));
         }
-        within("the view's chunks and the ring kept around them", self.world.resident_chunks(), MAX_SLOTS - 1)?;
+        within(
+            "the view distance's chunks and the ring kept around them",
+            self.world.resident_chunks(),
+            MAX_SLOTS - 1,
+        )?;
         between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks())?;
-        within("the columns the view is lit from", self.world.columns(), MAX_SLOTS)?;
+        within("the columns the view distance is lit from", self.world.columns(), MAX_SLOTS)?;
         for pages in self.world.mesh_pages_per_column {
             within("world.mesh_pages_per_column", pages, MAX_MESH_PAGES)?;
         }
-        within("the view's mesh pages", self.world.mesh_pages(), MAX_MESH_PAGES)?;
+        within("the view distance's mesh pages", self.world.mesh_pages(), MAX_MESH_PAGES)?;
         between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         check_remote_easing(self.world.remote_blend_per_second, self.world.remote_carry_ms)?;
@@ -276,10 +284,10 @@ impl Content for ClientContent {
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         within("visit.ticks", self.visit.ticks, u32::MAX)?;
         within("visit.timeout_ms", self.visit.timeout_ms, u32::MAX)?;
-        if !view.in_world_from(self.visit.centre) {
+        if !view_distance.in_world_from(self.visit.centre) {
             return Err(format!(
-                "the view of {} m by {} m around visit.centre {:?} reaches out of the world",
-                view.horizontal_m, view.vertical_m, self.visit.centre
+                "the view distance of {} m by {} m around visit.centre {:?} reaches out of the world",
+                view_distance.horizontal_m, view_distance.vertical_m, self.visit.centre
             ));
         }
         Ok(())
@@ -303,25 +311,26 @@ mod tests {
     use super::super::tests_support::shipped;
     use super::*;
 
-    /// A client that looks from `centre` and sees `view` metres on the ground and up and down.
-    fn client_with(width: u32, centre: &str, view: (u32, u32), spare: u32) -> Result<ClientContent, String> {
-        let (horizontal, vertical) = view;
+    /// A client that looks from `centre` and sees `view_distance` metres on the ground and up and
+    /// down.
+    fn client_with(width: u32, centre: &str, view_distance: (u32, u32), spare: u32) -> Result<ClientContent, String> {
+        let (horizontal, vertical) = view_distance;
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
-                "world": {{"view": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
+                "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
                            "spare_slots": {spare}, "actors": 0, "remote_actors": 0,
                            "remote_blend_per_second": 12, "remote_carry_ms": 250,
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
-                "pump": {{"events": 1, "completions": 1, "view_changes": 1, "view_looks": 1, "held_looks": 1,
+                "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_looks": 1, "held_looks": 1,
                           "mesh_looks": 1, "retries": 1}}}}"#
         ))
     }
 
     #[test]
-    fn the_session_is_sized_from_the_view() {
+    fn the_session_is_sized_from_the_view_distance() {
         let world = client_with(1280, "[0, 1, 0]", (128, 48), 8).expect("a client").world;
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them,
         // lit from 37 by 37 columns. Coarser past 6 and 12 chunks, a chunk later where a level is
@@ -329,7 +338,10 @@ mod tests {
         let spec = world.session();
         let pages = 15 * 15 * 4 + (27 * 27 - 15 * 15) * 2 + (35 * 35 - 27 * 27);
         assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (35 * 35 * 13, 37 * 37, pages));
-        assert_eq!(world.view.shape(), MorkViewShape { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] });
+        assert_eq!(
+            world.view_distance.in_chunks(),
+            MorkViewDistance { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] }
+        );
         let near = client_with(1280, "[0, 1, 0]", (0, 0), 8).expect("a client").world.session();
         assert_eq!(
             (near.resident_chunks, near.columns, near.mesh_pages),
@@ -337,7 +349,7 @@ mod tests {
             "the chunk looked from and the ring kept around it"
         );
         let fine = client_with(1280, "[0, 1, 0]", (40, 8), 8).expect("a client").world.session();
-        assert_eq!(fine.mesh_pages, 13 * 13 * 4, "a view that ends before it is coarser is voxel by voxel");
+        assert_eq!(fine.mesh_pages, 13 * 13 * 4, "a view distance that ends before it is coarser is voxel by voxel");
     }
 
     #[test]
@@ -367,16 +379,18 @@ mod tests {
     }
 
     #[test]
-    fn a_view_lies_inside_the_world_and_what_the_session_holds() {
-        let view = |centre: &str, horizontal: u32, vertical: u32| client_with(1280, centre, (horizontal, vertical), 8);
-        assert!(view("[0, 1, 0]", 8, 8).is_ok());
-        assert!(view("[0, 1000000, 0]", 0, 0).is_err(), "above the world");
-        assert!(view(&format!("[{}, 1, 0]", i32::MAX), 8, 8).is_err(), "past the world's edge");
-        assert!(view("[0, 1, 0]", MAX_VIEW_METRES + 1, 8).is_err());
-        let slots = view("[0, 1, 0]", 512, 48).expect_err("129 by 129 by 13 chunks are more than a session's slots");
-        assert!(slots.contains("the view's chunks"), "{slots}");
+    fn a_view_distance_lies_inside_the_world_and_what_the_session_holds() {
+        let view_distance =
+            |centre: &str, horizontal: u32, vertical: u32| client_with(1280, centre, (horizontal, vertical), 8);
+        assert!(view_distance("[0, 1, 0]", 8, 8).is_ok());
+        assert!(view_distance("[0, 1000000, 0]", 0, 0).is_err(), "above the world");
+        assert!(view_distance(&format!("[{}, 1, 0]", i32::MAX), 8, 8).is_err(), "past the world's edge");
+        assert!(view_distance("[0, 1, 0]", WORLD_HEIGHT_METRES + 1, 8).is_err());
+        let slots =
+            view_distance("[0, 1, 0]", 512, 48).expect_err("129 by 129 by 13 chunks are more than a session's slots");
+        assert!(slots.contains("the view distance's chunks"), "{slots}");
         let pages = |per_column: u32| {
-            let content = view("[0, 1, 0]", 128, 48).expect("a client");
+            let content = view_distance("[0, 1, 0]", 128, 48).expect("a client");
             let world = ClientWorldContent { mesh_pages_per_column: [per_column; COARSE_LEVELS + 1], ..content.world };
             ClientContent { world, ..content }.validate()
         };
@@ -389,11 +403,11 @@ mod tests {
     fn each_step_coarser_starts_farther_out() {
         let coarse = |beyond: [u32; COARSE_LEVELS]| {
             let content = client_with(1280, "[0, 1, 0]", (128, 48), 8).expect("a client");
-            let view = ClientViewContent { coarse_beyond_m: beyond, ..content.world.view };
-            ClientContent { world: ClientWorldContent { view, ..content.world }, ..content }.validate().is_ok()
+            let view_distance = ViewDistanceContent { coarse_beyond_m: beyond, ..content.world.view_distance };
+            ClientContent { world: ClientWorldContent { view_distance, ..content.world }, ..content }.validate().is_ok()
         };
         assert!(coarse([48, 96]) && coarse([48, 48]));
-        assert!(coarse([200, 200]), "past the view's reach, so all of it is at full detail");
+        assert!(coarse([200, 200]), "past the view distance's reach, so all of it is at full detail");
         assert!(!coarse([96, 48]));
     }
 
@@ -413,8 +427,8 @@ mod tests {
         let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads").pump;
         assert!(check_pump_limits(&shipped).is_ok());
         assert!(check_pump_limits(&MorkPumpLimits { mesh_looks: 0, ..shipped }).is_err(), "nothing would be meshed");
-        assert!(check_pump_limits(&MorkPumpLimits { view_changes: MAX_VIEW_CHANGES_PER_PUMP, ..shipped }).is_ok());
-        assert!(check_pump_limits(&MorkPumpLimits { view_changes: MAX_VIEW_CHANGES_PER_PUMP + 1, ..shipped }).is_err());
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP, ..shipped }).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP + 1, ..shipped }).is_err());
         assert!(check_pump_limits(&MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..shipped }).is_err());
     }
 }

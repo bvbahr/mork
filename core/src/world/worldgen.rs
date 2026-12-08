@@ -15,8 +15,9 @@ use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_
 use super::light::{ColumnTops, NO_TOP};
 
 /// Which terrain this code makes from a seed. A server and a client that differ here disagree on
-/// every untouched chunk, so the handshake refuses them and a save records it (D-D6P6OYIFXHKOTV7Z).
-/// Raise it with every change of the terrain, and so with the value `worldgen_is_pinned_across_builds` pins.
+/// every untouched chunk, so the handshake declines them and a save records it
+/// (D-D6P6OYIFXHKOTV7Z). Raise it with every change of the terrain, and so with the value
+/// `worldgen_is_pinned_across_builds` pins.
 pub const WORLDGEN_VERSION: u32 = 1;
 
 /// Building plots are 128 voxels (64 m) square; at most one building per plot. A chunk's plots

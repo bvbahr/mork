@@ -6,7 +6,7 @@ local ids = import '../packs.libsonnet';
   "window": { "width": 1280, "height": 720 },
   "visit": { "ticks": 20, "timeout_ms": 30000, "centre": [0, 1, 0] },
   "world": {
-    "view": { "horizontal_m": 128, "vertical_m": 48, "coarse_beyond_m": [48, 96] },
+    "view_distance": { "horizontal_m": 128, "vertical_m": 48, "coarse_beyond_m": [48, 96] },
     "spare_slots": 64,
     "actors": 3,
     "remote_actors": 16,
@@ -18,8 +18,8 @@ local ids = import '../packs.libsonnet';
   "pump": {
     "events": 256,
     "completions": 256,
-    "view_changes": 128,
-    "view_looks": 4096,
+    "held_changes": 128,
+    "view_distance_looks": 4096,
     "held_looks": 4096,
     "mesh_looks": 512,
     "retries": 256

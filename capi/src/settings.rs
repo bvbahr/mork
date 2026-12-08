@@ -7,18 +7,18 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, BlocksContent, ClientContent, Content, ContentError, MS_PER_SECOND, MorkHabitus, MorkPumpLimits,
-    RefusalContent, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent, WorldContent,
+    ActorsContent, BlocksContent, ClientContent, Content, ContentError, DeclineContent, MS_PER_SECOND, MorkHabitus,
+    MorkPumpLimits, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent, WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
-use mork_core::protocol::JoinRefusal;
-use mork_core::replica::MorkViewShape;
+use mork_core::protocol::Decline;
+use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::light::MAX_LIGHT;
 use mork_core::world::worldgen::MorkWorldgen;
 
-use crate::state::MorkRefusal;
+use crate::state::MorkDecline;
 
 // The sizes of the arrays in the core's records, named again here because the header takes
 // constants from this crate alone, and as literals. The assertions below hold each to the core's.
@@ -27,16 +27,16 @@ pub const MORK_MAX_PACKS: usize = 8;
 pub const MORK_PACK_NAME_BYTES: usize = 33;
 pub const MORK_TEXT_BYTES: usize = 256;
 
-/// How many entries the refusal texts hold: one per refusal code, which start at 1, and the
-/// entry 0 of `MorkRefusal::None`, so that a code indexes its own text.
-pub const MORK_REFUSAL_TEXTS: usize = 6;
-/// How many entries the start failure texts hold, as the refusal texts do: one per failure code and
+/// How many entries the decline texts hold: one per decline code, which start at 1, and the
+/// entry 0 of `MorkDecline::None`, so that a code indexes its own text.
+pub const MORK_DECLINE_TEXTS: usize = 6;
+/// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 5;
 pub const MORK_BLOCK_KINDS: usize = 64;
 pub const MORK_MAX_WALLS: usize = 4;
-pub const MORK_MAX_VIEWS: usize = 8;
-pub const MORK_VIEW_NAME_BYTES: usize = 32;
+pub const MORK_MAX_VIEWPOINTS: usize = 8;
+pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 pub const MORK_COARSE_LEVELS: usize = 2;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
@@ -49,14 +49,14 @@ const _: () = {
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
-    assert!(MORK_MAX_VIEWS == mork_core::content::MORK_MAX_VIEWS);
-    assert!(MORK_VIEW_NAME_BYTES == mork_core::content::MORK_VIEW_NAME_BYTES);
+    assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
+    assert!(MORK_VIEWPOINT_NAME_BYTES == mork_core::content::MORK_VIEWPOINT_NAME_BYTES);
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
     assert!(MORK_MAX_PACKS == mork_core::announcement::MORK_MAX_PACKS);
     assert!(MORK_PACK_NAME_BYTES == mork_core::announcement::MORK_PACK_NAME_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
-    assert!(MORK_REFUSAL_TEXTS == JoinRefusal::all().len() + 1);
+    assert!(MORK_DECLINE_TEXTS == Decline::all().len() + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
 };
 
@@ -68,7 +68,7 @@ pub enum MorkStartFailure {
     None = 0,
     KeyUnusable = 1,
     NoMemory = 2,
-    ConfigRefused = 3,
+    ConfigError = 3,
     CoreNotStarted = 4,
 }
 
@@ -78,7 +78,7 @@ impl MorkStartFailure {
         match failure {
             StartFailure::KeyUnusable => Self::KeyUnusable,
             StartFailure::NoMemory => Self::NoMemory,
-            StartFailure::ConfigRefused => Self::ConfigRefused,
+            StartFailure::ConfigError => Self::ConfigError,
             StartFailure::CoreNotStarted => Self::CoreNotStarted,
         }
     }
@@ -122,7 +122,7 @@ pub struct MorkSettings {
     pub net_threads: u32,
     /// Goes into `MorkConfig::worker_threads`.
     pub worker_threads: u32,
-    /// What the client asks of a session: the window of chunks it holds, the spare slots and the
+    /// What the client asks of a session: the held volume of chunks, the spare slots and the
     /// actors it draws.
     pub session: MorkSessionSpec,
     /// The room for other players' actors the session's table needs besides its own actors, for a
@@ -133,10 +133,10 @@ pub struct MorkSettings {
     pub remote_carry_ms: u32,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
-    /// The player's habitus: how it walks, and where its eyes are, which the view looks out from.
-    /// Goes into `MorkConfig`, for the core to aim from the player's eyes as the server judges.
-    /// Its fields keep the names of the habitus in `actors.json`, which the content is read from and
-    /// a modder edits, so their units are in their docs rather than in a suffix: `eye_height` and
+    /// The player's habitus: how it walks, and where its eyes are, which the camera looks out from.
+    /// Goes into `MorkConfig`, for the core to aim from the player's eyes as the server judges. Its
+    /// fields keep the names of the habitus in `actors.json`, which the content is read from and a
+    /// modder edits, so their units are in their docs rather than in a suffix: `eye_height` and
     /// `reach` are metres.
     pub habitus: MorkHabitus,
     /// The block the player places.
@@ -147,14 +147,14 @@ pub struct MorkSettings {
     pub visit_ticks: u32,
     pub visit_timeout_ms: u32,
     /// The chunks a visit sees: the chunk it looks from first, in chunk coordinates, and how far
-    /// from the one it looks from. `session` is sized from that view, and the content check has
-    /// made sure it lies, around the first, inside the world.
+    /// from the one it looks from. `session` is sized from that view distance, and the content
+    /// check has made sure it lies, around the first, inside the world.
     pub visit_centre: [i32; 3],
-    pub visit_view: MorkViewShape,
+    pub visit_view_distance: MorkViewDistance,
     /// What this client is: goes into `MorkConfig::local`.
     pub local: MorkContentIdentity,
-    /// What the player is told when a join is refused, indexed by the view's `refusal` code.
-    pub refusal_texts: [MorkText; MORK_REFUSAL_TEXTS],
+    /// What the player is told when a join is declined, indexed by the view's `decline` code.
+    pub decline_texts: [MorkText; MORK_DECLINE_TEXTS],
     /// What the player is told when the game did not start, and what they can do about it, indexed
     /// by the `MorkStartFailure` the client names.
     pub start_failure_texts: [MorkText; MORK_START_FAILURE_TEXTS],
@@ -168,12 +168,12 @@ pub struct MorkSettings {
     pub pump: MorkPumpLimits,
 }
 
-/// A view the scripted camera holds.
+/// A viewpoint the scripted camera holds.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MorkViewPoint {
-    /// NUL-terminated; it names the view's shot too.
-    pub name: [c_char; MORK_VIEW_NAME_BYTES],
+pub struct MorkViewpoint {
+    /// NUL-terminated; it names the viewpoint's shot too.
+    pub name: [c_char; MORK_VIEWPOINT_NAME_BYTES],
     pub eye: MorkPosition,
     pub target: MorkPosition,
     pub hold_ms: u32,
@@ -210,8 +210,8 @@ pub struct MorkViewSettings {
     /// By block id; air's and those past the world's blocks are unused.
     pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
     pub travel_ms: u32,
-    pub view_count: u32,
-    pub views: [MorkViewPoint; MORK_MAX_VIEWS],
+    pub viewpoint_count: u32,
+    pub viewpoints: [MorkViewpoint; MORK_MAX_VIEWPOINTS],
     /// The mark where the eyes aim, while a block is in reach and while none is.
     pub crosshair_aimed: [f32; 3],
     pub crosshair_unaimed: [f32; 3],
@@ -229,19 +229,19 @@ impl MorkViewSettings {
             let [r, g, b] = srgb(block.colour);
             *colour = [r, g, b, 1.0];
         }
-        let unset = MorkViewPoint {
-            name: [0; MORK_VIEW_NAME_BYTES],
+        let unset = MorkViewpoint {
+            name: [0; MORK_VIEWPOINT_NAME_BYTES],
             eye: MorkPosition::default(),
             target: MorkPosition::default(),
             hold_ms: 0,
         };
-        let mut views = [unset; MORK_MAX_VIEWS];
-        for (view, point) in views.iter_mut().zip(&content.camera.views) {
-            for (char, byte) in view.name.iter_mut().zip(point.name.bytes()) {
+        let mut viewpoints = [unset; MORK_MAX_VIEWPOINTS];
+        for (viewpoint, point) in viewpoints.iter_mut().zip(&content.camera.viewpoints) {
+            for (char, byte) in viewpoint.name.iter_mut().zip(point.name.bytes()) {
                 *char = c_char::from_ne_bytes([byte]);
             }
             let at = |metres| MorkPosition::at_metres(metres).expect("the content check placed it in the world");
-            (view.eye, view.target, view.hold_ms) = (at(point.eye_m), at(point.target_m), point.hold_ms);
+            (viewpoint.eye, viewpoint.target, viewpoint.hold_ms) = (at(point.eye_m), at(point.target_m), point.hold_ms);
         }
         Self {
             render_width: content.render.width,
@@ -264,8 +264,9 @@ impl MorkViewSettings {
             actor_sky_above_share: content.actor_light.sky_above,
             block_colours,
             travel_ms: content.camera.travel_ms,
-            view_count: u32::try_from(content.camera.views.len()).expect("the content check bounded the views"),
-            views,
+            viewpoint_count: u32::try_from(content.camera.viewpoints.len())
+                .expect("the content check bounded the viewpoints"),
+            viewpoints,
             crosshair_aimed: srgb(content.crosshair.aimed),
             crosshair_unaimed: srgb(content.crosshair.unaimed),
         }
@@ -275,13 +276,13 @@ impl MorkViewSettings {
 impl MorkSettings {
     pub fn load(folder: &Path) -> Result<Self, ContentError> {
         let client = ClientContent::load(folder)?;
-        let refusals = RefusalContent::load(folder)?;
+        let declines = DeclineContent::load(folder)?;
         let start_failures = StartFailureContent::load(folder)?;
         let local = MorkAnnouncement::of_this_build(folder)?.content;
         let habitus = ActorsContent::load(folder)?.player_habitus();
         let world = WorldContent::load(folder)?;
         let view = ViewContent::load(folder)?;
-        Self::from_content(&client, &refusals, &start_failures, local, habitus, &world, &view)
+        Self::from_content(&client, &declines, &start_failures, local, habitus, &world, &view)
             .map_err(|error| ContentError::Invalid(format!("{}: {error}", folder.join(ClientContent::FILE).display())))
     }
 
@@ -289,7 +290,7 @@ impl MorkSettings {
     /// is none the world has a player place.
     fn from_content(
         content: &ClientContent,
-        refusals: &RefusalContent,
+        declines: &DeclineContent,
         start_failures: &StartFailureContent,
         local: MorkContentIdentity,
         habitus: MorkHabitus,
@@ -297,9 +298,9 @@ impl MorkSettings {
         view: &ViewContent,
     ) -> Result<Self, String> {
         let place_block = content.place_block(&world.blocks)?;
-        let mut refusal_texts = [MorkText::EMPTY; MORK_REFUSAL_TEXTS];
-        for refusal in JoinRefusal::all() {
-            refusal_texts[MorkRefusal::from(refusal) as usize] = MorkText::of(refusals.text(refusal));
+        let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
+        for decline in Decline::all() {
+            decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
         }
         let mut start_failure_texts = [MorkText::EMPTY; MORK_START_FAILURE_TEXTS];
         for failure in StartFailure::all() {
@@ -323,9 +324,9 @@ impl MorkSettings {
             visit_ticks: content.visit.ticks,
             visit_timeout_ms: content.visit.timeout_ms,
             visit_centre: content.visit.centre,
-            visit_view: content.world.view.shape(),
+            visit_view_distance: content.world.view_distance.in_chunks(),
             local,
-            refusal_texts,
+            decline_texts,
             start_failure_texts,
             blocks: world.table(),
             worldgen: world.worldgen,
@@ -447,13 +448,13 @@ mod tests {
     }
 
     #[test]
-    fn every_refusal_code_indexes_its_own_nul_terminated_text() {
+    fn every_decline_code_indexes_its_own_nul_terminated_text() {
         let settings = shipped();
-        assert_eq!(settings.refusal_texts[0], MorkText::EMPTY);
-        for refusal in JoinRefusal::all() {
-            let text = &settings.refusal_texts[MorkRefusal::from(refusal) as usize];
+        assert_eq!(settings.decline_texts[0], MorkText::EMPTY);
+        for decline in Decline::all() {
+            let text = &settings.decline_texts[MorkDecline::from(decline) as usize];
             let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
-            assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{refusal:?}");
+            assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{decline:?}");
         }
     }
 

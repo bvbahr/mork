@@ -1,6 +1,6 @@
 //! What a server tells a client about its world before it streams it, and what a client holds to
 //! compare it with. The session block is sized from the server's (D-VJ4AJBXXRDPTBKNA), the
-//! handshake refuses a client the two disagree for, and the same type is the client's own side of
+//! handshake declines a client the two disagree for, and the same type is the client's own side of
 //! that comparison, so one function judges both.
 
 use std::path::Path;
@@ -9,7 +9,7 @@ use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, Conte
 use crate::identity::{
     BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity, STRUCTURAL_SCHEMA,
 };
-use crate::protocol::{JoinRefusal, PROTOCOL_VERSION};
+use crate::protocol::{Decline, PROTOCOL_VERSION};
 use crate::world::VoxelWidth;
 use crate::world::worldgen::WORLDGEN_VERSION;
 
@@ -19,7 +19,8 @@ pub const MORK_MAX_PACKS: usize = 8;
 /// The field a pack name sits in: its text, at most 32 bytes, and at least one NUL.
 pub const MORK_PACK_NAME_BYTES: usize = 33;
 
-/// A fixed-size record, so that it lives in the core's blocks and crosses the C API as plain data.
+/// A fixed-size record, so that it lives in the blocks the client lends the core and crosses the
+/// C API as plain data.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkAnnouncement {
@@ -138,14 +139,14 @@ impl MorkAnnouncement {
     /// Why a client that holds `self` cannot play on a server that announces `theirs`; the first
     /// that applies, in the order a peer can still be understood: what the wire means, what the
     /// world is made of, what its values are. The build id is not compared (`identity::BUILD_ID`).
-    pub fn disagreement(&self, theirs: &Self) -> Option<JoinRefusal> {
+    pub fn disagreement(&self, theirs: &Self) -> Option<Decline> {
         self.protocol_disagreement(theirs.protocol_version).or({
             if self.worldgen_version != theirs.worldgen_version {
-                Some(JoinRefusal::WorldgenVersion)
+                Some(Decline::WorldgenVersion)
             } else if self.content.structural != theirs.content.structural {
-                Some(JoinRefusal::StructuralContent)
+                Some(Decline::StructuralContent)
             } else if self.content.full != theirs.content.full {
-                Some(JoinRefusal::FullContent)
+                Some(Decline::FullContent)
             } else {
                 None
             }
@@ -153,8 +154,8 @@ impl MorkAnnouncement {
     }
 
     /// The first check, alone: all a server knows of a client before it has answered its hello.
-    pub fn protocol_disagreement(&self, theirs: u32) -> Option<JoinRefusal> {
-        (self.protocol_version != theirs).then_some(JoinRefusal::ProtocolVersion)
+    pub fn protocol_disagreement(&self, theirs: u32) -> Option<Decline> {
+        (self.protocol_version != theirs).then_some(Decline::ProtocolVersion)
     }
 }
 
@@ -186,16 +187,16 @@ mod tests {
             ours.disagreement(&theirs)
         };
         assert_eq!(skewed(|theirs| theirs.build_id = [b'x'; MORK_BUILD_ID_BYTES]), None, "a build is not compared");
-        assert_eq!(skewed(|theirs| theirs.protocol_version += 1), Some(JoinRefusal::ProtocolVersion));
-        assert_eq!(skewed(|theirs| theirs.worldgen_version += 1), Some(JoinRefusal::WorldgenVersion));
-        assert_eq!(skewed(|theirs| theirs.content.structural += 1), Some(JoinRefusal::StructuralContent));
-        assert_eq!(skewed(|theirs| theirs.content.full += 1), Some(JoinRefusal::FullContent));
+        assert_eq!(skewed(|theirs| theirs.protocol_version += 1), Some(Decline::ProtocolVersion));
+        assert_eq!(skewed(|theirs| theirs.worldgen_version += 1), Some(Decline::WorldgenVersion));
+        assert_eq!(skewed(|theirs| theirs.content.structural += 1), Some(Decline::StructuralContent));
+        assert_eq!(skewed(|theirs| theirs.content.full += 1), Some(Decline::FullContent));
         let everything = |theirs: &mut MorkAnnouncement| {
             theirs.protocol_version += 1;
             theirs.worldgen_version += 1;
             theirs.content.structural += 1;
         };
-        assert_eq!(skewed(everything), Some(JoinRefusal::ProtocolVersion));
+        assert_eq!(skewed(everything), Some(Decline::ProtocolVersion));
     }
 
     #[test]

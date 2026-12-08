@@ -33,7 +33,7 @@ if [ -n "$unprefixed" ]; then
     exit 1
 fi
 
-# A refusal nobody reads becomes a crash somewhere else, so the compiler must make the caller look
+# An error nobody reads becomes a crash somewhere else, so the compiler must make the caller look
 # at everything a function returns.
 unchecked=$(awk '/^[A-Za-z].*[ *]mork_[a-z_]+\(/ && !/^void / && !/^MORK_NODISCARD/ && previous != "MORK_NODISCARD" { print }
                  { previous = $0 }' "$header")
@@ -50,5 +50,15 @@ if [ -n "$callbacks" ]; then
     rm -f "$header"
     echo "header: a function-pointer type would be a callback into C:" >&2
     echo "$callbacks" >&2
+    exit 1
+fi
+
+# No `bool` crosses the API either way: a value Rust's `bool` forbids is undefined behaviour, so a
+# flag is a `uint8_t`, 0 or 1, which the core checks like any other integer.
+bools=$(grep -vE '^[[:space:]]*(/\*|\*)' "$header" | grep -E '(^|[^A-Za-z0-9_])bool([^A-Za-z0-9_]|$)' | grep -v 'stdbool' || true)
+if [ -n "$bools" ]; then
+    rm -f "$header"
+    echo "header: a bool would cross the C API; a flag is a uint8_t, 0 or 1:" >&2
+    echo "$bools" >&2
     exit 1
 fi

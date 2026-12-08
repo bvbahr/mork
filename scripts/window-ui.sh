@@ -2,8 +2,8 @@
 # The windowed client's UI on joins that end before the world, under a virtual X server:
 # `window-ui.sh`. The client presses the base UI mod's buttons as a player would, through the UI's
 # input, and shoots each screen it presses one on into the run's window-ui-shots folder.
-# - A server whose content packs differ refuses the join: the screen must say why in the words of
-#   the client's content and offer retry and quit. Retry must join again, to be refused again, and
+# - A server whose content packs differ declines the join: the screen must say why in the words of
+#   the client's content and offer retry and quit. Retry must join again, to be declined again, and
 #   quit must end the client.
 # - A server new to the player: the screen must ask whether to trust its key. Leaving must join
 #   nothing and offer to try again, which must ask again; trusting must join.
@@ -68,14 +68,14 @@ client() {
     client_ending 0 "$@"
 }
 
-serve refused 2 127.0.0.1:0 skewed
-client refused --ticks 10 --ui-clicks trust,retry,quit
-[ "$(grep -c '^refused: .*content packs differ' "$log")" -eq 2 ] || fail "the client was not refused twice"
+serve declined 2 127.0.0.1:0 skewed
+client declined --ticks 10 --ui-clicks trust,retry,quit
+[ "$(grep -c '^declined: .*content packs differ' "$log")" -eq 2 ] || fail "the client was not declined twice"
 grep -q '^ui: clicked retry' "$log" || fail "retry was not clicked"
 grep -q '^retrying the join' "$log" || fail "retry did not join again"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 ended 'started 2 clean 0 declined 2 lost 0'
-echo "ok: window UI refused, retried and quit"
+echo "ok: window UI declined, retried and quit"
 
 serve trusted 1 127.0.0.1:0
 client trusted --ticks 10 --ui-clicks leave,retry,trust --shot "$run_dir/window-ui-trusted.png"
@@ -92,8 +92,8 @@ done
 echo "ok: window UI asked to trust, left, was asked again and trusted"
 
 serve changed 1 "$address"
-# The later --identity is the one the client takes: the player who trusted the last server.
-client changed --ticks 10 --ui-clicks quit --identity "$trusting_player"
+# The later --player is the one the client takes: the player who trusted the last server.
+client changed --ticks 10 --ui-clicks quit --player "$trusting_player"
 grep -q "^the server's key changed: it offers" "$log" || fail "the client did not refuse the changed key"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 ! grep -q '^joined' "$log" || fail "the client joined a server whose key changed"
@@ -112,7 +112,7 @@ if [ "$(id -u)" -ne 0 ]; then
     chmod a-w "$trusting_player"
     status=0
     (client unforgotten --ticks 10 --ui-clicks known-server,forget,quit --ui-shots "$unforgotten_shots" \
-        --identity "$trusting_player") || status=$?
+        --player "$trusting_player") || status=$?
     chmod u+w "$trusting_player"
     [ "$status" -eq 0 ] || exit "$status"
     log=$run_dir/window-ui-unforgotten-client.log
@@ -130,7 +130,7 @@ fi
 forget_shots=$shots/forget
 mkdir -p "$forget_shots"
 client forget --ticks 10 --ui-clicks known-server,back,known-server,forget,retry,trust --ui-shots "$forget_shots" \
-    --shot "$run_dir/window-ui-forget.png" --identity "$trusting_player"
+    --shot "$run_dir/window-ui-forget.png" --player "$trusting_player"
 grep -q "^the server's key changed: it offers" "$log" || fail "the forget client did not meet the changed key"
 grep -q "^forgot the key trusted at $address" "$log" || fail "the key was not forgotten"
 grep -q "^the server's key is new to this player" "$log" || fail "the next join did not ask afresh"
@@ -146,7 +146,7 @@ echo "ok: window UI forgot a changed key, was asked afresh and trusted"
 # the file to mend.
 serve known-servers-unusable 1 "$address"
 echo "$address not a key" > "$trusting_player/known_servers"
-client known-servers-unusable --ticks 10 --ui-clicks quit --identity "$trusting_player"
+client known-servers-unusable --ticks 10 --ui-clicks quit --player "$trusting_player"
 grep -qF "the servers this player trusts could not be read or written: $trusting_player/known_servers" "$log" \
     || fail "the client did not name the damaged file"
 ! grep -q '^joined' "$log" || fail "the client joined a server it could not judge"
@@ -160,7 +160,7 @@ echo "ok: window UI named a damaged known servers file"
 # core's words, and its screen the content's, and offers to quit, which ends the client as the
 # failure it is; what the screen holds, ui-test checks. No server is asked.
 chmod 644 "$trusting_player/player.key"
-client_ending 1 key-unusable --ui-clicks quit --identity "$trusting_player"
+client_ending 1 key-unusable --ui-clicks quit --player "$trusting_player"
 grep -qF "the player's key cannot be used: the key file $trusting_player/player.key may be read by others" "$log" \
     || fail "the client did not say why the key cannot be used"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"

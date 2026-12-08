@@ -55,7 +55,7 @@ fn hold(client: &mut ScriptedClient, input: MoveInput, ticks: u64) {
 }
 
 fn landed(client: &mut ScriptedClient) -> MorkPlayer {
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     client.player()
 }
 
@@ -90,7 +90,7 @@ fn a_player_falls_to_the_ground_walks_and_is_stopped_by_a_wall() {
     assert!(to[2] - from[2] > 2.0, "the player walked {} m toward the wall", to[2] - from[2]);
     assert!(to[2] <= front - radius + 1e-3, "the player is at z {} past the wall's face at {front}", to[2]);
     assert!(to[2] >= front - radius - 0.5, "the player stopped {} m short of the wall", front - radius - to[2]);
-    assert!(player.grounded, "a player at a wall stands on the ground");
+    assert!(player.grounded != 0, "a player at a wall stands on the ground");
 
     // It stands where it stopped once it stops asking to walk.
     hold(&mut client, STILL, 15);
@@ -135,7 +135,7 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
         "the player rose {} m, not the ledge's one voxel",
         to[1] - from[1]
     );
-    assert!(player.grounded, "a player on a ledge stands on it");
+    assert!(player.grounded != 0, "a player on a ledge stands on it");
     server.stop();
 }
 

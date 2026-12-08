@@ -16,9 +16,9 @@ pub const MORK_BUILD_ID_BYTES: usize = 20;
 pub const STRUCTURAL_SCHEMA: u32 = 5;
 
 /// The stamp name of the checkout this core was built from, NUL-padded (`build.rs`). Whether a peer's differs is told
-/// to the player and kept in diagnostics, never a reason to refuse: what a peer must share with
-/// this build is already versioned and compared on its own (protocol, worldgen, content), and a
-/// refusal on the commit would turn away every client after each unrelated change.
+/// to the player and kept in diagnostics, never a reason to decline: what a peer must share with
+/// this build is already versioned and compared on its own (protocol, worldgen, content), and
+/// declining on the commit would turn away every client after each unrelated change.
 pub const BUILD_ID: [u8; MORK_BUILD_ID_BYTES] = padded(env!("MORK_BUILD_ID").as_bytes());
 
 const fn padded(text: &[u8]) -> [u8; MORK_BUILD_ID_BYTES] {

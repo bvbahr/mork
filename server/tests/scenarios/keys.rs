@@ -6,7 +6,7 @@
 use std::ffi::c_char;
 
 use crate::support::{ANY_PORT, Player, ScriptedClient, start_server, start_server_keyed, start_server_with, wait_for};
-use mork_capi::state::{MorkConnState, MorkPlayer, MorkRefusal, MorkTrustVerdict};
+use mork_capi::state::{MorkConnState, MorkDecline, MorkPlayer, MorkTrustVerdict};
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::join_and_stall;
@@ -43,7 +43,7 @@ fn shown(text: &[c_char]) -> String {
 }
 
 fn landed(client: &mut ScriptedClient) -> MorkPlayer {
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded);
+    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     client.player()
 }
 
@@ -136,7 +136,7 @@ fn a_player_whose_client_stopped_reading_takes_their_character_over_and_stranger
     let stalled = stall(&player);
     let other = stall(&Player::new());
 
-    // Taken over within the join's patience, or it would have been refused.
+    // Taken over within the join's patience, or it would have been declined.
     ScriptedClient::start_as(&player, None).enter(address);
     wait_for("the stalled session to be closed", || stalled.closed_with(), Option::is_some);
     assert_eq!(stalled.closed_with(), Some(CloseCode::Replaced), "the stalled client was not told why");
@@ -173,7 +173,7 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     let mut stranger = ScriptedClient::start(None);
     stranger.join(address);
     assert_eq!(stranger.view().state, MorkConnState::Declined);
-    assert_eq!(stranger.view().refusal, MorkRefusal::ServerFull);
+    assert_eq!(stranger.view().decline, MorkDecline::ServerFull);
 
     staying.enter(address);
     assert_eq!(server.stats().characters_replaced, 1);

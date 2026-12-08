@@ -27,7 +27,7 @@ use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
-use mork_core::replica::MorkViewShape;
+use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::hash::chunk_hash;
@@ -149,19 +149,21 @@ pub struct ScriptedClient {
     applied_after: Vec<Duration>,
 }
 
-/// The view the client opens a session with: the session's spec, the chunk it looks from
+/// The view distance the client opens a session with: the session's spec, the chunk it looks from
 /// first, and how far from there it sees.
-pub fn client_view() -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
-    client_view_with(|_| {})
+pub fn client_view_distance() -> (MorkSessionSpec, ChunkPos, MorkViewDistance) {
+    client_view_distance_with(|_| {})
 }
 
-/// The client's view as `change` leaves its content.
-pub fn client_view_with(change: impl FnOnce(&mut ClientContent)) -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
+/// The client's view distance as `change` leaves its content.
+pub fn client_view_distance_with(
+    change: impl FnOnce(&mut ClientContent),
+) -> (MorkSessionSpec, ChunkPos, MorkViewDistance) {
     let mut client = ClientContent::load(&content_folder()).expect("the client content loads");
     change(&mut client);
     let spec = MorkSessionSpec { actors: 0, ..client.world.session() };
     let [x, y, z] = client.visit.centre;
-    (spec, ChunkPos::new(x, y, z), client.world.view.shape())
+    (spec, ChunkPos::new(x, y, z), client.world.view_distance.in_chunks())
 }
 
 /// What the content announces: what a scripted client is, and what a scripted server says.
@@ -184,7 +186,7 @@ impl ScriptedClient {
         panic_hook::install();
         panic_hook::set_crash_log(crash_log_path());
         let client = ClientContent::load(&content_folder()).expect("the client content loads");
-        let identity = player.folder();
+        let folder = player.folder();
         let config = MorkConfig {
             api_version: MORK_API_VERSION,
             net_threads: 1,
@@ -195,7 +197,7 @@ impl ScriptedClient {
             link_seed: link.map_or(0, |link| link.seed),
             local: content_announcement().content,
             crash_log_path: std::ptr::null(),
-            identity_dir: identity.as_ptr(),
+            player_dir: folder.as_ptr(),
             remote_blend_per_second: client.world.remote_blend_per_second,
             remote_carry_ms: client.world.remote_carry_ms,
             blocks: world().table(),
@@ -309,7 +311,7 @@ impl ScriptedClient {
                     return seq;
                 }
                 Err(MorkResult::QueueFull) => self.core().pump(),
-                Err(other) => panic!("the core refused an input: {other:?}"),
+                Err(other) => panic!("the core gave an error for an input: {other:?}"),
             }
         }
     }
@@ -343,7 +345,7 @@ impl ScriptedClient {
             match self.core().want_chunk(pos) {
                 MorkResult::Ok => return,
                 MorkResult::QueueFull => self.core().pump(),
-                other => panic!("the core refused a want: {other:?}"),
+                other => panic!("the core gave an error for a want: {other:?}"),
             }
         }
     }
@@ -354,14 +356,14 @@ impl ScriptedClient {
             match self.core().unwant_chunk(pos) {
                 MorkResult::Ok => return,
                 MorkResult::QueueFull => self.core().pump(),
-                other => panic!("the core refused to let a chunk go: {other:?}"),
+                other => panic!("the core gave an error when asked to let a chunk go: {other:?}"),
             }
         }
     }
 
     /// Says where the client looks from and how far.
-    pub fn look_from(&mut self, centre: ChunkPos, shape: MorkViewShape) {
-        assert_eq!(self.core().look_from(centre, shape), MorkResult::Ok, "the view fits the session");
+    pub fn look_from(&mut self, centre: ChunkPos, view_distance: MorkViewDistance) {
+        assert_eq!(self.core().look_from(centre, view_distance), MorkResult::Ok, "the view distance fits the session");
     }
 
     /// The chunk as the client holds it: its state, and the hash of the voxels it really holds.
@@ -479,7 +481,7 @@ impl ScriptedClient {
     }
 
     /// Joins the server at `address` as a player who trusts a server new to them, and waits for
-    /// the server's answer, a welcome or a refusal; how long that took.
+    /// the server's answer, a welcome or a decline; how long that took.
     pub fn join(&mut self, address: SocketAddr) -> Duration {
         let started = Instant::now();
         self.connect(address);
@@ -498,7 +500,7 @@ impl ScriptedClient {
     pub fn enter(&mut self, address: SocketAddr) -> Duration {
         let took = self.join(address);
         let view = self.view();
-        assert_eq!(view.state, MorkConnState::Connected, "the server refused the join: {:?}", view.refusal);
+        assert_eq!(view.state, MorkConnState::Connected, "the server declined the join: {:?}", view.decline);
         took
     }
 
@@ -616,11 +618,11 @@ pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
     start_server_on(content, None, announcement, &Credential::generate(), ANY_PORT)
 }
 
-/// A server that proves it holds `identity`'s key, at `listen`: a server started again where it
+/// A server that proves it holds `key`, at `listen`: a server started again where it
 /// was, with the key it kept or with another.
-pub fn start_server_keyed(tick_hz: u32, identity: &Credential, listen: SocketAddr) -> Server {
+pub fn start_server_keyed(tick_hz: u32, key: &Credential, listen: SocketAddr) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(ServerContent { tick_hz, ..content }, None, &content_announcement(), identity, listen)
+    start_server_on(ServerContent { tick_hz, ..content }, None, &content_announcement(), key, listen)
 }
 
 /// A free local port, for a server whose clients need not find it at an address they know.
@@ -630,7 +632,7 @@ fn start_server_on(
     content: ServerContent,
     link: Option<LinkConditions>,
     announcement: &MorkAnnouncement,
-    identity: &Credential,
+    key: &Credential,
     listen: SocketAddr,
 ) -> Server {
     content.validate().expect("a scenario runs on content a server would load");
@@ -645,7 +647,7 @@ fn start_server_on(
         secret_seed: TEST_SECRET_SEED,
         announcement: *announcement,
     };
-    Server::start(options, identity).expect("the server starts")
+    Server::start(options, key).expect("the server starts")
 }
 
 /// Polls `read` until `done` holds of it, for the server's side of a step.

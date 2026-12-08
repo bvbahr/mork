@@ -11,7 +11,7 @@
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 
-/* The largest storage buffer a shader may read: GL guarantees only 16 MiB, short of a view's pages. */
+/* The largest storage buffer a shader may read: GL guarantees only 16 MiB, short of a view distance's pages. */
 static uint64_t storage_block_limit(void)
 {
     GLint64 most = 0;
@@ -362,8 +362,8 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
     MorkTerrain terrain = {};
     MorkResult got = mork_core_terrain(core, &terrain);
     if (got != MorkResult_Ok || terrain.page_count != renderer->page_count) {
-        fprintf(stderr, "terrain: the core refused its pages (result %u) or holds %u, not %u\n", (unsigned)got,
-                (unsigned)terrain.page_count, (unsigned)renderer->page_count);
+        fprintf(stderr, "terrain: the core gave an error for its pages (result %u) or holds %u, not %u\n",
+                (unsigned)got, (unsigned)terrain.page_count, (unsigned)renderer->page_count);
         return false;
     }
     /* The lists name each page at most once; more would overrun what was sized for them. */
@@ -399,7 +399,7 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
     }
     MorkResult taken = mork_core_terrain_taken(core);
     if (taken != MorkResult_Ok) {
-        fprintf(stderr, "terrain: the core refused the pages' taking (result %u)\n", (unsigned)taken);
+        fprintf(stderr, "terrain: the core gave an error for the pages' taking (result %u)\n", (unsigned)taken);
         return false;
     }
     return true;

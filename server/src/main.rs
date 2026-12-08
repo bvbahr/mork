@@ -91,7 +91,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
 }
 
 /// The server's key from its data folder, made there on the first run.
-fn identity(args: &[String]) -> Result<Credential, String> {
+fn server_key(args: &[String]) -> Result<Credential, String> {
     let data = option::<PathBuf>(args, "--data")?.unwrap_or_else(|| PathBuf::from(DEFAULT_DATA));
     Credential::load_or_create(&data.join(SERVER_KEY)).map_err(|error| error.to_string())
 }
@@ -119,22 +119,22 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let identity = match identity(&args) {
-        Ok(identity) => identity,
+    let key = match server_key(&args) {
+        Ok(key) => key,
         Err(why) => {
             eprintln!("mork-server: {why}");
             return ExitCode::FAILURE;
         }
     };
     let announcement = options.announcement;
-    println!("key {}", identity.fingerprint());
+    println!("key {}", key.fingerprint());
     println!(
         "build {} packs {}",
         announcement.build().unwrap_or("unreadable"),
         announcement.pack_names().collect::<Vec<_>>().join(",")
     );
     println!("block {} bytes", mork_server::block_bytes(&options.content));
-    let server = match Server::start(options, &identity) {
+    let server = match Server::start(options, &key) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("mork-server: cannot listen on {}: {error}", options.listen);

@@ -17,18 +17,18 @@ typedef struct Options {
     /* The folder client.json is read from. */
     const char *content_dir;
     /* The player's folder: their key, which is who they are to every server, and the servers they
-       trust. The user's own unless --identity names another, as a test's player or a second
+       trust. The user's own unless --player names another, as a test's player or a second
        player on one machine needs. */
-    const char *identity_dir;
-    char default_identity_dir[PLAYER_FOLDER_BYTES];
+    const char *player_dir;
+    char default_player_dir[PLAYER_FOLDER_BYTES];
     /* Where fatal signals and core panics leave their report; nullptr for nowhere. */
     const char *crash_log;
     /* Written by the windowed client once the visit is done; nullptr for none. */
     const char *shot_path;
-    /* The folder the windowed client writes each content view's shot to, as `<view>.png`, as its
-       camera holds the view; nullptr for none. A client asked for them flies every view before
-       it quits. */
-    const char *view_shots_dir;
+    /* The folder the windowed client writes each content viewpoint's shot to, as `<viewpoint>.png`,
+       as its camera holds the viewpoint; nullptr for none. A client asked for them flies every
+       viewpoint before it quits. */
+    const char *viewpoint_shots_dir;
     /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, comma
        separated and in order, each once such a button is up: the scenarios play the player's part
        with it. Nullptr for none. */
@@ -79,8 +79,8 @@ typedef struct Host {
 typedef struct HostFailure {
     MorkStartFailure kind;
     /* What the core answered, where that code is all the player can pass on of why
-       (MorkStartFailure_ConfigRefused, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
-       The player's folder, for MorkStartFailure_KeyUnusable, is the options' identity_dir. */
+       (MorkStartFailure_ConfigError, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
+       The player's folder, for MorkStartFailure_KeyUnusable, is the options' player_dir. */
     MorkResult result;
 } HostFailure;
 

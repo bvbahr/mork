@@ -38,7 +38,7 @@ void ui_pool_reset(UiPool *pool)
 
 void *ui_pool_alloc(UiPool *pool, size_t bytes)
 {
-    /* TLSF answers a request for nothing with nullptr, which would read as a refusal. */
+    /* TLSF answers a request for nothing with nullptr, which would read as a failed allocation. */
     void *allocation = tlsf_malloc(pool->tlsf, bytes > 0 ? bytes : 1);
     if (allocation == nullptr) {
         return nullptr;
@@ -90,7 +90,7 @@ size_t ui_pool_live(const UiPool *pool)
     return pool->live;
 }
 
-/* A refusal makes Luau raise its out-of-memory error and keep its state, so a script that fills
+/* A failed allocation makes Luau raise its out-of-memory error and keep its state, so a script that fills
    its pool stops cleanly. */
 void *ui_pool_luau_alloc(void *pool, void *old, size_t old_bytes, size_t new_bytes)
 {
@@ -102,7 +102,7 @@ void *ui_pool_luau_alloc(void *pool, void *old, size_t old_bytes, size_t new_byt
     return ui_pool_realloc(pool, old, new_bytes);
 }
 
-/* Dear ImGui has no answer to a refusal. What it holds is bounded by the draw list, however a
+/* Dear ImGui has no answer to a failed allocation. What it holds is bounded by the draw list, however a
    script behaves, so a draw heap it fills is one the content sized too small: said, and fatal. */
 void *ui_pool_imgui_alloc(size_t bytes, void *pool)
 {

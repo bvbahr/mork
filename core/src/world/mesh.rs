@@ -106,7 +106,7 @@ impl Mesher {
     }
 
     /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
-    /// are all air or buried, and need no light.
+    /// distance are all air or buried, and need no light.
     pub fn has_faces(volume: &LightVolume) -> bool {
         (0..VOLUME).any(|i| {
             let (x, y, z) = local_xyz(i);

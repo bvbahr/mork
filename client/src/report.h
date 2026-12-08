@@ -25,7 +25,7 @@ void report_block_frozen(const char *block, uint64_t bytes);
 /* A block of `bytes` is the client's again. */
 void report_block_freed(uint64_t bytes);
 
-/* Counts `nanos` for one of the client's own timings; a refusal is said on stderr. */
+/* Counts `nanos` for one of the client's own timings; an error is said on stderr. */
 void report_timing(MorkCore *core, MorkTiming timing, uint64_t nanos);
 
 /* A span of the calling thread's CPU, for one of the client's timings. */

@@ -520,7 +520,7 @@ impl Sim {
     }
 
     /// Answers a join with a seat and an actor, which is the player's character where it was
-    /// left, or a new one above the seat's spawn; or refuses it when there is no seat, no place
+    /// left, or a new one above the seat's spawn; or declines it when there is no seat, no place
     /// in the actor table, or none the table of characters gives a new one. A player whose
     /// character an earlier session still plays waits at the gate while that session is ended:
     /// the one who joins last is the one at the keyboard. A client admitted hears every tick after the one before this,
@@ -533,14 +533,14 @@ impl Sim {
             return gate.put_back();
         }
         let Some(seat) = self.clients.iter().position(|client| client.seat == Seat::Vacant) else {
-            return gate.refuse();
+            return gate.decline();
         };
         let state = match character {
             Some(id) => self.characters.get(id).state(),
             None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
         };
         let Some(actor) = self.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state }) else {
-            return gate.refuse();
+            return gate.decline();
         };
         let character = match character {
             Some(id) => id,
@@ -552,7 +552,7 @@ impl Sim {
                 }
                 None => {
                     self.actors.despawn(actor);
-                    return gate.refuse();
+                    return gate.decline();
                 }
             },
         };
@@ -954,10 +954,11 @@ impl Sim {
 
 /// A distance of content, in metres.
 fn metres(distance: u32) -> f32 {
-    f32::from(u16::try_from(distance).expect("content bounds a distance to the world's view"))
+    f32::from(u16::try_from(distance).expect("content bounds a distance to the world's height"))
 }
 
-/// The places of the pool of chunks the sim holds for its players: a window around each of them.
+/// The places of the pool of chunks the sim holds for its players: the sim's hold around each of
+/// them.
 fn resident_places(content: &ServerContent) -> usize {
     content.world.resident_per_player() as usize * content.capacity.players as usize
 }
@@ -1401,8 +1402,8 @@ mod tests {
 
     /// The answers a tick may start are shared among the clients that want them: an equal part to
     /// each seated client, and what is left, round after round, to those that want more. Eight
-    /// players who open their views together start them over a few ticks; a lone player, or one
-    /// joining among idle ones, may start the whole budget, as far as its answer slots allow.
+    /// players whose view distances fill together start them over a few ticks; a lone player, or
+    /// one joining among idle ones, may start the whole budget, as far as its answer slots allow.
     #[test]
     fn a_tick_starts_no_more_answers_than_content_allows_shared_among_the_clients_that_want_them() {
         const BUDGET: u32 = 20;

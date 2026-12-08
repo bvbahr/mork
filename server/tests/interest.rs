@@ -1,15 +1,15 @@
-//! The view follows the camera (B-A5F2GN3MT54BPDXG): a client that looks from somewhere new wants
-//! the chunks around it and lets go those left behind, and the server follows what it lets go no
-//! longer. A view walked in a straight line stays within the session it was sized with: the
-//! chunks, the columns and the mesh pages it holds stay bounded, and its pumps allocate nothing
-//! (D-PSG42SGCEEZ762OS), nor do the server's sim and generation threads.
+//! The view distance follows the camera (B-A5F2GN3MT54BPDXG): a client that looks from somewhere
+//! new wants the chunks around it and lets go those left behind, and the server follows what it
+//! lets go no longer. A view distance walked in a straight line stays within the session it was
+//! sized with: the chunks, the columns and the mesh pages it holds stay bounded, and its pumps
+//! allocate nothing (D-PSG42SGCEEZ762OS), nor do the server's sim and generation threads.
 
 mod support;
 
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
-use mork_core::replica::{MorkViewShape, MorkWorldStats};
+use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::{Server, threads};
@@ -23,27 +23,29 @@ const TICK_HZ: u32 = 30;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 const STEP_LIMIT: Duration = Duration::from_secs(30);
 
-/// How many chunks each way the walked view reaches, and the chunks and columns of its window.
+/// How many chunks each way the walked view distance reaches, and the chunks and columns within
+/// it.
 const RADIUS: u32 = 3;
-const WINDOW_CHUNKS: u32 = (2 * RADIUS + 1).pow(3);
-const WINDOW_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
-/// Meshed at every level, each over a share of the view like the shipped view's, so that each step
-/// meshes chunks again at the level they come to, and keeps others at theirs across a border.
-const VIEW: MorkViewShape = MorkViewShape { coarse_beyond: [1, 2], ..MorkViewShape::cube(RADIUS) };
-/// The walk's session: the window, a slab of chunks kept behind it, and the columns of both.
+const VIEW_DISTANCE_CHUNKS: u32 = (2 * RADIUS + 1).pow(3);
+const VIEW_DISTANCE_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
+/// Meshed at every level, each over a share of the view distance like the shipped one's, so that
+/// each step meshes chunks again at the level they come to, and keeps others at theirs across a
+/// border.
+const VIEW_DISTANCE: MorkViewDistance = MorkViewDistance { coarse_beyond: [1, 2], ..MorkViewDistance::cube(RADIUS) };
+/// The walk's session: the view distance, a slab of chunks kept behind it, and the columns of both.
 const SPEC: MorkSessionSpec = MorkSessionSpec {
-    resident_chunks: WINDOW_CHUNKS + (2 * RADIUS + 1).pow(2),
+    resident_chunks: VIEW_DISTANCE_CHUNKS + (2 * RADIUS + 1).pow(2),
     spare_slots: 16,
     actors: 0,
-    columns: WINDOW_COLUMNS + 2 * (2 * RADIUS + 3),
+    columns: VIEW_DISTANCE_COLUMNS + 2 * (2 * RADIUS + 3),
     mesh_pages: 1024,
 };
 /// Where the walk starts, a chunk above the ground of the world, and how far along x it goes.
 const START: ChunkPos = ChunkPos::new(0, 1, 0);
 const WALKED_CHUNKS: i32 = 24;
-/// How far the view leaps each time in the run that follows the walk, in chunks, and how many
-/// leaps it makes: each is to a window that shares nothing with the one before, a pump after it
-/// was asked for, so chunks are let go before the server's answer for them has come.
+/// How far the view distance leaps each time in the run that follows the walk, in chunks, and how
+/// many leaps it makes: each is to a view distance that shares nothing with the one before, a pump
+/// after it was asked for, so chunks are let go before the server's answer for them has come.
 const LEAP: i32 = 2 * RADIUS.cast_signed() + 2;
 const LEAPS: i32 = 40;
 
@@ -95,12 +97,12 @@ impl Pumped {
         world
     }
 
-    /// Pumps until the client holds, and has meshed, all that its view shows.
-    fn until_the_view_is_there(&mut self, what: &str) -> MorkWorldStats {
+    /// Pumps until the client holds, and has meshed, all within its view distance.
+    fn until_the_view_distance_is_there(&mut self, what: &str) -> MorkWorldStats {
         let started = Instant::now();
         loop {
             let world = self.pump();
-            if world.view_chunks > 0 && world.view_meshed == world.view_chunks {
+            if world.view_distance_chunks > 0 && world.view_distance_meshed == world.view_distance_chunks {
                 return world;
             }
             assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {what}: {world:?}");
@@ -153,13 +155,16 @@ fn a_chunk_let_go_is_followed_no_longer() {
 }
 
 #[test]
-fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothing() {
+fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothing() {
     name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut walker = Pumped { client: joined(&server, &SPEC), pumps: 0, allocations: 0, most: Most::default() };
-    walker.client.look_from(START, VIEW);
-    let world = walker.until_the_view_is_there("the first window");
-    assert!(world.view_chunks <= WINDOW_CHUNKS && world.view_chunks > WINDOW_CHUNKS / 2, "{world:?}");
+    walker.client.look_from(START, VIEW_DISTANCE);
+    let world = walker.until_the_view_distance_is_there("the first view distance");
+    assert!(
+        world.view_distance_chunks <= VIEW_DISTANCE_CHUNKS && world.view_distance_chunks > VIEW_DISTANCE_CHUNKS / 2,
+        "{world:?}"
+    );
     assert!(world.pages_live > 0, "the surface has faces to draw");
 
     // From here the session block is all the client has: the walk allocates nothing on its thread,
@@ -169,28 +174,28 @@ fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothi
     let served_before = server.stats().chunks_served;
     let started = Instant::now();
 
-    // A walk: each step waits for all the view shows.
+    // A walk: each step waits for all within the view distance.
     for step in 1..=WALKED_CHUNKS {
-        walker.client.look_from(ChunkPos::new(START.x + step, START.y, START.z), VIEW);
-        walker.until_the_view_is_there("a step of the walk");
+        walker.client.look_from(ChunkPos::new(START.x + step, START.y, START.z), VIEW_DISTANCE);
+        walker.until_the_view_distance_is_there("a step of the walk");
     }
     let walk_took = started.elapsed();
     let let_go_walking = walker.client.view().world.chunks_let_go;
-    // A run: the view moves on before its window arrives, so chunks are let go while they are
-    // on their way, and their answers arrive for nobody.
+    // A run: the held volume is centred anew before its chunks arrive, so chunks are let go while
+    // they are on their way, and their answers arrive for nobody.
     for leap in 1..=LEAPS {
-        walker.client.look_from(ChunkPos::new(START.x + WALKED_CHUNKS + leap * LEAP, START.y, START.z), VIEW);
+        walker.client.look_from(ChunkPos::new(START.x + WALKED_CHUNKS + leap * LEAP, START.y, START.z), VIEW_DISTANCE);
         walker.pump();
     }
-    let world = walker.until_the_view_is_there("the window at the end of the run");
+    let world = walker.until_the_view_distance_is_there("the view distance at the end of the run");
 
     let stats = server.stats();
     let owners_after = (group_allocations(Group::Sim), group_allocations(Group::Generation));
     println!(
-        "a view of {} chunks walked {WALKED_CHUNKS} chunks in {walk_took:?} and leapt {LEAPS} times: {} pumps made \
+        "a view distance of {} chunks walked {WALKED_CHUNKS} chunks in {walk_took:?} and leapt {LEAPS} times: {} pumps made \
          {} allocations; the most held was {:?} of {SPEC:?}; {} chunks let go ({let_go_walking} walking), {} jobs \
          orphaned; the server served {} chunks and dropped {} answers; mesh jobs {}",
-        world.view_chunks,
+        world.view_distance_chunks,
         walker.pumps,
         walker.allocations,
         walker.most,
@@ -204,15 +209,16 @@ fn a_view_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothi
     assert_eq!(owners_after, owners_before, "a thread that owns the world allocated");
     assert!(walker.most.wanted <= SPEC.resident_chunks && walker.most.columns <= SPEC.columns);
     assert!(walker.most.pages <= SPEC.mesh_pages);
-    // Each step brings a slab of the window into view, and lets as much go once the room is used.
-    let slab = u64::from(world.view_chunks / (2 * RADIUS + 1));
+    // Each step brings a slab of chunks into the view distance, and lets as much go once the room
+    // is used.
+    let slab = u64::from(world.view_distance_chunks / (2 * RADIUS + 1));
     assert!(let_go_walking >= (u64::from(WALKED_CHUNKS.unsigned_abs()) - 1) * slab, "{let_go_walking} let go");
-    assert_eq!(world.wants_refused, 0, "the server follows what a view of this reach wants");
+    assert_eq!(world.wants_refused, 0, "the server follows what a view distance of this reach wants");
     // The server follows what the client wants, and no more: what was let go is not held for it.
     let followed = wait_for(
         "the server to follow what the client wants",
         || (server.stats().chunks_followed, server.stats().columns_followed),
         |&(chunks, columns)| chunks == u64::from(world.chunks_wanted) && columns <= u64::from(SPEC.columns),
     );
-    assert!(followed.1 >= u64::from(WINDOW_COLUMNS), "the window's columns are followed: {followed:?}");
+    assert!(followed.1 >= u64::from(VIEW_DISTANCE_COLUMNS), "the view distance's columns are followed: {followed:?}");
 }

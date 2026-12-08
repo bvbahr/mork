@@ -1,7 +1,7 @@
 #!/bin/sh
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
 # The scenarios, each for a player whose folder is named in more than ASCII: a clean visit, a visit
-# over a slow and lossy link, on Windows one whose APPDATA is named so, a join the server refuses, a
+# over a slow and lossy link, on Windows one whose APPDATA is named so, a join the server declines, a
 # server whose key changed, which the client refuses, a player whose key others may read, who is
 # told how to mend it (not on Windows), and two abrupt ends that the server must count
 # as lost sessions and survive, by serving one more visit: a deliberate crash, which must also leave
@@ -23,9 +23,10 @@ server=$(server_binary "$variant")
 # Every server unless a scenario says otherwise, and every client a scenario starts itself, runs on
 # the shipped content.
 shipped=$(content_dir base)
-# A visit ends once the client holds all its view, and the shipped view takes longer to fill than
-# these scenarios, which are about how a session starts and ends, have: they see a small one.
-small_view=$(content_dir small-view)
+# A visit ends once the client holds all its view distance, and the shipped view distance takes
+# longer to fill than these scenarios, which are about how a session starts and ends, have: they
+# see a short one.
+short_view_distance=$(content_dir short-view-distance)
 
 # A scenario that fails must not leave its server, or the client it is to kill, behind.
 server_pid=""
@@ -74,7 +75,7 @@ run_client() {
     name=$1
     shift
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" --content "$small_view" --identity "$(player "$name")" "$@" "$server_addr" \
+    timeout 60 $runner "$client" --content "$short_view_distance" --player "$(player "$name")" "$@" "$server_addr" \
         > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
     tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
@@ -97,7 +98,7 @@ trusted_key=$(logged_key "$server_log")
 [ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
-# With no --identity, a Windows client keeps its player's files under APPDATA, which a user name
+# With no --player, a Windows client keeps its player's files under APPDATA, which a user name
 # outside the code page leaves unreadable to the ANSI calls. Wine sets APPDATA itself, so cmd sets
 # it again for the client it starts. Wine reads the command line in the locale's encoding, which is
 # pinned to UTF-8 so the name arrives whole whatever the host's is.
@@ -106,7 +107,7 @@ if [ "$variant" = windows ]; then
     mkdir -p "$appdata"
     start_server appdata
     timeout 60 env LC_ALL=C.UTF-8 MORK_PLAIN_UDP=1 wine cmd /c \
-        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --content $(winepath -w "$small_view") --ticks 10 $server_addr" \
+        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --content $(winepath -w "$short_view_distance") --ticks 10 $server_addr" \
         > "$run_dir/client-appdata.log" 2>&1 \
         || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
     tr -d '\r' < "$run_dir/client-appdata.log" | grep -q '^visit-result OK' \
@@ -116,24 +117,24 @@ if [ "$variant" = windows ]; then
     echo "ok: APPDATA named in more than ASCII"
 fi
 
-# A server whose content packs differ from the client's refuses the join, and the player is told
+# A server whose content packs differ from the client's declines the join, and the player is told
 # why in the words of the client's content, not that the connection failed. The server counts the
 # decline by its reason, and nothing else.
-start_server refused 1 "$(content_dir skewed)"
+start_server declined 1 "$(content_dir skewed)"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player refused)" --ticks 10 "$server_addr" > "$run_dir/client-refused.log" 2>&1
+timeout 60 $runner "$client" --content "$shipped" --player "$(player declined)" --ticks 10 "$server_addr" > "$run_dir/client-declined.log" 2>&1
 status=$?
 set -e
-[ "$status" -eq 1 ] || { echo "FAIL: a refused join ended with status $status, not 1" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^refused: .*content packs differ' \
-    || { echo "FAIL: the client was not told why it was refused:" >&2; cat "$run_dir/client-refused.log" >&2; exit 1; }
+[ "$status" -eq 1 ] || { echo "FAIL: a declined join ended with status $status, not 1" >&2; exit 1; }
+tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^declined: .*content packs differ' \
+    || { echo "FAIL: the client was not told why it was declined:" >&2; cat "$run_dir/client-declined.log" >&2; exit 1; }
 stop_server 1 0 1 0
 grep -q '^declined by reason: .* structural 1 ' "$server_log" \
     || { echo "FAIL: the server did not count the structural decline:" >&2; cat "$server_log" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-refused.log" | grep -q '^server: build .*, packs .*skelly.skewed' \
-    || { echo "FAIL: the client did not say which server refused it:" >&2; exit 1; }
-echo "ok: refused join"
+tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^server: build .*, packs .*skelly.skewed' \
+    || { echo "FAIL: the client did not say which server declined it:" >&2; exit 1; }
+echo "ok: declined join"
 
 # Another server on the address of one the player trusted, with a key of its own: the client must
 # refuse it before joining, and tell the player both keys, in the very text each server's log gives
@@ -141,7 +142,7 @@ echo "ok: refused join"
 start_server changed 1 "$shipped" "$trusted_addr"
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
+timeout 60 $runner "$client" --content "$shipped" --player "$(player clean)" --ticks 10 "$server_addr" > "$run_dir/client-changed.log" 2>&1
 status=$?
 set -e
 kill "$server_pid"
@@ -162,7 +163,7 @@ if [ "$variant" != windows ]; then
     cp "$(player clean)/player.key" "$exposed/player.key"
     chmod 644 "$exposed/player.key"
     set +e
-    timeout 60 "$client" --content "$shipped" --identity "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
+    timeout 60 "$client" --content "$shipped" --player "$exposed" --ticks 10 "$trusted_addr" > "$run_dir/client-exposed.log" 2>&1
     status=$?
     set -e
     [ "$status" -ne 0 ] || { echo "FAIL: a client with an exposed key ended well" >&2; exit 1; }
@@ -181,7 +182,7 @@ start_server abrupt 3 "$(content_dir scenario)"
 # The crash must end the process abnormally and leave a record.
 set +e
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
+timeout 60 $runner "$client" --content "$shipped" --player "$(player crash)" --crash-log "$crash_log" --crash-test "$server_addr" > /dev/null 2>&1
 status=$?
 set -e
 [ "$status" -ne 0 ] || { echo "FAIL: the crash test exited cleanly" >&2; exit 1; }
@@ -191,7 +192,7 @@ echo "ok: crash log"
 # A client that never says goodbye and never gets to write a report.
 killed_log=$run_dir/client-killed.log
 # shellcheck disable=SC2086
-timeout 60 $runner "$client" --content "$shipped" --identity "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
+timeout 60 $runner "$client" --content "$shipped" --player "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
 killed_pid=$!
 for _ in $(seq 100); do
     tr -d '\r' < "$killed_log" | grep -q '^joined' && break

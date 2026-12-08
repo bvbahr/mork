@@ -97,7 +97,7 @@ static struct {
     uint64_t frame_start_ns;
     int frames_after_done;
     bool shot_failed;
-    bool core_refused;
+    bool core_failed;
 } app;
 
 /* The world's target, terrain and camera, when this backend can draw them. False, after saying why,
@@ -131,7 +131,7 @@ static void init(void)
     }
     HostFailure failure;
     if (!host_open(&app.host, &app.options, &app.settings, &failure)) {
-        ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.identity_dir);
+        ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.player_dir);
         return;
     }
     if (!open_world()) {
@@ -203,8 +203,8 @@ static void draw_crosshair(void)
 }
 
 /* The camera in the player's eyes once the player has taken the keys, which keep it there; until
-   then where its path is: it holds the first view until every chunk is in, then flies. Sets
-   `*ended` to the view whose hold ends with this frame, or to -1. The lens is the path's, set
+   then where its path is: it holds the first viewpoint until every chunk is in, then flies.
+   Sets `*ended` to the viewpoint whose hold ends with this frame, or to -1. The lens is the path's, set
    before the keys were first taken. */
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
@@ -275,7 +275,7 @@ static bool play_step(MorkCore *core, const MorkView *view)
     if (!playing(view)) {
         dig_rest(&app.dig);
     } else if (!dig_step(&app.dig, &app.walk, core, view, &app.settings)) {
-        fprintf(stderr, "the core refused the player's aim\n");
+        fprintf(stderr, "the core gave an error for the player's aim\n");
         return false;
     }
     return walk_step(&app.walk, core, view, (float)sapp_frame_duration());
@@ -331,24 +331,25 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
     }
 }
 
-/* The world as view `view` shows it, saved as that view's shot. */
-static bool save_view_shot(int32_t view)
+/* The world as viewpoint `viewpoint` shows it, saved as that viewpoint's shot. */
+static bool save_viewpoint_shot(int32_t viewpoint)
 {
     if (!terrain_culled_for(&app.terrain, &app.camera, world_aspect())) {
-        fprintf(stderr, "the shot of view %s has its terrain culled for another camera\n",
-                app.settings.view.views[view].name);
+        fprintf(stderr, "the shot of viewpoint %s has its terrain culled for another camera\n",
+                app.settings.view.viewpoints[viewpoint].name);
         return false;
     }
     char path[SHOT_PATH_CAPACITY];
-    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.view_shots_dir,
-                           app.settings.view.views[view].name);
+    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.viewpoint_shots_dir,
+                           app.settings.view.viewpoints[viewpoint].name);
     if (written < 0 || (size_t)written >= sizeof path
         || !shot_save_image(path, app.target.colour, app.target.width, app.target.height)) {
-        fprintf(stderr, "the shot of view %s failed\n", app.settings.view.views[view].name);
+        fprintf(stderr, "the shot of viewpoint %s failed\n", app.settings.view.viewpoints[viewpoint].name);
         return false;
     }
-    printf("shot: view %s, %" PRIu32 " runs of %d quads drawn, session %s\n", app.settings.view.views[view].name,
-           app.terrain.drawn_count, MORK_RUN_QUADS, app.visit.stage == VISIT_LISTEN ? "held" : "ended");
+    printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, session %s\n",
+           app.settings.view.viewpoints[viewpoint].name, app.terrain.drawn_count, MORK_RUN_QUADS,
+           app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     return true;
 }
 
@@ -367,16 +368,16 @@ static bool save_ui_shot(void)
     return true;
 }
 
-/* Whether the client has shown all it was asked to: the visit, and every view when their shots are
-   wanted and the visit came to them; or why it did not start, when it did not. */
+/* Whether the client has shown all it was asked to: the visit, and every viewpoint when their
+   shots are wanted and the visit came to them; or why it did not start, when it did not. */
 static bool shown(void)
 {
     if (app.host.core == nullptr) {
         return ui_window_settled(&app.ui);
     }
-    bool views_flown = app.options.view_shots_dir == nullptr || !app.world || !app.visit.ok
-                    || camera_path_done(&app.path);
-    return visit_done(&app.visit) && views_flown && ui_window_settled(&app.ui);
+    bool viewpoints_flown = app.options.viewpoint_shots_dir == nullptr || !app.world || !app.visit.ok
+                         || camera_path_done(&app.path);
+    return visit_done(&app.visit) && viewpoints_flown && ui_window_settled(&app.ui);
 }
 
 /* What the player asked for through the UI. */
@@ -427,11 +428,11 @@ static void event(const sapp_event *event)
     dig_event(event);
 }
 
-/* The shots the command line asked for that this frame shows: the view whose hold ended with it,
+/* The shots the command line asked for that this frame shows: the viewpoint whose hold ended with it,
    or -1, the UI's screen as a click presses its button, and the last frame, once all is shown. */
-static void take_shots(int32_t view_ended)
+static void take_shots(int32_t viewpoint_ended)
 {
-    if (view_ended >= 0 && app.options.view_shots_dir != nullptr && !save_view_shot(view_ended)) {
+    if (viewpoint_ended >= 0 && app.options.viewpoint_shots_dir != nullptr && !save_viewpoint_shot(viewpoint_ended)) {
         app.shot_failed = true;
         sapp_request_quit();
     }
@@ -495,8 +496,8 @@ static void frame(void)
     MorkResult pumped = mork_core_pump(core);
     const MorkView *view = mork_core_view(core);
     if (pumped != MorkResult_Ok || view == nullptr) {
-        fprintf(stderr, "the core refused a frame (result %u)\n", (unsigned)pumped);
-        app.core_refused = true;
+        fprintf(stderr, "the core gave an error for a frame (result %u)\n", (unsigned)pumped);
+        app.core_failed = true;
         sapp_request_quit();
         return;
     }
@@ -504,7 +505,7 @@ static void frame(void)
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
-        app.core_refused = true;
+        app.core_failed = true;
         sapp_request_quit();
         return;
     }
@@ -514,10 +515,10 @@ static void frame(void)
     if (gpu_timer_begin(&gpu)) {
         report_gpu(core, &gpu);
     }
-    int32_t view_ended = -1;
-    if (app.world && !place_camera(view, &view_ended)) {
-        fprintf(stderr, "the core refused the camera's position\n");
-        app.core_refused = true;
+    int32_t viewpoint_ended = -1;
+    if (app.world && !place_camera(view, &viewpoint_ended)) {
+        fprintf(stderr, "the core gave an error for the camera's position\n");
+        app.core_failed = true;
         sapp_request_quit();
     }
     if (app.world) {
@@ -539,7 +540,7 @@ static void frame(void)
     sg_end_pass();
     gpu_span_begin(GPU_SPAN_FRAME);
     if (app.world && !upload_world(core)) {
-        app.core_refused = true;
+        app.core_failed = true;
         sapp_request_quit();
     }
     CpuScope draw = cpu_scope_begin();
@@ -565,7 +566,7 @@ static void frame(void)
     gpu_span_end(GPU_SPAN_FRAME);
     gpu_timer_end();
 
-    take_shots(view_ended);
+    take_shots(viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
 }
@@ -574,7 +575,7 @@ static void cleanup(void)
 {
     bool not_started = app.host.core == nullptr;
     bool failed = not_started || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
-               || app.core_refused || app.actors_failed || app.world_failed || app.ui_failed;
+               || app.core_failed || app.actors_failed || app.world_failed || app.ui_failed;
     /* Shut down first, so that the frames whose results were never read count as untimed. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr) {

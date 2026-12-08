@@ -2,7 +2,7 @@
 //! player proved it holds (D-PGXHPDFUMPM7NPDX). A character outlives its sessions: a player who
 //! joins again takes up where it left. The table is part of the server's block, so it cannot grow:
 //! a player new to a server whose table is full takes the place of the least played character that
-//! no seat plays and that has not been played long enough to be kept for good, and is refused when
+//! no seat plays and that has not been played long enough to be kept for good, and is declined when
 //! there is none. Keys cost nothing to make, so without that, keys that join once and go would
 //! fill the table and lock every new player out. What each character keeps is plain data, apart
 //! from which seat plays it, so that saving the table is writing it out.

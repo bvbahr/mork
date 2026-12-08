@@ -60,7 +60,7 @@ static float wrap_angle(float radians)
 static bool check(MorkResult result, const char *what)
 {
     if (result != MorkResult_Ok) {
-        fprintf(stderr, "crowd: the core refused %s (result %u)\n", what, (unsigned)result);
+        fprintf(stderr, "crowd: the core gave an error for %s (result %u)\n", what, (unsigned)result);
         return false;
     }
     return true;
@@ -163,8 +163,8 @@ bool crowd_script(Crowd *crowd, float dt)
     for (uint32_t i = 0; i < crowd->count; i++) {
         const CrowdActor *actor = &crowd->actors[i];
         float heading = wrap_angle(actor->heading + actor->turn_rate * (float)next);
-        if (!check(mork_core_actor_set_locomotion(core, actor->handle, actor->speed, heading, actor->attack_every > 0),
-                   "a locomotion")) {
+        uint8_t chasing = actor->attack_every > 0 ? 1 : 0;
+        if (!check(mork_core_actor_set_locomotion(core, actor->handle, actor->speed, heading, chasing), "a locomotion")) {
             return false;
         }
         double from = now + actor->phase;

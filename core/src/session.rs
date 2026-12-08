@@ -1,5 +1,5 @@
-//! A session's world, living in the block the client lends (D-AHGQ7ATNXARUGNTS). Layout, each
-//! region 64-byte aligned:
+//! A session's world, living in the session block the client lends (D-AHGQ7ATNXARUGNTS). Layout,
+//! each region 64-byte aligned:
 //! - the `Session` header;
 //! - one `SlotHeader` per chunk slot, then one chunk payload per slot, `VoxelWidth::chunk_bytes()`
 //!   long;
@@ -27,7 +27,7 @@
 //!   retired mesh's pages back.
 //! - The thread roles are types: `ApiSide` for the one API thread, `WorkerSide` for the workers.
 
-// Slot payloads are raw memory in the client's block, shared with the workers.
+// Slot payloads are raw memory in the session block, shared with the workers.
 #![allow(unsafe_code)]
 
 use std::mem::size_of;

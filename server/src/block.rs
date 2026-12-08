@@ -1,5 +1,5 @@
 //! The server's block: everything its content's capacities size, allocated once before the server
-//! starts and never grown (D-PSG42SGCEEZ762OS). Running out of any table is a refusal. What the
+//! starts and never grown (D-PSG42SGCEEZ762OS). A table that runs out is full and rejects. What the
 //! block leaves out is named: the async runtime's and the transport's own heap, which the network
 //! tasks live on, and the stacks of the threads.
 
@@ -27,7 +27,7 @@ pub(crate) struct Shared {
     pub(crate) lanes: Box<[Lane]>,
     /// One for each join that may be waiting for the sim's answer at once.
     pub(crate) gates: Box<[Gate]>,
-    /// A place for each gate: a join that waits for one is not refused for want of a seat, since
+    /// A place for each gate: a join that waits for one is not declined for want of a seat, since
     /// the gates are not seats.
     pub(crate) joining: Semaphore,
     /// Where edits and reads of the edited chunks wait for the sim.
@@ -206,7 +206,7 @@ mod tests {
         ("answers_in_flight", |content| content.capacity.answers_in_flight += 1),
         ("operator_requests", |content| content.capacity.operator_requests += 1),
         ("max_edited_chunks", |content| content.world.max_edited_chunks += 1),
-        ("view", |content| content.world.view_horizontal_m += CHUNK_EDGE_METRES),
+        ("view_distance", |content| content.world.view_distance_horizontal_m += CHUNK_EDGE_METRES),
         ("generation_threads", |content| content.world.generation_threads += 1),
     ];
 

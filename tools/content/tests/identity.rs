@@ -23,7 +23,7 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("walk_speed", "{ 'actors.json': { kinds: { 'mork.test:player': { habitus: { walk_speed: 6.0 } } } } }"),
         ("eye_height", "{ 'actors.json': { kinds: { 'mork.test:crawler': { habitus: { eye_height: 0.7 } } } } }"),
         ("player", "{ 'actors.json': { player: 'mork.test:crawler' } }"),
-        // A kind's model is its look (D-4LRBHAGACUTIZZP6).
+        // A kind's model is tuning (D-4LRBHAGACUTIZZP6).
         ("model", "{ 'actors.json': { kinds: { 'mork.test:player': { model: 'skelly.bestiary/bogling' } } } }"),
         ("emission", "{ 'blocks.json': { 'mork.test:lamp': { emission: 13 } } }"),
         ("solid", "{ 'blocks.json': { 'mork.test:glass': { solid: false } } }"),
