@@ -85,7 +85,7 @@ Done when: a view walking a straight line holds its footprint, with no allocatio
 ### 6a3. sky — the skylight summary has an authority (after reshape)
 The server keeps versioned column heights and replicates summaries and deltas (D-DN5S2O3ILYK6OQWP); the replica
 relights what they change.
-Done when: a scenario test shows a roof built above the interest volume darkening the client.
+Done when: a scenario test shows a roof built above the held volume darkening the client.
 
 ### 6b. walk — actors, input and server movement [1] (after 3 and 4)
 Players are posed actors under the same rules as every actor (D-PEN2IMC2LDAPWBO2). Movement is a tick-stepped

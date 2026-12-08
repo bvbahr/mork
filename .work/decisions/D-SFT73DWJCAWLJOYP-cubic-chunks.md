@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-12-04
 read_if:
-  - you touch chunk layout, streaming, interest areas, meshing or lighting
+  - you touch chunk layout, streaming, the view distance, meshing or lighting
 refs:
   - core/src/world/coords.rs
 ---

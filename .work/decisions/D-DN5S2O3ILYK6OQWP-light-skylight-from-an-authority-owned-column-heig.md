@@ -4,7 +4,7 @@ date: 2026-12-04
 read_if:
   - you change how light is computed, replicated or rendered
   - you add perception or stealth that depends on light
-  - you edit terrain above a client's interest volume
+  - you edit terrain above a client's held volume
   - you apply a block edit on the server
   - you add a replicated subject
 refs:
@@ -24,7 +24,7 @@ Cubic chunks bound what a client holds vertically, yet sky light depends on ever
 - Night is black without light and moonlit blue under open sky.
 
 ## Why
-- A roof far above a client's interest volume must still darken it. The summary reaches every replica at about 1 byte per column and a 5–6 byte delta per change, where replicating the voxels above would cost the whole column.
+- A roof far above a client's held volume must still darken it. The summary reaches every replica at about 1 byte per column and a 5–6 byte delta per change, where replicating the voxels above would cost the whole column.
 - Making the authority the only writer keeps replicas deterministic: light rebuilt from scratch equals light kept incrementally, under random edits and streaming orders.
 - One model in the core, shared by server and client, keeps perception and picture from drifting apart; the check makes drift a test failure instead of a bug report.
 - Brighter-than-sim is tolerated because filtering and edges brighten a little; darker would let the picture hide what the game exposes.
