@@ -51,28 +51,28 @@ Worker applies the owner's two calls, CI, merge; then finalize this task and sli
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a changed key stays a refusal; forgetting is a separate screen reached from it, never a one-click accept
-- [ ] decision: a key is made under the known-servers lock and placed by rename; a folder that cannot keep it private is refused, not worked around
-- [ ] decision: init says why it refused through a reason buffer, as settings loading does
-- [ ] learning: a windowed client that only joins quits only when given --shot; without it a test hangs to its timeout
-- [ ] learning: --ui-shots names each shot after the stage on screen, so a before and an after need their own stages
+- [x] decision: a changed key stays a refusal; forgetting is a separate screen reached from it, never a one-click accept (D-PGXHPDFUMPM7NPDX)
+- [x] decision: a key is made under the known-servers lock and placed by rename; a folder that cannot keep it private is refused, not worked around (D-K6VWB3WR6NTYIPVN)
+- [x] decision: init says why it refused through a reason buffer, as settings loading does (D-4SQBHPR4NLSROU5T)
+- [x] learning: a windowed client that only joins quits only when given --shot; without it a test hangs to its timeout (L-YRNJK3TXR3K7JSKU)
+- [x] learning: --ui-shots names each shot after the stage on screen, so a before and an after need their own stages (L-G43VZPUGZADF4NJD)
 - [x] backlog: startup errors such as an unusable key reach only stderr, never the screen (fixed at 40d32ec)
 - [x] backlog: on Windows, is_directory (GetFileAttributesA) and the command-line arguments are still ANSI (fixed at 0fbd47c)
-- [ ] backlog: KeyError::NotPrivate has no test; it needs a filesystem without Unix modes
+- [x] backlog: KeyError::NotPrivate has no test; it needs a filesystem without Unix modes (B-YPEDUSCGI6GHPFOL)
 - [x] backlog: forgetting a server does blocking file I/O on the API thread (fixed: forget runs on the runtime)
-- [ ] perf: no cost to a join; the gate gains one wake when a join is put back; forgetting is a rare small write, on the runtime
-- [ ] decision: forget is a runtime command whose result comes back through the view, like pin and judge
-- [ ] decision: every C API call that takes why writes it on every return, an empty string on success
-- [ ] decision: the client's platform layer is UTF-8 throughout and meets Windows only through the wide calls
-- [ ] learning: wine resets APPDATA, so a test sets it inside wine cmd /c
-- [ ] learning: env.sh sourced from sh -c derives another build folder, since the build id hashes the checkout path
-- [ ] backlog: the wine APPDATA scenario is opt-in, so CI does not run it
+- [x] perf: no cost to a join; the gate gains one wake when a join is put back; forgetting is a rare small write, on the runtime (closing commit)
+- [x] decision: forget is a runtime command whose result comes back through the view, like pin and judge (D-2RXZUNKFSYXHM7PG)
+- [x] decision: every C API call that takes why writes it on every return, an empty string on success (D-4SQBHPR4NLSROU5T)
+- [x] decision: the client's platform layer is UTF-8 throughout and meets Windows only through the wide calls (D-CSBQZ7QMHLKMANLS)
+- [x] learning: wine resets APPDATA, so a test sets it inside wine cmd /c (L-S4C73MZL6PXGSMAZ)
+- [x] learning: env.sh sourced from sh -c derives another build folder, since the build id hashes the checkout path (L-VZFRS2LFXK5QTIMU)
+- [x] backlog: the wine APPDATA scenario is opt-in, so CI does not run it (noted on B-62X67LUUJ2HQHUJN)
 - [x] backlog: client-test.sh reads client-killed.log before the backgrounded client creates it (harmless cannot-open line) (noted on B-J4DBWMZU4UB7D243)
-- [ ] decision: a forget waiting on the player's files has the join's deadline and shows a forgetting screen with no button
-- [ ] learning: capi's c_api tests need a process each (nextest) now that their lock is gone
-- [ ] backlog: no automated test of a forget that runs out of time (30 s)
-- [ ] backlog: crash handlers now install before the window and GL context; a driver installing its own at context creation would override them (none known)
-- [ ] backlog: mork_core_init gives one result for every unusable key (readable by others, damaged, a folder that cannot keep it private); finer results would let content word each case
+- [x] decision: a forget waiting on the player's files has the join's deadline and shows a forgetting screen with no button (D-2RXZUNKFSYXHM7PG)
+- [x] learning: capi's c_api tests need a process each (nextest) now that their lock is gone (already D-LBWFFPODJ6TRMWGB)
+- [x] backlog: no automated test of a forget that runs out of time (30 s) (B-YPEDUSCGI6GHPFOL)
+- [x] backlog: crash handlers now install before the window and GL context; a driver installing its own at context creation would override them (none known) (noted on B-OYVBBPOAE3MX4GN2)
+- [x] backlog: mork_core_init gives one result for every unusable key (readable by others, damaged, a folder that cannot keep it private); finer results would let content word each case (B-3AB3WB76CQYZ3UPO)
 
 ## Log
 - 2026-12-07 initialized
