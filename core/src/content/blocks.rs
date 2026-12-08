@@ -74,7 +74,7 @@ impl Content for BlocksContent {
 impl Identified for BlocksContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         // The names, which number the blocks, and whether each stops light, which is where sky
-        // light starts and so what a saved column means.
+        // light starts and so what a column's heights mean, as a save is to keep them.
         for (name, block) in self.in_id_order() {
             let BlockContent { opaque, emission: _, solid: _, colour: _ } = block;
             into.text(name);

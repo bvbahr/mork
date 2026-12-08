@@ -72,6 +72,7 @@ fn percentile_of(counts: impl Iterator<Item = u64>, count: u64, max_micros: u64,
     if count == 0 {
         return (0, 0);
     }
+    // A count of samples is far below 2^53, exact in an f64, and its share is between 0 and it.
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let wanted = ((count as f64 * fraction.clamp(0.0, 1.0)).ceil() as u64).max(1);
     let mut seen = 0;

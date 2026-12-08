@@ -5,8 +5,8 @@
 //! datagram or a mismatched hash, ends in the same repair (D-X64KZJS6PXJEYSZI).
 //!
 //! A held chunk is drawn from a mesh of it lit by its neighbourhood (D-DN5S2O3ILYK6OQWP): it is
-//! meshed once it and each of its 26 neighbours is held or not wanted, and the tops of its nine
-//! chunk columns are known, and again whenever any of them changes, since light reaches across.
+//! meshed once it and each of its 26 neighbours is held, refused or not wanted, and the tops of its
+//! nine chunk columns are known, and again whenever any of them changes, since light reaches across.
 //! A mesh job reads its neighbours' slots, so a slot it reads is pinned: a chunk replaced under it
 //! gives its slot back only when the last job reading it is done.
 //!
@@ -18,7 +18,7 @@
 //!
 //! What the client holds of the world is its held volume, and no more: a chunk it lets go gives its
 //! slot, its mesh pages and its part in the columns back, and the server is told, so that it
-//! follows the chunk no longer (B-A5F2GN3MT54BPDXG). A job under way for something let go is an
+//! follows the chunk no longer. A job under way for something let go is an
 //! orphan: it is told not to bother, and its completion only gives back what it held. The held
 //! volume follows where the client looks from: the chunks around that are wanted nearest first, and
 //! when there is no room for one, the chunk farthest outside the view distance is let go. Room
@@ -242,7 +242,7 @@ enum Fetch {
     /// The answer did not come out as the state it named: the next digest of the column says to ask
     /// again, so a server at fault is not asked in a tight loop.
     Failed,
-    /// The server will not serve this column; its tops are the seed's.
+    /// The server will not serve this column; it is taken as open sky.
     Refused,
 }
 
@@ -1843,6 +1843,7 @@ mod tests {
         blocks
     }
 
+    // The session lives in a block the test allocates, as the client lends it one.
     #[allow(unsafe_code)]
     fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let world = crate::content::tests_support::test_world();
@@ -2528,6 +2529,7 @@ mod tests {
 
     /// The quads of the chunk at `ORIGIN` as its drawn mesh's pages hold them, once no mesh of it
     /// is being made, with the level it is drawn at; each page's header is checked against them.
+    // The pages are raw memory in the session block, read as the client's GPU mirror reads them.
     #[allow(unsafe_code)]
     fn drawn_quads(replica: &Replica) -> Option<(u8, u32, Vec<Quad>)> {
         let drawing = replica.tables.entries[replica.entry_of(ORIGIN)?].drawing;

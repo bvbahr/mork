@@ -157,7 +157,8 @@ impl Actor {
     fn advance(&mut self, kind: &Kind<'_>, dt: f64) {
         let travelled = self.speed * dt;
         let step = [(self.heading.sin() * travelled) as f32, 0.0, (self.heading.cos() * travelled) as f32];
-        // A step the position cannot take, at the world's edge, leaves the actor where it stands.
+        // A step the position cannot take, past the world's edge or longer than one move may be,
+        // leaves the actor where it stands.
         if let Some(moved) = self.position.moved(step) {
             self.position = moved;
         }
@@ -184,7 +185,8 @@ impl Actor {
 /// those same rigs.
 pub struct Table<'a> {
     slots: &'a mut [Slot],
-    /// Free slots, popped from `free_count - 1` down, so the lowest slot goes first.
+    /// Free slots, popped from `free_count - 1` down: the lowest goes first from a new table, and
+    /// the last freed after.
     free: &'a mut [u32],
     free_count: usize,
     pumps: u64,
@@ -332,7 +334,8 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
-    /// Starts an attack that hits after `windup_seconds`; one already under way starts over.
+    /// Starts an attack that hits after `windup_seconds`, or at its clip's `hit_at` when that is
+    /// sooner (`compose::attack_clip_time`); one already under way starts over.
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
         if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
             return Err(ActorError::BadArgument);

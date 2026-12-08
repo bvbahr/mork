@@ -6,7 +6,7 @@
 //!
 //! A corner's light is the brightest of the open voxels in front of the face around that corner,
 //! never their average. Every corner of a face is so at least as bright as the voxel in front of
-//! it, which is where the sim reads the face's light, and so is any blend of the corners: a face
+//! it, which is where the sim is to read the face's light, and so is any blend of the corners: a face
 //! is never drawn darker than the sim (D-DN5S2O3ILYK6OQWP).
 
 use std::ops::Range;

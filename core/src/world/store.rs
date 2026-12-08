@@ -1,7 +1,8 @@
 //! The authority's chunk store (D-XKHGXTMKAA3T5NQO). Chunks nobody edited are not stored: they are
 //! the terrain seed. A chunk once edited is stored whole, with a version that rises on every edit
 //! and the hash of its blocks, in buffers allocated when the store is made (D-PSG42SGCEEZ762OS).
-//! The store is the sim thread's alone: it takes the generator it edits with, and never allocates.
+//! The store is the sim thread's alone: an edit takes how to make the unedited chunk, and it never
+//! allocates.
 
 use std::cell::RefCell;
 

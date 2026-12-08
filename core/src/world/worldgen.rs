@@ -15,7 +15,7 @@ use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_
 use super::light::{ColumnTops, NO_TOP};
 
 /// Which terrain this code makes from a seed. A server and a client that differ here disagree on
-/// every untouched chunk, so the handshake declines them and a save records it
+/// every untouched chunk, so the handshake declines them, and a save is to record it
 /// (D-D6P6OYIFXHKOTV7Z). Raise it with every change of the terrain, and so with the value
 /// `worldgen_is_pinned_across_builds` pins.
 pub const WORLDGEN_VERSION: u32 = 1;
@@ -163,7 +163,7 @@ fn noise2(seed: u64, salt: u64, x: i32, z: i32, shift: u32) -> u32 {
     let l = |dx, dz| lattice(seed, salt, cx + dx, 0, cz + dz);
     let a = lerp(l(0, 0), l(1, 0), fx, shift);
     let b = lerp(l(0, 1), l(1, 1), fx, shift);
-    // Three scalings by 1 << shift; u64 keeps the 256-voxel octave exact.
+    // Two scalings by 1 << shift; u64 keeps the 256-voxel octave exact.
     ((u64::from(a) * u64::from((1u32 << shift) - fz) + u64::from(b) * u64::from(fz)) >> (2 * shift)) as u32
 }
 

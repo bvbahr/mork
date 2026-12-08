@@ -9,9 +9,10 @@ pub const AREA: usize = EDGE * EDGE;
 pub const VOLUME: usize = AREA * EDGE;
 const MASK: i32 = EDGE as i32 - 1;
 
-/// A voxel's edge in metres, skelly's block size (D-IBHNQ4KHH6FS5FEP): the scale the actor rigs
-/// are authored at, and the one fact every conversion between voxels and metres rests on.
+/// Voxels to a metre: the one fact every conversion between voxels and metres rests on.
 pub const VOXELS_PER_METRE: u32 = 2;
+/// A voxel's edge in metres, skelly's block size (D-IBHNQ4KHH6FS5FEP): the scale the actor rigs
+/// are authored at.
 #[allow(clippy::cast_precision_loss)] // 2
 pub const VOXEL_METRES: f32 = 1.0 / VOXELS_PER_METRE as f32;
 

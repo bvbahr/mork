@@ -21,16 +21,16 @@ In: the checklist below, each fixed after checking it against the code, or noted
 
 Dead ids in code and docs (no comment or doc may cite an id that does not exist; scan for them at the end):
 - [ ] `client/src/world_target.h`: B-AZKRGORUVKFAE62N (deleted; world_target.c implements it): drop.
-- [ ] `core/src/session.rs:12`: B-O4KT (deleted): drop.
+- [x] `core/src/session.rs:12`: B-O4KT (deleted): drop. Done: Dropped.
 - [ ] `server/src/residency.rs:2`: B-TNUS: cite B-ZD6EKICRGMLAYAMH, which absorbed it.
 - [ ] `server/tests/allocation.rs:5`: B-QT3V, and `:6`: B-KW4EBVR2F5X5OMTY: cite B-7YKVF46JR7RUJEPJ, which absorbed both.
 - [ ] R1 C1: `PILLARS.md:67` and `server/src/lib.rs:1` cite D-GB2UEMPM6DXPL7LQ: cite D-B55FU43Y54ZJ5EEM. `capi/src/lib.rs:3-4`'s single-player-links-the-server sentence goes.
 - [ ] R1 C2: B-A5F2 at `core/src/replica.rs:21` and `server/tests/interest.rs:1`: drop. B-OTZW at `client/src/luau_env.h:9`: repoint to B-PLGINX3NRFRHNRW2 or drop. U-JYAHWXOWSI7GPI4P at `scripts/ui-screen.sh:5`: cite D-CBCY4M2MH23FPM7A.
 
 Comments that say what a decision does not (R2 part 1):
-- [ ] `core/src/content/mod.rs:3-4`: "a server running inside the client (single-player)"; D-B55FU43Y54ZJ5EEM makes it a child process (R2 D1 is the same).
-- [ ] `core/src/content/actors.rs:148-149`: cites D-4LRBHAGACUTIZZP6 for a kind's model and habitus being tuning; cite D-X2RP3UPR2HQ62XAI.
-- [ ] `core/src/content/server.rs:139-141`: cites D-NQZOY45L24TQMRQ7 for "held from tick T plus load_ticks"; cite D-EPAZAW7B2F6GAWUE.
+- [x] `core/src/content/mod.rs:3-4`: "a server running inside the client (single-player)"; D-B55FU43Y54ZJ5EEM makes it a child process (R2 D1 is the same). Done: Single-player is named as the client's child process (D-B55F), in the future tense: survival-loop builds it.
+- [x] `core/src/content/actors.rs:148-149`: cites D-4LRBHAGACUTIZZP6 for a kind's model and habitus being tuning; cite D-X2RP3UPR2HQ62XAI. Done: Cites D-X2RP.
+- [x] `core/src/content/server.rs:139-141`: cites D-NQZOY45L24TQMRQ7 for "held from tick T plus load_ticks"; cite D-EPAZAW7B2F6GAWUE. Done: Cites D-EPAZ.
 
 Top-level docs, CI and scripts:
 - [x] R1 C4: `.github/workflows/ci.yml:4` "anything else arrives as a pull request": a branch is run by dispatch. The trigger itself is B-F6YTIXB3WYRK4P3T, not this task. Done: "a branch is run by dispatch"; the trigger stays B-F6YT's.
@@ -46,17 +46,17 @@ Top-level docs, CI and scripts:
 - [x] R2 B4: `mise-tasks/prerequisites.tsv:32`: Xvfb also serves the suite's window steps.
 
 Intent written as present fact (R1 B):
-- [ ] B1: `core/src/world/light.rs:8-9`, `mesh.rs:8-10`: nothing on the server reads light yet.
+- [x] B1: `core/src/world/light.rs:8-9`, `mesh.rs:8-10`: nothing on the server reads light yet. Done: "once it reads light"; mesh.rs: where the sim "is to" read it.
 - [ ] B2: `core/src/world/codec.rs:3`, `worldgen.rs:16`, `core/src/identity.rs:38`, and (R2 D7) `core/src/content/blocks.rs:76-77`, `tools/content/tests/identity.rs:2,47`: no save and no content cache exist yet.
 - [ ] B3: `server/src/server.rs:51-53`: nothing reads the secret seed.
 - [ ] B4: `capi/src/state.rs:469-470`: MorkView.trust's doc against trust(); the code side is B-FVALZ2VEDEBN2Q7K.
 - [ ] B5: `client/src/launch.h:52-53` and launch.c's usage: `--crash-test` is the headless client's.
 
 Comments, core:
-- [ ] R1 E1 `core/src/replica.rs:240`; E2 `core/src/session.rs:921-922`; E3 `protocol.rs:24-26`; E4 `core/src/protocol.rs:266-267`, `core/src/net/server.rs:86-87`; E5 `core/src/net/server.rs:220-222`; E6 `net/client.rs:283,294`; E7 `world/store.rs:4`; E8 `actors/rigs.rs:12`; E9 `actors/compose.rs:16`, `layers.rs:13-14`.
+- [x] R1 E1 `core/src/replica.rs:240`; E2 `core/src/session.rs:921-922`; E3 `protocol.rs:24-26`; E4 `core/src/protocol.rs:266-267`, `core/src/net/server.rs:86-87`; E5 `core/src/net/server.rs:220-222`; E6 `net/client.rs:283,294`; E7 `world/store.rs:4`; E8 `actors/rigs.rs:12`; E9 `actors/compose.rs:16`, `layers.rs:13-14`. Done: E3 cues `Tag::trailing_len` instead of listing; E4 names the server's decline at a join it has no seat for; E9's id is the spawn seed (and layers.rs's phase_for).
 - [ ] R1 E10 `core/src/world/worldgen.rs:165`; E11 `core/src/world/light.rs:332`; E12 `core/src/movement.rs:324`; E13 `core/src/net/server.rs:98-99,139`; E14 `net/mod.rs:1-2`; E15 `workers.rs:8-9`; E16 `shared.rs:75-76`; E17 `world/coords.rs:12-14`; E18 `world/light.rs:188-189`; E19 `inbox.rs:1-3`; E20 `actors/table.rs:335`, `compose.rs:75`, `capi/src/ffi.rs:653`.
-- [ ] R1 E21 (low): `actors/table.rs:187,160`; `actors/rig.rs:420`; `core/src/protocol.rs:107-108` (was :82); `protocol.rs:3-6`; `replica.rs:7-9`; `world/table.rs:1-3`; `core/src/content/habitus.rs:65` (was content.rs:312-313). Its replica.rs:1176 is rewritten: drop it.
-- [ ] R2 D2 `core/src/content/server.rs:155-157` (least subscriptions is nine with the kept ring); D3 `server.rs:436` (259 by 259); D4 `client.rs:376` (131 by 131 by 13); D5 `client.rs:19-21` (15925 with the ring); D6 `server.rs:77` (MAX_QUEUE_DEPTH's own reason).
+- [x] R1 E21 (low): `actors/table.rs:187,160`; `actors/rig.rs:420`; `core/src/protocol.rs:107-108` (was :82); `protocol.rs:3-6`; `replica.rs:7-9`; `world/table.rs:1-3`; `core/src/content/habitus.rs:65` (was content.rs:312-313). Its replica.rs:1176 is rewritten: drop it. Done: table.rs:160 the step's other refusal (longer than a move); :187 lowest first only from a new table; rig.rs:420's message (at most one, exactly one when it does not loop); protocol.rs steps a metre, and its control-stream list (column wants, refusals); replica.rs:7-9 adds refused neighbours; world/table.rs names the sim's hold; habitus.rs:65's reason no longer claims a tick.
+- [x] R2 D2 `core/src/content/server.rs:155-157` (least subscriptions is nine with the kept ring); D3 `server.rs:436` (259 by 259); D4 `client.rs:376` (131 by 131 by 13); D5 `client.rs:19-21` (15925 with the ring); D6 `server.rs:77` (MAX_QUEUE_DEPTH's own reason). Done: D6 states MAX_QUEUE_DEPTH's own reason: each queue is allocated whole at start, some per client.
 
 Comments, server and C API:
 - [ ] R1 F1 `capi/src/ffi.rs:427` and `:19-20`; F2 `capi/src/timings.rs:14`, `capi/src/ffi.rs:989-990`; F3 `server/src/stats.rs:59`; F4 `capi/src/ffi.rs:880-882`; F5 `server/src/stats.rs:43`, `server/tests/world.rs:41-42`; F6 `capi/src/state.rs:439`.

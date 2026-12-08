@@ -1,5 +1,5 @@
 //! QUIC transport shared by the client's runtime and the server. Third-party networking code
-//! (quinn, rustls, tokio) stays behind this module.
+//! (quinn, rustls) stays behind this module; tokio, the runtime it runs on, is its callers' too.
 
 pub mod client;
 pub mod conditioner;

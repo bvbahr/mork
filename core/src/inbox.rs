@@ -1,7 +1,7 @@
-//! Where chunks the server sent whole wait for a worker. The network task writes a chunk into a
-//! free buffer, the API thread hands the buffer to a worker with the job that installs it, and
-//! frees it again once that job is delivered. Buffers live in the process block, so receiving
-//! allocates nothing, and the number of them is how many chunks may be in flight between the
+//! Where chunks and column heights the server sent whole wait for a worker. The network task
+//! writes one into a free buffer, the API thread hands the buffer to a worker with the job that
+//! installs it, and frees it again once that job is delivered. Buffers live in the process block,
+//! so receiving allocates nothing, and the number of them is how many may be in flight between the
 //! network and the workers: when none is free the network task stops reading.
 
 // Buffers are written by one thread and read by another, ordered by the rings that pass their indices.

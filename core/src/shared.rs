@@ -72,8 +72,9 @@ pub enum Event {
         count: u8,
     },
     Actor(ActorWire),
-    /// The server's announcement is in `Shared::announced`, and the join is declined: by the server's
-    /// `Declined`, or by the client's own judgement of what the server announced. The session is over.
+    /// The join is declined: by the server's `Declined`, or by the client's own judgement of what
+    /// the server announced. What it announced is in `Shared::announced`, which is the default when
+    /// the server declined at the hello. The session is over.
     Declined(Decline),
     /// The keys it is about are in `Shared::offered`. `Asked` waits for a `Command::Trust`; the
     /// others end the join, before the client has said anything to the server.
@@ -230,7 +231,8 @@ impl Shared {
         }
     }
 
-    /// Runtime: copies a chunk into the inbox, waiting while the API thread has no buffer to give.
+    /// Runtime: copies a chunk or a column's heights into the inbox, waiting while the API thread
+    /// has no buffer to give.
     pub async fn park(&self, bytes: &[u8]) -> Option<Parcel> {
         loop {
             if bytes.len() > crate::world::codec::MAX_ENCODED_BYTES {

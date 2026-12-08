@@ -72,7 +72,8 @@ pub const MAX_PLAYERS: u32 = 64;
 /// small enough for that to cost the sim nothing worth measuring.
 pub const MAX_CHARACTERS: u32 = 1 << 12;
 
-/// The deepest any one queue of the server's may be, for the same reason.
+/// The deepest any one queue of the server's may be: each is allocated whole at start, some once per
+/// client, so its depth is memory held whether it is used or not.
 pub const MAX_QUEUE_DEPTH: u32 = 1 << 12;
 
 /// The most answers one client may have in flight: each holds a chunk and its encoding.
@@ -136,7 +137,7 @@ pub struct ServerWorldContent {
     pub chunk_loads_per_tick: u32,
     /// The ticks between the sim sending a chunk to be generated and the chunk being held: a chunk
     /// sent at tick T is held from tick T plus this, never sooner and never later, however long
-    /// the threads took (D-NQZOY45L24TQMRQ7). The sim waits for one the threads have not finished
+    /// the threads took (D-EPAZAW7B2F6GAWUE). The sim waits for one the threads have not finished
     /// by then, which it counts, so that what the world is does not depend on how fast they are.
     pub load_ticks: u32,
     /// How far from a player another actor is told to it, in metres.
@@ -152,7 +153,7 @@ impl ServerWorldContent {
 
     /// The chunks a client follows when it sees the whole view distance: a box of chunks around
     /// it, each side reaching as many whole chunks as cover the view distance's metres, and the
-    /// ring it keeps around that. At least one, its own.
+    /// ring it keeps around that. At least nine: its own and the ring around it.
     pub fn max_subscriptions(&self) -> u32 {
         chunks_in_reach(self.view_distance_horizontal_m + KEPT_RING_METRES, self.view_distance_vertical_m)
     }
@@ -431,7 +432,10 @@ mod tests {
         assert!(!checked(world(MAX_EDITED_CHUNKS + 1, 1, 1, 1)));
         assert!(checked(world(1, 0, 1, 1)), "a client may see only the chunk it stands in");
         assert!(!checked(world(1, WORLD_HEIGHT_METRES + 1, 1, 1)));
-        assert!(!checked(world(1, WORLD_HEIGHT_METRES, 1, 1)), "257 by 257 chunks are more than a client follows");
+        assert!(
+            !checked(world(1, WORLD_HEIGHT_METRES, 1, 1)),
+            "259 by 259 chunks, with the ring, are more than a client follows"
+        );
         assert!(!checked(world(1, 1, 0, 1)));
         assert!(!checked(world(1, 1, digests + 1, 1)));
         assert!(!checked(world(1, 1, 1, 0)));

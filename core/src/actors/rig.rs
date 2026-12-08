@@ -417,7 +417,7 @@ fn resolve_pose_clip<'a>(
         (None, None) if clip.looping => 0.0,
         _ => {
             return fail(format!(
-                "clip {name}: a finite clip carries exactly one of durationSimSeconds, durationRealSeconds"
+                "clip {name}: a clip carries at most one of durationSimSeconds, durationRealSeconds, and one that does not loop exactly one"
             ));
         }
     };
