@@ -97,7 +97,7 @@ fn config() -> MorkConfig {
         local: announcement().content,
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
-        remote_easing: MorkRemoteEasing { blend_per_second: 12, carry_ms: 250 },
+        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250 },
         blocks: world().table(),
         worldgen: world().worldgen,
         pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,

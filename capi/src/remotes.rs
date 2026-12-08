@@ -27,10 +27,10 @@ pub struct Easing {
 
 impl Easing {
     pub fn new(easing: MorkRemoteEasing) -> Self {
-        let MorkRemoteEasing { blend_per_second, carry_ms } = easing;
+        let MorkRemoteEasing { blend_per_s, carry_ms } = easing;
         // Small whole numbers of content, exact in an f32.
         #[allow(clippy::cast_precision_loss)]
-        Self { blend_per_second: blend_per_second as f32, carry_seconds: carry_ms as f32 / MS_PER_SECOND as f32 }
+        Self { blend_per_second: blend_per_s as f32, carry_seconds: carry_ms as f32 / MS_PER_SECOND as f32 }
     }
 }
 

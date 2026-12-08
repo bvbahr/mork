@@ -164,12 +164,13 @@ impl ClientWorldContent {
 pub const MS_PER_SECOND: u32 = 1000;
 
 /// The fastest the other players' actors may be eased: past it a frame closes the whole gap.
-const MAX_REMOTE_BLEND_PER_SECOND: u32 = 1000;
+const MAX_REMOTE_BLEND_PER_S: u32 = 1000;
 /// The longest a silent actor may be carried on, in milliseconds.
 const MAX_REMOTE_CARRY_MS: u32 = 5000;
 
-/// How the other players' actors follow the server, as the client draws them. The client hands the
-/// core its content's (`MorkSettings::remote_easing` into `MorkConfig::remote_easing`).
+/// How the other players' actors follow the server, as the client draws them: two values that only
+/// mean something together, so one record, as `MorkPumpLimits` and `MorkHabitus` are. The client
+/// hands the core its content's (`MorkSettings::remote_easing` into `MorkConfig::remote_easing`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -177,7 +178,7 @@ pub struct MorkRemoteEasing {
     /// How fast the actors close on where the server has them, as the whole number of times a
     /// second would close the gap if it were alone: higher follows the server more closely and
     /// shows its steps more, lower is smoother and lags more.
-    pub blend_per_second: u32,
+    pub blend_per_s: u32,
     /// How long, in milliseconds, an actor the server has gone quiet on is carried on at the
     /// velocity it was last told, before it is held where it is: past it the server is gone, or
     /// the actor, and walking on would only walk it through walls.
@@ -188,7 +189,7 @@ impl MorkRemoteEasing {
     /// Fails with the reason when a value is outside what content allows, for the core to hold what
     /// a client hands it to the same bounds as the content it came from.
     pub fn validate(&self) -> Result<(), String> {
-        between("blend_per_second", self.blend_per_second, 1, MAX_REMOTE_BLEND_PER_SECOND)?;
+        between("blend_per_s", self.blend_per_s, 1, MAX_REMOTE_BLEND_PER_S)?;
         between("carry_ms", self.carry_ms, 1, MAX_REMOTE_CARRY_MS)
     }
 }
@@ -359,7 +360,7 @@ mod tests {
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
                            "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
-                           "remote_easing": {{"blend_per_second": 12, "carry_ms": 250}},
+                           "remote_easing": {{"blend_per_s": 12, "carry_ms": 250}},
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
