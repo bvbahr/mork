@@ -658,9 +658,11 @@ pub fn tick_busy(stats: &ServerStats) -> String {
 ///
 /// That clock leaves out the sim's own waits, so they are held apart (owner, 2026-12-08): a wait for
 /// a load the generation threads had not finished when it fell due (`load_overruns`,
-/// `Residency::keep`) is held to none, and no tick may be skipped (`missed_ticks`). A wait for the
-/// desk's lock is held only under that threshold, a tick ending a whole period late, and is short
-/// by construction: `Desk::take` is a `try_lock`, and `Desk::reply` waits only on callers' pushes.
+/// `Residency::keep`) is held to none, and no tick may be skipped (`missed_ticks`). Other waits
+/// have no bound of their own here: the desk's lock when the sim replies (`Desk::reply`; a caller
+/// holds it to put its request in and to look for its reply) and the generation queue's lock when
+/// the sim sends a load (`Jobs::push`); `missed_ticks` catches them only when a tick ends a whole
+/// period late. Taking a desk request never waits: `Desk::take` is a `try_lock`.
 ///
 /// No load overrun is the bound for every scenario, the walkers and the join storms too, as the
 /// threads keep ahead of the loads: the content's loads a tick across its generation threads,

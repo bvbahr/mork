@@ -124,9 +124,10 @@ pub struct ServerWorldContent {
     pub answers_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
-    /// The sim's reach: how far around each player the sim holds the world resident for collision,
-    /// in metres, which whole chunks cover as the view distance's do. An actor moves only while all
-    /// of them are held.
+    /// The sim's reach: the box around each player, in metres, that the sim keeps resident for
+    /// collision, which whole chunks cover as the view distance's do. A step waits only for the
+    /// in-world chunks within `STEP_REACH_CHUNKS` of the actor's (the server's
+    /// `Residency::holds_around`); the rest of the reach loads ground ahead of it.
     /// It must reach more than `STEP_REACH_CHUNKS` up and down: a player at a chunk's edge steps
     /// into the next, and ground that is only just the step's is never loaded ahead of it.
     pub sim_reach: ExtentContent,

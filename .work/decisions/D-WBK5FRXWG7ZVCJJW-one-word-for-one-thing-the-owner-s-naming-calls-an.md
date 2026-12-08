@@ -11,8 +11,10 @@ refs:
   - core/src/protocol.rs#Refusal
   - core/src/content/declines.rs#DeclineContent
   - capi/src/state.rs#MorkDecline
+  - capi/src/state.rs#MorkResult
   - capi/src/state.rs#CallError
   - core/src/content/start_failures.rs#ConfigError
+  - client/src/launch.c
   - capi/src/state.rs#player_dir
   - client/src/launch.h#player_dir
   - capi/src/state.rs#MorkView
@@ -51,7 +53,7 @@ The first two overarching reviews of 2026-12-08 found one thing under several wo
 ## Decision
 A thing has one word, and a word names one thing, in code, comments, docs, content and records alike. The owner's calls (2026-12-08):
 - A join the server or the client turns down is declined (`protocol::Decline`, `MorkDecline`, `DeclineContent`, the UI's "declined" stage).
-- A C API call that does not succeed returns an error (`CallError`); a start the core gave an error for is `StartFailure::ConfigError`.
+- A C API call that does not succeed returns an error: a `MorkResult` other than `Ok` to the C caller, carried inside the capi crate as a `CallError` with the core's words for it. `StartFailure::ConfigError` is a start whose config the core gave an error for when sizing the process block (`mork_core_footprint`); an error from init is classified apart by the client (`KeyUnusable`, `CoreNotStarted`; client/src/launch.c).
 - The player's key and known servers are kept in the player's folder (`MorkConfig::player_dir`, the client's `--player`); what a player is known by is the player's key. "Identity" stays for content's and a build's identity.
 - "View" stays for the C API's borrowed snapshot (`MorkView`) and the UI's view model. A named camera stop is a viewpoint (`MorkViewpoint`). The box of chunks a client sees is the view distance (`MorkViewDistance`); where a sentence treats it as a box, it says "within the view distance".
 - The chunks the sim keeps around each player are the sim's reach (`ServerWorldContent::sim_reach_chunks`). "Hold" stays the step that waits for its chunks.
