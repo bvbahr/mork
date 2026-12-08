@@ -55,6 +55,7 @@ of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owne
   (`block::tests`, 8 passed with lane and actors).
 - CI 47949787285 at 525645c: success, linux and windows; nextest 350 of 350 passed (62.7 s), the suite 109 s of its
   120 s budget, check 16 s of 60.
+- Fable review (2026-12-08): merge after fixes. 1150 verified as a floor against quinn-proto 0.11.19 (MTU never below 1200, client cid capped at 20, 4-byte pn and 16-byte tag for None, frame bound 9, a Ticker exists only after the handshake), for a peer advertising max_datagram_frame_size >= 1159 (mork's advertises 65535). Must: content.rs:23's '// 40'. Should: state the peer precondition; pin the test with 20-byte ids and assert_eq. Owner call: a full Actors at 30 Hz is ~286 kbit/s (289 after the avatar) against the 256 kbit/s downlink budget, asserted nowhere: on the sheet. Fixes sent to the worker.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -63,9 +64,8 @@ of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owne
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the server's datagram ceiling is quinn's floor for any path and any connection id (1150 B), and every
-  datagram count derives from it; a datagram over it is a send error the server reads as the connection gone
-  (amend D-X64KZJS6PXJEYSZI's consequences, or a record of its own)
+- [ ] decision: the datagram ceiling is quinn's floor for any path and client connection id, for a peer that takes datagrams that large; every datagram count derives from it (its own record, refs protocol.rs#MAX_DATAGRAM_BYTES)
+- [ ] lead at finalize: B-AKJYSKDQR6PKSYQO says at most 31 actors a datagram (now 37); DESIGN.md of the avatar names the 962 B ceiling
 - [ ] learning: quinn's `max_datagram_size()` is 1200 - (1 + remote CID length + 4 + 16) - 9 at the least MTU: 1162 with
   quinn's 8-byte ids, 1150 with 20-byte ones; `send_datagram` refuses larger with `TooLarge`, which an `is_ok()` caller
   cannot tell from a closed connection
