@@ -68,7 +68,8 @@ step), and the merge of main with MORK_API_VERSION set by hand to main's plus on
 - 4, the shot: open. content/sets/pitch.jsonnet and scripts/pitch.sh are in, but CI runs no scenario until
   task/ci-shots brings its Scenarios step to main; the framing rests on a port of worldgen's surface_height, unchecked
   until the first shot.
-- 5: open until the merged result's run.
+- 5: CI run 48171904260 (https://github.com/roobie/mork/actions/runs/48171904260) on the branch merged with main at
+  7a9e076: linux (8m28s) and windows green. Open again once main brings task/ci-shots and naming-calls-2.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
