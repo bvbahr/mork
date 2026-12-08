@@ -6,9 +6,9 @@
 //! a wrong name fails before play and both find a model the one way.
 //!
 //! The placed copy is the release's manifest trimmed to the lists read here, and in them to the entries
-//! of the pinned asset packs (`trim`): the whole is 4.55 MB, the trimmed about 73 KB, in the same shape. Only
-//! the fields the lookup reads are parsed, in skelly-assets' own names (but `pack`, which is read as
-//! `asset_pack`, mork's word for it); the manifest is the release's,
+//! of the pinned asset packs (`trim`), megabytes to kilobytes, in the same shape. Only the fields the
+//! lookup reads are parsed, in skelly-assets' own names (but `pack`, which is read as `asset_pack`,
+//! mork's word for it); the manifest is the release's,
 //! pinned by its digest, so fields it adds are skipped rather than refused.
 
 use std::collections::BTreeMap;
@@ -16,9 +16,8 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::doll::RoleMap;
 use super::files;
-use crate::content::{ActorsContent, AssetsContent, Content, FiguresContent, KindModel};
+use crate::content::{ActorsContent, AssetsContent, Content, FigureContent, FiguresContent, KindModel};
 
 /// The manifest's file name, in the release and beside the asset packs the asset tool unpacks.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -118,7 +117,7 @@ pub enum KindFiles {
         /// The kind's key in content, which an error about its eye names.
         kind: String,
         files: DollFiles,
-        roles: RoleMap,
+        figure: FigureContent,
         /// Metres above the feet, the kind's habitus's.
         eye_height: f64,
     },
@@ -252,11 +251,10 @@ impl Manifest {
                 Drawn::Doll(doll) => Ok(KindFiles::Doll {
                     kind: key.clone(),
                     files: self.doll_files(assets, doll)?,
-                    roles: figures
+                    figure: figures
                         .kinds
                         .get(key)
                         .ok_or_else(|| format!("{}: doll kind {key} has no figure entry", FiguresContent::FILE))?
-                        .clips
                         .clone(),
                     eye_height: f64::from(kind.habitus.eye_height),
                 }),

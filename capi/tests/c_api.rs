@@ -18,7 +18,7 @@ use mork_capi::state::{
 };
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
-    mork_core_actor_set_locomotion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
+    mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_chunk, mork_core_connect,
     mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_disconnect,
     mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers, mork_core_load_settings,
@@ -1083,12 +1083,8 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(spawn(1).0, MorkResult::NoRoom);
     // SAFETY: the handle is live; the camera is a reference or null.
     unsafe {
-        assert_eq!(
-            mork_core_actor_set_locomotion(core, first, 1.0, 0.5, 2),
-            MorkResult::BadArgument,
-            "chasing is 1 or 0"
-        );
-        assert_eq!(mork_core_actor_set_locomotion(core, first, 1.0, 0.5, 1), MorkResult::Ok);
+        assert_eq!(mork_core_actor_set_motion(core, first, 1.0, 0.5, 2), MorkResult::BadArgument, "chasing is 1 or 0");
+        assert_eq!(mork_core_actor_set_motion(core, first, 1.0, 0.5, 1), MorkResult::Ok);
         assert_eq!(mork_core_actor_start_attack(core, first, 0.3), MorkResult::Ok);
         assert_eq!(mork_core_actor_start_flinch(core, first), MorkResult::Ok);
         assert_eq!(mork_core_actor_set_head_yaw(core, first, 0.4), MorkResult::Ok);

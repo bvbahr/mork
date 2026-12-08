@@ -1,5 +1,4 @@
 ---
-awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -20,7 +19,7 @@ The player is drawn as skelly's doll: the core assembles its mesh, and the playe
 ## Scope
 In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#Thing) and the assembler
 (core/src/actors/assemble.rs#assemble) into the content block; a kind is a mob or a doll
-(core/src/actors/rigs.rs#KindFiles, #Figure), the doll standing in its idle (core/src/actors/compose.rs#Doll::compose);
+(core/src/actors/manifest.rs#KindFiles, core/src/actors/rigs.rs#Figure), the doll standing in its idle (core/src/actors/compose.rs#Doll::compose);
 the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
 `skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
 test case removed.
@@ -32,8 +31,9 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   which the C API and the tests call.
 - The role map is the kind's figures content (core/src/content/figures.rs#RoleMap), approved on the avatar-inline sheet;
   it names the owner's DESIGN section 1 interims until skelly-assets 497 and 498 ship.
-- A doll takes the C API's mob calls: locomotion moves it; an attack and a flinch are dropped at the pump and a head
-  target kept but never turned toward (core/src/actors/table.rs#Actor::advance) until its layers come (tasks 3 to 6).
+- A doll takes the C API's motion call; the attack, flinch and head-yaw calls are ignored on a doll at the call
+  (core/src/actors/table.rs#Table::start_attack, #Table::start_flinch, #Table::set_head_yaw): its action and pitch
+  come from the server's state.
   The calls' docs say so, in the header too (capi/src/ffi.rs); they are the crowd bench's, and leave the public header
   once the server drives mobs (B-TMKXP2T44GQ4IJ27).
 - The conformance fixtures hold the mobs the client draws, now bogling and gorehorn; the synthetic mob is still made
@@ -44,7 +44,10 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Await the owner's assembly judgement on the other driver's sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json (question standing-close-assembly); the closer evidence it asked for is delivered and its capture scenario integrated. The box-height hold is gone (overarching-2, player-box-height = keep). The rob1 bench (crowd and first frame, under flock -x, once wait-quiet exists) remains before finalizing; account for cold-start gap B-PYQWHCN7EXOY4HQR. Eight-player animated proof remains slice task 7, not this 300-actor stress run.
+Owner answered standing-close = changes (proportions against the terrain). Check the doll's assembled height against
+VOXEL_METRES, then show a grounded doll beside blocks of known size (the server/tests/doll.rs floor, or a second-client
+shot drawn on CI) on a new sheet on mork's shelf. Eight-player animated proof remains slice task 7, not this 300-actor
+stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -72,7 +75,7 @@ Await the owner's assembly judgement on the other driver's sheet /home/agent1/.l
   its file and fault (core/tests/doll.rs#a_part_glb_at_fault_is_refused_naming_its_file_and_fault, 11 faults, and
   #a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault, 3; a non-finite scale has no JSON spelling,
   so a zero scale stands for it); a doll drops an attack and a flinch and never turns its head, its palette moving by
-  the idle alone, as its untold twin's (core/tests/actor_table.rs#a_doll_lets_a_mobs_attack_and_flinch_go_and_stands);
+  the idle alone, as its untold twin's (core/tests/actor_table.rs#a_doll_ignores_a_mobs_attack_flinch_and_head_yaw);
   the eye error reaches the C API's `why`
   (capi/tests/c_api.rs#a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights); the doll's rest, stance
   and eye match the reference (doll-load step 8's role-map-independent cases,
@@ -100,3 +103,4 @@ Await the owner's assembly judgement on the other driver's sheet /home/agent1/.l
   tests, the doll cases of doll-load step 8, the bench held for the lead
 - 2026-12-08 CI green at f2a58f7
 - 2026-12-08 box-height hold gone (owner: keep 1.8 m, accept the clip); only the rob1 bench remains held
+- 2026-12-08 owner answered standing-close-assembly (mork2 shelf, 20:20Z) = changes: "hard to see, but it seems like its proportions are wrong wrt the terrain?"; the shot showed the doll above the terrain, not grounded (a voxel is 0.5 m, so a 1.8 m doll is about 3.6 voxels); hold lifted

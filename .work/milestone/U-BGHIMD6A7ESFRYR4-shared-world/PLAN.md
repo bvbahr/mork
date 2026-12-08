@@ -117,13 +117,6 @@ prompt, with the allowlist trimmed to what that screen uses. The base UI is a mo
 on, so no C screen is written to be thrown away (owner, 2026-12-04).
 Done when: the screen shows every decline reason 5a and 11a produce, and the adversarial checks hold in the client.
 
-### avatar — the player doll and its playback (after composer and walk/dig)
-Active slice `U-LZQRHTQUBT7L3MAF`: assembled doll, motion derived from replicated state, action and pitch, and the
-own body in first person. Its DESIGN/PLAN own the implementation sequence and owner gates; primitives and a
-standing crowd shot are not completed animation evidence.
-Done when: the slice's replica/scenario tests, first-person sweep, eight-player rob1 measurements and owner
-visual/feel criteria hold. Interim clips are permitted by the owner's avatar call.
-
 ### 8. predict-walk [3] (after 6)
 Own movement predicted on the client against voxel collision and reconciled to the server.
 Done when: under 100 ms and 2 % loss the corrections are measured, and the owner judges the feel in play.
@@ -167,7 +160,8 @@ Done when: scenario tests show a lit player seen and chased and a dark one not; 
 Players are drawn as skelly-assets' player doll (D-L5Z3CAXLHO5IQNRE), animated from the server's movement and builds,
 the same on every client, and each sees their own body in first person; its tasks are slice/avatar's
 (U-LZQRHTQUBT7L3MAF). It closes on the interim jump and place motions (owner, 2026-12-08).
-Done when: slice/avatar's criteria hold, eight animated players within budget on rob1 among them.
+Done when: slice/avatar's criteria hold, eight animated players within budget on rob1 among them. Primitives and a
+standing crowd shot are not animation evidence.
 
 ### largest-view — a session that does not fit joins at the largest view distance that fits (after avatar)
 The announcement carries the server's per-client caps, the session footprint is sized from the held content block and

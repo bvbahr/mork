@@ -5,9 +5,12 @@
 mod fixtures;
 
 use mork_core::actors::arena::OwnedBlock;
-use mork_core::actors::compose::Scratch;
+use std::f64::consts::{FRAC_PI_2, TAU};
+
+use mork_core::actors::compose::{DollInput, FigureInput, MobInput, Scratch};
+use mork_core::actors::doll::Doll;
 use mork_core::actors::manifest::{KindFiles, Manifest, MobFiles};
-use mork_core::actors::motion::Motion;
+use mork_core::actors::motion::{Motion, Support};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
@@ -216,6 +219,159 @@ fn replicated_velocity_moves_the_actor_without_changing_its_facing() {
     assert_eq!(table.placements()[0].yaw, 0.0);
 }
 
+/// The mob input of a mob's actor.
+fn mob_input(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> MobInput {
+    match table.input_of(rigs, handle).expect("a live actor").figure {
+        FigureInput::Mob(mob) => mob,
+        FigureInput::Doll(_) => panic!("a mob"),
+    }
+}
+
+/// The doll input of a doll's actor, and its gait phase apart, which most checks read alone.
+fn doll_input(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> (f64, DollInput) {
+    match table.input_of(rigs, handle).expect("a live actor").figure {
+        FigureInput::Doll(doll) => (doll.gait_phase, doll),
+        FigureInput::Mob(_) => panic!("a doll"),
+    }
+}
+
+/// A table of one, holding the player doll, and the doll.
+fn with_one_doll(run: impl for<'a> FnOnce(&Rigs<'a>, &mut Table<'_>, MorkActorHandle, Doll<'a>)) {
+    let mut loaded = Loaded::new(1);
+    let (rigs, mut table) = loaded.open(1);
+    let kind = doll_kind(&rigs);
+    let Figure::Doll(doll) = rigs.kinds[kind as usize].figure else { panic!("doll kind") };
+    let handle = table.spawn(&rigs, kind, 9, FAR, 0.0).expect("room");
+    run(&rigs, &mut table, handle, doll);
+}
+
+#[test]
+#[allow(clippy::cast_possible_truncation)] // authored test speed crosses the f32 movement boundary
+fn a_dolls_gait_phase_follows_distance_and_holds_in_the_air_while_the_pose_fades() {
+    with_one_doll(|rigs, table, handle, doll| {
+        let speed = doll.clips.gaits.last().expect("gaits").speed_metres_per_second as f32;
+        let stride = doll.clips.gait_blend(f64::from(speed)).stride_metres();
+        let motion = Motion::walking(speed, 0.0, false).expect("walking");
+        table.set_motion(handle, motion).expect("live actor");
+        let dt = 0.125;
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (phase, state) = doll_input(table, rigs, handle);
+        let expected = (f64::from(speed) * f64::from(dt) / stride * TAU).rem_euclid(TAU);
+        assert!((phase - expected).abs() < 1e-12);
+        assert_eq!((state.support, state.airborne), (Support::Grounded, 0.0));
+        let ground_palette = table.palette_row(0).to_vec();
+        // Off the ground: the phase holds, the stage starts and the pose fades over the content's fade.
+        table.set_motion(handle, Motion { grounded: false, velocity: [0.0, 3.0, speed], ..motion }).expect("airborne");
+        let step = doll.airborne_fade.seconds / 4.0;
+        table.pump(rigs, step as f32, FAR).expect("pumped");
+        let (held, rising) = doll_input(table, rigs, handle);
+        assert_eq!(held, phase, "the phase holds in the air");
+        assert_eq!((rising.support, rising.stage_seconds), (Support::Rising, 0.0));
+        assert!((rising.airborne - f64::from(step as f32) / doll.airborne_fade.seconds).abs() < 1e-6, "{rising:?}");
+        assert_ne!(table.palette_row(0), ground_palette, "the pose fades toward the airborne pose");
+        for _ in 0..4 {
+            table.pump(rigs, step as f32, FAR).expect("pumped");
+        }
+        let (_, risen) = doll_input(table, rigs, handle);
+        assert_eq!(risen.airborne, 1.0, "fully airborne after the fade");
+        assert!(risen.stage_seconds > 0.0);
+        table.set_motion(handle, Motion { grounded: false, velocity: [0.0, -3.0, speed], ..motion }).expect("falling");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        assert_eq!(doll_input(table, rigs, handle).1.support, Support::Falling);
+        // Landed: the phase moves again from where it held, and the pose fades back.
+        table.set_motion(handle, motion).expect("landed");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (landed_phase, landed) = doll_input(table, rigs, handle);
+        assert!((landed_phase - (2.0 * phase).rem_euclid(TAU)).abs() < 1e-12);
+        assert_eq!((landed.support, landed.stage_seconds), (Support::Grounded, 0.0));
+        assert!(landed.airborne < 1.0 && landed.airborne >= 0.0, "{landed:?}");
+        for _ in 0..4 {
+            table.pump(rigs, dt, FAR).expect("pumped");
+        }
+        assert_eq!(doll_input(table, rigs, handle).1.airborne, 0.0, "back on the ground pose");
+    });
+}
+
+#[test]
+fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate() {
+    with_one_doll(|rigs, table, handle, doll| {
+        let yaw_limit = doll.lower_body.yaw_limit;
+        assert!(yaw_limit > 0.0 && yaw_limit < FRAC_PI_2, "the player's turn is short of a quarter turn: {yaw_limit}");
+        // Facing +z, travelling +x: a quarter turn off, which the legs take as far as they may.
+        table
+            .set_motion(handle, Motion { velocity: [2.0, 0.0, 0.0], heading: 0.0, grounded: true, chasing: false })
+            .expect("strafing");
+        let dt = 0.05f32;
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (_, first) = doll_input(table, rigs, handle);
+        let rate_step = doll.lower_body.turn_rate * f64::from(dt);
+        assert!((first.lower_body_turn - rate_step.min(yaw_limit)).abs() < 1e-12, "{first:?}");
+        for _ in 0..100 {
+            table.pump(rigs, dt, FAR).expect("pumped");
+        }
+        let (phase, turned) = doll_input(table, rigs, handle);
+        assert!((turned.lower_body_turn - yaw_limit).abs() < 1e-12, "held at the limit: {turned:?}");
+        // Travel ahead and a little to the left turns the legs that little.
+        table
+            .set_motion(handle, Motion { velocity: [-1.0, 0.0, 2.0], heading: 0.0, grounded: true, chasing: false })
+            .expect("veering");
+        for _ in 0..100 {
+            table.pump(rigs, dt, FAR).expect("pumped");
+        }
+        let (ahead, veered) = doll_input(table, rigs, handle);
+        assert!((veered.lower_body_turn - (-1f64).atan2(2.0)).abs() < 1e-6, "{veered:?}");
+        assert_ne!(ahead, phase, "the gait plays on");
+        // Stopped: the legs come back under the facing.
+        table.set_motion(handle, Motion::walking(0.0, 0.0, false).expect("standing")).expect("stopped");
+        for _ in 0..100 {
+            table.pump(rigs, dt, FAR).expect("pumped");
+        }
+        assert_eq!(doll_input(table, rigs, handle).1.lower_body_turn, 0.0);
+    });
+}
+
+#[test]
+#[allow(clippy::cast_possible_truncation)] // authored test speed crosses the f32 movement boundary
+fn a_doll_backing_away_plays_its_gait_backwards_with_its_legs_under_the_facing() {
+    with_one_doll(|rigs, table, handle, doll| {
+        let speed = doll.clips.gaits[0].speed_metres_per_second as f32;
+        let dt = 0.125f32;
+        // Facing +z, backing toward -z, a little to the right: the legs turn that little the other way.
+        let back = Motion { velocity: [0.2 * speed, 0.0, -speed], heading: 0.0, grounded: true, chasing: false };
+        table.set_motion(handle, back).expect("backing");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (phase, state) = doll_input(table, rigs, handle);
+        let stride = doll.clips.gait_blend(back.speed()).stride_metres();
+        let step = back.speed() * f64::from(dt) / stride * TAU;
+        assert!((phase - (TAU - step)).abs() < 1e-9, "the phase runs backwards: {phase} against {}", TAU - step);
+        let off = (-0.2f64).atan2(1.0);
+        let expected = off.clamp(-doll.lower_body.turn_rate * f64::from(dt), doll.lower_body.turn_rate * f64::from(dt));
+        assert!((state.lower_body_turn - expected).abs() < 1e-6, "{state:?} against {expected}");
+        // Sideways again, the gait keeps playing backwards within the slack past the quarter turn.
+        let slack = Motion { velocity: [speed, 0.0, -0.1 * speed], ..back };
+        table.set_motion(handle, slack).expect("sideways");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (near, _) = doll_input(table, rigs, handle);
+        assert!(near < phase, "still backwards near the quarter turn");
+        // Below the slack the gait plays forward again.
+        let ahead = Motion { velocity: [speed, 0.0, 0.25 * speed], ..back };
+        table.set_motion(handle, ahead).expect("ahead of the quarter turn");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (forward, _) = doll_input(table, rigs, handle);
+        assert!(forward > near, "forward again 14 degrees ahead of the quarter turn");
+        // A stop forgets the reverse: travel just behind the quarter turn plays forward from a standstill.
+        table.set_motion(handle, back).expect("backing");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        table.set_motion(handle, Motion::walking(0.0, 0.0, false).expect("standing")).expect("stopped");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (stopped, _) = doll_input(table, rigs, handle);
+        table.set_motion(handle, slack).expect("sideways");
+        table.pump(rigs, dt, FAR).expect("pumped");
+        let (after, _) = doll_input(table, rigs, handle);
+        assert!(after > stopped, "a stopped doll does not stay reversed");
+    });
+}
+
 #[test]
 fn a_handle_from_one_table_names_nothing_in_the_next() {
     let mut loaded = Loaded::new(2);
@@ -242,13 +398,13 @@ fn the_head_turns_toward_its_target_within_the_body_limit() {
     let look = humanoid.body.look;
     table.set_head_yaw(handle, 2.0).expect("a live actor");
     table.pump(&rigs, 0.1, FAR).expect("pumped");
-    let turned = table.input_of(&rigs, handle).expect("a live actor").head_yaw;
+    let turned = mob_input(&table, &rigs, handle).head_yaw;
     assert!(look.yaw_limit > 0.5 && look.turn_rate > 1.0, "the body looks around: {look:?}");
     assert!((turned - look.turn_rate * f64::from(0.1f32)).abs() < 1e-9, "turns at the body's rate");
     for _ in 0..30 {
         table.pump(&rigs, 0.1, FAR).expect("pumped");
     }
-    let held = table.input_of(&rigs, handle).expect("a live actor").head_yaw;
+    let held = mob_input(&table, &rigs, handle).head_yaw;
     assert!((held - look.yaw_limit).abs() < 1e-9, "stops at the limit");
 }
 
@@ -263,7 +419,7 @@ fn an_attack_runs_its_clip_and_ends() {
     let mut attacking = 0;
     for _ in 0..120 {
         table.pump(&rigs, 1.0 / 60.0, FAR).expect("pumped");
-        if table.input_of(&rigs, handle).expect("a live actor").attack_cooldown.is_some() {
+        if mob_input(&table, &rigs, handle).attack_cooldown.is_some() {
             attacking += 1;
         }
     }
@@ -274,11 +430,10 @@ fn an_attack_runs_its_clip_and_ends() {
     assert!((attacking - expected).abs() <= 1, "attacked {attacking} frames, expected {expected}");
 }
 
-/// A doll stands in its idle until its layers come (slice/avatar tasks 3 to 6): a mob's attack and flinch, which
-/// the C API takes for every kind (B-TMKXP2T44GQ4IJ27), are dropped at the next pump, and a head yaw is not turned
-/// toward, so its palette moves only by the idle: a twin of the same seed that was told nothing poses alike.
+/// A mob's attack, flinch and head yaw, which the C API takes for every kind (B-TMKXP2T44GQ4IJ27), do not reach a
+/// doll: its input and palette stay those of a twin of the same seed that was told nothing.
 #[test]
-fn a_doll_lets_a_mobs_attack_and_flinch_go_and_stands() {
+fn a_doll_ignores_a_mobs_attack_flinch_and_head_yaw() {
     let mut loaded = Loaded::new(2);
     let (rigs, mut table) = loaded.open(2);
     let doll = doll_kind(&rigs);
@@ -287,15 +442,12 @@ fn a_doll_lets_a_mobs_attack_and_flinch_go_and_stands() {
     table.start_attack(told, 0.3).expect("a live actor");
     table.start_flinch(told).expect("a live actor");
     table.set_head_yaw(told, 1.0).expect("a live actor");
-    let before = table.input_of(&rigs, told).expect("a live actor");
-    assert!(before.attack_windup > 0.0 && before.hit_flinch_time.is_some(), "told: {before:?}");
     let row_of = |table: &Table<'_>, handle| table.row_handles().iter().position(|h| *h == handle).expect("a row");
     let mut first = None;
     for _ in 0..30 {
         table.pump(&rigs, 1.0 / 60.0, FAR).expect("pumped");
         let input = table.input_of(&rigs, told).expect("a live actor");
-        assert!(input.attack_windup_seconds == 0.0 && input.attack_cooldown.is_none(), "{input:?}");
-        assert!(input.hit_flinch_time.is_none() && input.head_yaw == 0.0, "{input:?}");
+        assert_eq!(input, table.input_of(&rigs, twin).expect("a live actor"));
         let (told_row, twin_row) = (row_of(&table, told), row_of(&table, twin));
         assert_eq!(table.palette_row(told_row), table.palette_row(twin_row), "the told doll poses as its twin");
         first.get_or_insert_with(|| table.palette_row(told_row).to_vec());

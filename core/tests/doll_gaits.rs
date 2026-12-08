@@ -1,0 +1,168 @@
+//! Doll gait selection and posing are mork's orchestration, not claimed by mob conformance.
+
+mod fixtures;
+
+use std::f64::consts::TAU;
+
+use mork_core::actors::arena::OwnedBlock;
+use mork_core::actors::compose::{CommonInput, DollInput, Scratch};
+use mork_core::actors::doll::Doll;
+use mork_core::actors::manifest::{Drawn, Manifest};
+use mork_core::actors::math::{IDENTITY, mul_mm, mul_mv, rot_y};
+use mork_core::actors::motion::Support;
+use mork_core::actors::pose::{BoneXform, blend, sample_clip};
+use mork_core::actors::rig::{Pose, PoseRef};
+use mork_core::content::{ActorsContent, Content};
+
+fn with_doll(run: impl FnOnce(Doll<'_>)) {
+    let assets = mork_test_support::assets::unpacked();
+    let folder = mork_test_support::content::compiled("base");
+    let actors = ActorsContent::load(&folder).expect("actors");
+    let model = &actors.kinds[&actors.player].model;
+    let manifest = Manifest::load(&assets).expect("manifest");
+    let Drawn::Doll(entry) = manifest.resolve(model, std::slice::from_ref(&model.asset_pack)).expect("model") else {
+        panic!("the player is a doll");
+    };
+    let files = manifest.doll_files(&assets, entry).expect("files");
+    let figure = fixtures::doll_figure();
+    let mut block = OwnedBlock::new(Doll::footprint(&files, &figure).expect("footprint"));
+    let doll = Doll::load(&block.arena(), &files, &figure).expect("doll");
+    run(doll);
+}
+
+fn same_pose(actual: PoseRef<'_>, expected: PoseRef<'_>) {
+    for (a, b) in actual.root.iter().zip(expected.root) {
+        assert!((a - b).abs() < 1e-11, "root {a} versus {b}");
+    }
+    for (a, b) in actual.rot.iter().flatten().zip(expected.rot.iter().flatten()) {
+        assert!((a - b).abs() < 1e-11, "rotation {a} versus {b}");
+    }
+}
+
+#[test]
+fn gait_selection_clamps_and_interpolates_the_authored_speeds_and_strides() {
+    with_doll(|doll| {
+        let gaits = doll.clips.gaits;
+        assert!(gaits.len() >= 2, "the player figure exercises blending");
+        let slow = doll.clips.gait_blend(0.0);
+        assert_eq!(slow.lower.speed_metres_per_second, gaits[0].speed_metres_per_second);
+        assert_eq!(slow.stride_metres(), gaits[0].stride_metres);
+        let last = gaits.last().expect("gaits");
+        assert_eq!(doll.clips.gait_blend(last.speed_metres_per_second * 2.0).stride_metres(), last.stride_metres);
+        for pair in gaits.windows(2) {
+            let speed = pair[0].speed_metres_per_second.midpoint(pair[1].speed_metres_per_second);
+            let selected = doll.clips.gait_blend(speed);
+            assert_eq!(selected.lower.speed_metres_per_second, pair[0].speed_metres_per_second);
+            assert_eq!(selected.upper.speed_metres_per_second, pair[1].speed_metres_per_second);
+            assert!((selected.weight - 0.5).abs() < 1e-12);
+            assert!((selected.stride_metres() - pair[0].stride_metres.midpoint(pair[1].stride_metres)).abs() < 1e-12);
+        }
+    });
+}
+
+#[test]
+fn authored_speeds_sample_their_own_clip_and_intermediate_speeds_share_one_phase() {
+    with_doll(|doll| {
+        let bones = doll.rig.body.bones.len();
+        let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+        let mut scratch = Scratch::new(&block.arena(), bones, doll.rig.body.extents.len()).expect("scratch");
+        let mut a = vec![IDENTITY; bones];
+        let mut b = vec![IDENTITY; bones];
+        let mut expected = vec![IDENTITY; bones];
+        for cursor in [0.0, 0.25, 0.75] {
+            for gait in doll.clips.gaits {
+                let mut expected = Pose { root: [0.0; 3], rot: &mut expected };
+                sample_clip(&gait.clip, cursor, &mut expected);
+                let input = CommonInput { speed: gait.speed_metres_per_second, ..CommonInput::default() };
+                let state = DollInput { gait_phase: cursor * TAU, ..DollInput::default() };
+                same_pose(doll.compose_pose(&input, &state, &mut scratch), expected.as_ref());
+            }
+            for pair in doll.clips.gaits.windows(2) {
+                let mut a = Pose { root: [0.0; 3], rot: &mut a };
+                let mut b = Pose { root: [0.0; 3], rot: &mut b };
+                let mut expected = Pose { root: [0.0; 3], rot: &mut expected };
+                sample_clip(&pair[0].clip, cursor, &mut a);
+                sample_clip(&pair[1].clip, cursor, &mut b);
+                blend(a.as_ref(), b.as_ref(), 0.5, &mut expected);
+                let speed = pair[0].speed_metres_per_second.midpoint(pair[1].speed_metres_per_second);
+                let input = CommonInput { speed, ..CommonInput::default() };
+                let state = DollInput { gait_phase: cursor * TAU, ..DollInput::default() };
+                same_pose(doll.compose_pose(&input, &state, &mut scratch), expected.as_ref());
+            }
+        }
+    });
+}
+
+/// The doll's pose for `input` and `doll`, as world transforms.
+fn posed(doll: &Doll<'_>, input: &CommonInput, state: &DollInput, scratch: &mut Scratch<'_>) -> Vec<BoneXform> {
+    let mut out = vec![BoneXform::IDENTITY; doll.rig.body.bones.len()];
+    doll.compose(input, state, scratch, &mut out);
+    out
+}
+
+#[test]
+fn off_the_ground_the_pose_fades_to_the_held_idle() {
+    with_doll(|doll| {
+        assert!(doll.clips.rising.is_none() && doll.clips.falling.is_none(), "the player figure's airborne roles hold");
+        let bones = doll.rig.body.bones.len();
+        let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+        let mut scratch = Scratch::new(&block.arena(), bones, doll.rig.body.extents.len()).expect("scratch");
+        let gait = doll.clips.gaits[0];
+        let moving = CommonInput { speed: gait.speed_metres_per_second, ..CommonInput::default() };
+        let standing = CommonInput { speed: 0.0, ..moving };
+        let phased = DollInput { gait_phase: 1.0, ..DollInput::default() };
+        let mut ground = vec![IDENTITY; bones];
+        let mut ground = Pose { root: [0.0; 3], rot: &mut ground };
+        ground.copy_from(doll.compose_pose(&moving, &phased, &mut scratch));
+        let mut idle = vec![IDENTITY; bones];
+        let mut idle = Pose { root: [0.0; 3], rot: &mut idle };
+        idle.copy_from(doll.compose_pose(&standing, &phased, &mut scratch));
+        for support in [Support::Rising, Support::Falling, Support::Grounded] {
+            let air = DollInput { support, stage_seconds: 0.2, airborne: 1.0, ..phased.clone() };
+            same_pose(doll.compose_pose(&moving, &air, &mut scratch), idle.as_ref());
+            let mut half = vec![IDENTITY; bones];
+            let mut half = Pose { root: [0.0; 3], rot: &mut half };
+            blend(ground.as_ref(), idle.as_ref(), 0.5, &mut half);
+            let fading = DollInput { airborne: 0.5, ..air };
+            same_pose(doll.compose_pose(&moving, &fading, &mut scratch), half.as_ref());
+        }
+    });
+}
+
+#[test]
+fn the_lower_body_turns_about_the_root_and_the_counter_bone_keeps_the_body_above_on_the_facing() {
+    with_doll(|doll| {
+        let body = &doll.rig.body;
+        let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+        let mut scratch = Scratch::new(&block.arena(), body.bones.len(), body.extents.len()).expect("scratch");
+        let input = CommonInput { speed: doll.clips.gaits[0].speed_metres_per_second, ..CommonInput::default() };
+        let phased = DollInput { gait_phase: 2.0, ..DollInput::default() };
+        let counter = doll.lower_body.counter_bone;
+        let root = body.bones[counter].parent.expect("the root's child");
+        let straight = posed(&doll, &input, &phased, &mut scratch);
+        let radians = doll.lower_body.yaw_limit;
+        let turned = posed(&doll, &input, &DollInput { lower_body_turn: radians, ..phased }, &mut scratch);
+        let turn = rot_y(radians.to_degrees());
+        let close = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
+        assert!(close(&turned[root].r, &mul_mm(&turn, &straight[root].r)), "the root turns");
+        assert!(close(&turned[counter].r, &straight[counter].r), "the counter bone keeps its world turn");
+        assert!(close(&turned[body.head].r, &straight[body.head].r), "so does the head above it");
+        // A foot, under the root and not the counter bone, turns about the vertical through the root bone's head.
+        let foot = body.bone_index("foot.L").expect("a foot");
+        let pivot = straight[root].t;
+        let at = |x: &BoneXform| {
+            let head = body.bones[foot].head;
+            let r = mul_mv(&x.r, &head);
+            [r[0] + x.t[0], r[1] + x.t[1], r[2] + x.t[2]]
+        };
+        let (before, after) = (at(&straight[foot]), at(&turned[foot]));
+        let pivot_head = {
+            let head = body.bones[root].head;
+            let r = mul_mv(&straight[root].r, &head);
+            [r[0] + pivot[0], r[1] + pivot[1], r[2] + pivot[2]]
+        };
+        let swung = mul_mv(&turn, &[before[0] - pivot_head[0], before[1] - pivot_head[1], before[2] - pivot_head[2]]);
+        let expected = [swung[0] + pivot_head[0], swung[1] + pivot_head[1], swung[2] + pivot_head[2]];
+        assert!(close(&after, &expected), "{after:?} against {expected:?}");
+    });
+}

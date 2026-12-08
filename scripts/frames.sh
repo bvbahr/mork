@@ -1,5 +1,6 @@
-# What frame.sh and crowd.sh share, sourced after env.sh: one visit in the windowed client against a
-# local server, judged under D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp.
+# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, ui-screen.sh), sourced
+# after env.sh: one visit in the windowed client against a local server, judged under D-NBONQOCRU2UWE2FN's gates
+# and reported under the run's stamp.
 #
 # frames_run <name> <ticks> <synced|unsynced> [client arguments...]
 #

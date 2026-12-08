@@ -13,7 +13,7 @@ use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
-use mork_core::content::{ActorsContent, AssetsContent, Content, FiguresContent, KindModel};
+use mork_core::content::{ActorsContent, AssetsContent, Content, FigureContent, FiguresContent, KindModel};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -43,18 +43,31 @@ fn roles() -> RoleMap {
     }
 }
 
+/// The base set's player figure with `roles`.
+fn figure(roles: &RoleMap) -> FigureContent {
+    FigureContent { clips: roles.clone(), ..fixtures::doll_figure() }
+}
+
 fn load<T>(files: &DollFiles, roles: &RoleMap, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> Result<T, String> {
-    let bytes = Doll::footprint(files, roles).map_err(|error| error.to_string())?;
+    load_figure(files, &figure(roles), check)
+}
+
+fn load_figure<T>(
+    files: &DollFiles,
+    figure: &FigureContent,
+    check: impl for<'a> FnOnce(Doll<'a>) -> T,
+) -> Result<T, String> {
+    let bytes = Doll::footprint(files, figure).map_err(|error| error.to_string())?;
     let mut block = OwnedBlock::new(bytes);
     let arena: Arena<'_> = block.arena();
-    Doll::load(&arena, files, roles).map(check).map_err(|error| error.to_string())
+    Doll::load(&arena, files, figure).map(check).map_err(|error| error.to_string())
 }
 
 #[test]
 fn the_player_doll_loads_its_rig_eye_and_named_clips() {
     let (files, roles) = (files(), roles());
     let started = Instant::now();
-    let bytes = Doll::footprint(&files, &roles).expect("the player doll loads");
+    let bytes = Doll::footprint(&files, &figure(&roles)).expect("the player doll loads");
     println!("the player doll measured in {:?}: {bytes} bytes", started.elapsed());
     load(&files, &roles, |doll| {
         assert_eq!(doll.name, "player");
@@ -67,7 +80,6 @@ fn the_player_doll_loads_its_rig_eye_and_named_clips() {
         // As the file writes them.
         assert_eq!((walk.clip.looping, walk.speed_metres_per_second.to_bits()), (true, 1.5f64.to_bits()));
         assert_eq!(walk.stride_metres.to_bits(), 1.1345f64.to_bits());
-        assert_eq!(walk.gait_period.to_bits(), std::f64::consts::TAU.to_bits(), "one cycle over the clip");
         assert!(doll.clips.rising.is_none() && doll.clips.falling.is_none() && doll.clips.landing.is_none());
         assert!(doll.clips.breaking.span > 0.0 && !doll.clips.breaking.looping);
         // The eye: the bust's eye anchors' midpoint at rest, and where the idle's base frame stands it.
@@ -76,7 +88,7 @@ fn the_player_doll_loads_its_rig_eye_and_named_clips() {
         let mut bones = vec![BoneXform::IDENTITY; doll.rig.body.bones.len()];
         let eye = doll.eye_in(doll.clips.idle.base.pose(), &mut bones);
         println!("the standing eye: {eye:?}");
-        // Within PLAN.md's 1 mm of the reference's figure, [0, 1.7079, 0.102]; the head stands upright in the base.
+        // Within 1 mm of the reference's figure, [0, 1.7079, 0.102]; the head stands upright in the base.
         let reference = [0.0, 1.7079, 0.102];
         assert!(eye.iter().zip(reference).all(|(at, there)| (at - there).abs() < 1e-3), "{eye:?}");
     })
@@ -242,6 +254,48 @@ fn a_gait_without_its_speed_stride_or_cycles_is_refused() {
 }
 
 #[test]
+fn a_gait_of_more_than_one_cycle_is_refused() {
+    let (scratch, mut files) = (Scratch::new("doll-gait-cycles"), files());
+    let (_, locomotion) = files.motions.iter_mut().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
+    *locomotion = changed(&scratch, locomotion, |motions| motions["clips"]["walk"]["cycles"] = json!(2));
+    let locomotion = locomotion.clone();
+    assert_names(
+        &refused(&files, &roles()),
+        &locomotion,
+        "role gait's clip walk: cycles 2, where a doll's gait is one cycle",
+    );
+}
+
+#[test]
+fn an_airborne_role_plays_a_clip_once_and_a_looping_one_is_refused() {
+    let files = files();
+    let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
+    let looping = RoleMap { rising: Airborne::Clip(clip("doll_locomotion/walk")), ..roles() };
+    assert_names(&refused(&files, &looping), locomotion, "role rising's clip walk: a looping clip");
+    let once = RoleMap { landing: Airborne::Clip(clip("doll_melee/unarmed_strike_jab")), ..roles() };
+    let span = load(&files, &once, |doll| doll.clips.landing.map(|clip| (clip.looping, clip.span))).expect("loads");
+    assert!(span.is_some_and(|(looping, span)| !looping && span > 0.0), "{span:?}");
+}
+
+#[test]
+fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn() {
+    let files = files();
+    let base = fixtures::doll_figure();
+    let lower_body = load_figure(&files, &base, |doll| doll.lower_body).expect("the base figure loads");
+    assert_eq!(lower_body.yaw_limit, f64::from(base.lower_body.yaw_limit_degrees).to_radians());
+    let with = |counter_bone: &str, yaw_limit_degrees| {
+        let mut figure = base.clone();
+        figure.lower_body.counter_bone = counter_bone.to_owned();
+        figure.lower_body.yaw_limit_degrees = yaw_limit_degrees;
+        load_figure(&files, &figure, |_| ()).expect_err("refused")
+    };
+    assert_names(&with("tail", 60), &files.rig, "lower_body.counter_bone tail: no bone of the rig");
+    assert_names(&with("head", 60), &files.rig, "lower_body.counter_bone head: not a child of the rig's root");
+    assert_names(&with("pelvis", 60), &files.rig, "not a child of the rig's root");
+    assert_names(&with("spine", 85), &files.rig, "short of lower_body.yaw_limit_degrees 85");
+}
+
+#[test]
 fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
     let files = files();
     let duplicate = RoleMap { gaits: vec![clip("doll_locomotion/walk"); 2], ..roles() };
@@ -260,7 +314,7 @@ fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
 
 /// The player kind's files as content would give them, with `eye_height`.
 fn kind_files(eye_height: f64) -> KindFiles {
-    KindFiles::Doll { kind: "player".to_owned(), files: files(), roles: fixtures::doll_roles(), eye_height }
+    KindFiles::Doll { kind: "player".to_owned(), files: files(), figure: fixtures::doll_figure(), eye_height }
 }
 
 fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T) -> Result<T, String> {
@@ -272,7 +326,7 @@ fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T)
     rigs
 }
 
-/// The standing eye of the base doll, as the reference figures it (PLAN.md step 1).
+/// The standing eye of the base doll: the reference's figure, within 1 mm.
 const STANDING_EYE: f64 = 1.7079;
 
 /// Every vertex the assembler seats lies in the box the rig ships for its bone's part, and every triangle still
@@ -331,7 +385,7 @@ fn a_kind_whose_eye_is_two_centimetres_off_the_dolls_fails_at_load() {
 /// The player kind of `files`, refused at load: its error.
 fn kind_refused(files: DollFiles) -> String {
     let kind =
-        KindFiles::Doll { kind: "player".to_owned(), files, roles: fixtures::doll_roles(), eye_height: STANDING_EYE };
+        KindFiles::Doll { kind: "player".to_owned(), files, figure: fixtures::doll_figure(), eye_height: STANDING_EYE };
     load_kinds(&[kind], |_| ()).expect_err("the kind is refused")
 }
 

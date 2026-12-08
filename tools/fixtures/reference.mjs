@@ -41,7 +41,7 @@ const dollOf = ([assetPack, name]) => manifest.dolls.find((doll) => doll.pack ==
 
 /**
  * The dolls the kinds are drawn as, each its manifest entry with its rig and motions files' paths in the unpacked
- * asset packs, found as `Manifest::doll_files` finds them. Their cases are doll-load step 8's (dolls.mjs).
+ * asset packs, found as `Manifest::doll_files` finds them. Their cases are dolls.mjs's.
  */
 export const DOLLS = models.map(dollOf).filter(Boolean).map((doll) => ({
   ...doll,
