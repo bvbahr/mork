@@ -59,16 +59,20 @@ mod tests {
 
     #[test]
     fn work_uses_the_threads_cpu_and_a_sleep_does_not() {
-        let before = used().expect("the system tells a thread's CPU");
+        let read = || used().expect("the system tells a thread's CPU");
+        let between = |later: Duration, earlier: Duration| {
+            later.checked_sub(earlier).expect("a thread's CPU clock does not run back")
+        };
+        let before = read();
         std::thread::sleep(Duration::from_millis(20));
-        let slept = used().expect("the system tells a thread's CPU") - before;
+        let asleep = read();
         // Spin until the wall clock has moved well past a scheduler tick, so that a coarse clock moves too.
         let spun = std::time::Instant::now();
         let mut sum = 0_u64;
         while spun.elapsed() < Duration::from_millis(40) {
             sum = std::hint::black_box(sum.wrapping_add(1));
         }
-        let worked = used().expect("the system tells a thread's CPU") - before - slept;
+        let (slept, worked) = (between(asleep, before), between(read(), asleep));
         assert!(slept < Duration::from_millis(10), "a 20 ms sleep used {slept:?} of CPU");
         assert!(worked > Duration::ZERO, "40 ms of spinning used no CPU");
     }
