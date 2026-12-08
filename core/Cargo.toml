@@ -23,6 +23,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
 
+# The calling thread's CPU clock (thread_cpu.rs), read through the system's C interface.
+[target.'cfg(not(windows))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [features]
 # Clients that misbehave as this core's never does, for a server's tests; no shipped build has them.
 test-peers = []

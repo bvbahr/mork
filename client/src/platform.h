@@ -51,7 +51,8 @@ uint64_t now_ms(void);
 
 /* Nanoseconds of CPU the calling thread has used, stored in `out`; false when the system will not
    say. A thread that waits on the driver, as a frame does for the screen, uses none, so this
-   measures the work and not the wait. */
+   measures the work and not the wait. The core reads the same clocks in core/src/thread_cpu.rs
+   (D-NBONQOCRU2UWE2FN). */
 bool thread_cpu_ns(uint64_t *out);
 /* What thread_cpu_ns counts by, as a report names it: where the system counts a thread's CPU only
    at each scheduler tick, a short span reads as 0 or a tick, and the name says so. */
