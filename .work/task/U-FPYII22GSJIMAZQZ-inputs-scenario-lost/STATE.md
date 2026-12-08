@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -30,6 +30,7 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- A race in the test, not the merge: the hostile InputWriter dropped at the end of block_on closes without a Bye, which the server counts as lost (session.rs ~228); on main 1 of 200 runs failed (nextest --stress-count 200), a 200 ms pause before the stats read failed 5 of 5. Fix 6e4dec6: the block returns the stats read while the client is held; 200 of 200 pass, and 5 of 5 under the pause. No other lost-session assert has the race (walk, handshake, identity, link, world). The datagram ceiling is not involved: every client takes DATAGRAM frames up to quinn's 65535. CI 47956753741 green. Merged.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -42,3 +43,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
+- 2026-12-08 phase execute → finalize
