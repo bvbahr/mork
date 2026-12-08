@@ -43,6 +43,7 @@ Opus coder on task/input-stream-tidy, based on merge/fit (fit's merge with main)
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Worker at cec764d (on merge/fit, main merged as c7d4746; tidy 6cd30d8): pump_current reads ServerStats::last_tick() and pumps until every player heard it; one pump_for(clients, span, each) in allocation.rs (stand_for gone, play_span folded in); Inputs::next returns a Move (moved into core) and holds the first-byte check and decode together, carry_inputs' dead arm and move_of gone; refused_as_a_breach's doc; InputWriter::finish/reset return Result. CI 47949706853 green, linux and windows, 372 tests, suite 115 s (this run includes fit's merge, which went 122 and 126 s on its own two runs). Fable review running; if sound, merging this branch lands fit's merge too.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
