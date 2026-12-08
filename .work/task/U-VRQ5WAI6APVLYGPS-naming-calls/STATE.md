@@ -32,7 +32,7 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The review's fixes pushed on the merge of main, CI green. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The record lines are in the report, for the lead.
+The review's fixes pushed on the merge of main, CI green. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The records follow the calls on main (the lead's sweep at 3242ec0).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,11 +57,12 @@ The review's fixes pushed on the merge of main, CI green. Held: the look (view.j
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] perf: none: the calls rename and recheck; no code path does more work.
-- [ ] decision: no `bool` crosses the C API either way; a flag is a `u8`, 0 or 1, refused otherwise when it comes in (the owner's call of 2026-12-08; amends D-4SQBHPR4NLSROU5T)
-- [ ] backlog: "interest volume" in D-DN5S2O3ILYK6OQWP, D-BRJGP6EVDI7UABQI, D-JVZKFAZKHJMQBQBJ and D-PSG42SGCEEZ762OS names the client's view distance or held volume and the sim's radius alike; one word each, an owner call
-- [ ] backlog: the "near view" (the part of the view distance meshed voxel by voxel) and the bench mark `connect-to-near-view` keep "view"; rename with a break in the mark's series, or keep, an owner call
+- [x] decision: no `bool` crosses the C API either way; a flag is a `u8`, 0 or 1, refused otherwise when it comes in (the owner's call of 2026-12-08; amends D-4SQBHPR4NLSROU5T) → D-4SQBHPR4NLSROU5T edited in place
+- [x] backlog: "interest volume" in D-DN5S2O3ILYK6OQWP, D-BRJGP6EVDI7UABQI, D-JVZKFAZKHJMQBQBJ and D-PSG42SGCEEZ762OS names the client's view distance or held volume and the sim's radius alike; one word each, an owner call → B-J2UKKBPN2QHK5ZDR (needs: owner)
+- [x] backlog: the "near view" (the part of the view distance meshed voxel by voxel) and the bench mark `connect-to-near-view` keep "view"; rename with a break in the mark's series, or keep, an owner call → B-3VBG523NB37VQMDO (needs: owner)
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 records sweep 2: criteria name the content sources, content/local/*.libsonnet
+- 2026-12-08 records follow the calls on main: decisions, learnings, backlog and open units' docs; D-4SQBHPR4NLSROU5T carries the no-bool rule; harvest backlog B-J2UKKBPN2QHK5ZDR, B-3VBG523NB37VQMDO (needs: owner)

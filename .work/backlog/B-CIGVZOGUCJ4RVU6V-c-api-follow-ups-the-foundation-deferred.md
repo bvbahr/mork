@@ -8,6 +8,6 @@ created: 2026-12-04
 D-4SQBHPR4NLSROU5T deferred what no caller needs yet, and each has a moment it is owed.
 
 ## Notes
-- A fixed-size last-error in the core's block, when a call after init first has detail to give.
+- A fixed-size last-error in the process block, when a call after init first has detail to give.
 - Code values pinned by a test and an ABI digest instead of a hand-bumped MORK_API_VERSION, at the first release.
 - ckd_* checked arithmetic wherever the client sizes memory from content or the network.

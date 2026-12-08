@@ -51,9 +51,9 @@ The owner split slices 5, 6 and 11 so each part is judged and budgeted on its ow
 
 ### 5a. handshake — identity and version before play [4] (parallel with 4)
 The server announces build id, protocol version, worldgen version, both content identities (D-2SMYAVH65PNJUJ37)
-and pack list on join; a client refuses version skew with a message. Refusal reasons
+and pack list on join; a join with version skew is declined with a message. Decline reasons
 reach the player through the view. The announcement lands first, so the world drops its stub.
-Done when: scenario tests cover match, each skew and refusal with reasons.
+Done when: scenario tests cover match, each skew and decline with reasons.
 
 ### 5b. content — the pipeline and base content [11] (after 5a)
 The content block and its footprint (D-VJ4AJBXXRDPTBKNA) were left open when it closed (B-H7WQF7SAJOMQ55JR). Base content compiled through the declarative
@@ -107,19 +107,19 @@ terrain meets 7 ms.
 Done when: the far view holds the terrain budget on rob1 in the views the scenario suite flies.
 
 ### ui. ui-host — the script UI host and its first screen (after 5a)
-The Luau host (D-XWZZ4ZLC54CTEBWR) enters the real client with one screen: connect, refusal and the trust
+The Luau host (D-XWZZ4ZLC54CTEBWR) enters the real client with one screen: connect, decline and the trust
 prompt, with the allowlist trimmed to what that screen uses. The base UI is a mod from here
 on, so no C screen is written to be thrown away (owner, 2026-12-04).
-Done when: the screen shows every refusal reason 5a and 11a produce, and the adversarial checks hold in the client.
+Done when: the screen shows every decline reason 5a and 11a produce, and the adversarial checks hold in the client.
 
 ### 8. predict-walk [3] (after 6)
 Own movement predicted on the client against voxel collision and reconciled to the server.
 Done when: under 100 ms and 2 % loss the corrections are measured, and the owner judges the feel in play.
 
 ### 9. predict-build [2, 3] (after 8)
-Break and place as predicted actions that the server acknowledges or refuses (reach, occupancy, unloaded
+Break and place as predicted actions that the server acknowledges or denies (reach, occupancy, unloaded
 chunk, and a break or placing out of the eye's sight, D-6YBFH3WEBI7SLHEA), with rollback.
-Done when: scenario tests cover acknowledge, refuse and roll back; two players building under impairment stay
+Done when: scenario tests cover acknowledge, deny and roll back; two players building under impairment stay
 in sync.
 
 ### 10. night — darkness, then the glowstick [7]

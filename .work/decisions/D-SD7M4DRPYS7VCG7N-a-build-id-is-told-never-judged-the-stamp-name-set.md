@@ -16,10 +16,10 @@ refs:
 The handshake announces what each end is. Two builds can differ in commit and still agree on every identity that decides play: protocol, worldgen and content.
 
 ## Decision
-A build id names the checkout a stamped build came from, marked when the tree differs from its commit, and is worked out in one place, the stamp. Builds the scripts do not stamp say "dev". It is announced, logged by both ends and kept in diagnostics, and never refuses a join.
+A build id names the checkout a stamped build came from, marked when the tree differs from its commit, and is worked out in one place, the stamp. Builds the scripts do not stamp say "dev". It is announced, logged by both ends and kept in diagnostics, and never declines a join.
 
 ## Why
-Refusing on the commit would split players over changes that cannot affect play, while a refusal on an identity names a real incompatibility. Stamping only in the build scripts keeps an edit from recompiling the core under check and test.
+Declining on the commit would split players over changes that cannot affect play, while a decline on an identity names a real incompatibility. Stamping only in the build scripts keeps an edit from recompiling the core under check and test.
 
 ## Consequences
 A report of a fault names the build; a "dev" build is one nobody stamped.

@@ -16,7 +16,7 @@ The settled rulings are decision records; `dev-proc find` routes to them. The sh
   on any gap. Derived data (light, meshes, untouched terrain) is never networked or saved.
 - **Bounded by construction.** Everything mork owns lives in blocks sized exactly from declared capacities
   and the loaded content, and frozen once filled (D-PSG42SGCEEZ762OS, D-VJ4AJBXXRDPTBKNA); third-party heap
-  is a named exception. Exhaustion is a visible refusal.
+  is a named exception. A full table rejects, visibly.
 - **Data drives everything that is not mechanism.** Light emitters, loot odds, GameTimeFactor, spawn
   kits and capacities are content or config values.
 

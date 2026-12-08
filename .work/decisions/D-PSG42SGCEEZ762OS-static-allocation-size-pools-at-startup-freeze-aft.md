@@ -22,6 +22,6 @@ Strict no-allocation everywhere would mean writing our own transport and physics
 
 ## Consequences
 - Every limit is a declared capacity: players, chunk slots per interest volume, actors, events per step.
-- Running out of a pool is a refusal the player can see, never a resize: the spawner refuses, or the interest volume shrinks.
+- A full pool is something the player can see, never a resize: the spawner rejects, or the interest volume shrinks.
 - Tests assert zero allocations across steady-state ticks, using a counting allocator in the Rust core and server (the server's assertions are D-NQZOY45L24TQMRQ7's) and arenas and pools in the C client.
 - The client's budget is D-CBCY4M2MH23FPM7A's, checked against the sum of its blocks and arenas at each footprint.
