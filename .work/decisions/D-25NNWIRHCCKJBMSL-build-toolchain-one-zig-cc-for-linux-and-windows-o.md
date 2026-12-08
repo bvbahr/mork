@@ -36,7 +36,7 @@ The stack spike built the C client, the Rust core and the server for Linux and W
 - Two Rust static libraries in one binary would each carry std and an allocator, duplicating state that must be single.
 - A committed header drifts from the core; generating it makes the core the only source.
 - The glibc floor decides which player machines run the binary at all, so it is chosen, not inherited from the build host.
-- The build is small enough that a generator would add more moving parts than it removes, and the lean cycle (D-LLHSP6UXEYNJMLBR) depends on few of them.
+- The build is small enough that a generator would add more moving parts than it removes, and the lean cycle (D-4DCUEZRCVRYPM5K4) depends on few of them.
 
 ## Consequences
 - The windows-gnullvm Rust target matches zig's runtime model and may shrink the wrapper (B-7A4RHVOHXHVEHJ5V).

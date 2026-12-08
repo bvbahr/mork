@@ -14,7 +14,7 @@ supersedes:
 # D-SC4FSQVV67QKFLLA The suite's budget times the tests, not the builds; CI is the GitHub workflow, dispatched on a branch before it merges
 
 ## Context
-The lean cycle (D-LLHSP6UXEYNJMLBR) gives the suite a budget, and a cold clone spends most of its time building. D-SBD2YLMUDS6ZXK2L let a scripted clean-clone run stand in for CI while origin was a Gitea with no runner, until mork ran on GitHub's runners. That came on 2026-12-04 (owner): origin is GitHub and the workflow runs there. The owner planned to publish mork without its content and mods; whether that still holds is open with the owner.
+The lean cycle (D-4DCUEZRCVRYPM5K4) gives the suite a budget, and a cold clone spends most of its time building. D-SBD2YLMUDS6ZXK2L let a scripted clean-clone run stand in for CI while origin was a Gitea with no runner, until mork ran on GitHub's runners. That came on 2026-12-04 (owner): origin is GitHub and the workflow runs there. The owner planned to publish mork without its content and mods; whether that still holds is open with the owner.
 
 ## Decision
 The budget counts the suite's steps, not the builds before them. CI is the GitHub Actions workflow, run on every push to main and dispatched by hand on a branch before it merges.
