@@ -38,7 +38,7 @@ const TICK_P99_LIMIT: Duration = if cfg!(debug_assertions) {
 } else {
     Duration::from_millis(8)
 };
-/// The world's work off the tick: a chunk's generation for an answer or for the sim's hold, and the
+/// The world's work off the tick: a chunk's generation for an answer or for the sim's reach, and the
 /// scans of a subscription and an edit. It runs beside the tick, so only its sum with the tick's
 /// work has to fit the period.
 const WORLD_WORK_P99_LIMIT: Duration =
