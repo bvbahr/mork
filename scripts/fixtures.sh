@@ -1,13 +1,19 @@
 #!/bin/sh
 # Makes the actor conformance fixtures in $MORK_OUT/fixtures (tools/fixtures/gen.mjs says what they
 # hold) from the reference tools/fixtures/reference.pin names: `fixtures.sh`. A set this generator
-# made from the pinned commits is kept.
+# made from the pinned commits is kept. `fixtures.sh --key` prints only the key a set is kept on, so a
+# cache of the set (ci.yml) is keyed on exactly what decides whether it is kept; it needs the content
+# compiled (content.sh).
 # The reference checkouts are SKELLY_ASSETS and SKELLY when set, which must be at the pin, clean and
 # prepared; otherwise the pipeline fetches and prepares its own, once per pinned commit, under
 # MORK_BUILD, where every checkout on the host shares them. Every check runs before node does, so an
 # unprepared checkout is named with the steps that prepare it, not found deep inside the reference.
 set -eu
 . "$(dirname "$0")/env.sh"
+case "$*" in
+    "" | --key) ;;
+    *) echo "usage: fixtures.sh [--key]" >&2; exit 2 ;;
+esac
 
 pin=$here/tools/fixtures/reference.pin
 # pinned <name> <field>: the field (2 the tag, 3 the commit) of the pin's line for that repository.
@@ -25,6 +31,10 @@ export MORK_CONTENT
 generator=$(cd "$here" && { find tools/fixtures -maxdepth 1 -name '*.mjs' -print0 | LC_ALL=C sort -z \
     | xargs -0 cat; cat "$MORK_CONTENT/actors.json"; } | sha256sum | cut -d' ' -f1)
 node_version=$(node --version)
+if [ "${1:-}" = --key ]; then
+    printf '%s %s %s %s\n' "$assets_commit" "$skelly_commit" "$generator" "$node_version" | sha256sum | cut -d' ' -f1
+    exit 0
+fi
 manifest=$fixtures/manifest.json
 if grep -qs "\"commit\":\"$assets_commit\"" "$manifest" && grep -qs "\"commit\":\"$skelly_commit\"" "$manifest" &&
     grep -qs "\"generator\":\"$generator\"" "$manifest" && grep -qs "\"node\":\"$node_version\"" "$manifest"; then

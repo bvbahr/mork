@@ -62,7 +62,7 @@ Held for one judged rob1 run (owner call: quiet-rob1): the first measured run wa
 - [ ] learning: mawk reads `>` in a printf's argument list as an output redirection; a comparison there needs parentheses
 - [ ] decision: D-4DCUEZRCVRYPM5K4's refs gain scripts/stamp.sh, which computes the share and the governor it judges by
 - [ ] perf: no runtime surface; the stamp adds a few sysfs reads and one more begin/end (two top samples, about a second) outside the counted steps' commands but inside the suite's wall time. Gap: the share counts the run's own unwaited servers as others (backlog above); Xvfb, 2.6 CPU-seconds a suite, is now the run's own
-- [ ] backlog: a measured run whose tests fail stops before its judgement, so a failure under heavy outside load reads as a plain fail; judge the load on every measured run's exit, failure included, and say a failure under more than the limit is not evidence against the code
+- [x] backlog: a measured run whose tests fail stops before its judgement, so a failure under heavy outside load reads as a plain fail; judge the load on every measured run's exit, failure included, and say a failure under more than the limit is not evidence against the code → B-W5FFOKWP2UZURTDG (overarching review 3, R3-D4)
 - [ ] backlog: the rob1 lock covers only mork; other projects' agents on this host (skelly's vitest) load it during a measured run (owner call: quiet-rob1)
 - [x] backlog: a_join_among_seven_idle_players_misses_no_tick and the roof test's missed_ticks fail under a loaded host (load 11 on 8 threads); their wall-time asserts measure the scheduler (L-2F3F3OPZ7SQ2PKS6): in B-LCRKFUSRH743OFQ5, which absorbed B-YTLFD7BIR44M42EC
 
@@ -73,3 +73,4 @@ Held for one judged rob1 run (owner call: quiet-rob1): the first measured run wa
 - 2026-12-08 an empty scaling_governor reads as a core naming none (unknown)
 - 2026-12-08 review fixes (Fable at 412b55e, lead's calls A1, A2): unmeasured runs not judged; void off powersave; stamp.sh owns reading its parts and the unrounded share; others clamped at none; online threads; Xvfb started and waited for by window_client
 - 2026-12-08 records sweep 2: criterion 2 worded as the lead's calls A1 and A2 have it; held for a judged rob1 run; Harvest lines de-duplicated against B-LCRK and B-AHDL
+- 2026-12-08 overarching review 3 (R3-D4): the measured-run-fails Harvest line is B-W5FFOKWP2UZURTDG; still held for a judged rob1 run

@@ -9,3 +9,4 @@ scripts/content.sh says the suite, the build and the bundle compile content firs
 
 ## Notes
 From the second overarching review of 2026-12-08 (part 3 P6, part 4 A1). build.sh (or the build task) runs content.sh, so every run reads content compiled from its own checkout.
+- A fourth caller since task/ci-timeouts: ci.yml's "Key the actor fixtures" step runs scripts/content.sh itself, because scripts/fixtures.sh --key reads compiled content and compiles none. Once one place compiles content, that step drops its own call (overarching review 3, R3-D2).
