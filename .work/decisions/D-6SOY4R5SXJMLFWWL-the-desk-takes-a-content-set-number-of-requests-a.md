@@ -4,7 +4,7 @@ date: 2026-12-05
 read_if:
   - you change the edit desk or what an edit costs the tick
 refs:
-  - core/src/content.rs#ServerWorldContent
+  - core/src/content/server.rs#ServerWorldContent
 ---
 
 # D-6SOY4R5SXJMLFWWL The desk takes a content-set number of requests a tick, sized to the costliest edit

@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -64,24 +64,24 @@ The lead merges to main last and finalizes with the harvest and the record fixes
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: no budget moved; frame, terrain GPU and memory match main within noise; mesh job p50 about 8 % higher on rob1, cause not found. Candidates: bundle.sh prints its folder on stdout, so every step inside it sends its own output to stderr; a core constant used in a struct crossing the C API must be MORK_-prefixed and re-declared in capi with an assertion.
-- [ ] backlog: the branch still spawns kind 0 in tests and defaults (server/src/sim.rs:920, :996, server/src/actors.rs:88, :148, server/src/block.rs:158), now bogling; go through player_kind (Fable sheet review)
-- [ ] decision: confirm roles.walls, a positional list in peer-shared worldgen content, as the exception D-4E4CXEBLW34HYYGO allows against D-KXNRJ3JUHPPXMNEZ's wording
-- [ ] decision: (owner, sheet 2026-12-07-identity-content) the body (movement, size, eye, reach) is keyed per actor kind now, in each kind's entry; pre-pre-alpha needs no save compatibility
-- [ ] decision: (owner) packs follow skelly's partition: brick moves to a new mork.building-blocks; mork.deadvox.worldgen becomes mork.deadvox.site-generation
-- [ ] decision: (owner, follow-up sheet, after weighing authored numbers) numbering stays sorted by name, D-KXNRJ3JUHPPXMNEZ stands
-- [ ] decision: a body (movement, size, eye, reach) is part of each actor kind's entry; the server keeps a fixed table of one body per kind; supersedes movement.json
-- [ ] decision: every type in the C header carries the Mork prefix, and header.sh enforces it
-- [ ] learning: deploy runs with the same unit and run name write to one log folder; copy each run's logs out before the next
-- [ ] learning: git commit without paths takes everything staged, an earlier git mv included
-- [ ] backlog: scenario tests run on the shipped base set, not the test set (maybe as wanted: they measure the shipped world)
-- [ ] decision: fix D-2A5WZM4ZFZPHHUAU's ref to core/src/content/body.rs#BodyContent
-- [ ] decision: a kind's model is tunable (nothing stored depends on it), as a block's colour is (D-4LRBHAGACUTIZZP6); a kind's model names its asset pack
-- [ ] lead at finalize: fix refs and texts in D-2A5WZM4ZFZPHHUAU, D-4CXQJOFPTWSCCYRH, D-6SOY4R5SXJMLFWWL, D-NQZOY45L24TQMRQ7, D-2SMYAVH65PNJUJ37; supersede D-VAPE6NASTUK2KL6Y by D-4YGMDV6C6WHJW46H; PILLARS.md:20; drop B-CSKQYWQYZW6VO6XB and B-JL7IMI3R6XCKTFPP as done
-- [ ] learning: a client or server started without --content finds no client.json or server.json: content/ holds Jsonnet now, so every script passes a compiled set (main's exposed-key and APPDATA scenarios broke on it)
-- [ ] backlog: a_join_among_seven_idle_players_misses_no_tick hits its 20 s debug step limit under host load (17); passes alone
-- [ ] decision: (naming, for the owner) the module shared by refusals and start failures is core/src/content/player_text.rs, after check_player_text; MorkSettings::from_content derives place_block itself
-- [ ] decision: a kind's size, eyes, reach and movement are its habitus (owner, 2026-12-08: a term the reader learns from its doc rather than assumes); body keeps its other meanings (the composer's rig, the skelly.body pack, the first-person own body)
+- [x] perf: no budget moved; frame, terrain GPU and memory match main within noise; mesh job p50 about 8 % higher on rob1, cause not found. Candidates: bundle.sh prints its folder on stdout, so every step inside it sends its own output to stderr; a core constant used in a struct crossing the C API must be MORK_-prefixed and re-declared in capi with an assertion. (closing commit; mesh job B-LWMKKTRSYI2UETCN; bundle.sh's stdout is said beside the code in scripts/bundle.sh; the MORK_ constant rule is L-MBYDBFPQBMMOMQMV and D-4SQBHPR4NLSROU5T)
+- [x] backlog: the branch still spawns kind 0 in tests and defaults (server/src/sim.rs:920, :996, server/src/actors.rs:88, :148, server/src/block.rs:158), now bogling; go through player_kind (Fable sheet review) (obsolete: every spawn takes habitus_table.player_kind(); the 0 left in server/src/actors.rs#NOBODY fills empty wire slots)
+- [x] decision: confirm roles.walls, a positional list in peer-shared worldgen content, as the exception D-4E4CXEBLW34HYYGO allows against D-KXNRJ3JUHPPXMNEZ's wording (D-4E4CXEBLW34HYYGO, D-KXNRJ3JUHPPXMNEZ)
+- [x] decision: (owner, sheet 2026-12-07-identity-content) the body (movement, size, eye, reach) is keyed per actor kind now, in each kind's entry; pre-pre-alpha needs no save compatibility (D-X2RP3UPR2HQ62XAI)
+- [x] decision: (owner) packs follow skelly's partition: brick moves to a new mork.building-blocks; mork.deadvox.worldgen becomes mork.deadvox.site-generation (D-BAKQADQCDHI5VPAG)
+- [x] decision: (owner, follow-up sheet, after weighing authored numbers) numbering stays sorted by name, D-KXNRJ3JUHPPXMNEZ stands (D-KXNRJ3JUHPPXMNEZ)
+- [x] decision: a body (movement, size, eye, reach) is part of each actor kind's entry; the server keeps a fixed table of one body per kind; supersedes movement.json (D-X2RP3UPR2HQ62XAI)
+- [x] decision: every type in the C header carries the Mork prefix, and header.sh enforces it (D-4SQBHPR4NLSROU5T)
+- [x] learning: deploy runs with the same unit and run name write to one log folder; copy each run's logs out before the next (L-F6CYOPBOJF6EGS23)
+- [x] learning: git commit without paths takes everything staged, an earlier git mv included (L-UZHQIKQK6UTE2KH4)
+- [x] backlog: scenario tests run on the shipped base set, not the test set (maybe as wanted: they measure the shipped world) (B-AYIYTW7QWW5E52KW)
+- [x] decision: fix D-2A5WZM4ZFZPHHUAU's ref to core/src/content/body.rs#BodyContent (D-2A5WZM4ZFZPHHUAU)
+- [x] decision: a kind's model is tunable (nothing stored depends on it), as a block's colour is (D-4LRBHAGACUTIZZP6); a kind's model names its asset pack (D-X2RP3UPR2HQ62XAI)
+- [x] lead at finalize: fix refs and texts in D-2A5WZM4ZFZPHHUAU, D-4CXQJOFPTWSCCYRH, D-6SOY4R5SXJMLFWWL, D-NQZOY45L24TQMRQ7, D-2SMYAVH65PNJUJ37; supersede D-VAPE6NASTUK2KL6Y by D-4YGMDV6C6WHJW46H; PILLARS.md:20; drop B-CSKQYWQYZW6VO6XB and B-JL7IMI3R6XCKTFPP as done (refs and texts fixed, with D-AJ7XTDFRVXWW5TVH, D-GMUQHCL2EVCVVUDV, D-H5IHV2IDAGC7ZF3S, D-U5OHKI2VEOLJ6MUD, D-ZNEPML7YU2PGJMU4, D-QM2KRIGLVLWDQP7E, L-EOVEURXNV3KQTXUJ; D-4YGMDV6C6WHJW46H supersedes D-VAPE6NASTUK2KL6Y; B-CSKQYWQYZW6VO6XB and B-JL7IMI3R6XCKTFPP dropped, the latter's OtherContent line as B-TGZE3NA525SGN5CY)
+- [x] learning: a client or server started without --content finds no client.json or server.json: content/ holds Jsonnet now, so every script passes a compiled set (main's exposed-key and APPDATA scenarios broke on it) (L-5VA4VG3NYQBTN3RW)
+- [x] backlog: a_join_among_seven_idle_players_misses_no_tick hits its 20 s debug step limit under host load (17); passes alone (B-YTLFD7BIR44M42EC)
+- [x] decision: (naming, for the owner) the module shared by refusals and start failures is core/src/content/player_text.rs, after check_player_text; MorkSettings::from_content derives place_block itself (closing commit; the lead keeps player_text.rs)
+- [x] decision: a kind's size, eyes, reach and movement are its habitus (owner, 2026-12-08: a term the reader learns from its doc rather than assumes); body keeps its other meanings (the composer's rig, the skelly.body pack, the first-person own body) (D-X2RP3UPR2HQ62XAI)
 
 ## Log
 - 2026-12-07 initialized
@@ -89,3 +89,4 @@ The lead merges to main last and finalizes with the harvest and the record fixes
 - 2026-12-07 phase initialize → execute
 - 2026-12-07 owner answered the content sheet: every call as recommended; decisions D-KXNRJ3JUHPPXMNEZ, D-4E4CXEBLW34HYYGO, D-4YGMDV6C6WHJW46H, D-4LRBHAGACUTIZZP6; no base:zombie, names derive from skelly's mod partitioning
 - 2026-12-07 owner answered 2026-12-07-identity-content: key the body per kind now (in the kind's entry), follow skelly (brick to mork.building-blocks, worldgen to site-generation; no save compatibility needed pre-pre-alpha); questioned the sorted numbering rule, preferring authored numbers: follow-up sheet
+- 2026-12-08 phase execute → finalize

@@ -8,7 +8,7 @@ read_if:
 refs:
   - core/src/ring.rs#Ring
   - core/src/workers.rs#Pool
-  - core/src/content.rs#ServerContent
+  - core/src/content/server.rs#ServerContent
   - server/src/pacer.rs#Pacer
 ---
 

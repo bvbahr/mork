@@ -9,7 +9,7 @@ refs:
   - core/src/session.rs#RUN_QUADS
   - core/src/session.rs#page_header
   - client/src/terrain.c#list_seen
-  - core/src/content.rs#mesh_pages
+  - core/src/content/client.rs#mesh_pages
 ---
 
 # D-ZNEPML7YU2PGJMU4 Terrain fits its GPU share by drawing fewer quads: coarse meshes by distance, and runs of a page listed only when a face may point at the eye

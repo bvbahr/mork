@@ -5,8 +5,8 @@ read_if:
   - you add work the client's core does in a pump, or change how much of it a pump may do
   - a view loads too slowly, or a pump goes over its share of the frame
 refs:
-  - core/src/content.rs#MorkPumpLimits
-  - core/src/content.rs#check_pump_limits
+  - core/src/content/client.rs#MorkPumpLimits
+  - core/src/content/client.rs#check_pump_limits
 ---
 
 # D-H5IHV2IDAGC7ZF3S How much the client's core does in one pump is client content, held to the mechanism's bounds
