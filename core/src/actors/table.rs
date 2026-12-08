@@ -9,6 +9,7 @@ use std::f64::consts::{PI, TAU};
 use super::arena::{Arena, Full};
 use super::compose::{ActorInput, Scratch, advance_stance_weight, attack_clip_time, target_stance_weight};
 use super::glb::MorkActorVertex;
+use super::motion::Motion;
 use super::pose::BoneXform;
 use super::position::MorkPosition;
 use super::rigs::{Figure, Kind, Rigs};
@@ -19,18 +20,6 @@ use super::rigs::{Figure, Kind, Rigs};
 pub struct MorkActorHandle {
     pub slot: u32,
     pub generation: u32,
-}
-
-/// How an actor moves: it walks at `speed` along `heading`. Rust-only: the C API takes its fields
-/// as arguments, as a `bool` never comes in from C.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Locomotion {
-    /// Metres per second; 0 stands.
-    pub speed: f32,
-    /// Radians about +y from +z toward +x; the actor faces this way.
-    pub heading: f32,
-    /// Holds the aggravated stance.
-    pub chasing: bool,
 }
 
 /// Where an actor's palette row is drawn: its origin in metres from the camera, and its heading.
@@ -105,9 +94,7 @@ struct Actor {
     kind: usize,
     seed: u32,
     position: MorkPosition,
-    speed: f64,
-    heading: f64,
-    chasing: bool,
+    motion: Motion,
     gait_phase: f64,
     idle_time: f64,
     stance_weight: f64,
@@ -134,8 +121,8 @@ impl Actor {
             id: Some(self.seed),
             seed: f64::from(self.seed),
             gait_phase: self.gait_phase,
-            speed: self.speed,
-            chasing: self.chasing,
+            speed: self.motion.speed(),
+            chasing: self.motion.chasing,
             idle_time: Some(self.idle_time),
             stance_weight: Some(self.stance_weight),
             hit_flinch_time: self.flinch_time,
@@ -157,8 +144,8 @@ impl Actor {
 
     #[allow(clippy::cast_possible_truncation)] // a step of one frame, in metres
     fn advance(&mut self, kind: &Kind<'_>, dt: f64) {
-        let travelled = self.speed * dt;
-        let step = [(self.heading.sin() * travelled) as f32, 0.0, (self.heading.cos() * travelled) as f32];
+        let travelled = self.motion.speed() * dt;
+        let step = self.motion.velocity.map(|speed| (f64::from(speed) * dt) as f32);
         // A step the position cannot take, past the world's edge or longer than one move may be,
         // leaves the actor where it stands.
         if let Some(moved) = self.position.moved(step) {
@@ -280,9 +267,7 @@ impl<'a> Table<'a> {
             kind,
             seed,
             position,
-            speed: 0.0,
-            heading: f64::from(heading),
-            chasing: false,
+            motion: Motion::walking(0.0, heading, false).expect("the heading was checked"),
             gait_phase: 0.0,
             idle_time: 0.0,
             stance_weight: 0.0,
@@ -318,14 +303,11 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
-    pub fn set_locomotion(&mut self, handle: MorkActorHandle, locomotion: Locomotion) -> Result<(), ActorError> {
-        if !(locomotion.speed.is_finite() && locomotion.speed >= 0.0 && locomotion.heading.is_finite()) {
+    pub fn set_motion(&mut self, handle: MorkActorHandle, motion: Motion) -> Result<(), ActorError> {
+        if !motion.is_valid() {
             return Err(ActorError::BadArgument);
         }
-        let actor = self.actor_mut(handle)?;
-        actor.speed = f64::from(locomotion.speed);
-        actor.heading = f64::from(locomotion.heading);
-        actor.chasing = locomotion.chasing;
+        self.actor_mut(handle)?.motion = motion;
         Ok(())
     }
 
@@ -406,7 +388,7 @@ impl<'a> Table<'a> {
                         out[axis * 4 + 3] = t[axis] as f32;
                     }
                 }
-                self.placements[row] = MorkPlacement { offset: camera.to(&actor.position), yaw: actor.heading as f32 };
+                self.placements[row] = MorkPlacement { offset: camera.to(&actor.position), yaw: actor.motion.heading };
                 self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
                 row += 1;
             }

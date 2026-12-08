@@ -76,3 +76,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-08 task/naming-calls (U-VRQ5WAI6APVLYGPS) merged (3242ec0): the owner's naming calls but the look, which it holds for the owner; recorded as D-WBK5FRXWG7ZVCJJW (logged at overarching review 3)
 - 2026-12-08 task/review-doc-fixes (U-EJTS56EC6TTFGFPC) delivered and closed (merged 8325d09, closed 91112ee): both reviews' doc and comment findings (logged at overarching review 3)
 - 2026-12-08 task/ci-timeouts (U-SQTEFPO3YDSDECMC) delivered and closed (merged 39c7445, closed 4aaed36): CI job timeouts from measured cold and warm runs, the fixtures cache keyed exactly (logged at overarching review 3)
+- 2026-12-08 avatar motion-input increment integrated; third-merge overarching inline review in review-overarching-2026-12-08d.md. Avatar added to this milestone's plan; locomotion remains open.

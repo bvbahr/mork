@@ -49,15 +49,11 @@ structural identity (D-X2RP3UPR2HQ62XAI). The doll is named the same way: the pl
 `models` entries of kind `mob` and its `dolls` entries, and restating it in content would be a second copy.
 
 A name found as a mob loads a `Humanoid`, one found as a doll loads a doll; a name in neither, in both, or in a pack
-the assets do not list is an error at load. To look it up the core needs the manifest. Today it does not read one:
-`KindFiles::in_pack` (`core/src/actors/rigs.rs`, called from `capi/src/actors.rs#kind_files`) builds a mob's paths
-from skelly-assets' layout, and only the asset tool reads the manifest, at fetch (`AssetContent::check_models`,
-`tools/assets/src/content.rs`), against a stale `models` list (B-PNP4AKH5PAA6JZVW). So the asset tool places the
-pinned manifest, checked by its digest, beside the unpacked packs; the core resolves every kind's files from it, the
-mobs' as well as the doll's, so there is one way to find a model and mork no longer copies skelly's layout; and the
-release check at fetch does the same lookup per kind, which is B-PNP4AKH5PAA6JZVW's remainder, so a wrong name fails
-before play. The pin (`assets/skelly-release.json`) and `content/shared/assets.libsonnet` gain `skelly.body`, present
-at v0.16.0.
+the assets do not list is an error. The integrated loader uses `Manifest::resolve` and `Manifest::kind_files`
+(`core/src/actors/manifest.rs`); fetch uses the same resolution. `tools/assets/src/unpack.rs` places the pinned,
+trimmed manifest beside the packs. `AssetsContent` is shared by the tools and runtime, without a second model list.
+This replaces the former layout-derived paths and duplicated assets type (B-PNP4AKH5PAA6JZVW, completed).
+The pin and shared assets content include `skelly.body`.
 
 **Presentation content.** What only drawing reads goes in a client-local content file, `figures.json`, keyed by kind,
 `Local` scope (`core/src/content/mod.rs#Local`), so tuning it never moves the handshake: the gaits and their order, the
@@ -108,8 +104,11 @@ Independent motion mechanisms, tests, review/integration and evidence preparatio
 **Derive locomotion on each client from replicated state; replicate what cannot be derived: the build action and the
 pitch.**
 
-- Locomotion (idle, walk/run, rising, falling, landing) is a pure core function of `ActorState`
-  (`core/src/movement.rs`: `velocity`, `grounded`, `yaw`), already on the wire and quantised alike for all; no new data.
+- Instantaneous motion (horizontal speed, facing, grounded/rising/falling) derives purely from `ActorState`
+  (`core/src/movement.rs`: `velocity`, `grounded`, `yaw`), already on the wire and quantised alike for all.
+  Landing is a transition from the previous support state, not a property of one snapshot. Playback holds that
+  history and its clocks; replica tests must exercise the same snapshot stream and persistent state. No new wire
+  data is needed for either.
 - Break and place cannot be derived (`EditEvent`, `core/src/protocol.rs`, names no actor). The server's `Actor` gains
   its last build: kind, coded as the protocol's own `BREAK`/`PLACE` tags, and the tick it took effect; the wire
   carries kind and age in ticks (saturating). This is **state, not an event**, as D-X64KZJS6PXJEYSZI asks: a lost
@@ -154,14 +153,10 @@ pitch.**
   against 8 µs per mob measured; 9 dolls ≈ 0.2 ms. No worker.
 - **Allocation:** rig, mesh and only the mapped clips resolve into the content block; figure state is fixed fields;
   masks are per-bone flags. Nothing grows after freeze.
-- **Fixtures (task 1 settles it):** the primitives stay held to skelly-assets' JavaScript, but
-  `tools/fixtures/reference.mjs` is mob-format and exports no doll poser. Task 1 opens by finding one: skelly-assets'
-  `site/kinematics.mjs` (plain-JS rig kinematics, written so "a doll pose, a mob clip and a game read one format") and
-  `tools/dollRig.mjs` (`dollRig`, `restMeshes`), with skelly's `playerFigure.ts` (skelly is in `reference.pin`) as
-  cross-check. If one poses the doll from its rig, `tools/fixtures/gen.mjs` gains doll cases and D-BRIC4XEFD4VCJ7SO's
-  fixture line holds for the doll; if none does, the doll path is held by mork's tests and the bind-box check, and
-  D-BRIC4XEFD4VCJ7SO's fixture line is amended to say so. The orchestration (gait blend, action layer, pitch shares,
-  anchoring) is mork's in any case, held by mork's tests.
+- **Fixtures:** task 1 found skelly-assets' doll primitives. `tools/fixtures/dolls.mjs` and
+  `tools/fixtures/reference.mjs` generate the doll cases consumed by `core/tests/actor_conformance.rs`.
+  The assembler's bind boxes are checked by `core/tests/doll.rs`. These are primitive/assembly evidence, not
+  evidence of gait blending, actions, pitch or anchoring; mork's tests must hold that orchestration.
 
 ## 4. First person: the full body
 

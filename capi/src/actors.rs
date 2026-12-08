@@ -13,9 +13,10 @@ use std::path::Path;
 use mork_core::actors::arena::Arena;
 use mork_core::actors::manifest::KindFiles;
 use mork_core::actors::manifest::Manifest;
+use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{Kind, Rigs};
-use mork_core::actors::table::{ActorError, Locomotion, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
+use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ActorsContent, AssetsContent, Content};
 use mork_core::identity::MorkContentIdentity;
@@ -243,8 +244,8 @@ impl Actors {
         self.with_table(|table| table.despawn(handle))
     }
 
-    pub fn set_locomotion(&mut self, handle: MorkActorHandle, locomotion: Locomotion) -> MorkResult {
-        self.with_table(|table| table.set_locomotion(handle, locomotion))
+    pub fn set_motion(&mut self, handle: MorkActorHandle, motion: Motion) -> MorkResult {
+        self.with_table(|table| table.set_motion(handle, motion))
     }
 
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> MorkResult {

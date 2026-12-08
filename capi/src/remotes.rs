@@ -5,11 +5,15 @@
 //!
 //! The entries are made once, with the session, and never grow past the table's capacity.
 
+use mork_core::actors::motion::Motion;
 use mork_core::actors::rigs::Rigs;
-use mork_core::actors::table::{Locomotion, MorkActorHandle, Table};
+use mork_core::actors::table::{MorkActorHandle, Table};
 use mork_core::content::MS_PER_SECOND;
 use mork_core::movement::{ActorState, heading_radians};
 use mork_core::protocol::ActorWire;
+
+#[cfg(test)]
+mod tests;
 
 /// How the drawn actors follow the server's words, from the client's content.
 #[derive(Clone, Copy)]
@@ -113,15 +117,13 @@ impl Remotes {
 
     fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire) {
         let Some(at) = self.entry_for(rigs, table, wire) else { return };
-        let heading = heading_radians(wire.state.yaw);
         let remote = &mut self.entries[at];
         remote.told = wire.state;
         remote.age = 0.0;
         remote.named = true;
-        let [vx, _, vz] = wire.state.velocity;
-        let walking = Locomotion { speed: vx.hypot(vz), heading, chasing: false };
+        let motion = Motion::from_state(&wire.state);
         // The handle is the table's own and the numbers are finite: the wire decoded them.
-        let _ = table.set_locomotion(remote.handle, walking);
+        let _ = table.set_motion(remote.handle, motion);
     }
 
     /// An actor the frame did not name has left the player's interest or the world.

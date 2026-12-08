@@ -50,7 +50,7 @@ Implement approved typed per-kind figures content and load-time schema/asset val
   release's 4,553,374. The stamp names the layout and the pinned digests, so a folder laid out before is unpacked
   again (`tools/assets/src/unpack.rs` test; `manifest.rs#the_placed_manifest_keeps_the_pinned_packs_entries_of_the_lists_read`).
   The core resolves every kind's files from it (`Manifest::mob_files`, `doll_files`; `capi/src/actors.rs#kind_files`);
-  `KindFiles::in_pack` is gone and `KindFiles` is `MobFiles`. `core/tests/manifest.rs`: the shipped kinds resolve to
+  `KindFiles::in_pack` was removed; the initial `MobFiles` alias subsequently became the mob/doll `KindFiles` variant. `core/tests/manifest.rs`: the shipped kinds resolve to
   files present in their pack; `skelly.body/player` resolves to its rig, five parts and three motions files, all
   present. A path leaving its pack is refused. The pin and `content/shared/assets.libsonnet` list `skelly.body`
   (digest a03bed24…, as GitHub's release lists it and the tool verified on download), so the world's announcement
