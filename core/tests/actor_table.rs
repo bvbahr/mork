@@ -13,7 +13,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
 use mork_core::actors::rigs::{Figure, Rigs};
 use mork_core::actors::table::{ActorError, MorkActorHandle, Table};
-use mork_core::content::{ActorsContent, AssetsContent, Content};
+use mork_core::content::{ActorsContent, AssetsContent, Content, FiguresContent};
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
 
 #[global_allocator]
@@ -36,7 +36,8 @@ fn files() -> Vec<KindFiles> {
     let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
     let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let files = manifest.kind_files(&assets, &actors, &packs).expect("every shipped kind is in the release");
+    let figures = FiguresContent::load(&content).expect("shipped figures");
+    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
     files
         .into_iter()
         .map(|files| match files {

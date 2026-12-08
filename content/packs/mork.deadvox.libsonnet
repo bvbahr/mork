@@ -1,4 +1,4 @@
-// The product: the packs it is made of, in load order, as the peer-shared files they compile to.
+// The product: the packs it is made of, in load order, as the content files they compile to.
 local ids = import '../packs.libsonnet';
 local pack = import '../lib/pack.libsonnet';
 
@@ -14,6 +14,7 @@ local packs = [
 ];
 
 {
+  'figures.json': { kinds: pack.merged(packs, 'figures') },
   'blocks.json': pack.merged(packs, 'blocks'),
   'worldgen.json': siteGeneration.worldgen,
   'actors.json': {

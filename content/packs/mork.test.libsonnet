@@ -21,6 +21,8 @@ local habitus = {
 };
 
 {
+  // This pack's actors are mobs, so no doll presentation entry is permitted.
+  'figures.json': { kinds: {} },
   'blocks.json': pack.keyed(ids.test, {
     stone: block([128, 128, 128]),
     dirt: block([120, 90, 60]),

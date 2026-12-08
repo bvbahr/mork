@@ -32,7 +32,7 @@ Out: PLAN.md's Out list; playback layers and visual acceptance.
 
 
 ## Next
-Implement approved typed per-kind figures content and load-time schema/asset validation; remove the production interim map. Source decision and scoped D-BRIC amendment approved on avatar-inline at 2026-12-08T17:44:07Z. Reuse loaders, keep Local strictly presentation-only and require full-digest shared selection before any authoritative posing consumes it.
+Integrate CI-green typed clip content, then harvest the existing pronates follow-up and manifest-resolution decision, account for the already-owned startup gap, and finalize this loader task. Playback and closer standing evidence remain separate active tasks.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -95,6 +95,8 @@ Implement approved typed per-kind figures content and load-time schema/asset val
   (`core/tests/manifest.rs`). The doll loads in about 15-22 ms unoptimized (the rig, the things index and two
   motions files parsed), measured at task 2 against the first-frame budget of 3 s.
 - Inline clip-map investigation: Manifest::kind_files embeds RoleMap::interim for all dolls; Doll::read_clips already takes explicit roles, validates rig/clip kinds and gait metadata, and resolves into the arena. core::content::Content provides typed Local loading with validation; no new animation framework is needed. Recommend per-kind typed content, no duplicated asset frames/speed/stride, explicit hold, and a D-BRIC amendment limited to doll selection. Require peer-shared scope before authoritative posed hits; primitive fixtures do not prove orchestration. Owner question answered on mork2 shelf avatar-inline/avatar.ask.json; approval still pending.
+- Implemented approved typed FiguresContent in core/src/content/figures.rs, Local and keyed by actor kind; role types have one definition there. Manifest resolution requires complete doll coverage, rejects unknown/non-doll entries and receives explicit roles; production RoleMap::interim removed. Shipped selections live in the body pack; test-pack mobs have no figure entries. Compiler validates the schema/kind keys; asset load validates clip names/kinds/rigs and strictly increasing distinct gait speeds. Unique resolved gaits are bounded by available asset clips, without an arbitrary extra gait cap. Added schema, coverage, duplicate/order/speed, Local identity and C API failure tests. Before the owner's GH-first reminder, local targeted tests passed (figures schema, content identity, doll, manifest, actor-table, C API) and core/capi/content all-target clippy passed. Full fixture and cross-platform validation now belongs to CI.
+- CI 48126996103 passed source 763636e: Linux check/test/pinned-assets and Windows cross-build. Inline self-review checked schema ownership, Local identity exclusion, manifest coverage, explicit holds, gait uniqueness/order, no production fallback and unchanged per-frame path. The source change is ready for integration; no independent code-review claim.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -111,6 +113,7 @@ Implement approved typed per-kind figures content and load-time schema/asset val
   bones (the forearms) twist last (site/kinematics.mjs `localRotation`), so limits on a doll need the flag honoured
 - [ ] decision: a kind's model is resolved in the pinned release's manifest, as a mob or a doll, pack included; the
   asset tool checks it at fetch with the core's own lookup
+- [ ] perf: typed selection validates only at content load; role-map heap is transient and resolved clips remain in the measured arena. Existing actor-table zero-net-load/zero-pump-allocation tests pass. No new measured startup timings claimed; doll-mesh owns startup measurement and B-PYQWHCN7EXOY4HQR already tracks the over-budget cold launch. No new per-frame work in this increment.
 
 ## Log
 - 2026-12-08 initialized
