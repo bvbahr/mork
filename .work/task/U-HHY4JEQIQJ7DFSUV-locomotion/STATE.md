@@ -20,11 +20,11 @@ In: replicated-state motion input, table/remotes integration, doll gaits, airbor
 Out: pitch, action, first-person anchoring.
 
 ## Context & constraints
-One table, one motion input; clip selection is figures.json; work is in mork.
+One table, one motion input; clip selection is dolls.json; work is in mork.
 
 
 ## Next
-Merged to main (merge 3 of 3 since review 3). Open: shots from a second client: a scripted walker driving a player while a windowed watcher draws it, made on CI once task/ci-shots keeps CI's shots as artifacts (B-CIRWSNYZCCMJIJB7).
+Merged to main. Open: shots from a second client (a scripted walker driving a player while a windowed watcher draws it), drawn in CI's Scenarios step and fetched with scripts/ci-shots.sh (B-CIRWSNYZCCMJIJB7).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

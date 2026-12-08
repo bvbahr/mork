@@ -2,7 +2,7 @@
 # The windowed client's UI on joins that end before the world, under a virtual X server:
 # `window-ui.sh`. The client presses the base UI mod's buttons as a player would, through the UI's
 # input, and shoots each screen it presses one on into the run's window-ui-shots folder.
-# - A server whose content packs differ declines the join: the screen must say why in the words of
+# - A server whose asset packs differ declines the join: the screen must say why in the words of
 #   the client's content and offer retry and quit. Retry must join again, to be declined again, and
 #   quit must end the client.
 # - A server new to the player: the screen must ask whether to trust its key. Leaving must join
@@ -26,7 +26,7 @@ server_pid=""
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 
 # serve <name> <sessions> <address> [content set]: starts a server with a key of its own on
-# <address>, on the shipped content unless a set says otherwise, logging to server_log. Sets
+# <address>, on the base set unless a set says otherwise, logging to server_log. Sets
 # server_pid and address.
 serve() {
     server_log=$run_dir/window-ui-$1-server.log
@@ -70,7 +70,7 @@ client() {
 
 serve declined 2 127.0.0.1:0 skewed
 client declined --ticks 10 --ui-clicks trust,retry,quit
-[ "$(grep -c '^declined: .*content packs differ' "$log")" -eq 2 ] || fail "the client was not declined twice"
+[ "$(grep -c '^declined: .*asset packs differ' "$log")" -eq 2 ] || fail "the client was not declined twice"
 grep -q '^ui: clicked retry' "$log" || fail "retry was not clicked"
 grep -q '^retrying the join' "$log" || fail "retry did not join again"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"

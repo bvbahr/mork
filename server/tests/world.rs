@@ -33,7 +33,7 @@ const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
-/// The world's work off the tick: a chunk's generation for an answer or for the sim's hold, and the
+/// The world's work off the tick: a chunk's generation for an answer or for the sim's reach, and the
 /// scans of a subscription and an edit. It runs beside the tick, so only its sum with the tick's
 /// work has to fit the period.
 const WORLD_WORK_P99_LIMIT: Duration =
@@ -234,7 +234,6 @@ impl Scenario {
         assert!(work_p99 <= WORLD_WORK_P99_LIMIT, "off-tick work p99 is {work_p99:?}: {}", stats.world_work);
         assert!(self.peak_kbit <= BURST_KBIT_LIMIT, "streamed at {} kbit/s", self.peak_kbit);
         assert!(measured.steady <= STEADY_KBIT_LIMIT, "steady state costs {} kbit/s", measured.steady);
-        assert_eq!(stats.missed_ticks, 0);
     }
 }
 
@@ -506,8 +505,8 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     // it.
     const LIMIT: usize = 9;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.world.view_distance_horizontal_m = 0;
-        content.world.view_distance_vertical_m = 0;
+        content.world.view_distance.horizontal_m = 0;
+        content.world.view_distance.vertical_m = 0;
         assert_eq!(content.world.max_subscriptions() as usize, LIMIT);
         content
     });
@@ -617,7 +616,6 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
     let stats = server.stop();
     println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
     assert_tick_budget(&stats, TICK_HZ);
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// The skylight: a roof above what a client follows, which no chunk of it is ever sent for, darkens
@@ -795,7 +793,6 @@ mod roof {
             stats.missed_ticks
         );
         assert_tick_budget(&stats, TICK_HZ);
-        assert_eq!(stats.missed_ticks, 0);
         assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
         assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
     }
@@ -842,8 +839,9 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     }
 
-    // Joining holds every player while the ground around it comes in; the walk is judged on what
-    // it asks of the sim beyond that.
+    // Joining holds every player while the ground around it comes in; the walk's held steps are
+    // judged on what it asks of the sim beyond that. The tick budget holds the joins' loads, as the
+    // walk's, to none waited for.
     wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
     let start: Vec<_> = players.iter_mut().map(|player| player.player().position).collect();
     let before = server.stats();
@@ -886,7 +884,6 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     assert_tick_budget(&stats, TICK_HZ);
     assert!(steady <= STEADY_KBIT_LIMIT, "walking costs {steady} kbit/s to a player");
     assert!(steady > 0, "nothing was sent to the players");
-    assert_eq!(stats.missed_ticks, 0);
     assert_eq!(stats.inputs_refused, 0);
     assert_eq!(held_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
 }
@@ -933,7 +930,6 @@ fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
         stats.answers_dropped
     );
     assert_tick_budget(&stats, TICK_HZ);
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// Enters the server at `address` as `joining`, opens the client's view distance and pumps it, and
@@ -989,7 +985,6 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
         tick_busy(&stats)
     );
     assert_tick_budget(&stats, TICK_HZ);
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// An edit reaches the drawn terrain: the server edits a chunk a client holds and draws, and the
@@ -1065,7 +1060,7 @@ const PUMP_P99_LIMIT: Duration =
 /// The client's view distance, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
 /// the stream within its burst and the server's tick within its budget. `scripts/world.sh` runs it
-/// on the shipped content, where the budgets are measured.
+/// on the base set, where the budgets are measured.
 #[test]
 fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let (spec, start, view_distance) = support::client_view_distance();
@@ -1163,7 +1158,6 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     assert_eq!(workers.out_of_pages, 0, "the session's pages hold the view distance walked");
     assert_tick_budget(&stats, TICK_HZ);
     assert!(peak_kbit <= BURST_KBIT_LIMIT, "streamed at {peak_kbit} kbit/s");
-    assert_eq!(stats.missed_ticks, 0);
 }
 
 /// Whether the client has a mesh, as it holds it, of every chunk within its view distance.
@@ -1389,7 +1383,6 @@ mod dig {
             stats.missed_ticks
         );
         assert_tick_budget(&stats, TICK_HZ);
-        assert_eq!(stats.missed_ticks, 0);
         seen
     }
 
@@ -1473,6 +1466,5 @@ mod dig {
         assert!(applied * 4 >= sent * 3, "of {sent} builds only {applied} changed the world");
         assert_tick_budget(&stats, TICK_HZ);
         assert!(busiest <= BURST_KBIT_LIMIT, "building costs {busiest} kbit/s to a player");
-        assert_eq!(stats.missed_ticks, 0);
     }
 }

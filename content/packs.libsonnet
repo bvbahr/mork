@@ -1,5 +1,5 @@
-// Each pack's id, spelt once: an entry's key is its pack's id and its own name
-// (D-KXNRJ3JUHPPXMNEZ), and renaming a pack renumbers what it holds.
+// Each content pack's id, spelt once: an entry's key is its content pack's id and its own name
+// (D-KXNRJ3JUHPPXMNEZ), and renaming a content pack renumbers what it holds.
 {
   naturalWorld: 'mork.natural-world',
   buildingBlocks: 'mork.building-blocks',

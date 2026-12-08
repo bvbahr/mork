@@ -126,14 +126,14 @@ impl Content for UiContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
 
     #[test]
     fn a_ui_script_stays_inside_the_content_folder() {
-        let shipped = std::fs::read_to_string(shipped().join(UiContent::FILE)).expect("the shipped UI content");
+        let base = std::fs::read_to_string(base().join(UiContent::FILE)).expect("the base UI content");
         let naming = |script: &str| {
-            let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+            let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["script"] = script.into();
             UiContent::parse(&values.to_string())
         };

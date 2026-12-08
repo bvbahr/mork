@@ -1,7 +1,7 @@
 // The doll cases (slice/avatar, task doll-load): each doll a kind is drawn as, posed by skelly-assets' own doll
 // kinematics (site/kinematics.mjs, boneTransforms) from the release's rig and motions files, the files the core loads.
 // They hold what does not hang on which clip plays a role: the rig at rest, every stance's base with its oscillators
-// over it, and the eye, at rest and standing in each stance's base. A clip a role plays is content's (figures.json); no
+// over it, and the eye, at rest and standing in each stance's base. A clip a role plays is content's (dolls.json); no
 // reference picks it, so mork's own tests hold it (core/tests/doll_gaits.rs, D-BRIC4XEFD4VCJ7SO).
 
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ const kinematics = await import(path.join(ref.ASSETS, 'site/kinematics.mjs'));
 const dollRig = await import(path.join(ref.ASSETS, 'tools/dollRig.mjs'));
 
 // The bone that carries the eye and the bust's anchors it sits between (core/src/actors/doll.rs, HEAD_BONE and
-// EYE_ANCHORS), and where a pack keeps its things' index (core/src/actors/manifest.rs, THINGS_INDEX).
+// EYE_ANCHORS), and where an asset pack keeps its things' index (core/src/actors/manifest.rs, THINGS_INDEX).
 const HEAD_BONE = 'head';
 const EYE_ANCHORS = ['eye_left', 'eye_right'];
 const THINGS_INDEX = 'things/index.json';
@@ -83,7 +83,7 @@ const dollCases = (doll) => {
     }
   }
   if (!cases.some((c) => c.kind === 'stance')) throw new Error(`doll ${doll.id}: its motions hold no stance`);
-  return { doll: doll.id, pack: doll.pack, cases };
+  return { doll: doll.id, assetPack: doll.pack, cases };
 };
 
 /** Every doll's cases, for dolls.json. */

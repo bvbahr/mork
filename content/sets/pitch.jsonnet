@@ -1,5 +1,5 @@
 // Pitch evidence (scripts/pitch.sh): three scripted players stand side by side, looking up, level and down, and a
-// fourth client shoots their dolls. The seats are 2 m apart along x on a flat of the shipped terrain, the first
+// fourth client shoots their dolls. The seats are 2 m apart along x on a flat of the base set's terrain, the first
 // three at x -3.75, -1.75 and 0.25 m, all at z -1.75 m, standing about y -26 m, facing +z; the viewpoints look at
 // them from in front and the right, a little above: the ground rises toward -x, so a camera on that side stands in a
 // hill. The client draws no crowd, so the dolls are the players'.

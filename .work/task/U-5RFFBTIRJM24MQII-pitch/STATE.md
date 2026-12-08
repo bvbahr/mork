@@ -23,7 +23,7 @@ In: `pitch: i16` in MoveInput and ActorState (65536ths of a turn, positive up, a
 either way; decode refuses past it), carried in Input and in each actor of Actors (PROTOCOL_VERSION 13); the stale
 pilot keeps it as it keeps yaw; capi `mork_core_send_input` takes it and refuses past `MORK_MAX_PITCH`; the C walk
 sends its look. `Motion::pitch` and `DollInput::pitch` carry it to the doll's pose; `layers::apply_bend` bends each
-pitch bone its content share (figures.json `pitch.share_percent`, which make 100) and holds it to the rig's joint
+pitch bone its content share (dolls.json `pitch.share_percent`, which make 100) and holds it to the rig's joint
 limits, the clamp factored out of `apply_head_yaw`. Doll loading holds each pitch bone to be a framed joint that does
 not twist last. Shot: content/sets/pitch.jsonnet and scripts/pitch.sh, with three headless players looking by the
 headless client's new `--pitch TURNS`, and `server_start` taking sessions and a content set; the script runs in
@@ -44,8 +44,8 @@ not kept across sessions); easing the pitch between snapshots (the doll takes ea
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Waiting on naming-calls-2: once it lands, merge main, take its dolls names, set MORK_API_VERSION 22 and run CI on
-the merged result.
+Waiting on the lead's Fable review of the branch: address its findings, then run CI on the merged result (main at
+1625f73, MORK_API_VERSION 22).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -56,11 +56,11 @@ the merged result.
   `pitch_is_where_the_actor_looks_and_moves_nothing`; server/src/pilot.rs's stale input keeps the pitch;
   capi/tests/c_api.rs refuses a pitch past MORK_MAX_PITCH and sends one at either end; server/tests/doll.rs's look
   stage: the watcher's DollInput takes each pitch the walker sends (up, level, down). PROTOCOL_VERSION 13,
-  MORK_API_VERSION 21 (main's 20 plus one at the merge with task/ci-shots).
+  MORK_API_VERSION 22 (main's 21 plus one at the merge of 1625f73, after task/naming-calls).
 - 2, the layer within content's limits: core/tests/doll_gaits.rs
   `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
   lowers it, the legs stay, every share bone bends, and past the joints' limits a steeper look bends no further);
-  core/tests/doll.rs `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares`; core/src/content/figures.rs
+  core/tests/doll.rs `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares`; core/src/content/dolls.rs
   `the_pitch_shares_are_each_some_and_make_the_whole`.
 - 3, two replicas: capi/src/remotes/tests.rs `separate_replicas_keep_the_same_presentation_through_a_snapshot_stream`
   now streams a changing pitch (0, 4000, MAX_PITCH, 2000, -6000, -MAX_PITCH, -1, 9000, 0) and compares DollInput,
@@ -71,7 +71,7 @@ the merged result.
   back, the level doll upright, and the down doll bent over its feet. The run before it (48174120550) had a left
   viewpoint inside the hill to the west, so both viewpoints now stand east of the dolls.
 - 5: CI run 48179010201 on the branch merged with main and task/ci-shots: linux (12m25s) and windows green. Open again
-  once naming-calls-2 lands.
+  after the merge of main at 1625f73 (task/naming-calls), not yet run on CI.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -94,3 +94,5 @@ the merged result.
 - 2026-12-08 wire, layer, content, capi and client changes; shot scenario written, waiting on task/ci-shots for CI
 - 2026-12-09 merged task/ci-shots from main, the pitch scenario in the Scenarios step; the shot reads on CI run
   48179010201
+- 2026-12-09 merged main at 1625f73 (task/naming-calls): the branch's additions take its names (dolls.json,
+  DollsContent, the base set); MORK_API_VERSION 22

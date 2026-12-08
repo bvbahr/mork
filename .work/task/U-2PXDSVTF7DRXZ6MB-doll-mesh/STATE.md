@@ -23,13 +23,13 @@ In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#
 the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
 `skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
 test case removed.
-Out: the doll's layers (tasks 3 to 6); the figures.json entry and the role map's source (doll-load step 7).
+Out: the doll's layers (tasks 3 to 6); the dolls.json entry and the role map's source (doll-load step 7).
 The owner chose to keep the 1.8 m box and accept ceiling clipping.
 
 ## Context & constraints
 - One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
   which the C API and the tests call.
-- The role map is the kind's figures content (core/src/content/figures.rs#RoleMap), approved on the avatar-inline sheet;
+- The role map is the kind's dolls content (core/src/content/dolls.rs#RoleMap), approved on the avatar-inline sheet;
   it names the owner's DESIGN section 1 interims until skelly-assets 497 and 498 ship.
 - A doll takes the C API's motion call; the attack, flinch and head-yaw calls are ignored on a doll at the call
   (core/src/actors/table.rs#Table::start_attack, #Table::start_flinch, #Table::set_head_yaw): its action and pitch
@@ -44,10 +44,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Owner answered standing-close = changes (proportions against the terrain). Check the doll's assembled height against
-VOXEL_METRES, then show a grounded doll beside blocks of known size (the server/tests/doll.rs floor, or a second-client
-shot drawn on CI) on a new sheet on mork's shelf. Eight-player animated proof remains slice task 7, not this 300-actor
-stress run.
+Coder fixing the stale actor placements behind side.png (Fable review of task/doll-proportions); then Fable re-check and merge.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -105,3 +102,4 @@ stress run.
 - 2026-12-08 box-height hold gone (owner: keep 1.8 m, accept the clip); only the rob1 bench remains held
 - 2026-12-08 owner answered standing-close-assembly (mork2 shelf, 20:20Z) = changes: "hard to see, but it seems like its proportions are wrong wrt the terrain?"; the shot showed the doll above the terrain, not grounded (a voxel is 0.5 m, so a 1.8 m doll is about 3.6 voxels); hold lifted
 - 2026-12-08 deploy to localhost restored (owner's standing key); formal rob1 runs go through mise run deploy again
+- 2026-12-08 owner, drive-calls/2026-12-09-doll-scale: block-scale = keep-half-metre (D-IBHNQ4KHH6FS5FEP stands; the close-up misled), door-height = raise-doors (B-VWSFZWE4EIOCVC45)

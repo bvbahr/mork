@@ -54,7 +54,8 @@ fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(&content_folder()).expect("the test content announces")
 }
 
-/// The test pack under the shipped local files, which the core's mechanisms are tested on.
+/// The test content pack under the local files every set has (common.libsonnet), which the core's
+/// mechanisms are tested on.
 fn content_folder() -> std::path::PathBuf {
     mork_test_support::content::compiled("test")
 }
@@ -99,7 +100,7 @@ fn config() -> MorkConfig {
         blocks: world().table(),
         worldgen: world().worldgen,
         pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,
-        habitus: ActorsContent::load(&content_folder()).expect("the test pack's actors load").player_habitus(),
+        habitus: ActorsContent::load(&content_folder()).expect("the test content pack's actors load").player_habitus(),
     }
 }
 
@@ -823,11 +824,11 @@ fn the_content_footprint_explains_an_error() {
     assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
 }
 
-/// The test content with only `packs` listed and its actor kinds changed by `change`, in a folder of its own, and the
-/// key `change` returns.
+/// The test content with only `asset_packs` listed and its actor kinds changed by `change`, in a folder of its own,
+/// and the key `change` returns.
 fn content_with(
     scratch: &mork_test_support::Scratch,
-    packs: &[&str],
+    asset_packs: &[&str],
     change: impl FnOnce(&mut serde_json::Value) -> String,
 ) -> (CString, String) {
     let content = content_folder();
@@ -835,9 +836,9 @@ fn content_with(
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
     let mut assets = read("assets.json");
-    assets["packs"] = serde_json::json!(packs);
+    assets["asset_packs"] = serde_json::json!(asset_packs);
     std::fs::write(scratch.path().join("assets.json"), assets.to_string()).expect("writes assets.json");
-    std::fs::write(scratch.path().join("figures.json"), read("figures.json").to_string()).expect("writes figures.json");
+    std::fs::write(scratch.path().join("dolls.json"), read("dolls.json").to_string()).expect("writes dolls.json");
     let mut actors = read("actors.json");
     let key = change(&mut actors);
     std::fs::write(scratch.path().join("actors.json"), actors.to_string()).expect("writes actors.json");
@@ -859,9 +860,9 @@ fn refused(content: &CString) -> String {
 
 #[test]
 fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model() {
-    let reason_with = |model: &str, packs: &[&str]| {
+    let reason_with = |model: &str, asset_packs: &[&str]| {
         let scratch = mork_test_support::Scratch::new("capi-kind-model");
-        let (content, key) = content_with(&scratch, packs, |actors| {
+        let (content, key) = content_with(&scratch, asset_packs, |actors| {
             let (key, kind) = actors["kinds"].as_object_mut().expect("kinds").iter_mut().next().expect("a kind");
             kind["model"] = serde_json::json!(model);
             key.clone()
@@ -876,13 +877,15 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
     );
     let (key, why) = reason("skelly.body/bogling");
     assert!(
-        why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in pack skelly.bestiary")),
+        why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in asset pack skelly.bestiary")),
         "{why}"
     );
     let (key, why) = reason_with("skelly.body/player", &["skelly.bestiary"]);
     assert_eq!(
         why,
-        format!("actor kind {key}: model skelly.body/player is in pack skelly.body, which the assets do not list")
+        format!(
+            "actor kind {key}: model skelly.body/player is in asset pack skelly.body, which the assets do not list"
+        )
     );
 }
 
@@ -898,12 +901,11 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
         key
     });
     let base = mork_test_support::content::compiled("base");
-    let figures: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(base.join("figures.json")).expect("shipped figures"))
-            .expect("JSON");
-    let doll = figures["kinds"].as_object().expect("kinds").values().next().expect("doll figure");
-    std::fs::write(scratch.path().join("figures.json"), serde_json::json!({"kinds": {&key: doll}}).to_string())
-        .expect("test doll figure");
+    let dolls: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(base.join("dolls.json")).expect("base dolls")).expect("JSON");
+    let doll = dolls["kinds"].as_object().expect("kinds").values().next().expect("a doll entry");
+    std::fs::write(scratch.path().join("dolls.json"), serde_json::json!({"kinds": {&key: doll}}).to_string())
+        .expect("writes the test dolls");
     let why = refused(&content);
     assert!(
         why.starts_with(&format!("actor kind {key}: its eye_height 1.6000 m is 0.1079 m from doll player's")),
@@ -913,7 +915,7 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
 
 #[test]
 fn doll_clip_content_is_validated_through_the_content_footprint() {
-    let scratch = mork_test_support::Scratch::new("capi-figure-clips");
+    let scratch = mork_test_support::Scratch::new("capi-doll-clips");
     let base = mork_test_support::content::compiled("base");
     for file in ["actors.json", "assets.json"] {
         std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy shared content");
@@ -922,16 +924,16 @@ fn doll_clip_content_is_validated_through_the_content_footprint() {
         serde_json::from_str(&std::fs::read_to_string(base.join("actors.json")).expect("actors")).expect("JSON");
     let player = actors["player"].as_str().expect("player kind");
     let original: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(base.join("figures.json")).expect("figures")).expect("JSON");
+        serde_json::from_str(&std::fs::read_to_string(base.join("dolls.json")).expect("dolls")).expect("JSON");
     let content = CString::new(scratch.path().to_str().expect("UTF-8 path")).expect("no NUL");
     let mut missing = original.clone();
     missing["kinds"][player]["clips"].as_object_mut().expect("clips").remove("rising");
-    std::fs::write(scratch.path().join("figures.json"), missing.to_string()).expect("figures");
+    std::fs::write(scratch.path().join("dolls.json"), missing.to_string()).expect("dolls");
     let why = refused(&content);
-    assert!(why.contains("figures.json") && why.contains("rising"), "{why}");
+    assert!(why.contains("dolls.json") && why.contains("rising"), "{why}");
     let mut unknown = original;
     unknown["kinds"][player]["clips"]["placing"] = serde_json::json!("doll_melee/no_such_clip");
-    std::fs::write(scratch.path().join("figures.json"), unknown.to_string()).expect("figures");
+    std::fs::write(scratch.path().join("dolls.json"), unknown.to_string()).expect("dolls");
     let why = refused(&content);
     assert!(why.contains("placing") && why.contains("no_such_clip") && why.contains("no such clip"), "{why}");
 }
@@ -1039,7 +1041,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let mut kinds = 0;
     // SAFETY: the handle is live and `kinds` valid for a write.
     assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::Ok);
-    let actors = ActorsContent::load(&content_folder()).expect("the test pack's actors load");
+    let actors = ActorsContent::load(&content_folder()).expect("the test content pack's actors load");
     assert_eq!(kinds as usize, actors.kinds.len());
     let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
     // SAFETY: as above.

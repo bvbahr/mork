@@ -290,12 +290,12 @@ mod tests {
         test_block("brick")
     }
 
-    /// The test pack's player, reaching 4 m.
+    /// The test content pack's player, reaching 4 m.
     fn habitus() -> MorkHabitus {
         MorkHabitus { reach: 4.0, ..test_habitus() }
     }
 
-    /// The test pack's crawler, shorter than the player.
+    /// The test content pack's crawler, shorter than the player.
     fn crawler() -> MorkHabitus {
         test_actors().kinds["mork.test:crawler"].habitus
     }

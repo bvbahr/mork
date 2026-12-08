@@ -4,17 +4,18 @@ parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
-created: 2026-12-08
+created: 2026-12-09
 success_criteria:
-  - every scenario that holds the tick budget (server/tests/support assert_tick_budget's callers) also holds load_overruns to zero, or names why it cannot and what bounds it instead
-  - the decision that carries the tick budget (D-CBCY4M2MH23FPM7A) says the waits are bounded by load_overruns, with refs to the code
-  - CI (linux, windows) is green
+  - A windowed client run with neither --shot nor --ticks stays in the world until the player quits; WASD, the turn keys and jump keep working
+  - A drawn suite step (window play) holds it, failing on the pristine client
+  - The server's stop report prints steps held and load overruns
+  - CI (linux, windows) is green; the owner confirms in play
 ---
 
-# task/tick-waits
+# task/keys-stop
 
 ## Purpose
-The owner's call (overarching-4 sheet, tick-wait-bound = judge-overruns): the tick budget is judged on the sim thread's CPU time, so the sim's own waits (an unbuilt chunk, the desk's lock) are bounded only by load_overruns and missed_ticks; the budget scenarios hold load_overruns to zero.
+The owner's keys stopped about 9 s into mise run run: the window client ran its visit as a timed probe and left the session while being played (owner's report, drive-calls/2026-12-08-keys-stop).
 
 ## Scope
 In: TODO
@@ -40,5 +41,5 @@ TODO: what is already true, what must stay true, resources available.
 -->
 
 ## Log
-- 2026-12-08 initialized
-- 2026-12-08 phase initialize → execute
+- 2026-12-09 initialized
+- 2026-12-09 phase initialize → execute

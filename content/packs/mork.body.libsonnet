@@ -2,7 +2,7 @@
 // (D-L5Z3CAXLHO5IQNRE); its eye_height is checked against the doll's standing eye at load
 // (core/src/actors/doll.rs#Doll::check_eye).
 {
-  figures: {
+  dolls: {
     player: {
       clips: {
         idle: 'doll_locomotion/idle',
