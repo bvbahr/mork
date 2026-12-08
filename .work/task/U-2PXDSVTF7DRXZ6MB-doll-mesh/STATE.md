@@ -103,6 +103,11 @@ proof remains slice task 7, not this 300-actor stress run.
 - Grounded shot: scripts/doll-grounded.sh (content/sets/doll-grounded.jsonnet) has a headless player join first and
   land on a level pad of the shipped seed, voxel column (-29, -48), terraces one and two voxels up along -x; the
   windowed client draws it from eye height (1.708 m) 4 and 5 m off, in CI's Scenarios step.
+- CI green at 3b633af (origin/main be76cba merged): https://github.com/roobie/mork/actions/runs/48178522078; its shots
+  fetched with scripts/ci-shots.sh, doll-grounded-viewpoints/corner.png and side.png: the doll's feet on the grass of
+  the pad, the one- and two-voxel steps behind it. In side.png the doll stands nearer the camera and off its axis
+  (about 2.8 m deep, 2.7 m to the side, where 5 m on the axis was aimed); corner.png puts it where it was aimed.
+  Not explained yet; the grounding holds in both.
 
 ## Harvest
 - [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
@@ -126,3 +131,4 @@ proof remains slice task 7, not this 300-actor stress run.
 - 2026-12-08 deploy to localhost restored (owner's standing key); formal rob1 runs go through mise run deploy again
 - 2026-12-08 standing-close: a test holds the drawn doll's soles on the floor it stands on and its height to the box (server/tests/doll.rs)
 - 2026-12-08 standing-close diagnosed: scale as designed, the close-up floated; the grounded shot (scripts/doll-grounded.sh) on CI, over task/ci-shots
+- 2026-12-08 CI green at 3b633af; the grounded shots fetched
