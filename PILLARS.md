@@ -58,10 +58,10 @@ An error is a result the C compiler makes the caller look at, because an error n
 turns into a crash somewhere else (`capi/cbindgen.toml`, checked by `scripts/header.sh` and
 `scripts/lint-c.sh`). Output is written only when a call succeeds, so a caller can never act on
 half a result. Everything from C is checked before Rust believes it: a value Rust's types forbid
-is undefined behaviour, not an error.
+is undefined behaviour, not an error, so a flag crosses as a byte, 0 or 1, never as a `bool`.
 
 The client asks and the core answers. The core never calls back, lends the client nothing but
-views into the block the client lent it, and aborts on a panic, because a core whose state is
+views into the blocks the client lent it, and aborts on a panic, because a core whose state is
 broken cannot be trusted with memory it shares with its own threads (D-WAITJHUJJGGWCIPM).
 Single player goes through the same API and the same server as multiplayer, since a second path
 is where the two would part (D-GB2UEMPM6DXPL7LQ).

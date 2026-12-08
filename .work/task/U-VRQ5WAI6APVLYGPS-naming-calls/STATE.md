@@ -31,7 +31,7 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The look (view.json and its types), in its own commit, once the lead relays the owner's answer; then the prose sweep and the record lines for the lead; push and CI.
+Push and CI on calls 1 to 7. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The record lines are in the report, for the lead.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +43,7 @@ The look (view.json and its types), in its own commit, once the lead relays the 
 - Call 4, the process block: the block the core is initialised in is the process block wherever it was the core's or the client's block (`state.rs`, `ffi.rs` init, `timings.rs`, `ring.rs`, the start failure `NoMemory` and its stderr line; `process_block` in c_api.rs). Where "the client's block" meant another block it says which: the session block (`session.rs`), the content and session blocks (`capi/src/actors.rs`); `MorkFootprint` is what the core needs of any block the client lends it. Local: `mise run check` passes.
 - Call 5, the held volume: what the client holds of the world is its held volume, not a window (the replica's module doc, `look_from`, the pump limits' docs, `MorkResult::NoRoom`, `MorkSettings::session`, the replica's `expect`s and test names; `held_volume()` in the world and terrain scenarios, `held` in the allocation test). Where the replica's "window" was the box around the chunk looked from, it is the view distance (`ViewDistanceFrom`, interest.rs's `VIEW_DISTANCE_CHUNKS`). The sim's hold around a player (server/src/sim.rs, residency.rs) and the input lead, stream and pacing windows keep "window". Local: `mise run check` passes; the replica tests pass.
 - Call 6, no `bool` across the C API: `mork_core_trust` takes `trusted` as a `u8`, 1 or 0, and refuses anything else with `BadArgument` (the question stays open); `MorkBlock::opaque` and `solid` are `u8`, and `MorkBlockTable::fault` refuses a flag past 1, so init and the footprint refuse such a config. The flags the core writes are `u8` too, so that no `bool` crosses either way: `MorkAim::hits`/`places`, `MorkPlayer::grounded`. The ffi rules say so. No further API bump (18 already). Tests: `trust(2)` and a block flag of 2 in c_api.rs. Local: `mise run check` passes; the touched capi, core and content tests pass.
+- Call 7, prose follows: PILLARS says a flag crosses the C API as a byte, never a `bool`, and that the core lends views into the blocks the client lent it; identity.rs says a build id is never a reason to decline. A sweep of comments, docs, content and scripts for the old words of calls 1 to 6 finds none left but the judgement sites in the report. Records are listed for the lead, not edited.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -52,6 +53,9 @@ The look (view.json and its types), in its own commit, once the lead relays the 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] perf: none: the calls rename and recheck; no code path does more work.
+- [ ] decision: no `bool` crosses the C API either way; a flag is a `u8`, 0 or 1, refused otherwise when it comes in (the owner's call of 2026-12-08; amends D-4SQBHPR4NLSROU5T)
+- [ ] backlog: "interest volume" in D-DN5S2O3ILYK6OQWP, D-BRJGP6EVDI7UABQI, D-JVZKFAZKHJMQBQBJ and D-PSG42SGCEEZ762OS names the client's view distance or held volume and the sim's radius alike; one word each, an owner call
+- [ ] backlog: the "near view" (the part of the view distance meshed voxel by voxel) and the bench mark `connect-to-near-view` keep "view"; rename with a break in the mark's series, or keep, an owner call
 
 ## Log
 - 2026-12-08 initialized
