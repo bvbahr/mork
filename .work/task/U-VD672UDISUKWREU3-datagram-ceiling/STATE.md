@@ -33,7 +33,7 @@ actor arrays are not heap.
 
 
 ## Next
-CI on the review's fixes; then merge (the review said merge after fixes). The downlink-budget point (a full `Actors`
+Merge to main (the review said merge after fixes; CI green on them). The downlink-budget point (a full `Actors`
 of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owner's, not changed here.
 
 ## Evidence
@@ -56,6 +56,8 @@ of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owne
 - CI 47949787285 at 525645c: success, linux and windows; nextest 350 of 350 passed (62.7 s), the suite 109 s of its
   120 s budget, check 16 s of 60.
 - Fable review (2026-12-08): merge after fixes. 1150 verified as a floor against quinn-proto 0.11.19 (MTU never below 1200, client cid capped at 20, 4-byte pn and 16-byte tag for None, frame bound 9, a Ticker exists only after the handshake), for a peer advertising max_datagram_frame_size >= 1159 (mork's advertises 65535). Must: content.rs:23's '// 40'. Should: state the peer precondition; pin the test with 20-byte ids and assert_eq. Owner call: a full Actors at 30 Hz is ~286 kbit/s (289 after the avatar) against the 256 kbit/s downlink budget, asserted nowhere: on the sheet. Fixes sent to the worker.
+- CI 47951979963 at 5e490f2 (the review's fixes, main merged): success, linux and windows; nextest 350 of 350 passed
+  (61.6 s), the suite 112 s of its 120 s budget, check 17 s of 60.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -77,3 +79,4 @@ of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owne
 - 2026-12-08 CI 47949787285 green, suite 109 s of 120
 - 2026-12-08 Fable review: merge after fixes; fixed the stale count comment, stated the frame-size precondition, the
   test pins the ceiling exactly with 20-byte ids, `QUIC_SHORT_HEADER_OVERHEAD_BYTES`
+- 2026-12-08 CI 47951979963 green on the fixes, suite 112 s of 120
