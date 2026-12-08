@@ -19,8 +19,8 @@ success_criteria:
 Players are drawn as skelly-assets' player doll (D-L5Z3CAXLHO5IQNRE), animated by what they do, and each player sees their own full body in first person.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the tasks of DESIGN.md, in order: 0 datagram ceiling (done), 1 doll-load, 2 doll-mesh, 3 locomotion, 4 pitch, 5 action, 6 first-person, 7 measure; 1 starts once slice/content is on main (it reshapes kinds).
+Out: dressing (a later slice), mouse look, third-person view, the downlink budget (B-2A7BOWBMRMBGMAOP).
 
 ## Context & constraints
 TODO: what is already true, what must stay true, resources available.
@@ -36,7 +36,6 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 
 
 ## Next
-Build after slice/content merges (it reshapes kinds and is where the content term is settled): task 0 datagram ceiling can start now (independent of content). Order: 0 datagram, 1 doll-load, 2 doll-mesh, 3 locomotion, 4 pitch, 5 action, 6 first-person, 7 measure.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -8,7 +8,7 @@ created: 2026-12-04
 success_criteria:
   - A mod stack loads with typed field patches that fail closed on conflict, and third-party packs travel through the content handshake built in shared-world
   - CEL rules in typed envelopes run on the server from engine events
-  - A Janet UI mod, installed by the player, changes a screen on the client and can act only through the player's intents
+  - A Luau UI mod, installed by the player, changes a screen on the client and can act only through the player's intents
 ---
 
 # milestone/moddable

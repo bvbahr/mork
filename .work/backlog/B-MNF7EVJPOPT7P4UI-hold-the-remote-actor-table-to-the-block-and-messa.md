@@ -9,4 +9,4 @@ The frozen block is meant to hold the server's memory exactly, and every message
 
 ## Notes
 - The capi's table of remote actors is not in the session block.
-- No check at load compares a message's largest size with the datagram budget.
+- Every message at its fullest is held to the datagram by a test since the datagram ceiling (core/src/protocol.rs, every_datagram_message_at_its_fullest_fits_a_datagram).

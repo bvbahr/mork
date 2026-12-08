@@ -12,13 +12,17 @@
 -- player may turn to what their known servers say of the server ("known-server"), and forget the
 -- key they trusted there ("forgetting", then "forgotten"), so that the next join asks them afresh. No server can be
 -- judged while the player's known servers file cannot be read or written ("known-servers-unusable"),
--- and no key forgotten.
-export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "playing"
+-- and no key forgotten. Before any of it, the game may not start ("not-started").
+export type Stage = "connecting" | "refused" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "not-started" | "playing"
 export type Refusal = "protocol-version" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
+-- Why the game did not start: the player's key cannot be used, there was no memory for the game's
+-- engine, the engine refused what the content asks of it, or it did not start for another reason.
+export type StartFailure = "key-unusable" | "no-memory" | "config-refused" | "core-not-started"
 
 export type ViewModel = {
     stage: Stage,
-    -- The server being joined, as the player gave it.
+    -- The server being joined, as the player gave it; empty at the stages where the game did not
+    -- start, as it joins none.
     address: string,
     -- Which refusal, and the words the content has for it, when the server turned the player away.
     refusal: Refusal?,
@@ -30,6 +34,13 @@ export type ViewModel = {
     pinned: string?,
     -- Where the player's known servers file is, at the stage that asks them to mend it by hand.
     knownServers: string?,
+    -- Why the game did not start, and the words the content has for it (start_failures.json), which
+    -- say what the player can do; the player's folder, when it is their key that cannot be used;
+    -- and the engine's code for its answer, when the failure is its answer.
+    startFailure: StartFailure?,
+    startReason: string?,
+    playerFolder: string?,
+    startResult: number?,
     revision: number,
 }
 

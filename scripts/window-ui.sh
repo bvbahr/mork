@@ -12,6 +12,8 @@
 #   able to forget the key they trusted there, after which the next join asks them afresh; a key
 #   that cannot be forgotten must lead to the file to mend.
 # - The player's known servers file, damaged: the screen must name it and offer retry and quit.
+# - The player's key, readable by others: the game must not start, must say why and offer to quit,
+#   and must end with status 1 once the player quits.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
@@ -50,13 +52,20 @@ fail() {
     exit 1
 }
 
-# client <name> <client arguments...>: one windowed client, which must end well. Sets log.
-client() {
-    log=$run_dir/window-ui-$1-client.log
-    shift
+# client_ending <status> <name> <client arguments...>: one windowed client, which must end with
+# <status>. Sets log.
+client_ending() {
+    wanted=$1
+    log=$run_dir/window-ui-$2-client.log
+    shift 2
     status=0
     MORK_DISPLAY="" window_client "$log" 60 --ui-shots "$shots" "$@" "$address" || status=$?
-    [ "$status" -eq 0 ] || fail "the client ended with status $status"
+    [ "$status" -eq "$wanted" ] || fail "the client ended with status $status, not $wanted"
+}
+
+# client <name> <client arguments...>: one windowed client, which must end well. Sets log.
+client() {
+    client_ending 0 "$@"
 }
 
 skewed=$run_dir/window-ui-skewed-content
@@ -148,3 +157,14 @@ kill "$server_pid"
 wait "$server_pid" 2> /dev/null || true
 server_pid=""
 echo "ok: window UI named a damaged known servers file"
+
+# The same player's key, which others may now read: the game does not start. Its log gives the
+# core's words, and its screen the content's, and offers to quit, which ends the client as the
+# failure it is; what the screen holds, ui-test checks. No server is asked.
+chmod 644 "$trusting_player/player.key"
+client_ending 1 key-unusable --ui-clicks quit --identity "$trusting_player"
+grep -qF "the player's key cannot be used: the key file $trusting_player/player.key may be read by others" "$log" \
+    || fail "the client did not say why the key cannot be used"
+grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
+[ -s "$shots/not-started.png" ] || fail "no shot of the not-started screen"
+echo "ok: window UI did not start on a key others may read, said why and quit with status 1"

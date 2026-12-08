@@ -76,9 +76,9 @@ pitch.**
 - `pitch` joins `MoveInput` and `ActorState` beside `yaw` (65536ths of a turn, signed), so others' bodies bend where the
   player looks and anything aimed later has it.
 - Bytes: +4 per actor (pitch 2, kind 1, age 1; no bit-packing), 34 B. At 8 players ≈ 64 → 72 kbit/s down per client,
-  inside 256; up +0.5 kbit/s. With today's 962 B ceiling `MAX_ACTORS` would fall from 31 to 27 against the "eight
-  players and the mobs around them" assert. The ceiling is derived from the digest message, not from the transport;
-  task 0 fixes that (section 7), after which (≈1150 B) 33 fit. Protocol version bumps.
+  inside 256; up +0.5 kbit/s. Task 0 (merged 2fc2d07) derives the ceiling from what QUIC carries, 1150 B, so 37
+  actors fit at 30 B and 33 at 34 B, above the "eight players and the mobs around them" assert of 31. A full datagram
+  at 30 Hz exceeds the 256 kbit/s placeholder; the budget's target is B-2A7BOWBMRMBGMAOP. Protocol version bumps.
 - Determinism: presentation is not sim (D-276Z5EFVMZJ73CIW). "Every client shows the same state" holds per tick; phases
   within a loop or an idle may differ by a fraction between clients, with no gameplay meaning (hits will pose from the
   server's state with the same function).

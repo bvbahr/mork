@@ -6,7 +6,10 @@ read_if:
   - you decide whether work belongs in the C client or the Rust core
   - you add threads, an allocation or panic handling in the core
   - you add an asset feature such as textures or materials
+  - you size, lend or free a block
 refs:
+  - capi/src/ffi.rs
+  - core/src/lib.rs
 ---
 
 # D-WAITJHUJJGGWCIPM Shared-core API boundary: client owns memory, core owns logic, no graphics in core
@@ -43,6 +46,6 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 ## Consequences
 - Each new asset feature (textures, materials, morph targets) needs core-side parsing plus surface in neutral form. The client then picks the GPU representation.
 - pump only merges finished work and does bounded synchronous work, so it never stalls a frame.
-- Threads are budgeted in config across the client main thread, audio, core workers and the single-player server's process (D-B55FU43Y54ZJ5EEM), so single-player on a 4-core machine does not oversubscribe.
+- Threads are budgeted in config across the client main thread, audio, core workers and the single-player server's process (D-B55FU43Y54ZJ5EEM), so single-player on a 4-core machine does not oversubscribe (B-PHJHPWMLYATUESYI).
 - The generated header is never committed. One C test compiles against it and drives a headless session; gameplay tests stay in Rust.
-- If the surface grows past a few dozen functions, logic is leaking into C.
+- Each new function is asked whether it moves logic into C; a count of functions says little, since the C API is the product (D-3HPA, owner 2026-12-08).

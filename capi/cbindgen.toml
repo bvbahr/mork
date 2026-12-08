@@ -28,8 +28,9 @@ include = ["mork-core"]
 prefix_with_name = true
 
 [export]
-# The timing codes travel as u32, as every enum from C does, so no signature names their type.
-include = ["MorkTiming"]
+# The timing codes travel as u32, as every enum from C does, so no signature names their type; the
+# start failures are the client's to name, so none does either.
+include = ["MorkTiming", "MorkStartFailure"]
 
 # Content the core keeps its Rust name for, given the header's prefix.
 [export.rename]

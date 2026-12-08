@@ -5,8 +5,7 @@ created: 2026-12-04
 # B-NQ3YZEI32CKFWL4S Bound the join: a deadline from content around the whole handshake, and a connection cap
 
 ## Why
-TODO: the need or problem, and who has it.
+A connection that never sends Hello, or never sends Join after the announcement, holds a task and quinn's buffers with no deadline, indefinitely under keep-alives, so a client can hold server memory outside the block (D-NQZOY45L24TQMRQ7).
 
 ## Notes
-perf. The server waits on next_message with no deadline before Hello and before Join, and nothing caps connections; a client that never sends Join holds a QUIC connection, a task and its buffers until the idle timeout, indefinitely with keep-alives. D-NQZOY45L24TQMRQ7 bounds tokio's and quinn's heap from content (B-7YKVF46JR7RUJEPJ). With the server reshape (B-MUUEVTDCI6YLCOR6), also test that a declined join takes no slot, once slots are a table.
-- The reshape added the declined-join slot test (server/tests/handshake.rs). Joins now also wait on a semaphore for a gate with no deadline, so waiting connections are uncapped too.
+perf. The server waits on next_message with no deadline before Hello and before Join (server/src/session.rs). The wait for a gate already has one, join_patience_ms (identity), and the declined-join slot test exists (server/tests/handshake.rs). The connection cap is B-7YKVF46JR7RUJEPJ's listener refusal. Put a deadline from content around Hello and Join.

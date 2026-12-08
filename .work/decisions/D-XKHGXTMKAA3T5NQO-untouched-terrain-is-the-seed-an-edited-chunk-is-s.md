@@ -5,13 +5,13 @@ read_if:
   - you store, save or stream world edits
   - you change the save format or worldgen
 refs:
-  - .work/project/U-BG2G5L2AFA3Y5FQD-mork/riff/review-1.ask.json
+  - core/src/world/store.rs
 ---
 
 # D-XKHGXTMKAA3T5NQO Untouched terrain is the seed; an edited chunk is stored whole and versioned, and diffs are a wire encoding only
 
 ## Context
-The owner chose, in review-1 of the founding riff, an identity of save format, worldgen version and content identity, with edited chunks stored whole. D-D6P6OYIFXHKOTV7Z recorded the identity but its context still speaks of edits stored as diffs against the seed, and the store is written in shared-world before the save is.
+The owner chose, in review-1 of the founding riff, an identity of save format, worldgen version and content identity, with edited chunks stored whole. D-D6P6OYIFXHKOTV7Z recorded the identity while its context spoke of edits stored as diffs against the seed, and the store is written in shared-world before the save is.
 
 ## Decision
 - Terrain nobody edited is not stored: it is the seed and the worldgen version.

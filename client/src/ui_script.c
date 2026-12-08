@@ -196,7 +196,7 @@ static void push_view(UiScript *script, const UiViewModel *view)
 {
     lua_State *L = script->L;
     if (script->view == LUA_NOREF || script->view_revision != view->revision) {
-        lua_createtable(L, 0, 8);
+        lua_createtable(L, 0, 12);
         set_string(L, "stage", UI_STAGE_NAMES[view->stage]);
         set_string(L, "address", view->address);
         if (view->stage == UI_STAGE_REFUSED) {
@@ -211,6 +211,17 @@ static void push_view(UiScript *script, const UiViewModel *view)
         }
         if (view->known_servers[0] != '\0') {
             set_string(L, "knownServers", view->known_servers);
+        }
+        if (view->stage == UI_STAGE_NOT_STARTED) {
+            set_string(L, "startFailure", UI_START_FAILURE_NAMES[view->start_failure]);
+            set_string(L, "startReason", view->start_reason);
+        }
+        if (view->player_folder[0] != '\0') {
+            set_string(L, "playerFolder", view->player_folder);
+        }
+        if (view->start_result != MorkResult_Ok) {
+            lua_pushnumber(L, (double)view->start_result);
+            lua_setfield(L, -2, "startResult");
         }
         lua_pushnumber(L, (double)view->revision);
         lua_setfield(L, -2, "revision");

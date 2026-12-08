@@ -5,10 +5,12 @@
 
 #include "mork_core.h"
 
-/* What both clients do before the first frame: read the command line, install the crash log, and
-   give the core the block it lives in. */
+/* What both clients do before the first frame: read the command line and the content, and give the
+   core the block it lives in. */
 
 constexpr size_t PLAYER_FOLDER_BYTES = 1024;
+/* A reason that names no path. */
+constexpr size_t REASON_CAPACITY = 256;
 
 typedef struct Options {
     const char *address;
@@ -72,9 +74,19 @@ typedef struct Host {
     MorkCore *core;
 } Host;
 
-/* Installs the crash log when the options name one, and starts the core. False, after saying why
-   on stderr, on refusal. */
-bool host_open(Host *host, const Options *options, const MorkSettings *settings);
+/* Why host_open did not start the core, as data: the player's words for it are the content's
+   (start_failures.json, MorkSettings.start_failure_texts), the core's own on stderr. */
+typedef struct HostFailure {
+    MorkStartFailure kind;
+    /* What the core answered, where that code is all the player can pass on of why
+       (MorkStartFailure_ConfigRefused, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
+       The player's folder, for MorkStartFailure_KeyUnusable, is the options' identity_dir. */
+    MorkResult result;
+} HostFailure;
+
+/* Starts the core. False, after saying why on stderr, in the core's words when it gave any, and
+   which failure it was in `failure`, when it did not start. */
+bool host_open(Host *host, const Options *options, const MorkSettings *settings, HostFailure *failure);
 /* Stops the core and frees its block. Safe on a host that did not open. False when the core did
    not stop: it may still run on every block it was given, so none of them may be freed. */
 bool host_close(Host *host);

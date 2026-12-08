@@ -39,7 +39,7 @@ Fable review of f4b529d..1740857 (merged as 72421a5), should-fixes:
 
 
 ## Next
-CI on task/input-stream-tidy, then review.
+Main merged in (task/ci-budget among it): CI on task/input-stream-tidy, then merge (this lands fit's merge too); then finalize fit and this task.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,6 +50,10 @@ CI on task/input-stream-tidy, then review.
 - Local, targeted: clippy clean over the workspace; `cargo nextest run -p mork-server --release` on the input scenarios, the allocation binary, pilot's units and `eight_players_building_at_every_tick_hold_the_tick_budget`: 25 passed.
 - CI run 47949706853 on 6cd30d8: success, linux and windows; the suite 115 s of its 120 s budget (nextest 372 passed in 65.6 s).
 - CI run 47951968872 on 4031a59 (renames and docs only): windows success; linux every check passed (nextest 372 passed in 74.9 s, client, ui and asan all ok) but the suite took 138 s of its 120 s budget, runner variance against the 115 s of the run before.
+- Worker at cec764d (on merge/fit, main merged as c7d4746; tidy 6cd30d8): pump_current reads ServerStats::last_tick() and pumps until every player heard it; one pump_for(clients, span, each) in allocation.rs (stand_for gone, play_span folded in); Inputs::next returns a Move (moved into core) and holds the first-byte check and decode together, carry_inputs' dead arm and move_of gone; refused_as_a_breach's doc; InputWriter::finish/reset return Result. CI 47949706853 green, linux and windows, 372 tests, suite 115 s (this run includes fit's merge, which went 122 and 126 s on its own two runs). Fable review running; if sound, merging this branch lands fit's merge too.
+- Fable review (2026-12-08): merge as is. last_tick() == Clock.tick (no off-by-one; after an overrun it names the last skipped period, so the >= wait ends a tick later), pump_current bounded by STEP_LIMIT, breach handling unchanged, the heap test's floors still like for like. Should-fixes sent: core's type named Input (not Move) with the server's words aligned, last_tick's doc, a long line.
+- Should-fixes at 4031a59 (records eea3d75): core's type is Input, the server says input throughout (lane.inputs, input_room, Sim::take_inputs, ServerStats::input_pushbacks), last_tick's and pump_current's docs follow Clock.tick, session.rs rewrapped. CI 47951968872: every step passed (372/372, Rust 74.9 s) but the suite took 138 s of 120: red on the budget alone, which task/ci-budget splits per the owner's call.
+- Main merged in (ci-budget, identity-followups, the inputs scenario's race fix, the datagram ceiling): conflicts in capi/src/settings.rs (imports: both the pump limits and the start failures), capi/src/state.rs (MORK_API_VERSION 16, one past main's 13 and the branch's 15, with main's doc; EVENTS_PER_PUMP stays gone for fit's content-set pump limits). PROTOCOL_VERSION stays main's 12: the branch left the wire alone.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -67,3 +71,4 @@ CI on task/input-stream-tidy, then review.
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 the four should-fixes done on task/input-stream-tidy, from merge/fit with main merged in
 - 2026-12-08 review's should-fixes: the core type named `Input` and the server's words for it aligned; last_tick's doc covers a skipped period
+- 2026-12-08 main merged in (task/ci-budget); MORK_API_VERSION 16

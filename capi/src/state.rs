@@ -44,7 +44,9 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-pub const MORK_API_VERSION: u32 = 15;
+/// The version of what crosses the C API: any change to it, a record's layout, a constant or a
+/// type the header gives, bumps it, so that a client built against another is refused at init.
+pub const MORK_API_VERSION: u32 = 16;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -174,8 +176,9 @@ pub enum MorkResult {
     NoIdentity = 14,
 }
 
-/// A refusal, and what the player is told of it where the code alone would not say enough to act
-/// on: empty otherwise.
+/// A refusal, and the core's words for it where the code alone would not say enough to act on,
+/// for the client's log: empty otherwise. The player is told content's words for the client's
+/// failure (`start_failures.json`).
 #[derive(Debug)]
 pub struct Refusal {
     pub result: MorkResult,

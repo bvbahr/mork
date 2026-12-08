@@ -228,8 +228,20 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
     return UI_STAGE_PLAYING;
 }
 
-/* The view model of the visit as it stands, a new revision whenever it shows something else. */
-static void observe(UiWindow *ui, const Visit *visit)
+/* Why the core did not start, as the view model shows it. */
+static UiViewModel not_started(const UiWindow *ui)
+{
+    MorkStartFailure kind = ui->host_failure.kind;
+    UiViewModel now = { .stage = UI_STAGE_NOT_STARTED, .start_failure = kind, .start_result = ui->host_failure.result };
+    snprintf(now.start_reason, sizeof now.start_reason, "%s", ui->start_failure_texts[kind].chars);
+    if (kind == MorkStartFailure_KeyUnusable) {
+        snprintf(now.player_folder, sizeof now.player_folder, "%s", ui->player_folder);
+    }
+    return now;
+}
+
+/* The visit as it stands, as the view model shows it. */
+static UiViewModel visiting(UiWindow *ui, const Visit *visit)
 {
     /* The known server is shown over the join that ended, and leaves with it. */
     if (visit->stage != VISIT_DONE && visit->stage != VISIT_FORGET) {
@@ -249,6 +261,13 @@ static void observe(UiWindow *ui, const Visit *visit)
     if (now.stage == UI_STAGE_KNOWN_SERVERS_UNUSABLE) {
         snprintf(now.known_servers, sizeof now.known_servers, "%s", visit->known_servers);
     }
+    return now;
+}
+
+/* The view model of the client as it stands, a new revision whenever it shows something else. */
+static void observe(UiWindow *ui, const Visit *visit)
+{
+    UiViewModel now = ui->not_started ? not_started(ui) : visiting(ui, visit);
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;
         ui->model = now;
@@ -258,6 +277,15 @@ static void observe(UiWindow *ui, const Visit *visit)
 void ui_window_show_known_server(UiWindow *ui, bool shown)
 {
     ui->known_server_shown = shown;
+}
+
+void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const MorkText *start_failure_texts,
+                                const char *player_folder)
+{
+    ui->not_started = true;
+    ui->host_failure = *failure;
+    ui->start_failure_texts = start_failure_texts;
+    ui->player_folder = player_folder;
 }
 
 bool ui_window_event(UiWindow *ui, const sapp_event *event)
@@ -275,7 +303,7 @@ UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit)
     observe(ui, visit);
     ui_host_post(ui->host, &ui->model);
     UiHostView view = ui_host_view(ui->host);
-    for (uint32_t i = 0; i < view.frames; i++) {
+    for (uint32_t i = 0; core != nullptr && i < view.frames; i++) {
         report_timing(core, MorkTiming_UiScript, view.frame_cpu_ns[i]);
     }
     click(ui);
@@ -294,7 +322,9 @@ UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit)
         simgui_add_focus_event(ui->rendered.interactive);
     }
     simgui_flush();
-    cpu_scope_end(core, MorkTiming_Ui, scope);
+    if (core != nullptr) {
+        cpu_scope_end(core, MorkTiming_Ui, scope);
+    }
     return ui->rendered.intent;
 }
 

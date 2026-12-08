@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MMOSMXR34JPKLIJE
 owner:
   - BR
@@ -28,7 +28,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Worker: the windowed client shows startup failures (an unusable key folder with its reason and path) on screen, criterion 2; then CI, merge, finalize; then slice/identity.
+Worker applies the owner's two calls, CI, merge; then finalize this task and slice/identity.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,11 @@ Worker: the windowed client shows startup failures (an unusable key folder with 
 - CI 47934579681 at 020c274 (main merged): green; ok: exposed key named (linux and asan), ok: window UI forgot a changed key, was asked afresh and trusted, ok: window UI named a damaged known servers file; suite 109 s. Fixes at 9b6b361: 0fbd47c the Windows platform layer is UTF-8 throughout (argv via GetCommandLineW/CommandLineToArgvW in all three programs, is_directory and open_file wide, crash log path converted at install so the handler allocates nothing), client-test.sh non-ASCII player folder, opt-in wine APPDATA scenario (MORK_WINE=1, passed locally); 667993f keys.lock, gate docs; 9b6b361 forget runs on the runtime (view Forgetting, then Forgotten or Failed Pins; MorkResult_Pins removed), a failed forget shows the unusable screen naming the file (new window UI case, read-only folder), every why buffer written on every return (empty on success), forget's header lists states and results, stage and intent both known-server, one KNOWN_SERVER constant. CI 47937921547 at 9b6b361 green, all client and window UI ok lines, ui-test 431 and 434 checks; suite 120 s of 120. A Fable re-check is running.
 - Fable re-check of 0fbd47c..9b6b361 (2026-12-08): merge after one small fix, no must-fix. Verified: forget vs join gated by between_sessions, double forget and forget under a join BadState, queue full leaves the view and keeps the button, VISIT_FORGET ends on exactly one of Forgotten/Failed, shutdown mid-forget safe, why written before every early return, crash handler allocation-free, CommandLineToArgvW lifetime, no ANSI calls left, known-server naming. Should-fix: S1 forget_server (capi/src/state.rs:988-997) keeps the view's trust and refusal against their docs (reset as connect does, assert in c_api); S2 MorkFailure::Pins doc too narrow, MorkConnState::Failed and MorkView.failure undocumented; S3 why-on-success tested for 2 of 5 calls; S4 VISIT_FORGET has no deadline or forgetting label (a held keys.lock leaves a dead button). Nits: ui_test_main.c:518,588-589 wording; D-4SQBHPR4NLSROU5T clause for why written always; pin LC_ALL=C.UTF-8 for the wine run.
 - Re-check fixes at 6a9170c (main merged as 4bc0d6f): S1 forget starts the view afresh, trust None after Forgotten and failed forget (c_api); S2 failure docs; S3 why tests for load_settings, load_ui, content_load; S4 forget has the join's 30 s deadline, a forgetting stage with no button, retry waits for the core; nits; the non-ASCII folder folded into every visit (one server fewer). CI 47942012413 green, linux and windows, all client and window UI ok lines, ui-test 435/438 checks; suite 110 s. Merged to main as 3181748; main CI 47943664276 dispatched. Criterion 2 not met: the loose-permission reason reaches stderr only, not the screen; the worker is making the windowed client show startup failures.
+- Startup failures on screen at 40d32ec: the UI opens before host_open, HostRefusal carries whether it is the key and the reason, crash log installed by both mains after the command line; stages key-unusable and not-started; window-ui.sh scenario ok and ui-test 450 checks; CI 47946849948 green, suite 106 s. Shot: key-unusable.png on the owner's sheet. Fable check: merge as is; should-fix: act() relies on a zeroed Visit (honour only Quit when unstarted); the reason can be cut at 1024 on screen, the bare 256 duplicates REASON_CAPACITY; docs say 'the core's words' for client literals; term collisions (HostRefusal vs the join refusal, unstarted vs not-started, UNUSABLE vs KEY_UNUSABLE); address empty at the new stages; window-ui.sh's ok line overclaims.
+- Should-fixes at 303fb80 (main merged as aaf8d35): not_started_frame honours only Quit; the reason as lines split at '; ' and at the line limit (ui_tree_line_fits), one REASON_CAPACITY in launch.h sizing START_REASON_BYTES; docs say core's words or the client's; HostFailure / start_failure / fail(), 'not started' everywhere, KNOWN_SERVERS_UNUSABLE/_ADVICE; address documented empty at the new stages and not rendered; window-ui.sh's ok line says what it checks; ui-test 452 checks incl. a 1012-byte folder. CI 47951526376 green, suite 112 s. Merged to main as c94010a (main had only records since 3e691bb, so the branch's run covers it).
+- Owner's calls 2026-12-08 (drive-calls/2026-12-08-startup-budget): unstarted-exit-status = nonzero (the windowed client exits nonzero after a not-started quit, as headless); startup-wording = content (each startup failure gets a kind and player wording in content, with advice where there is any; the C client names the kind, not the sentence).
+- Owner's calls applied at 1f885ec: the window client exits 1 after a not-started quit (window_main.c's header, window-ui.sh client_ending); startup failure kinds key-unusable, no-memory, config-refused, core-not-started (StartFailure, MorkStartFailure, compile-time assert) with player wording in content/start_failures.json loaded like refusals.json (MorkText, MORK_TEXT_BYTES, check_player_text); one not-started stage; ui-test 475 checks. CI 47955007754 green, suite 112 s. Shot and wording shelved for the owner: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/startup-wording/. Fable review running.
+- Review should-fixes at 8ea4ac8 (main merged at 6391ec7): key_unusable true for every cause and on Windows, MORK_API_VERSION 13 with a doc on what bumps it, stale docs in ffi.rs/state.rs/c_api.rs, launch.h and ui_view_model.h say when the code is shown, HostFailure field host_failure, from_start's const fn note. CI 47957603289 green, suite 109 s. Shot key-unusable-4.png. Merged as ac4a77b.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -51,22 +56,25 @@ Worker: the windowed client shows startup failures (an unusable key folder with 
 - [ ] decision: init says why it refused through a reason buffer, as settings loading does
 - [ ] learning: a windowed client that only joins quits only when given --shot; without it a test hangs to its timeout
 - [ ] learning: --ui-shots names each shot after the stage on screen, so a before and an after need their own stages
-- [ ] backlog: startup errors such as an unusable key reach only stderr, never the screen
-- [ ] backlog: on Windows, is_directory (GetFileAttributesA) and the command-line arguments are still ANSI
+- [x] backlog: startup errors such as an unusable key reach only stderr, never the screen (fixed at 40d32ec)
+- [x] backlog: on Windows, is_directory (GetFileAttributesA) and the command-line arguments are still ANSI (fixed at 0fbd47c)
 - [ ] backlog: KeyError::NotPrivate has no test; it needs a filesystem without Unix modes
 - [x] backlog: forgetting a server does blocking file I/O on the API thread (fixed: forget runs on the runtime)
-- [ ] perf: no cost to a join; the gate gains one wake when a join is put back; forgetting is a rare small blocking write
+- [ ] perf: no cost to a join; the gate gains one wake when a join is put back; forgetting is a rare small write, on the runtime
 - [ ] decision: forget is a runtime command whose result comes back through the view, like pin and judge
 - [ ] decision: every C API call that takes why writes it on every return, an empty string on success
 - [ ] decision: the client's platform layer is UTF-8 throughout and meets Windows only through the wide calls
 - [ ] learning: wine resets APPDATA, so a test sets it inside wine cmd /c
 - [ ] learning: env.sh sourced from sh -c derives another build folder, since the build id hashes the checkout path
 - [ ] backlog: the wine APPDATA scenario is opt-in, so CI does not run it
-- [ ] backlog: client-test.sh reads client-killed.log before the backgrounded client creates it (harmless cannot-open line)
+- [x] backlog: client-test.sh reads client-killed.log before the backgrounded client creates it (harmless cannot-open line) (noted on B-J4DBWMZU4UB7D243)
 - [ ] decision: a forget waiting on the player's files has the join's deadline and shows a forgetting screen with no button
 - [ ] learning: capi's c_api tests need a process each (nextest) now that their lock is gone
 - [ ] backlog: no automated test of a forget that runs out of time (30 s)
+- [ ] backlog: crash handlers now install before the window and GL context; a driver installing its own at context creation would override them (none known)
+- [ ] backlog: mork_core_init gives one result for every unusable key (readable by others, damaged, a folder that cannot keep it private); finer results would let content word each case
 
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
+- 2026-12-08 phase execute → finalize

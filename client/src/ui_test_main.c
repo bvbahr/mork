@@ -428,7 +428,7 @@ static void check_names(const char *types, const char *start, const char *end, c
 }
 
 /* content/ui/types.luau restates the client's names for scripts to be checked against: the
-   stages, refusals, verbs and tags must be the client's, no more and no fewer. */
+   stages, refusals, start failures, verbs and tags must be the client's, no more and no fewer. */
 static void test_types(const char *content_dir)
 {
     char path[LINE_BYTES];
@@ -445,6 +445,7 @@ static void test_types(const char *content_dir)
     types[bytes] = '\0';
     check_names(types, "export type Stage =", "\n", "\"", UI_STAGE_NAMES, UI_STAGES);
     check_names(types, "export type Refusal =", "\n", "\"", UI_REFUSAL_NAMES, MORK_REFUSAL_TEXTS);
+    check_names(types, "export type StartFailure =", "\n", "\"", UI_START_FAILURE_NAMES, MORK_START_FAILURE_TEXTS);
     check_names(types, "export type Intent =", "\n", "verb: \"", UI_INTENT_VERBS, UI_INTENTS);
     check_names(types, "export type Node =", "\n\n", "tag: \"", UI_NODE_TAGS, UI_NODE_KINDS);
 }
@@ -525,6 +526,21 @@ static UiViewModel stage_view(UiStage stage, MorkRefusal refusal, uint64_t revis
     return view;
 }
 
+/* The view of a game that did not start for `failure`, as the window fills it: no server, the
+   content's words, the player's folder for their key, and the core's answer where it is one. */
+static UiViewModel not_started_view(MorkStartFailure failure, uint64_t revision)
+{
+    UiViewModel view = { .revision = revision, .stage = UI_STAGE_NOT_STARTED, .start_failure = failure };
+    snprintf(view.start_reason, sizeof view.start_reason, "the words for %s", UI_START_FAILURE_NAMES[failure]);
+    if (failure == MorkStartFailure_KeyUnusable) {
+        snprintf(view.player_folder, sizeof view.player_folder, "%s", "/home/player/.local/share/mork");
+    }
+    if (failure == MorkStartFailure_ConfigRefused || failure == MorkStartFailure_CoreNotStarted) {
+        view.start_result = MorkResult_StartFailed;
+    }
+    return view;
+}
+
 /* A screen that asks the player to choose: its text, and its buttons, which are those of
    `intents` and click to them. */
 static void check_buttons(const UiViewModel *view, const char *text, const UiIntent *intents, uint32_t count)
@@ -601,6 +617,26 @@ static void test_shipped_mod(void)
     check_ended(&view, view.address);
     view = stage_view(UI_STAGE_KNOWN_SERVERS_UNUSABLE, MorkRefusal_None, revision++);
     check_ended(&view, view.known_servers);
+    /* A game that did not start says why, and offers only to quit: there is nothing to try again
+       until the player has mended it. */
+    char answer[32];
+    snprintf(answer, sizeof answer, ": %u", (unsigned)MorkResult_StartFailed);
+    for (int failure = MorkStartFailure_None + 1; failure < MORK_START_FAILURE_TEXTS; failure++) {
+        view = not_started_view((MorkStartFailure)failure, revision++);
+        const char *name = UI_START_FAILURE_NAMES[failure];
+        check_buttons(&view, view.start_reason, (const UiIntent[]){ UI_INTENT_QUIT }, 1);
+        check(holds(&rig_list, UI_DRAW_TEXT, "/home/player/") == (failure == MorkStartFailure_KeyUnusable),
+              "%s names the player's folder only for their key", name);
+        check(holds(&rig_list, UI_DRAW_TEXT, answer) == (view.start_result != MorkResult_Ok),
+              "%s gives the core's answer only where it is one", name);
+    }
+    /* A folder as long as the client takes is shown whole. */
+    view = not_started_view(MorkStartFailure_KeyUnusable, revision++);
+    memset(view.player_folder, 'f', sizeof view.player_folder - 1);
+    view.player_folder[0] = '/';
+    check(rig_frame(&view) && holds(&rig_list, UI_DRAW_TEXT, view.player_folder)
+              && !holds(&rig_list, UI_DRAW_TEXT, "..."),
+          "key-unusable names a folder as long as the client takes whole");
 
     view = stage_view(UI_STAGE_PLAYING, MorkRefusal_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");

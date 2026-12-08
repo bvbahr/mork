@@ -5,6 +5,8 @@ read_if:
   - you key characters, saves or permissions to a player
   - you touch TLS, certificates or connection trust
 refs:
+  - core/src/net/trust.rs
+  - server/src/characters.rs
 ---
 
 # D-PGXHPDFUMPM7NPDX Player identity is a client keypair; servers are trusted on first use

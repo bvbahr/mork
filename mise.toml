@@ -35,6 +35,9 @@ MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
 MORK_OUT = "{{ env.MORK_BUILD ~ \"/\" ~ (config_root | hash(len=12)) }}"
 CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
 # The time budgets, in seconds, that `check` (run before every commit) and the suite's own steps
-# (not its builds, which a cold cache makes slow) fail beyond.
+# (not its builds, which a cold cache makes slow) fail beyond. check's holds wherever it runs.
 CHECK_BUDGET_SECONDS = "60"
+# The whole suite's, held off CI, judged on rob1 at each overarching review and milestone measure.
 TEST_BUDGET_SECONDS = "120"
+# The suite's on CI but its software-drawn steps, which a runner's speed swings most (test.sh).
+CI_TEST_BUDGET_SECONDS = "105"

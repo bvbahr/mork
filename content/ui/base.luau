@@ -1,6 +1,8 @@
 --!strict
--- The base UI: what the player sees while the game joins a server, and why a join ended. Its words
--- and layout are this mod's to change; the reason a server gives is the content's (refusals.json).
+-- The base UI: what the player sees while the game joins a server, why a join ended, and why the
+-- game did not start, when it did not. Its words and layout are this mod's to change; the reason a
+-- server gives is the content's (refusals.json), as are the words for why the game did not start
+-- (start_failures.json).
 
 local types = require("@mork/types")
 type Node = types.Node
@@ -40,9 +42,13 @@ local FORGETTING = "Forgetting the key you trusted at this address."
 local FORGOTTEN = "You trust no key at this address now. When you try again, the game asks whether "
     .. "you trust the key the server offers: trust it only if it is the key its operator gave you."
 -- The file of the servers the player trusts is damaged or out of reach: no server can be judged.
-local UNUSABLE = "The game could not read or write the file of the servers you trust, so it "
+local KNOWN_SERVERS_UNUSABLE = "The game could not read or write the file of the servers you trust, so it "
     .. "cannot tell this server from one posing as it."
-local UNUSABLE_ADVICE = "Repair the file, or remove it to trust each server afresh, then try again:"
+local KNOWN_SERVERS_ADVICE = "Repair the file, or remove it to trust each server afresh, then try again:"
+-- The game did not start: it says why in the content's words, which say what the player can do.
+local NOT_STARTED = "The game did not start"
+local PLAYER_FOLDER = "Your folder, which keeps your key and the servers you trust:"
+local START_RESULT = "The engine's code for it: "
 -- The window: in the middle of the screen, a fixed width so long reasons wrap, within the window's
 -- padding on either side.
 local WIDTH = 520
@@ -88,6 +94,16 @@ local function ended(lines: {Node | false}, more: Node?): Node
 end
 
 local function ui(vm: ViewModel): types.Screen
+    -- The game did not start, so it joins no server, and the player can only quit.
+    if vm.stage == "not-started" then
+        return titled(NOT_STARTED, {
+            text(vm.startReason or ""),
+            if vm.playerFolder then text(PLAYER_FOLDER) else false,
+            if vm.playerFolder then text(vm.playerFolder) else false,
+            if vm.startResult then text(START_RESULT .. vm.startResult) else false,
+            SPACE, QUIT_BUTTON,
+        })
+    end
     local server = text(vm.address)
     if vm.stage == "connecting" then
         return window({{tag = "text", text = CONNECTING .. vm.address}})
@@ -119,7 +135,7 @@ local function ui(vm: ViewModel): types.Screen
     elseif vm.stage == "forgotten" then
         return titled(KNOWN_SERVER, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
     elseif vm.stage == "known-servers-unusable" then
-        return ended({server, text(UNUSABLE), text(UNUSABLE_ADVICE), text(vm.knownServers or "")})
+        return ended({server, text(KNOWN_SERVERS_UNUSABLE), text(KNOWN_SERVERS_ADVICE), text(vm.knownServers or "")})
     end
     return false
 end

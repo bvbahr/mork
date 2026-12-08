@@ -4,6 +4,7 @@ date: 2026-12-04
 read_if:
   - you pick a platform API, input scheme or graphics backend
   - you add a platform-specific path
+  - you write a worldgen or determinism test
 refs:
 ---
 

@@ -5,6 +5,7 @@ read_if:
   - worldgen places loot, spawns, containers or anything a client could use
   - you add a seed or change what clients generate
 refs:
+  - core/src/world/worldgen.rs
 ---
 
 # D-FM5HROUS7T3JWQNK The world seed is split: a client-visible terrain seed and a server-secret seed

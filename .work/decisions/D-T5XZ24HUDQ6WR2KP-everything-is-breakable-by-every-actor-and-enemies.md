@@ -5,6 +5,7 @@ read_if:
   - you change what blocks or pieces can be broken
   - you add an AI behaviour or make enemies smarter
 refs:
+  - core/src/build.rs
 ---
 
 # D-T5XZ24HUDQ6WR2KP Everything is breakable by every actor, and enemies are dumb
