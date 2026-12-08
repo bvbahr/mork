@@ -86,3 +86,4 @@ Held open until one judged rob1 run, which is its evidence (owner, overarching-2
 - 2026-12-08 judged run 1 counted and failed on a real stamp bug (racy index copy); fixed on task/stamp-racy-index
 - 2026-12-08 racy-index fix merged; judged rob1 run 2 starts
 - 2026-12-08 B-EHWLN2EK7V5OOUNC dropped as done by task/stamp-racy-index (88d99df); overarching review 5
+- 2026-12-08 judged run 2 did not count: the build refused because the lead committed into the checkout during it (build: the checkout changed while it was built); run 3 from a detached worktree of main at 5281212, /home/agent1/scratch/mork/wt-judged
