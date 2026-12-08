@@ -85,7 +85,7 @@ static void test_pool(void)
 {
     static unsigned char region[64 * 1024];
     UiPool pool;
-    check(!ui_pool_init(&pool, region, 64), "a pool too small for its bookkeeping is refused");
+    check(!ui_pool_init(&pool, region, 64), "a pool too small for its bookkeeping fails");
     check(ui_pool_init(&pool, region, sizeof region), "a pool starts");
     unsigned char *a = ui_pool_alloc(&pool, 100);
     if (!check(a != nullptr && ui_pool_live(&pool) >= 100, "an allocation is counted live")) {
@@ -94,7 +94,7 @@ static void test_pool(void)
     memset(a, 7, 100);
     unsigned char *b = ui_pool_realloc(&pool, a, 1000);
     check(b != nullptr && b[0] == 7 && b[99] == 7, "a reallocation keeps what it held");
-    check(ui_pool_alloc(&pool, sizeof region) == nullptr, "an allocation past the region is refused");
+    check(ui_pool_alloc(&pool, sizeof region) == nullptr, "an allocation past the region fails");
     /* Filled to the last block, the pool still shrinks what it holds. */
     unsigned char *fill[64];
     int filled = 0;

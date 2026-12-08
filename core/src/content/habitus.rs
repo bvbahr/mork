@@ -49,7 +49,7 @@ pub struct MorkHabitus {
     pub radius: f32,
     /// The height of an actor's box, in metres.
     pub height: f32,
-    /// How high above its feet an actor's eyes are, in metres: the player's view looks out from
+    /// How high above its feet an actor's eyes are, in metres: the player's camera looks out from
     /// there, and the reach is measured from there, on the server as on the client.
     pub eye_height: f32,
     /// How far from its eyes an actor breaks and places blocks, in metres. Shared, because the

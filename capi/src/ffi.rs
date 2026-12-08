@@ -7,17 +7,17 @@
 //!   (D-WAITJHUJJGGWCIPM). Handle-taking functions get that from `enter`.
 //! - It returns a `MorkResult` marked `#[must_use = ".."]`, which cbindgen turns into
 //!   `MORK_NODISCARD`, so the C compiler makes the caller look at an error. The one exception is
-//!   `mork_core_view`, which returns a borrowed pointer, null when refused, and carries the
+//!   `mork_core_view`, which returns a borrowed pointer, null on an error, and carries the
 //!   attribute too.
 //! - A function taking a `MorkCore*` goes through `enter` (or `live_core`): a null, stale or
-//!   shut-down handle is refused without being dereferenced, and so is a call from a thread
+//!   shut-down handle is an error without being dereferenced, and so is a call from a thread
 //!   other than init's, which a flag of the thread tells and nothing in the block.
 //! - Everything from C is validated before Rust believes it: pointers for null, strings for UTF-8,
 //!   integers for range. Enums never come in from C, as a value Rust's types forbid is undefined
 //!   behaviour, and no `bool` crosses the API either way: a flag is a `u8`, 0 or 1, and any other
 //!   value from C is refused.
-//! - An out-param is written only by `deliver`, on success, so a refused call leaves it as it was.
-//! - Nothing allocated by Rust is handed over except the view, which is borrowed from the client's
+//! - An out-param is written only by `deliver`, on success, so a call that fails leaves it as it was.
+//! - Nothing allocated by Rust is handed over except the view, which is borrowed from the process
 //!   block and whose lifetime is in its own doc comment.
 
 // Raw pointers from C are the whole job of this module.
@@ -55,13 +55,23 @@ use crate::state::{
 static LIVE: AtomicPtr<MorkCore> = AtomicPtr::new(null_mut());
 
 thread_local! {
-    /// Whether this thread initialised the live core. It lives with the thread, not in the client's
+    /// Whether this thread initialised the live core. It lives with the thread, not in the process
     /// block, so that asking it never reads memory a caller on another thread may be freeing or
     /// initialising.
     static OWNS_CORE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Writes `value` to `out`, when the call succeeded: a refused call leaves `out` as it was.
+/// A flag from C, which crosses the API as a `u8`: 1 or 0, and `None` for anything else, which the
+/// call returns `MorkResult_BadArgument` for.
+const fn flag(value: u8) -> Option<bool> {
+    match value {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// Writes `value` to `out`, when the call succeeded: a call that fails leaves `out` as it was.
 /// `out` must not be null, which the caller has checked before doing any work.
 ///
 /// # Safety
@@ -89,7 +99,7 @@ unsafe fn live_core(core: *const MorkCore) -> Result<NonNull<MorkCore>, MorkResu
     if LIVE.load(Acquire) != core.as_ptr() {
         return Err(MorkResult::BadArgument);
     }
-    // Only the thread that ran init may touch the block, so any other is refused before it does.
+    // Only the thread that ran init may touch the block, so any other gets an error before it does.
     if !OWNS_CORE.get() {
         return Err(MorkResult::WrongThread);
     }
@@ -327,11 +337,7 @@ pub unsafe extern "C" fn mork_core_connect(core: *mut MorkCore, address: *const 
 #[must_use = "an error means the question is still open"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: u8) -> MorkResult {
-    let trusted = match trusted {
-        0 => false,
-        1 => true,
-        _ => return MorkResult::BadArgument,
-    };
+    let Some(trusted) = flag(trusted) else { return MorkResult::BadArgument };
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, |api| api.trust(trusted)) }
 }
@@ -639,7 +645,8 @@ pub unsafe extern "C" fn mork_core_actor_despawn(core: *mut MorkCore, actor: Mor
 }
 
 /// Sets how the actor moves: `speed` metres a second along `heading` radians (about +y, from +z
-/// toward +x), holding its aggravated stance when `chasing` is not 0.
+/// toward +x), holding its aggravated stance when `chasing` is 1 and not when it is 0; anything
+/// else is `MorkResult_BadArgument`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -650,9 +657,10 @@ pub unsafe extern "C" fn mork_core_actor_set_locomotion(
     actor: MorkActorHandle,
     speed: f32,
     heading: f32,
-    chasing: u32,
+    chasing: u8,
 ) -> MorkResult {
-    let locomotion = Locomotion { speed, heading, chasing: chasing != 0 };
+    let Some(chasing) = flag(chasing) else { return MorkResult::BadArgument };
+    let locomotion = Locomotion { speed, heading, chasing };
     // SAFETY: the caller guarantees the handle.
     unsafe { with_actors(core, |actors| actors.set_locomotion(actor, locomotion)) }
 }
@@ -736,8 +744,8 @@ pub unsafe extern "C" fn mork_core_actors_view(core: *mut MorkCore, out: *mut Mo
 }
 
 /// `at` moved by `dx`, `dy`, `dz` metres, with its offset kept inside its chunk, stored in `out`.
-/// The one place a client does chunk arithmetic, so it never does its own. Refused for a move
-/// longer than a kilometre on an axis, or past the world's last chunk.
+/// The one place a client does chunk arithmetic, so it never does its own. `MorkResult_BadArgument`
+/// for a move longer than a kilometre on an axis, or past the world's last chunk.
 ///
 /// # Safety
 /// `at` must be null or valid; `out` null or valid for a write.
@@ -881,17 +889,17 @@ pub unsafe extern "C" fn mork_core_look_from(
 }
 
 /// Tells the server what the player wants for server tick `tick`: `forward` and `strafe` from -127
-/// to 127 along and across the facing `yaw`, in 65536ths of a turn, and a jump if `jump` is not 0.
-/// A positive `strafe` is to the player's left, a negative one to its right; a quarter turn of
-/// `yaw` turns the facing from +z toward +x.
+/// to 127 along and across the facing `yaw`, in 65536ths of a turn, and a jump if `jump` is 1 (0
+/// for none; anything else is `MorkResult_BadArgument`). A positive `strafe` is to the player's
+/// left, a negative one to its right; a quarter turn of `yaw` turns the facing from +z toward +x.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more
 /// than the view's `input_lead_ticks` ahead. A player that sends nothing for that long stands
-/// still. `build`, when not null, is the block the player breaks or places as that tick begins:
-/// the server makes it of the world where its look meets the voxel from where the player stands as
-/// that tick begins and the rules allow it, and ignores it otherwise, and the chunk says which as
-/// any edit's does. One that looks nowhere or places a block that cannot be placed is refused
-/// here. The input's sequence number is stored in `seq`, and the view's player says what became
-/// of it.
+/// still. `build`, when not null, is the block the player breaks or places as that tick begins: the
+/// server makes it of the world where its look meets the voxel from where the player stands as that
+/// tick begins and the rules allow it, and ignores it otherwise, and the chunk says which as any
+/// edit's does. One that looks nowhere or places a block that cannot be placed is
+/// `MorkResult_BadArgument` here. The input's sequence number is stored in `seq`, and the view's
+/// player says what became of it.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `build` null or valid; `seq` null or
@@ -908,6 +916,7 @@ pub unsafe extern "C" fn mork_core_send_input(
     build: *const MorkBuild,
     seq: *mut u32,
 ) -> MorkResult {
+    let Some(jump) = flag(jump) else { return MorkResult::BadArgument };
     if seq.is_null() {
         return MorkResult::BadArgument;
     }
@@ -917,7 +926,7 @@ pub unsafe extern "C" fn mork_core_send_input(
         Some(build) => build,
         None => None,
     };
-    let input = MoveInput { forward, strafe, yaw, jump: jump != 0 };
+    let input = MoveInput { forward, strafe, yaw, jump };
     // SAFETY: the caller guarantees the handle, and `seq` is valid for a write.
     unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input, build))) }
 }
@@ -1025,7 +1034,7 @@ pub unsafe extern "C" fn mork_core_timing_summary(
 }
 
 /// Stops the runtime and lets another core be initialised. The block is the client's to free
-/// afterwards; the handle is refused from then on.
+/// afterwards; a call with the handle is an error from then on.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

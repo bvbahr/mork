@@ -1,7 +1,7 @@
 //! The skylight authority (D-DN5S2O3ILYK6OQWP): the height of the topmost opaque voxel of every
 //! voxel column, which sky light starts from, kept by the server and replicated as versioned state
 //! (D-X64KZJS6PXJEYSZI). A roof far above every chunk a client holds still darkens it, because the
-//! height of its column reaches the client whatever the client's view reaches vertically.
+//! height of its column reaches the client however far up its view distance reaches.
 //!
 //! The terrain seed's own heights are derived on both sides and never sent. What the server keeps
 //! is the edits' effect on them: for each chunk column an edit changed, the heights of its voxel

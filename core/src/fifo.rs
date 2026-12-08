@@ -1,4 +1,4 @@
-//! A first-in first-out queue of fixed capacity, for use under a lock. It lives inside the client's
+//! A first-in first-out queue of fixed capacity, for use under a lock. It lives inside the process
 //! block, so queueing allocates nothing.
 
 pub struct Fifo<T: Copy, const N: usize> {

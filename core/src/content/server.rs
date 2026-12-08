@@ -5,6 +5,7 @@ use super::{
     reach_chunks, within,
 };
 use crate::protocol::MAX_DIGESTS;
+use crate::world::coords::WORLD_HEIGHT_METRES;
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // at most 255, asserted in protocol.rs
@@ -39,10 +40,6 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
-
-/// The farthest a view distance, the sim's hold or an actor's interest may reach: the world is this
-/// many metres tall (D-IBHNQ4KHH6FS5FEP).
-pub const MAX_DISTANCE_METRES: u32 = 1024;
 
 /// The fewest datagrams an outbox must hold: a tick sends its tick, its actors and its digests, and
 /// an edit another.
@@ -174,7 +171,7 @@ impl ServerWorldContent {
 }
 
 /// What the server holds places for. Its memory is sized from these when it starts and never
-/// grows, so a table that fills is a refusal (D-NQZOY45L24TQMRQ7).
+/// grows, so a table that fills is full and rejects what comes after (D-NQZOY45L24TQMRQ7).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerCapacityContent {
@@ -289,8 +286,8 @@ impl Content for ServerContent {
         between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
-        between("world.view_distance_horizontal_m", world.view_distance_horizontal_m, 0, MAX_DISTANCE_METRES)?;
-        between("world.view_distance_vertical_m", world.view_distance_vertical_m, 0, MAX_DISTANCE_METRES)?;
+        between("world.view_distance_horizontal_m", world.view_distance_horizontal_m, 0, WORLD_HEIGHT_METRES)?;
+        between("world.view_distance_vertical_m", world.view_distance_vertical_m, 0, WORLD_HEIGHT_METRES)?;
         within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
@@ -299,8 +296,8 @@ impl Content for ServerContent {
         // Each seat's part of it is at least an answer, so no client waits on the others.
         between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
-        between("world.sim_horizontal_m", world.sim_horizontal_m, 1, MAX_DISTANCE_METRES)?;
-        between("world.sim_vertical_m", world.sim_vertical_m, 1, MAX_DISTANCE_METRES)?;
+        between("world.sim_horizontal_m", world.sim_horizontal_m, 1, WORLD_HEIGHT_METRES)?;
+        between("world.sim_vertical_m", world.sim_vertical_m, 1, WORLD_HEIGHT_METRES)?;
         let (_, vertical_reach) = world.sim_reach_chunks();
         if vertical_reach <= STEP_REACH_CHUNKS {
             return Err(format!(
@@ -317,12 +314,12 @@ impl Content for ServerContent {
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         between("world.load_ticks", world.load_ticks, 1, MAX_LOAD_TICKS)?;
-        between("world.interest_horizontal_m", world.interest_horizontal_m, 0, MAX_DISTANCE_METRES)?;
-        between("world.interest_vertical_m", world.interest_vertical_m, 0, MAX_DISTANCE_METRES)?;
+        between("world.interest_horizontal_m", world.interest_horizontal_m, 0, WORLD_HEIGHT_METRES)?;
+        between("world.interest_vertical_m", world.interest_vertical_m, 0, WORLD_HEIGHT_METRES)?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
-        between("players.spawn_height_m", players.spawn_height_m, 0, MAX_DISTANCE_METRES)?;
+        between("players.spawn_height_m", players.spawn_height_m, 0, WORLD_HEIGHT_METRES)?;
         between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
         let last_x =
             i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
@@ -433,8 +430,8 @@ mod tests {
         assert!(!checked(world(0, 1, 1, 1)));
         assert!(!checked(world(MAX_EDITED_CHUNKS + 1, 1, 1, 1)));
         assert!(checked(world(1, 0, 1, 1)), "a client may see only the chunk it stands in");
-        assert!(!checked(world(1, MAX_DISTANCE_METRES + 1, 1, 1)));
-        assert!(!checked(world(1, MAX_DISTANCE_METRES, 1, 1)), "257 by 257 chunks are more than a client follows");
+        assert!(!checked(world(1, WORLD_HEIGHT_METRES + 1, 1, 1)));
+        assert!(!checked(world(1, WORLD_HEIGHT_METRES, 1, 1)), "257 by 257 chunks are more than a client follows");
         assert!(!checked(world(1, 1, 0, 1)));
         assert!(!checked(world(1, 1, digests + 1, 1)));
         assert!(!checked(world(1, 1, 1, 0)));

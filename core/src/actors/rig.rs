@@ -482,8 +482,8 @@ mod tests {
     fn a_value_divided_by_must_be_finite_and_above_zero() {
         assert_eq!(positive("a period", 0.5).ok(), Some(0.5));
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            let refusal = positive("a period", bad).expect_err("refused");
-            assert!(refusal.0.starts_with("a period is"), "{}", refusal.0);
+            let error = positive("a period", bad).expect_err("refused");
+            assert!(error.0.starts_with("a period is"), "{}", error.0);
         }
     }
 }

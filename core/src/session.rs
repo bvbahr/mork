@@ -1,5 +1,5 @@
-//! A session's world, living in the block the client lends (D-AHGQ7ATNXARUGNTS). Layout, each
-//! region 64-byte aligned:
+//! A session's world, living in the session block the client lends (D-AHGQ7ATNXARUGNTS). Layout,
+//! each region 64-byte aligned:
 //! - the `Session` header;
 //! - one `SlotHeader` per chunk slot, then one chunk payload per slot, `VoxelWidth::chunk_bytes()`
 //!   long;

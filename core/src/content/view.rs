@@ -1,7 +1,8 @@
 use serde::Deserialize;
 
-use super::{Content, Local, MAX_DISTANCE_METRES, MAX_WINDOW_EDGE, WindowContent, between, within};
+use super::{Content, Local, MAX_WINDOW_EDGE, WindowContent, between, within};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
+use crate::world::coords::WORLD_HEIGHT_METRES;
 use crate::world::light::MAX_LIGHT;
 
 /// The most viewpoints a scripted camera flies.
@@ -15,7 +16,7 @@ const FOV_Y_DEGREES: std::ops::RangeInclusive<f32> = 20.0..=120.0;
 /// The farthest fog may reach, in metres: no view distance reaches farther, so a fog past it hides
 /// nothing.
 #[expect(clippy::cast_precision_loss, reason = "the view distance's metres are exact in an f32")]
-const MAX_FOG_METRES: f32 = MAX_DISTANCE_METRES as f32;
+const MAX_FOG_METRES: f32 = WORLD_HEIGHT_METRES as f32;
 /// The camera's near plane, in metres: past a quarter of a voxel an eye that stands against a wall
 /// sees through it, and below a centimetre the depth buffer loses what lies near the fog's end.
 const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;

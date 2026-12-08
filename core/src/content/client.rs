@@ -1,13 +1,14 @@
 use serde::Deserialize;
 
 use super::{
-    BlocksContent, Content, KEPT_RING_METRES, Local, MAX_DISTANCE_METRES, MAX_THREADS, between, chunks_in_reach,
-    columns_lighting, entry_key, reach_chunks, within,
+    BlocksContent, Content, KEPT_RING_METRES, Local, MAX_THREADS, between, chunks_in_reach, columns_lighting,
+    entry_key, reach_chunks, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockId;
+use crate::world::coords::WORLD_HEIGHT_METRES;
 use crate::world::mesh::COARSE_LEVELS;
 
 /// The core's workers: past this a single queue stops serving them better (B-JYU2O6CFKXEM5CLF).
@@ -198,13 +199,13 @@ pub struct MorkPumpLimits {
     /// Jobs the workers finished, taken.
     pub completions: u32,
     /// Chunks wanted or let go as the held volume follows the view distance.
-    pub view_distance_changes: u32,
-    /// Chunks of the view distance looked at, whether wanted then or found held: once the view
-    /// distance moves, the walk from its centre finds most of the view distance held before it
-    /// finds what is new.
+    pub held_changes: u32,
+    /// Chunks within the view distance looked at, whether wanted then or found held: once the held
+    /// volume is centred anew, the walk from its centre finds most of them held before it finds
+    /// what is new.
     pub view_distance_looks: u32,
-    /// Chunks held looked at again once the view distance has moved, for the level each is meshed
-    /// at and for what the view distance is said to hold.
+    /// Chunks held looked at again once the held volume is centred anew, for the level each is
+    /// meshed at and for whether it is within the view distance.
     pub held_looks: u32,
     /// Chunks looked at for a mesh.
     pub mesh_looks: u32,
@@ -214,7 +215,7 @@ pub struct MorkPumpLimits {
 
 /// The most chunks a pump may let go, which it picks from all those held in one look: they are
 /// kept in order on the stack while it does.
-pub const MAX_VIEW_DISTANCE_CHANGES_PER_PUMP: u32 = 1024;
+pub const MAX_HELD_CHANGES_PER_PUMP: u32 = 1024;
 /// The most of any other kind of work a pump may do, past which a pump is a frame.
 const MAX_PUMP_WORK: u32 = 1 << 16;
 
@@ -223,7 +224,7 @@ const MAX_PUMP_WORK: u32 = 1 << 16;
 pub fn check_pump_limits(limits: &MorkPumpLimits) -> Result<(), String> {
     within("pump.events", limits.events, MAX_PUMP_WORK)?;
     within("pump.completions", limits.completions, MAX_PUMP_WORK)?;
-    within("pump.view_distance_changes", limits.view_distance_changes, MAX_VIEW_DISTANCE_CHANGES_PER_PUMP)?;
+    within("pump.held_changes", limits.held_changes, MAX_HELD_CHANGES_PER_PUMP)?;
     within("pump.view_distance_looks", limits.view_distance_looks, MAX_PUMP_WORK)?;
     within("pump.held_looks", limits.held_looks, MAX_PUMP_WORK)?;
     within("pump.mesh_looks", limits.mesh_looks, MAX_PUMP_WORK)?;
@@ -254,8 +255,8 @@ impl Content for ClientContent {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         let view_distance = self.world.view_distance;
-        between("world.view_distance.horizontal_m", view_distance.horizontal_m, 0, MAX_DISTANCE_METRES)?;
-        between("world.view_distance.vertical_m", view_distance.vertical_m, 0, MAX_DISTANCE_METRES)?;
+        between("world.view_distance.horizontal_m", view_distance.horizontal_m, 0, WORLD_HEIGHT_METRES)?;
+        between("world.view_distance.vertical_m", view_distance.vertical_m, 0, WORLD_HEIGHT_METRES)?;
         if !view_distance.coarse_beyond_m.is_sorted() {
             return Err(format!(
                 "world.view_distance.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",
@@ -323,7 +324,7 @@ mod tests {
                            "remote_blend_per_second": 12, "remote_carry_ms": 250,
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
-                "pump": {{"events": 1, "completions": 1, "view_distance_changes": 1, "view_distance_looks": 1, "held_looks": 1,
+                "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_looks": 1, "held_looks": 1,
                           "mesh_looks": 1, "retries": 1}}}}"#
         ))
     }
@@ -384,7 +385,7 @@ mod tests {
         assert!(view_distance("[0, 1, 0]", 8, 8).is_ok());
         assert!(view_distance("[0, 1000000, 0]", 0, 0).is_err(), "above the world");
         assert!(view_distance(&format!("[{}, 1, 0]", i32::MAX), 8, 8).is_err(), "past the world's edge");
-        assert!(view_distance("[0, 1, 0]", MAX_DISTANCE_METRES + 1, 8).is_err());
+        assert!(view_distance("[0, 1, 0]", WORLD_HEIGHT_METRES + 1, 8).is_err());
         let slots =
             view_distance("[0, 1, 0]", 512, 48).expect_err("129 by 129 by 13 chunks are more than a session's slots");
         assert!(slots.contains("the view distance's chunks"), "{slots}");
@@ -426,17 +427,8 @@ mod tests {
         let shipped = ClientContent::load(&shipped()).expect("the shipped client content loads").pump;
         assert!(check_pump_limits(&shipped).is_ok());
         assert!(check_pump_limits(&MorkPumpLimits { mesh_looks: 0, ..shipped }).is_err(), "nothing would be meshed");
-        assert!(
-            check_pump_limits(&MorkPumpLimits { view_distance_changes: MAX_VIEW_DISTANCE_CHANGES_PER_PUMP, ..shipped })
-                .is_ok()
-        );
-        assert!(
-            check_pump_limits(&MorkPumpLimits {
-                view_distance_changes: MAX_VIEW_DISTANCE_CHANGES_PER_PUMP + 1,
-                ..shipped
-            })
-            .is_err()
-        );
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP, ..shipped }).is_ok());
+        assert!(check_pump_limits(&MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP + 1, ..shipped }).is_err());
         assert!(check_pump_limits(&MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..shipped }).is_err());
     }
 }

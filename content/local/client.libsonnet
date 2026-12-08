@@ -18,7 +18,7 @@ local ids = import '../packs.libsonnet';
   "pump": {
     "events": 256,
     "completions": 256,
-    "view_distance_changes": 128,
+    "held_changes": 128,
     "view_distance_looks": 4096,
     "held_looks": 4096,
     "mesh_looks": 512,

@@ -47,7 +47,7 @@ use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
 /// The version of what crosses the C API: any change to it, a record's layout, a constant or a
-/// type the header gives, bumps it, so that a client built against another is refused at init.
+/// type the header gives, bumps it, so that a client built against another gets an error at init.
 pub const MORK_API_VERSION: u32 = 18;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
@@ -211,7 +211,7 @@ pub enum MorkDecline {
 }
 
 impl MorkDecline {
-    const fn from_join(reason: Decline) -> Self {
+    const fn from_decline(reason: Decline) -> Self {
         match reason {
             Decline::ProtocolVersion => Self::ProtocolVersion,
             Decline::WorldgenVersion => Self::WorldgenVersion,
@@ -224,7 +224,7 @@ impl MorkDecline {
 
 impl From<Decline> for MorkDecline {
     fn from(reason: Decline) -> Self {
-        Self::from_join(reason)
+        Self::from_decline(reason)
     }
 }
 
@@ -233,7 +233,7 @@ const _: () = {
     let mut at = 0;
     while at < Decline::all().len() {
         let reason = Decline::all()[at];
-        assert!(MorkDecline::from_join(reason) as u32 == reason as u32);
+        assert!(MorkDecline::from_decline(reason) as u32 == reason as u32);
         at += 1;
     }
 };
@@ -398,7 +398,7 @@ pub struct MorkAim {
     pub hits: u8,
     pub hit: [i32; 3],
     /// 1 when a block can be placed against the face looked at, else 0; `before` is the voxel it
-    /// goes in. Not where the player stands, which the server would refuse.
+    /// goes in. Not where the player stands, which the server would deny.
     pub places: u8,
     pub before: [i32; 3],
     /// The look the aim was walked along, which the direction asked for is rounded to: a build
@@ -741,7 +741,7 @@ impl CoreApi {
         unsafe { self.actors.load_content(block, len, content_dir, assets_dir) }
     }
 
-    /// Gives the content block back; refused while a session with actors is open.
+    /// Gives the content block back; an error while a session with actors is open.
     pub fn release_content(&mut self) -> MorkResult {
         self.actors.release_content()
     }
@@ -869,7 +869,7 @@ impl CoreApi {
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
     /// `build` is the block the player breaks or places as that tick begins, if it does; placing
-    /// a block this world's players cannot place is refused as `BadArgument`.
+    /// a block this world's players cannot place is a `BadArgument`.
     pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
         if let Some(Build::Place { block, .. }) = build
             && !self.blocks.placeable(block)

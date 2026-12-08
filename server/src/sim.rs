@@ -954,10 +954,11 @@ impl Sim {
 
 /// A distance of content, in metres.
 fn metres(distance: u32) -> f32 {
-    f32::from(u16::try_from(distance).expect("content bounds a distance to the world's view"))
+    f32::from(u16::try_from(distance).expect("content bounds a distance to the world's height"))
 }
 
-/// The places of the pool of chunks the sim holds for its players: a window around each of them.
+/// The places of the pool of chunks the sim holds for its players: the sim's hold around each of
+/// them.
 fn resident_places(content: &ServerContent) -> usize {
     content.world.resident_per_player() as usize * content.capacity.players as usize
 }
@@ -1401,8 +1402,8 @@ mod tests {
 
     /// The answers a tick may start are shared among the clients that want them: an equal part to
     /// each seated client, and what is left, round after round, to those that want more. Eight
-    /// players who open their views together start them over a few ticks; a lone player, or one
-    /// joining among idle ones, may start the whole budget, as far as its answer slots allow.
+    /// players whose view distances fill together start them over a few ticks; a lone player, or
+    /// one joining among idle ones, may start the whole budget, as far as its answer slots allow.
     #[test]
     fn a_tick_starts_no_more_answers_than_content_allows_shared_among_the_clients_that_want_them() {
         const BUDGET: u32 = 20;

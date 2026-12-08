@@ -356,7 +356,7 @@ void visit_step(Visit *visit)
         }
         visit->connect_ns = now_ns();
         if (mork_core_connect(visit->core, visit->address) != MorkResult_Ok) {
-            fail(visit, "connect refused");
+            fail(visit, "the core gave an error for the connect");
             return;
         }
         visit_log(visit, "connecting to %s", visit->address);

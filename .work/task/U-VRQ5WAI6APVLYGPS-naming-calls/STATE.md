@@ -12,7 +12,7 @@ success_criteria:
   - The memory block has one name, the process block (not core block or the client's block); the voxel's block keeps its name
   - The client's held volume is the held volume, not a window (replica and its docs)
   - 'bool no longer crosses the C API: trusted in mork_core_trust and opaque in MorkBlockTable are u8, checked like every other input; MORK_API_VERSION bumps'
-  - Records and PILLARS use the new words; CI green
+  - PILLARS uses the new words, and the lead updates records from the list; CI green
 ---
 
 # task/naming-calls
@@ -22,7 +22,8 @@ Apply the owner's naming calls of 2026-12-08 (drive-calls/2026-12-08-overarching
 
 ## Scope
 In: the seven calls as the lead gave them (declined join, player folder, the words for view, process block, held volume, no bool across the C API, prose follows): code, comments, docs, content, scripts, test names, PILLARS.md. One commit per call.
-Out: records (decisions, learnings, backlog, other units), which the lead edits on main from the list in the report; renames the calls do not cover (the generic verb "refuse" for rejecting a malformed or out-of-bounds input, `refused_seq`, `MorkTrustVerdict::Refused`, `build::Denied`).
+Out: records (decisions, learnings, backlog, other units), which the lead edits on main from the list in the report; renames the calls do not cover (`build::Denied`).
+Kept, one rule for the verb (the lead, 2026-12-08): "refuse" stays only for rejecting malformed or out-of-bounds input (`refused_seq`, `inputs_refused`), for the server's answer to a want (`protocol::Refusal`, `wants_refused`), and for trust refused (`MorkTrustVerdict::Refused`, the player's act or a changed key). A C API call that does not succeed returns an error; a table that fills is full and rejects; an allocation fails; the join is declined; a build is denied.
 
 ## Context & constraints
 A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes change. `MORK_API_VERSION` goes from main's 17 to 18 once, for all the calls. Validation on GitHub Actions; locally only targeted check, clippy, tests and the C lint.
@@ -31,7 +32,7 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Calls 1 to 7 pushed, CI green. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The record lines are in the report, for the lead.
+The review's fixes on the merge of main: push and CI. Held: the look (view.json and its types), in a commit of its own once the lead relays the owner's answer, unpushed past it. The record lines are in the report, for the lead.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +46,7 @@ Calls 1 to 7 pushed, CI green. Held: the look (view.json and its types), in a co
 - Call 6, no `bool` across the C API: `mork_core_trust` takes `trusted` as a `u8`, 1 or 0, and refuses anything else with `BadArgument` (the question stays open); `MorkBlock::opaque` and `solid` are `u8`, and `MorkBlockTable::fault` refuses a flag past 1, so init and the footprint refuse such a config. The flags the core writes are `u8` too, so that no `bool` crosses either way: `MorkAim::hits`/`places`, `MorkPlayer::grounded`. The ffi rules say so. No further API bump (18 already). Tests: `trust(2)` and a block flag of 2 in c_api.rs. Local: `mise run check` passes; the touched capi, core and content tests pass.
 - Call 7, prose follows: PILLARS says a flag crosses the C API as a byte, never a `bool`, and that the core lends views into the blocks the client lent it; identity.rs says a build id is never a reason to decline. A sweep of comments, docs, content and scripts for the old words of calls 1 to 6 finds none left but the judgement sites in the report. Records are listed for the lead, not edited.
 - CI 47972958805 at d77e12f (calls 1 to 7): green (check, test, windows); `check took 18 s of its 60 s budget`, `the suite took 123 s of the 120 s it is held to on rob1`, `the suite but its drawn steps took 82 s of its 105 s budget`; the runner's governor is flagged (L-B4FDU6J4UGHQGRBS), so its timings do not compare with the budgets.
+- Review fixes (Fable at 3363673, the lead's calls), after merging origin/main (records sweep 2; ui-screen.sh keeps "declines" with main's decision id): `mork_core_send_input`'s `jump` and `mork_core_actor_set_locomotion`'s `chasing` (was a `u32`) are `u8`, 1 or 0, else `BadArgument`, through one `flag` in ffi.rs that `trust` uses too; tests `send_jumping(2, …)`, locomotion with chasing 2, and the footprint with `opaque` or `solid` 2. `scripts/header.sh` fails a header with any `bool` outside comments. The C API docs and test names say "an error" where a call does not succeed (ffi.rs, state.rs, actors.rs, c_api.rs); visit.c says "the core gave an error for the connect"; `erred`/`core_erred` are `core_failed`; full tables reject, allocations fail (ui_pool), worldgen's skew is declined; `fn refusal` in server.rs is `start_error`. The process block where a line wrapped (ffi.rs, fifo.rs), the session block in session.rs. The view leftovers (sky.rs, sim.rs, habitus.rs, walk.c) and the sim's hold (residency.rs, sim.rs). `view_distance_changes` is `held_changes` (`MAX_HELD_CHANGES_PER_PUMP`, client.json's `pump.held_changes`); the replica's `ViewDistanceFrom` is `Within` (the chunks within the view distance around the held volume's centre), `view_distance_moves` is `recentrings`. `MAX_DISTANCE_METRES` is `coords::WORLD_HEIGHT_METRES`, derived from `MIN_Y`/`MAX_Y`. `from_join` is `from_decline`. Local: `mise run check` passes; header.sh passes; capi tests pass but the two that want unpacked assets; core replica/content/block tests, mork-server lib and mork-content pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

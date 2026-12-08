@@ -181,8 +181,8 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
     }
     let walk_took = started.elapsed();
     let let_go_walking = walker.client.view().world.chunks_let_go;
-    // A run: the view distance moves on before its chunks arrive, so chunks are let go while they
-    // are on their way, and their answers arrive for nobody.
+    // A run: the held volume is centred anew before its chunks arrive, so chunks are let go while
+    // they are on their way, and their answers arrive for nobody.
     for leap in 1..=LEAPS {
         walker.client.look_from(ChunkPos::new(START.x + WALKED_CHUNKS + leap * LEAP, START.y, START.z), VIEW_DISTANCE);
         walker.pump();

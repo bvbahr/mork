@@ -5,7 +5,7 @@
 
 /* A heap inside a region the caller owns, which nothing outside it ever touches: the UI's script
    and its drawing each allocate only from one, so neither can take memory from the rest of the
-   client, and what one holds is known at any time. A refused allocation answers nullptr, and the
+   client, and what one holds is known at any time. A failed allocation answers nullptr, and the
    caller decides what that means. Not thread-safe: each pool has one thread that uses it. */
 
 typedef struct UiPool {
@@ -22,7 +22,7 @@ bool ui_pool_init(UiPool *pool, void *region, size_t bytes);
 void ui_pool_reset(UiPool *pool);
 
 void *ui_pool_alloc(UiPool *pool, size_t bytes);
-/* Moves to a new allocation, never growing in place; nullptr, the old one kept, when refused. */
+/* Moves to a new allocation, never growing in place; nullptr, the old one kept, when it fails. */
 void *ui_pool_realloc(UiPool *pool, void *old, size_t bytes);
 void ui_pool_free(UiPool *pool, void *allocation);
 

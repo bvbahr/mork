@@ -88,7 +88,7 @@ impl Actors {
         self.easing
     }
 
-    /// Loads the kinds into `block`; a second load before a release is refused.
+    /// Loads the kinds into `block`; a second load before a release is an error.
     ///
     /// # Safety
     /// `block` must be valid for writes of `len` bytes and stay untouched by the client until
@@ -115,7 +115,7 @@ impl Actors {
         Ok(())
     }
 
-    /// Lets the content block go; refused while a session's table was built for it.
+    /// Lets the content block go; an error while a session's table was built for it.
     pub fn release_content(&mut self) -> MorkResult {
         if self.table.is_some() {
             return MorkResult::BadState;
@@ -128,9 +128,9 @@ impl Actors {
         self.content.as_ref().map(|held| &held.rigs)
     }
 
-    /// Where the table starts in a session block, and the whole block's size. Held content of
-    /// another identity than the announced world's refuses any session, actors or none: the client
-    /// is to release it and load the world's.
+    /// Where the table starts in a session block, and the whole block's size. With held content of
+    /// another identity than the announced world's, any session is an error, actors or none: the
+    /// client is to release it and load the world's.
     fn session_layout(
         &self,
         spec: &MorkSessionSpec,

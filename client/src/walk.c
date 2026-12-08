@@ -5,7 +5,7 @@
 
 constexpr int8_t FULL = 127;
 constexpr float RADIANS_PER_TURN = 6.2831853f;
-/* Short of straight up or down, where the view would have no way up left. */
+/* Short of straight up or down, where the camera would have no way up left. */
 constexpr float PITCH_LIMIT_TURNS = 0.24f;
 
 void walk_key(Walk *walk, WalkKey key, bool down)
@@ -34,7 +34,7 @@ static int8_t axis(bool positive, bool negative)
     return (int8_t)((positive ? FULL : 0) - (negative ? FULL : 0));
 }
 
-/* How far the keys held move a view in `dt` seconds, in turns: +1 for `more`, -1 for `less`. */
+/* How far the keys held turn the camera in `dt` seconds, in turns: +1 for `more`, -1 for `less`. */
 static float turned(const Walk *walk, WalkKey more, WalkKey less, float dt)
 {
     return walk->turn_rate * dt * (float)((int)walk->held[more] - (int)walk->held[less]);

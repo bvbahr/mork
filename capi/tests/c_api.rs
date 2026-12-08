@@ -188,7 +188,8 @@ fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore,
 }
 
 fn shutdown(core: *mut MorkCore) -> MorkResult {
-    // SAFETY: a handle from `init`, whose block is still allocated; a stale one is refused unread.
+    // SAFETY: a handle from `init`, whose block is still allocated; a stale one is an error,
+    // unread.
     unsafe { mork_core_shutdown(core) }
 }
 
@@ -198,7 +199,7 @@ fn pump(core: *mut MorkCore) -> MorkResult {
 }
 
 #[test]
-fn the_api_refuses_what_it_cannot_run_and_allows_one_core_at_a_time() {
+fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time() {
     let (first, second) = (Block::new(), Block::new());
     let mut not_a_flag = config();
     not_a_flag.blocks.blocks[1].opaque = 2;
@@ -227,15 +228,15 @@ fn the_api_refuses_what_it_cannot_run_and_allows_one_core_at_a_time() {
     let (result, other) = second.init();
     assert_eq!(result, MorkResult::AlreadyLive);
     assert!(other.is_null());
-    // The live core was not disturbed by the refused init.
+    // The live core was not disturbed by the init that failed.
     assert_eq!(pump(live), MorkResult::Ok);
     // SAFETY: `live` is the live core.
     assert!(!unsafe { mork_core_view(live) }.is_null());
 
     assert_eq!(shutdown(live), MorkResult::Ok);
     // The block of the shut-down core is as good as freed: nothing may read it again.
-    assert_eq!(pump(live), MorkResult::BadArgument, "a pump after shutdown is refused");
-    // SAFETY: a refused handle is not dereferenced.
+    assert_eq!(pump(live), MorkResult::BadArgument, "a pump after shutdown is an error");
+    // SAFETY: a stale handle is not dereferenced.
     assert!(unsafe { mork_core_view(live) }.is_null(), "so is the view");
     assert_eq!(shutdown(live), MorkResult::BadArgument, "and a second shutdown");
     let (result, next) = second.init();
@@ -243,13 +244,14 @@ fn the_api_refuses_what_it_cannot_run_and_allows_one_core_at_a_time() {
     // A stale handle's calls must not touch the core that took the slot.
     assert_eq!(shutdown(live), MorkResult::BadArgument);
     assert_eq!(first.init().0, MorkResult::AlreadyLive);
-    assert_eq!(pump(null_mut()), MorkResult::BadArgument, "a null handle is refused");
+    assert_eq!(pump(null_mut()), MorkResult::BadArgument, "a null handle is an error");
 
     // The core answers its own thread only.
     let handle = next as usize;
     let from_elsewhere = std::thread::spawn(move || {
         let core = handle as *mut MorkCore;
-        // SAFETY: the core is live, and the API refuses this thread before it reads the core.
+        // SAFETY: the core is live, and the API gives this thread an error before it reads the
+        // core.
         (pump(core), unsafe { mork_core_view(core) }.is_null(), shutdown(core))
     })
     .join()
@@ -318,7 +320,8 @@ fn session_footprint(
     let mut out = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let spec = spec.map_or(null(), std::ptr::from_ref);
     let announcement = announcement.map_or(null(), std::ptr::from_ref);
-    // SAFETY: the handle is live or refused; the pointers are null or valid for reads, and `out` for a write.
+    // SAFETY: the handle is live or one the API gives an error for; the pointers are null or valid
+    // for reads, and `out` for a write.
     match unsafe { mork_core_session_footprint(core, spec, announcement, &raw mut out) } {
         MorkResult::Ok => Ok(out),
         error => {
@@ -363,11 +366,12 @@ fn the_session_footprint_writes_on_success_only() {
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
-/// A call of the session API from where it must be refused, as `(what, result)`.
+/// A call of the session API from where it must be an error, as `(what, result)`.
 fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 6] {
     let spec = SPEC;
     let mut chunk = MorkChunk { version: 0, hash: 0, voxel_bytes: 0, voxels: null() };
-    // SAFETY: the handle is refused or live; the pointers are valid or null as each call allows.
+    // SAFETY: the handle is live or one the API gives an error for; the pointers are valid or null
+    // as each call allows.
     unsafe {
         [
             ("begin", mork_core_session_begin(core, block.cast(), len, &raw const spec)),
@@ -381,7 +385,7 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
 }
 
 #[test]
-fn the_session_calls_refuse_a_null_handle_another_thread_and_the_wrong_state() {
+fn the_session_calls_give_an_error_for_a_null_handle_another_thread_and_the_wrong_state() {
     let announcement = announcement();
     let process_block = Block::new();
     let (result, core) = process_block.init();
@@ -446,7 +450,7 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     );
     assert_eq!(begin(null_mut(), 0, &SPEC), MorkResult::BadBlock);
     assert_eq!(begin(session.0, 8, &SPEC), MorkResult::BadBlock);
-    assert_eq!(view().session, MorkSessionState::Absent, "a refused begin starts nothing");
+    assert_eq!(view().session, MorkSessionState::Absent, "a begin that failed starts nothing");
 
     assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::Ok);
     assert_eq!(view().session, MorkSessionState::Open);
@@ -519,7 +523,7 @@ fn connect_leaves_the_session_to_the_client() {
     until("the connection to close", &|view| view.state == MorkConnState::Closed);
 
     assert_eq!(connect(), MorkResult::BadState, "an open session is the client's to end");
-    assert_eq!(view().session, MorkSessionState::Open, "a refused connect leaves the session alone");
+    assert_eq!(view().session, MorkSessionState::Open, "a connect that failed leaves the session alone");
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
     assert_eq!(connect(), MorkResult::BadState, "nor is an ending one connected over");
@@ -647,11 +651,12 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         // SAFETY: the handle is null or live; the pointers are null or references.
         (unsafe { mork_core_aim(core, direction, &raw mut out) }, out)
     };
-    let send = |build: *const MorkBuild| {
+    let send_jumping = |jump: u8, build: *const MorkBuild| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, build, &raw mut seq) }, seq)
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, jump, build, &raw mut seq) }, seq)
     };
+    let send = |build: *const MorkBuild| send_jumping(0, build);
     assert_eq!(aim(null_mut(), ahead.as_ptr()), (MorkResult::BadArgument, untouched));
     assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no world yet");
     assert_eq!(send(null()), (MorkResult::BadState, 0), "no server to tell");
@@ -681,6 +686,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     ] {
         assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
     }
+    assert_eq!(send_jumping(2, null()), (MorkResult::BadArgument, 0), "a jump is 1 or 0");
     assert_eq!(send(null()), (MorkResult::Ok, 1));
     let (placing, breaking) = (place(placed, 1), place(u16::MAX, 0));
     assert_eq!(send(&raw const placing), (MorkResult::Ok, 2));
@@ -696,7 +702,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
 }
 
 #[test]
-fn an_unusable_player_folder_is_refused_at_init() {
+fn an_unusable_player_folder_is_an_error_at_init() {
     let process_block = Block::new();
     let player = Player::new();
     let none = MorkConfig { player_dir: null(), ..config() };
@@ -753,6 +759,11 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     let reaching = |reach| MorkConfig { habitus: MorkHabitus { reach, ..config().habitus }, ..config() };
     assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the habitus is checked");
     assert_eq!(footprint(&reaching(1e6)).err(), Some(MorkResult::BadArgument), "past the chunks around a player");
+    let (mut not_opaque, mut not_solid) = (config(), config());
+    not_opaque.blocks.blocks[1].opaque = 2;
+    not_solid.blocks.blocks[1].solid = 2;
+    assert_eq!(footprint(&not_opaque).err(), Some(MorkResult::BadArgument), "opaque is 1 or 0");
+    assert_eq!(footprint(&not_solid).err(), Some(MorkResult::BadArgument), "solid is 1 or 0");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }
@@ -963,6 +974,11 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(spawn(1).0, MorkResult::NoRoom);
     // SAFETY: the handle is live; the camera is a reference or null.
     unsafe {
+        assert_eq!(
+            mork_core_actor_set_locomotion(core, first, 1.0, 0.5, 2),
+            MorkResult::BadArgument,
+            "chasing is 1 or 0"
+        );
         assert_eq!(mork_core_actor_set_locomotion(core, first, 1.0, 0.5, 1), MorkResult::Ok);
         assert_eq!(mork_core_actor_start_attack(core, first, 0.3), MorkResult::Ok);
         assert_eq!(mork_core_actor_start_flinch(core, first), MorkResult::Ok);

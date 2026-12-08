@@ -1,5 +1,5 @@
 //! The server's block: everything its content's capacities size, allocated once before the server
-//! starts and never grown (D-PSG42SGCEEZ762OS). Running out of any table is a refusal. What the
+//! starts and never grown (D-PSG42SGCEEZ762OS). A table that runs out is full and rejects. What the
 //! block leaves out is named: the async runtime's and the transport's own heap, which the network
 //! tasks live on, and the stacks of the threads.
 

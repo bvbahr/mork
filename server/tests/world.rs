@@ -277,7 +277,7 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     join_and_stream(&mut client, &server);
 
     let stats = server.stats();
-    assert!(stats.want_pushbacks > 0, "a ring of one held a held volume of wants without ever being full");
+    assert!(stats.want_pushbacks > 0, "a ring of one took a held volume's wants without ever being full");
     assert_eq!(client.view().world.wants_refused, 0);
 }
 

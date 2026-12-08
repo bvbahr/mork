@@ -9,7 +9,7 @@
 #include "report.h"
 
 
-static bool erred(MorkResult result, const char *what)
+static bool core_failed(MorkResult result, const char *what)
 {
     if (result == MorkResult_Ok) {
         return false;
@@ -70,7 +70,7 @@ bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *option
 static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
-    if (erred(mork_core_actors_view(scene->core, &view), "the actors' view")
+    if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
         || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as)
         || !crowd_spawn(&scene->crowd, scene->core, corner)) {
         return false;
@@ -88,10 +88,10 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
     CpuScope script = cpu_scope_begin();
     bool scripted = crowd_script(&scene->crowd, dt);
     cpu_scope_end(scene->core, MorkTiming_ActorsScript, script);
-    if (!scripted || erred(mork_core_actors_pump(scene->core, dt, eye), "the actors' pump")) {
+    if (!scripted || core_failed(mork_core_actors_pump(scene->core, dt, eye), "the actors' pump")) {
         return false;
     }
-    scene->composed = !erred(mork_core_actors_view(scene->core, &scene->view), "the actors' view");
+    scene->composed = !core_failed(mork_core_actors_view(scene->core, &scene->view), "the actors' view");
     return scene->composed;
 }
 

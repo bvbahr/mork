@@ -67,7 +67,7 @@ pub(crate) fn spawn_state(players: &ServerPlayersContent, seat: usize, terrain_s
     let x = players.spawn_x + seat * players.spawn_spacing_voxels;
     let ground = surface_height(terrain_seed, x, players.spawn_z);
     let height_voxels = i32::try_from(players.spawn_height_m * VOXELS_PER_METRE)
-        .expect("content bounds a spawn height to MAX_DISTANCE_METRES");
+        .expect("content bounds a spawn height to the world's height");
     let voxel = [x, ground + height_voxels + 1, players.spawn_z];
     ActorState { position: MorkPosition::of_voxel_centre(voxel), ..ActorState::default() }
 }

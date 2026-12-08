@@ -212,21 +212,21 @@ mod tests {
     use crate::block::test_options;
 
     /// Why `options` do not start a server, which they must not.
-    fn refusal(options: &ServerOptions) -> String {
-        let refused = Server::start(*options, &Credential::generate()).err().expect("the options are refused");
-        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
-        refused.to_string()
+    fn start_error(options: &ServerOptions) -> String {
+        let error = Server::start(*options, &Credential::generate()).err().expect("the options are refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        error.to_string()
     }
 
     #[test]
     fn options_the_content_s_own_checks_refuse_start_nothing() {
         let mut palette = test_options(|_| {});
         palette.blocks.kinds = 0;
-        assert!(refusal(&palette).contains("kinds of block"));
+        assert!(start_error(&palette).contains("kinds of block"));
         let mut worldgen = test_options(|_| {});
         worldgen.worldgen.wall_kinds = 0;
-        assert!(refusal(&worldgen).contains("wall"));
+        assert!(start_error(&worldgen).contains("wall"));
         let slow = test_options(|content| content.tick_hz = 1);
-        assert!(refusal(&slow).contains("actor kind"));
+        assert!(start_error(&slow).contains("actor kind"));
     }
 }
