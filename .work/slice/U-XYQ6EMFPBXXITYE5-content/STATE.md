@@ -77,6 +77,9 @@ The lead merges to main last and finalizes with the harvest and the record fixes
 - [ ] decision: fix D-2A5WZM4ZFZPHHUAU's ref to core/src/content/body.rs#BodyContent
 - [ ] decision: a kind's model is tunable (nothing stored depends on it), as a block's colour is (D-4LRBHAGACUTIZZP6); a kind's model names its asset pack
 - [ ] lead at finalize: fix refs and texts in D-2A5WZM4ZFZPHHUAU, D-4CXQJOFPTWSCCYRH, D-6SOY4R5SXJMLFWWL, D-NQZOY45L24TQMRQ7, D-2SMYAVH65PNJUJ37; supersede D-VAPE6NASTUK2KL6Y by D-4YGMDV6C6WHJW46H; PILLARS.md:20; drop B-CSKQYWQYZW6VO6XB and B-JL7IMI3R6XCKTFPP as done
+- [ ] learning: a client or server started without --content finds no client.json or server.json: content/ holds Jsonnet now, so every script passes a compiled set (main's exposed-key and APPDATA scenarios broke on it)
+- [ ] backlog: a_join_among_seven_idle_players_misses_no_tick hits its 20 s debug step limit under host load (17); passes alone
+- [ ] decision: (naming, for the owner) the module shared by refusals and start failures is core/src/content/player_text.rs, after check_player_text; MorkSettings::from_content derives place_block itself
 - [ ] decision: a kind's size, eyes, reach and movement are its habitus (owner, 2026-12-08: a term the reader learns from its doc rather than assumes); body keeps its other meanings (the composer's rig, the skelly.body pack, the first-person own body)
 
 ## Log
