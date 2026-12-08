@@ -69,3 +69,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-04 phase initialize → execute
 - 2026-12-04 whole-picture review (Fable) kept at review-whole-picture.md; owner calls on /opt/coding/share/mork/drive-calls/2026-12-04-whole-picture.ask.json; findings backlogged
 - 2026-12-04 owner (terrain-split sheet): 6a split as planned; block light in content now, keyed by today's names; the full 128 m view and coarse far terrain are slice 7's; the flashlight is slice 10's; the 48 m vertical view reaches each way (the server's 33x33x13 sizing stands); terrain ships at 6 chunks until slice 7
+- 2026-12-08 slice/identity U-MMOSMXR34JPKLIJE delivered and closed (slice 11a); its follow-ups U-FPWSKKQDE6TOIL5N closed
