@@ -101,8 +101,9 @@ Done when: the owner and a second player walk and dig together on the LAN. This 
 
 ### 7. fit — the far view fits rob1 (after 6a and 6a2)
 The view reaches 128 m horizontally and 48 m vertically (D-CBCY4M2MH23FPM7A): coarse far meshes without cracks,
-occlusion culling (B-32BZUWP7VQ3M5PNZ), and slots and mesh pages derived from the view (B-WJXZDGOVFF6R4WDU). At
-full detail the view is about three times the spike's measured 6.4 ms, so this slice is where terrain meets 7 ms.
+runs of a page drawn only when a face may point at the eye (D-ZNEPML7YU2PGJMU4), and slots and mesh pages derived
+from the view. At full detail the view is about three times the spike's measured 6.4 ms, so this slice is where
+terrain meets 7 ms.
 Done when: the far view holds the terrain budget on rob1 in the views the scenario suite flies.
 
 ### ui. ui-host — the script UI host and its first screen (after 5a)

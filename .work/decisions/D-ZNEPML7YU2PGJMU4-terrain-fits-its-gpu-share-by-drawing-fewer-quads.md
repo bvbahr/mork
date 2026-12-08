@@ -1,0 +1,30 @@
+---
+status: accepted
+date: 2026-12-08
+read_if:
+  - you change how chunks are meshed or drawn, or the view's reach
+  - terrain's GPU time goes over its share on rob1
+refs:
+  - core/src/world/mesh.rs#mesh_coarse
+  - core/src/session.rs#RUN_QUADS
+  - core/src/session.rs#page_header
+  - client/src/terrain.c#list_seen
+  - core/src/content.rs#mesh_pages
+---
+
+# D-ZNEPML7YU2PGJMU4 Terrain fits its GPU share by drawing fewer quads: coarse meshes by distance, and runs of a page listed only when a face may point at the eye
+
+## Context
+The 128 m by 48 m view (D-CBCY4M2MH23FPM7A) drew terrain far over its 7 ms on rob1, where the cost is a fixed part plus a part per page drawn (L-GD2FKL5WRNUN7H5R): what is not drawn is the lever. Occlusion culling and coarse far meshes were the candidates (D-ZS43UVPNS5JBWJAV).
+
+## Decision
+- Chunks past the content's distances (client world view.coarse_beyond_m) are meshed coarser, in cells of several voxels. A cell is drawn if any voxel in it is solid, and a face towards another chunk is left out only where that chunk's own voxels hide it, so chunks at any two levels meet without a crack.
+- A page's quads are grouped in runs; the page header carries, for each run, the facings its quads have. The client lists for drawing only the runs of a seen chunk that hold a face that may point at the eye.
+- The session's mesh pages are derived from the view and content's pages per column at each level, not stated beside it.
+- No occlusion culling: with these the cave view, the worst flown, is within the share.
+
+## Why
+On rob1 every listed quad slot costs alike, filled or not, so fewer, larger far quads and skipping runs that face away cut the cost where it is paid. Solid-if-any keeps a far hill's silhouette and never opens a hole; hiding a face only by the neighbour's real voxels makes the seam independent of how the neighbour is meshed. Shorter runs skip more but cost the client more CPU a frame; the run length trades the two. Occlusion culling would add main-thread work for a gain the face mask already took.
+
+## Consequences
+The far view holds terrain's share on rob1 in every view the scenario suite flies (slice/fit). A coarse cell counts glass as solid, which is wrong once glass is translucent (B-SNHZZBNG722O3IQE). A view farther than the shipped one is a page count first (L-GD2FKL5WRNUN7H5R).

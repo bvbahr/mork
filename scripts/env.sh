@@ -102,10 +102,15 @@ content_dir() {
     echo "$content_root/$1"
 }
 
+# How the frames of a window under a virtual X server reach a screen, as a stamp names it.
+xvfb_render_path="window under Xvfb"
+
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
-# two apart, and returns the client's status. Its own names start window_, as the scripts that
+# two apart, and returns the client's status. The virtual X server is started, stopped and waited
+# for here, not by xvfb-run, which leaves it to die after its own exit: unwaited, its CPU time would
+# count as another process's in the stamp of the run that drew. Its own names start window_, as the scripts that
 # source this file have theirs. It plays a player new to every server, who is asked whether to trust
 # its key: the arguments answer with --ui-clicks.
 window_client() {
@@ -132,8 +137,31 @@ window_client() {
         render_path="window on X display $MORK_DISPLAY"
         DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1
     else
-        render_path="window under Xvfb"
-        timeout "$window_seconds" xvfb-run -a -s "-screen 0 3840x2160x24" "$window_binary" "$@" > "$window_log" 2>&1
+        render_path=$xvfb_render_path
+        # It writes the number of the display it took once it accepts connections.
+        window_display_file=${window_log%.log}-xvfb-display
+        : > "$window_display_file"
+        Xvfb -displayfd 3 -screen 0 3840x2160x24 -nolisten tcp 3> "$window_display_file" > "${window_log%.log}-xvfb.log" 2>&1 &
+        window_xvfb_pid=$!
+        window_display=""
+        for _ in $(seq 100); do
+            window_display=$(cat "$window_display_file")
+            [ -z "$window_display" ] || break
+            kill -0 "$window_xvfb_pid" 2> /dev/null || break
+            sleep 0.1
+        done
+        if [ -z "$window_display" ]; then
+            kill "$window_xvfb_pid" 2> /dev/null || true
+            wait "$window_xvfb_pid" 2> /dev/null || true
+            echo "the virtual X server did not start:" >&2
+            cat "${window_log%.log}-xvfb.log" >&2
+            return 1
+        fi
+        window_status=0
+        DISPLAY=:$window_display timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1 || window_status=$?
+        kill "$window_xvfb_pid" 2> /dev/null || true
+        wait "$window_xvfb_pid" 2> /dev/null || true
+        return "$window_status"
     fi
 }
 
