@@ -35,6 +35,13 @@ MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
 MORK_OUT = "{{ env.MORK_BUILD ~ \"/\" ~ (config_root | hash(len=12)) }}"
 CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
 # The time budgets, in seconds, that `check` (run before every commit) and the suite's own steps
-# (not its builds, which a cold cache makes slow) fail beyond.
+# (not its builds, which a cold cache makes slow) fail beyond. check's holds wherever it runs.
 CHECK_BUDGET_SECONDS = "60"
+# The whole suite's, held off CI: rob1, the reference machine, is where the suite's time is judged.
 TEST_BUDGET_SECONDS = "120"
+# The suite's on CI (scripts/test.sh), which does not count its software-drawn steps: a shared
+# runner's speed swings them from 18 to 47 s. Set from 19 CI runs of 2026-12-07, the last 15 green
+# and the 4 that failed on the whole budget alone: the steps it counts took 79-94 s, 87 s at the
+# median, the Rust step alone 59-76 s. 105 s leaves about 10 s over the slowest run, about what the
+# Rust step swings above its median, so a runner's speed does not trip it and a grown suite does.
+CI_TEST_BUDGET_SECONDS = "105"
