@@ -22,9 +22,10 @@ Avatar task 4 (slice/avatar PLAN.md): pitch in MoveInput and ActorState, carried
 In: `pitch: i16` in MoveInput and ActorState (65536ths of a turn, positive up, at most `MAX_PITCH`, a quarter turn,
 either way; decode refuses past it), carried in Input and in each actor of Actors (PROTOCOL_VERSION 13); the stale
 pilot keeps it as it keeps yaw; capi `mork_core_send_input` takes it and refuses past `MORK_MAX_PITCH`; the C walk
-sends its pitch, held within `WALK_PITCH_LIMIT_TURNS` (`walk_pitch`, the keys `WALK_PITCH_UP`/`DOWN`). `Motion::pitch` and `DollInput::pitch` carry it to the doll's pose; `layers::apply_bend` bends each
-pitch bone its content share (dolls.json `pitch.share_percent`, which make 100) and holds it to the rig's joint
-limits, the clamp factored out of `apply_head_yaw`. Doll loading holds each pitch bone to be a framed joint that does
+sends its pitch, held within `WALK_PITCH_LIMIT_TURNS` (`walk_pitch`, the keys `WALK_PITCH_UP`/`DOWN`).
+`Motion::pitch` and `DollInput::pitch` carry it to the doll's pose; `layers::apply_bend` bends each pitch bone its
+content share (dolls.json `pitch.share_percent`, which make 100) and holds it to the rig's joint limits, the clamp
+factored out of `apply_head_yaw`. Doll loading holds each pitch bone to be a framed joint that does
 not twist last. Shot: content/sets/pitch.jsonnet and scripts/pitch.sh, with three headless players pitched by the
 headless client's new `--pitch TURNS` (the window client refuses it), on level ground; the script shoots through
 frames.sh's `frames_shoot` and `frames_held`, which frames_run shares, and takes env.sh's `stop_on_exit` and
@@ -61,8 +62,8 @@ looking up) to the owner with it.
   MORK_API_VERSION 22 (main's 21 plus one at the merge of 1625f73, after task/naming-calls).
 - 2, the layer within content's limits: core/tests/doll_gaits.rs
   `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
-  lowers it, the legs stay, every share bone bends, and the head held at its limit straight up while the neck bends on, and past every joint's limit a
-  steeper pitch bends no further);
+  lowers it, the legs stay, every share bone bends, the head held at its limit straight up while the neck bends on,
+  and past every joint's limit a steeper pitch bends no further);
   core/tests/doll.rs `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares`; core/src/content/dolls.rs
   `the_pitch_shares_are_each_some_and_make_the_whole`.
 - 3, two replicas: capi/src/remotes/tests.rs `separate_replicas_keep_the_same_presentation_through_a_snapshot_stream`

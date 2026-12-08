@@ -75,13 +75,14 @@ static bool pitch_flag(int argc, char **argv, int *i, float *out)
     }
     char *end = nullptr;
     errno = 0;
-    double turns = strtod(text, &end);
+    /* Narrowed before it is held to the bound, a float, so that the bound itself is a pitch it takes. */
+    float turns = (float)strtod(text, &end);
     if (errno != 0 || end == text || *end != '\0' || !(turns >= -WALK_PITCH_LIMIT_TURNS && turns <= WALK_PITCH_LIMIT_TURNS)) {
         fprintf(stderr, "%s needs turns from %g to %g, not '%s'\n", flag, -(double)WALK_PITCH_LIMIT_TURNS,
                 (double)WALK_PITCH_LIMIT_TURNS, text);
         return false;
     }
-    *out = (float)turns;
+    *out = turns;
     return true;
 }
 

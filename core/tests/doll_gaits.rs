@@ -188,13 +188,22 @@ fn the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints()
             assert_ne!(up[share.bone].r, level[share.bone].r, "bone {} bends", body.names[share.bone]);
         }
         // Straight up asks the head, the largest share, for more than its joint bends back, so it stops at its
-        // limit while the neck, whose share is still within its own, bends on.
+        // limit while the neck, whose share is still within its own, bends on. Both rest on content's shares and
+        // the rig's limits, which are checked first.
         let (neck, head) = (body.bone_index("neck").expect("a neck"), body.head);
+        let steepest = FRAC_PI_2 - 0.05;
+        let asked = |bone: usize, pitch: f64| {
+            let share = doll.pitch.iter().find(|share| share.bone == bone).expect("a pitch bone").share;
+            (share * pitch).to_degrees()
+        };
+        let back = |bone: usize| -body.bones[bone].joint.as_ref().expect("a framed joint").flex[0];
+        assert!(asked(head, steepest) > back(head), "the head's share of {steepest} rad passes its back limit");
+        assert!(asked(neck, FRAC_PI_2) < back(neck), "the neck's share of straight up stays within its back limit");
         let local = |pose: &[BoneXform], bone: usize| -> Mat3 {
             let parent = body.bones[bone].parent.expect("a pitch bone has a parent");
             mul_mm(&transpose(&pose[parent].r), &pose[bone].r)
         };
-        let (steep, straight_up) = (pitched(FRAC_PI_2 - 0.05), pitched(FRAC_PI_2));
+        let (steep, straight_up) = (pitched(steepest), pitched(FRAC_PI_2));
         for (a, b) in local(&steep, head).iter().zip(&local(&straight_up, head)) {
             assert!((a - b).abs() < 1e-9, "the head is held at its limit: {a} versus {b}");
         }

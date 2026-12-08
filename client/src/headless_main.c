@@ -45,6 +45,7 @@ int main(int argc, char **argv)
     Walk walk = {};
     walk_pitch(&walk, options.pitch_turns);
     bool pumped = true;
+    bool walked = true;
     while (!visit_done(&visit)) {
         MorkResult result = mork_core_pump(host.core);
         if (result != MorkResult_Ok) {
@@ -57,7 +58,7 @@ int main(int argc, char **argv)
         cpu_scope_end(host.core, MorkTiming_Visit, scope);
         if (options.pitch_given && visit.stage == VISIT_LISTEN &&
             !walk_step(&walk, host.core, mork_core_view(host.core), 0.0f)) {
-            pumped = false;
+            walked = false;
             break;
         }
         if (options.crash_test && visit.stage == VISIT_LISTEN) {
@@ -68,7 +69,7 @@ int main(int argc, char **argv)
         sleep_ms(PUMP_INTERVAL_MS);
     }
     report_timings(host.core);
-    bool ok = pumped && visit.ok;
+    bool ok = pumped && walked && visit.ok;
     if (host_close(&host)) {
         visit_release(&visit);
     }
