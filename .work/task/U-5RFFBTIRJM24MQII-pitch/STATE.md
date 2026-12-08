@@ -44,8 +44,8 @@ not kept across sessions); easing the pitch between snapshots (the doll takes ea
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The pitch shot on CI after the merge of main with ci-shots (MORK_API_VERSION 21, main's 20 plus one); adjust the
-viewpoints until the three dolls read; MORK_API_VERSION 22 once naming-calls-2 lands, with its dolls names.
+Waiting on naming-calls-2: once it lands, merge main, take its dolls names, set MORK_API_VERSION 22 and run CI on
+the merged result.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -56,7 +56,7 @@ viewpoints until the three dolls read; MORK_API_VERSION 22 once naming-calls-2 l
   `pitch_is_where_the_actor_looks_and_moves_nothing`; server/src/pilot.rs's stale input keeps the pitch;
   capi/tests/c_api.rs refuses a pitch past MORK_MAX_PITCH and sends one at either end; server/tests/doll.rs's look
   stage: the watcher's DollInput takes each pitch the walker sends (up, level, down). PROTOCOL_VERSION 13,
-  MORK_API_VERSION 20 (main's 19 plus one at the merge of 7a9e076).
+  MORK_API_VERSION 21 (main's 20 plus one at the merge with task/ci-shots).
 - 2, the layer within content's limits: core/tests/doll_gaits.rs
   `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
   lowers it, the legs stay, every share bone bends, and past the joints' limits a steeper look bends no further);
@@ -65,11 +65,13 @@ viewpoints until the three dolls read; MORK_API_VERSION 22 once naming-calls-2 l
 - 3, two replicas: capi/src/remotes/tests.rs `separate_replicas_keep_the_same_presentation_through_a_snapshot_stream`
   now streams a changing pitch (0, 4000, MAX_PITCH, 2000, -6000, -MAX_PITCH, -1, 9000, 0) and compares DollInput,
   placements and palettes every frame.
-- 4, the shot: open. content/sets/pitch.jsonnet and scripts/pitch.sh are in, but CI runs no scenario until
-  task/ci-shots brings its Scenarios step to main; the framing rests on a port of worldgen's surface_height, unchecked
-  until the first shot.
-- 5: CI run 48171904260 (https://github.com/roobie/mork/actions/runs/48171904260) on the branch merged with main at
-  7a9e076: linux (8m28s) and windows green. Open again once main brings task/ci-shots and naming-calls-2.
+- 4, the shot: CI run 48179010201 (https://github.com/roobie/mork/actions/runs/48179010201) on 5fc5eda: the Scenarios
+  step's scripts/pitch.sh, with three headless lookers (--pitch 0.2, 0, -0.2) and a window client, shot
+  pitch-viewpoints/right.png and front.png in the shots-linux artifact. Both show the up doll's head and chest thrown
+  back, the level doll upright, and the down doll bent over its feet. The run before it (48174120550) had a left
+  viewpoint inside the hill to the west, so both viewpoints now stand east of the dolls.
+- 5: CI run 48179010201 on the branch merged with main and task/ci-shots: linux (12m25s) and windows green. Open again
+  once naming-calls-2 lands.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -90,3 +92,5 @@ viewpoints until the three dolls read; MORK_API_VERSION 22 once naming-calls-2 l
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 wire, layer, content, capi and client changes; shot scenario written, waiting on task/ci-shots for CI
+- 2026-12-09 merged task/ci-shots from main, the pitch scenario in the Scenarios step; the shot reads on CI run
+  48179010201
