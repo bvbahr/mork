@@ -1,7 +1,7 @@
 name: ci
 
 on:
-  # Only main is pushed here; anything else arrives as a pull request.
+  # Only main is pushed here; a branch is run by dispatch.
   push:
     branches: [main]
   pull_request:
@@ -53,8 +53,9 @@ jobs:
           key: actor-fixtures-${{ env.NODE_VERSION }}-${{ hashFiles('tools/fixtures/**', 'scripts/fixtures.sh', 'content/**') }}
       - name: Check
         run: mise run check
-      # MORK_CI holds the suite to its CI budget, which leaves out the software-drawn steps, which a
-      # runner's speed swings most (scripts/test.sh); the whole suite's budget is judged on rob1.
+      # MORK_CI holds the suite to its CI budget, which counts every step it runs but the
+      # software-drawn ones, which a runner's speed swings most (scripts/test.sh); the whole suite's
+      # budget is judged on rob1.
       - name: Test
         run: mise run test
         env:

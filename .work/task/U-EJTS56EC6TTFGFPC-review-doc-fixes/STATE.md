@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -33,17 +33,17 @@ Comments that say what a decision does not (R2 part 1):
 - [ ] `core/src/content/server.rs:139-141`: cites D-NQZOY45L24TQMRQ7 for "held from tick T plus load_ticks"; cite D-EPAZAW7B2F6GAWUE.
 
 Top-level docs, CI and scripts:
-- [ ] R1 C4: `.github/workflows/ci.yml:4` "anything else arrives as a pull request": a branch is run by dispatch. The trigger itself is B-F6YTIXB3WYRK4P3T, not this task.
+- [x] R1 C4: `.github/workflows/ci.yml:4` "anything else arrives as a pull request": a branch is run by dispatch. The trigger itself is B-F6YTIXB3WYRK4P3T, not this task. Done: "a branch is run by dispatch"; the trigger stays B-F6YT's.
 - [ ] R1 C5: `scripts/ui-analyze.sh:16` names `mise run setup`; `scripts/deps.sh` fetches Luau.
 - [ ] R1 C6: `PILLARS.md:58-59` and `capi/src/ffi.rs:18`: output written only on success, except `why`, which every return writes.
 - [ ] R1 C7: `PILLARS.md:90-91` and `tools/assets/src/lib.rs:6-7`: a moved tag is checked under `fetch --remote`, in CI.
 - [ ] R1 C8: `#[allow(unsafe_code)]` without a reason at `core/src/replica.rs` (was :1514); lints off without a reason at `core/src/metrics.rs:75` and `server/tests/support/mod.rs:171`: add the reasons.
 - [ ] R1 C9: `scripts/build.sh:4,7`: every variant also builds `ui-test`, linux `world-test`.
 - [ ] R1 C10: `mise-tasks/test:2` and `scripts/test.sh:2-3` list steps: cue `scripts/test.sh` instead.
-- [ ] R2 B1: `PILLARS.md:104-106`, `mise.toml:45`, `.github/workflows/ci.yml:56`: CI runs the software-drawn steps; its budget leaves them out.
-- [ ] R2 B2: `mise.toml:37` "run before every commit": with the owner's ruling on PILLARS' check sentence (Next).
+- [x] R2 B1: `PILLARS.md:104-106`, `mise.toml:45`, `.github/workflows/ci.yml:56`: CI runs the software-drawn steps; its budget leaves them out. Done: PILLARS, mise.toml and ci.yml say CI runs the drawn steps and its budget leaves them out.
+- [x] R2 B2: `mise.toml:37` "run before every commit": with the owner's ruling on PILLARS' check sentence (Next). Done: mise.toml and PILLARS: CI is the gate, the hook runs where a clone enables it.
 - [ ] R2 B3: `scripts/stamp-test.sh:3-4`: the judgement voids a measured run that does not count and leaves an unmeasured one unjudged.
-- [ ] R2 B4: `mise-tasks/prerequisites.tsv:32`: Xvfb also serves the suite's window steps.
+- [x] R2 B4: `mise-tasks/prerequisites.tsv:32`: Xvfb also serves the suite's window steps.
 
 Intent written as present fact (R1 B):
 - [ ] B1: `core/src/world/light.rs:8-9`, `mesh.rs:8-10`: nothing on the server reads light yet.
@@ -97,3 +97,5 @@ Runs after task/naming-calls merges, since both touch the same comments; re-site
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 scope written from both overarching reviews (records sweep 2)
+- 2026-12-08 phase initialize → execute
+- 2026-12-08 top-level docs: the owner's rulings applied in PILLARS.md (CI is the gate and the hook is a clone's opt-in; a branch keeps its own unit's records, as AGENTS.md says; the lean-cycle paragraph trimmed to its why with a cue to `scripts/budget.sh#budget_judge` and D-4DCUEZRCVRYPM5K4, per R2 A4), with C4, R2 B1, B2 and B4
