@@ -13,14 +13,14 @@ success_criteria:
 # task/ci-timeouts
 
 ## Purpose
-A hung CI job fails in minutes, not after 15
+Each CI job's timeout is a stated margin over measured runs, cold and warm, so a hang fails soon and a slow green run is never killed. windows went down, from 15 to 9 min; linux went up, from 15 to 23 min, because a green run came within 49 s of the old limit (47976275533, 851 s) and a run with every cache cold took 14.9 min.
 
 ## Scope
-In: `timeout-minutes` of both ci.yml jobs from measured runs; quieting zig's deprecated `-O1` linker warning in `scripts/zig-cc.sh`.
-Out: making the linux job faster (its time is builds and fixtures, not the suite); the windows link's auto-image-base warning.
+In: `timeout-minutes` of both ci.yml jobs from measured runs, cold and warm; keying the actor-fixtures cache on exactly what `scripts/fixtures.sh` keeps a set on; dropping the two linker settings zig warns about in `scripts/zig-cc.sh`.
+Out: making the linux job faster otherwise (its time is builds and the reference fetch, not the suite).
 
 ## Context & constraints
-Both jobs kept the 15-minute timeout set before any run existed. Measured on the 11 green runs of 2026-12-08 (`gh run view --json jobs` for times, each job's log for its cache hits). A run is warm when rust-cache restored a full match and, on linux, the actor-fixtures cache hit. The fixtures cache misses on most branch dispatches (its key covers `content/**`, and a branch sees only its own and main's caches), so the linux timeout must hold a miss too.
+Both jobs kept the 15-minute timeout set before any run existed. Measured on the 11 green runs of 2026-12-08 (`gh run view --json jobs` for times, each job's log for its cache hits). A run is warm when rust-cache restored a full match and, on linux, the actor-fixtures cache hit. The fixtures cache missed on most of those runs: its key hashed all of `content/**`, a superset of what decides whether `fixtures.sh` keeps a set, so any content edit missed it. A killed job saves no cache, so a timeout under the cold run would stay red, and the linux timeout is set against the cold run.
 
 ### Origin
 Promoted from backlog: B-4HIJHV7WGT2HHLLC Tighten the CI job timeouts from a measured run
@@ -35,7 +35,7 @@ perf. The first green GitHub run (47376804089) took 2.5 min for linux and 1.8 mi
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Measure a cold run of each job on a scratch commit (rust-cache and mise caches bypassed), revert it, then set the timeouts against it.
+Dispatch ci.yml on the branch tip and wait on it; then review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,12 +55,15 @@ Job wall times (s), green ci.yml runs of 2026-12-08; rust = rust-cache full matc
 | 47980433500 | 645 | full | miss | 151 | full |
 | 47982597854 | 576 | full | hit | 191 | full |
 
-- linux: warm runs (47963649094, 47966767260, 47967596132, 47982597854) took 480-576 s; slowest warm 576 s (9.6 min, 47982597854). A fixtures miss adds about 4 min (fetching and preparing skelly, about 240 s in 47976275533's log), and 7 of 11 runs missed one cache or the other; slowest green 851 s (14.2 min, 47976275533), 49 s under the old 15-minute timeout. Timeout 20 min: 2× the slowest warm run, rounded up, which is 1.4× the slowest miss.
-- windows: every run warm (rust full match); 142-248 s, slowest 248 s (4.1 min, 47976275533). Warm runs alone swing 1.75×, so 1.5× would sit too close; timeout 9 min: 2× rounded up.
-- The margin is 2× for both because runner speed alone swung the warm runs 1.2× (linux) and 1.75× (windows), and a timeout that kills a slow green run teaches re-running reds (D-4DCUEZRCVRYPM5K4's reason for CI budgets).
-- zig's warning: rustc passes `-Wl,-O1` to every gnu link; `scripts/zig-cc.sh` now drops it with the other flags zig does not take. zig ignored it already, so the link is unchanged.
+Cold run: 47986580723 on scratch commit 9f4f4e7 (reverted by f199b86), with rust-cache under a throwaway prefix and not saved, mise-action's cache off, and the fixtures cache under a throwaway key (its entry deleted after). linux 893 s (14.9 min): actor fixtures 261 s (the reference fetch), build linux 157 s, ui analyzer 126 s, rust tests built in 45 s, suite 136 s. windows 185 s (3.1 min), cross-build 164 s.
+
+- The rule for both: at least 1.5× the slowest run of any kind and 2× the slowest warm run, rounded up. Runner speed alone swung warm runs 1.2× (linux) and 1.75× (windows), and a timeout that kills a slow green run teaches re-running reds (D-4DCUEZRCVRYPM5K4's reason for CI budgets); a killed job saves no cache, so a timeout under the cold run would stay red.
+- linux: the slowest run is the cold one, 893 s (14.9 min, 47986580723); 1.5× is 22.3 min, so 23 min. Warm runs (47963649094, 47966767260, 47967596132, 47982597854) took 480-576 s; 23 min is 2.4× the slowest, 576 s (9.6 min, 47982597854). The slowest warm-rust run with a fixtures miss was 851 s (14.2 min, 47976275533), 49 s under the old 15 minutes.
+- windows: the slowest run is a warm one, 248 s (4.1 min, 47976275533); 2× is 8.3 min, so 9 min. The cold run took 185 s, inside the warm runs' 142-248 s: the cache saves windows little (Harvest).
+- Fixtures cache: `scripts/fixtures.sh --key` prints the key it keeps a set on (pinned commits, generator modules, compiled `actors.json`, node), and ci.yml caches the set under it after compiling the content (the "Key the actor fixtures" step, 33 s cold). A content edit that leaves the actors alone now keeps the set. The cached set is 0.8 MB; the 4 minutes a miss costs is the reference fetch, which a hit skips.
+- zig's warnings: rustc passes `-Wl,-O1` to every gnu link and `-Wl,--disable-auto-image-base` to windows-gnu ones (read from rustc 1.99.1's target spec strings; the job log names only "auto-image-base options"). `scripts/zig-cc.sh` drops both with the other flags zig does not take; zig ignored both already, so the link is unchanged. The cold run's logs have no `linker stderr` line in either job. B-Z5FCBVQGAJHCDH3T is done by this.
 - jactionlint and shellcheck clean locally.
-- CI on 615154f: run 47984464710 green; linux 647 s (rust full match, fixtures miss, suite 117 s), windows 146 s, both inside the new timeouts. Neither job's log has the deprecated-linker warning any more (it was in every earlier run); windows keeps the auto-image-base one.
+- CI on 615154f: run 47984464710 green; linux 647 s (rust full match, fixtures miss, suite 117 s), windows 146 s, both inside the timeouts then set (20 and 9). Neither job's log had the deprecated-linker warning any more (it was in every earlier run); windows kept the auto-image-base one, since dropped.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -69,13 +72,13 @@ Job wall times (s), green ci.yml runs of 2026-12-08; rust = rust-cache full matc
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done: both CI timeouts set from measured runs, a hang now fails windows in 9 min; not done: linux's time, about 2 min of suite inside 8-14 min of job, all of the rest builds and fixtures; gaps: the two backlog items below.
-- [ ] backlog (perf): the actor-fixtures cache misses on most branch dispatches (key covers all of `content/**`; a branch cannot read a sibling's cache), costing about 4 min a run; key it on what the fixtures read, or save it from main whenever its key changes.
+- [ ] perf: done: both CI timeouts set from measured cold and warm runs; windows went down, 15 to 9 min, and linux went up, 15 to 23 min, because a green run came within 49 s of the old limit and a cold run took 14.9 min; the fixtures cache now keyed exactly, so a content edit that leaves the actors alone no longer costs a 4-minute fetch. Not done: linux's job is about 2 min of suite inside 8-15 min, the rest builds and the reference fetch. Gaps: the two backlog items below.
 - [ ] backlog (perf): the gcc `-fanalyzer` UI build takes 94-132 s on every linux run, uncached; the largest fixed cost in the job after the Rust build.
-- [ ] backlog: the windows link warns "auto-image-base options are unimplemented and ignored" (rustc's `-Wl,--enable-auto-image-base`); the same drop in `scripts/zig-cc.sh` would quiet it.
-- [ ] learning: the 15-minute linux timeout was within 49 s of a green run (47976275533); a timeout set before runs exist goes stale as the job grows, and the linux job grew past its "loose" guess.
+- [ ] backlog (perf): the windows job's rust-cache covers little: a cold cross-build (185 s, 47986580723) was no slower than warm ones (142-248 s); find what it restores and whether the cross target's build is in it.
+- [ ] learning: the 15-minute linux timeout was within 49 s of a green run (47976275533): a timeout set before runs exist goes stale as the job grows. Re-measure the timeouts when the job grows.
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 timeouts set (linux 20, windows 9) and -Wl,-O1 dropped; CI 47984464710 green
+- 2026-12-08 review should-fixes: fixtures cache keyed exactly, auto-image-base dropped, cold run measured (47986580723); linux 23, windows 9
