@@ -44,10 +44,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Owner answered standing-close = changes (proportions against the terrain). Check the doll's assembled height against
-VOXEL_METRES, then show a grounded doll beside blocks of known size (the server/tests/doll.rs floor, or a second-client
-shot drawn on CI) on a new sheet on mork's shelf. Eight-player animated proof remains slice task 7, not this 300-actor
-stress run.
+Owner sheet drive-calls/2026-12-09-doll-scale (block-scale, door-height), Fable-checked. Coder fixing the stale actor placements behind side.png (Fable review of task/doll-proportions).
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
