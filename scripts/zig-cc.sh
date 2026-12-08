@@ -5,6 +5,7 @@
 # As a linker: rustc passes `-nodefaultlibs` (windows-gnu) and GCC-flavoured runtime libraries
 # by name. zig brings its own libc and unwinder and has no libgcc, libgcc_s, libgcc_eh or
 # libpthread.a, so those are dropped and zig's are used. Rust's std needs the unwinder.
+# rustc's -Wl,-O1 is dropped too: zig's linker ignores the setting and warns that it is deprecated.
 set -eu
 compiling=no
 for arg in "$@"; do
@@ -14,7 +15,7 @@ for arg in "$@"; do
     case "$arg" in
         # cc-rs sees clang behind zig and adds a Rust-triple --target that zig cannot parse.
         --target=*) ;;
-        -nodefaultlibs|-lgcc|-lgcc_s|-lgcc_eh|-l:libpthread.a|-lmsvcrt|-lmingwex|-lmingw32) ;;
+        -nodefaultlibs|-lgcc|-lgcc_s|-lgcc_eh|-l:libpthread.a|-lmsvcrt|-lmingwex|-lmingw32|-Wl,-O1) ;;
         *) set -- "$@" "$arg" ;;
     esac
     shift

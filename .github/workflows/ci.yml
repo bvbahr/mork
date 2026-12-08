@@ -25,8 +25,8 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # Loose until a first run shows how long the tool installs take; tighten it then.
-    timeout-minutes: 15
+    # Twice the slowest warm run of 2026-12-08 (9.6 min), so it holds a routine fixtures-cache miss (14.2 min).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System packages
@@ -65,7 +65,8 @@ jobs:
 
   windows:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Twice the slowest warm run of 2026-12-08 (4.1 min): warm runs alone swung 2.4-4.1 min.
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
