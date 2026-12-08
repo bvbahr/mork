@@ -42,7 +42,7 @@ Out:
 - Open for 5c, not here: whether the cache is keyed by the structural identity or the digest, and the width of the identities.
 
 ## Next
-Fable review of main...fd5e194 running; then fixes, the owner's name check (body) on the avatar sheet, merge main again once fit lands, CI, merge last of the three.
+Merge origin/main once fit lands (held on the owner's budget call), CI, merge last; then finalize with the harvest and the record fixes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +52,7 @@ Fable review of main...fd5e194 running; then fixes, the owner's name check (body
 - Fable review of main...fd5e194 (2026-12-08): merge after fixes. BodyTable passes D-NQZOY45L24TQMRQ7 (fixed [BodyContent; 64], counted, no growth). Must: server integration tests default to shipped content (support/mod.rs:53); records outdated (refs into the deleted core/src/content.rs in D-2A5WZM4ZFZPHHUAU, D-4CXQJOFPTWSCCYRH, D-6SOY4R5SXJMLFWWL, D-NQZOY45L24TQMRQ7; D-VAPE6NASTUK2KL6Y superseded by overlays; PILLARS.md:20; B-CSKQYWQYZW6VO6XB and B-JL7IMI3R6XCKTFPP done; 5b/5c hashing note). Should: player_kind vs bodies unchecked at start; a kind's model structural against D-4LRBHAGACUTIZZP6 (lead: tunable, and qualify model with its pack, dropping the top-level pack, for the avatar); C API docs; test set imports base. Mesh-job p50: false sharing refuted by the layout; only lay/flood_blocks changed (stride 3, ~1-2 %); backlogged. Fixes sent to the worker.
 - Owner on the name (avatar sheet comment and chat, 2026-12-08): 'body' collides with the composer's Body, the skelly.body pack and the first-person own body; physique and physicalBody weighed; habitus chosen. Worker renaming.
 - Review fixes at 3281fb7 (CI 47944193738 green, 104 s) and the habitus rename at 63e10fc (CI 47946978378 green, linux and windows, 109 s): MorkHabitus (defined once in its doc), HabitusTable, core/src/content/habitus.rs, MorkSettings/MorkConfig/CoreApi .habitus, kinds {model, habitus} in mork.bestiary, mork.body and mork.test; no remaining 'body' means the habitus. Lead's naming answers: one type MorkHabitus; the pack mork.body stays (mirrors skelly.body); movement.rs's box becomes Collider; the table getter habitus_table().
+- Naming calls at 863b945: movement.rs's box is Collider, the table getter habitus_table() and ServerOptions.habitus_table, player_habitus() for the one; CI 47949115859 green, linux and windows, 108 s. Waiting on fit's landing to merge main.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
