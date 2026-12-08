@@ -354,7 +354,7 @@ impl ScriptedClient {
 
     /// How each other player's figure is drawn after a frame of the actors, as `others` steps it: the lowest
     /// and highest point of its posed mesh, in metres above the player's own position, each vertex placed as
-    /// the actor shader places it (client/src/actors_render.c), by its bone's palette transform and the row's
+    /// the actor shader places it (`client/src/actors_render.c`), by its bone's palette transform and the row's
     /// placement. A yaw turns about the vertical, so it moves neither.
     pub fn others_heights(&mut self) -> Vec<[f32; 2]> {
         let at = self.player().position;
