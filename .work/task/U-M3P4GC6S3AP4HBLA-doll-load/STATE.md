@@ -30,7 +30,7 @@ Out: PLAN.md's Out list; the role map's source (step 7's map, pending the owner'
 
 
 ## Next
-Held for the doll-clips map-source decision. Owner answered overarching-2 on 2026-12-08 with "is there some hidden tech debt here?", selecting neither option. Investigate the existing role map, reference contract and typed content path, then answer with evidence before requesting approval; do not treat the question as consent. Step 7 replaces RoleMap::interim. Merged to main with doll-mesh as baf49ad.
+Held for the owner's doll-clips answer, now on its own sheet drive-calls/2026-12-08-doll-clips (http://192.168.9.73:8765/_/s/rvl7yrm2bk), corrected after a Fable review; step 7's role-map source replaces RoleMap::interim. Merged to main with doll-mesh as baf49ad.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

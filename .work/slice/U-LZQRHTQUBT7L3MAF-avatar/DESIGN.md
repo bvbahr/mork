@@ -98,8 +98,8 @@ groups, so something must name the doll's clip for each role.
   then says a mob's clips are picked as the reference picks them and a doll's are named by the client's figures
   content, never by code. Taking 497 and 498 is a pin bump and a content edit; a modder remaps a role without code, as
   PILLARS asks of a choice a designer might want different.
-- **B. Code maps role to clip; D-BRIC unchanged.** A table in the core's doll module names the clip per role as
-  skelly's `playerFigure.ts` picks them, so the reference still picks. Every new clip is a code edit and a modder
+- **B. Code maps role to clip; D-BRIC unchanged.** A table in the core's doll module names the clip per role (skelly's
+  `playerFigure.ts` is procedural and plays no motions, so no reference picks them). Every new clip is a code edit and a modder
   cannot remap; `figures.json` keeps the rest of its fields.
 
 The two differ in one function, the source the doll's clip resolution reads its map from; the role set, resolution at
