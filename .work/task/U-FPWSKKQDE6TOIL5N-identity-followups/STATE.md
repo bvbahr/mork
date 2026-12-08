@@ -54,18 +54,18 @@ Worker applies the owner's two calls, CI, merge; then finalize this task and sli
 - [ ] decision: init says why it refused through a reason buffer, as settings loading does
 - [ ] learning: a windowed client that only joins quits only when given --shot; without it a test hangs to its timeout
 - [ ] learning: --ui-shots names each shot after the stage on screen, so a before and an after need their own stages
-- [ ] backlog: startup errors such as an unusable key reach only stderr, never the screen
-- [ ] backlog: on Windows, is_directory (GetFileAttributesA) and the command-line arguments are still ANSI
+- [x] backlog: startup errors such as an unusable key reach only stderr, never the screen (fixed at 40d32ec)
+- [x] backlog: on Windows, is_directory (GetFileAttributesA) and the command-line arguments are still ANSI (fixed at 0fbd47c)
 - [ ] backlog: KeyError::NotPrivate has no test; it needs a filesystem without Unix modes
 - [x] backlog: forgetting a server does blocking file I/O on the API thread (fixed: forget runs on the runtime)
-- [ ] perf: no cost to a join; the gate gains one wake when a join is put back; forgetting is a rare small blocking write
+- [ ] perf: no cost to a join; the gate gains one wake when a join is put back; forgetting is a rare small write, on the runtime
 - [ ] decision: forget is a runtime command whose result comes back through the view, like pin and judge
 - [ ] decision: every C API call that takes why writes it on every return, an empty string on success
 - [ ] decision: the client's platform layer is UTF-8 throughout and meets Windows only through the wide calls
 - [ ] learning: wine resets APPDATA, so a test sets it inside wine cmd /c
 - [ ] learning: env.sh sourced from sh -c derives another build folder, since the build id hashes the checkout path
 - [ ] backlog: the wine APPDATA scenario is opt-in, so CI does not run it
-- [ ] backlog: client-test.sh reads client-killed.log before the backgrounded client creates it (harmless cannot-open line)
+- [x] backlog: client-test.sh reads client-killed.log before the backgrounded client creates it (harmless cannot-open line) (noted on B-J4DBWMZU4UB7D243)
 - [ ] decision: a forget waiting on the player's files has the join's deadline and shows a forgetting screen with no button
 - [ ] learning: capi's c_api tests need a process each (nextest) now that their lock is gone
 - [ ] backlog: no automated test of a forget that runs out of time (30 s)

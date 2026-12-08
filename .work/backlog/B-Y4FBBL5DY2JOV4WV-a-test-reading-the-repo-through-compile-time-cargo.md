@@ -5,7 +5,7 @@ created: 2026-12-04
 # B-Y4FBBL5DY2JOV4WV A test reading the repo through compile-time CARGO_MANIFEST_DIR ran against a deleted worktree's path
 
 ## Why
-TODO: the need or problem, and who has it.
+A test that reads the repo through env!("CARGO_MANIFEST_DIR") bakes the building checkout's path into the binary, so a binary reused from another worktree's build reads a stale or deleted tree and passes or fails on the wrong files.
 
 ## Notes
-After the instruments merge, main's tools/assets pin test looked for assets/ under an old agent worktree: a test binary built there was reused from main's build folder. Find how a worktree's build landed in main's MORK_OUT, and read the path at run time (std::env::var) rather than env!.
+How a worktree's build lands in main's build folder is L-VZFRS2LFXK5QTIMU. What is left: tools/assets/tests/pin.rs reads the path at compile time; read it at run time (std::env::var) instead.
