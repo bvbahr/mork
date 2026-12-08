@@ -96,7 +96,9 @@ release never overwrites another's files.
 
 A suite that is long is run less, so the suite has a budget that counts the tests and not the builds
 before them (`scripts/budget.sh`, `mise.toml`). The whole suite's time is judged on rob1, the
-reference machine, at each overarching review and each milestone measure. CI leaves out the
+reference machine, at each overarching review and each milestone measure; such a run judges whether
+it counts from its own stamp, and one beside busy other processes, under an unknown CPU governor or
+without the measurement lock held exclusively is void, neither pass nor fail. CI leaves out the
 software-drawn steps, which a shared runner's speed swings most, and holds the rest to a budget of
 their own, so a slow runner does not block a merge (`scripts/test.sh`). A budget is raised on
 purpose, in review, with the reason, never by drift.

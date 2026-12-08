@@ -119,6 +119,9 @@ skewed_content() {
     cp "$here/scripts/test-content-skewed/assets.json" "$1/"
 }
 
+# How the frames of a window under a virtual X server reach a screen, as a stamp names it.
+xvfb_render_path="window under Xvfb"
+
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
@@ -147,7 +150,7 @@ window_client() {
         render_path="window on X display $MORK_DISPLAY"
         DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1
     else
-        render_path="window under Xvfb"
+        render_path=$xvfb_render_path
         timeout "$window_seconds" xvfb-run -a -s "-screen 0 3840x2160x24" "$window_binary" "$@" > "$window_log" 2>&1
     fi
 }

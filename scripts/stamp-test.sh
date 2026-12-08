@@ -1,8 +1,10 @@
 #!/bin/sh
 # Proves that the stamp's enforcement bites: each way a stamp can be wrong must make stamp.sh fail,
-# and the line the client prints for its GPU must be one the stamp accepts.
+# and the line the client prints for its GPU must be one the stamp accepts. Then that the suite's
+# judgement of its own run (budget.sh's budget_judge) voids each run that does not count.
 set -eu
 . "$(dirname "$0")/env.sh"
+. "$(dirname "$0")/budget.sh"
 stamp=$here/scripts/stamp.sh
 work=$run_dir/stamp-test
 rm -rf "$work"
@@ -49,6 +51,10 @@ done
 fails "an empty CPU model" "$stamp" verify "$work/empty-cpu.stamp"
 { without "$good" '^gpu '; echo "gpu vendor unknown | renderer unknown | version unknown"; } > "$work/unknown-gpu.stamp"
 fails "a stamp whose GPU is unknown" "$stamp" verify "$work/unknown-gpu.stamp"
+{ without "$good" '^governor '; echo "governor unknown: 1 of 8 cores name none"; } > "$work/unknown-governor.stamp"
+fails "a stamp whose CPU governor is unknown" "$stamp" verify "$work/unknown-governor.stamp"
+{ without "$good" '^governor '; echo "governor none, the kernel scales no core's clock, not powersave"; } > "$work/no-governor.stamp"
+passes "a stamp on a machine that scales no core's clock" "$stamp" verify "$work/no-governor.stamp"
 fails "a missing stamp" "$stamp" verify "$work/absent.stamp"
 
 # A run that draws must name its GPU.
@@ -72,6 +78,12 @@ prints=$(grep -c '^ *printf(' "$here/client/src/gpu.c")
 
 # A stamp ended by another script than the one that began it describes another run.
 fails "a stamp ended by another script" "$stamp" end "$begun" 1 draws "$work/radeon.log" "window on X display :0"
+
+# A run whose governor changed held it to two clocks. The begun stamp says it began on another one
+# than the machine's.
+{ without "$begun" '^governor '; echo "governor unlike any machine's"; } > "$work/governor-changed.stamp"
+fails "a run whose CPU governor changed" "$stamp" end "$work/governor-changed.stamp" $$ draws "$work/radeon.log" \
+    "window on X display :0"
 
 # The identity: clean reads clean, and any change in content changes it, an untracked file too,
 # while undoing the change brings it back. It runs as a copy of the script in a throwaway repository.
@@ -109,5 +121,49 @@ cp "$good" "$work/folder/run.stamp"
 passes "a folder of good stamps" "$stamp" verify-folder "$work/folder"
 cp "$work/broken.stamp" "$work/folder/broken.stamp"
 fails "a folder with a broken stamp" "$stamp" verify-folder "$work/folder"
+
+# The suite's judgement of its own run: it counts only with a stamp that holds, names the governor
+# and shows other processes within their share, and with the lock held exclusively; otherwise it is
+# void, whatever its time. The machine's own share and governor vary, so the stamps judged are the
+# good one with those parts set.
+judged_stamp() {
+    without "$good" '^governor \|^others '
+    echo "governor $1"
+    echo "others 7.0 cpu-seconds over 50.0 s on 8 threads, $2 % of the machine's CPU, the run itself 300.0"
+}
+judged_stamp powersave 1.7 > "$work/counts.stamp"
+judged_stamp powersave 7.1 > "$work/busy.stamp"
+judged_stamp "none, the kernel scales no core's clock" 1.7 > "$work/no-governor-judged.stamp"
+lock=$work/measure.lock
+: > "$lock"
+# judged <status> <what> <seconds spent> <stamp> <exclusive|shared|none> [lock named]: budget_judge,
+# run with the lock taken as said by its parent, must exit with the status, and say void on a line
+# of its own exactly when the status is budget_void's.
+judged() {
+    want=$1 what=$2 spent=$3 file=$4 taken=$5 named=${6-$lock}
+    case $taken in
+        exclusive) set -- flock -x "$lock" ;;
+        shared) set -- flock -s "$lock" ;;
+        *) set -- ;;
+    esac
+    status=0
+    # The judge runs in a shell of its own, under the flock(1) that holds the lock, as the suite does.
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    "$@" sh -c 'here=$1; . "$here/scripts/budget.sh"; budget_spent=$2; budget_judge "the run" 120 "$3" 7 "$4"' \
+        judged "$here" "$spent" "$file" "$named" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    voids=$(grep -c '^the run is void, neither pass nor fail: ' "$work/out" || true)
+    [ "$voids" -eq "$([ "$want" -eq "$budget_void" ] && echo 1 || echo 0)" ] \
+        || { echo "stamp-test: $what said void $voids times:" >&2; cat "$work/out" >&2; failed=1; }
+}
+judged 0 "a run that counts, within its time" 100 "$work/counts.stamp" exclusive
+judged 1 "a run that counts, over its time" 130 "$work/counts.stamp" exclusive
+judged "$budget_void" "a run beside busy other processes" 100 "$work/busy.stamp" exclusive
+judged "$budget_void" "a run beside busy other processes, over its time" 130 "$work/busy.stamp" exclusive
+judged "$budget_void" "a run whose stamp names no governor" 100 "$work/no-governor-judged.stamp" exclusive
+judged "$budget_void" "a run whose stamp does not hold" 100 "$work/unknown-governor.stamp" exclusive
+judged "$budget_void" "a run that held the lock shared" 100 "$work/counts.stamp" shared
+judged "$budget_void" "a run that did not hold the lock" 100 "$work/counts.stamp" none
+judged "$budget_void" "a run on a host that names no lock" 100 "$work/counts.stamp" exclusive ""
 
 exit "$failed"

@@ -1,6 +1,6 @@
 #!/bin/sh
-# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware and how busy
-# the machine was. A result without a complete stamp is not a measurement, so a script reports its
+# The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware, the clock
+# its CPU was held to and how busy the machine was. A result without a complete stamp is not a measurement, so a script reports its
 # numbers only after `end` succeeds, and deploy fails a measurement whose logs hold no complete stamp.
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
 #   stamp.sh identity               the commit, the tree of the files as they are, a name
@@ -8,15 +8,17 @@
 #                                   nothing outside a checkout
 #   stamp.sh built <file>...        the identity the build wrote beside what it built; fails unless
 #                                   every file holds the same one, so that the client and the server agree
-#   stamp.sh begin <file> <test|release|asan> <pid> [identity file]...
+#   stamp.sh begin <file> <test|release|asan|suite> <pid> [identity file]...
 #                                   starts the stamp. test is cargo's test build: the dev profile,
-#                                   with what Cargo.toml optimises in it. The identity files are
+#                                   with what Cargo.toml optimises in it; suite is the whole test
+#                                   suite, which runs that and the release and asan builds. The identity files are
 #                                   what the build wrote beside its binaries; without any, the
 #                                   checkout's own is taken
 #   stamp.sh end <file> <pid> headless
 #   stamp.sh end <file> <pid> draws <client log> <render path>
 #                                   adds the load after the run, the GPU that drew and the way its
-#                                   frames reached a screen, then verifies. A run that draws needs the
+#                                   frames reached a screen, then verifies; fails if the CPU governor
+#                                   changed during the run. A run that draws needs the
 #                                   client's `gpu` line in its log, and names its render path: a window
 #                                   on a real display and one under a virtual X server are not the same
 #                                   measurement
@@ -30,7 +32,7 @@ export LC_ALL=C
 
 # How many of the busiest other processes the stamp names.
 busiest=3
-parts="commit changes name checkout profile host cpu-model threads load-before busiest-before ticks-before
+parts="commit changes name checkout profile host cpu-model threads governor load-before busiest-before ticks-before
     load-after busiest-after ticks-after others gpu render-path"
 
 usage() {
@@ -80,6 +82,37 @@ cpu_model() {
     awk -F': ' '/^model name/ { model = $2 } END { gsub(/^ +| +$/, "", model); gsub(/ +/, " ", model); print model }' /proc/cpuinfo
 }
 
+# Where the kernel describes the cores, their clocks among them.
+cpu_sys=/sys/devices/system/cpu
+
+# The CPU frequency governor of the online cores. It roughly doubles rob1's CPU timings between
+# powersave and performance (L-B4FDU6J4UGHQGRBS) and budgets are judged on powersave
+# (D-CBCY4M2MH23FPM7A), so a line that is not plain powersave says so. When cores differ, it counts
+# the cores on each. A machine whose kernel scales no core's clock, such as a virtual one, has none;
+# one where some cores name no governor is unknown, and refused.
+governor() {
+    for core in "$cpu_sys"/cpu[0-9]*; do
+        [ -d "$core" ] || continue
+        # The first core often has no online switch: it cannot be taken offline.
+        [ "$(cat "$core/online" 2> /dev/null || echo 1)" = 1 ] || continue
+        if [ ! -d "$core/cpufreq" ]; then
+            echo -
+        else
+            cat "$core/cpufreq/scaling_governor" 2> /dev/null || echo ?
+        fi
+    done | sort | uniq -c | awk '
+        { cores[$2] = $1; kinds++; all += $1; only = $2; named = named (named ? ", " : "") $1 " " $2 }
+        END {
+            flag = ", not powersave: its CPU timings do not compare with the budgets (L-B4FDU6J4UGHQGRBS)"
+            if (kinds == 1 && ("-" in cores)) print "governor none, the kernel scales no core'"'"'s clock" flag
+            else if (!all) print "governor unknown: no core is described under the kernel'"'"'s cpu folder"
+            else if (("-" in cores) || ("?" in cores))
+                print "governor unknown: " (cores["-"] + cores["?"]) " of " all " cores name none"
+            else if (kinds == 1) print "governor " only (only == "powersave" ? "" : flag)
+            else print "governor mixed (" named " cores)" flag
+        }'
+}
+
 # load <when>: the load average, and the busiest processes other than the one measuring.
 load() {
     echo "load-$1 $(cut -d' ' -f1-3 /proc/loadavg)"
@@ -116,8 +149,11 @@ others() {
         /^ticks-after / { busy1 = $2; own1 = $4; time1 = $7 }
         END {
             own = own1 - own0 - cost0
-            printf "others %.1f cpu-seconds over %.1f s on %d threads, the run itself %.1f\n",
-                (busy1 - busy0 - own) / hz, time1 - time0, threads, own / hz
+            others = (busy1 - busy0 - own) / hz
+            wall = time1 - time0
+            printf "others %.1f cpu-seconds over %.1f s on %d threads, %.1f %% of the machine'"'"'s CPU, the run itself %.1f\n",
+                others, wall, threads, (wall > 0 ? 100 * others / (threads * wall) : 0), own / hz
+
         }' "$1"
 }
 
@@ -131,6 +167,14 @@ check_gpu() {
     esac
 }
 
+check_governor() {
+    case "$1" in
+        "governor unknown"*) die "the CPU governor is unknown: $1" ;;
+        "governor "?*) ;;
+        *) die "not a governor line: $1" ;;
+    esac
+}
+
 verify() {
     for file in "$@"; do
         [ -f "$file" ] || die "$file is missing: a result without a stamp is not a measurement"
@@ -138,13 +182,14 @@ verify() {
             grep -q "^$part ." "$file" || die "$file has no '$part': a result without a complete stamp is not a measurement"
         done
         check_gpu "$(grep '^gpu ' "$file")"
+        check_governor "$(grep '^governor ' "$file")"
     done
 }
 
 begin() {
     file=$1 profile=$2 pid=$3
     shift 3
-    case "$profile" in test|release|asan) ;; *) die "the profile is test, release or asan, not '$profile'" ;; esac
+    case "$profile" in test|release|asan|suite) ;; *) die "the profile is test, release, asan or suite, not '$profile'" ;; esac
     # A bundle has no checkout to compare with: it is the build, shipped.
     now=""
     ! in_checkout || now=$(identity)
@@ -167,6 +212,7 @@ begin() {
         echo "host $(uname -n)"
         echo "cpu-model $(cpu_model)"
         echo "threads $(nproc --all)"
+        governor
         # The load is sampled before the start ticks, so that sampling is not part of the run.
         load before
         ticks before "$pid"
@@ -191,6 +237,10 @@ end() {
         *) usage ;;
     esac
     { ticks after "$pid"; load after; } >> "$file"
+    # A governor that changed during the run held it to two clocks, and no one names it.
+    began=$(grep '^governor ' "$file") now=$(governor)
+    [ "$now" = "$began" ] || die "the CPU governor changed during the run: it began as '$began', and is '$now'"
+    case "$began" in "governor powersave") ;; *) echo "stamp: flagged: $began" >&2 ;; esac
     summary=$(others "$file")
     {
         echo "$summary"
