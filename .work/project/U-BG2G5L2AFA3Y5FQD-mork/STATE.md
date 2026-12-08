@@ -131,3 +131,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive inline: doll-mesh independent evidence and harvest complete; only the closer-shot assembly judgement gates that task. Bundle-layout gap is B-YJRF3UB7MTJKWC56. Formal future deploy measurements need localhost SSH restored. Move to locomotion; no whole-slice hold.
 - 2026-12-08 drive: the owner chose this session as mork's only driver (drive-calls/2026-12-08-two-drivers); merged the other session's main (a17a8d2): doll clips from figures.json, doll-load closed, motion input; review 4 of the other session is review-overarching-2026-12-08d.md
 - 2026-12-08 drive: started coders on naming-calls (renames), tick-cpu (U-GPEZZEPWABPVJMLV), suite-stamp (wait-quiet, B-W5FF) and ci-shots (U-SPHKEASSB66ULI27); locomotion in Fable review
+- 2026-12-08 drive: merge 3 of 3 since the review at 55ec36f (task/locomotion); overarching review 4 starts

@@ -24,7 +24,7 @@ The assembled doll and loader are on main. Keep one actor table and one motion i
 
 
 ## Next
-Code criteria are in on task/locomotion, with the Fable review's fixes applied (merged with main first). Open: shots from a second client (needs a scripted walker driving a windowed watcher: no shot script drives a remote player today, see Harvest; task/ci-shots makes CI keep the shots it draws), and the overarching review before the main merge.
+Merged to main (merge 3 of 3 since review 3). Open: shots from a second client: a scripted walker driving a player while a windowed watcher draws it, made on CI once task/ci-shots keeps CI's shots as artifacts (see Harvest).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -61,3 +61,4 @@ Code criteria are in on task/locomotion, with the Fable review's fixes applied (
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 airborne hold, lower-body turn/reverse, figure-state variant, multi-client scenario
 - 2026-12-08 Fable review fixes after merging main
+- 2026-12-08 merged to main after Fable review and fixes; CI 48156511525 green
