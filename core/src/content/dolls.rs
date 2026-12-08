@@ -83,9 +83,9 @@ impl Content for DollsContent {
 }
 
 impl DollsContent {
-    /// Whether every named kind exists. Doll coverage and non-doll entries need the manifest,
-    /// so `Manifest::kind_files` checks them when resolving the assets.
-    pub fn check_kinds(&self, actors: &ActorsContent) -> Result<(), String> {
+    /// Fails with the reason when a named kind is none of `actors`'. Doll coverage and non-doll
+    /// entries need the manifest, so `Manifest::kind_files` validates them when resolving the assets.
+    pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
         for key in self.kinds.keys() {
             if !actors.kinds.contains_key(key) {
                 return Err(format!("{}: unknown actor kind {key}", Self::FILE));

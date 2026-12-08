@@ -1,6 +1,6 @@
 // The kind every player is (D-PEN2IMC2LDAPWBO2), apart from the monsters': drawn as skelly-assets' player doll
-// (D-L5Z3CAXLHO5IQNRE); its eye_height is checked against the doll's standing eye at load
-// (core/src/actors/doll.rs#Doll::check_eye).
+// (D-L5Z3CAXLHO5IQNRE); its eye_height is validated against the doll's standing eye at load
+// (core/src/actors/doll.rs#Doll::validate_eye_height).
 {
   dolls: {
     player: {

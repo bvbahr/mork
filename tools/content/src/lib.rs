@@ -87,7 +87,7 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     StartFailureContent::load(folder).map_err(text)?;
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     let actors = ActorsContent::load(folder).map_err(text)?;
-    DollsContent::load(folder).map_err(text)?.check_kinds(&actors)?;
+    DollsContent::load(folder).map_err(text)?.validate_against_actors(&actors)?;
     let assets = AssetsContent::load(folder).map_err(text)?;
     if let Some(model) = actors.models().find(|model| !assets.asset_packs.contains(&model.asset_pack)) {
         return Err(format!(
