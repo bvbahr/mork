@@ -12,8 +12,8 @@
 #   able to forget the key they trusted there, after which the next join asks them afresh; a key
 #   that cannot be forgotten must lead to the file to mend.
 # - The player's known servers file, damaged: the screen must name it and offer retry and quit.
-# - The player's key, readable by others: the game must not start, and the screen must say why,
-#   name the player's folder and offer to quit.
+# - The player's key, readable by others: the game must not start, and must say why and offer to
+#   quit.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
@@ -151,12 +151,13 @@ wait "$server_pid" 2> /dev/null || true
 server_pid=""
 echo "ok: window UI named a damaged known servers file"
 
-# The same player's key, which others may now read: the game does not start, and the screen must
-# say why in the core's words, name the player's folder and offer to quit. No server is asked.
+# The same player's key, which others may now read: the game does not start, says why in the core's
+# words and offers to quit; that its screen names the player's folder, ui-test checks. No server is
+# asked.
 chmod 644 "$trusting_player/player.key"
 client key-unusable --ui-clicks quit --identity "$trusting_player"
 grep -qF "the player's key cannot be used: the key file $trusting_player/player.key may be read by others" "$log" \
     || fail "the client did not say why the key cannot be used"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 [ -s "$shots/key-unusable.png" ] || fail "no shot of the key-unusable screen"
-echo "ok: window UI named the folder of a key it cannot use"
+echo "ok: window UI did not start on a key others may read, said why and quit"

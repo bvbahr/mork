@@ -29,9 +29,9 @@ typedef struct UiWindow {
        whose key changed, in place of the screen that told them so. */
     bool known_server_shown;
     /* Why the core did not start, which is shown in place of any visit, and the player's folder,
-       once ui_window_show_unstarted says so. */
-    bool unstarted;
-    HostRefusal refusal;
+       once ui_window_show_not_started says so. */
+    bool not_started;
+    HostFailure start_failure;
     const char *player_folder;
     /* The last frame's: where its buttons were, whether the player's input is the UI's, the
        revision of the view model its list showed, and whether the script was stopped. */
@@ -58,7 +58,7 @@ bool ui_window_open(UiWindow *ui, const Options *options);
 
 /* Shows why the core did not start, for good, in place of any visit: the player can only quit.
    `player_folder` is the one whose key the core was given, and must outlive the window. */
-void ui_window_show_unstarted(UiWindow *ui, const HostRefusal *refusal, const char *player_folder);
+void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const char *player_folder);
 
 /* Gives the UI the player's input while it shows a button the player can press; true when it took
    `event`, which the rest of the client then leaves alone. */

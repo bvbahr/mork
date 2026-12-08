@@ -229,11 +229,11 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
 }
 
 /* Why the core did not start, as the view model shows it. */
-static UiViewModel unstarted(const UiWindow *ui)
+static UiViewModel not_started(const UiWindow *ui)
 {
-    UiViewModel now = { .stage = ui->refusal.key ? UI_STAGE_KEY_UNUSABLE : UI_STAGE_NOT_STARTED };
-    snprintf(now.start_reason, sizeof now.start_reason, "%s", ui->refusal.why);
-    if (ui->refusal.key) {
+    UiViewModel now = { .stage = ui->start_failure.key ? UI_STAGE_KEY_UNUSABLE : UI_STAGE_NOT_STARTED };
+    snprintf(now.start_reason, sizeof now.start_reason, "%s", ui->start_failure.why);
+    if (ui->start_failure.key) {
         snprintf(now.player_folder, sizeof now.player_folder, "%s", ui->player_folder);
     }
     return now;
@@ -266,7 +266,7 @@ static UiViewModel visiting(UiWindow *ui, const Visit *visit)
 /* The view model of the client as it stands, a new revision whenever it shows something else. */
 static void observe(UiWindow *ui, const Visit *visit)
 {
-    UiViewModel now = ui->unstarted ? unstarted(ui) : visiting(ui, visit);
+    UiViewModel now = ui->not_started ? not_started(ui) : visiting(ui, visit);
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;
         ui->model = now;
@@ -278,10 +278,10 @@ void ui_window_show_known_server(UiWindow *ui, bool shown)
     ui->known_server_shown = shown;
 }
 
-void ui_window_show_unstarted(UiWindow *ui, const HostRefusal *refusal, const char *player_folder)
+void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const char *player_folder)
 {
-    ui->unstarted = true;
-    ui->refusal = *refusal;
+    ui->not_started = true;
+    ui->start_failure = *failure;
     ui->player_folder = player_folder;
 }
 

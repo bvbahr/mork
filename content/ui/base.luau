@@ -1,7 +1,8 @@
 --!strict
 -- The base UI: what the player sees while the game joins a server, why a join ended, and why the
 -- game did not start, when it did not. Its words and layout are this mod's to change; the reason a
--- server gives is the content's (refusals.json), and why the game did not start is the core's.
+-- server gives is the content's (refusals.json), and why the game did not start is the core's when
+-- it said, the client's otherwise.
 
 local types = require("@mork/types")
 type Node = types.Node
@@ -41,9 +42,9 @@ local FORGETTING = "Forgetting the key you trusted at this address."
 local FORGOTTEN = "You trust no key at this address now. When you try again, the game asks whether "
     .. "you trust the key the server offers: trust it only if it is the key its operator gave you."
 -- The file of the servers the player trusts is damaged or out of reach: no server can be judged.
-local UNUSABLE = "The game could not read or write the file of the servers you trust, so it "
+local KNOWN_SERVERS_UNUSABLE = "The game could not read or write the file of the servers you trust, so it "
     .. "cannot tell this server from one posing as it."
-local UNUSABLE_ADVICE = "Repair the file, or remove it to trust each server afresh, then try again:"
+local KNOWN_SERVERS_ADVICE = "Repair the file, or remove it to trust each server afresh, then try again:"
 -- The game did not start: it says why, which is the player's to mend before they start it again.
 local NOT_STARTED = "The game did not start"
 local KEY_UNUSABLE = "The game cannot use your key, which is who you are to every server:"
@@ -93,7 +94,34 @@ local function ended(lines: {Node | false}, more: Node?): Node
     })
 end
 
+-- A screen of a game that did not start, which offers only to quit: `before`, then the lines of
+-- why, then `after`.
+local function notStarted(before: {Node | false}, why: {string}?, after: {Node | false}): Node
+    local lines: {Node | false} = {}
+    for _, node in before do
+        lines[#lines + 1] = node
+    end
+    for _, line in why or {} do
+        lines[#lines + 1] = text(line)
+    end
+    for _, node in after do
+        lines[#lines + 1] = node
+    end
+    lines[#lines + 1] = SPACE
+    lines[#lines + 1] = QUIT_BUTTON
+    return titled(NOT_STARTED, lines)
+end
+
 local function ui(vm: ViewModel): types.Screen
+    -- The game did not start, so it joins no server.
+    if vm.stage == "key-unusable" then
+        return notStarted({text(KEY_UNUSABLE)}, vm.startReason, {
+            SPACE, text(PLAYER_FOLDER), text(vm.playerFolder or ""),
+            SPACE, text(START_AGAIN),
+        })
+    elseif vm.stage == "not-started" then
+        return notStarted({}, vm.startReason, {})
+    end
     local server = text(vm.address)
     if vm.stage == "connecting" then
         return window({{tag = "text", text = CONNECTING .. vm.address}})
@@ -125,16 +153,7 @@ local function ui(vm: ViewModel): types.Screen
     elseif vm.stage == "forgotten" then
         return titled(KNOWN_SERVER, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
     elseif vm.stage == "known-servers-unusable" then
-        return ended({server, text(UNUSABLE), text(UNUSABLE_ADVICE), text(vm.knownServers or "")})
-    elseif vm.stage == "key-unusable" then
-        return titled(NOT_STARTED, {
-            text(KEY_UNUSABLE), text(vm.startReason or ""),
-            SPACE, text(PLAYER_FOLDER), text(vm.playerFolder or ""),
-            SPACE, text(START_AGAIN),
-            SPACE, QUIT_BUTTON,
-        })
-    elseif vm.stage == "not-started" then
-        return titled(NOT_STARTED, {text(vm.startReason or ""), SPACE, QUIT_BUTTON})
+        return ended({server, text(KNOWN_SERVERS_UNUSABLE), text(KNOWN_SERVERS_ADVICE), text(vm.knownServers or "")})
     end
     return false
 end

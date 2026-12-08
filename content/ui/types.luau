@@ -19,7 +19,8 @@ export type Refusal = "protocol-version" | "worldgen-version" | "structural-cont
 
 export type ViewModel = {
     stage: Stage,
-    -- The server being joined, as the player gave it.
+    -- The server being joined, as the player gave it; empty at the stages where the game did not
+    -- start, as it joins none.
     address: string,
     -- Which refusal, and the words the content has for it, when the server turned the player away.
     refusal: Refusal?,
@@ -31,9 +32,10 @@ export type ViewModel = {
     pinned: string?,
     -- Where the player's known servers file is, at the stage that asks them to mend it by hand.
     knownServers: string?,
-    -- Why the game did not start, in the core's words, which say what the player can do, and the
-    -- player's folder, when it is their key that cannot be used.
-    startReason: string?,
+    -- Why the game did not start, and the player's folder, when it is their key that cannot be
+    -- used. The reason is in the core's words when it gave any, which for the key say what the
+    -- player can do, and the client's otherwise; it comes as lines, each one text draws whole.
+    startReason: {string}?,
     playerFolder: string?,
     revision: number,
 }

@@ -32,8 +32,8 @@ int main(int argc, char **argv)
     settings.session.actors = 0;
     Host host;
     /* Nobody watches it: stderr has said why. */
-    HostRefusal refusal;
-    if (!host_open(&host, &options, &settings, &refusal)) {
+    HostFailure failure;
+    if (!host_open(&host, &options, &settings, &failure)) {
         return 1;
     }
     Visit visit;

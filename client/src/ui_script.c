@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "luau_env.h"
 
@@ -192,6 +193,29 @@ static void set_string(lua_State *L, const char *field, const char *value)
 }
 
 /* Pushes the script's view of the model, made again only when the model changed. */
+/* Sets `field` to `value` as a read-only list of lines, each of which a text node draws whole: one
+   for each of its clauses, which "; " parts, split again where a clause is longer than a line. */
+static void set_lines(lua_State *L, const char *field, const char *value)
+{
+    lua_newtable(L);
+    int lines = 0;
+    const char *clause = value;
+    while (*clause != '\0') {
+        const char *parted = strstr(clause, "; ");
+        /* The clause keeps its semicolon; the space after it starts no line. */
+        size_t length = parted != nullptr ? (size_t)(parted - clause) + 1 : strlen(clause);
+        for (size_t at = 0; at < length;) {
+            size_t fits = ui_tree_line_fits(clause + at, length - at);
+            lua_pushlstring(L, clause + at, fits);
+            lua_rawseti(L, -2, ++lines);
+            at += fits;
+        }
+        clause += parted != nullptr ? length + 1 : length;
+    }
+    lua_setreadonly(L, -1, 1);
+    lua_setfield(L, -2, field);
+}
+
 static void push_view(UiScript *script, const UiViewModel *view)
 {
     lua_State *L = script->L;
@@ -213,7 +237,7 @@ static void push_view(UiScript *script, const UiViewModel *view)
             set_string(L, "knownServers", view->known_servers);
         }
         if (view->start_reason[0] != '\0') {
-            set_string(L, "startReason", view->start_reason);
+            set_lines(L, "startReason", view->start_reason);
         }
         if (view->player_folder[0] != '\0') {
             set_string(L, "playerFolder", view->player_folder);

@@ -38,6 +38,7 @@ typedef struct UiViewModel {
     uint64_t revision;
     UiStage stage;
     MorkRefusal refusal;
+    /* The server being joined; empty at the stages where the game did not start. */
     char address[UI_ADDRESS_BYTES];
     /* What the player is told of the refusal: content's text for it. */
     char reason[MORK_REFUSAL_TEXT_BYTES];
@@ -47,9 +48,10 @@ typedef struct UiViewModel {
     char pinned[MORK_KEY_TEXT_BYTES];
     /* The player's known servers file, at the stage that asks them to mend it; empty otherwise. */
     char known_servers[VISIT_PATH_BYTES];
-    /* Why the game did not start, at the stages that say so, and the player's folder, when it is
-       their key that cannot be used; empty otherwise. */
-    char start_reason[HOST_REASON_BYTES];
+    /* Why the game did not start, at the stages that say so, in the core's words when it gave any
+       and the client's otherwise, and the player's folder, when it is their key that cannot be
+       used; empty otherwise. A script reads the reason as lines (ui_script.c). */
+    char start_reason[START_REASON_BYTES];
     char player_folder[PLAYER_FOLDER_BYTES];
 } UiViewModel;
 

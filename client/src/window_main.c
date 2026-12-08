@@ -126,9 +126,9 @@ static void init(void)
         sapp_quit();
         return;
     }
-    HostRefusal refusal;
-    if (!host_open(&app.host, &app.options, &app.settings, &refusal)) {
-        ui_window_show_unstarted(&app.ui, &refusal, app.options.identity_dir);
+    HostFailure failure;
+    if (!host_open(&app.host, &app.options, &app.settings, &failure)) {
+        ui_window_show_not_started(&app.ui, &failure, app.options.identity_dir);
         return;
     }
     if (!open_world()) {
@@ -445,10 +445,12 @@ static void take_shots(int32_t view_ended)
 }
 
 /* A frame of the client whose core did not start: the UI's screen that says why, over the
-   letterbox's colour, until the player quits. */
-static void unstarted_frame(void)
+   letterbox's colour, until the player quits: it is all they may ask for, as there is no visit. */
+static void not_started_frame(void)
 {
-    act(ui_window_update(&app.ui, nullptr, nullptr));
+    if (ui_window_update(&app.ui, nullptr, nullptr) == UI_INTENT_QUIT) {
+        act(UI_INTENT_QUIT);
+    }
     const float *letterbox = app.settings.view.letterbox_colour;
     sg_begin_pass(&(sg_pass){
         .action.colors[0] = { .load_action = SG_LOADACTION_CLEAR,
@@ -468,7 +470,7 @@ static void frame(void)
         return;
     }
     if (app.host.core == nullptr) {
-        unstarted_frame();
+        not_started_frame();
         return;
     }
     /* The scopes count the main thread's CPU, as the budget does: the driver makes a frame wait
