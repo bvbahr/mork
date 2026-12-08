@@ -10,3 +10,4 @@ needs: owner
 
 ## Notes
 Found by task/naming-calls (U-VRQ5WAI6APVLYGPS), which left the records' "interest volume" as it was. Once the owner calls it, the records follow in one pass on main.
+- The words already called, and the verb rule, are D-WBK5FRXWG7ZVCJJW; a word this item settles is added there (overarching review 3, R3-A1).

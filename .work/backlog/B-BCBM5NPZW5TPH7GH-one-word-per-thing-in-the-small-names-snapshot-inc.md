@@ -18,3 +18,4 @@ From the overarching reviews of 2026-12-08 (the first's part 3, N7, N8, the wind
 - protocol::MAX_ACTORS is per datagram, beside MAX_SERVER_ACTORS and MAX_DRAWN_ACTORS.
 - server/src/lane.rs says a client slot where everything else says a seat.
 Ready: slice/fit and slice/content are on main; begin_frame, window_frames, the LEAST_ names and PATH_CAPACITY are all still there. MAX_BODY_METRES (core/src/content/habitus.rs) is the last of the old word body: habitus.
+- The words already called, and the verb rule, are D-WBK5FRXWG7ZVCJJW; a word this item settles is added there (overarching review 3, R3-A1).

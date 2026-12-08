@@ -9,3 +9,4 @@ One relation has five words: the client wants, the server keeps a Subscription a
 
 ## Notes
 From the overarching review of 2026-12-08 (part 3, N5 and N6). Suggested: the client wants and the server follows (Subscription and max_subscriptions follow suit); the client's chunks are held and resident stays the server sim's; steps_held and builds_held become stalled. "Interest" stays the actors' range, so server/tests/interest.rs, which tests the view distance, is renamed. slice/fit, which rewrote the replica, and the owner's calls on view and the held volume (task/naming-calls) are on main.
+- The words already called, and the verb rule, are D-WBK5FRXWG7ZVCJJW; a word this item settles is added there (overarching review 3, R3-A1).
