@@ -6,6 +6,7 @@ read_if:
 refs:
   - server/tests/world.rs#a_join_among_seven_idle_players_misses_no_tick
   - server/src/stats.rs#ServerStats
+  - server/tests/support/mod.rs#assert_tick_budget
 ---
 
 # L-2F3F3OPZ7SQ2PKS6 A wall-time tick percentile in a test that runs its own clients measures the scheduler
@@ -14,4 +15,4 @@ refs:
 Eight simultaneous joins read a tick p99 of 5.4 ms on rob1 and 0.8 to 15 ms locally, over a few dozen ticks, while the test's eight in-process clients ran on the same cores as the sim. /proc/thread-self/schedstat splits a thread's time into time on a CPU and time waiting in the run queue, which named the slow ticks as waits, not work, with no new dependency.
 
 ## Why it matters
-Such a test asserts what the sim controls (no missed tick), not a wall-time percentile, and the budget's percentile is judged on rob1's measured runs. A slow tick is diagnosed by its on-CPU time against its run-queue wait before its code is blamed.
+A wall-time percentile in such a test judges the scheduler, not the sim. The tick budget is therefore judged on the sim thread's CPU time (`busy_cpu`, D-CBCY4M2MH23FPM7A), which leaves out the run-queue wait, with wall time reported beside it; a slow wall tick is diagnosed by its CPU time against its wait before its code is blamed.
