@@ -1,6 +1,5 @@
 ---
 created: 2026-12-08
-needs: owner
 ---
 
 # B-3VBG523NB37VQMDO Rename the near view and the connect-to-near-view mark, breaking its series, or keep them
@@ -10,3 +9,4 @@ The near view (the part of the view distance meshed voxel by voxel; `near_chunks
 
 ## Notes
 Found by task/naming-calls (U-VRQ5WAI6APVLYGPS). An owner call: rename with a break in the mark's series, or keep.
+- Owner, 2026-12-09 (drive-calls/2026-12-09-backlog-curation, near-view): rename. The mark becomes connect-to-near-meshed, prose says 'the near part of the view distance', and the records' 'far view' becomes 'the whole view distance'. The identifiers near_chunks and near_meshed stay.
