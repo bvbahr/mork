@@ -1,9 +1,9 @@
-// The product: the packs it is made of, in load order, as the content files they compile to.
+// The base set's content packs, in load order, as the content files they compile to.
 local ids = import '../packs.libsonnet';
-local pack = import '../lib/pack.libsonnet';
+local contentPack = import '../lib/pack.libsonnet';
 
 local siteGeneration = import 'mork.deadvox.site-generation.libsonnet';
-local packs = [
+local contentPacks = [
   [ids.naturalWorld, import 'mork.natural-world.libsonnet'],
   [ids.buildingBlocks, import 'mork.building-blocks.libsonnet'],
   [ids.manufacturedBlocks, import 'mork.manufactured-blocks.libsonnet'],
@@ -14,11 +14,11 @@ local packs = [
 ];
 
 {
-  'figures.json': { kinds: pack.merged(packs, 'figures') },
-  'blocks.json': pack.merged(packs, 'blocks'),
+  'dolls.json': { kinds: contentPack.merged(contentPacks, 'dolls') },
+  'blocks.json': contentPack.merged(contentPacks, 'blocks'),
   'worldgen.json': siteGeneration.worldgen,
   'actors.json': {
-    kinds: pack.merged(packs, 'actors'),
+    kinds: contentPack.merged(contentPacks, 'actors'),
     player: ids.body + ':player',
   },
 }

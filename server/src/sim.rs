@@ -904,8 +904,8 @@ impl Sim {
             let nearby = self.interest.select(
                 &self.actors,
                 own,
-                metres(world.interest_horizontal_m),
-                metres(world.interest_vertical_m),
+                metres(world.interest.horizontal_m),
+                metres(world.interest.vertical_m),
             );
             let acknowledged = client.pilot.acknowledgement();
             let header = ActorsHeader {
@@ -962,7 +962,7 @@ fn metres(distance: u32) -> f32 {
     f32::from(u16::try_from(distance).expect("content bounds a distance to the world's height"))
 }
 
-/// The places of the pool of chunks the sim holds for its players: the sim's hold around each of
+/// The places of the pool of chunks the sim holds for its players: the sim's reach around each of
 /// them.
 fn resident_places(content: &ServerContent) -> usize {
     content.world.resident_per_player() as usize * content.capacity.players as usize

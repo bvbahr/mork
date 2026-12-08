@@ -3,8 +3,8 @@
    - the parts on their own: the pool, the triple buffer, the tree's lowering;
    - the script's environment: no global but `require`, and every built-in the compiler has a fast
      call for refused;
-   - the shipped UI mod at every stage, drawn through Dear ImGui, its buttons clicked;
-   - each case script, run by the host on its thread under the shipped limits until it does what
+   - the base UI mod at every stage, drawn through Dear ImGui, its buttons clicked;
+   - each case script, run by the host on its thread under the base limits until it does what
      its `-- expect:` line says (run_case);
    - under ASan, that nothing allocates outside the UI's block once it has started. */
 
@@ -62,21 +62,21 @@ static bool check(bool ok, const char *format, ...)
     return ok;
 }
 
-/* The shipped UI mod: its limits, and its script compiled. */
-static MorkUiSettings shipped;
-static char *shipped_bytecode;
-static size_t shipped_bytecode_bytes;
+/* The base UI mod: its limits, and its script compiled. */
+static MorkUiSettings base;
+static char *base_bytecode;
+static size_t base_bytecode_bytes;
 
-static bool load_shipped(const char *content_dir)
+static bool load_base(const char *content_dir)
 {
     static uint8_t script[MORK_UI_SCRIPT_BYTES];
     char why[LINE_BYTES] = "";
-    if (!check(mork_core_load_ui(content_dir, &shipped, script, sizeof script, why, sizeof why) == MorkResult_Ok,
-               "the shipped UI mod loads from %s: %s", content_dir, why)) {
+    if (!check(mork_core_load_ui(content_dir, &base, script, sizeof script, why, sizeof why) == MorkResult_Ok,
+               "the base UI mod loads from %s: %s", content_dir, why)) {
         return false;
     }
-    shipped_bytecode = ui_host_compile((const char *)script, shipped.script_bytes, &shipped_bytecode_bytes);
-    return shipped_bytecode != nullptr;
+    base_bytecode = ui_host_compile((const char *)script, base.script_bytes, &base_bytecode_bytes);
+    return base_bytecode != nullptr;
 }
 
 /* --- the parts on their own ------------------------------------------------------------------ */
@@ -141,9 +141,9 @@ static bool rig_start(const char *bytecode, size_t bytes)
         .name = "case.luau",
         .bytecode = bytecode,
         .bytecode_bytes = bytes,
-        .keeps_bytes = shipped.script_keeps_bytes,
+        .keeps_bytes = base.script_keeps_bytes,
     };
-    if (!ui_script_init(&rig, rig_heap, shipped.script_heap_bytes, &config)) {
+    if (!ui_script_init(&rig, rig_heap, base.script_heap_bytes, &config)) {
         return false;
     }
     ui_script_load(&rig);
@@ -456,8 +456,8 @@ static UiPool draw_pool;
 
 static bool imgui_open(void)
 {
-    void *heap = block_alloc(shipped.draw_heap_bytes, 64);
-    if (!check(heap != nullptr && ui_pool_init(&draw_pool, heap, shipped.draw_heap_bytes), "a draw heap")) {
+    void *heap = block_alloc(base.draw_heap_bytes, 64);
+    if (!check(heap != nullptr && ui_pool_init(&draw_pool, heap, base.draw_heap_bytes), "a draw heap")) {
         return false;
     }
     ui_render_allocate_from(&draw_pool);
@@ -474,7 +474,7 @@ static bool imgui_open(void)
 static UiRendered imgui_frame(const UiHostView *view)
 {
     igNewFrame();
-    UiRendered rendered = ui_render(view, &shipped.look);
+    UiRendered rendered = ui_render(view, &base.look);
     igRender();
     return rendered;
 }
@@ -500,7 +500,7 @@ static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
     return asked;
 }
 
-/* --- the shipped mod ------------------------------------------------------------------------- */
+/* --- the base mod ---------------------------------------------------------------------------- */
 
 /* Keys in the core's text form, which the mod shows as it is given. */
 static const char OFFERED_KEY[] = "0ffe4ed0 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
@@ -546,7 +546,7 @@ static UiViewModel not_started_view(MorkStartFailure failure, uint64_t revision)
 static void check_buttons(const UiViewModel *view, const char *text, const UiIntent *intents, uint32_t count)
 {
     const char *stage = UI_STAGE_NAMES[view->stage];
-    check(rig_frame(view), "the shipped mod draws %s: %s", stage, ui_script_error(&rig));
+    check(rig_frame(view), "the base mod draws %s: %s", stage, ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, text), "%s says \"%s\"", stage, text);
     check(count_ops(&rig_list, UI_DRAW_BUTTON) == count, "%s has %u buttons", stage, count);
     UiHostView drawn = { .list = &rig_list, .error = "" };
@@ -570,15 +570,15 @@ static void check_ended(const UiViewModel *view, const char *text)
     check_choice(view, text, UI_INTENT_RETRY, UI_INTENT_QUIT);
 }
 
-static void test_shipped_mod(void)
+static void test_base_mod(void)
 {
-    if (!check(rig_start(shipped_bytecode, shipped_bytecode_bytes), "the shipped mod loads: %s",
+    if (!check(rig_start(base_bytecode, base_bytecode_bytes), "the base mod loads: %s",
                ui_script_error(&rig))) {
         return;
     }
     uint64_t revision = 1;
     UiViewModel view = stage_view(UI_STAGE_CONNECTING, MorkDecline_None, revision++);
-    check(rig_frame(&view), "the shipped mod draws connecting: %s", ui_script_error(&rig));
+    check(rig_frame(&view), "the base mod draws connecting: %s", ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
           "connecting names the server and has no button");
     UiHostView drawn = { .list = &rig_list, .error = "" };
@@ -605,7 +605,7 @@ static void test_shipped_mod(void)
     check(!holds(&rig_list, UI_DRAW_TEXT, OFFERED_KEY), "the known server shows no key to accept");
     /* Forgetting is waited out, with nothing to press meanwhile. */
     view = stage_view(UI_STAGE_FORGETTING, MorkDecline_None, revision++);
-    check(rig_frame(&view), "the shipped mod draws forgetting: %s", ui_script_error(&rig));
+    check(rig_frame(&view), "the base mod draws forgetting: %s", ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
           "forgetting names the server and has no button");
     check(!imgui_frame(&drawn).interactive, "forgetting leaves the player's input to the game");
@@ -730,12 +730,12 @@ static UiHostConfig case_config(const char *name, const char *bytecode, size_t b
         .script_name = name,
         .bytecode = bytecode,
         .bytecode_bytes = bytes,
-        .script_heap_bytes = shipped.script_heap_bytes,
-        .script_keeps_bytes = shipped.script_keeps_bytes,
-        .frame_budget_ns = shipped.frame_budget_ns,
-        .window_frames = shipped.window_frames,
-        .load_budget_ns = shipped.load_budget_ns,
-        .grace_ns = shipped.grace_ns,
+        .script_heap_bytes = base.script_heap_bytes,
+        .script_keeps_bytes = base.script_keeps_bytes,
+        .frame_budget_ns = base.frame_budget_ns,
+        .window_frames = base.window_frames,
+        .load_budget_ns = base.load_budget_ns,
+        .grace_ns = base.grace_ns,
         .extra_globals = CASE_GLOBALS,
     };
 }
@@ -803,7 +803,7 @@ static void run_case(const char *path)
 /* --- allocation after start ------------------------------------------------------------------ */
 
 #if defined(__SANITIZE_ADDRESS__)
-/* Frames of the shipped mod before allocations are counted, every stage drawn once, and while they
+/* Frames of the base mod before allocations are counted, every stage drawn once, and while they
    are. */
 constexpr int WARM_FRAMES = 40;
 constexpr int COUNTED_FRAMES = 400;
@@ -825,19 +825,19 @@ static void on_free(const volatile void *allocation)
 }
 #endif
 
-/* Runs the shipped mod on its thread through every stage, drawing each frame, and counts what the
+/* Runs the base mod on its thread through every stage, drawing each frame, and counts what the
    process allocates meanwhile, on any thread: once started, the UI has its block alone. */
 static void test_no_allocation_after_start(void)
 {
 #if defined(__SANITIZE_ADDRESS__)
     __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free);
-    UiHostConfig config = case_config(shipped.script_name, shipped_bytecode, shipped_bytecode_bytes);
+    UiHostConfig config = case_config(base.script_name, base_bytecode, base_bytecode_bytes);
     config.extra_globals = nullptr;
     size_t footprint = ui_host_footprint(&config);
     void *block = block_alloc(footprint, UI_HOST_ALIGNMENT);
     char why[LINE_BYTES] = "";
     UiHost *host = ui_host_start(block, footprint, &config, why, sizeof why);
-    if (!check(host != nullptr, "the shipped mod starts on the host: %s", why)) {
+    if (!check(host != nullptr, "the base mod starts on the host: %s", why)) {
         return;
     }
     for (int frame = 0; frame < WARM_FRAMES + COUNTED_FRAMES; frame++) {
@@ -854,7 +854,7 @@ static void test_no_allocation_after_start(void)
     atomic_store(&counting, false);
     uint64_t counted = atomic_load(&allocations);
     check(counted == 0, "%llu allocations outside the UI's block after start", (unsigned long long)counted);
-    check(ui_host_stop(host, STOP_WAIT_MS), "the shipped mod's thread ends");
+    check(ui_host_stop(host, STOP_WAIT_MS), "the base mod's thread ends");
     block_free(block);
     printf("allocations after start: %llu over %d frames\n", (unsigned long long)counted, COUNTED_FRAMES);
 #else
@@ -875,10 +875,10 @@ int main(int argc, char **argv)
     uint64_t start = now_ms();
     test_pool();
     test_triple_buffer();
-    if (!load_shipped(argv[1])) {
+    if (!load_base(argv[1])) {
         return 1;
     }
-    rig_heap = block_alloc(shipped.script_heap_bytes, 64);
+    rig_heap = block_alloc(base.script_heap_bytes, 64);
     if (rig_heap == nullptr || !imgui_open()) {
         fprintf(stderr, "ui-test: no memory for the tests' heaps\n");
         return 1;
@@ -887,7 +887,7 @@ int main(int argc, char **argv)
     test_globals();
     test_builtins(argv[2]);
     test_types(argv[1]);
-    test_shipped_mod();
+    test_base_mod();
     for (int i = 3; i < argc; i++) {
         run_case(argv[i]);
     }

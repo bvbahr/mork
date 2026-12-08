@@ -33,7 +33,7 @@ const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
-/// The world's work off the tick: a chunk's generation for an answer or for the sim's hold, and the
+/// The world's work off the tick: a chunk's generation for an answer or for the sim's reach, and the
 /// scans of a subscription and an edit. It runs beside the tick, so only its sum with the tick's
 /// work has to fit the period.
 const WORLD_WORK_P99_LIMIT: Duration =
@@ -505,8 +505,8 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     // it.
     const LIMIT: usize = 9;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.world.view_distance_horizontal_m = 0;
-        content.world.view_distance_vertical_m = 0;
+        content.world.view_distance.horizontal_m = 0;
+        content.world.view_distance.vertical_m = 0;
         assert_eq!(content.world.max_subscriptions() as usize, LIMIT);
         content
     });
@@ -1060,7 +1060,7 @@ const PUMP_P99_LIMIT: Duration =
 /// The client's view distance, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
 /// the stream within its burst and the server's tick within its budget. `scripts/world.sh` runs it
-/// on the shipped content, where the budgets are measured.
+/// on the base set, where the budgets are measured.
 #[test]
 fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let (spec, start, view_distance) = support::client_view_distance();

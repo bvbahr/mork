@@ -12,7 +12,7 @@ mod assets;
 mod blocks;
 mod client;
 mod declines;
-mod figures;
+mod dolls;
 mod habitus;
 mod player_text;
 mod reach;
@@ -27,9 +27,10 @@ pub use assets::*;
 pub use blocks::*;
 pub use client::*;
 pub use declines::*;
-pub use figures::*;
+pub use dolls::*;
 pub use habitus::*;
 pub use player_text::*;
+pub use reach::ExtentContent;
 use reach::{KEPT_RING_METRES, chunks_in_reach, columns_lighting, reach_chunks};
 pub use server::*;
 pub use start_failures::*;
@@ -103,26 +104,30 @@ fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
     between(name, value, 1, most)
 }
 
-/// The longest key of a content entry, its pack and its name together.
+/// The longest key of a content entry, its content pack and its name together.
 pub const MAX_KEY_BYTES: usize = 64;
 
-/// Fails with the reason when `key` does not name an entry as `pack:name` (D-KXNRJ3JUHPPXMNEZ): a
-/// pack id of lowercase letters, digits, dots and dashes, and a name of lowercase letters, digits
-/// and underscores, so that keys sort alike everywhere and a pack id is a folder name.
+/// Fails with the reason when `key` does not name an entry as `<content pack>:<name>`
+/// (D-KXNRJ3JUHPPXMNEZ): a content pack id of lowercase letters, digits, dots and dashes, and a
+/// name of lowercase letters, digits and underscores, so that keys sort alike everywhere and a
+/// content pack id is a folder name.
 fn validate_entry_key(what: &str, key: &str) -> Result<(), String> {
-    let pack_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-');
+    let content_pack_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-');
     let name_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
-    let keyed = key.split_once(':').is_some_and(|(pack, name)| {
-        !pack.is_empty() && !name.is_empty() && pack.chars().all(pack_char) && name.chars().all(name_char)
+    let keyed = key.split_once(':').is_some_and(|(content_pack, name)| {
+        !content_pack.is_empty()
+            && !name.is_empty()
+            && content_pack.chars().all(content_pack_char)
+            && name.chars().all(name_char)
     });
     if keyed && key.len() <= MAX_KEY_BYTES {
         Ok(())
     } else {
-        Err(format!("{what} {key:?} is not pack:name of at most {MAX_KEY_BYTES} bytes"))
+        Err(format!("{what} {key:?} is not <content pack>:<name> of at most {MAX_KEY_BYTES} bytes"))
     }
 }
 
-/// What the core's own tests read of the shipped content and of the test pack.
+/// What the core's own tests read of the base set and of the test content pack.
 #[cfg(test)]
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
@@ -130,70 +135,71 @@ pub(crate) mod tests_support {
     use super::{ActorsContent, ClientContent, Content, MorkHabitus, MorkPumpLimits, WorldContent};
     use crate::world::block::{MorkBlockId, MorkBlockTable};
 
-    pub fn shipped() -> std::path::PathBuf {
+    pub fn base() -> std::path::PathBuf {
         mork_test_support::content::compiled("base")
     }
 
-    /// The test pack's world, which tests of mechanisms run on so that tuning the shipped content
+    /// The test content pack's world, which tests of mechanisms run on so that tuning the base set
     /// moves none of them.
     pub fn test_world() -> &'static WorldContent {
         static WORLD: OnceLock<WorldContent> = OnceLock::new();
         WORLD.get_or_init(|| {
-            WorldContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's world loads")
+            WorldContent::load(&mork_test_support::content::compiled("test"))
+                .expect("the test content pack's world loads")
         })
     }
 
-    /// The test pack's actors.
+    /// The test content pack's actors.
     pub fn test_actors() -> ActorsContent {
-        ActorsContent::load(&mork_test_support::content::compiled("test")).expect("the test pack's actors load")
+        ActorsContent::load(&mork_test_support::content::compiled("test")).expect("the test content pack's actors load")
     }
 
-    /// The habitus of the test pack's player.
+    /// The habitus of the test content pack's player.
     pub fn test_habitus() -> MorkHabitus {
         test_actors().player_habitus()
     }
 
-    /// The test pack's block `name`.
+    /// The test content pack's block `name`.
     pub fn test_block(name: &str) -> MorkBlockId {
-        test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
+        test_world().blocks.id(&format!("mork.test:{name}")).expect("the test content pack has the block")
     }
 
-    pub fn shipped_world() -> WorldContent {
-        WorldContent::load(&shipped()).expect("the shipped world content loads")
+    pub fn base_world() -> WorldContent {
+        WorldContent::load(&base()).expect("the base world content loads")
     }
 
-    pub fn shipped_blocks() -> MorkBlockTable {
-        shipped_world().table()
+    pub fn base_blocks() -> MorkBlockTable {
+        base_world().table()
     }
 
-    pub fn shipped_pump() -> MorkPumpLimits {
-        ClientContent::load(&shipped()).expect("the shipped client content loads").pump
+    pub fn base_pump() -> MorkPumpLimits {
+        ClientContent::load(&base()).expect("the base client content loads").pump
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::tests_support::{shipped, test_habitus};
+    use super::tests_support::{base, test_habitus};
     use super::*;
 
     #[test]
-    fn the_shipped_content_is_valid() {
-        let ui = UiContent::load(&shipped()).expect("the shipped UI content loads");
-        assert!(ui.script_source(&shipped()).is_ok());
-        assert!(ServerContent::load(&shipped()).is_ok());
-        assert!(ClientContent::load(&shipped()).is_ok());
-        assert!(ActorsContent::load(&shipped()).is_ok());
-        let world = WorldContent::load(&shipped());
+    fn the_base_set_is_valid() {
+        let ui = UiContent::load(&base()).expect("the base UI content loads");
+        assert!(ui.script_source(&base()).is_ok());
+        assert!(ServerContent::load(&base()).is_ok());
+        assert!(ClientContent::load(&base()).is_ok());
+        assert!(ActorsContent::load(&base()).is_ok());
+        let world = WorldContent::load(&base());
         assert!(world.is_ok(), "{world:?}");
-        let view = ViewContent::load(&shipped());
+        let view = ViewContent::load(&base());
         assert!(view.is_ok(), "{view:?}");
     }
 
     #[test]
-    fn every_shipped_habitus_fits_the_chunks_held_around_an_actor() {
-        let shipped = shipped();
-        let table = ActorsContent::load(&shipped).expect("the shipped actors load").habitus_table();
-        let server = ServerContent::load(&shipped).expect("the shipped server content loads");
+    fn every_base_habitus_fits_the_chunks_held_around_an_actor() {
+        let base = base();
+        let table = ActorsContent::load(&base).expect("the base actors load").habitus_table();
+        let server = ServerContent::load(&base).expect("the base server content loads");
         assert!(table.validate_against_tick(server.tick_hz).is_ok());
     }
 

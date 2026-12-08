@@ -13,11 +13,11 @@ use crate::protocol::{Decline, PROTOCOL_VERSION};
 use crate::world::VoxelWidth;
 use crate::world::worldgen::WORLDGEN_VERSION;
 
-/// The most packs an announcement lists.
-pub const MORK_MAX_PACKS: usize = 8;
+/// The most asset packs an announcement lists.
+pub const MORK_MAX_ASSET_PACKS: usize = 8;
 
-/// The field a pack name sits in: its text, at most 32 bytes, and at least one NUL.
-pub const MORK_PACK_NAME_BYTES: usize = 33;
+/// The field an asset pack name sits in: its text, at most 32 bytes, and at least one NUL.
+pub const MORK_ASSET_PACK_NAME_BYTES: usize = 33;
 
 /// A fixed-size record, so that it lives in the blocks the client lends the core and crosses the
 /// C API as plain data.
@@ -31,11 +31,11 @@ pub struct MorkAnnouncement {
     pub worldgen_version: u32,
     /// How many block ids the world uses: the ids are `0..block_kinds`.
     pub block_kinds: u32,
-    /// How many of `packs` are names.
-    pub pack_count: u32,
+    /// How many of `asset_packs` are names.
+    pub asset_pack_count: u32,
     pub content: MorkContentIdentity,
-    /// The packs the world runs, each NUL-padded.
-    pub packs: [[u8; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+    /// The asset packs the world runs, each NUL-padded.
+    pub asset_packs: [[u8; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
 }
 
 /// The announcement of nothing: what a view shows before a server has announced anything.
@@ -46,9 +46,9 @@ impl Default for MorkAnnouncement {
             protocol_version: 0,
             worldgen_version: 0,
             block_kinds: 0,
-            pack_count: 0,
+            asset_pack_count: 0,
             content: MorkContentIdentity::default(),
-            packs: [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+            asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
         }
     }
 }
@@ -80,8 +80,8 @@ impl MorkAnnouncement {
         worldgen.feed_tunable(&mut full);
         assets.feed_tunable(&mut full);
         actors.feed_tunable(&mut full);
-        let mut packs = [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS];
-        for (field, name) in packs.iter_mut().zip(&assets.packs) {
+        let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
+        for (field, name) in asset_packs.iter_mut().zip(&assets.asset_packs) {
             field[..name.len()].copy_from_slice(name.as_bytes());
         }
         Ok(Self {
@@ -89,15 +89,16 @@ impl MorkAnnouncement {
             protocol_version: PROTOCOL_VERSION,
             worldgen_version: WORLDGEN_VERSION,
             block_kinds: blocks.table().kinds,
-            pack_count: u32::try_from(assets.packs.len()).expect("the content check bounds the packs"),
+            asset_pack_count: u32::try_from(assets.asset_packs.len())
+                .expect("the content check bounds the asset packs"),
             content: MorkContentIdentity { structural: structural.finish(), full: full.finish() },
-            packs,
+            asset_packs,
         })
     }
 
     /// What a client of this core with content of `content` is, to hold a server against: the
     /// versions and the build are the code's, so that no caller can speak for the core, and the
-    /// palette and the packs are the content's own business, which only the identities compare.
+    /// palette and the asset packs are the content's own business, which only the identities compare.
     #[must_use]
     pub fn of_this_core(content: MorkContentIdentity) -> Self {
         Self {
@@ -105,9 +106,9 @@ impl MorkAnnouncement {
             protocol_version: PROTOCOL_VERSION,
             worldgen_version: WORLDGEN_VERSION,
             block_kinds: 0,
-            pack_count: 0,
+            asset_pack_count: 0,
             content,
-            packs: [[0; MORK_PACK_NAME_BYTES]; MORK_MAX_PACKS],
+            asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
         }
     }
 
@@ -120,20 +121,20 @@ impl MorkAnnouncement {
         padded_text(&self.build_id)
     }
 
-    /// The names of the packs the world runs.
-    pub fn pack_names(&self) -> impl Iterator<Item = &str> {
-        self.packs.iter().take(self.pack_count as usize).filter_map(|field| padded_text(field))
+    /// The names of the asset packs the world runs.
+    pub fn asset_pack_names(&self) -> impl Iterator<Item = &str> {
+        self.asset_packs.iter().take(self.asset_pack_count as usize).filter_map(|field| padded_text(field))
     }
 
-    /// Whether the record holds what a peer may send: text where text goes, nothing past the packs
+    /// Whether the record holds what a peer may send: text where text goes, nothing past the asset packs
     /// it counts, and a palette the chunk store can hold. The wire accepts nothing else.
     pub fn is_well_formed(&self) -> bool {
-        let count = self.pack_count as usize;
-        count <= MORK_MAX_PACKS
+        let count = self.asset_pack_count as usize;
+        count <= MORK_MAX_ASSET_PACKS
             && self.build().is_some()
             && self.voxel_width().is_some()
-            && self.packs[..count].iter().all(|field| padded_text(field).is_some_and(|name| !name.is_empty()))
-            && self.packs[count..].iter().flatten().all(|byte| *byte == 0)
+            && self.asset_packs[..count].iter().all(|field| padded_text(field).is_some_and(|name| !name.is_empty()))
+            && self.asset_packs[count..].iter().flatten().all(|byte| *byte == 0)
     }
 
     /// Why a client that holds `self` cannot play on a server that announces `theirs`; the first
@@ -163,24 +164,23 @@ impl MorkAnnouncement {
 mod tests {
     use super::*;
 
-    fn shipped() -> MorkAnnouncement {
-        MorkAnnouncement::of_this_build(&crate::content::tests_support::shipped())
-            .expect("the shipped content announces")
+    fn base() -> MorkAnnouncement {
+        MorkAnnouncement::of_this_build(&crate::content::tests_support::base()).expect("the base set announces")
     }
 
     #[test]
     fn this_builds_announcement_is_well_formed_and_agrees_with_itself() {
-        let announcement = shipped();
+        let announcement = base();
         assert!(announcement.is_well_formed());
         assert_eq!(announcement.disagreement(&announcement), None);
-        assert!(announcement.pack_names().eq(["skelly.bestiary", "skelly.body"]));
-        let blocks = BlocksContent::load(&crate::content::tests_support::shipped()).expect("the shipped blocks load");
+        assert!(announcement.asset_pack_names().eq(["skelly.bestiary", "skelly.body"]));
+        let blocks = BlocksContent::load(&crate::content::tests_support::base()).expect("the base blocks load");
         assert_eq!(announcement.block_kinds, blocks.table().kinds);
     }
 
     #[test]
     fn each_disagreement_is_named_in_the_order_a_peer_can_still_be_understood() {
-        let ours = shipped();
+        let ours = base();
         let skewed = |change: fn(&mut MorkAnnouncement)| {
             let mut theirs = ours;
             change(&mut theirs);
@@ -201,16 +201,16 @@ mod tests {
 
     #[test]
     fn a_record_no_build_makes_is_not_well_formed() {
-        let well = shipped();
+        let well = base();
         let broken = |change: fn(&mut MorkAnnouncement)| {
             let mut announcement = well;
             change(&mut announcement);
             announcement.is_well_formed()
         };
-        assert!(!broken(|a| a.pack_count = u32::try_from(MORK_MAX_PACKS).expect("a few packs") + 1));
-        assert!(!broken(|a| a.pack_count = 0), "a name past the count");
-        assert!(!broken(|a| a.packs[0][0] = 0), "a counted pack without a name");
-        assert!(!broken(|a| a.packs[0][1] = b' '), "a space is not printable name text");
+        assert!(!broken(|a| a.asset_pack_count = u32::try_from(MORK_MAX_ASSET_PACKS).expect("a few asset packs") + 1));
+        assert!(!broken(|a| a.asset_pack_count = 0), "a name past the count");
+        assert!(!broken(|a| a.asset_packs[0][0] = 0), "a counted asset pack without a name");
+        assert!(!broken(|a| a.asset_packs[0][1] = b' '), "a space is not printable name text");
         assert!(!broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'x'), "text after padding");
         assert!(!broken(|a| a.block_kinds = 0));
         assert!(!broken(|a| a.block_kinds = u32::MAX));

@@ -10,7 +10,7 @@
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
-/* Where `mork-assets unpack` is asked to put the packs beside a bundled client. */
+/* Where `mork-assets unpack` is asked to put the asset packs beside a bundled client. */
 #define DEFAULT_ASSETS_DIR "assets"
 
 static bool parse_number(const char *text, uint64_t *out)

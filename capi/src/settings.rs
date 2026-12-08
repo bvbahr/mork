@@ -24,8 +24,8 @@ use crate::state::MorkDecline;
 // The sizes of the arrays in the core's records, named again here because the header takes
 // constants from this crate alone, and as literals. The assertions below hold each to the core's.
 pub const MORK_BUILD_ID_BYTES: usize = 20;
-pub const MORK_MAX_PACKS: usize = 8;
-pub const MORK_PACK_NAME_BYTES: usize = 33;
+pub const MORK_MAX_ASSET_PACKS: usize = 8;
+pub const MORK_ASSET_PACK_NAME_BYTES: usize = 33;
 pub const MORK_TEXT_BYTES: usize = 256;
 
 /// How many entries the decline texts hold: one per decline code, which start at 1, and the
@@ -57,8 +57,8 @@ const _: () = {
     assert!(MORK_VIEWPOINT_NAME_BYTES == mork_core::content::MORK_VIEWPOINT_NAME_BYTES);
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
-    assert!(MORK_MAX_PACKS == mork_core::announcement::MORK_MAX_PACKS);
-    assert!(MORK_PACK_NAME_BYTES == mork_core::announcement::MORK_PACK_NAME_BYTES);
+    assert!(MORK_MAX_ASSET_PACKS == mork_core::announcement::MORK_MAX_ASSET_PACKS);
+    assert!(MORK_ASSET_PACK_NAME_BYTES == mork_core::announcement::MORK_ASSET_PACK_NAME_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
     assert!(MORK_DECLINE_TEXTS == Decline::all().len() + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
@@ -425,9 +425,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shipped_ui_names_its_script_and_hands_over_its_text() {
+    fn the_base_ui_names_its_script_and_hands_over_its_text() {
         let folder = mork_test_support::content::compiled("base");
-        let (settings, source) = MorkUiSettings::load(&folder).expect("the shipped UI content loads");
+        let (settings, source) = MorkUiSettings::load(&folder).expect("the base UI content loads");
         assert_eq!(settings.script_bytes as usize, source.len());
         assert!(settings.script_keeps_bytes < settings.script_heap_bytes);
         let name: Vec<u8> =
@@ -435,21 +435,21 @@ mod tests {
         assert!(name.ends_with(b".luau"));
     }
 
-    fn shipped() -> MorkSettings {
+    fn base() -> MorkSettings {
         let folder = mork_test_support::content::compiled("base");
-        MorkSettings::load(&folder).expect("the shipped client content loads")
+        MorkSettings::load(&folder).expect("the base client content loads")
     }
 
     #[test]
-    fn the_shipped_content_becomes_settings() {
-        let settings = shipped();
+    fn the_base_content_becomes_settings() {
+        let settings = base();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
         assert_ne!(settings.local, MorkContentIdentity::default());
     }
 
     #[test]
     fn the_base_actors_mix_their_kinds_and_the_doll_close_up_names_the_players() {
-        assert_eq!(shipped().actor_kind, MORK_ACTOR_KIND_MIXED);
+        assert_eq!(base().actor_kind, MORK_ACTOR_KIND_MIXED);
         let folder = mork_test_support::content::compiled("doll-close");
         let settings = MorkSettings::load(&folder).expect("the doll close-up's client content loads");
         let actors = ActorsContent::load(&folder).expect("the doll close-up's actors load");
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn every_decline_code_indexes_its_own_nul_terminated_text() {
-        let settings = shipped();
+        let settings = base();
         assert_eq!(settings.decline_texts[0], MorkText::EMPTY);
         for decline in Decline::all() {
             let text = &settings.decline_texts[MorkDecline::from(decline) as usize];
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn every_start_failure_code_indexes_its_own_nul_terminated_text() {
-        let settings = shipped();
+        let settings = base();
         assert_eq!(settings.start_failure_texts[0], MorkText::EMPTY);
         for failure in StartFailure::all() {
             let text = &settings.start_failure_texts[MorkStartFailure::from_start(failure) as usize];

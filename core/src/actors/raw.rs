@@ -308,7 +308,7 @@ pub struct RigRef {
     pub revision: u32,
 }
 
-/// An entry of a pack's things index: a model's anchors, by the model's id.
+/// An entry of an asset pack's things index: a model's anchors, by the model's id.
 #[derive(Debug, Deserialize)]
 pub struct Thing {
     pub id: String,

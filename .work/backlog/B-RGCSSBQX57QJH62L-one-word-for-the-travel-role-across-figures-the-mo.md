@@ -9,5 +9,5 @@ Two words for the travel role and one field name in two units make a reader chec
 
 ## Notes
 From overarching review 4 (H4), 2026-12-08. A rename only, including the role names in tools/fixtures; weigh the cost of regenerating the fixtures.
-- The mob's travel role is walk (core/src/actors/rig.rs, WALK_KEYS); the doll's is a gait (figures.json's gaits).
+- The mob's travel role is walk (core/src/actors/rig.rs, WALK_KEYS); the doll's is a gait (dolls.json's gaits).
 - gait_phase means two units: the mob's and the doll's state and input each carry one, in different units; name or document the unit one way.

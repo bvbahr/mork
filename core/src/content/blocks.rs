@@ -6,7 +6,7 @@ use super::{Content, PeerShared, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MORK_BLOCK_KINDS, MorkBlock, MorkBlockId, MorkBlockTable};
 
-/// `blocks.json`: the blocks a world is made of, keyed `pack:name`. A block's id is its rank among
+/// `blocks.json`: the blocks a world is made of, keyed `<content pack>:<name>`. A block's id is its rank among
 /// the keys plus one (D-KXNRJ3JUHPPXMNEZ), so adding one is a content change alone. Peer-shared:
 /// the server's perception and every client's picture must agree on what each id is.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -95,13 +95,13 @@ impl Identified for BlocksContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
     use crate::world::light::MAX_LIGHT;
 
     type Blocks = serde_json::Map<String, serde_json::Value>;
 
-    /// The shipped blocks with one more, `t:added`, which `change` makes of a clear block.
+    /// The base blocks with one more, `t:added`, which `change` makes of a clear block.
     fn with_one_more(change: impl Fn(&mut serde_json::Value)) -> Result<BlocksContent, String> {
         with(|blocks| {
             let mut block = blocks.values().find(|block| block["opaque"] == false).expect("a clear block").clone();
@@ -111,8 +111,8 @@ mod tests {
     }
 
     fn with(change: impl Fn(&mut Blocks)) -> Result<BlocksContent, String> {
-        let shipped = std::fs::read_to_string(shipped().join(BlocksContent::FILE)).expect("the shipped blocks");
-        let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+        let base = std::fs::read_to_string(base().join(BlocksContent::FILE)).expect("the base blocks");
+        let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
         change(values.as_object_mut().expect("an object"));
         BlocksContent::parse(&values.to_string())
     }
@@ -135,7 +135,7 @@ mod tests {
                 let block = blocks.values().next().expect("a block").clone();
                 blocks.insert(key.to_owned(), block);
             });
-            assert!(keyed.is_err(), "{key} is no pack:name");
+            assert!(keyed.is_err(), "{key} is no <content pack>:<name>");
         }
         let crowded = with(|blocks| {
             let block = blocks.values().next().expect("a block").clone();

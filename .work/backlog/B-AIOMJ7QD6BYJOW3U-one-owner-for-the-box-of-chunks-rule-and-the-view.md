@@ -9,3 +9,4 @@ core/src/content/reach.rs exists so that neither peer owns the rule for a box of
 
 ## Notes
 From the second overarching review of 2026-12-08 (part 3, P9). reach.rs owns the chunk-unit functions and the bound; content converts metres and calls them; the replica calls them; spawn_height_m gets a bound of its own. With the server's extents, which nest (owner, overarching-2 sheet: server-extents = nest; B-TGJ3WLXDKC3CF33B), and with the box's word (B-I7UWNYQ6KRCGTOBA).
+- task/naming-calls (merged a334563): ExtentContent::check now bounds every extent content states (view distances, the sim's reach, interest) by WORLD_HEIGHT_METRES in one place; left: the box-of-chunks formulas still live in content/reach.rs, the replica and coords, and spawn_height_m borrows the same bound without a reason of its own.

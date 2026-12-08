@@ -1,12 +1,12 @@
 //! Every kind's files come from the pinned release's manifest, which the asset tool places beside the
-//! packs it unpacks: the shipped mobs resolve to files that are there, and the player doll to its rig,
+//! asset packs it unpacks: the base mobs resolve to files that are there, and the player doll to its rig,
 //! its parts and its motions.
 
 use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::manifest::{Drawn, KindFiles, Manifest};
-use mork_core::content::{ActorsContent, AssetsContent, Content, FiguresContent, KindModel};
+use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent, KindModel};
 
 fn manifest() -> Manifest {
     let assets = mork_test_support::assets::unpacked();
@@ -17,50 +17,50 @@ fn manifest() -> Manifest {
 }
 
 #[test]
-fn figures_cover_dolls_only_and_do_not_invent_kinds() {
+fn dolls_json_covers_dolls_only_and_invents_no_kinds() {
     let assets = mork_test_support::assets::unpacked();
     let content = mork_test_support::content::compiled("base");
     let actors = ActorsContent::load(&content).expect("actors");
-    let packs = AssetsContent::load(&content).expect("assets");
-    let figures = FiguresContent::load(&content).expect("figures");
-    let check = |figures: &FiguresContent| match manifest().kind_files(&assets, &actors, &packs, figures) {
+    let assets_content = AssetsContent::load(&content).expect("assets");
+    let dolls = DollsContent::load(&content).expect("dolls");
+    let check = |dolls: &DollsContent| match manifest().kind_files(&assets, &actors, &assets_content, dolls) {
         Err(why) => why,
         Ok(_) => panic!("invalid coverage loaded"),
     };
-    let mut changed = figures.clone();
-    let doll = changed.kinds.remove(&actors.player).expect("player figure");
+    let mut changed = dolls.clone();
+    let player = changed.kinds.remove(&actors.player).expect("player doll");
     let error = check(&changed);
-    assert!(error.contains(&actors.player) && error.contains("no figure entry"), "{error}");
-    changed.kinds.insert("unknown:actor".to_owned(), doll.clone());
+    assert!(error.contains(&actors.player) && error.contains("has no entry"), "{error}");
+    changed.kinds.insert("unknown:actor".to_owned(), player.clone());
     assert!(check(&changed).contains("unknown actor kind unknown:actor"));
-    changed = figures;
+    changed = dolls;
     let mob = actors.kinds.iter().find(|(key, _)| !changed.kinds.contains_key(*key)).expect("mob").0;
-    changed.kinds.insert(mob.clone(), doll);
+    changed.kinds.insert(mob.clone(), player);
     let error = check(&changed);
     assert!(error.contains(mob) && error.contains("not a doll"), "{error}");
 }
 
 #[test]
-fn the_shipped_kinds_resolve_to_their_files_in_their_pack() {
+fn the_base_kinds_resolve_to_their_files_in_their_asset_pack() {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the shipped actors load");
-    let packs = AssetsContent::load(&content).expect("the shipped assets load");
-    let figures = FiguresContent::load(&content).expect("shipped figures");
+    let actors = ActorsContent::load(&content).expect("the base actors load");
+    let assets_content = AssetsContent::load(&content).expect("the base assets load");
+    let dolls = DollsContent::load(&content).expect("base dolls");
     let files =
-        manifest().kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
+        manifest().kind_files(&assets, &actors, &assets_content, &dolls).expect("every base kind is in the release");
     for (model, files) in actors.models().zip(&files) {
         let paths: Vec<&Path> = match files {
             KindFiles::Mob(mob) => {
                 assert_eq!(mob.name, model.name);
                 vec![&mob.body, &mob.clips, &mob.mesh]
             }
-            KindFiles::Doll { kind, files, figure, .. } => {
-                assert_eq!((files.name.as_str(), figure), (model.name.as_str(), &figures.kinds[kind]));
+            KindFiles::Doll { kind, files, doll_content, .. } => {
+                assert_eq!((files.name.as_str(), doll_content), (model.name.as_str(), &dolls.kinds[kind]));
                 vec![&files.rig]
             }
         };
         for file in paths {
-            assert!(file.starts_with(assets.join(&model.pack)) && file.is_file(), "{model}: {}", file.display());
+            assert!(file.starts_with(assets.join(&model.asset_pack)) && file.is_file(), "{model}: {}", file.display());
         }
     }
     let dolls = files.iter().filter(|files| matches!(files, KindFiles::Doll { .. })).count();
@@ -71,7 +71,7 @@ fn the_shipped_kinds_resolve_to_their_files_in_their_pack() {
 fn the_player_doll_resolves_to_its_rig_parts_and_motions() {
     let assets = mork_test_support::assets::unpacked();
     let manifest = manifest();
-    let model = KindModel::try_from("skelly.body/player".to_owned()).expect("pack/name");
+    let model = KindModel::try_from("skelly.body/player".to_owned()).expect("<asset pack>/<name>");
     let Ok(Drawn::Doll(doll)) = manifest.resolve(&model, &["skelly.body".to_owned()]) else {
         panic!("the player is a doll of skelly.body");
     };

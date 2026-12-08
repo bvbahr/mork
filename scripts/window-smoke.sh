@@ -1,5 +1,5 @@
 #!/bin/sh
-# The windowed client's visit on the shipped content without unpacked assets, under a virtual X
+# The windowed client's visit on the base set without unpacked assets, under a virtual X
 # server: `window-smoke.sh`. Content that asks for actors must not make the assets a requirement of
 # every client; one that has none leaves the actors out, says so, and visits as before. The camera
 # flies content's viewpoints once the short session has ended, and each viewpoint's shot checks
@@ -10,8 +10,8 @@ set -eu
 mkdir -p "$run_dir"
 cd "$here"
 
-# The software renderer draws the shipped view distance a few frames a second, and the core takes
-# chunks in a bounded batch a frame, so the client visits a short view distance: the shipped content
+# The software renderer draws the base set's view distance a few frames a second, and the core takes
+# chunks in a bounded batch a frame, so the client visits a short view distance: the base set
 # with only the view distance made short.
 short_view_distance=$(content_dir short-view-distance)
 # Shots after the session that each show another viewpoint: one may be of where the camera
@@ -24,7 +24,7 @@ rm -rf -- "$run_dir/window-smoke-viewpoints"
 viewpoints=$run_dir/window-smoke-viewpoints
 mkdir -p "$viewpoints"
 status=0
-# The later --assets is the one the client takes, over the unpacked packs window_client names.
+# The later --assets is the one the client takes, over the unpacked asset packs window_client names.
 MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 --shot "$run_dir/window-smoke.png" --viewpoint-shots "$viewpoints" \
     --content "$short_view_distance" --assets "$run_dir/no-assets" "$address" || status=$?
 [ "$status" -eq 0 ] || { echo "FAIL: the window client without assets failed:" >&2; cat "$log" >&2; exit 1; }
