@@ -20,7 +20,7 @@ use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use crate::world::light::MAX_LIGHT;
 
 /// A tick's digests fit one datagram.
-#[allow(clippy::cast_possible_truncation)] // 40
+#[allow(clippy::cast_possible_truncation)] // at most 255, asserted in protocol.rs
 const MAX_DIGESTS_PER_TICK: u32 = MAX_DIGESTS as u32;
 
 /// The fastest tick the tick loop's timer can keep: its resolution is a millisecond.
