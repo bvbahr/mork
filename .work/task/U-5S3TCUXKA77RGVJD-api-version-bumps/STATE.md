@@ -29,7 +29,7 @@ Out: code changes (investigation only); the wire's PROTOCOL_VERSION and the othe
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md holds the evidence, root cause, options A-F, the Fable review answered (its Review section) and the recommendation, E: the build stamps the header's cksum into the header and the library. Next: the owner's three questions (DESIGN.md, Review) on a dert sheet, recorded; then the follow-up as a backlog item or task.
+Owner's call recorded (drive-calls/2026-12-09-api-version): now, E, renamed to digest. Implementing on this branch: header.sh stamps the cksum, build.sh exports it, capi/build.rs passes it, state.rs parses it (0 unstamped, fails closed); MORK_API_VERSION → MORK_API_DIGEST, api_version → api_digest, VersionMismatch → DigestMismatch, everywhere. Then CI on the head, and the record edits on main listed for the lead.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,3 +50,4 @@ DESIGN.md holds the evidence, root cause, options A-F, the Fable review answered
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 DESIGN.md: evidence from main's history (15 settling merges, 3 silent, 1 live), root cause, options A-D, recommendation A
 - 2026-12-09 Fable review answered in DESIGN.md: evidence restated (10 same-number, 5 conflicting; 18 merges), recommendation E (build-stamped checksum) over A, option F added, owner questions written
+- 2026-12-09 owner (drive-calls/2026-12-09-api-version): act now; the build stamps it (E); rename to digest, "being clear and precise is worth the rename. mork owes no-one backwards compat"
