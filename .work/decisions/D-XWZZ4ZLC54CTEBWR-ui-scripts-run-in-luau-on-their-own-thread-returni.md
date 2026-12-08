@@ -18,7 +18,7 @@ supersedes:
 # D-XWZZ4ZLC54CTEBWR UI scripts run in Luau, on their own thread, returning a data tree that C lowers into a bounded draw list, with the least privilege the screens need
 
 ## Context
-UI is the one scripted mod surface (D-7RVPLTDD2HBAZ6VM), written by modders and LLMs rather than the owner. The UI spike built the seam (view model, intents, data tree, bounded draw list) under Janet and held it against 76 adversarial scripts; the Luau probe put Luau behind the same seam, held it against its own adversarial set and a review that found an uninterruptible sort, a quadratic plain find and an allowlist bypass, all fixed and verified. The owner chose Luau and asked that scripts get less, not more: least privilege, opened only for a good reason (2026-12-04).
+UI is the one scripted mod surface (D-KLDRXVXUNT5YLWRL), written by modders and LLMs rather than the owner. The UI spike built the seam (view model, intents, data tree, bounded draw list) under Janet and held it against 76 adversarial scripts; the Luau probe put Luau behind the same seam, held it against its own adversarial set and a review that found an uninterruptible sort, a quadratic plain find and an allowlist bypass, all fixed and verified. The owner chose Luau and asked that scripts get less, not more: least privilege, opened only for a good reason (2026-12-04).
 
 ## Decision
 - A UI script runs in its own Luau VM on its own thread, with a per-VM allocator and an interrupt the host raises. It reads a read-only view model, acts only by emitting intents, and returns a plain data tree each frame; functions appear in a tree only as callbacks the host calls inside the budgeted frame.

@@ -5,7 +5,7 @@ created: 2026-12-04
 # B-HFQL4VYHNZAJF3MU Allocation measurement by code owner, with live and peak bytes
 
 ## Why
-The spike attributed allocations by thread and phase, process-global, so mork code on runtime threads counted as third-party and the zero-after-freeze result held by construction. The runtime's heap, already the largest memory in the client, is unbounded. Needed: attribution by owner of the code, live and peak bytes per owner and per core instance, and a budget for the third-party runtime heap.
+The allocation tests count by thread group (test-support's Group), so mork's own code on the network runtime counts with tokio's and quinn's heap, and nothing records a peak. B-7YKVF46JR7RUJEPJ's bound on the third-party heap can be set and held only once the two are told apart.
 
 ## Notes
-TODO
+Attribute by the owner of the code, not the thread; keep live and peak bytes per owner and per core instance.

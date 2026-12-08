@@ -4,7 +4,7 @@ read_if:
   - you drive edits from many threads
   - you change the edit desk
 refs:
-  - server/src/sim.rs
+  - server/src/desk.rs
 ---
 
 # L-V7VXVJ6B552HKA7J The edit desk's wake-all starves it under many editor threads

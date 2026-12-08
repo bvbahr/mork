@@ -22,4 +22,4 @@ One worker job lights a chunk from its resident neighbours and meshes it, writin
 Fixed pages give a mesh of any size a place without allocating, and a one-to-one mirror makes an upload a copy of ranges, never a repack. Lighting and meshing in one job keeps the light a mesh reads from ever being out of step with the blocks it meshes.
 
 ## Consequences
-Pages are about 90% full, so slots not drawn are a small cost. A mesh that finds no free page waits; the page count is a content value sized with the view.
+Pages are about 90% full, so slots not drawn are a small cost. A mesh that finds no free page is dropped, counted, and the chunk keeps what it had until it changes (B-A4SZSWDRR3RC4ZJ5); the page count is a content value sized with the view.

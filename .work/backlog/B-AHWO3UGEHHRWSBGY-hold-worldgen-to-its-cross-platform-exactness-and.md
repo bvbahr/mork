@@ -8,4 +8,4 @@ created: 2026-12-04
 D-276Z5EFVMZJ73CIW makes worldgen bit-exact across platforms and D-D6P6OYIFXHKOTV7Z puts its version in save identity, but nothing tests the first and no code holds the second. Review F12 (.work/milestone/U-BGHIMD6A7ESFRYR4-shared-world/review-whole-picture.md).
 
 ## Notes
-A golden chunk-hash test run on the Linux and Windows builds, and a worldgen version the handshake and the save carry.
+WORLDGEN_VERSION and the golden pin exist (core/src/world/worldgen.rs). What is left is running the pin on a Windows build, which needs a real Windows run (B-62X67LUUJ2HQHUJN).

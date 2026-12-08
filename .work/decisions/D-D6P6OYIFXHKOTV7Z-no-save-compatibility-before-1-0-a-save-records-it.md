@@ -5,12 +5,13 @@ read_if:
   - you change save format, worldgen or content identity
   - you load or migrate a saved world
 refs:
+  - core/src/world/worldgen.rs#WORLDGEN_VERSION
 ---
 
 # D-D6P6OYIFXHKOTV7Z No save compatibility before 1.0: a save records its format, worldgen and content identity, and a mismatch is refused
 
 ## Context
-Untouched terrain is regenerated from the seed, and edits are stored as diffs against it. Any worldgen change therefore rewrites every untouched chunk of every old world. A build hash as identity would refuse every world after every update.
+Untouched terrain is regenerated from the seed, and an edited chunk is stored whole (D-XKHGXTMKAA3T5NQO). Any worldgen change therefore rewrites every untouched chunk of every old world. A build hash as identity would refuse every world after every update.
 
 ## Decision
 Before 1.0 there is no save compatibility. A save records its save-format version, its worldgen version and its structural content identity (D-2SMYAVH65PNJUJ37). When any of them differs from the running server's, the save is refused with a message saying which one and why. It is never loaded silently.

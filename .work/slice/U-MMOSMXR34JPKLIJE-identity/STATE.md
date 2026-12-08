@@ -53,26 +53,26 @@ TODO: what is already true, what must stay true, resources available.
 - [ ] backlog: a superseded session blocked delivering to a dead connection can delay a takeover until the idle timeout
 - [ ] backlog: trust.png is overwritten when the player is asked a second time
 - [ ] backlog: (perf) a seat costs 2.86 MB, mostly its lane
-- [ ] backlog: (perf) the suite is at 114 s of 120 s on a loaded host; this slice adds about 10 s
-- [ ] backlog: (perf) launch-to-first-frame is 4.29 s against 3 s on rob1, from before this slice
+- [x] backlog: (perf) the suite is at 114 s of 120 s on a loaded host; this slice adds about 10 s (taken up by task/ci-budget, from B-RNOIDG55YKMDHTQQ)
+- [x] backlog: (perf) launch-to-first-frame is 4.29 s against 3 s on rob1, from before this slice (noted on B-PYQWHCN7EXOY4HQR)
 - [ ] process: MORK_DEPLOY_ENV is unset on this host, so a frame deploy fails until given MORK_DISPLAY=:0 DRI_PRIME=1
 - [ ] perf: join cost measured with and without the question at 8 players, server bytes per seat and character, connect-to-playable on rob1. Not done: one client's handshake alone (lost in LAN noise). Gaps: seat size, suite headroom, first frame
 - [ ] decision: (pending the owner's sheet) a full character table replaces the least-played unseated character under a content threshold
 - [ ] backlog: an operator allowlist as the longer-term bound on who may create a character
 - [ ] backlog: when hostnames arrive the pin keys on what the player typed; single-player on an ephemeral loopback port must not prompt or collide with a stale pin
-- [ ] backlog: hello_as_version is a trust-everything client in the core's public API, and --ui-clicks ships in the windowed build
+- [x] backlog: hello_as_version is a trust-everything client in the core's public API, and --ui-clicks ships in the windowed build (noted on B-Z5FCBVQGAJHCDH3T)
 - [ ] decision: D-PGXHPDFUMPM7NPDX gains the privacy consequence (the player's key is shown to every server, before the pin is judged) and D-2ALCNHCOIESHETD5 the provider outcome (stay on ring)
 - [ ] learning: the test core is never dropped, so anything heap-owned on the C API side is released in shutdown by hand; the ASan run catches it
 - [ ] learning: merging scenario test binaries roughly halves their time
-- [ ] backlog: --ui-clicks ships in client-window; compiling it out needs a separate test build of the windowed client; hello_as_version can go behind the test-peers feature
+- [x] backlog: --ui-clicks ships in client-window; compiling it out needs a separate test build of the windowed client; hello_as_version can go behind the test-peers feature (noted on B-Z5FCBVQGAJHCDH3T)
 - [ ] backlog: something leaves mork-assets-hit-* folders in the temp folder
 - [ ] backlog: looking up a seated character is a linear scan repeated every tick while a takeover waits
 - [ ] backlog: (perf) a_tick_full_of_edits_to_fresh_chunks_holds_the_budget sits near its 8 ms limit on rob1 (2.5-8.1 ms over 40 ticks)
 - [ ] backlog: (perf) 8 strangers' welcome on rob1 went from 60 ms to 121-155 ms after merging dig; cause not found
-- [ ] backlog: a join can outwait join_patience_ms when its gate is being answered as the patience runs out (session.rs:95, gate.rs:93-97); loop in seat_asked and correct withdraw's comment
-- [ ] backlog: the loose-permissions advice never reaches the player: KeyError collapses into NoIdentity (capi/src/state.rs:525, launch.c:220)
-- [ ] backlog: key creation fails on filesystems without Unix modes or hard links (trust.rs:197, :252); make the key under the pins lock and say when a folder cannot keep a key private
-- [ ] backlog: Windows users with a non-ASCII name cannot start: getenv(APPDATA) is not UTF-8 (platform.c:98)
+- [x] backlog: (fixed by identity-followups, abf864f) a join can outwait join_patience_ms when its gate is being answered as the patience runs out (session.rs:95, gate.rs:93-97); loop in seat_asked and correct withdraw's comment
+- [x] backlog: (fixed by identity-followups, 96802c1 and 40d32ec) the loose-permissions advice never reaches the player: KeyError collapses into NoIdentity (capi/src/state.rs:525, launch.c:220)
+- [x] backlog: (fixed by identity-followups, bc1a0de) key creation fails on filesystems without Unix modes or hard links (trust.rs:197, :252); make the key under the pins lock and say when a folder cannot keep a key private
+- [x] backlog: (fixed by identity-followups, e3bf7af) Windows users with a non-ASCII name cannot start: getenv(APPDATA) is not UTF-8 (platform.c:98)
 - [ ] backlog: a replaced session's screen shows the generic connection-ended text; only the log says why
 - [ ] backlog: 11b must add the live session's ticks when it flushes a character's play time
 - [ ] perf: join, landing, memory and connect-to-playable unchanged on a quiet rob1; a character costs 96 B; not done: one client's handshake alone; gaps: seat size 2.86 MB, strangers' welcome 60 to 155 ms after dig, launch-to-first-frame 4.3 s of 3 from before

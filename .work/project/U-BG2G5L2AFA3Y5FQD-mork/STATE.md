@@ -19,7 +19,7 @@ In:
 - An authoritative Rust server; a C + sokol client; a Rust shared core linked into both (via cbindgen for the client). Both run on Linux and Windows.
 - A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
 - The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
-- A declarative, pure content and mod pipeline (Jsonnet + CEL); Janet for UI, the base game's and player-installed mods'.
+- A declarative, pure content and mod pipeline (Jsonnet + CEL); Luau for UI, the base game's and player-installed mods' (D-KLDRXVXUNT5YLWRL).
 - Graphics and audio consumed from [skelly-assets](https://github.com/roobie/skelly-assets) through a pinned, verified release.
 
 Out:
@@ -34,7 +34,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 ## Context & constraints
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
-- The founding riff material is in `riff/` beside this file: the two survey reports (`harvest.md`, `siblings.md`), the synthesis of both, the protocol write-up, and the answered question sheets. It is reading material, to be deleted once founding-spikes settles what it informs; git keeps it.
+- The founding riff material (survey reports, synthesis, protocol write-up, answered question sheets) was deleted by task/records-sweep on 2026-12-08, its unrecorded review-1 items backlogged; git keeps it.
 - Reference machine rob1: an i7-6820HQ laptop with a 2013 Radeon HD 8890M, which agents measure on without the owner (D-RT4GMB2MWNBOLGCO). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.

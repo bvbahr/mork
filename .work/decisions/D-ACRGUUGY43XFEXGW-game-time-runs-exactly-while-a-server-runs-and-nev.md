@@ -5,7 +5,9 @@ read_if:
   - you add a long action, sleeping, crafting, reading or a time-based rate
   - you touch clocks or day/night
   - you decide what happens to a world while no server runs
+  - you write the save
 refs:
+  - server/src/sim.rs
 supersedes:
   - D-SHEK7V45XSFBH4T5
 ---
@@ -13,7 +15,7 @@ supersedes:
 # D-ACRGUUGY43XFEXGW Game time runs exactly while a server runs, and never pauses or compresses
 
 ## Context
-Deadvox pillar 1 compressed time while the player slept, crafted or read. In a shared world, one player's compression is everyone's. Single-player is a server inside the client, so it must also be said what time does when nobody runs a server.
+Deadvox pillar 1 compressed time while the player slept, crafted or read. In a shared world, one player's compression is everyone's. Single-player runs a server as a child of the client (D-B55FU43Y54ZJ5EEM), so it must also be said what time does when nobody runs a server.
 
 ## Decision
 Game time runs at a constant GameTimeFactor times wall-clock time, exactly while a server runs. There is no pause and no compression. A long action takes short wall time but long game time: reading a book might take 30 real seconds, which is GameTimeFactor × 30 game seconds.

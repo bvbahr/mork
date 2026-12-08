@@ -6,6 +6,8 @@ read_if:
   - you choose or change the crypto provider, QUIC or TLS settings
   - you test networking under wine or on Windows
 refs:
+  - core/Cargo.toml
+  - core/src/net/tls.rs
 ---
 
 # D-2ALCNHCOIESHETD5 Networking: quinn and rustls inside the core, the C side only pumps
