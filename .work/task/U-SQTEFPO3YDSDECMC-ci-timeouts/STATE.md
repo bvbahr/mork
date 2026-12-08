@@ -35,7 +35,7 @@ perf. The first green GitHub run (47376804089) took 2.5 min for linux and 1.8 mi
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Dispatch ci.yml on the branch and wait on it; then review.
+Review of the branch (615154f), then merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -60,6 +60,7 @@ Job wall times (s), green ci.yml runs of 2026-12-08; rust = rust-cache full matc
 - The margin is 2× for both because runner speed alone swung the warm runs 1.2× (linux) and 1.75× (windows), and a timeout that kills a slow green run teaches re-running reds (D-4DCUEZRCVRYPM5K4's reason for CI budgets).
 - zig's warning: rustc passes `-Wl,-O1` to every gnu link; `scripts/zig-cc.sh` now drops it with the other flags zig does not take. zig ignored it already, so the link is unchanged.
 - jactionlint and shellcheck clean locally.
+- CI on 615154f: run 47984464710 green; linux 647 s (rust full match, fixtures miss, suite 117 s), windows 146 s, both inside the new timeouts. Neither job's log has the deprecated-linker warning any more (it was in every earlier run); windows keeps the auto-image-base one.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -77,3 +78,4 @@ Job wall times (s), green ci.yml runs of 2026-12-08; rust = rust-cache full matc
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
+- 2026-12-08 timeouts set (linux 20, windows 9) and -Wl,-O1 dropped; CI 47984464710 green
