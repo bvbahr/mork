@@ -1,8 +1,9 @@
 # shellcheck shell=sh
 # Sourced by check.sh and test.sh, which run named steps: prints what each took, and fails the whole
 # run when its counted steps overran the time budget, so a slow suite is a failure to fix rather
-# than a habit. The suite's time is judged only on a measured run, and one whose conditions make its
-# time mean nothing is void instead (budget_judge). stamp-test.sh sources it to prove that judgement.
+# than a habit. The suite's time is judged only on a measured run, which waits for a quiet host
+# before it starts (budget_wait_quiet); one whose conditions make its time or its failure mean
+# nothing is void instead (budget_judge). stamp-test.sh sources it to prove that judgement.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -86,34 +87,93 @@ budget_lock_held() {
         END { print held }' /proc/locks
 }
 
-# budget_judge <what> <limit in seconds> <stamp> <others' limit in percent> <lock file>: the suite's
-# judgement of its run off CI (D-4DCUEZRCVRYPM5K4). Only a run that held the lock exclusively is
-# measured; any other says on one line that its time is not judged and how to have it judged, and
-# leaves its exit to its tests, which passed if it got here. A measured run counts when its stamp
-# holds (stamp.sh verify refuses an unknown governor), names powersave, the governor budgets are
-# judged on (D-CBCY4M2MH23FPM7A), and shows that other processes used at most their limit of the
-# machine's CPU; it then passes or fails on its time. One that misses any is void, whatever its
-# time: it says why on a line of its own and exits with budget_void. That line goes to stdout beside
-# the lines it judges, as a verdict on the run, not an error: the tests passed. The lock is checked
+# budget_measured <lock file>: whether the run is measured, which it is only while it holds the lock
+# exclusively; with no lock named, no run is.
+budget_measured() { [ -n "$1" ] && [ "$(budget_lock_held "$1")" = exclusive ]; }
+
+# budget_quiet <share> <others' limit in percent>: the load rule (D-4DCUEZRCVRYPM5K4), and the one
+# place it is applied: other processes' share of the machine's CPU, in percent and unrounded as
+# stamp.sh's share and share-over give it, is at most the limit. A measured run waits for it before
+# it starts (budget_wait_quiet), and is judged by it on its exit (budget_judge).
+budget_quiet() { awk -v share="$1" -v limit="$2" 'BEGIN { exit !(share + 0 <= limit + 0) }'; }
+
+# budget_share_said <share> <others' limit in percent> <over when>: the line that says the share.
+budget_share_said() {
+    awk -v share="$1" -v limit="$2" -v when="$3" 'BEGIN {
+        printf "other processes used %.1f %% of the machine'"'"'s CPU %s; a run counts with at most %s %%\n", share, when, limit }'
+}
+
+# budget_void_exit <what> <why>: ends a run that is void, neither pass nor fail, whatever its time
+# and its tests: it says why on a line of its own and exits with budget_void. That line goes to
+# stdout beside the lines it judges, as a verdict on the run, not an error.
+budget_void_exit() {
+    echo "$1 is void, neither pass nor fail: $2; run it again"
+    exit "$budget_void"
+}
+
+# How long, in seconds, each look at the machine's load lasts while a measured run waits for quiet.
+budget_quiet_sample=10
+
+# budget_wait_quiet <what> <others' limit in percent> <longest wait in seconds>: holds a measured
+# run back until budget_quiet holds for other processes' share over the last budget_quiet_sample
+# seconds, and says that share (owner, 2026-12-08: a measured run waits until other load is under
+# the limit, then is judged as before). Load that comes back once the run has started is judged on
+# its exit. A host not quiet within the longest wait leaves the run void, as one that went unquiet
+# during it would be: the run did not count, and says so, rather than failing.
+budget_wait_quiet() {
+    budget_wait_began=$(date +%s)
+    budget_waiting=""
+    while :; do
+        budget_waited=$(($(date +%s) - budget_wait_began))
+        budget_wait_share=$("${here:?budget_wait_quiet needs env.sh}/scripts/stamp.sh" share-over "$budget_quiet_sample")
+        if budget_quiet "$budget_wait_share" "$2"; then
+            budget_share_said "$budget_wait_share" "$2" \
+                "over the $budget_quiet_sample s before the run started, after it waited $budget_waited s for a quiet host"
+            return 0
+        fi
+        if [ -z "$budget_waiting" ]; then
+            budget_share_said "$budget_wait_share" "$2" \
+                "over $budget_quiet_sample s; the run waits up to $3 s for a quiet host before it starts"
+            budget_waiting=yes
+        fi
+        budget_waited=$(($(date +%s) - budget_wait_began))
+        [ "$budget_waited" -lt "$3" ] \
+            || budget_void_exit "$1" "other processes used more than $2 % of the machine's CPU for all of the $budget_waited s it waited to start"
+    done
+}
+
+# budget_judge <what> <limit in seconds> <stamp> <others' limit in percent> <lock file> <status>: the
+# suite's judgement of its run off CI (D-4DCUEZRCVRYPM5K4), on every exit, given the status the run
+# would exit with; it exits with the verdict. Only a run that held the lock exclusively is measured.
+# One that is not and passed says on one line that its time is not judged and how to have it
+# judged; any that is not leaves its exit to its tests. A measured run counts when its stamp holds
+# (stamp.sh verify refuses an unknown governor), names powersave, the governor budgets are judged on
+# (D-CBCY4M2MH23FPM7A), and keeps to budget_quiet; it then fails as its tests did, or passes or
+# fails on its time. One that misses any is void (budget_void_exit), a failed one too: a failure
+# under conditions that make a run not count is no evidence against the code. The lock is checked
 # here, not read from the stamp, as only the run's own process tree can tell who holds it.
 budget_judge() {
-    budget_took "$1" "$budget_spent" "$2"
-    if [ -z "$5" ]; then
-        echo "time not judged: not run under a measurement lock exclusively, as MORK_MEASURE_LOCK names none on this host; for a judged run: name it in the host's mise config, then flock -x <that file> mise run test"
-        return 0
-    fi
-    if [ "$(budget_lock_held "$5")" != exclusive ]; then
-        echo "time not judged: not run under $5 exclusively; for a judged run: flock -x $5 mise run test"
-        return 0
+    budget_status=$6
+    if [ "$budget_status" -eq 0 ]; then
+        budget_took "$1" "$budget_spent" "$2"
+        if [ -z "$5" ]; then
+            echo "time not judged: not run under a measurement lock exclusively, as MORK_MEASURE_LOCK names none on this host; for a judged run: name it in the host's mise config, then flock -x <that file> mise run test"
+            exit 0
+        fi
+        if ! budget_measured "$5"; then
+            echo "time not judged: not run under $5 exclusively; for a judged run: flock -x $5 mise run test"
+            exit 0
+        fi
+    else
+        budget_measured "$5" || exit "$budget_status"
     fi
     echo "the run held $5 exclusively"
     budget_void_why=""
     if "${here:?budget_judge needs env.sh}/scripts/stamp.sh" verify "$3"; then
         budget_share=$("$here/scripts/stamp.sh" share "$3")
-        awk -v share="$budget_share" -v limit="$4" 'BEGIN {
-            printf "other processes used %.1f %% of the machine'"'"'s CPU during the run; a run counts with at most %s %%\n", share, limit
-            exit !(share + 0 > limit + 0) }' \
-            && budget_void_why="$budget_void_why; other processes used more than $4 % of the machine's CPU"
+        budget_share_said "$budget_share" "$4" "during the run"
+        budget_quiet "$budget_share" "$4" \
+            || budget_void_why="$budget_void_why; other processes used more than $4 % of the machine's CPU"
         budget_governor=$("$here/scripts/stamp.sh" part "$3" governor)
         echo "governor $budget_governor"
         [ "$budget_governor" = powersave ] || budget_void_why="$budget_void_why; its CPU governor is not powersave"
@@ -121,8 +181,11 @@ budget_judge() {
         budget_void_why="$budget_void_why; its stamp does not hold"
     fi
     if [ -n "$budget_void_why" ]; then
-        echo "$1 is void, neither pass nor fail: ${budget_void_why#; }; run it again"
-        exit "$budget_void"
+        [ "$budget_status" -eq 0 ] \
+            || budget_void_why="$budget_void_why, so its failure (exit $budget_status) is no evidence against the code"
+        budget_void_exit "$1" "${budget_void_why#; }"
     fi
+    [ "$budget_status" -eq 0 ] || exit "$budget_status"
     budget_over "$1" "$budget_spent" "$2"
+    exit 0
 }

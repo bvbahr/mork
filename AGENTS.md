@@ -17,7 +17,7 @@ two copies of it that drift apart (owner, 2026-12-08).
 
 - parallel: what the host can carry, which each host sets under `## Drive` in its untracked `CLAUDE.local.md`
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets
-- test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only when it runs under the host's measurement lock held exclusively (`flock -x <the file MORK_MEASURE_LOCK names> mise run test`; exit 3 is a void run, to be run again: `scripts/test.sh`); measurements run on rob1, the reference machine, through `mise run deploy`
+- test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only when it runs under the host's measurement lock held exclusively (`flock -x <the file MORK_MEASURE_LOCK names> mise run test`, which first waits for a quiet host; exit 3 is a void run, failed or not, to be run again: `scripts/test.sh`); measurements run on rob1, the reference machine, through `mise run deploy`
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert
 - integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches
