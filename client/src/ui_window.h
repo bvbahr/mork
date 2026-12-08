@@ -28,10 +28,11 @@ typedef struct UiWindow {
     /* Whether the player asked to see the known server: what their known servers say of the server
        whose key changed, in place of the screen that told them so. */
     bool known_server_shown;
-    /* Why the core did not start, which is shown in place of any visit, and the player's folder,
-       once ui_window_show_not_started says so. */
+    /* Why the core did not start, which is shown in place of any visit, in the content's words for
+       it, and the player's folder, once ui_window_show_not_started says so. */
     bool not_started;
     HostFailure start_failure;
+    const MorkText *start_failure_texts;
     const char *player_folder;
     /* The last frame's: where its buttons were, whether the player's input is the UI's, the
        revision of the view model its list showed, and whether the script was stopped. */
@@ -57,8 +58,10 @@ typedef struct UiWindow {
 bool ui_window_open(UiWindow *ui, const Options *options);
 
 /* Shows why the core did not start, for good, in place of any visit: the player can only quit.
-   `player_folder` is the one whose key the core was given, and must outlive the window. */
-void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const char *player_folder);
+   `start_failure_texts` are the settings' words for each failure, and `player_folder` the folder
+   whose key the core was given; both must outlive the window. */
+void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const MorkText *start_failure_texts,
+                                const char *player_folder);
 
 /* Gives the UI the player's input while it shows a button the player can press; true when it took
    `event`, which the rest of the client then leaves alone. */
