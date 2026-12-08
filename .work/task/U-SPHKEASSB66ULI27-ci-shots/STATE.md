@@ -77,3 +77,4 @@ Review, then merge by the lead.
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
+- 2026-12-08 merged origin/main (91a8fed): MORK_API_VERSION set to 20, main's 19 plus this branch's field; doll-close's header takes main's gait wording

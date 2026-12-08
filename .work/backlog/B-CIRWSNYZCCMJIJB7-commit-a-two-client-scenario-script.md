@@ -9,3 +9,4 @@ The owner's two-client check was run by hand; a script makes it repeatable on ro
 
 ## Notes
 The check was two windowed clients on one server, each seeing the other's player walk. Add it to bundle-run.sh's list beside frame.sh (D-ZPKOLVF6FK4D3ZIK): one server, two windowed clients on the real display, each client's log showing the other as a remote actor.
+- Also the scripted-walker and windowed-watcher shot for avatar steps 3 and 7 (task/locomotion's Harvest, overarching review 4): a scripted walker drives a player while a windowed client watches and shoots viewpoints; software-drawn on CI once task/ci-shots lands.

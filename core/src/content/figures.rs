@@ -1,12 +1,12 @@
 //! Client-only doll presentation. Before authoritative posing reads selection, this must become
-//! peer-shared and identity-covered (D-BRIC); Local selection must never influence gameplay.
+//! peer-shared and identity-covered (D-BRIC4XEFD4VCJ7SO); Local selection must never influence gameplay.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::Deserialize;
 
-use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, entry_key};
+use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, entry_key, within};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +18,50 @@ pub struct FiguresContent {
 #[serde(deny_unknown_fields)]
 pub struct FigureContent {
     pub clips: RoleMap,
+    pub airborne: AirborneContent,
+    pub lower_body: LowerBodyContent,
+}
+
+/// The most a cross-fade may take: past it a jump has landed before its pose has arrived.
+pub const MAX_FADE_MS: u32 = 2000;
+/// The most the lower body may turn from the facing, in degrees: past a quarter turn the legs would face away
+/// from travel that the reverse already plays backwards (`table`, the doll's lower-body turn).
+pub const MAX_LOWER_BODY_YAW_LIMIT_DEGREES: u32 = 90;
+/// The fastest the lower body may turn, in degrees a second: a whole turn in a tenth of a second is a snap.
+pub const MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND: u32 = 3600;
+
+/// How the doll leaves the ground and comes back: its ground pose fades over `fade_ms` to the rising or falling
+/// role's clip, or to the idle where the role holds, and on landing fades back out of the landing role's.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AirborneContent {
+    pub fade_ms: u32,
+}
+
+/// How the legs follow travel that is not along the facing, a limited and rate-bounded turn as a mob's look is: the
+/// lower body turns toward it, at most `yaw_limit_degrees` and at `turn_rate_degrees_per_second`, and
+/// `counter_bone`, a child of the rig's root, turns back so the upper body keeps the facing. Travel behind the facing
+/// plays the gait backwards. Asset resolution checks the bone and that its twist allows `yaw_limit_degrees`
+/// (`doll::read_lower_body`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LowerBodyContent {
+    pub counter_bone: String,
+    pub yaw_limit_degrees: u32,
+    pub turn_rate_degrees_per_second: u32,
+}
+
+impl FigureContent {
+    fn validate(&self) -> Result<(), String> {
+        self.clips.validate()?;
+        within("airborne.fade_ms", self.airborne.fade_ms, MAX_FADE_MS)?;
+        within("lower_body.yaw_limit_degrees", self.lower_body.yaw_limit_degrees, MAX_LOWER_BODY_YAW_LIMIT_DEGREES)?;
+        within(
+            "lower_body.turn_rate_degrees_per_second",
+            self.lower_body.turn_rate_degrees_per_second,
+            MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND,
+        )
+    }
 }
 
 impl Content for FiguresContent {
@@ -30,7 +74,7 @@ impl Content for FiguresContent {
         }
         for (key, figure) in &self.kinds {
             entry_key("figure kind", key)?;
-            figure.clips.validate().map_err(|why| format!("figure kind {key}: {why}"))?;
+            figure.validate().map_err(|why| format!("figure kind {key}: {why}"))?;
         }
         Ok(())
     }
@@ -84,7 +128,8 @@ impl TryFrom<String> for ClipName {
     }
 }
 
-/// Explicitly play a clip or hold the gait pose; a missing airborne clip is not a fallback.
+/// Explicitly play a clip, or hold: the gait phase holds and the pose fades to the idle; a missing airborne clip is
+/// not a fallback.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "String")]
 pub enum Airborne {
@@ -113,8 +158,8 @@ impl TryFrom<String> for Airborne {
 }
 
 /// The core owns these supported roles; content selects their clips. Asset resolution validates
-/// rig/kind/metadata and strictly increasing gait speeds. Unique resolved names bound selection
-/// by the available asset clips, without an arbitrary extra gait-count limit.
+/// rig/kind/metadata, strictly increasing gait speeds of one cycle each and airborne clips that play once. Unique
+/// resolved names bound selection by the available asset clips, without an arbitrary extra gait-count limit.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RoleMap {
@@ -152,7 +197,10 @@ mod tests {
             "idle": "motion/idle", "gaits": ["motion/walk", "motion/run"],
             "rising": "hold", "falling": "hold", "landing": "hold",
             "breaking": "motion/strike", "placing": "motion/strike"
-        }}}})
+        },
+        "airborne": {"fade_ms": 150},
+        "lower_body": {"counter_bone": "spine", "yaw_limit_degrees": 60, "turn_rate_degrees_per_second": 360}
+        }}})
     }
 
     #[test]
@@ -173,6 +221,23 @@ mod tests {
         let mut unknown = value;
         unknown["kinds"]["test:player"]["future_field"] = json!(1);
         assert!(FiguresContent::parse(&unknown.to_string()).is_err());
+    }
+
+    #[test]
+    fn locomotion_tuning_is_held_to_what_the_layers_can_play() {
+        for (field, key, bad) in [
+            ("airborne", "fade_ms", 0),
+            ("airborne", "fade_ms", MAX_FADE_MS + 1),
+            ("lower_body", "yaw_limit_degrees", 0),
+            ("lower_body", "yaw_limit_degrees", MAX_LOWER_BODY_YAW_LIMIT_DEGREES + 1),
+            ("lower_body", "turn_rate_degrees_per_second", 0),
+            ("lower_body", "turn_rate_degrees_per_second", MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND + 1),
+        ] {
+            let mut value = figures();
+            value["kinds"]["test:player"][field][key] = json!(bad);
+            let error = FiguresContent::parse(&value.to_string()).expect_err("out of bounds");
+            assert!(error.contains(key), "{error}");
+        }
     }
 
     #[test]

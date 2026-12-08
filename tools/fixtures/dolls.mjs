@@ -1,8 +1,8 @@
-// The doll cases (slice/avatar, task doll-load step 8): each doll a kind is drawn as, posed by skelly-assets' own doll
+// The doll cases (slice/avatar, task doll-load): each doll a kind is drawn as, posed by skelly-assets' own doll
 // kinematics (site/kinematics.mjs, boneTransforms) from the release's rig and motions files, the files the core loads.
 // They hold what does not hang on which clip plays a role: the rig at rest, every stance's base with its oscillators
-// over it, and the eye, at rest and standing in each stance's base. A clip a role plays is the role map's, which
-// doll-load step 7 settles; its cases come with it.
+// over it, and the eye, at rest and standing in each stance's base. A clip a role plays is content's (figures.json); no
+// reference picks it, so mork's own tests hold it (core/tests/doll_gaits.rs, D-BRIC4XEFD4VCJ7SO).
 
 import fs from 'node:fs';
 import path from 'node:path';

@@ -54,8 +54,8 @@ fn the_shipped_kinds_resolve_to_their_files_in_their_pack() {
                 assert_eq!(mob.name, model.name);
                 vec![&mob.body, &mob.clips, &mob.mesh]
             }
-            KindFiles::Doll { kind, files, roles, .. } => {
-                assert_eq!((files.name.as_str(), roles), (model.name.as_str(), &figures.kinds[kind].clips));
+            KindFiles::Doll { kind, files, figure, .. } => {
+                assert_eq!((files.name.as_str(), figure), (model.name.as_str(), &figures.kinds[kind]));
                 vec![&files.rig]
             }
         };

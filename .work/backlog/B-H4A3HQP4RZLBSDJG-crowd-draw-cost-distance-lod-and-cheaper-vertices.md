@@ -9,3 +9,4 @@ On rob1 the crowd of 300 humanoids takes 5.6 ms of GPU time, triangle-bound: 733
 
 ## Notes
 perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-actor frustum culling, packed 12–16 byte vertices, yaw baked into bone matrices, two texels per bone. Measure each on rob1 (D-BRIC4XEFD4VCJ7SO).
+- Overarching review 4 (F8), 2026-12-08: the crowd baseline has moved. crowd.c picks kinds uniformly, so a third of the 300 is now the player doll at 14,914 triangles against the bogling's 2,060 and the gorehorn's 2,814: about 1.98M triangles, some 2.7 times the 733k of the 5.6 ms baseline. task/doll-mesh's rob1 run read gpu-actors p50 about 23 ms; it is a new stress baseline, not a regression against the old one (B-RETNLXFQNLMZ63M3 restores a mobs-only comparison).

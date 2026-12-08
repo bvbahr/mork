@@ -7,7 +7,7 @@ set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 runs="bench frame frame-unsynced crowd doll-close dig ui-screen shot client-test world"
-# doll-close is evidence of the doll's assembly, not a measurement.
+# doll-close is evidence of the doll's assembly and gait, not a measurement.
 measurements="bench frame frame-unsynced crowd dig ui-screen shot world"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in

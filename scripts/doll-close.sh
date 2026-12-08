@@ -1,6 +1,7 @@
 #!/bin/sh
-# Close assembly evidence from the existing crowd renderer, not a gameplay or budget scenario: its
-# content set (content/sets/doll-close.jsonnet) makes the crowd one actor of the player's kind.
+# Close assembly and gait evidence from the existing crowd renderer, not a gameplay or budget
+# scenario: its content set (content/sets/doll-close.jsonnet) makes the crowd one actor of the
+# player's kind, walking as the crowd drives it.
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"

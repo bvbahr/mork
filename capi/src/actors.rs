@@ -11,6 +11,8 @@
 use std::path::Path;
 
 use mork_core::actors::arena::Arena;
+#[cfg(feature = "test-inputs")]
+use mork_core::actors::compose::ActorInput;
 use mork_core::actors::manifest::KindFiles;
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::motion::Motion;
@@ -291,6 +293,15 @@ impl Actors {
 
     pub fn view(&self) -> Result<MorkActorsView, MorkResult> {
         self.table.as_ref().map(Table::view).ok_or(MorkResult::BadState)
+    }
+
+    /// What the last pump composed the actor drawn at `row` from, as the view's rows are ordered: how a
+    /// scripted client watches a figure's state, which the C API does not carry.
+    #[cfg(feature = "test-inputs")]
+    pub fn input_at(&self, row: usize) -> Result<ActorInput, MorkResult> {
+        let (Some(held), Some(table)) = (&self.content, &self.table) else { return Err(MorkResult::BadState) };
+        let handle = *table.row_handles().get(row).ok_or(MorkResult::BadArgument)?;
+        table.input_of(&held.rigs, handle).map_err(MorkResult::from)
     }
 
     fn with_table(&mut self, call: impl FnOnce(&mut Table<'static>) -> Result<(), ActorError>) -> MorkResult {

@@ -13,6 +13,12 @@
         breaking: 'doll_melee/unarmed_strike_jab',
         placing: 'doll_melee/unarmed_strike_jab',
       },
+      // The airborne roles hold, so a jump fades into the idle and a landing out of it; 150 ms reads as a
+      // settle, not a snap.
+      airborne: { fade_ms: 150 },
+      // The rig's spine twists 80 degrees either way; the hips take 60 of a sideways move and the spine
+      // gives them back, so the chest keeps the facing.
+      lower_body: { counter_bone: 'spine', yaw_limit_degrees: 60, turn_rate_degrees_per_second: 360 },
     },
   },
   actors: {

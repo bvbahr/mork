@@ -43,6 +43,10 @@ TEST_BUDGET_SECONDS = "120"
 # The most of the machine's CPU, in percent, that other processes may use during such a run for its
 # time to count; above it the run is void (D-4DCUEZRCVRYPM5K4, test.sh).
 TEST_OTHERS_PERCENT = "7"
+# The longest such a run waits, in seconds, for other processes to use at most that share before it
+# starts, and so the longest it may hold the measurement lock exclusively without measuring; a host
+# not quiet by then leaves the run void (D-4DCUEZRCVRYPM5K4, test.sh).
+TEST_QUIET_WAIT_SECONDS = "3600"
 # The suite's on CI, which runs the software-drawn steps but leaves them out of this, as a runner's
 # speed swings them most (test.sh).
 CI_TEST_BUDGET_SECONDS = "105"

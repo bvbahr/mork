@@ -23,10 +23,10 @@ In: the tasks of DESIGN.md, in order (PLAN.md): 0 datagram ceiling (done), 1 dol
 Out: dressing (a later slice), mouse look, third-person view, the downlink budget (B-2A7BOWBMRMBGMAOP).
 
 ## Context & constraints
-- Slice/content is on main: each kind's entry holds its habitus and its model, `pack/name`, both tuning (D-X2RP3UPR2HQ62XAI, `core/src/content/{actors,habitus}.rs`); the player kind is `content/packs/mork.body.libsonnet`'s, drawn as the shambler, eye height 1.6.
-- The core resolves mobs and dolls through the pinned manifest and loads/assembles the player doll (D-L5Z3CAXLHO5IQNRE). The remaining loader work is the approved typed clip-selection source; remaining playback is locomotion and later layers (DESIGN sections 1–3).
+- Slice/content is on main: each kind's entry holds its habitus and its model, `pack/name`, both tuning (D-X2RP3UPR2HQ62XAI, `core/src/content/{actors,habitus}.rs`); the player kind is `content/packs/mork.body.libsonnet`'s, drawn as the doll, its eye height checked against the doll's at load.
+- The core resolves mobs and dolls through the pinned manifest and loads/assembles the player doll (D-L5Z3CAXLHO5IQNRE). Clip selection is typed per-kind content (figures.json); locomotion is on main; pitch, action and first person remain.
 - Must stay true: one table and one instanced draw per kind (D-BRIC4XEFD4VCJ7SO, L-DKE6PW55RUZ5O5UH); state not events on the wire (D-X64KZJS6PXJEYSZI); the C client never parses content; the suite under its budget.
-- Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m box and accept head clipping under a ceiling; the slice may close on interim motions; measurements wait for low outside load and retain the existing validity checks. Doll-clips remains open: the owner asked whether there is hidden tech debt, without selecting a map source; investigate before asking for the decision.
+- Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m box and accept head clipping under a ceiling; the slice may close on interim motions; measurements wait for low outside load and retain the existing validity checks.
 - Resources: skelly-assets v0.16.0 (the pin) and issues 497-499 asked of it; skelly's first-person body as prior art; rob1 for measurement.
 
 ### Origin
@@ -64,12 +64,11 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [x] decision: D-BRIC4XEFD4VCJ7SO amended for the doll's clips (owner approved typed per-kind content on the avatar-inline sheet)
-- [ ] decision: D-BRIC4XEFD4VCJ7SO's fixture line, if task 1 finds no reference that poses the doll
 - [ ] decision: D-X64KZJS6PXJEYSZI gains the consequence that an actor's last build travels as state, its kind and age in ticks, not as an event (task 5)
-- [ ] decision: a kind's model is resolved in the pinned release manifest, as a mob or a doll, and mork no longer copies skelly-assets' layout (task 1)
-- [ ] decision: a kind drawn as a doll whose eye height is more than 1 cm from the doll's standing eye fails at load (task 2)
-- [ ] decision: D-L5Z3CAXLHO5IQNRE gains refs to the doll reader and assembler once they exist (tasks 1-2)
-- [x] backlog: the crowd's direct actor calls (`mork_core_actor_set_locomotion`, `_start_attack`, `_start_flinch`, `_set_head_yaw`) leave the public header once the server drives mobs (slice 12); due before task 3 merges → B-TMKXP2T44GQ4IJ27
+- [x] decision: a kind's model is resolved in the pinned release manifest, as a mob or a doll, and mork no longer copies skelly-assets' layout (task 1) → D-KRHM3ETE3FE6CWUA
+- [x] decision: a kind drawn as a doll whose eye height is more than 1 cm from the doll's standing eye fails at load (task 2) → a consequence on D-2A5WZM4ZFZPHHUAU
+- [x] decision: D-L5Z3CAXLHO5IQNRE gains refs to the doll reader and assembler once they exist (tasks 1-2) → refs added
+- [x] backlog: the crowd's direct actor calls (`mork_core_actor_set_motion`, `_start_attack`, `_start_flinch`, `_set_head_yaw`) leave the public header once the server drives mobs (slice 12); due before task 3 merges → B-TMKXP2T44GQ4IJ27
 - [x] backlog: hide the own head and neck in the eye pass only, not every pass, once slice 10's flashlight casts shadows from the eye → B-ZOND2E2NNMDZ3CSW
 - [ ] perf: open until task 7
 
@@ -79,3 +78,4 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 - 2026-12-08 phase initialize → execute
 - 2026-12-08 overarching review 3 (R3-B9, R3-D1, R3-D3): task 1 runs as task/doll-load, each task a child unit on its own branch; Next cleared, the owner's open calls under Context; the superseded datagram figures marked; harvest backlog ticked (B-TMKX, B-ZOND)
 - 2026-12-08 owner's overarching-2 calls in DESIGN.md's settled list: the 1.8 m box kept, the clip accepted; the slice closes on the interim jump and place motions (criterion 2 says so); doll-clips stays open. The base set, not the shipped one, in prose (D-WBK5FRXWG7ZVCJJW)
+- 2026-12-08 overarching review 4: Context brought up to main (the player drawn as the doll, figures.json, locomotion merged); doll-clips settled by the owner's typed-content approval; harvest decisions recorded (D-KRHM3ETE3FE6CWUA, D-2A5WZM4ZFZPHHUAU, D-L5Z3CAXLHO5IQNRE), the D-BRIC fixture line dropped (the reference poses the doll's primitives)

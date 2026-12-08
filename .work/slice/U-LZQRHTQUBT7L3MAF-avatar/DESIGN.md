@@ -21,7 +21,8 @@ slice closes on the interim jump and place motions of section 1 (criterion 2); m
 fall under the limit before they start, then judge as now.
 
 Settled, avatar-inline sheet (2026-12-08): typed per-kind clip content and the scoped D-BRIC amendment after
-sol-6 review. The standing crowd shot needs a closer isolated replacement; it is not assembly acceptance.
+sol-6 review. The closer shot is delivered; the assembly judgement is on the standing-close sheet (answered: changes,
+proportions against the terrain; doll-mesh follows it up).
 
 ## 0. What the player doll is, and what that means for the core
 
@@ -93,7 +94,6 @@ hardcoded production map. Do not duplicate asset frames, speeds or strides, or i
 The schema must reject unknown/missing entries and roles; resolution must check selected names, rigs and clip kinds.
 Gaits must be nonempty, bounded by the playback mechanism, unique, and strictly ordered by distinct positive speeds;
 positive stride and looping metadata come from the assets. Parsing and cross-file resolution need failure tests.
-These are implementation requirements, not a claim that today's loader enforces all of them.
 
 D-BRIC retains reference role selection for mobs and permits validated per-kind content selection for dolls.
 Primitive doll fixtures remain; mob fixtures do not prove doll selection or playback orchestration, which need
@@ -127,21 +127,24 @@ pitch.**
 - Prediction: the derivation takes a state and an action, so slice 8 feeds it the predicted own state, slice 9 a
   locally started action. This slice already starts the **own** action at the click (the build the walk hands the
   server) and ignores the server's echo for the own actor; a denied build still plays its swing, intended.
-- One rule for every actor (D-PEN2IMC2LDAPWBO2): the derived motion is kind-independent and **replaces**
-  `table::Locomotion` as the table's per-actor input; `compose::ActorInput` is reshaped to take it rather than a
-  second input type being added. Each figure maps it to clips. The crowd's direct calls (`set_locomotion`,
+- One rule for every actor (D-PEN2IMC2LDAPWBO2): the derived motion (`actors::motion::Motion`) is kind-independent
+  and is the table's per-actor input, replacing the table's former `Locomotion`; `compose::ActorInput` is reshaped
+  rather than a second input type being added: what every figure reads (`CommonInput`) and a figure's own
+  (`FigureInput::{Mob, Doll}`). Each figure maps it to clips. The crowd's direct calls (`mork_core_actor_set_motion`,
   `start_attack`, `start_flinch`, `set_head_yaw`, through `client/src/crowd.c`) leave the public header once the
   server drives mobs (slice 12): a backlog item before task 3 merges (in the Harvest).
 
 ## 3. Clip playback in the composer
 
 - **One table, a figure variant.** The table's `Actor` (`core/src/actors/table.rs`) keeps the shared fields (position,
-  derived motion, clocks) and a fixed-size figure state, a variant per figure (mob: stance, attack, flinch, head yaw;
-  doll: gait phase, action, blends). Rows must be grouped by kind in one view (L-DKE6PW55RUZ5O5UH) and the variant is
+  derived motion, clocks) and a fixed-size figure state, a variant per figure (mob: gait phase, stance, attack, flinch,
+  head yaw; doll: gait phase, support stage, airborne fade, lower-body turn, reverse, later the action). Rows must be grouped by kind in one view (L-DKE6PW55RUZ5O5UH) and the variant is
   fixed size; a second mechanism table would split one view's rows across two tables. Revisit if figures multiply.
 - **Doll layers, in order:** idle (oscillators) → gaits blended by speed between the two nearest by their own
   `speedMetresPerSecond`, phase-synchronised on one normalised gait phase advanced by distance over the blended stride
-  (at `walk_speed` 5 the player is always on the run) → airborne hold → **action layer** (strike frames on the bone
+  (at `walk_speed` 5 the player is always on the run) → airborne hold (off the ground the phase holds and one weight
+  fades the pose over `figures.json`'s `airborne.fade_ms` to the support stage's role, rising, falling or landing,
+  or the idle where it holds) → lower-body turn (below) → **action layer** (strike frames on the bone
   subtree `figures.json` names, `spine`, cross-faded in and out, so legs keep walking) → **pitch layer** (pitch shared
   over spine, neck and head by content shares, clamped to joint limits as `layers::apply_head_yaw` clamps; an action
   adds the residual pitch at the striking shoulder so the fist meets the aim line at the hit). The mob's head yaw stays
@@ -165,10 +168,10 @@ pitch.**
   eye is the bust's anchors, `eye_left`/`eye_right` in `things/player_bust.model.json`: [±0.036, 0.870, 0.102] in the
   bust frame, so standing 0.838 + 0.870 = **1.708 m**, 0.097 m ahead of the head joint. The core reads the midpoint of
   those anchors, seated on the head bone at rest; skelly-assets 499 asks for the eye in the rig export.
-- **Eye height: 1.708 m (owner).** It lands in `content/packs/mork.body.libsonnet`, the player kind's
-  `habitus.eye_height`, 1.6 → 1.708, in task 2's commit that draws the player kind as the doll (`model:
-  'skelly.body/player'`), together with its check. Not sooner: the value is the doll's, and a number copied from it
-  with nothing holding the two together is the drift PILLARS forbids. The test set's player
+- **Eye height: 1.708 m (owner).** It is in `content/packs/mork.body.libsonnet`, the player kind's
+  `habitus.eye_height`, set from 1.6 by task 2's commit that draws the player kind as the doll (`model:
+  'skelly.body/player'`), together with its check. The value is the doll's, and the check holds the two together: a
+  number copied from it with nothing holding them is the drift PILLARS forbids. The test set's player
   (`content/packs/mork.test.libsonnet`) keeps 1.6: it is drawn as the shambler, and tuning the base set moves no
   pinned test (D-4YGMDV6C6WHJW46H). What follows from the change: the camera (`camera_on_player` with
   `MorkSettings::habitus`), the reach measured from the eyes on both peers (`core/src/build.rs`), the full digest
@@ -203,8 +206,13 @@ pitch.**
   do (pelvis, spine; spine flex to 60°, neck 40°, head 30°), and the horizontal anchor moves the hips back under the
   eye, so the chest falls behind the eye and the feet come into view.
 - **Yaw:** the body faces the facing (the own body takes the first-person eye's yaw this frame). Moving sideways turns
-  the lower body toward travel within the spine's twist (content cap, e.g. 60°), the spine counter-turning; moving
-  backward plays the gait in reverse. No turn-in-place dead zone.
+  the lower body toward travel within the spine's twist, the spine counter-turning; moving backward plays the gait in
+  reverse. No turn-in-place dead zone. The turn is the root bone's, about the vertical through its head, and the
+  counter bone (`figures.json`'s `lower_body.counter_bone`, a child of the root) turns back by as much, so the body
+  above keeps the facing; it is limited and rate-bounded as the mob's look is: `lower_body.yaw_limit_degrees` (60 for
+  the player, checked at load against the counter bone's twist) and `lower_body.turn_rate_degrees_per_second`. The
+  gait reverses past a quarter turn between travel and facing by `REVERSE_SLACK` (10°, `table.rs`) either way, so
+  the wire's quantised yaw cannot flicker it; a stop forgets it.
 - **Near plane.** A view corner lies `near·√(1 + tan²(fovy/2)(1 + aspect²))` from the eye: 0.174 m at `near_m` 0.1,
   70°, 16:9 (`content/local/view.libsonnet`). A core test sweeps pitch -90°..90° × every mapped clip's phases,
   including the strike's guard frames, at the base set's fov and the widest aspect the test names, and asserts no
@@ -247,7 +255,8 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
    reference found; rig, eye and mapped clips resolved; every fault an error at load.
 2. **doll-mesh:** the assembler; the player kind drawn as the idle doll; eye height, box height, the load check;
    crowd bench and load time measured.
-3. **locomotion:** the derived motion replaces `Locomotion`; gaits, airborne hold, lower-body turn, reverse.
+3. **locomotion:** the derived motion (`actors::motion::Motion`) replaces the table's `Locomotion`; gaits, airborne
+   hold, lower-body turn, reverse.
 4. **pitch:** `pitch` on the wire and the pitch layer.
 5. **action:** the server's build state, the wire record, the protocol bump, the action layer.
 6. **first-person:** own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
@@ -257,7 +266,6 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 
 - The assembler reads thing-format GLBs (node chains, mirrored sites, materials), new to mork; seat errors are
   subtle. The bind-box check and shots catch them.
-- No reference may pose the doll; then its path rests on mork's own tests.
 - Reading the manifest at content load costs load time; it is parsed once, for the fields a kind needs.
 - Missing clips leave jump and place weak until skelly-assets ships them.
 - `walk_speed` 5 m/s is faster than the run is drawn for (4 m/s): feet stay planted but the cadence is quick.
@@ -265,8 +273,8 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 
 ## For the owner
 
-Clip selection is approved as typed content (section 1). Provide the requested closer isolated standing-doll shot;
-assembly judgement remains open.
+Clip selection is approved as typed content (section 1). The closer shot is delivered; the assembly judgement is on
+the standing-close sheet (answered: changes, proportions against the terrain; doll-mesh follows it up).
 The box stays 1.8 m and criterion 2 permits interim motions, per the owner's overarching-2 answers.
 To judge in play (task 7): no head bob, cadence at 5 m/s, look-down lean, strafing legs; shots of first person (ahead,
 down, walking, digging, placing) and of another player idle, walking, running, airborne, digging, placing.

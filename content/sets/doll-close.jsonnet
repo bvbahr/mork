@@ -1,5 +1,5 @@
-// Assembly evidence only: a crowd of one, the base player doll, seen close up.
-// Its pose remains idle while the crowd moves/turns it; this is not grounded-gameplay evidence.
+// Assembly and gait evidence: a crowd of one, the base set's player doll, walking as the crowd drives
+// it, forward along its heading; this is not grounded-gameplay evidence.
 local base = import 'base.jsonnet';
 local overlay = import '../lib/overlay.libsonnet';
 

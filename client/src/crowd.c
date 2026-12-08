@@ -169,7 +169,7 @@ bool crowd_script(Crowd *crowd, float dt)
         const CrowdActor *actor = &crowd->actors[i];
         float heading = wrap_angle(actor->heading + actor->turn_rate * (float)next);
         uint8_t chasing = actor->attack_every > 0 ? 1 : 0;
-        if (!check(mork_core_actor_set_locomotion(core, actor->handle, actor->speed, heading, chasing), "a locomotion")) {
+        if (!check(mork_core_actor_set_motion(core, actor->handle, actor->speed, heading, chasing), "a motion")) {
             return false;
         }
         double from = now + actor->phase;

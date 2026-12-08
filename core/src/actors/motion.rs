@@ -4,8 +4,9 @@
 use crate::movement::{ActorState, heading_radians};
 
 /// The instantaneous support state. Landing transitions belong to the figure's playback state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Support {
+    #[default]
     Grounded,
     Rising,
     Falling,
