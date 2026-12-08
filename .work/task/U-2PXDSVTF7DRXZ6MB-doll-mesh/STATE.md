@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
 owner:
@@ -43,7 +44,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Integrate CI-green close-shot scenario and harvest the remaining findings, then await assembly judgement on standing-close.ask.json (standing-close-assembly). Formal further deploy measurements are blocked by localhost SSH authentication; do not call the direct visual capture a deploy measurement. Locomotion remains independently actionable.
+Await assembly judgement on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json (standing-close-assembly); requested evidence is delivered and capture scenario integrated. Harvest is accounted for. Formal further deploy measurements are blocked by localhost SSH authentication; direct visual capture is not a deploy measurement. Locomotion remains independently actionable.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -84,16 +85,11 @@ Integrate CI-green close-shot scenario and harvest the remaining findings, then 
 - Closer evidence captured from source 1eff1bd after GitHub CI 48130432720 passed (Linux/Windows). Deploy build succeeded but SSH localhost failed with permission denied; direct rob1 capture under the exclusive lock then produced isolated close/side PNGs using the same binaries. Visual evidence only: scripted idle pose above terrain, not grounded gameplay, gait proof or a valid deploy measurement. New owner sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json. Original avatar-inline sheet applied: clip source implemented and closer evidence delivered.
 
 ## Harvest
-- [ ] backlog: a walking doll slides in its idle until the gait layer (task 3); the crowd shows it.
-- [ ] learning: a thing GLB's part is its node's `extras.part`; it is seated by the bind's rest on the bone's head,
-  without the node's own translation, and a mirrored copy's rest scale is negative, so its winding reverses.
-- [ ] learning: the conformance fixtures follow the content's kinds, so a kind's model change moves them; the synthetic
-  mob's source is now built on its own.
-- [ ] perf: the shipped kinds take 2,660,672 bytes of the content block (the player doll's rig and clips 879,488; its
-  mesh about 1.49 MB, 29,828 vertices of 44 bytes and 44,742 indices), measured in 37 ms on the debug build; palette rows
-  grow from the mobs' 18 bones (216 floats) to the doll's 50 (600); the crowd's software run pumped 30 actors at p50 102 us (not a measurement:
-  rob1's runs are the owner's).
-- [ ] backlog: deploy accepted a stale .unpacked marker without the manifest or skelly.body and failed at client load; running the current asset unpack fixed the local inputs. Bundle preparation should validate/refresh the unpack layout, not merely test marker existence.
+- [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
+- [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
+- [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
+- [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
+- [x] backlog: layout-aware bundle preparation recorded as B-YJRF3UB7MTJKWC56. Localhost SSH authentication is a host prerequisite for further formal deploy measurements, not a code fallback to add.
 
 ## Log
 - 2026-12-08 initialized
