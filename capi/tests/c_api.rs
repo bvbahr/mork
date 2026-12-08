@@ -29,7 +29,9 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, WorldContent};
+use mork_core::content::{
+    ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, WorldContent,
+};
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
@@ -94,8 +96,7 @@ fn config() -> MorkConfig {
         local: announcement().content,
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
-        remote_blend_per_second: 12,
-        remote_carry_ms: 250,
+        remote_easing: MorkRemoteEasing { blend_per_second: 12, carry_ms: 250 },
         blocks: world().table(),
         worldgen: world().worldgen,
         pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,

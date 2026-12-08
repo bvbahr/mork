@@ -94,7 +94,8 @@ pub trait Content: DeserializeOwned {
     }
 }
 
-fn between(name: &str, value: u32, least: u32, most: u32) -> Result<(), String> {
+/// Fails with the reason when `value` is outside `least..=most`, whether a count or a measure.
+fn between<T: PartialOrd + std::fmt::Display>(name: &str, value: T, least: T, most: T) -> Result<(), String> {
     if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
 }
 
@@ -105,10 +106,10 @@ fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
 /// The longest key of a content entry, its pack and its name together.
 pub const MAX_KEY_BYTES: usize = 64;
 
-/// Whether `key` names an entry as `pack:name` (D-KXNRJ3JUHPPXMNEZ): a pack id of lowercase
-/// letters, digits, dots and dashes, and a name of lowercase letters, digits and underscores, so
-/// that keys sort alike everywhere and a pack id is a folder name.
-fn entry_key(what: &str, key: &str) -> Result<(), String> {
+/// Fails with the reason when `key` does not name an entry as `pack:name` (D-KXNRJ3JUHPPXMNEZ): a
+/// pack id of lowercase letters, digits, dots and dashes, and a name of lowercase letters, digits
+/// and underscores, so that keys sort alike everywhere and a pack id is a folder name.
+fn validate_entry_key(what: &str, key: &str) -> Result<(), String> {
     let pack_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-');
     let name_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
     let keyed = key.split_once(':').is_some_and(|(pack, name)| {
@@ -193,14 +194,14 @@ mod tests {
         let shipped = shipped();
         let table = ActorsContent::load(&shipped).expect("the shipped actors load").habitus_table();
         let server = ServerContent::load(&shipped).expect("the shipped server content loads");
-        assert!(table.check_for_tick(server.tick_hz).is_ok());
+        assert!(table.validate_against_tick(server.tick_hz).is_ok());
     }
 
     #[test]
     fn a_habitus_is_held_to_the_chunks_around_it_and_to_one_that_can_move() {
         let habitus = test_habitus();
-        assert!(habitus.check_for_tick(30).is_ok());
-        assert!(habitus.check_for_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
+        assert!(habitus.validate_against_tick(30).is_ok());
+        assert!(habitus.validate_against_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
         let towering = MorkHabitus { height: 3.0, ..habitus };
         assert!(towering.validate().is_ok());
         assert!(MorkHabitus { step_height: 2.0, ..habitus }.validate().is_err(), "a step is below the knees");

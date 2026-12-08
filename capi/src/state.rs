@@ -18,9 +18,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{
-    MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, check_pump_limits, check_remote_easing,
-};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, MorkRemoteEasing};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -48,7 +46,7 @@ use crate::timings::{MorkTiming, Timings};
 
 /// The version of what crosses the C API: any change to it, a record's layout, a constant or a
 /// type the header gives, bumps it, so that a client built against another gets an error at init.
-pub const MORK_API_VERSION: u32 = 20;
+pub const MORK_API_VERSION: u32 = 21;
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -77,9 +75,8 @@ pub struct MorkConfig {
     /// they trust. Read once, by init; the key itself never crosses the API.
     pub player_dir: *const c_char,
     /// How quickly the other players' actors close on where the server has them, and how long a
-    /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
-    pub remote_blend_per_second: u32,
-    pub remote_carry_ms: u32,
+    /// silent one is carried on at its last velocity; from `MorkSettings::remote_easing`.
+    pub remote_easing: MorkRemoteEasing,
     /// What each block id is (whether it stops light and actors, the light it makes) and how many
     /// ids the palette has, from `MorkSettings::blocks`; the content identity in `local` covers
     /// it, so it is the table of every world this client joins.
@@ -530,11 +527,14 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
         return Err(MorkResult::VersionMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
-    check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    let world_fault = config.blocks.fault().is_some() || config.worldgen.fault(&config.blocks).is_some();
-    if world_fault || check_pump_limits(&config.pump).is_err() || config.habitus.validate().is_err() {
-        return Err(MorkResult::BadArgument);
-    }
+    config
+        .remote_easing
+        .validate()
+        .and_then(|()| config.blocks.validate())
+        .and_then(|()| config.worldgen.validate(&config.blocks))
+        .and_then(|()| config.pump.validate())
+        .and_then(|()| config.habitus.validate())
+        .map_err(|_| MorkResult::BadArgument)?;
     if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
         return Err(MorkResult::BadArgument);
     }
@@ -626,7 +626,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
-            actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
+            actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             frame_tick: 0,
             timings,

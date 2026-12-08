@@ -61,7 +61,7 @@ fn advance(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, dt: f3
 #[test]
 fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
     with_tables(|rigs, a, b, kind| {
-        let easing = Easing::new(8, 200);
+        let easing = Easing::new(MorkRemoteEasing { blend_per_second: 8, carry_ms: 200 });
         let mut left = Remotes::new(2, easing);
         let mut right = Remotes::new(2, easing);
         let own = ActorWire { id: OWN, incarnation: 0, kind, state: ActorState::default() };
@@ -115,7 +115,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
 #[test]
 fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
     with_tables(|rigs, table, _, kind| {
-        let mut remotes = Remotes::new(2, Easing::new(8, 200));
+        let mut remotes = Remotes::new(2, Easing::new(MorkRemoteEasing { blend_per_second: 8, carry_ms: 200 }));
         let mut actor = ActorWire {
             id: 1,
             incarnation: 0,

@@ -474,8 +474,8 @@ impl Session {
     ) -> Result<NonNull<Session>, InitError> {
         let Some((layout, width)) = announcement
             .voxel_width()
-            .filter(|_| table.fault().is_none() && table.kinds == announcement.block_kinds)
-            .filter(|_| worldgen.fault(table).is_none())
+            .filter(|_| table.validate().is_ok() && table.kinds == announcement.block_kinds)
+            .filter(|_| worldgen.validate(table).is_ok())
             .and_then(|width| Some((layout(spec, width)?, width)))
         else {
             return Err(InitError::BadSpec);

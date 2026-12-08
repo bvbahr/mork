@@ -6,7 +6,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, entry_key, within};
+use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, validate_entry_key, within};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -73,7 +73,7 @@ impl Content for FiguresContent {
             return Err(format!("more than {MAX_ACTOR_KINDS} figure kinds"));
         }
         for (key, figure) in &self.kinds {
-            entry_key("figure kind", key)?;
+            validate_entry_key("figure kind", key)?;
             figure.validate().map_err(|why| format!("figure kind {key}: {why}"))?;
         }
         Ok(())

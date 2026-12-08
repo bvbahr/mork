@@ -8,7 +8,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     ActorsContent, BlocksContent, ClientContent, Content, ContentError, DeclineContent, MS_PER_SECOND, MorkHabitus,
-    MorkPumpLimits, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent, WorldContent,
+    MorkPumpLimits, MorkRemoteEasing, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent, WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::Decline;
@@ -131,9 +131,8 @@ pub struct MorkSettings {
     /// The room for other players' actors the session's table needs besides its own actors, for a
     /// client that draws them: the client adds it to `session.actors`.
     pub remote_actors: u32,
-    /// How the other players' actors follow the server: goes into `MorkConfig`.
-    pub remote_blend_per_second: u32,
-    pub remote_carry_ms: u32,
+    /// How the other players' actors follow the server: goes into `MorkConfig::remote_easing`.
+    pub remote_easing: MorkRemoteEasing,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
     /// The player's habitus: how it walks, and where its eyes are, which the camera looks out from.
@@ -319,8 +318,7 @@ impl MorkSettings {
             worker_threads: content.worker_threads,
             session: content.world.session(),
             remote_actors: content.world.remote_actors,
-            remote_blend_per_second: content.world.remote_blend_per_second,
-            remote_carry_ms: content.world.remote_carry_ms,
+            remote_easing: content.world.remote_easing,
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
