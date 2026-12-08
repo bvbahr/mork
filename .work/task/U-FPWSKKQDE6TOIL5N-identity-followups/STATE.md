@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MMOSMXR34JPKLIJE
 owner:
   - BR
@@ -42,6 +42,7 @@ Worker applies the owner's two calls, CI, merge; then finalize this task and sli
 - Should-fixes at 303fb80 (main merged as aaf8d35): not_started_frame honours only Quit; the reason as lines split at '; ' and at the line limit (ui_tree_line_fits), one REASON_CAPACITY in launch.h sizing START_REASON_BYTES; docs say core's words or the client's; HostFailure / start_failure / fail(), 'not started' everywhere, KNOWN_SERVERS_UNUSABLE/_ADVICE; address documented empty at the new stages and not rendered; window-ui.sh's ok line says what it checks; ui-test 452 checks incl. a 1012-byte folder. CI 47951526376 green, suite 112 s. Merged to main as c94010a (main had only records since 3e691bb, so the branch's run covers it).
 - Owner's calls 2026-12-08 (drive-calls/2026-12-08-startup-budget): unstarted-exit-status = nonzero (the windowed client exits nonzero after a not-started quit, as headless); startup-wording = content (each startup failure gets a kind and player wording in content, with advice where there is any; the C client names the kind, not the sentence).
 - Owner's calls applied at 1f885ec: the window client exits 1 after a not-started quit (window_main.c's header, window-ui.sh client_ending); startup failure kinds key-unusable, no-memory, config-refused, core-not-started (StartFailure, MorkStartFailure, compile-time assert) with player wording in content/start_failures.json loaded like refusals.json (MorkText, MORK_TEXT_BYTES, check_player_text); one not-started stage; ui-test 475 checks. CI 47955007754 green, suite 112 s. Shot and wording shelved for the owner: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/startup-wording/. Fable review running.
+- Review should-fixes at 8ea4ac8 (main merged at 6391ec7): key_unusable true for every cause and on Windows, MORK_API_VERSION 13 with a doc on what bumps it, stale docs in ffi.rs/state.rs/c_api.rs, launch.h and ui_view_model.h say when the code is shown, HostFailure field host_failure, from_start's const fn note. CI 47957603289 green, suite 109 s. Shot key-unusable-4.png. Merged as ac4a77b.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -76,3 +77,4 @@ Worker applies the owner's two calls, CI, merge; then finalize this task and sli
 ## Log
 - 2026-12-07 initialized
 - 2026-12-07 phase initialize → execute
+- 2026-12-08 phase execute → finalize
