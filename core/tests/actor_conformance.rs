@@ -276,11 +276,11 @@ fn with_doll<T>(asset_pack: &str, doll: &str, stance: &str, check: impl for<'a> 
         panic!("{asset_pack}/{doll} is no doll of the placed manifest");
     };
     let files = manifest.doll_files(&assets, entry).expect("its files");
-    let mut content = fixtures::player_doll();
-    content.clips.idle = ClipName::try_from(stance).expect("motions/clip");
-    let mut block = OwnedBlock::new(Doll::footprint(&files, &content).expect("the doll measures"));
+    let mut doll_content = fixtures::player_doll();
+    doll_content.clips.idle = ClipName::try_from(stance).expect("motions/clip");
+    let mut block = OwnedBlock::new(Doll::footprint(&files, &doll_content).expect("the doll measures"));
     let arena: Arena<'_> = block.arena();
-    check(Doll::load(&arena, &files, &content).unwrap_or_else(|e| panic!("{asset_pack}/{doll}: {e}")))
+    check(Doll::load(&arena, &files, &doll_content).unwrap_or_else(|e| panic!("{asset_pack}/{doll}: {e}")))
 }
 
 #[test]

@@ -21,7 +21,7 @@ local habitus = {
 };
 
 {
-  // This content pack's actors are mobs, so no doll presentation entry is permitted.
+  // This content pack's actors are mobs, so no dolls.json entry is permitted.
   'dolls.json': { kinds: {} },
   'blocks.json': contentPack.keyed(ids.test, {
     stone: block([128, 128, 128]),

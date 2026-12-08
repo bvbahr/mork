@@ -36,7 +36,7 @@ Sheets 2, 3 and 4 are applied on task/naming-calls-2 with the Fable review's fix
 - B-B5CAF5MOADMQS6X2's remainder: the overlay's argument named for any set, the pack list (mork.deadvox.libsonnet) moved out of content/packs/, and "test set" where a set is meant.
 - B-AIOMJ7QD6BYJOW3U narrowed to what is left (Harvest).
 - B-I7UWNYQ6KRCGTOBA stands: the other boxes of chunks called reach (extent's two senses are settled in D-WBK5FRXWG7ZVCJJW).
-- The prose that still says figures.json in other units and records (avatar DESIGN and STATE, doll-mesh and locomotion STATE, B-TGJ3WLXDKC3CF33B, B-RGCSSBQX57QJH62L, review-overarching-2026-12-08e) is history or the lead's to bring up.
+- The live prose that said figures.json (avatar DESIGN and STATE, doll-mesh and locomotion STATE, B-TGJ3WLXDKC3CF33B, B-RGCSSBQX57QJH62L, B-GE4IO7DBECSNTNTK) says dolls.json; evidence, dated Log lines and the overarching report stay as history.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -85,3 +85,4 @@ Sheets 2, 3 and 4 are applied on task/naming-calls-2 with the Fable review's fix
 - 2026-12-08 review fixes (Fable): the structural decline names content packs or asset packs; ExtentContent's docs keep interest out of chunks; block.rs's plain options; c_api.rs's common files; prerequisites' asset packs; manifest.rs's pack read as asset_pack; the sim's reach in metres; an actor's interest everywhere; interest.rs's base set; ui_test_main.c's banner; cache.rs's payload
 - 2026-12-08 merged origin/main f538cd8 (locomotion, review 4's fixes): MORK_API_VERSION 20, doll_gaits.rs reads asset_pack, main's text kept in the conflicts with this branch's words
 - 2026-12-08 overarching-4 calls: figures.json is dolls.json (DollsContent, DollContent, content/dolls.rs, the dolls key of the body content pack, KindFiles::Doll's content, fixtures::player_doll); figure stays the actor's mob-or-doll. Extent keeps its two senses in disjoint modules. Both in D-WBK5FRXWG7ZVCJJW; D-BRIC4XEFD4VCJ7SO and D-KRHM3ETE3FE6CWUA ref dolls.rs. dolls.json is Local, so no identity changes
+- 2026-12-08 review fixes (Fable, 330de3a): the doll's entry is doll_content (KindFiles::Doll, Doll::load and footprint, the tests' doll_content_with and load_with), since bare content is the set or its folder; live prose and backlog say dolls.json; D-KRHM3ETE3FE6CWUA says asset pack; D-WBK5FRXWG7ZVCJJW refs FigureState

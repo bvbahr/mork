@@ -24,9 +24,9 @@ fn with_doll(run: impl FnOnce(Doll<'_>)) {
         panic!("the player is a doll");
     };
     let files = manifest.doll_files(&assets, entry).expect("files");
-    let content = fixtures::player_doll();
-    let mut block = OwnedBlock::new(Doll::footprint(&files, &content).expect("footprint"));
-    let doll = Doll::load(&block.arena(), &files, &content).expect("doll");
+    let doll_content = fixtures::player_doll();
+    let mut block = OwnedBlock::new(Doll::footprint(&files, &doll_content).expect("footprint"));
+    let doll = Doll::load(&block.arena(), &files, &doll_content).expect("doll");
     run(doll);
 }
 

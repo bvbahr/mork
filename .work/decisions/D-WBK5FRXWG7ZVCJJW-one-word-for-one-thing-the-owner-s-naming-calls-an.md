@@ -36,6 +36,7 @@ refs:
   - core/src/content/dolls.rs#DollsContent
   - core/src/actors/rigs.rs#Figure
   - core/src/actors/compose.rs#FigureInput
+  - core/src/actors/table.rs#FigureState
   - core/src/content/reach.rs#ExtentContent
   - core/src/actors/rig.rs#Extent
   - core/src/actors/raw.rs#Extent

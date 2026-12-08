@@ -54,8 +54,8 @@ fn the_base_kinds_resolve_to_their_files_in_their_asset_pack() {
                 assert_eq!(mob.name, model.name);
                 vec![&mob.body, &mob.clips, &mob.mesh]
             }
-            KindFiles::Doll { kind, files, content, .. } => {
-                assert_eq!((files.name.as_str(), content), (model.name.as_str(), &dolls.kinds[kind]));
+            KindFiles::Doll { kind, files, doll_content, .. } => {
+                assert_eq!((files.name.as_str(), doll_content), (model.name.as_str(), &dolls.kinds[kind]));
                 vec![&files.rig]
             }
         };

@@ -118,7 +118,7 @@ pub enum KindFiles {
         kind: String,
         files: DollFiles,
         /// The kind's entry of `dolls.json`: the clips its roles play and how its layers are tuned.
-        content: DollContent,
+        doll_content: DollContent,
         /// Metres above the feet, the kind's habitus's.
         eye_height: f64,
     },
@@ -249,10 +249,10 @@ impl Manifest {
                     }
                     self.mob_files(assets, mob).map(KindFiles::Mob)
                 }
-                Drawn::Doll(entry) => Ok(KindFiles::Doll {
+                Drawn::Doll(doll) => Ok(KindFiles::Doll {
                     kind: key.clone(),
-                    files: self.doll_files(assets, entry)?,
-                    content: dolls
+                    files: self.doll_files(assets, doll)?,
+                    doll_content: dolls
                         .kinds
                         .get(key)
                         .ok_or_else(|| format!("{}: doll kind {key} has no entry", DollsContent::FILE))?
