@@ -43,7 +43,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Prepare a closer isolated standing-doll shot: owner chose closer on avatar-inline at 2026-12-08T17:44:07Z. Evidence preparation is actionable, not owner-blocked. Then request judgement of the new shot; the crowd shot was not accepted as assembly proof. Keep startup and eight-player proof separate.
+Integrate CI-green close-shot scenario and harvest the remaining findings, then await assembly judgement on standing-close.ask.json (standing-close-assembly). Formal further deploy measurements are blocked by localhost SSH authentication; do not call the direct visual capture a deploy measurement. Locomotion remains independently actionable.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -80,6 +80,8 @@ Prepare a closer isolated standing-doll shot: owner chose closer on avatar-inlin
 - CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
 - CI green at f2a58f7 (the review's changes): https://github.com/roobie/mork/actions/runs/48004072205.
 - rob1 crowd 300/600 via flock -x /home/agent1/scratch/mork/rob1.lock mise run deploy, 2026-12-08: exit 0, complete stamp, Radeon VERDE on :0, powersave, outside CPU 3.1% (below 7%). Provenance f3efc743b3-bded071c (uncommitted docs only). Actors-pump wall p50 808-815 us/p99 2784-2815 us; GPU actors p50 23040-23295 us/p99 23552-23728 us. Stress baseline, NOT eight-player proof or comparable to the old mob-only crowd. First frame 5162.183 ms exceeds 3 s, launch-to-init 4421.236 ms; content footprint 44.291 ms/load 11.152 ms, content block 2658688 bytes. Cold-start gap remains B-PYQWHCN7EXOY4HQR. Logs/stamp/viewpoint shots shelved at avatar/doll-mesh-2026-12-08; no owner visual acceptance claimed.
+- Added doll-close content overlay and deploy/bundle run for isolated close/side assembly shots. Reuses existing crowd spawn/renderer with one seeded player doll and explicitly labels scripted idle-pose movement; changes only local camera/window/render settings and actor count, not shared content. No on-host tests run for this increment; GitHub Actions validates it before rob1 visual capture.
+- Closer evidence captured from source 1eff1bd after GitHub CI 48130432720 passed (Linux/Windows). Deploy build succeeded but SSH localhost failed with permission denied; direct rob1 capture under the exclusive lock then produced isolated close/side PNGs using the same binaries. Visual evidence only: scripted idle pose above terrain, not grounded gameplay, gait proof or a valid deploy measurement. New owner sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json. Original avatar-inline sheet applied: clip source implemented and closer evidence delivered.
 
 ## Harvest
 - [ ] backlog: a walking doll slides in its idle until the gait layer (task 3); the crowd shows it.
