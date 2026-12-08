@@ -25,5 +25,5 @@ Capacity is a value an operator may want different, so it is content. Replacing 
 
 ## Consequences
 - A table full of kept characters declines every new player until slice 11b adds a way out (B-DE4D5UEPTLYUSUCU).
-- A character's lookup index waits for 11b or a larger capacity (B-XRNK5LCMMLDOPWP2).
+- A character's lookup index waits for 11b or a larger capacity (B-DE4D5UEPTLYUSUCU).
 - An operator allowlist is the longer-term bound on who may make a character (B-5WCZVCAMZCNGNNJI).
