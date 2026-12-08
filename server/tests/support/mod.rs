@@ -149,13 +149,13 @@ pub struct ScriptedClient {
     applied_after: Vec<Duration>,
 }
 
-/// The view the content's client opens a session with: the session's spec, the chunk it looks from
+/// The view the client opens a session with: the session's spec, the chunk it looks from
 /// first, and how far from there it sees.
 pub fn client_view() -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
     client_view_with(|_| {})
 }
 
-/// The content's client's view as `change` leaves its content.
+/// The client's view as `change` leaves its content.
 pub fn client_view_with(change: impl FnOnce(&mut ClientContent)) -> (MorkSessionSpec, ChunkPos, MorkViewShape) {
     let mut client = ClientContent::load(&content_folder()).expect("the client content loads");
     change(&mut client);

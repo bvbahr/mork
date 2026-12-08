@@ -903,7 +903,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
 #[test]
 fn eight_players_opening_their_views_at_once_keep_the_tick_rate() {
     const PLAYERS: usize = 8;
-    // The content's view's levels and kept ring over a view small enough for eight clients in one
+    // The client's view's levels and kept ring over a view small enough for eight clients in one
     // process, which still asks for several times the answers each may have in flight.
     let (spec, start, shape) = support::client_view_with(|client| {
         (client.world.view.horizontal_m, client.world.view.vertical_m) = (40, 24);
@@ -938,7 +938,7 @@ fn eight_players_opening_their_views_at_once_keep_the_tick_rate() {
     assert_eq!(stats.missed_ticks, 0);
 }
 
-/// Enters the server at `address` as `joining`, opens the content's view and pumps it, and `idle`,
+/// Enters the server at `address` as `joining`, opens the client's view and pumps it, and `idle`,
 /// until the view is drawn: says how long that took from the start of the join.
 fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [ScriptedClient]) -> Duration {
     let (spec, start, shape) = support::client_view();
@@ -960,7 +960,7 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 }
 
 /// A player who joins a server where seven players are seated, their views open and drawn, opens
-/// the content's view with no tick missed. How long that takes is reported beside a lone join's,
+/// the client's view with no tick missed. How long that takes is reported beside a lone join's,
 /// for a run to compare: the answers a tick may start are shared among the clients that want
 /// them, not among those that hold a seat, so the two should be alike. They are not held to a
 /// ratio, since the seven still mesh and pump in this process.
@@ -1063,7 +1063,7 @@ const FRAMES_PER_CHUNK: u32 = 30;
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 
-/// The view the content's client has, walked in a straight line: the chunks of each step arrive
+/// The client's view, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
 /// the stream within its burst and the server's tick within its budget. `scripts/world.sh` runs it
 /// on the shipped content, where the budgets are measured.

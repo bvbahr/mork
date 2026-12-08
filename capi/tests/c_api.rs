@@ -814,7 +814,11 @@ fn the_settings_are_loaded_or_explained() {
             unsafe { mork_core_load_settings(dir.as_ptr(), settings.as_mut_ptr(), why.as_mut_ptr(), why.len()) };
         (result, text_of(&why))
     };
-    assert_eq!(load(&content_dir()), (MorkResult::Ok, String::new()), "the shipped settings, with nothing to explain");
+    assert_eq!(
+        load(&content_dir()),
+        (MorkResult::Ok, String::new()),
+        "the test content's settings, with nothing to explain"
+    );
     let elsewhere = CString::new(env!("CARGO_MANIFEST_DIR")).expect("no NUL in a path");
     let (result, reason) = load(&elsewhere);
     assert_eq!(result, MorkResult::BadContent);

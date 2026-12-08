@@ -1,8 +1,10 @@
 use serde::Deserialize;
 
-use super::{Content, Local, MAX_THREADS, STEP_REACH_CHUNKS, between, within};
+use super::{
+    Content, KEPT_RING_METRES, Local, MAX_THREADS, STEP_REACH_CHUNKS, between, chunks_in_reach, columns_lighting,
+    reach_chunks, within,
+};
 use crate::protocol::MAX_DIGESTS;
-use crate::world::coords::CHUNK_EDGE_METRES;
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // at most 255, asserted in protocol.rs
@@ -144,24 +146,6 @@ pub struct ServerWorldContent {
     pub interest_vertical_m: u32,
 }
 
-/// How many whole chunks cover `metres`: what a box reaching that far goes each way from a chunk.
-pub(super) const fn reach_chunks(metres: u32) -> u32 {
-    metres.div_ceil(CHUNK_EDGE_METRES)
-}
-
-/// The ring of chunks around the view, on the ground, that a client keeps and the server lets it
-/// follow (D-KFVSEX4SLQPSYIIH): a player pacing over a chunk's border finds what it stepped away
-/// from still held, instead of letting a face of the view go and asking for it again at each step.
-/// Up and down a player crosses borders seldom enough that the room is not worth it there.
-pub(super) const KEPT_RING_METRES: u32 = CHUNK_EDGE_METRES;
-
-/// The chunks in a box that reaches `horizontal_m` and `vertical_m` metres each way around a chunk,
-/// its own included.
-pub(super) fn chunks_in_reach(horizontal_m: u32, vertical_m: u32) -> u32 {
-    let (across, tall) = (2 * u64::from(reach_chunks(horizontal_m)) + 1, 2 * u64::from(reach_chunks(vertical_m)) + 1);
-    u32::try_from(across * across * tall).unwrap_or(u32::MAX)
-}
-
 impl ServerWorldContent {
     /// The chunks the sim holds around one player.
     pub fn resident_per_player(&self) -> u32 {
@@ -186,13 +170,6 @@ impl ServerWorldContent {
     pub fn max_column_subscriptions(&self) -> u32 {
         columns_lighting(self.view_horizontal_m + KEPT_RING_METRES)
     }
-}
-
-/// The chunk columns a box of chunks reaching `horizontal_m` metres each way is lit from: its own
-/// and the ring around them.
-pub(super) fn columns_lighting(horizontal_m: u32) -> u32 {
-    let across = 2 * (u64::from(reach_chunks(horizontal_m)) + 1) + 1;
-    u32::try_from(across * across).unwrap_or(u32::MAX)
 }
 
 /// What the server holds places for. Its memory is sized from these when it starts and never
@@ -366,6 +343,7 @@ impl Content for ServerContent {
 mod tests {
     use super::super::tests_support::shipped;
     use super::*;
+    use crate::world::coords::CHUNK_EDGE_METRES;
 
     fn world(edited: u32, view_m: u32, digests: u32, kbit: u32) -> String {
         format!(

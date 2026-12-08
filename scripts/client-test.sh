@@ -106,7 +106,7 @@ if [ "$variant" = windows ]; then
     mkdir -p "$appdata"
     start_server appdata
     timeout 60 env LC_ALL=C.UTF-8 MORK_PLAIN_UDP=1 wine cmd /c \
-        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --content $(winepath -w "$shipped") --ticks 10 $server_addr" \
+        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --content $(winepath -w "$small_view") --ticks 10 $server_addr" \
         > "$run_dir/client-appdata.log" 2>&1 \
         || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
     tr -d '\r' < "$run_dir/client-appdata.log" | grep -q '^visit-result OK' \

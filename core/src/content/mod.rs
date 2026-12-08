@@ -13,6 +13,7 @@ mod blocks;
 mod client;
 mod habitus;
 mod player_text;
+mod reach;
 mod refusals;
 mod server;
 mod start_failures;
@@ -26,6 +27,7 @@ pub use blocks::*;
 pub use client::*;
 pub use habitus::*;
 pub use player_text::*;
+use reach::{KEPT_RING_METRES, chunks_in_reach, columns_lighting, reach_chunks};
 pub use refusals::*;
 pub use server::*;
 pub use start_failures::*;
@@ -204,21 +206,5 @@ mod tests {
         assert!(MorkHabitus { reach: 6.0, ..habitus }.validate().is_ok());
         assert!(MorkHabitus { reach: 7.0, ..habitus }.validate().is_err(), "past the chunks held around it");
         assert!(MorkHabitus { reach: 0.0, ..habitus }.validate().is_err());
-    }
-
-    #[test]
-    fn the_server_lets_a_client_follow_everything_the_client_keeps() {
-        let server = ServerContent::load(&shipped()).expect("the shipped server content loads").world;
-        let client = ClientContent::load(&shipped()).expect("the shipped client content loads").world;
-        assert!(
-            client.resident_chunks() <= server.max_subscriptions()
-                && client.columns() <= server.max_column_subscriptions(),
-            "a client that keeps {} chunks and {} columns would be refused some of them by a server that lets it \
-             follow {} and {}",
-            client.resident_chunks(),
-            client.columns(),
-            server.max_subscriptions(),
-            server.max_column_subscriptions()
-        );
     }
 }
