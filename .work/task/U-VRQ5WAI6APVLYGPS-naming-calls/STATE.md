@@ -31,7 +31,12 @@ A pure rename keeps the wire; `PROTOCOL_VERSION` moves only if a message's bytes
 
 
 ## Next
-Sheets 2 and 3 are applied on task/naming-calls-2 with CI green. The lead reviews and merges it, then updates the records: D-WBK5FRXWG7ZVCJJW's refs and its 'not in the code yet' line, B-TGJ3WLXDKC3CF33B done, B-AIOMJ7QD6BYJOW3U narrowed to what is left.
+Sheets 2 and 3 are applied on task/naming-calls-2; the Fable review's fixes are in, and main (f538cd8) is merged next, with MORK_API_VERSION to 20 over locomotion's 19. Then the lead merges it and updates the records:
+- D-WBK5FRXWG7ZVCJJW: its refs and its "not in the code yet" line.
+- B-TGJ3WLXDKC3CF33B narrowed, not done: the server's extents nest and the pack words are qualified; left are the test content pack in the base set's content packs' shape, assembled by a set, one Jsonnet style across content/local, content/shared and the packs, and the decline saying which of the two packs differs (Harvest).
+- B-B5CAF5MOADMQS6X2's remainder: the overlay's argument named for any set, the pack list (mork.deadvox.libsonnet) moved out of content/packs/, and "test set" where a set is meant.
+- B-AIOMJ7QD6BYJOW3U narrowed to what is left (Harvest).
+- B-I7UWNYQ6KRCGTOBA stands: the other boxes of chunks called reach; ExtentContent beside rig::Extent is on the coordinator's owner sheet.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -61,9 +66,8 @@ Sheets 2 and 3 are applied on task/naming-calls-2 with CI green. The lead review
 - [x] decision: one word for one thing: the owner's calls, the words each keeps, and the verb rule (refuse, reject, decline, deny, fail, an error), so they outlast this task (overarching review 3, R3-A1); the look is added to it when the owner calls it → D-WBK5FRXWG7ZVCJJW
 - [x] backlog: "interest volume" in D-DN5S2O3ILYK6OQWP, D-BRJGP6EVDI7UABQI, D-JVZKFAZKHJMQBQBJ and D-PSG42SGCEEZ762OS names the client's view distance or held volume and the sim's radius alike; one word each, an owner call → B-J2UKKBPN2QHK5ZDR, called (the sim's reach) and applied to the records on main, then dropped
 - [x] backlog: the "near view" (the part of the view distance meshed voxel by voxel) and the bench mark `connect-to-near-view` keep "view"; rename with a break in the mark's series, or keep, an owner call → B-3VBG523NB37VQMDO (needs: owner)
-- [ ] backlog: B-AIOMJ7QD6BYJOW3U's remainder: ExtentContent::check now bounds every box of chunks by WORLD_HEIGHT_METRES in one place, but the box-of-chunks formulas still live in content/reach.rs, the replica and coords, and spawn_height_m borrows the same bound without a reason of its own
-- [ ] backlog: the file and folder names content/packs/, content/packs.libsonnet and content/lib/pack.libsonnet still say pack unqualified (they hold content packs); renaming moves every import, an owner call
-- [ ] decision: ExtentContent (content's box of chunks, horizontal_m and vertical_m) sits beside rig::Extent and raw::Extent (a bone's min/max box); extent then means two things, an owner call to keep or rename one (B-I7UWNYQ6KRCGTOBA's ground)
+- [ ] backlog: B-AIOMJ7QD6BYJOW3U's remainder: ExtentContent::check now bounds every extent content states (the view distances, the sim's reach, interest) by WORLD_HEIGHT_METRES in one place, but the box-of-chunks formulas still live in content/reach.rs, the replica and coords, and spawn_height_m borrows the same bound without a reason of its own
+- [ ] backlog: the structural decline says "content packs or asset packs differ", true but not which; say which of the two differs (a second decline code, or the client comparing the announced asset pack names with its own)
 - [ ] process: the unit's branch task/naming-calls was held by a stale locked worktree (agent-a255868b28864f1e3), so this round used task/naming-calls-2; prune stale agent worktrees
 
 ## Log
@@ -78,3 +82,4 @@ Sheets 2 and 3 are applied on task/naming-calls-2 with CI green. The lead review
 - 2026-12-08 server-extents: server.json's view_distance, sim_reach and interest are each an ExtentContent { horizontal_m, vertical_m } (core/src/content/reach.rs), whose check holds the bound in one place for them and the client's view distance; the rest of B-AIOMJ7QD6BYJOW3U (one owner of the box rule, the bound's own reason) is left to it
 - 2026-12-08 sim-reach: the box of chunks the sim keeps around a player is the sim's reach in every comment (residency, sim, coords, table, the world tests); hold stays the verb and the step that waits
 - 2026-12-08 look-word: the pump's unit of work is a check: MorkPumpLimits::view_distance_checks, held_checks and mesh_checks (client.json's pump keys too), the replica's held_checks_left, next_held_check and check_again, and the prose and test names about them; the scan for chunks to let go is a scan; the generated header changes under the API version 19 of the pack commit
+- 2026-12-08 review fixes (Fable): the structural decline names content packs or asset packs; ExtentContent's docs keep interest out of chunks; block.rs's plain options; c_api.rs's common files; prerequisites' asset packs; manifest.rs's pack read as asset_pack; the sim's reach in metres; an actor's interest everywhere; interest.rs's base set; ui_test_main.c's banner; cache.rs's payload

@@ -157,7 +157,8 @@ pub enum Decline {
     ProtocolVersion = 1,
     /// Their terrain would differ chunk for chunk.
     WorldgenVersion = 2,
-    /// Their blocks, asset packs or schemas differ: a world of one could not be read by the other.
+    /// Their content packs (blocks, actor kinds, worldgen), asset packs or schemas differ: a world
+    /// of one could not be read by the other.
     StructuralContent = 3,
     /// Their values differ.
     FullContent = 4,

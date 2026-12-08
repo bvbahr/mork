@@ -125,7 +125,8 @@ pub struct ServerWorldContent {
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
     /// The sim's reach: how far around each player the sim holds the world resident for collision,
-    /// in whole chunks, as the view distance's are. An actor moves only while all of them are held.
+    /// in metres, which whole chunks cover as the view distance's do. An actor moves only while all
+    /// of them are held.
     /// It must reach more than `STEP_REACH_CHUNKS` up and down: a player at a chunk's edge steps
     /// into the next, and ground that is only just the step's is never loaded ahead of it.
     pub sim_reach: ExtentContent,
@@ -137,7 +138,8 @@ pub struct ServerWorldContent {
     /// the threads took (D-EPAZAW7B2F6GAWUE). The sim waits for one the threads have not finished
     /// by then, which it counts, so that what the world is does not depend on how fast they are.
     pub load_ticks: u32,
-    /// A player's interest: how far from it another actor is told to it.
+    /// An actor's interest: how far from a player's actor, in metres around its position and never
+    /// rounded to chunks, another actor is told to that player.
     pub interest: ExtentContent,
 }
 

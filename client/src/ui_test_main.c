@@ -500,7 +500,7 @@ static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
     return asked;
 }
 
-/* --- the base mod ------------------------------------------------------------------------- */
+/* --- the base mod ---------------------------------------------------------------------------- */
 
 /* Keys in the core's text form, which the mod shows as it is given. */
 static const char OFFERED_KEY[] = "0ffe4ed0 00000000 00000000 00000000 00000000 00000000 00000000 00000000";

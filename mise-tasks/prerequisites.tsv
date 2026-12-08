@@ -23,7 +23,7 @@ top	cmd:top	samples the machine's load for the stamp of every measurement	apt pr
 pkill	cmd:pkill	ends the client the abrupt-end scenario kills, which runs under timeout	apt procps
 readelf	cmd:readelf	checks the Linux binaries against the glibc floor	apt binutils
 curl	cmd:curl	downloads the pinned skelly-assets	apt curl
-tar	cmd:tar	unpacks the pinned skelly-assets packs the client loads	apt tar
+tar	cmd:tar	unpacks the pinned skelly-assets asset packs the client loads	apt tar
 node	cmd:node>=26.12	runs skelly's reference composer, which the actor fixtures are generated from	mise
 cmake	cmd:cmake>=3.31	builds Luau's analyzer, which checks the UI mods	mise
 shellcheck	cmd:shellcheck	checks the scripts	mise

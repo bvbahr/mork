@@ -54,7 +54,8 @@ fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(&content_folder()).expect("the test content announces")
 }
 
-/// The test content pack under the base set's local files, which the core's mechanisms are tested on.
+/// The test content pack under the local files every set has (common.libsonnet), which the core's
+/// mechanisms are tested on.
 fn content_folder() -> std::path::PathBuf {
     mork_test_support::content::compiled("test")
 }

@@ -7,7 +7,8 @@
 //!
 //! The placed copy is the release's manifest trimmed to the lists read here, and in them to the entries
 //! of the pinned asset packs (`trim`): the whole is 4.55 MB, the trimmed about 73 KB, in the same shape. Only
-//! the fields the lookup reads are parsed, in skelly-assets' own names; the manifest is the release's,
+//! the fields the lookup reads are parsed, in skelly-assets' own names (but `pack`, which is read as
+//! `asset_pack`, mork's word for it); the manifest is the release's,
 //! pinned by its digest, so fields it adds are skipped rather than refused.
 
 use std::collections::BTreeMap;
@@ -71,6 +72,7 @@ pub struct DollEntry {
 #[derive(Debug, Deserialize)]
 pub struct MotionsEntry {
     pub id: String,
+    /// The asset pack of the clips and the rig they pose.
     #[serde(rename = "pack")]
     pub asset_pack: String,
     pub path: String,

@@ -184,8 +184,8 @@ mod tests {
 
     #[test]
     fn the_block_takes_exactly_the_bytes_its_capacities_declare() {
-        let base = options(|_| {});
-        assert_eq!(allocated(&base), Block::bytes(&base.content));
+        let plain = options(|_| {});
+        assert_eq!(allocated(&plain), Block::bytes(&plain.content));
     }
 
     type Change = fn(&mut ServerContent);
@@ -212,10 +212,10 @@ mod tests {
 
     #[test]
     fn every_capacity_changes_the_declared_bytes_and_the_block_follows_it() {
-        let base = options(|_| {});
+        let plain = options(|_| {});
         for (name, change) in CAPACITIES {
             let changed = options(change);
-            assert_ne!(Block::bytes(&changed.content), Block::bytes(&base.content), "{name} is not in the bytes");
+            assert_ne!(Block::bytes(&changed.content), Block::bytes(&plain.content), "{name} is not in the bytes");
             assert_eq!(allocated(&changed), Block::bytes(&changed.content), "{name} is not as declared");
         }
     }
