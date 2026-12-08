@@ -46,8 +46,8 @@ not kept across sessions); easing the pitch between snapshots (the doll takes ea
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The Fable review's findings are addressed: CI on the head, the new shot from level ground for the owner's call on
-the bend's size.
+The shot from level ground is on CI (48186034952); the lead puts the bend's size (0.2 turn reads as a backbend
+looking up) to the owner with it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -72,9 +72,12 @@ the bend's size.
   step's scripts/pitch.sh, with three headless pitched players (--pitch 0.2, 0, -0.2) and a window client, shot
   pitch-viewpoints/right.png and front.png in the shots-linux artifact. Both show the up doll's head and chest thrown
   back, the level doll upright, and the down doll bent over its feet, but on uneven ground (feet at about -25.5,
-  -27.0 and -27.5 m), so the up doll floats. Open again for the shot from level ground.
-- 5: CI run 48179010201 on the branch merged with main and task/ci-shots: linux (12m25s) and windows green. Open again
-  after the merge of main at 1625f73 (task/naming-calls), not yet run on CI.
+  -27.0 and -27.5 m), so the up doll floats. CI run 48186034952
+  (https://github.com/roobie/mork/actions/runs/48186034952) on c4b8323 shot them from level ground:
+  pitch-viewpoints/quarter.png and profile.png show the three dolls on one flat, feet on the ground, the up doll's
+  head and chest back, the level one upright, the down one bowed.
+- 5: CI run 48186034952 on the branch merged with main at 1625f73 (task/naming-calls), with the review's fixes:
+  linux (16m55s) and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
