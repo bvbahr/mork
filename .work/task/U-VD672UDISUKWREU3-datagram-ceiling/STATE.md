@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -67,9 +67,9 @@ of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owne
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the datagram ceiling is quinn's floor for any path and client connection id, for a peer that takes datagrams that large; every datagram count derives from it (its own record, refs protocol.rs#MAX_DATAGRAM_BYTES)
-- [ ] lead at finalize: B-AKJYSKDQR6PKSYQO says at most 31 actors a datagram (now 37); DESIGN.md of the avatar names the 962 B ceiling
-- [ ] learning: quinn's `max_datagram_size()` is 1200 - (1 + remote CID length + 4 + 16) - 9 at the least MTU: 1162 with
+- [x] decision (D-36K4AQOLEWBYYNCE): the datagram ceiling is quinn's floor for any path and client connection id, for a peer that takes datagrams that large; every datagram count derives from it (its own record, refs protocol.rs#MAX_DATAGRAM_BYTES)
+- [x] lead at finalize (fixed): B-AKJYSKDQR6PKSYQO says at most 31 actors a datagram (now 37); DESIGN.md of the avatar names the 962 B ceiling
+- [x] learning (recorded): quinn's `max_datagram_size()` is 1200 - (1 + remote CID length + 4 + 16) - 9 at the least MTU: 1162 with
   quinn's 8-byte ids, 1150 with 20-byte ones; `send_datagram` refuses larger with `TooLarge`, which an `is_ok()` caller
   cannot tell from a closed connection
 
@@ -81,3 +81,4 @@ of 37 at 30 Hz is about 286 kbit/s against D-CBCY4M2MH23FPM7A's 256) is the owne
 - 2026-12-08 Fable review: merge after fixes; fixed the stale count comment, stated the frame-size precondition, the
   test pins the ceiling exactly with 20-byte ids, `QUIC_SHORT_HEADER_OVERHEAD_BYTES`
 - 2026-12-08 CI 47951979963 green on the fixes, suite 112 s of 120
+- 2026-12-08 phase execute → finalize
