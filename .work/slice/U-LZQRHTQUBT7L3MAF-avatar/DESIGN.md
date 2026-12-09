@@ -260,7 +260,7 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 4. **pitch:** `pitch` on the wire and the pitch layer.
 5. **action:** the server's build state, the wire record, the protocol bump, the action layer.
 6. **first-person:** own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
-7. **measure:** 8 animated players on rob1; perf line; the owner judges shots and feel.
+7. **measure:** 8 animated players on the reference machine; perf line; the owner judges shots and feel.
 
 ## Risks
 

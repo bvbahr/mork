@@ -1,7 +1,7 @@
 ---
 date: 2026-12-08
 read_if:
-  - you deploy several runs of one kind to rob1 to compare them
+  - you deploy several runs of one kind to the reference machine to compare them
 refs:
   - scripts/deploy.sh
 ---

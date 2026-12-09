@@ -47,7 +47,7 @@ Awaiting the owner's play at 58300c2 (shelf demo/client-manual.md, What to judge
 - [x] learning: L-YRNJK3TXR3K7JSKU updated on this branch: a run with neither --shot nor --ticks is for play and its visit stays; it ends at a quit (clean) or at its timeout (lost)
 - [x] backlog: a played window has no in-game quit, only closing the window (which ends clean through mork_core_shutdown's goodbye), and no test holds that clean end: window-play.sh ends its client by a signal, which the server counts lost
 - [x] backlog: allocation's steady_ticks test failed on CI 48170350947 (task/naming-calls-2, no behaviour change) with "4 breaks and 0 placings applied, 3 builds ignored" (server/tests/allocation.rs:241); passes on main 7a9e076; a flake in the scripted client's builds, not this unit's cause (that client has no visit)
-- [ ] perf: no performance surface in the fix; the suite gains the drawn step window play, which waits for the playable mark and then holds the content's ticks plus a second (about 3 s on rob1), counted in rob1's 120 s suite budget and outside CI's
+- [ ] perf: no performance surface in the fix; the suite gains the drawn step window play, which waits for the playable mark and then holds the content's ticks plus a second (about 3 s on rob1), counted in the build host's 120 s suite budget and outside CI's
 
 ## Log
 - 2026-12-09 initialized

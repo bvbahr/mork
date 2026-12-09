@@ -14,7 +14,7 @@ supersedes:
 # D-JVZKFAZKHJMQBQBJ Actors are plain data in fixed tables, with activity tiers by distance within players' interest
 
 ## Context
-Skelly's unloaded zombies became regional hordes. mork adds multiplayer, verticality (basements, storeys, mountains) and a target of hundreds of actors smooth on the reference machine (D-RT4GMB2MWNBOLGCO).
+Skelly's unloaded zombies became regional hordes. mork adds multiplayer, verticality (basements, storeys, mountains) and a target of hundreds of actors smooth on the reference machine (D-I3IQ65MTM54VNXKW).
 
 ## Decision
 - Actors live in a hand-rolled ECS with a fixed set of mechanisms: each mechanism is a fixed-capacity table keyed by generational actor handle, and systems run in one explicit order. A content kind selects mechanisms and their values; a new mechanism is code. No archetype ECS library.

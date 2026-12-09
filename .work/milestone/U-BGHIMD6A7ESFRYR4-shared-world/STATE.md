@@ -15,7 +15,7 @@ success_criteria:
   - Night is pitch black without light sources and moonlit blue under open sky; the spawn kit's glowstick comes from content
   - The server world saves and restores with identity checks (save-format version, worldgen version, content identity), and a save whose identities mismatch is refused with a message saying why
   - A character persists across a reconnect, keyed by the player's key (a client keypair)
-  - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on rob1
+  - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on the reference machine
   - Every value the milestone uses (block palette, spawn kit, glowstick, the zombie's kind and perception) comes from content compiled through the declarative pipeline, and a new block or light item needs no code change
 ---
 
@@ -28,7 +28,7 @@ First playable: prove server authority, streaming, persistence and the content p
 In:
 - The real repo: the core, server and client that the game grows from, with the tasks, checks and CI every later milestone relies on.
 - Everything the criteria name, at the thinnest depth that proves it: one block palette, one zombie, one light item, two players.
-- The game's performance budgets on rob1, set early so every slice measures against them.
+- The game's performance budgets on the reference machine, set early so every slice measures against them.
 
 Out:
 - Depth systems: scavenging, crafting, bodies, inventory beyond the spawn kit (survival-loop).
@@ -41,7 +41,7 @@ The slices and their order are in PLAN.md.
 
 ## Context & constraints
 - The founding spikes settled the stack, chunk size, light, actor posing and the UI approach; their code is deleted (D-D2ZAXHAV2YK3ZHCX); git keeps it.
-- The reference machine is rob1 (D-RT4GMB2MWNBOLGCO); agents run it headless without the owner.
+- The reference machine (D-I3IQ65MTM54VNXKW), named in AGENTS.md's Drive; agents measure there without the owner.
 - The test suite stays under 120 s (D-4DCUEZRCVRYPM5K4); headless scenario tests against the server grow with every slice, rather than arriving at the end.
 - Every slice accounts for its performance (D-N7G7P7MV55V2NHX2) against the budgets once they exist.
 

@@ -20,4 +20,4 @@ Each per-pump bound is a field of the client's content (pump), checked at load a
 The bounds trade load time against the frame (L-EOVEURXNV3KQTXUJ): how fast a view distance fills is a tuning value for a machine and a view distance, not a mechanism, so it is content (PILLARS: content holds the values). Measured runs can vary them by naming only what they change (D-4YGMDV6C6WHJW46H), and a change needs no rebuild.
 
 ## Consequences
-A content edit can take a pump over its share; the frame run on rob1 is what judges a change to them.
+A content edit can take a pump over its share; the frame run on the reference machine is what judges a change to them.

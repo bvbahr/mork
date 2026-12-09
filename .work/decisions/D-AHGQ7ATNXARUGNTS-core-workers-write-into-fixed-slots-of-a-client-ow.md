@@ -12,7 +12,7 @@ refs:
 # D-AHGQ7ATNXARUGNTS Core workers write into fixed slots of a client-owned session block, published once by the pump
 
 ## Context
-The core does its heavy work on its own workers (D-WAITJHUJJGGWCIPM), and chunk and mesh output must land in memory the client owns, with per-slot state, variable-size output, cancellation on disconnect and nothing allocated after freeze. Only the API thread had written into session blocks before. The worker spike built the pattern under spike/workers and measured it on rob1 (D-RT4GMB2MWNBOLGCO).
+The core does its heavy work on its own workers (D-WAITJHUJJGGWCIPM), and chunk and mesh output must land in memory the client owns, with per-slot state, variable-size output, cancellation on disconnect and nothing allocated after freeze. Only the API thread had written into session blocks before. The worker spike built the pattern under spike/workers and measured it on rob1.
 
 ## Decision
 Workers write into fixed-capacity slots inside the client's session block. A slot's result is published once: by the pump that delivers its completion, and only then does the view show its data. Thread roles are types: an API-side handle and a worker-side handle, the worker side tied to its own completion ring. A disconnect never blocks; the session block is the client's again only when the view shows the session released, after Closed or Failed (D-VJ4AJBXXRDPTBKNA), and after shutdown every call is an error. Work is handed out through one mutex-and-condvar queue.

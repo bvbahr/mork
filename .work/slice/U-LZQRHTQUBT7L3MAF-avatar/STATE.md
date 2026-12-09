@@ -9,7 +9,7 @@ success_criteria:
   - The player kind is drawn as skelly-assets' player doll, with no stand-in model
   - Idle and walk use skelly's clips, and the slice closes on the interim jump and place motions (airborne holds the gait and blends to idle; dig and place use the jab), all chosen from the server's movement and builds; every client shows the same state for a player
   - In first person the player sees their own full body (legs, torso, arms), without the camera clipping into the head
-  - Eight animated players hold the frame and tick budgets on rob1 (D-CBCY4M2MH23FPM7A)
+  - Eight animated players hold the frame and tick budgets on the reference machine (D-CBCY4M2MH23FPM7A)
   - Shots of first person and of another player in each state, judged by the owner
 ---
 
@@ -27,7 +27,7 @@ Out: dressing (a later slice), mouse look, third-person view, the downlink budge
 - The core resolves mobs and dolls through the pinned manifest and loads/assembles the player doll (D-L5Z3CAXLHO5IQNRE). Clip selection is typed per-kind content (dolls.json); locomotion is on main; pitch, action and first person remain.
 - Must stay true: one table and one instanced draw per kind (D-BRIC4XEFD4VCJ7SO, L-DKE6PW55RUZ5O5UH); state not events on the wire (D-X64KZJS6PXJEYSZI); the C client never parses content; the suite under its budget.
 - Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m box and accept head clipping under a ceiling; the slice may close on interim motions; measurements wait for low outside load and retain the existing validity checks.
-- Resources: skelly-assets v0.16.0 (the pin) and issues 497-499 asked of it; skelly's first-person body as prior art; rob1 for measurement.
+- Resources: skelly-assets v0.16.0 (the pin) and issues 497-499 asked of it; skelly's first-person body as prior art; the reference machine for measurement.
 
 ### Origin
 Promoted from backlog: B-WLWEKLYAZ3VRUC53 A player avatar: the skelly player doll, animated by what the player does
@@ -36,7 +36,7 @@ Promoted from backlog: B-WLWEKLYAZ3VRUC53 A player avatar: the skelly player dol
 Players are drawn as the shambler stand-in; the two-player session of slice 13 should show real players.
 
 ### Notes
-Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5IQNRE). Proposed as a shared-world slice after content (which keys the player kind's model and body) and before 13: the player kind's own model; animation states (idle, walk, jump, dig, place) driven by server movement and builds, the same on every client; first-person body or arms; eight-player budget on rob1. Out: held items (slice 10), a third-person camera unless the owner wants one. Settled since: the full body in first person (criterion 3), no third-person view (Scope), clips requested of skelly-assets (497-499, Evidence).
+Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5IQNRE). Proposed as a shared-world slice after content (which keys the player kind's model and body) and before 13: the player kind's own model; animation states (idle, walk, jump, dig, place) driven by server movement and builds, the same on every client; first-person body or arms; eight-player budget on the reference machine. Out: held items (slice 10), a third-person camera unless the owner wants one. Settled since: the full body in first person (criterion 3), no third-person view (Scope), clips requested of skelly-assets (497-499, Evidence).
 
 
 ## Next

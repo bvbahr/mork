@@ -11,7 +11,7 @@ refs:
 # D-MGVB3Y5TZOICNH6Y rob1's Radeon is the reference GPU
 
 ## Context
-D-RT4GMB2MWNBOLGCO made rob1 the reference machine for its Radeon. rob1 also has an Intel HD 530, which drives its display, and a run takes the Radeon only when told to (L-DVZIEHVJRWR6FUZY).
+rob1 was the reference machine from 2026-12-04 to 2026-12-09 (D-I3IQ65MTM54VNXKW), for its Radeon. rob1 also has an Intel HD 530, which drives its display, and a run takes the Radeon only when told to (L-DVZIEHVJRWR6FUZY).
 
 ## Decision
 The Radeon is the reference GPU, by the owner (2026-12-04); every reference run on rob1 selects it, and a number from the iGPU is no reference number.

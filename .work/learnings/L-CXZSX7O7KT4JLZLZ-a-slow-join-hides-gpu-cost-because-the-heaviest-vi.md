@@ -1,7 +1,7 @@
 ---
 date: 2026-12-08
 read_if:
-  - you measure the GPU's cost of a viewpoint on rob1
+  - you measure the GPU's cost of a viewpoint on the reference machine
   - a frame run's GPU time drops after a change that slows joining
 refs:
   - scripts/frame.sh

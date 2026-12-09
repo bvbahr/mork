@@ -160,7 +160,7 @@ Done when: scenario tests show a lit player seen and chased and a dark one not; 
 Players are drawn as skelly-assets' player doll (D-L5Z3CAXLHO5IQNRE), animated from the server's movement and builds,
 the same on every client, and each sees their own body in first person; its tasks are slice/avatar's
 (U-LZQRHTQUBT7L3MAF). It closes on the interim jump and place motions (owner, 2026-12-08).
-Done when: slice/avatar's criteria hold, eight animated players within budget on rob1 among them. Primitives and a
+Done when: slice/avatar's criteria hold, eight animated players within budget on the reference machine among them. Primitives and a
 standing crowd shot are not animation evidence.
 
 ### largest-view — a session that does not fit joins at the largest view distance that fits (after avatar)
@@ -170,8 +170,8 @@ fits and tells the player, instead of being declined or running out of memory (B
 D-CBCY4M2MH23FPM7A).
 Done when: a scenario test joins a client with too small a budget at a smaller view distance, and the player is told.
 
-## 13. playable — two players on rob1 [10]
-A two-player session on the LAN with rob1 as one client. The frame budget is measured on rob1 against task 2's
+## 13. playable — two players on the reference machine [10]
+A two-player session on the LAN with the reference machine as one client. The frame budget is measured there against task 2's
 decision, every gap is closed or backlogged, and the scenario suite is reviewed against every criterion.
 Done when: the owner has played it with a second player, and the numbers are recorded.
 
