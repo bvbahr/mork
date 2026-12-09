@@ -15,7 +15,7 @@ use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
 use mork_core::protocol::Decline;
-use mork_core::thread_cpu;
+use mork_core::{clock, thread_cpu};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
@@ -418,10 +418,10 @@ impl Counters {
 impl std::fmt::Display for ServerStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "tick: ticks {} missed {}", self.ticks, self.missed_ticks)?;
-        writeln!(f, "tick lateness [wall]: {}", self.lateness)?;
+        writeln!(f, "tick lateness [{}]: {}", clock::WALL, self.lateness)?;
         writeln!(f, "tick busy [{}]: {}", thread_cpu::CLOCK, self.busy_cpu)?;
-        writeln!(f, "tick busy [wall]: {}", self.busy_wall)?;
-        writeln!(f, "generation work [wall]: {}", self.world_work)?;
+        writeln!(f, "tick busy [{}]: {}", clock::WALL, self.busy_wall)?;
+        writeln!(f, "generation work [{}]: {}", clock::WALL, self.world_work)?;
         writeln!(
             f,
             "pressure: want pushbacks {} input pushbacks {} datagrams dropped {}",

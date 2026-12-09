@@ -16,6 +16,7 @@ use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint,
     MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
+use mork_capi::timings::{MORK_TIMINGS, MorkTiming, MorkTimingInfo};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
@@ -23,8 +24,9 @@ use mork_capi::{
     mork_core_connect, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
     mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers,
     mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_send_input,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_trust,
-    mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
+    mork_core_timing_info, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
+    mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -38,6 +40,7 @@ use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
+use mork_core::thread_cpu;
 use mork_test_support::Scratch;
 use tokio::runtime::{Builder, Runtime};
 
@@ -970,6 +973,36 @@ fn the_settings_are_loaded_or_explained() {
     let (result, reason) = load(&elsewhere);
     assert_eq!(result, MorkResult::BadContent);
     assert!(!reason.is_empty(), "an error says why");
+}
+
+#[test]
+fn every_timing_code_is_named_with_its_clock_and_no_other_code_is() {
+    let info = |code: u32| {
+        let mut out = MaybeUninit::<MorkTimingInfo>::zeroed();
+        // SAFETY: `out` is valid for a write.
+        let result = unsafe { mork_core_timing_info(code, out.as_mut_ptr()) };
+        // SAFETY: zeroed, and written only whole.
+        (result, unsafe { out.assume_init() })
+    };
+    let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
+    let mut names = Vec::new();
+    for code in 0..codes {
+        let (result, named) = info(code);
+        assert_eq!(result, MorkResult::Ok, "timing {code}");
+        let (name, clock) = (text_of(&named.name.chars), text_of(&named.clock.chars));
+        assert!(!name.is_empty() && !clock.is_empty(), "timing {code} is named {name:?} on {clock:?}");
+        assert!(!names.contains(&name), "{name:?} names two timings");
+        names.push(name);
+    }
+    let (result, frame) = info(MorkTiming::Frame as u32);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(text_of(&frame.name.chars), "frame");
+    assert_eq!(text_of(&frame.clock.chars), thread_cpu::CLOCK, "the clock the core itself reads by");
+    let (past_the_end, untouched) = info(codes);
+    assert_eq!(past_the_end, MorkResult::BadArgument, "a code that names no timing");
+    assert!(untouched.name.chars.iter().all(|&char| char == 0), "and leaves `out` as it was");
+    // SAFETY: a null `out` is the error under test.
+    assert_eq!(unsafe { mork_core_timing_info(0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
 }
 
 #[test]

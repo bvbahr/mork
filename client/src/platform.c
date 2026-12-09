@@ -240,14 +240,9 @@ uint64_t now_ms(void)
 }
 
 #ifdef _WIN32
-/* GetThreadTimes is counted at each scheduler tick. QueryThreadCycleTime is finer but counts
-   cycles at a rate Windows does not tell, which would make its nanoseconds a guess. */
-const char *const THREAD_CPU_CLOCK = "thread cpu, per scheduler tick";
-#else
-const char *const THREAD_CPU_CLOCK = "thread cpu";
-#endif
-
-#ifdef _WIN32
+/* GetThreadTimes is counted at each scheduler tick, which the core's name for this clock says
+   (core/src/thread_cpu.rs#CLOCK). QueryThreadCycleTime is finer but counts cycles at a rate
+   Windows does not tell, which would make its nanoseconds a guess. */
 bool windows_thread_cpu_ns(void *thread, uint64_t *out)
 {
     FILETIME created;

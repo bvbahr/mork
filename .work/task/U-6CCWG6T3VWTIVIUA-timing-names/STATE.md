@@ -57,9 +57,22 @@ the core's word for both.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on task/timing-names; then the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: `mork_core_timing_info(code, *MorkTimingInfo)` (capi/src/ffi.rs) needs no core and writes
+  `MorkTiming::name` and `MorkTiming::clock` (capi/src/timings.rs) as `MorkText`s; a code that names none or a null
+  `out` is BadArgument, `out` untouched. `MORK_TIMINGS` is the header's count, held to `MorkTiming::ALL` by its type.
+  client/src/report.c loops to `MORK_TIMINGS` and prints the core's texts; `timing_name` and `timing_clock` are gone.
+  The report's lines are unchanged (same names, same clocks).
+- Criterion 2: client/src/platform.c#THREAD_CPU_CLOCK is gone; the client prints `thread_cpu::CLOCK` through the call.
+  `clock::WALL` (core/src/clock.rs) replaces the "wall" literals in server/src/stats.rs and
+  server/tests/support/mod.rs#tick_busy; `MorkTiming::clock` answers from the same constants.
+- Criterion 3: `name` and `clock` are exhaustive matches, so a timing without either does not compile;
+  capi/src/timings.rs#every_timing_has_a_name_of_its_own_and_a_clock fails a name that is empty, not lowercase-and-dash,
+  or shared, a clock the core does not name, or a label too long for a MorkText; capi/tests/c_api.rs#every_timing_code_is_named_with_its_clock_and_no_other_code_is
+  holds the call to the same. Both pass locally (targeted `cargo test -p mork-capi`).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -68,6 +81,9 @@ the core's word for both.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-NBONQOCRU2UWE2FN's last sentence names `mork_core_timing_info` (capi/src/ffi.rs) and `MorkTiming::clock` (capi/src/timings.rs) in place of B-P4VGVR7UAOKN7D52, and both join its refs, as the item's notes ask.
+- [ ] decision: D-GFA2WEPZTFD5MWA7's consequence "the timing names and clocks … move to the core (backlog)" is done for the timings: say so, with refs capi/src/timings.rs#MorkTiming and core/src/clock.rs#WALL; the player folder and the XDG rule stay backlog.
+- [ ] decision: each clock label sits beside the reader it names: `clock::WALL` in core/src/clock.rs (the monotonic clock, not thread_cpu.rs, as the design's "beside it" read), `thread_cpu::CLOCK` with its reader, `GPU_TIMER` beside `MorkTiming` in capi, as the core reads no GPU (D-WAITJHUJJGGWCIPM). Record only if the lead wants it in D-GFA's text.
 
 ## Log
 - 2026-12-09 initialized
