@@ -60,7 +60,7 @@ person looking up. Then the lead's review and merge.
   `pitch_is_where_the_actor_looks_and_moves_nothing`; server/src/pilot.rs's stale input keeps the pitch;
   capi/tests/c_api.rs refuses a pitch past MORK_MAX_PITCH and sends one at either end; server/tests/doll.rs's pitch
   stage: the watcher's DollInput takes each pitch the walker sends (up, level, down). PROTOCOL_VERSION 13,
-  MORK_API_VERSION 22 (main's 21 plus one at the merge of 1625f73, after task/naming-calls).
+  MORK_API_VERSION 23 (main's 22, task/validate-one-way's, plus one at the merge of 2d9d36a).
 - 2, the layer within content's limits: core/tests/doll_gaits.rs
   `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
   lowers it, the legs stay, each bone bends exactly its own direction's share of 0.3 rad up and down, the base doll's
@@ -127,3 +127,4 @@ person looking up. Then the lead's review and merge.
   tested
 - 2026-12-09 merged main at 58300c2 (keys-stop); the owner's call split-up-down (drive-calls/2026-12-09-pitch-bend):
   `pitch.share_percent` became `pitch.up.share_percent` and `pitch.down.share_percent`, up 20/40/40, down 30/30/40
+- 2026-12-09 merged main at 2d9d36a (validate-one-way, overarching review 7); MORK_API_VERSION 23
