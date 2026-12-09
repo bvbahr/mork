@@ -89,8 +89,8 @@ impl MorkBlockTable {
         id != AIR && self.solid(id)
     }
 
-    /// Fails with the reason when the table cannot make a world: a palette past what the code
-    /// holds, a block that cannot be in one (`MorkBlock::validate`), named by its id, or air that
+    /// Fails with the reason when the table cannot make a world: a palette of no kinds or of more
+    /// than the code holds, a block that cannot be in one (`MorkBlock::validate`), named by its id, or air that
     /// is not what light, sight and actors pass through, which the mesher, the column tops and
     /// movement take it to be.
     pub fn validate(&self) -> Result<(), String> {
