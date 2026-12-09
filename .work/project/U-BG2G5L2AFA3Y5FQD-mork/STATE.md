@@ -166,3 +166,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 owner (sheet decision-importance, borderline): D-IBHNQ4KHH6FS5FEP (half-metre voxel) is structural; the other borderline ones stay local. Sheet applied.
 - 2026-12-09 drive: started task/trial-instruments (slice/limits' first unit); running: readable-font, digest-first, suite-lead-time (CI), trial-instruments
 - 2026-12-09 drive: merged and closed task/suite-lead-time (O1, O2); merge 3 of 3 since the review at 84d34c2: overarching review 9 due
+- 2026-12-09 drive: suite-lead-time closed (merge 3 of 3); overarching review 9 running; started ci-no-pr, quad-bound, build-compiles-content
