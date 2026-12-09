@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec;
-use mork_core::world::hash::chunk_hash;
+use mork_core::world::codec::chunk_hash;
 use mork_core::world::store::ChunkState;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 
