@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The windowed client as a player plays it, under a virtual X server: `window-play.sh`. Given neither
 # --shot nor --ticks, as `mise run run` starts it, the visit must stay in the world once it is
 # playable and has heard the content's ticks, until the player quits: a visit that left would end
@@ -9,7 +9,8 @@
 # end the client well and its session clean, by the goodbye the core says as it shuts down. Whether
 # a run is for play is whether --ticks was given, not its value: a run given --ticks 0, which leaves
 # the count to the content, is a scenario's, and is checked first.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
 cd "$here"

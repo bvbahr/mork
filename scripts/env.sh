@@ -1,4 +1,4 @@
-# shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
+# shellcheck shell=bash disable=SC2034 # the variables are used by the scripts that source this
 # Sourced by the build scripts: where things live. Everything a checkout generates for itself goes
 # under MORK_OUT, the checkout's own folder inside MORK_BUILD; what every checkout on the host shares,
 # the third-party store below, sits beside it. mise.toml sets it, always from the checkout's own path;
@@ -22,7 +22,7 @@ out=${MORK_OUT:-$build_root/$(checkout_key "$here")}
 # script that runs once the folder is there, and written again by one that finds it naming another
 # path (a folder copied whole): prune-builds.sh removes a folder only when the checkout its record
 # names is gone. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh
-# sourced from `sh -c`, which finds another checkout) writes none. It is written beside and renamed
+# sourced from `bash -c`, which finds another checkout) writes none. It is written beside and renamed
 # into place, so a prune never reads half of one.
 checkout_record=$out/checkout
 if [ -d "$out" ]; then
@@ -100,12 +100,30 @@ dep_dir() {
 
 variant_dir() { echo "$out/$1"; }
 
+# harness <command> [arguments]: the test harness (tools/harness), the one way every script reaches
+# it, told the folder it runs in as MORK_ROOT. In a checkout it is a tool, built in the dev profile and
+# run through cargo (D-RUITRHNFD63Y27BG), as the stamp it gives is what build.sh builds from; a bundle,
+# which has no workspace to build it from, runs the release binary build.sh built for it (--bundle).
+# A checkout here is a folder with the workspace's Cargo.toml, and the harness's own (identity.rs) is
+# a git top level: a checkout has both and a bundle neither, so the two agree. The one build outside
+# the builds' shared hold of MORK_MEASURE_LOCK is this one, when the first call of a script finds the
+# harness stale: test.sh and deploy.sh ask how the lock is held before they take it, as a shared hold
+# would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc alone
+# and builds in seconds.
+harness() {
+    if [ -f "$here/Cargo.toml" ]; then
+        MORK_ROOT=$here cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"
+    else
+        MORK_ROOT=$here "$(variant_dir linux)/mork-harness" "$@"
+    fi
+}
+
 # Two builds of one checkout never run at once: its variants share the cargo tree, the header and the
 # server's and world-test's identities, and each build clears its variant's folder and identities as
 # it starts. build.sh holds build_lock exclusively across a build, and bundle.sh across its read of
 # what the build made, so a second waits for the first. A run that reads a build (the suite, play,
 # the measured runs) holds nothing: a build of the same checkout under it clears what it reads, and
-# a build between deploy's build and its bundle is refused by stamp.sh's `built`, not waited for.
+# a build between deploy's build and its bundle is refused by `harness stamp built`, not waited for.
 # Builds of other checkouts share only the third-party store, which needs no lock (store_put).
 # build_lock_take <who>: takes it on descriptor 8, saying on stderr under <who> that it waits; it is
 # let go when the script and what it started end.
@@ -154,7 +172,7 @@ server_binary() {
     esac
 }
 
-# Where a build records the identity of what it built (stamp.sh): beside the client and beside the
+# Where a build records the identity of what it built (`harness stamp`): beside the client and beside the
 # server, which the variants may share. A measurement needs both to name the same code.
 client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
@@ -306,22 +324,6 @@ display_needed() {
     exit 2
 }
 
-# The renderers that draw on the CPU, as Mesa names them in the client's `gpu` line.
-software_renderers='llvmpipe|softpipe|swrast'
-
-# renderer_needed <who> <gpu line>: display_needed's check, made again once the client has named what
-# drew, its `gpu` line (client/src/gpu.c), as a stamp keeps it: refuses (exit 2) a drawn run on the
-# real display MORK_DISPLAY names whose GL is a software renderer, which measures nothing of the GPU
-# (D-NBONQOCRU2UWE2FN). A run with no display is a software run asked for by name (display_needed),
-# and is not judged here. budget.sh's gate makes it for every drawn run (budget_run_verdict), before
-# anything else judges the run.
-renderer_needed() {
-    [ -n "${MORK_DISPLAY:-}" ] || return 0
-    printf '%s\n' "$2" | grep -Eq "$software_renderers" || return 0
-    echo "$1 drew with a software renderer on X display $MORK_DISPLAY ($2): give it a display whose GL is the GPU's, or MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY for a software run" >&2
-    exit 2
-}
-
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
@@ -349,7 +351,7 @@ window_client() {
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.
         DISPLAY=$MORK_DISPLAY xset dpms force on || { echo "could not wake X display $MORK_DISPLAY" >&2; return 1; }
         DISPLAY=$MORK_DISPLAY xset s reset
-        if DISPLAY=$MORK_DISPLAY xset q | grep -Eq 'Monitor is (Off|Standby|Suspend)'; then
+        if grep -Eq 'Monitor is (Off|Standby|Suspend)' <<< "$(DISPLAY=$MORK_DISPLAY xset q)"; then
             echo "X display $MORK_DISPLAY stays asleep" >&2
             return 1
         fi
@@ -382,7 +384,7 @@ window_client() {
         kill "$window_xvfb_pid" 2> /dev/null || true
         wait "$window_xvfb_pid" 2> /dev/null || true
     fi
-    window_found=$(sed -n 's/^display: //p' "$window_log" | head -n 1)
+    window_found=$(sed -n '/^display: /{s///p;q}' "$window_log")
     render_path="$render_path; ${window_found:-the client said nothing of the display}"
     return "$window_status"
 }
@@ -401,10 +403,11 @@ window_close() {
 }
 
 # display_in_use: the mode in use on the first output of the X display MORK_DISPLAY names, as xrandr
-# marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read.
+# marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read, xrandr's
+# failure among them.
 display_in_use() {
-    DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
-        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1, $i; exit } }'
+    display_xrandr=$(DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null) || display_xrandr=""
+    awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1, $i; exit } }' <<< "$display_xrandr"
 }
 
 # display_mode: that mode and its refresh as `<width>x<height> at <hz> Hz`; `unknown` when xrandr
