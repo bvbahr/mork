@@ -68,7 +68,7 @@ the lead's review and merge; the Harvest lines are the lead's
   milestone, avatar slice) keep it as history.
 - **CI green:** run 48229192916 on 9a4d094 (linux check and test, windows), both jobs green. The
   first run (48228526254, on 7591a8e) failed on three clippy findings, fixed in 9a4d094. After the
-  Fable review's fixes: pending.
+  Fable review's fixes: run 48230813023 on fb0ef76, linux and windows green.
 
 ## Harvest
 - [ ] decision: The wire's identity is PROTOCOL_DIGEST, a u64 FNV-1a the compiler folds from the source that lays the messages out (core/src/protocol.rs, world/codec.rs, world/hash.rs, world/sky.rs; comments, tests, everything but carriage returns), backed by a golden pin of every message's encoding in protocol.rs, so a layout change made elsewhere is re-pinned there and moves it; nobody assigns it. Why: a counter is a guess about merge order (L-QX5IJODVWULNBLJC), and the wire has no generated artefact to checksum as the C API has (D-MCHY5XMDLE43RFHO); comparing build ids would reverse D-SD7M4DRPYS7VCG7N; a stamped value would be 0 in every plain-cargo build and fail open. Cost: builds whose four files differ in a comment refuse each other; and a change to the session made only in core/src/net or server/src/session.rs (a stream, the order of messages) moves neither the digest nor the pin unless protocol.rs's module doc, which describes the session, is changed with it: reviews hold that. read_if: you change the wire's messages or payloads; you change streams or the session's order in core/src/net or server/src/session.rs. refs: core/src/protocol.rs#PROTOCOL_DIGEST, core/src/protocol.rs#source_digest, core/src/announcement.rs#protocol_disagreement. (task/protocol-digest, U-Q7M4MMO3B3KBRO6C; DESIGN.md)
