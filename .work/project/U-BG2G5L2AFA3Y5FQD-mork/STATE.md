@@ -241,3 +241,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 owner answered the cache sheet (own-install, per-server; slice/cache's tasks 4 and 5 freed) and the text-backing sheet (all as built; the look's settings from content whole: B-DKKLK4KZJUO7GTXH)
 - 2026-12-09 drive: four stale sheets withdrawn (owner saw them as stale): digest-gate (its unit U-LFPRWWSALH4KQ3K6 closed, moot); overarching-12, -14, -15 carried to the next direction review's sheet: rank D-WBK5FRXWG7ZVCJJW, D-GFA2WEPZTFD5MWA7 and D-NBONQOCRU2UWE2FN structural?; may 'stall' keep its plain sense for a frame?; may an overarching review re-rank local to structural itself?
 - 2026-12-10 drive: merged task/text-backing (CI 48423575413) and closed it; merge 1 of 3 since the review at aee37c17
+- 2026-12-10 drive: frontier: slice/night (U-UPRHFJO5K7EPJW3G) opened, design first (slice 10 of shared-world's plan)
