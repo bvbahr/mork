@@ -8,7 +8,7 @@ refs:
   - scripts/deploy.sh
 ---
 
-# D-MGVB3Y5TZOICNH6Y rob1's Radeon is the reference GPU
+# D-MGVB3Y5TZOICNH6Y rob1's Radeon was the reference GPU
 
 ## Context
 rob1 was the reference machine from 2026-12-04 to 2026-12-09 (D-I3IQ65MTM54VNXKW), for its Radeon. rob1 also has an Intel HD 530, which drives its display, and a run takes the Radeon only when told to (L-DVZIEHVJRWR6FUZY).

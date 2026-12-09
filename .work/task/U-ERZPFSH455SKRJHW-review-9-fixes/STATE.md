@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -42,9 +42,10 @@ The lead reviews and merges; calls 1 and 9 go on the owner's sheet.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: size the worker queues apart from MAX_SLOTS, so the view distance can grow past 128 m (the content and server caps; this depends on owner call 1)
+- [x] backlog: size the worker queues apart from MAX_SLOTS, so the view distance can grow past 128 m (the content and server caps; this depends on owner call 1)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 review 9's fixes applied (items 1 to 8, 10, 11); report review-overarching-2026-12-09d.md; calls 1 and 9 for the owner
+- 2026-12-09 phase execute → finalize
