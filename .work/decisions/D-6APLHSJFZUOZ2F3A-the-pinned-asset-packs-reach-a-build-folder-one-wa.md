@@ -9,6 +9,7 @@ refs:
   - tools/support/src/placing.rs
   - scripts/env.sh
   - tools/assets/src/unpack.rs#unpack
+  - core/src/actors/stamp.rs#Stamp
 ---
 
 # D-6APLHSJFZUOZ2F3A The pinned asset packs reach a build folder one way, assets_unpack; a run that must not unpack refuses with assets_needed
