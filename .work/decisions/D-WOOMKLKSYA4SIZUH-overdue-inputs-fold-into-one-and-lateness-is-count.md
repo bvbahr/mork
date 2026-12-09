@@ -22,4 +22,5 @@ A stall of any length must refuse nothing from a client that stamps within the l
 ## Consequences
 - A folded input never takes effect and is never acknowledged.
 - The size assumes a client that stamps ticks in order; one that does not can be refused.
-- An input that builds is an action, so it never folds and one applies a tick. A client that builds at every tick therefore never drains a late burst, and more jitter grows its backlog until it is refused; a player's clicks are far sparser, so only a scripted client meets this.
+- An input that builds is an action: while its player steps, a newer input does not replace it, and one build applies a tick. A client that builds at every tick therefore never drains a late burst, and more jitter grows its backlog until it is refused; a player's clicks are far sparser, so only a scripted client meets this.
+- A stalled player builds nothing, as the sim cannot see what it would build on: each input whose tick has come loses its build, which is counted (`builds_stalled`) and never retried, and then folds as an input that only walks does. A build whose tick comes after the stall is kept.
