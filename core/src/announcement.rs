@@ -6,9 +6,7 @@
 use std::path::Path;
 
 use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError, WorldgenContent};
-use crate::identity::{
-    BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity, STRUCTURAL_SCHEMA,
-};
+use crate::identity::{BUILD_ID, MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::protocol::{Decline, PROTOCOL_DIGEST};
 use crate::world::VoxelWidth;
 use crate::world::worldgen::WORLDGEN_VERSION;
@@ -70,18 +68,6 @@ impl MorkAnnouncement {
         let actors = ActorsContent::load(folder)?;
         let blocks = BlocksContent::load(folder)?;
         let worldgen = WorldgenContent::load(folder)?;
-        let mut structural = IdentityHasher::new();
-        structural.u32(STRUCTURAL_SCHEMA);
-        blocks.feed_structural(&mut structural);
-        worldgen.feed_structural(&mut structural);
-        assets.feed_structural(&mut structural);
-        actors.feed_structural(&mut structural);
-        // The full digest continues from the structural one, so it covers everything it does.
-        let mut full = structural;
-        blocks.feed_tunable(&mut full);
-        worldgen.feed_tunable(&mut full);
-        assets.feed_tunable(&mut full);
-        actors.feed_tunable(&mut full);
         let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
         for (field, name) in asset_packs.iter_mut().zip(&assets.asset_packs) {
             field[..name.len()].copy_from_slice(name.as_bytes());
@@ -93,7 +79,7 @@ impl MorkAnnouncement {
             asset_pack_count: u32::try_from(assets.asset_packs.len())
                 .expect("the content check bounds the asset packs"),
             protocol_digest: PROTOCOL_DIGEST,
-            content: MorkContentIdentity { structural: structural.finish(), full: full.finish() },
+            content: MorkContentIdentity::of(&blocks, &worldgen, &assets, &actors),
             asset_packs,
         })
     }
