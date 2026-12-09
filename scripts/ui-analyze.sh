@@ -9,13 +9,27 @@ set -eu
 . "$(dirname "$0")/env.sh"
 cd "$here"
 
-analyzer_dir=$out/luau-analyze
+luau=$(dep_dir luau)
+# The analyzer is kept in the third-party store (env.sh), in a folder keyed by all it is built from:
+# the pinned Luau, cmake, the C++ compiler cmake finds and the configuration.
+configuration="-DCMAKE_BUILD_TYPE=Release -DLUAU_BUILD_TESTS=OFF"
+analyzer_dir=$third_party/luau-analyze/$(printf '%s\n' "$(dep_pin luau)" "$(cmake --version | head -n 1)" \
+    "$(compiler_identity "${CXX:-c++}")" "$configuration" | store_key)
 analyzer=$analyzer_dir/luau-analyze
 
 if [ "${1:-}" = build ]; then
-    [ -f "$deps_dir/luau/CLI/src/Analyze.cpp" ] || { echo "ui-analyze: no Luau in $deps_dir; run scripts/deps.sh" >&2; exit 1; }
-    cmake -S "$deps_dir/luau" -B "$analyzer_dir" -DCMAKE_BUILD_TYPE=Release -DLUAU_BUILD_TESTS=OFF > /dev/null
-    cmake --build "$analyzer_dir" --target Luau.Analyze.CLI -j "$(nproc)" > /dev/null
+    [ ! -d "$analyzer_dir" ] || exit 0
+    [ -f "$luau/CLI/src/Analyze.cpp" ] || { echo "ui-analyze: no Luau in $luau; run scripts/deps.sh" >&2; exit 1; }
+    mkdir -p "$(dirname "$analyzer_dir")"
+    made=$(mktemp -d "$analyzer_dir.XXXXXX")
+    trap 'rm -rf -- "$made"' EXIT
+    # shellcheck disable=SC2086 # the configuration is words
+    cmake -S "$luau" -B "$made/build" $configuration > /dev/null
+    cmake --build "$made/build" --target Luau.Analyze.CLI -j "$(nproc)" > /dev/null
+    # Only the binary is kept, not cmake's tree.
+    mkdir "$made/analyzer"
+    cp "$made/build/luau-analyze" "$made/analyzer/"
+    store_put "$made/analyzer" "$analyzer_dir"
     exit 0
 fi
 

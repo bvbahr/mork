@@ -9,7 +9,6 @@ build_root=${MORK_BUILD:-$here/build}
 out=${MORK_OUT:-$build_root/$(printf %s "$here" | sha256sum | cut -c1-12)}
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
-deps_dir=$out/deps
 run_dir=$out/run
 # The pinned asset packs of skelly-assets, unpacked for the client to load (`mork-assets unpack`).
 assets_dir=$out/assets
@@ -21,6 +20,32 @@ content_root=$out/content
 glibc_floor=2.31
 linux_target=x86_64-linux-gnu.$glibc_floor
 windows_target=x86_64-windows-gnu
+
+# Pinned third-party code and what is compiled from it, shared by every checkout on the host and
+# cached on CI: its sources (deps.sh), its objects (vendor.sh) and Luau's analyzer (ui-analyze.sh).
+# Each folder in it is named by a key of everything it was made from, is made whole beside its
+# place and renamed into it (store_put), and is never changed after: a different input is a new
+# key and a new folder, so one checkout's build never changes what another is using.
+third_party=$build_root/third-party
+# store_key: the key of the description of an output read from stdin.
+store_key() { sha256sum | cut -c1-16; }
+# store_put <made> <folder>: moves a folder made whole into its place in the store. Two builds may
+# make the same one at once; the one that comes second drops its copy and uses the first.
+store_put() {
+    mv -T "$1" "$2" 2> /dev/null && return 0
+    [ -d "$2" ] || { echo "store: could not put $1 in place as $2" >&2; return 1; }
+    rm -rf -- "$1"
+}
+# compiler_identity <compiler>: the version that names what a compiler makes, for a store key.
+compiler_identity() {
+    case "$1" in
+        zig) echo "zig $(zig version)" ;;
+        *) "$1" --version | head -n 1 ;;
+    esac
+}
+# A C dependency's commit, as client/deps.pin names it, and the folder its sources are in.
+dep_pin() { awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin"; }
+dep_dir() { echo "$third_party/deps/$1-$(dep_pin "$1")"; }
 
 variant_dir() { echo "$out/$1"; }
 

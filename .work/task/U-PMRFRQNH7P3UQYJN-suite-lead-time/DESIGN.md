@@ -163,6 +163,9 @@ Recommendation, in order of saving per cost:
     compiles the same vendor C++);
   - `luau-analyze/<key>`, holding the analyzer binary only, not cmake's build tree.
 
+  Each folder's name is the key of its stamp: `store_key` in `env.sh`, with the stamp kept inside it.
+  The analyzer's stamp holds the Luau pin, cmake's version, the compiler's and the configuration. The
+  vendor stamp also lists the sources, so a changed list is a new folder rather than a missing object.
   A folder of the store is never changed once it exists. `vendor.sh`'s `find -delete` never runs in
   a shared folder: a new key is a new folder.
 - **Folders are made in full, then renamed into place.** An output is built in `mktemp -d` beside its
@@ -171,10 +174,13 @@ Recommendation, in order of saving per cost:
   its fixed `.partial` name, `rm -rf` and `mv` onto an existing folder are unsafe when two worktrees
   race. That race is a Harvest item.
 - **On CI, one actions/cache of `MORK_BUILD/third-party`, with a conservative key.** The key is a hash
-  of `client/deps.pin`, `client/vendor/luau_config.h`, the vendor and analyzer scripts, and the mise
-  toolchain pins. There are no restore-keys and no hand-kept `--key` list spread over three scripts:
-  a key that changes too often costs one cold run, and the per-output stamps keep a restored store
-  correct.
+  of `client/deps.pin`, `client/vendor/luau_config.h`, the scripts that build the outputs (`env.sh`,
+  `deps.sh`, `vendor.sh`, `build.sh`, which holds the vendor commands, and `ui-analyze.sh`), and the
+  versions the compilers print (zig, cmake, gcc, g++, c++), read in the job. The versions stand in for
+  the mise toolchain pins: `mise.toml` also holds the budgets and changes most weeks, and gcc and
+  c++ come from the runner's image, which no pin names. There are no restore-keys and no hand-kept
+  `--key` list spread over three scripts: a key that changes too often costs one cold run, and the
+  per-output stamps keep a restored store correct.
 - **Pruning.** Nothing prunes `MORK_BUILD` today. The store adds a key per pin and toolchain change.
   Pruning is a backlog item (Harvest): a task that removes the store's keys no current pin names, and
   per-checkout folders whose checkout is gone.

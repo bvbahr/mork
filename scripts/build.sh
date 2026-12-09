@@ -29,7 +29,7 @@ window_sources="platform crash_log launch visit report window_main shot png gpu 
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes
-sokol=$deps_dir/sokol
+sokol=$(dep_dir sokol)
 
 case "$variant" in
     linux)
@@ -126,24 +126,22 @@ mkdir -p "$dir/obj"
 # The UI host's third-party code, in every variant: Luau's compiler and VM, Dear ImGui through
 # dcimgui's C bindings, and TLSF, which manages the UI's block. TLSF is never instrumented: under
 # ASan its bookkeeping lives in memory the pool poisons.
-luau=$deps_dir/luau dcimgui=$deps_dir/dcimgui tlsf=$deps_dir/tlsf
+luau=$(dep_dir luau) dcimgui=$(dep_dir dcimgui) tlsf=$(dep_dir tlsf)
 luau_sources=$(ls "$luau"/Common/src/*.cpp "$luau"/Ast/src/*.cpp "$luau"/Bytecode/src/*.cpp \
     "$luau"/Compiler/src/*.cpp "$luau"/VM/src/*.cpp)
 luau_includes="-I$luau/Common/include -I$luau/Ast/include -I$luau/Bytecode/include -I$luau/Compiler/include \
 -I$luau/VM/include -I$luau/VM/src"
 # The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets.
 imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS"
-# A dependency's commit, as client/deps.pin names it.
-pin() { awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin"; }
 luau_config=$here/client/vendor/luau_config.h
 # shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
-vendor_objects="$("$here/scripts/vendor.sh" "$dir/vendor/luau" "$(pin luau) $(cksum < "$luau_config")" \
+vendor_objects="$("$here/scripts/vendor.sh" "$variant" luau "$(dep_pin luau) $(cksum < "$luau_config")" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize -include $luau_config $luau_includes" $luau_sources)
-$("$here/scripts/vendor.sh" "$dir/vendor/imgui" "$(pin dcimgui)" \
+$("$here/scripts/vendor.sh" "$variant" imgui "$(dep_pin dcimgui)" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
     "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
     "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
-$("$here/scripts/vendor.sh" "$dir/vendor/tlsf" "$(pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
+$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
 # Third-party headers are system headers to the strict warnings.
 ui_includes="-isystem $luau/VM/include -isystem $luau/Compiler/include -isystem $dcimgui/src -isystem $tlsf"
 
