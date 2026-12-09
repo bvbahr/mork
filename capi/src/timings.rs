@@ -20,7 +20,7 @@ use crate::settings::MorkText;
 pub const MORK_TIMINGS: usize = 19;
 
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
-pub const GPU_TIMER: &str = "gpu timer";
+const GPU_TIMER: &str = "gpu timer";
 
 /// A timing's name and the clock it is read on, as a report prints them: the core's words, so that
 /// every client's report names a timing and a clock as the server's does (D-GFA2WEPZTFD5MWA7).

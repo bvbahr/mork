@@ -1000,7 +1000,8 @@ fn every_timing_code_is_named_with_its_clock_and_no_other_code_is() {
     assert_eq!(text_of(&frame.clock.chars), thread_cpu::CLOCK, "the clock the core itself reads by");
     let (past_the_end, untouched) = info(codes);
     assert_eq!(past_the_end, MorkResult::BadArgument, "a code that names no timing");
-    assert!(untouched.name.chars.iter().all(|&char| char == 0), "and leaves `out` as it was");
+    let zeroed = |text: &[c_char]| text.iter().all(|&char| char == 0);
+    assert!(zeroed(&untouched.name.chars) && zeroed(&untouched.clock.chars), "and leaves `out` as it was");
     // SAFETY: a null `out` is the error under test.
     assert_eq!(unsafe { mork_core_timing_info(0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
 }
