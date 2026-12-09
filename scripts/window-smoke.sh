@@ -33,13 +33,10 @@ MORK_DISPLAY="" window_client "$given_log" 60 --ticks 10 --assets "$run_dir/no-a
 [ "$status" -ne 0 ] || { echo "FAIL: the window client started with --assets naming no folder:" >&2; cat "$given_log" >&2; exit 1; }
 grep -q -- '^--assets .* is no folder of unpacked assets' "$given_log" \
     || { echo "FAIL: the window client did not say its --assets names no folder:" >&2; cat "$given_log" >&2; exit 1; }
-# None given: the default folder, in a working directory that holds none.
-no_assets=$run_dir/window-smoke-no-assets
-rm -rf -- "$no_assets"
-mkdir -p "$no_assets"
+# None given, and no default folder.
 status=0
-(cd "$no_assets" && window_default_assets=yes MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 \
-    --shot "$run_dir/window-smoke.png" --viewpoint-shots "$viewpoints" --content "$short_view_distance" "$address") || status=$?
+window_no_assets=yes MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 --shot "$run_dir/window-smoke.png" \
+    --viewpoint-shots "$viewpoints" --content "$short_view_distance" "$address" || status=$?
 [ "$status" -eq 0 ] || { echo "FAIL: the window client without assets failed:" >&2; cat "$log" >&2; exit 1; }
 grep -q '^actors: left out, as there are no unpacked assets' "$log" \
     || { echo "FAIL: the window client did not say it left the actors out:" >&2; cat "$log" >&2; exit 1; }
