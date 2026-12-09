@@ -159,3 +159,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 8 at 84d34c2 (review-overarching-2026-12-09c.md): 6 findings, 4 record fixes applied, 2 backlog; drive: merge 0 of 3 since the review at 84d34c2. Started suite-lead-time O1+O2 (owner's sheet); demo server up at 84d34c2
 - 2026-12-09 owner: mork is a platform; deadvox its first game, a 3D terrarioid a second (D-3POLEMZNRYHNLS6C); the riff is on the shelf (riffs/3d-terrarioid.md)
 - 2026-12-09 drive: merged task/pitch (CI 48201832829), owner's up-shares 20/40/40 applied; drive: merge 1 of 3 since the review at 84d34c2
+- 2026-12-09 drive: merged task/reference-machine (D-I3IQ65MTM54VNXKW: britkab2 is the reference machine); merge 2 of 3 since the review at 84d34c2
