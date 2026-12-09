@@ -13,7 +13,7 @@ count at which a budget breaks on a given machine. That is the number a platform
 second game asks "how many skinned actors, how far, how many players", in the engine's units, not deadvox's.
 
 Four gaps stood between the existing runs and a limit when the slice opened. The trial instruments (unit 1,
-Ordering) have closed the first three; the fourth is the driver's (unit 2).
+Ordering) closed the first three, the trial driver (unit 2) the fourth.
 
 1. **No steady window.** Every client timing counted from the first frame, so a run's p99 held the join, the
    GPU's wake and the view distance still filling (L-CXZSX7O7KT4JLZLZ). A limit must be read on a held load.
@@ -25,7 +25,9 @@ Ordering) have closed the first three; the fourth is the driver's (unit 2).
    host passed as evidence (B-AHDLGENGYCIIONZC). budget.sh was not in the bundle, and the 7 % limit
    (`TEST_OTHERS_PERCENT`) lived in mise.toml, which no bundle carried. Closed for every frame run that measures
    (budget_run_measures) and for world.sh; the bundle carries budget.sh and the limits in `measure.env`.
-4. **No ramp, no verdict against budgets, no report, and no way to run it by hand elsewhere.** Open.
+4. **No ramp, no verdict against budgets, no report, and no way to run it by hand elsewhere.** Closed: `harness
+   trial run` walks a trial's rungs, judges them against trials.json and writes the one report; `mise run bundle`
+   and trial.sh's results archive carry a trial to another machine and back.
 
 ## Terms
 
@@ -41,7 +43,8 @@ machine", never its host name, which AGENTS.md's Drive alone holds.
 
 Each rung run is one run of an existing script (or a small extension of one), stamped as today, which writes
 its logs and stamp into a rung folder and exits 0 (ran), 1 (failed), 2 (refused) or 3 (void). The void verdict
-is the rung run's own (Validity); the **driver** reads exit codes for it and never judges void itself. The
+is the rung run's own (Validity); the **driver** reads exit codes for it and never judges void itself (of a
+void view rung run it asks the run's own gate whether the join alone voided it, `capped-join`, below). The
 driver chooses the rungs, runs each, judges each ran rung against the budgets, and writes the report. This keeps
 one way per thing: the actors trial's rung run *is* the crowd run, so `crowd.sh`'s stress role is folded into
 the trial rather than duplicated (Reuse).
@@ -53,7 +56,7 @@ The slice ships three, in order of value. Edits and the UI script are out of sco
 | # | Trial (engine term) | Rung run | The rung's value comes from | Rungs | Cap |
 |---|---|---|---|---|---|
 | 1 | `actors`: skinned actors drawn | `crowd.sh` (frames_run, unsynced) on content set `trial-actors` | `--actors N` (exists) | 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 | the last rung, or memory (verdicts) |
-| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128 m horizontal, the rungs content admits; vertical 48 m throughout (D-CBCY's), coarse rings scaled with it. 160 to 384 m wait on the owner's call (Risks) | the last rung, a join that does not finish inside the visit's timeout, or memory |
+| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128, 160, 192, 224, 256 m horizontal (tools/harness/trials.json); vertical 48 m throughout (D-CBCY's), coarse rings scaled with it | the last rung, a join that does not finish inside the visit's timeout, or memory |
 | 3 | `players`: players seated and replicated | the world-test scenario `players_limit`, `#[ignore]`d, run by name through `world.sh`, one fresh process a rung | `MORK_TRIAL_PLAYERS` read by the scenario | 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 | the last rung (`MAX_PLAYERS`, 64; the scenario raises the set's seats to the rung) |
 
 Why this order:
@@ -70,7 +73,8 @@ Per trial, what is held steady and what the limit is:
 - **actors.** The crowd stands on a jittered grid, walking in circles (crowd.c), all of the one kind content
   names, framed by one held viewpoint: the `trial-actors` set carries the framing, the kind and the default
   count (B-RETNLXFQNLMZ63M3's framing and kind; the count stays a run argument, Harvest). Judged: GPU p99
-  (14 ms), main-thread CPU p99 (8 ms), every system p99 (3 ms), and the actors' own GPU share (gpu-actors +
+  (14 ms), main-thread CPU p99 (8 ms), the longest any system took in a frame (`system.max`, 3 ms), and the
+  actors' own GPU share (gpu-actors +
   gpu-upload, 4 ms). It reports two limits, the actors' share and the whole frame, each with the triangles
   and bones drawn at it, so the number converts to another game's meshes.
 - **view.** One viewpoint at the content's centre, looking along the horizon. The window opens only once the
@@ -116,15 +120,16 @@ entry in `limit.limits`:
 | State | When |
 |---|---|
 | `settled` / `unsettled` | Confirm, above |
-| `breaks-at-floor` | the first rung breaks: the machine misses the budget with the least load the trial has, which the reference machine's UHD 620 may do on D-CBCY's GPU budget; the report gives the first rung's figures and the budget missed |
+| `breaks-at-floor` | the first rung breaks a budget (a first rung capped by memory or the join, or host-bound, takes that state instead): the machine misses the budget with the least load the trial has, which the reference machine's UHD 620 may do on D-CBCY's GPU budget; the report gives the first rung's figures and the budget missed |
 | `holds-at-cap` | the last rung holds |
 | `capped-memory` | a rung run's process tree passed 80 % of the machine's `MemAvailable` as read when the rung run started; the driver polls the tree's resident memory live and ends the rung run there, before swap measures the disk; the limit is then "below this rung, bound by memory" |
+| `capped-join` | a view rung run whose measured window never opened (the view was not whole in the window's longest wait) where its own gate finds no other reason (verdict.rs `join_capped`); the limit is then "below this rung, bound by the join" |
 | `host-bound` | the players trial's boundary rung broke only on wall-time counters |
 | `void` / `failed` | Stop, above |
 
 A percentile is judged on its bucket's upper bound, as `Distribution::percentile` does, so a limit is never
 flattered (B-QOFKQFYNQF2MXYAF). No new budget is set here. On the reference machine the GPU and memory figures
-are judged against D-CBCY's numbers as written, labelled as such, pending the owner's deferred call
+are judged against D-CBCY's numbers as written, labelled as such (`deferred_by` in trials.json, carried into the report), pending the owner's deferred call
 (D-I3IQ65MTM54VNXKW): a limit is "where these numbers break on this machine", which stays true whichever GPU the
 budgets end up for.
 
@@ -180,7 +185,7 @@ existing stamp, one per rung run.
 | frame time p50/p95/p99/max | `timing frame-interval` | wall |
 | fps | `window:` (new): frames over the window | wall |
 | main-thread CPU p50/p95/p99 | `timing frame` | thread CPU |
-| per system p99 | `timing pump`, `actors-pump`, `actors-script`, `draw`, `ui`, `ui-script`, `terrain-upload` | as each names |
+| per system max, judged as `system.max`; each system's p99, reported | `timing pump`, `actors-pump`, `actors-script`, `draw`, `ui`, `ui-script`, `terrain-upload` | as each names |
 | GPU p50/p95/p99, and its splits | `timing gpu`, `gpu-actors` + `gpu-upload`, `gpu-terrain` | gpu timer |
 | untimed GPU frames | `untimed gpu frames:` (over the window) | |
 | client process CPU over the window | `window:` (new) | process CPU |
@@ -198,22 +203,33 @@ cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95
 **The report**, per trial run, in `out/run/trials/<trial>/`:
 - `report.json`, the machine-readable one:
   ```
-  { "schema": 1, "trial": "actors", "unit": "actors",
-    "machine": { <the first rung run's stamp, part by part>, "reference": true|false,
-                 "display": <the render path> },
-    "budgets": [ { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" }, ... ],
-    "rungs": [ { "value": 512, "run": 1, "exit": 0, "verdict": "breaks",
-                 "broke": [ { "kpi": "gpu.p99", "us": [15900, 17400], "limit_us": 14000 } ],
-                 "kpis": { "frame_interval": { "p50": [lo, hi], "p95": [...], "p99": [...], "max": n }, ... },
-                 "stamp": "rungs/512-1/crowd.stamp", "others_percent": 0.4 } ],
+  { "schema": 1, "trial": "actors", "unit": "actors", "memory_cap_percent": 80,
+    "machine": { <the first rung run's stamp, part by part>, "measured": true|false, "reference": true|false,
+                 "deploy_target": <deploy's target>|null, "display": <the render path>, "composited": true|false },
+    "budgets": [ { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW" }, ... ],
+    "rungs": [ { "value": 512, "run": 1, "exit": 0, "outcome": "ran", "failure": null,
+                 "verdicts": { "frame": { "verdict": "breaks", "figures": { "gpu.p99": 17400, ... }, "unjudged": [],
+                                          "broke": [ { "kpi": "gpu.p99", "said": "17400 us over its 14000 us", "deferred_by": "D-I3IQ65MTM54VNXKW" } ] } },
+                 "timings": { "frame-interval": { "p50": [lo, hi], "p95": [...], "p99": [...], "max": n, "mean": n, "counted": n }, ... },
+                 "window": { "frames": n, "fps": n, "resident_bytes": n, "gpu_memory_bytes": n|null }, "window_line": "window: ...",
+                 "join_us": n, "tick": { ... }, "own_share_us": n, "load": [ "actors: ..." ],
+                 "scenario": { "tick.p99": n, "steady": n, "missed_ticks": n, "load_overruns": n }, "queue": { "refused": n, "most_out": n, "capacity": 16384 },
+                 "polls": { "count": n, "elapsed_us": n, "longest_us": n, "cpu_us": n },
+                 "stamp": "rungs/512-1/crowd.stamp", "folder": "rungs/512-1", "others_percent": 0.4,
+                 "resident_peak_bytes": n, "memory_cap_bytes": n } ],
     "limit": { "limits": [
-                 { "bound": "actors.gpu-share", "state": "settled", "value": 192, "next": 256 },
-                 { "bound": "frame", "state": "settled", "value": 384, "next": 512, "bound_by": "gpu.p99" } ],
-               "spread": { "gpu.p99": [lo, hi] } } }
+                 { "bound": "frame", "state": "settled", "value": 384, "next": 512, "bound_by": ["gpu.p99"], "trial_cap": false,
+                   "spread": { "held": { "gpu.p99": { "range": [lo, hi], "noisy": false } }, "next": { ... } },
+                   "pressure": { "capacity": 16384, "held": { "refused": 0, "most_out": n }, "next": { ... } } } ] },
+    "feel": null }
   ```
 - `report.md`, the human table rendered from the JSON by the driver: one row a rung run, the columns value,
-  verdict, fps, frame p50/p95/p99, main CPU p99, GPU p50/p95/p99, the trial's own share, tick p99, resident,
-  GPU memory, others %, then each limit's line and the machine's (host, CPU, GPU, governor, power, render path).
+  run, outcome, verdicts, fps, frame p50/p95/p99, main CPU p99, GPU p50/p95/p99, the trial's own share (the
+  actors' GPU share; the terrain's for the view), tick p99, resident, GPU memory, join, others %, steady kbit/s
+  (the players'), queue refused, then each limit's line with both boundary rungs' spreads and what qualifies it
+  (a deferred budget that bound it, a GPU bound on a composited display, the queue's pressure, the trial cap),
+  the budgets judged with any deferral, the machine's (host, CPU, GPU, governor, power, render path, measured,
+  reference), and a line for the owner's feel.
 - `rungs/<value>-<run>/`: each rung run's logs and stamp, unchanged from today's runs.
 
 `trial compare <report.json>...` renders several reports side by side (criterion 3: the reference machine
@@ -226,7 +242,7 @@ marked not comparable (L-HIBYQSNT77ESV437).
 `trial-view`, `trial-players`, each in its runs and measurements lists. One run per trial, not one with an
 argument, because deploy keeps one log folder per unit and run (L-F6CYOPBOJF6EGS23). `deploy.sh <unit>
 trial-actors` then works unchanged: the run holds the target's lock exclusively for the whole trial, brings `out/run`
-back, and `harness logs-hold` checks every rung run's stamp. The reference machine draws on agent1's own
+back, and `harness logs-hold` holds the trial's results as `harness trial hold` does (below). The reference machine draws on agent1's own
 X11 session on :0 with the compositor off, which the host's config passes as `MORK_DEPLOY_ENV=MORK_DISPLAY=:0`.
 
 For a rung run there to know it is measured (C3), deploy passes the target's lock path as `MORK_MEASURE_LOCK`;
@@ -244,10 +260,11 @@ tar -xzf mork-bundle-<name>.tar.gz && cd mork-bundle-<name>
 MORK_DISPLAY=:0 scripts/bundle-run.sh trial-actors     # likewise trial-view; trial-players needs no display
 ```
 
-After each trial the driver rewrites one archive, `out/trials-<host>-<name>.tar.gz`, holding `out/run/trials`
+After each trial trial.sh rewrites one archive, `out/trials-<host>-<name>.tar.gz`, holding `out/run/trials`
 and the bundle's `provenance`, and prints its path. The owner sends that file back (C6); on rob1
-the harness's folder check (tools/harness/src/stamp.rs `verify_folder`, which deploy's `harness logs-hold` runs;
-the driver gives it a command of its own) checks every rung run's stamp, and the provenance's checksums name the
+`harness trial hold`, which deploy's `harness logs-hold` runs too, requires each counted rung run's stamp to be
+there and verify, and checks every other stamp but those the report says were void or capped by memory, which
+counted as no measurement (trial/mod.rs `evidence`); a malformed report is refused, and the provenance's checksums name the
 binaries that ran, as deploy's do. The bundle needs what it needs on the reference machine: a shell, the GPU driver,
 `top`, `xset` and `xrandr`.
 
@@ -370,14 +387,17 @@ Other open work:
 
 ## Risks & open questions
 
-- **The view trial's rungs past 128 m.** Content refuses them on every machine: resident and spare slots
-  together are capped at `MAX_SLOTS` (16,384, `core/src/content/client.rs`), and 160 m already needs 24,037
-  resident; the server's `MAX_SUBSCRIPTIONS` also refuses 320 and 384 m. Whether the first view trial stops at
-  128 m or the cap is resized first is the owner's call (overarching review 9); until then the rungs end at 128 m.
+- **The view trial's top rungs.** MAX_SLOTS is 65,536 (`core/src/content/client.rs`), so content admits the view
+  up to 256 m by 48 m (58,357 chunks with the ring) and refuses 280 m; the session block is sized from the
+  content, so the cap costs nothing until a rung asks, and the workers' queues are sized apart from it
+  (`workers::MAX_QUEUED_TASKS`). The 256 m session is about 410 MB (649 with a palette past 256 kinds), which the
+  reference machine's 7.6 GB may meet as `capped-memory`.
 - **The reference machine's 7.6 GB.** The view trial's top rungs and 64 in-process players may meet the memory
   cap before a budget; that is `capped-memory`, reported as such, not as a limit.
 - **`breaks-at-floor` on the UHD 620** is likely for the GPU budget, which would leave the actors and view
   trials naming no GPU limit there until the owner's deferred call (D-I3IQ65MTM54VNXKW); their CPU and memory figures still stand.
+  The view trial did not meet it there (GPU p99 3.6 ms of 14 at 192 m, its limit the join's); the actors trial
+  has not run there yet.
 - **Thermal.** Trial runs last minutes, past the turbo window of a 15 W CPU (the reference-machine unit saw runs
   of 13 to 160 s); the stamp records nothing thermal. Confirm's alternation spreads it over both rungs; a
   sustained-throttle figure is a later stamp part if the spread shows it.

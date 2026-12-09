@@ -18,7 +18,7 @@ In a checkout the harness runs through `cargo run -p`, so a stale harness is bui
 That first build, when test.sh or deploy.sh find the harness stale, is the one build outside the builds' shared hold of MORK_MEASURE_LOCK; test.sh's own harness step builds under the hold. A harness that did not build fails loudly: `lock-held` is assigned before it is compared, and `measured` exits 0 or 1 alone, any other status read as "the harness did not run".
 
 ## Why
-Taking the shared hold for that build would wait on the exclusive hold the call is meant to detect. The crate is libc alone and builds in seconds, so one short build outside the hold costs little.
+Taking the shared hold for that build would wait on the exclusive hold the call is meant to detect. The crate needs libc and serde_json and builds in seconds (cold 3.9 s on rob1), so one short build outside the hold costs little.
 
 ## Consequences
 The exception is written at env.sh's `harness` and at test.sh's harness step. A new caller that asks about the lock before taking it inherits the exception and says so beside the call.
