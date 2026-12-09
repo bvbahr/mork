@@ -1,15 +1,17 @@
 #!/bin/sh
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
-# `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements, whose
-# stamp deploy verifies (stamp.sh), `--drawn` for the measurements that draw. The lists below are where
-# the runs are named.
-# Its logs and shots land under out/ of the bundle, where deploy.sh collects them.
-# Given a lock as MORK_MEASURE_LOCK, as deploy gives the target's, a measurement waits for a quiet
-# machine without the lock, then takes it exclusively itself (budget.sh's budget_run_wait), and its
-# script holds it on the descriptor it inherits, finds itself measured and does not wait again. A run
-# that measures nothing (budget_run_measures), evidence or a measurement drawn in software, takes the
-# lock exclusively without the wait (budget_lock_exclusive), so that no measured run shares the
-# machine with it, and is never void.
+# `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements,
+# `--drawn` for the measurements that draw. The lists below are where the runs are named; whether a
+# run measures is budget.sh's budget_run_measures' answer from them and the run's environment.
+# Its logs and shots land under out/ of the bundle, where deploy.sh collects them. That answer goes
+# into its logs first (budget_run_tell), by which deploy holds them: a run that measures must bring
+# back a complete stamp (budget_logs_hold), one that measures nothing need not.
+# Given a lock as MORK_MEASURE_LOCK, as deploy gives the target's, the run goes through budget.sh's
+# gate (budget_run_wait): a measurement waits for a quiet machine without the lock, then takes it
+# exclusively itself, and its script holds it on the descriptor it inherits, finds itself measured
+# and does not wait again. A run that measures nothing, evidence or a measurement drawn in software,
+# takes the lock exclusively without the wait, so that no measured run shares the machine with it,
+# and is never void.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/scripts/budget.sh"
@@ -67,15 +69,11 @@ case "$run" in
     world) script=world.sh ;;
 esac
 
-# The folder a void at the wait leaves its stamp's reason in, where deploy.sh looks for it.
+# The folder of the run's logs, where deploy.sh looks for the answer whether it measures and for its
+# stamps; the answer is there before a void at the wait ends the run.
 mkdir -p "$MORK_OUT/run"
-if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
-    if budget_run_measures "$run"; then
-        budget_run_wait "$run" "$MORK_MEASURE_LOCK"
-    else
-        budget_lock_exclusive "$run" "$MORK_MEASURE_LOCK"
-    fi
-fi
+budget_run_tell "$run" "$MORK_OUT/run"
+[ -z "${MORK_MEASURE_LOCK:-}" ] || budget_run_wait "$run" "$MORK_MEASURE_LOCK"
 
 # kill_tree <pid>: the process and everything below it, children first. The scripts start their
 # servers under timeout, which moves them to a process group of their own that a hangup misses.

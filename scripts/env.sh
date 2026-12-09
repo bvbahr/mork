@@ -195,6 +195,21 @@ server_start() {
     exit 1
 }
 
+# server_end <client status>: ends the server server_start started (server_pid) before the run's
+# stamp ends, as its CPU time counts in the run's own only once it has ended, and sets server_status.
+# After a client that passed, it waits for the server, and server_status is the server's; a client
+# that failed leaves it waiting on its session, so it is stopped, and server_status is 0, the client's
+# failure being the run's.
+server_end() {
+    server_status=0
+    if [ "$1" -eq 0 ]; then
+        wait "$server_pid" || server_status=$?
+    else
+        kill "$server_pid" 2> /dev/null || true
+        wait "$server_pid" || true
+    fi
+}
+
 # server_data <log>: the folder the server logging to <log> keeps its key in, beside the log, so that
 # a run writes nothing outside its own folder. A client folder named by player_folder likewise. Every
 # folder a run keeps keys in ends in -data or -player, which deploy.sh leaves on the machine.

@@ -1,5 +1,5 @@
 #!/bin/sh
-#MISE description="Build, then measure one long visit: the server's tick and bandwidth counters"
+#MISE description="Build, then measure one long visit: the server's tick and bandwidth counters; waits for a quiet host and is void (exit 3) on a loaded one"
 #MISE depends=["build"]
 set -eu
 exec scripts/bench.sh "$@"
