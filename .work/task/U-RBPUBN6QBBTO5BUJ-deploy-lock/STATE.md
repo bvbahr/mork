@@ -41,7 +41,7 @@ quiet-before-lock moved the measured suite's wait for quiet out from under its l
 - Every deploy run now waits for a quiet target before it starts, bench, shot, client-test, doll-close and pitch too, which waited for nothing under the old `flock -x`; judging bench, ui-screen and shot by load stays B-AHDLGENGYCIIONZC's. The wait is the half of B-AHDLGENGYCIIONZC's note that put the wait for quiet in the run on the target, before it takes MORK_DEPLOY_LOCK.
 
 ## Next
-Once rob1 has disk space: mise run deploy deploy-lock shot, bare; record that its console says the run waited for a quiet target, took the target's lock (the 'under <lock> before the run started' line) and ran.
+All five criteria have evidence; await the lead's Fable review fixes, then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,6 +49,7 @@ Once rob1 has disk space: mise run deploy deploy-lock shot, bare; record that it
 - Real deploy not yet done: two tries of mise run deploy deploy-lock shot (bare) stopped in deploy's build on rob1, before anything reached the target: first 'build: the checkout changed while it was built' (a STATE.md edit of mine mid-build), then 'No space left on device' building mork-capi (rob1's / at 100 %, 64 MB free; scratch/mork/build holds ~70 GB of worktrees' builds). Needs the lead to free space.
 - CI 48238824626 on 4bdb1512 (the code; later commits touch only this STATE.md): green, linux and windows, stamp-test.sh among the Test step
 - Deploy not yet done: the first try stopped at 'build: the checkout changed while it was built' (a STATE.md edit mid-build); the second, at 4abe41ad, failed in the build on rob1: 'No space left on device' (/ 100 %, 64M free; scratch/mork/build holds ~70G of other worktrees' builds). Criterion 4 waits on space
+- Criterion 4 met: mise run deploy deploy-lock shot, bare, at 0fe0cdab (changes clean), exit 0 in 46 s on britkab2 (powersave, on AC). Its console: 'other processes used 0.0 % of the machine's CPU over the 10 s under /home/agent1/mork-measure.lock before the run started, after it waited 10 s for a quiet host; a run counts with at most 7 %'; stamp others 0.3 % during the run; visit-result OK; shot at /home/agent1/mork-runs/deploy-lock-0fe0cdab75-shot/out/shots/visit.png. Before it, the build directory, new after the cleanup of rob1, had no unpacked assets (bundle refused); they were unpacked with the suite's own step (mork-assets unpack) under flock -s of rob1.lock
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
