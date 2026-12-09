@@ -43,6 +43,8 @@ Merge main, CI at the tip, deploy client-test again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- criterion 1: mise run deploy bundle-runs client-test at 2678adb5 passed on the reference machine, exit 0; all eight scenarios ok, first 'ok: another digest stops the client first'; bundle 214M, 102 s start to logs back with a cold cargo release build after the merge of main (logs build/15a0f2ac7d50/deploy/bundle-runs-2678adb5db/client-test)
+- criterion 2: bundle.sh copies scripts/*.sh and every file at the top of the linux variant's folder (find -maxdepth 1 -type f), no per-run list; the shipped provenance at 2678adb5 checksums client, client-other-digest, client-window, ui-test, unit-test, window-close, world-test, the identities, the font licence and mork-server; build.sh removes its variant folder's top-level files after mkdir, and its glibc floor check now covers every program there (the deploy's build passed it with client-other-digest, ui-test, unit-test and window-close)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,7 +55,7 @@ Merge main, CI at the tip, deploy client-test again.
 -->
 - [ ] decision: a bundle ships what a built checkout holds, by rule (every script under scripts/, every file the linux build made), never a list kept per run; a run bundle-run.sh offers finds what its script finds in a checkout, where the suite runs it, and its proof on the target is its deploy. Rejected: a check reading each run's needs from script text, and a table of needs per run, a second statement of what the scripts say (refs scripts/bundle.sh, scripts/bundle-run.sh, scripts/build.sh; related D-ZPKOLVF6FK4D3ZIK)
 - [ ] learning: what a shell script needs cannot be read reliably from its text: a check that followed our conventions (sourced scripts, env.sh's *_binary helpers, content_dir <literal>) missed sets passed as arguments (frames_run crowd trial-actors), the unpacked assets and measure.env while its own test passed. Prove a run by running it.
-- [ ] perf: no runtime surface. The bundle gains client-other-digest, ui-test, unit-test and window-close: <size> against 174M, deploy client-test from a warm build <N> s start to logs back against 22 s at 4ee4dbe5. The suite gains no step. No gap.
+- [ ] perf: no runtime surface. The bundle gains client-other-digest, ui-test, unit-test and window-close: 214M against 174M; deploy client-test 102 s start to logs back at 2678adb5, but with a cold cargo release build after the merge of main (about 70 s of it), so not comparable with the warm 22 s at 4ee4dbe5. The suite gains no step. No gap.
 
 ## Log
 - 2026-12-09 initialized
