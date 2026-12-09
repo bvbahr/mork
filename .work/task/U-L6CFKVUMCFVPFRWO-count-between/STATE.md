@@ -36,10 +36,15 @@ From overarching review 14. dolls: `between("kinds", self.kinds.len(), 0, MAX_AC
 
 
 ## Next
-Push the branch and run ci.yml on it.
+Wait on ci.yml on task/count-between; the lead harvests and finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- criterion 1: dolls.rs DollsContent::validate and blocks.rs BlocksContent::validate call between with those bounds; blocks carries the comment that air takes the one id left; rg 'more than' core/src/content/{dolls,blocks}.rs finds nothing
+- criterion 2: dolls.json's list is kinds (content/packs/mork.deadvox.libsonnet:17, mork.test.libsonnet:25, sets/test-doll.jsonnet:18); blocks.json's is blocks (content/packs/mork.natural-world.libsonnet:2 and the other block packs)
+- criterion 3: tests dolls::the_doll_kinds_are_counted_to_the_actor_kinds (0 and 64 accepted, 65 refused as 'kinds 65 is outside 0..=64') and blocks::the_blocks_are_counted_to_the_palette_less_air (0 and 63 accepted, 64 refused as 'blocks 64 is outside 0..=63'); local cargo test -p mork-core --lib content::blocks content::dolls content::actors content::assets: 12 passed
+- criterion 4: the diff touches only dolls.rs and blocks.rs and the unit's STATE; no pin, fixture or identity code changes; local identity/golden filter: 2 passed
+- criterion 5: rg of len() comparisons and is_empty() in core/src/content and server/src: the only other entry counts are dolls.rs RoleMap gaits.is_empty() ('the role map names no gait') and PitchSharesContent share_percent.is_empty() ('share_percent names no bone'), lower bounds with no upper one, so not this shape; the rest (ui.rs script bytes, assets.rs and player_text.rs name bytes, mod.rs key bytes) are a bare value's length, which D-P47MGYQK4IQPVQZO gives its validate_<noun>; server/src/characters.rs:93 is a runtime capacity check, no content
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,6 +53,8 @@ Push the branch and run ci.yml on it.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: dolls.rs's gaits and share_percent refuse an empty list in words of their own ('the role map names no gait', 'share_percent names no bone'); D-P47MGYQK4IQPVQZO would have them counted through between, which needs an upper bound each (a most gaits a doll plays, a most bones a pitch bends) that the code does not name today
+- [ ] process: perf: no runtime change (validation runs once at content load; two comparisons became one between call each); nothing measured
 
 ## Log
 - 2026-12-09 initialized

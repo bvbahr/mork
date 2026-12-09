@@ -6,7 +6,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, validate_entry_key, within};
+use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, between, validate_entry_key, within};
 
 /// `dolls.json`: for each actor kind drawn as a doll, the clips its roles play and how its layers are tuned.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -118,9 +118,7 @@ impl Content for DollsContent {
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
-        if self.kinds.len() > MAX_ACTOR_KINDS {
-            return Err(format!("more than {MAX_ACTOR_KINDS} doll kinds"));
-        }
+        between("kinds", self.kinds.len(), 0, MAX_ACTOR_KINDS)?;
         for (key, doll) in &self.kinds {
             validate_entry_key("doll kind", key)?;
             doll.validate().map_err(|why| format!("doll kind {key}: {why}"))?;
@@ -274,6 +272,19 @@ mod tests {
         let mut unknown = value;
         unknown["kinds"]["test:player"]["future_field"] = json!(1);
         assert!(DollsContent::parse(&unknown.to_string()).is_err());
+    }
+
+    #[test]
+    fn the_doll_kinds_are_counted_to_the_actor_kinds() {
+        let counted = |count: usize| {
+            let doll = dolls()["kinds"]["test:player"].clone();
+            let kinds: serde_json::Map<_, _> = (0..count).map(|n| (format!("test:k{n}"), doll.clone())).collect();
+            DollsContent::parse(&json!({"kinds": kinds}).to_string()).map(|_| ())
+        };
+        assert!(counted(0).is_ok(), "no actor kind need be drawn as a doll");
+        assert!(counted(MAX_ACTOR_KINDS).is_ok());
+        let past = MAX_ACTOR_KINDS + 1;
+        assert_eq!(counted(past), Err(format!("kinds {past} is outside 0..={MAX_ACTOR_KINDS}")));
     }
 
     #[test]
