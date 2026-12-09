@@ -1,5 +1,4 @@
 ---
-awaiting: owner
 phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
@@ -28,9 +27,7 @@ Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the owner: calls C1 to C6 in DESIGN.md, revised after the lead's Fable review, to go on a dert sheet. Then task/trial-instruments at once; task/trial-driver after harness-language step 1.
+Now: task/trial-instruments (the first unit of DESIGN.md's ordering). Then task/trial-driver in the harness crate after harness-language step 1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,3 +49,4 @@ Held for the owner: calls C1 to C6 in DESIGN.md, revised after the lead's Fable 
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 DESIGN.md: four fixtures over today's step runs, the steady window, one report, the bundle by deploy and by hand; six owner calls
 - 2026-12-09 DESIGN.md revised after the lead's Fable review: trials and rungs for fixtures and steps; three trials (edits and CI checks to Harvest); two units, the instruments before harness-language step 1; the void verdict in the rung run; players a fresh process a rung, host-bound apart; one home per number; the window ends the visit; verdict states breaks-at-floor and capped-memory; the display settled
+- 2026-12-09 owner (sheet limits/limits.ask.json): words=trial-rung, when=split, composited=lower-bound (and every stamp records whether a compositor runs; the owner's machine runs none, as far as they know), rules-elsewhere=measured-only, windows=linux-first, ui-trial=defer, return=scp. The owner also wants to watch a trial run and say whether it feels OK: a trial on the owner's machine is watched in its window, and the report keeps a line for the owner's feel per trial.
