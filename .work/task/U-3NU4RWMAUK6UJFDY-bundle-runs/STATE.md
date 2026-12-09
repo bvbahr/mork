@@ -41,7 +41,7 @@ against a server on the reference machine.
 
 
 ## Next
-Write bundle-check.sh and its test; ship client-other-digest; CI; deploy client-test.
+CI on task/bundle-runs; then mise run deploy bundle-runs client-test.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,3 +57,4 @@ Write bundle-check.sh and its test; ship client-other-digest; CI; deploy client-
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 bundle.sh ships client-other-digest and refuses a bundle bundle-check.sh fails; bundle-test.sh in the suite

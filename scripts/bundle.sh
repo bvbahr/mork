@@ -6,6 +6,8 @@
 # it needs no toolchain.
 # `provenance` is the identity the build recorded (stamp.sh) and the binaries' checksums; the
 # stamps of the bundle's runs take the identity from the same file.
+# A bundle offers only runs it can make: one that leaves out what a run bundle-run.sh lists needs is
+# refused (bundle-check.sh).
 set -eu
 . "$(dirname "$0")/env.sh"
 
@@ -26,7 +28,7 @@ trap 'exit 143' TERM
 mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 
 # The font's licence goes with the binaries that carry the font (build.sh).
-cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$(variant_dir linux)/world-test" "$(world_identity linux)" "$(client_identity linux)" \
+cp "$(client_binary linux)" "$(other_digest_client_binary linux)" "$(variant_dir linux)/client-window" "$(variant_dir linux)/world-test" "$(world_identity linux)" "$(client_identity linux)" \
     "$(variant_dir linux)/IntelOneMono-OFL.txt" "$bundle/out/linux/"
 cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/release/"
 # Compiled here, as the target has no toolchain to compile them with: every set where content_dir
@@ -50,10 +52,12 @@ done
 
 # Nor did it move while they were taken.
 "$here/scripts/stamp.sh" unmoved "$identity"
+# And it can make every run it offers.
+"$here/scripts/bundle-check.sh" "$bundle"
 {
     echo "$identity"
     cd "$bundle"
-    sha256sum out/linux/client out/linux/client-window out/linux/world-test out/cargo/release/mork-server
+    sha256sum out/linux/client out/linux/client-other-digest out/linux/client-window out/linux/world-test out/cargo/release/mork-server
 } > "$bundle/provenance"
 
 made=""
