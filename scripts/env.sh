@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 build_root=${MORK_BUILD:-$here/build}
 # checkout_key <path>: the name of a checkout's folder in MORK_BUILD: the first 12 hex digits of the
 # SHA-256 of its path, as mise.toml's `hash(len=12)` makes MORK_OUT (prune-builds-test.sh holds the
-# two to one rule). is_checkout_key <name>: whether a folder's name is one, so the folder a checkout's.
+# two together). is_checkout_key <name>: whether a folder's name is one, so the folder a checkout's.
 checkout_key() { printf %s "$1" | sha256sum | cut -c1-12; }
 hex_digit='[0-9a-f]'
 checkout_key_glob=$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit
@@ -19,14 +19,19 @@ is_checkout_key() {
 }
 out=${MORK_OUT:-$build_root/$(checkout_key "$here")}
 # Each checkout's folder names the checkout it belongs to in its file `checkout`, written by the first
-# script that runs once the folder is there: prune-builds.sh finds the clones that build in MORK_BUILD
-# from these. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh sourced
-# from `sh -c`, which finds another checkout) writes none. It is written beside and renamed into
-# place, so a prune never reads half of one.
+# script that runs once the folder is there, and written again by one that finds it naming another
+# path (a folder copied whole): prune-builds.sh removes a folder only when the checkout its record
+# names is gone. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh
+# sourced from `sh -c`, which finds another checkout) writes none. It is written beside and renamed
+# into place, so a prune never reads half of one.
 checkout_record=$out/checkout
-if [ -d "$out" ] && [ ! -e "$checkout_record" ] && [ "$out" = "$build_root/$(checkout_key "$here")" ]; then
-    printf '%s\n' "$here" > "$checkout_record.$$"
-    mv -f "$checkout_record.$$" "$checkout_record"
+if [ -d "$out" ]; then
+    checkout_recorded=""
+    [ ! -f "$checkout_record" ] || IFS= read -r checkout_recorded < "$checkout_record" || true
+    if [ "$checkout_recorded" != "$here" ] && [ "$out" = "$build_root/$(checkout_key "$here")" ]; then
+        printf '%s\n' "$here" > "$checkout_record.$$"
+        mv -f "$checkout_record.$$" "$checkout_record"
+    fi
 fi
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
