@@ -54,7 +54,8 @@ The slice ships three, in order of value. Edits and the UI script are out of sco
 
 Why this order:
 - **actors** first: the horde milestone's open gap (5.6 ms against 4, now about 23 ms with the doll in the mix:
-  B-H4A3HQP4RZLBSDJG), its instrument lost its framing (B-RETNLXFQNLMZ63M3), and the run exists.
+  B-H4A3HQP4RZLBSDJG); `trial-actors` restores the framed, single-kind crowd, and the horde milestone still needs a
+  measured run and a judgement of the combined actor and upload GPU time (B-RETNLXFQNLMZ63M3).
 - **view** second: it sets what "a stronger machine sees farther" means (D-CBCY's memory clause) and exercises
   memory, join time, meshing and terrain GPU together; every input exists.
 - **players** third: the shared-world milestone's tick and bandwidth; headless; the scenario machinery exists

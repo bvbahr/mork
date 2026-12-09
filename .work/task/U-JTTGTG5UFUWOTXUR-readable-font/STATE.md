@@ -16,7 +16,7 @@ success_criteria:
 # task/readable-font
 
 ## Purpose
-The owner cannot read the client's text: the window's status text is sokol debugtext's 8x8 KC85/3 bitmap font (client/src/window_main.c) and the UI is Dear ImGui's default bitmap font. Owner, 2026-12-09: use Intel One Mono (https://github.com/intel/intel-one-mono, SIL OFL 1.1) instead.
+The owner could not read the client's text. Before this task, the status text and crosshair used sokol debugtext and the UI used Dear ImGui's default font; both now use Intel One Mono through Dear ImGui, and readability in play awaits the owner's judgement. Owner, 2026-12-09: use Intel One Mono (https://github.com/intel/intel-one-mono, SIL OFL 1.1) instead.
 
 ## Scope
 In: every text the client draws in Intel One Mono, through Dear ImGui alone (the window's status text and crosshair as well as the UI); the font pinned in client/deps.pin and embedded by the build, its licence beside the binaries and in the bundle; the text size as content (`look.text_px`); the draw heap's floor re-derived for the font and held to it by ui-test. The choices, and what was weighed against them, are in DESIGN.md.
@@ -29,7 +29,7 @@ Out: a font a mod chooses (a backlog candidate); the headless client, which draw
 - task/play-in-eyes and task/doll-proportions touch client/src/window_main.c too: the change there is kept to draw_text, draw_crosshair and the frame's order around the text, apart from the camera code.
 
 ## Next
-Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.md, What to judge): whether 18 px Intel One Mono reads, and whether the light text wants a shadow where it crosses pale sky and terrain. Then finalize (the perf line: measured at the milestone's measure) and close.
+Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.md, What to judge): whether 18 px Intel One Mono reads, and whether the light text wants a shadow where it crosses pale sky and terrain. Then finalize (the perf line goes to the milestone's measure on the reference machine) and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -37,7 +37,7 @@ Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.m
 - CI 48209368737 green on b69202f, linux and windows; ui-test 491 checks (linux), 494 (asan), 0 failed
 - draw heap: ui-test bakes the glyph set and draws every base screen, and text from outside the set, at MAX_UI_TEXT_PX (48 px) in a heap of exactly the floor; the atlas does not change after the first frame; the peak is 1363 KiB in CI 48214697718 (linux and asan), so MIN_UI_DRAW_HEAP_KIB is 2048
 - shots from CI 48209368737 in /tmp/claude-1001/s/201058435993/scratchpad/U-JTTGTG5UFUWOTXUR-shots/ (window-smoke, crowd, window-ui-shots/*): every text is Intel One Mono, the status lines and the UI windows alike, and reads at 1280x720; light text on the pale sky and terrain has no shadow, and "visit complete" in green on the sky is the faintest
-- suite time on CI: 130 s of the 120 s it is held to on rob1 (CI runner, not rob1; the drawn steps 92 s of 105 s)
+- suite time on CI 48209368737: 130 s for the whole suite; 92 s excluding drawn steps, within CI's 105 s budget. This was not a judged build-host run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,7 +49,7 @@ Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.m
 - [x] backlog: a font a mod chooses: a TTF in content, read through the core and handed to the client, in place of the embedded one, with the glyph set it draws, which the client bakes before the first frame as it bakes its own (client/src/ui_render.c, UI_GLYPHS) and the draw heap's floor is measured against
 - [x] learning: Intel One Mono's repository keeps its release fonts in its tree beside 38 MiB of UFO sources, so client/deps.pin names the files it needs and scripts/deps.sh fetches them sparse, without the other blobs
 - [x] record: D-25NNWIRHCCKJBMSL's refs gain scripts/embed.sh, which writes the font as a C source into the third-party store for the build
-- [ ] perf: the text is ImGui's now: its glyphs are baked once into the atlas and each frame adds a few hundred quads to the UI's draw list, against debugtext's own pass; ImGui's Render moved from the Ui timing into the Draw timing with the text. Not measured on rob1 yet; the gap is that measurement at the milestone's measure
+- [ ] perf: the text is ImGui's now: its glyphs are baked once into the atlas and each frame adds a few hundred quads to the UI's draw list, against debugtext's own pass; ImGui's Render moved from the Ui timing into the Draw timing with the text. The frame cost is not yet measured. At the milestone measure, run the frame scenario through deploy on the reference machine; the build host judges suite time only.
 
 ## Log
 - 2026-12-09 initialized

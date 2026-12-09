@@ -8,10 +8,10 @@ refs:
   - server/src/sim.rs#step_player
 ---
 
-# L-E6KBK27TNMYCECM4 A scripted client's build is judged where its player stands when the build applies
+# L-E6KBK27TNMYCECM4 A scripted client's build is judged where its player stands when the build applies, not where it aimed
 
 ## Observation
-The server judges a scripted client's build where its player stands when the build applies, not where the client last heard it stand. A walking player's builds are denied (Unseen, or no aim while airborne); a player whose ground is not yet loaded has its builds dropped; a player near a chunk's top aims from its eyes' chunk, which must be held too. steady_ticks flaked on all four.
+A moving player can build. The server judges a build from the player's position at the start of the tick that applies it, not where the client last heard it stand; if the player has moved since the scripted client aimed, the same look can be judged from a different place and denied (Unseen, or no aim while airborne). A player whose ground is not yet loaded has its builds dropped, and a player near a chunk's top aims from its eyes' chunk, which must be held too. steady_ticks flaked on all four.
 
 ## Why it matters
-A test that counts builds builds from a player standing still and grounded, on ground the sim holds (`residency_settled`), from a client current to the server's tick, holding the chunk its eyes are in; otherwise it fails on a slow host while the server is right.
+A test that counts builds, and is not about moving aim, waits for a still, grounded player, settled residency (`residency_settled`), a client current to the server's tick and the eyes' chunk held, as steady_ticks does; otherwise it also tests moving aim and fails on a slow host while the server is right. This is the test's control, not a rule on players.
