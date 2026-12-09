@@ -41,11 +41,14 @@ quiet-before-lock moved the measured suite's wait for quiet out from under its l
 - Every deploy run now waits for a quiet target before it starts, bench, shot, client-test, doll-close and pitch too, which waited for nothing under the old `flock -x`; judging bench, ui-screen and shot by load stays B-AHDLGENGYCIIONZC's. The wait is the half of B-AHDLGENGYCIIONZC's note that put the wait for quiet in the run on the target, before it takes MORK_DEPLOY_LOCK.
 
 ## Next
-Deploy a shot on the branch merged with main (mise run deploy deploy-lock shot, bare); push; CI.
+Once rob1 has disk space: mise run deploy deploy-lock shot, bare; record that its console says the run waited for a quiet target, took the target's lock (the 'under <lock> before the run started' line) and ran.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - scripts/stamp-test.sh passes locally (exit 0), shellcheck -x clean on the changed scripts; with budget_run_wait's skip removed, the new case fails: 'a run that measures under the lock it took exited 3, not 0'
+- Real deploy not yet done: two tries of mise run deploy deploy-lock shot (bare) stopped in deploy's build on rob1, before anything reached the target: first 'build: the checkout changed while it was built' (a STATE.md edit of mine mid-build), then 'No space left on device' building mork-capi (rob1's / at 100 %, 64 MB free; scratch/mork/build holds ~70 GB of worktrees' builds). Needs the lead to free space.
+- CI 48238824626 on 4bdb1512 (the code; later commits touch only this STATE.md): green, linux and windows, stamp-test.sh among the Test step
+- Deploy not yet done: the first try stopped at 'build: the checkout changed while it was built' (a STATE.md edit mid-build); the second, at 4abe41ad, failed in the build on rob1: 'No space left on device' (/ 100 %, 64M free; scratch/mork/build holds ~70G of other worktrees' builds). Criterion 4 waits on space
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
