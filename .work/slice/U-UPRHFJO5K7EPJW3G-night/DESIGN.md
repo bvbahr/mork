@@ -668,7 +668,7 @@ occludes every beam; they differ in how. Every answer amends D-ZS43UVPNS5JBWJAV,
 
 - **Every beam walked through the voxels (recommended).** The shader follows each beam's light through the voxels it
   crosses, the same walk the game uses to judge who is lit, so what a player sees lit agrees with what the game
-  counts lit, within the check's edge tolerance and a pump or two behind a change (the publication contract), for
+  counts lit, within the check's edge tolerance and subject to the publication contract (its latency measured in task 6), for
   every beam, on near and far terrain alike. Shadows are sharp and follow the blocks' edges. No shadow pass, and no
   cap on shadowed beams of its own: every beam the light slots hold (one per actor told of) is walked. Its cost is not measured: task 6 measures it first, and if it does not fit the GPU budget the
   call returns with the numbers.
