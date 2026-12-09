@@ -135,7 +135,7 @@ impl Content for UiContent {
     fn validate(&self) -> Result<(), String> {
         validate_script_path(&self.script)?;
         between("script_heap_kib", self.script_heap_kib, MIN_UI_SCRIPT_HEAP_KIB, MAX_UI_HEAP_KIB)?;
-        between("script_keeps_kib", self.script_keeps_kib, 1, self.script_heap_kib - 1)?;
+        within("script_keeps_kib", self.script_keeps_kib, self.script_heap_kib - 1)?;
         between("draw_heap_kib", self.draw_heap_kib, MIN_UI_DRAW_HEAP_KIB, MAX_UI_HEAP_KIB)?;
         within("frame_budget_us", self.frame_budget_us, MAX_UI_BUDGET_MS * 1000)?;
         // The window holds the current frame and at least one before it, which lends it time.
