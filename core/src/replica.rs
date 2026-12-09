@@ -2362,7 +2362,8 @@ mod tests {
 
     #[test]
     fn jobs_under_way_for_what_is_let_go_give_back_all_they_held() {
-        // The workers time their jobs by the core's clock, which a core starts when it is made.
+        // The workers time a job's latency by the core's clock, which a core starts when it is
+        // made; its own work, on their thread's CPU.
         clock::start();
         // Pages enough for the mesh of a chunk of the ground.
         let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
