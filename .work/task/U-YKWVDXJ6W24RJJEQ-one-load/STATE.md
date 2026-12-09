@@ -161,3 +161,4 @@ Report the review's changes to the lead (CI green); integration is the lead's.
 - 2026-12-09 second review: shared parse private to shared.rs (`Local::parse` for local files), protocol
   sources check takes `Identified` and `Structural` with a split-feed fixture, the both-kinds fixture isolated,
   no error-code claim
+- 2026-12-09 CI run 48327879886 at 182f88ea green: linux 7m28s, windows 4m7s
