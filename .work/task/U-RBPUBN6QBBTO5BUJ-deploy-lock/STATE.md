@@ -54,6 +54,9 @@ Deploy a shot on the branch merged with main (mise run deploy deploy-lock shot, 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-4DCUEZRCVRYPM5K4's Consequences: replace "Deploy's runs still wait under their caller's lock (B-TEIZW36Y6DWYEOAT)." with "Deploy's runs on the target wait the same way: bundle-run.sh waits for a quiet target without the target's lock and then takes it (budget_run_wait given the lock), for every run, those that measure nothing too." Add scripts/bundle-run.sh to its refs, and drop `[take]`/`take` wording wherever a record cites budget_wait_quiet: a lock given is a lock taken.
+- [ ] backlog: note on B-AHDLGENGYCIIONZC: the wait for quiet on the target before it takes MORK_DEPLOY_LOCK is done (task/deploy-lock, scripts/bundle-run.sh), for every deploy run; what is left is judging bench, ui-screen and shot by load, and budget_power for the starting profile and supply.
+- [ ] perf: no runtime surface. Every deploy run now spends at least two of budget_quiet_sample's 10 s samples (one without the lock, one under it) before it starts, client-test, doll-close and pitch included, which waited for nothing before; on a busy target it waits up to TEST_QUIET_WAIT_SECONDS. No gap left.
 
 ## Log
 - 2026-12-09 initialized
