@@ -56,7 +56,7 @@ jobs:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       # Making the actor fixtures fetches and prepares skelly and skelly-assets, about four minutes on a
       # runner, so a set is cached under the key scripts/fixtures.sh keeps one on, which reads the
-      # content it compiles and the release pin, not the unpacked assets the test step makes first.
+      # content it compiles and the release pin, not the unpacked assets, which the test step makes.
       - name: Key the actor fixtures
         run: |
           key=$(mise exec -- scripts/fixtures.sh --key)

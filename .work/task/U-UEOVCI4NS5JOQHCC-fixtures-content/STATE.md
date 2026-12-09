@@ -38,7 +38,7 @@ fixtures.sh, run alone on a new build folder, stops on the uncompiled base set (
 
 
 ## Next
-CI on task/fixtures-content; then hand to the lead.
+Hand to the lead: review, then finalize (harvest into D-4YGMDV6C6WHJW46H).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -56,12 +56,12 @@ CI on task/fixtures-content; then hand to the lead.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-4YGMDV6C6WHJW46H, Consequences, replace "whatever reads a compiled set in a checkout runs it first: the suite, the build task (and with it run, frame, shot and bench), the bundle, the assets task and `fixtures.sh --key`." with "whatever reads a compiled set in a checkout runs it first: fixtures.sh (and with it the suite, whose first step it is), the build task (and with it run, frame, shot and bench), the bundle and the assets task."
-- [ ] decision: D-6APLHSJFZUOZ2F3A, Why, append "fixtures.sh makes its other input the same way: it compiles the content it reads (content.sh) on every run, its key's included."
-- [ ] perf: the suite's prepare runs content.sh once, as before (about 1.6-2 s on rob1 with content unchanged), now inside fixtures.sh's step; no step is added. CI's fixtures-key step still compiles once outside the suite, as on main.
+- [ ] decision: D-4YGMDV6C6WHJW46H, Consequences, replace "whatever reads a compiled set in a checkout runs it first: the suite, the build task (and with it run, frame, shot and bench), the bundle, the assets task and `fixtures.sh --key`." with "whatever reads a compiled set in a checkout runs it first: fixtures.sh, with `--key` or without (and with it the suite, which runs that first), the build task (and with it run, frame, shot and bench), the bundle and the assets task."
+- [ ] perf: the suite's prepare runs content.sh once, as before (about 1.6-2 s on rob1 with content unchanged), now inside fixtures.sh's step; no step is added. CI's linux job still compiles twice more outside the suite, in the fixtures-key step and in Pinned assets, as on main (about 2 s each on unchanged content); not taken up here.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 fixtures.sh compiles content on every run; the suite's own content step folded into it
 - 2026-12-09 test.sh's unpack step comment says the tests read the release, not the fixtures' generator
+- 2026-12-09 review's Shoulds and nits: D-6APL append folded into D-4YGM's amendment, ci.yml key comment, fixtures.sh header trimmed, perf line names both outside compiles; origin/main merged in
