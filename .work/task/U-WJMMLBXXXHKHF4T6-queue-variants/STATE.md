@@ -39,7 +39,7 @@ Measure controlled fixed-capacity variants: the queue's capacity declared at, sa
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Make the two scratch branches and their worktrees; then three rounds, each `trial-view` on 16,384, 32,768 and 65,536 in turn, every run's logs copied aside; then the table, the finding and the owner's options.
+Rounds 2 and 3 running (round 1 done: every run exit 0, none void); then the table, the finding and the owner's options. Builds: 16,384 at d8b49240 (detached worktree), 32,768 at 6be8fdb5 (`task/queue-variants-32768`), 65,536 at 8fe7edd4 (`task/queue-variants-65536`); each run's logs kept under /home/agent1/scratch/mork/U-WJMMLBXXXHKHF4T6/<cap>-r<round>/.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
