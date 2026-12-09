@@ -22,9 +22,10 @@ use mork_capi::{
     mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_check_digest, mork_core_chunk,
     mork_core_connect, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
     mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers,
-    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_send_input,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_trust,
-    mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
+    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
+    mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -32,6 +33,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, WorldContent,
 };
+use mork_core::folders;
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
@@ -738,6 +740,27 @@ fn an_unusable_player_folder_is_an_error_at_init() {
         assert_eq!(result, MorkResult::NoPlayerKey);
         assert!(why.contains(&format!("chmod 600 {}", key.display())), "{why}");
     }
+}
+
+#[test]
+fn the_player_folder_crosses_whole_or_not_at_all() {
+    let mut named = [0 as c_char; 4096];
+    // SAFETY: a null `out` is refused before anything is written.
+    assert_eq!(unsafe { mork_core_player_folder(null_mut(), named.len()) }, MorkResult::BadArgument);
+    let Some(folder) = folders::player_folder() else {
+        // SAFETY: `named` holds its length.
+        let result = unsafe { mork_core_player_folder(named.as_mut_ptr(), named.len()) };
+        assert_eq!(result, MorkResult::NoPlayerFolder, "the system names no folder here");
+        return;
+    };
+    let folder = folder.to_str().expect("the test's environment names its folders in text").to_owned();
+    let whole = folder.len() + 1;
+    // SAFETY: `named` holds at least `whole` bytes.
+    assert_eq!(unsafe { mork_core_player_folder(named.as_mut_ptr(), whole - 1) }, MorkResult::BadArgument);
+    assert_eq!(named[0], 0, "an error writes nothing");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_player_folder(named.as_mut_ptr(), whole) }, MorkResult::Ok);
+    assert_eq!(text_of(&named), folder);
 }
 
 #[test]

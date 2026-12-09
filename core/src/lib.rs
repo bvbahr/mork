@@ -9,6 +9,7 @@ pub mod build;
 pub mod clock;
 pub mod content;
 mod fifo;
+pub mod folders;
 pub mod identity;
 mod inbox;
 pub mod metrics;

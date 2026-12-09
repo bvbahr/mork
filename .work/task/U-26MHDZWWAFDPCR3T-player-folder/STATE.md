@@ -78,6 +78,16 @@ clients has the problem.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on task/player-folder, and client-test.sh's APPDATA scenario on wine (CI's windows job only cross-builds).
+
+## Approach
+- `core/src/folders.rs` holds the rule: `player_folder` and `cache_folder`, over one `absolute` that is the XDG
+  rule, held to every variable a folder is found by (XDG_DATA_HOME, XDG_CACHE_HOME, HOME, APPDATA): empty or
+  relative is unset.
+- `capi/src/ffi.rs#mork_core_player_folder` answers it as text; a folder that is not text is NoPlayerFolder, as
+  it cannot cross. It shares `write_path` with `mork_core_known_servers`.
+- `client/src/launch.c#options_parse` asks for it when no --player is given; platform.c reads no environment.
+- `tools/assets/src/cache.rs#default_root`: MORK_CACHE (mork's own variable, as given), else `cache_folder`.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -89,6 +99,13 @@ clients has the problem.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-CSBQZ7QMHLKMANLS: refs lose client/src/platform.c#player_folder; its Decision's "and every
+  path and environment value is converted at the call that needs it" becomes "and every path is converted at the
+  call that needs it; the client reads no environment value, as the player's folder is the core's
+  (mork_core_player_folder)".
+- [ ] decision: amend D-GFA2WEPZTFD5MWA7: refs gain core/src/folders.rs; its Consequences' "the player folder and
+  the XDG rule move to the core (backlog)" is done for those two (the timing names remain task/timing-names').
+- [ ] perf: no performance surface: one environment read per launch, before the core starts.
 
 ## Log
 - 2026-12-09 initialized

@@ -39,6 +39,7 @@ use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::folders;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
@@ -413,15 +414,51 @@ pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut 
             let Some(path) = known_servers.to_str() else {
                 return MorkResult::BadArgument;
             };
-            if out.is_null() || path.len() >= capacity {
-                return MorkResult::BadArgument;
-            }
-            // SAFETY: the caller promises `capacity` writable bytes, and `path.len() + 1 <= capacity`.
-            out.cast::<u8>().copy_from_nonoverlapping(path.as_ptr(), path.len());
-            out.add(path.len()).write(0);
-            MorkResult::Ok
+            // SAFETY: from the caller.
+            write_path(path, out, capacity)
         })
     }
+}
+
+/// Writes the player's folder to `out`, NUL-terminated: the folder the system names for the
+/// player's key and the servers they trust, which a client passes as `MorkConfig::player_dir`
+/// unless its player names another. Every client asks for it here, so that the player who changes
+/// clients keeps their key and their trusted servers. It needs no core.
+/// `MorkResult_NoPlayerFolder` when the system names none; `MorkResult_BadArgument`, with nothing
+/// written, when `out` is null or `capacity` too small.
+///
+/// # Safety
+/// `out` must be null or valid for writes of `capacity` bytes.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_player_folder(out: *mut c_char, capacity: usize) -> MorkResult {
+    panic_hook::install();
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // A folder that is not text cannot cross the API, so the system has named none the client can use.
+    let Some(folder) = folders::player_folder().and_then(|folder| folder.into_os_string().into_string().ok()) else {
+        return MorkResult::NoPlayerFolder;
+    };
+    // SAFETY: from the caller.
+    unsafe { write_path(&folder, out, capacity) }
+}
+
+/// Writes `path` to `out` as a NUL-terminated string; `MorkResult_BadArgument`, with nothing
+/// written, when `out` is null or `capacity` leaves no room for it.
+///
+/// # Safety
+/// `out` must be null or valid for writes of `capacity` bytes.
+unsafe fn write_path(path: &str, out: *mut c_char, capacity: usize) -> MorkResult {
+    if out.is_null() || path.len() >= capacity {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller promises `capacity` writable bytes, and `path.len() + 1 <= capacity`.
+    unsafe {
+        out.cast::<u8>().copy_from_nonoverlapping(path.as_ptr(), path.len());
+        out.add(path.len()).write(0);
+    }
+    MorkResult::Ok
 }
 
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done. A

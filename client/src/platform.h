@@ -31,11 +31,6 @@ FILE *open_file(const char *path, const char *mode);
 bool windows_wide(const char *text, wchar_t *out, int capacity);
 #endif
 
-/* The folder of the user's own data the game keeps its player's files in, written to `out`: the
-   player's key and the servers they trust, as UTF-8, which is how the core reads a path. False
-   when the system names no such folder, or its path does not fit `capacity`. */
-bool player_folder(char *out, size_t capacity);
-
 void sleep_ms(unsigned milliseconds);
 
 constexpr uint64_t NANOS_PER_SECOND = 1000000000u;

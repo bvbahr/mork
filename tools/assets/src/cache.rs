@@ -2,6 +2,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use mork_core::folders;
+
 use crate::digest::sha256_hex;
 use crate::pin::{Pin, PinnedFile};
 
@@ -56,14 +58,15 @@ impl Cache {
         Self { root }
     }
 
-    /// `MORK_CACHE`, else `$XDG_CACHE_HOME/mork`, else `$HOME/.cache/mork`; none when the
-    /// environment names no place, because a guess inside the working folder would litter the repo.
+    /// `MORK_CACHE`, else the user's cache of mork's files (`mork_core::folders::cache_folder`); none
+    /// when the environment names no place, because a guess inside the working folder would litter
+    /// the repo.
     #[must_use]
     pub fn default_root() -> Option<PathBuf> {
-        let var = |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-        var("MORK_CACHE")
-            .or_else(|| var("XDG_CACHE_HOME").map(|dir| dir.join("mork")))
-            .or_else(|| var("HOME").map(|dir| dir.join(".cache").join("mork")))
+        std::env::var_os("MORK_CACHE")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(folders::cache_folder)
     }
 
     #[must_use]

@@ -164,51 +164,6 @@ FILE *open_file(const char *path, const char *mode)
 #endif
 }
 
-/* `base` and the game's folder in it, into `out`; false when `base` is unset or relative, or the
-   whole does not fit. */
-static bool folder_in(char *out, size_t capacity, const char *base, const char *beneath)
-{
-    if (base == nullptr || base[0] == '\0') {
-        return false;
-    }
-#ifndef _WIN32
-    /* The XDG rule: a relative path in the variables is to be ignored. */
-    if (base[0] != '/') {
-        return false;
-    }
-#endif
-    int written = snprintf(out, capacity, "%s%s", base, beneath);
-    return written > 0 && (size_t)written < capacity;
-}
-
-#ifdef _WIN32
-/* The environment variable `name` as UTF-8, which the caller frees; nullptr when it is unset or
-   is not text. getenv would give it in the ANSI code page, which loses a user name written outside
-   that page. */
-static char *utf8_environment(const wchar_t *name)
-{
-    DWORD units = GetEnvironmentVariableW(name, nullptr, 0);
-    wchar_t *wide = units == 0 ? nullptr : malloc(units * sizeof *wide);
-    DWORD read = wide != nullptr ? GetEnvironmentVariableW(name, wide, units) : 0;
-    char *text = read > 0 && read < units ? utf8_copy(wide) : nullptr;
-    free(wide);
-    return text;
-}
-#endif
-
-bool player_folder(char *out, size_t capacity)
-{
-#ifdef _WIN32
-    char *appdata = utf8_environment(L"APPDATA");
-    bool found = folder_in(out, capacity, appdata, "\\mork");
-    free(appdata);
-    return found;
-#else
-    return folder_in(out, capacity, getenv("XDG_DATA_HOME"), "/mork")
-        || folder_in(out, capacity, getenv("HOME"), "/.local/share/mork");
-#endif
-}
-
 void sleep_ms(unsigned milliseconds)
 {
 #ifdef _WIN32
