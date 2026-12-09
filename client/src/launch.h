@@ -44,9 +44,11 @@ typedef struct Options {
        none. */
     uint32_t break_every;
     uint32_t place_every;
-    /* Ticks a visit listens to; 0 leaves it to the content. The windowed client given neither these
-       nor --shot is run for play (options_for_play). */
+    /* Ticks a visit listens to; 0 leaves it to the content. Whether --ticks was given is
+       `ticks_given`, whatever its value: the windowed client given neither it nor --shot is run for
+       play (options_for_play), and one given --ticks 0 is not. */
     uint64_t ticks;
+    bool ticks_given;
     uint32_t latency_ms;
     uint32_t loss_permille;
     uint64_t seed;
@@ -71,10 +73,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
    False, after saying why on stderr, when it is unusable. */
 bool settings_load(const Options *options, MorkSettings *settings);
 
-/* Whether the windowed client is run for play, a run given neither --shot nor --ticks: the camera is
-   the player's eyes, and the visit stays in the world until the player quits, as leaving would end
-   the session under their keys. Any other run is a scenario's, whose camera flies the content's
-   viewpoints. */
+/* Whether the windowed client is run for play, a run given neither --shot nor --ticks, whatever the
+   value of --ticks: the camera is the player's eyes, and the visit stays in the world until the
+   player quits, as leaving would end the session under their keys. Any other run is a scenario's,
+   whose camera flies the content's viewpoints. */
 bool options_for_play(const Options *options);
 
 /* Ticks a visit listens to: the command line's, else the content's. */

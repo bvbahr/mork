@@ -15,14 +15,14 @@ success_criteria:
 # task/ticks-given
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Make the windowed client tell a run for play by whether --ticks was given, as launch.h and L-YRNJK3TXR3K7JSKU say, not by its value, so --ticks 0 leaves the count to the content and is a scenario's run.
 
 ## Scope
-In: TODO
-Out: TODO
+In: Options.ticks_given, options_for_play, the measured-window refusal of --ticks in window_main.c, launch.h's comments, a window-play.sh check of --ticks 0 --viewpoint-shots without --shot.
+Out: the meaning of the tick count itself (visit_ticks keeps 0 as the content's count); the headless client, which has no run for play.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Based on merge/batch5 (the readable-font merge reworks window_main.c). The flag-given pattern is the one --pitch and --actors use (pitch_given, actors_given).
 
 ### Origin
 Promoted from backlog: B-LPMXVNY3QBJT4WVY Tell an omitted --ticks from --ticks 0
@@ -38,6 +38,7 @@ options_for_play (client/src/launch.c) tells a run for play by the value of tick
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on task/ticks-given; then the lead's review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

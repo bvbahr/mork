@@ -667,7 +667,7 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(1);
     }
     /* A measured window ends the visit, so a visit's length cannot cut it short. */
-    if (app.settings.view.measured && app.options.ticks != 0) {
+    if (app.settings.view.measured && app.options.ticks_given) {
         fprintf(stderr, "--ticks cannot be given with a measured viewpoint, whose window ends the visit\n");
         exit(2);
     }
