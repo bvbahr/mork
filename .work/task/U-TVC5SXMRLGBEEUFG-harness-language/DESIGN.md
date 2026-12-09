@@ -120,8 +120,10 @@ shell, under one shell and two gates, done first.**
 
 - **Dependencies.** Nothing in the workspace (not mork-core, not test-support), so it builds in seconds,
   never waits on the core, and an edit to the core never rebuilds it. External crates only from what
-  Cargo.lock already holds: `libc` (0.2.191) and `serde_json`, each with the features the workspace already
-  builds it with, so cargo builds no second copy of either; step 1 checks that in the build log.
+  Cargo.lock already holds, each with the features the workspace already builds it with, so cargo builds no
+  second copy. As built in step 1 that is `libc` (0.2.191) alone, with `default` and `std` as the server's
+  tree takes it, and `cargo tree --workspace -d` lists no second libc (STATE's Evidence); `serde_json` comes
+  with the stamp as JSON, its own backlog item.
 - **Signals and process groups.** std cannot signal a process group, catch HUP, INT or TERM, or ask the
   kernel to end a child when its parent dies, and a drop guard does not run when a signal ends the process.
   One module, `sys`, says at its top why it needs `unsafe` (the workspace denies it elsewhere) and holds
@@ -154,7 +156,7 @@ not stamp (D-SD7M4DRPYS7VCG7N). The harness is both, and takes each way where it
   build.sh is not possible either: the name is an input of that build. env.sh gets one function, `harness`,
   which every script calls; in a checkout it is `cargo run --quiet -p mork-harness --`. The crate depends on
   nothing in the workspace, so its dev build reads no `MORK_BUILD_ID`, compiles none of mork-core, and costs
-  only itself and the lockfile's `libc` and `serde_json` in dev, which nextest's dev build already holds.
+  only itself and the lockfile's `libc` in dev, which nextest's dev build already holds.
 - **In a bundle it is shipped: release, built by build.sh.** build.sh builds `mork-harness` in release only
   when its caller asks for the bundle, as O1 makes world-test, through the same zig linker, so it keeps the
   glibc floor and glibc-floor.sh checks it with the other binaries. bundle.sh ships it, and env.sh's
@@ -173,15 +175,19 @@ Each step replaces its layer and deletes the shell in the same merge. Every scri
 
 1. **The measurement law.** stamp.sh, stamp-test.sh, and budget.sh's whole law: budget_lock_held,
    budget_measured, budget_quiet and budget_powersave (each the one place for its rule), budget_wait_quiet,
-   budget_stamp_end, budget_judge, budget_void. test.sh keeps its step list and calls `harness
+   budget_stamp_end, budget_judge, budget_void, and, as built, the budget arithmetic (budget_took,
+   budget_over). test.sh keeps its step list and calls `harness
    wait-quiet` and `harness judge` with the time it spent (env.sh's function, One build site). stamp-test's 20 cases become unit tests, which
-   gives back most of their 3 to 6 s. B-IDEIVQTQMJ7AFTIP's fix rides with it. Callers switch from `stamp.sh`
+   gives back most of their 3 to 6 s. Callers switch from `stamp.sh`
    to `harness stamp` by one edit each: build.sh, bundle.sh (ships the release harness instead of stamp.sh),
    deploy.sh, test.sh, frames.sh, ui-screen.sh, bench.sh, play.sh, world.sh, and the comments in env.sh and
    bundle-run.sh. The stamp keeps its line-per-part format, to change one thing at a time; JSON is a separate
    backlog item. What stays in budget.sh is the step runner (run_step, step, drawn_step, prepare,
-   budget_took, budget_over, budget_hold, budget_finish): timing named commands and holding a sum to a limit
-   is glue, and check.sh and test.sh share it as today.
+   budget_hold, budget_finish): timing named commands is glue, and check.sh and test.sh share it as today.
+   Holding a sum to a limit moved with the verdicts, though this design first left it in shell: `harness
+   judge` needs took and over between its void and its fail verdicts, so the shell would have kept a second
+   copy of the rule or called back into the harness for it; budget_hold is one call of `harness budget`, and
+   check.sh's budget_finish now builds the harness, which costs it little beside its clippy.
 2. **The process layer and everything that uses it.** env.sh's server_start, server_log_address,
    server_log_fresh, window_client and display_refresh_hz become the supervisor, and every script that uses
    them moves with them: client-test.sh, window-ui.sh, window-smoke.sh, ui-screen.sh, play.sh, bench.sh,
@@ -281,7 +287,7 @@ with a stable path is the shape that fits.
   -p`, so it must depend on nothing that reads the build ID it names; its Cargo.toml says so, and a
   workspace dependency added to it is a review finding.
 - **Feature unification.** If the harness takes `libc` or `serde_json` with other features than the
-  workspace's other users, cargo builds them twice; step 1 checks the build log.
+  workspace's other users, cargo builds them twice; step 1 checked it with `cargo tree` (The crate).
 - **Windows.** The harness is Linux-only where it reads `/proc`, sysfs and `/proc/locks`, starts Xvfb or
   signals process groups. B-62X67LUUJ2HQHUJN (real Windows in CI) would need the scenarios on Windows; the
   supervisor and the scenarios can be ported there, the measurement law cannot as written. It is not the

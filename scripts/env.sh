@@ -104,6 +104,12 @@ variant_dir() { echo "$out/$1"; }
 # it, told the folder it runs in as MORK_ROOT. In a checkout it is a tool, built in the dev profile and
 # run through cargo (D-RUITRHNFD63Y27BG), as the stamp it gives is what build.sh builds from; a bundle,
 # which has no workspace to build it from, runs the release binary build.sh built for it (--bundle).
+# A checkout here is a folder with the workspace's Cargo.toml, and the harness's own (identity.rs) is
+# a git top level: a checkout has both and a bundle neither, so the two agree. The one build outside
+# the builds' shared hold of MORK_MEASURE_LOCK is this one, when the first call of a script finds the
+# harness stale: test.sh and deploy.sh ask how the lock is held before they take it, as a shared hold
+# would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc alone
+# and builds in seconds.
 harness() {
     if [ -f "$here/Cargo.toml" ]; then
         MORK_ROOT=$here cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"

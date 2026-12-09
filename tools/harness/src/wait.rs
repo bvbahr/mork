@@ -93,46 +93,47 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
     let waited = || began.elapsed().as_secs();
     let mut last_said: Option<u64> = None;
     loop {
+        // What the run has waited is read before each sample, and again once it holds the lock, so
+        // that a host quiet at once says it waited 0 s.
+        let mut waited_now = waited();
         let share = host.share_over(sample)?;
         if verdict::quiet(share, limit) {
             let Some((file, fd)) = lock else {
                 let when = format!(
-                    "over the {seconds} s before the run started, after it waited {} s for a quiet host",
-                    waited()
+                    "over the {seconds} s before the run started, after it waited {waited_now} s for a quiet host"
                 );
                 return verdict::share_said(out, share, limit, &when);
             };
             let left = i64::try_from(longest).unwrap_or(i64::MAX) - i64::try_from(waited()).unwrap_or(i64::MAX);
             lock::take(what, left, file, fd, out)?;
+            waited_now = waited();
             let share = host.share_over(sample)?;
             let file = file.display();
             if verdict::quiet(share, limit) {
                 let when = format!(
-                    "over the {seconds} s under {file} before the run started, after it waited {} s for a quiet host",
-                    waited()
+                    "over the {seconds} s under {file} before the run started, after it waited {waited_now} s for a quiet host"
                 );
                 return verdict::share_said(out, share, limit, &when);
             }
             crate::sys::unlock(fd)?;
             let when = format!(
-                "over the {seconds} s under {file}; the run let go of it and waits again, {} s of up to {longest} s",
-                waited()
+                "over the {seconds} s under {file}; the run let go of it and waits again, {waited_now} s of up to {longest} s"
             );
             verdict::share_said(out, share, limit, &when)?;
-            last_said = Some(waited());
+            last_said = Some(waited_now);
         }
         match last_said {
             None => {
                 let when =
                     format!("over {seconds} s; the run waits up to {longest} s for a quiet host before it starts");
                 verdict::share_said(out, share, limit, &when)?;
-                last_said = Some(waited());
+                last_said = Some(waited_now);
             }
-            Some(said) if waited() - said >= SAID_EVERY => {
+            Some(said) if waited_now - said >= SAID_EVERY => {
                 let when =
-                    format!("over the last {seconds} s; the run still waits, {} s of up to {longest} s", waited());
+                    format!("over the last {seconds} s; the run still waits, {waited_now} s of up to {longest} s");
                 verdict::share_said(out, share, limit, &when)?;
-                last_said = Some(waited());
+                last_said = Some(waited_now);
             }
             Some(_) => {}
         }
@@ -170,10 +171,12 @@ mod tests {
     use std::os::fd::AsRawFd;
 
     /// A made-up machine: its governor, and the shares its samples read, in turn, the last one for
-    /// ever after; whether a lock was free at each sample is noted.
+    /// ever after, each sample taking as long as `takes`; whether a lock was free at each sample is
+    /// noted.
     struct Made {
         governor: String,
         shares: Vec<f64>,
+        takes: Duration,
         lock: Option<std::path::PathBuf>,
         samples: Vec<&'static str>,
     }
@@ -184,6 +187,7 @@ mod tests {
         }
 
         fn share_over(&mut self, _: Duration) -> Result<f64, Exit> {
+            std::thread::sleep(self.takes);
             if let Some(lock) = &self.lock {
                 let probe = fs::File::options().append(true).open(lock).unwrap();
                 self.samples.push(if probe.try_lock().is_ok() { "free" } else { "held" });
@@ -193,7 +197,13 @@ mod tests {
     }
 
     fn made(governor: &str, shares: &[f64]) -> Made {
-        Made { governor: format!("governor {governor}"), shares: shares.to_vec(), lock: None, samples: Vec::new() }
+        Made {
+            governor: format!("governor {governor}"),
+            shares: shares.to_vec(),
+            takes: Duration::ZERO,
+            lock: None,
+            samples: Vec::new(),
+        }
     }
 
     /// The wait's exit and what it said, on the lock's descriptor when there is one.
@@ -217,6 +227,12 @@ mod tests {
         // A run that is not measured is not judged by its governor.
         let (exited, _) = waited(&mut made(&format!("performance{NOT_POWERSAVE}"), &[0.5]), 7.0, 0, None);
         assert_eq!(exited, 0);
+        // What it waited is what came before the sample that found the host quiet, not the sample too.
+        let mut slow = made("powersave", &[0.5]);
+        slow.takes = Duration::from_millis(1100);
+        let (exited, said) = waited(&mut slow, 7.0, 60, None);
+        assert_eq!(exited, 0);
+        assert!(said.contains(", after it waited 0 s for a quiet host"), "{said}");
     }
 
     #[test]

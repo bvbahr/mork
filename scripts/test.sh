@@ -49,19 +49,27 @@ if [ "${MORK_CI:-0}" = 1 ]; then
     [ "$measured" = no ] || die "a run on CI is not measured; --measured is for the build host"
 elif [ "$measured" = yes ]; then
     [ -n "$measure_lock" ] || die "a measured run takes the lock MORK_MEASURE_LOCK names in the host's mise config, which names none"
-    [ "$(harness lock-held "$measure_lock")" = none ] \
-        || die "a measured run takes $measure_lock itself; run it bare, not under a flock of it"
+    # Assigned first, so that a harness that did not build fails the script rather than answer.
+    held=$(harness lock-held "$measure_lock")
+    [ "$held" = none ] || die "a measured run takes $measure_lock itself; run it bare, not under a flock of it"
     # Its builds hold the lock shared, as every build does, on a descriptor closed once they are done.
     budget_lock_shared test "$measure_lock"
-elif [ -n "$measure_lock" ] && harness measured "$measure_lock"; then
-    die "under $measure_lock held exclusively the run would be measured without its wait for a quiet host; for a measured run: mise run test --measured, bare"
+elif [ -n "$measure_lock" ]; then
+    measured_status=0
+    harness measured "$measure_lock" || measured_status=$?
+    case $measured_status in
+        0) die "under $measure_lock held exclusively the run would be measured without its wait for a quiet host; for a measured run: mise run test --measured, bare" ;;
+        1) ;;
+        *) die "the harness did not run (status $measured_status), so whether the run holds $measure_lock cannot be told" ;;
+    esac
 fi
 
 prepare "content" scripts/content.sh
 # The fixtures' doll cases read the unpacked release.
 prepare "unpack assets" assets_unpack
 prepare "actor fixtures" scripts/fixtures.sh
-# The harness, which the steps call through env.sh's `harness`, built here under the builds' hold.
+# The harness, which the steps call through env.sh's `harness`, built here under the builds' hold. The
+# lock queries above may have built it before that hold, as env.sh's `harness` says.
 prepare "build harness" cargo build --quiet -p mork-harness
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux

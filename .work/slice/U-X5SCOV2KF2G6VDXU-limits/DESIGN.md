@@ -226,12 +226,12 @@ marked not comparable (L-HIBYQSNT77ESV437).
 `trial-view`, `trial-players`, each in its runs and measurements lists. One run per trial, not one with an
 argument, because deploy keeps one log folder per unit and run (L-F6CYOPBOJF6EGS23). `deploy.sh <unit>
 trial-actors` then works unchanged: the run holds the target's lock exclusively for the whole trial, brings `out/run`
-back, and `stamp.sh verify-folder` checks every rung run's stamp. The reference machine draws on agent1's own
+back, and `harness logs-hold` checks every rung run's stamp. The reference machine draws on agent1's own
 X11 session on :0 with the compositor off, which the host's config passes as `MORK_DEPLOY_ENV=MORK_DISPLAY=:0`.
 
 For a rung run there to know it is measured (C3), deploy passes the target's lock path as `MORK_MEASURE_LOCK`;
 bundle-run.sh waits for a quiet target, takes the lock exclusively on a descriptor the run inherits, and
-`budget_lock_held` finds it in fdinfo (L-5CWRKZQTHFB66LWP). A trial of several rung runs under one bundle-run
+`harness lock-held` finds it in fdinfo (tools/harness/src/lock.rs, L-5CWRKZQTHFB66LWP). A trial of several rung runs under one bundle-run
 therefore waits once: later rungs hold the lock and skip the wait, so a burst between rungs voids the rung rather
 than costing a wait.
 
@@ -246,7 +246,8 @@ MORK_DISPLAY=:0 scripts/bundle-run.sh trial-actors     # likewise trial-view; tr
 
 After each trial the driver rewrites one archive, `out/trials-<host>-<name>.tar.gz`, holding `out/run/trials`
 and the bundle's `provenance`, and prints its path. The owner sends that file back (C6); on rob1
-`scripts/stamp.sh verify-folder` checks every rung run's stamp, and the provenance's checksums name the binaries
+the harness's folder check (tools/harness/src/stamp.rs `verify_folder`, which deploy's `harness logs-hold`
+runs; the driver gives it a command of its own) checks every rung run's stamp, and the provenance's checksums name the binaries
 that ran, as deploy's do. The bundle needs what it needs on the reference machine: a shell, the GPU driver,
 `top`, `xset` and `xrandr`.
 
@@ -282,19 +283,19 @@ there, thread CPU is coarse (D-NBONQOCRU2UWE2FN), and the D3D11 client draws no 
 - **Void, in the rung run, for every frame run that measures (budget_run_measures) and for world.sh.** This advances B-AHDLGENGYCIIONZC for all of
   them, not only for trials. Before its stamp begins, a run waits for a quiet host (`budget_wait_quiet`, bounded
   by `TEST_QUIET_WAIT_SECONDS`), so a burst on the owner's desktop costs a wait, not a void; after its stamp
-  ends, it exits 3 when the stamp does not verify (`stamp.sh verify`: a governor or power line that changed
-  during the run is refused) or other processes' share passes `TEST_OTHERS_PERCENT` (`budget_quiet`), and, on a
-  measured run only (`budget_measured`: deploy's lock held exclusively), when the governor is not powersave
-  (`budget_powersave`) (C3). budget.sh ships in the bundle and the limits in `measure.env`. One rule, its one
-  home in budget.sh until harness-language step 1 moves it into the crate.
+  ends, it exits 3 when the stamp does not verify (stamp.rs `verify`: a governor or power line that changed
+  during the run is refused) or other processes' share passes `TEST_OTHERS_PERCENT` (verdict.rs `quiet`), and,
+  on a measured run only (lock.rs `measured`: deploy's lock held exclusively), when the governor is not
+  powersave (verdict.rs `powersave`) (C3). The harness's release binary and budget.sh ship in the bundle and the
+  limits in `measure.env`. One rule, its one home in tools/harness (harness-language step 1).
 - **The bucket's slack.** Percentiles are bucket bounds, an eighth wide (B-QOFKQFYNQF2MXYAF); judged on the
   upper bound, and the rungs' spacing is coarser than that.
 
 ### What is reused and what is new
 
-Reused as it stands: `frames_run` and its gates (each drawn rung run), crowd.c (the load), `stamp.sh` (one stamp
-a rung run), budget.sh's `budget_quiet`, `budget_wait_quiet`, `budget_measured` and `budget_powersave` (the void
-rules), `bundle.sh`, `bundle-run.sh` and `deploy.sh` (packaging, locks, verify-folder), report.c's lines, the
+Reused as it stands: `frames_run` and its gates (each drawn rung run), crowd.c (the load), the harness's stamp
+(`harness stamp`, one stamp a rung run), its void rules (verdict.rs `quiet` and `powersave`, lock.rs `measured`)
+and budget.sh's `budget_wait_quiet` onto its wait (wait.rs), `bundle.sh`, `bundle-run.sh` and `deploy.sh` (packaging, locks, verify-folder), report.c's lines, the
 server's `ServerStats` and the world scenarios' helpers and constants, the content overlay (`overlay.change`, as
 `short-view-distance.jsonnet` does).
 
@@ -397,7 +398,7 @@ Each with options and a recommendation; the lead Fable-checks them before they g
   holds frames to the refresh the rung run fails, and the owner is pointed to an X11 session with the
   compositor off.
 - **C3, the governor and power rules.** (a) Governor and power are judged on a measured run (deploy's lock held
-  exclusively, `budget_measured`), recorded otherwise; the stamp, the 7 % others' share and the wait for quiet
+  exclusively, the harness's lock.rs `measured`), recorded otherwise; the stamp, the 7 % others' share and the wait for quiet
   apply everywhere. (b) All rules on every run. **Recommended: (a)**: the limit on the owner's machine is that
   machine as its owner runs it, and the powersave rule exists to compare with budgets judged on the reference.
 - **C4, Windows.** (a) Linux only in this slice; Windows as a backlog item after B-6AIAUXWVSCGRCF5S and a Windows

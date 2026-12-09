@@ -36,8 +36,10 @@ die() { echo "deploy: $*" >&2; exit 2; }
 
 # Under a caller's flock(1) of this host's lock deploy would wait for itself: on its build's shared
 # hold behind the caller's exclusive one, or on the run's exclusive hold when the target is this host.
-if [ -n "${MORK_MEASURE_LOCK:-}" ] && [ "$(harness lock-held "$MORK_MEASURE_LOCK")" != none ]; then
-    die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
+if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
+    # Assigned first, so that a harness that did not build fails deploy rather than answer.
+    held=$(harness lock-held "$MORK_MEASURE_LOCK")
+    [ "$held" = none ] || die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
 fi
 
 runs=$("$here/scripts/bundle-run.sh" --list)

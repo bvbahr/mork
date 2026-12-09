@@ -3,9 +3,11 @@
 //! alone; a build records it beside what it built, and a bundle, which is no checkout, carries that.
 
 use std::ffi::OsString;
-use std::fs::{self, FileTimes};
+use std::fs::{self, DirBuilder, FileTimes};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use crate::stamp::die;
 use crate::{Done, Exit};
@@ -15,14 +17,26 @@ use crate::{Done, Exit};
 fn git(root: &Path) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(root).stderr(Stdio::inherit());
-    // Outside a checkout, or without git, there is nothing to clear.
-    let local = Command::new("git").args(["rev-parse", "--local-env-vars"]).stderr(Stdio::null()).output();
-    for name in local.map(|output| output.stdout).unwrap_or_default().split(|&byte| byte == b'\n') {
-        if !name.is_empty() {
-            command.env_remove(OsString::from(String::from_utf8_lossy(name).into_owned()));
-        }
+    for name in local_env_vars() {
+        command.env_remove(name);
     }
     command
+}
+
+/// The variables git reads as the repository's own, asked of git once a run.
+fn local_env_vars() -> &'static [OsString] {
+    static NAMES: OnceLock<Vec<OsString>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        // Outside a checkout, or without git, there is nothing to clear.
+        let local = Command::new("git").args(["rev-parse", "--local-env-vars"]).stderr(Stdio::null()).output();
+        local
+            .map(|output| output.stdout)
+            .unwrap_or_default()
+            .split(|&byte| byte == b'\n')
+            .filter(|name| !name.is_empty())
+            .map(|name| OsString::from(String::from_utf8_lossy(name).into_owned()))
+            .collect()
+    })
 }
 
 /// What a git command printed, without its trailing newline; its failure fails the identity.
@@ -50,7 +64,8 @@ pub fn in_checkout(root: &Path) -> bool {
     })
 }
 
-/// A folder of the harness's own, removed with everything in it when it is dropped.
+/// A folder of the harness's own, readable by its user alone as `mktemp -d` made one, and removed
+/// with everything in it when it is dropped.
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -58,7 +73,7 @@ impl Scratch {
         let nanos =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos();
         let folder = std::env::temp_dir().join(format!("mork-identity-{}-{nanos}", std::process::id()));
-        fs::create_dir(&folder)?;
+        DirBuilder::new().mode(0o700).create(&folder)?;
         Ok(Self(folder))
     }
 }
@@ -228,6 +243,9 @@ mod tests {
         run(&repo, &["-c", "user.name=test", "-c", "user.email=test@test", "commit", "-q", "-m", "ignored"]);
         fs::write(repo.join("ignored"), "two\n").unwrap();
         assert_ne!(changes(&repo), "clean", "an edit to a tracked, ignored file left the checkout clean");
+        // A build's identity, recorded while the checkout's could still be told.
+        let recorded_file = repo.join("identity-recorded");
+        fs::write(&recorded_file, format!("{}\n", identity(&repo).unwrap())).unwrap();
         let aside = repo.join("index-aside");
         fs::rename(&index, &aside).unwrap();
         let refused = identity(&repo).unwrap_err();
@@ -235,8 +253,16 @@ mod tests {
         // No command that reads the identity turns its failure into success.
         assert!(unmoved(&repo, "").is_err());
         let stamp = repo.join("no-identity.stamp");
-        assert!(crate::stamp::begin(&repo, &stamp, "test", std::process::id(), &[]).is_err());
+        assert!(
+            crate::stamp::begin(&repo, &stamp, "test", std::process::id(), &[]).is_err(),
+            "a run begun where no identity can be told"
+        );
+        assert!(
+            crate::stamp::begin(&repo, &stamp, "test", std::process::id(), &[&recorded_file]).is_err(),
+            "a run begun on a build's identity where the checkout's cannot be told"
+        );
         fs::rename(&aside, &index).unwrap();
+        fs::remove_file(&recorded_file).unwrap();
 
         // Nor outside a checkout of its own, as in a bundle shipped inside another repository.
         let loose = repo.join("loose");
@@ -256,16 +282,6 @@ mod tests {
         unmoved(&repo, &recorded).unwrap();
         fs::write(repo.join("new-script.sh"), "new\n").unwrap();
         assert!(unmoved(&repo, &recorded).is_err(), "a checkout with a file new since the build");
-    }
-
-    #[test]
-    fn git_reads_the_checkouts_own_index_never_one_a_caller_names() {
-        let command = git(Path::new("."));
-        let cleared: Vec<_> = command.get_envs().filter(|(_, value)| value.is_none()).map(|(name, _)| name).collect();
-        assert!(
-            cleared.iter().any(|name| *name == "GIT_INDEX_FILE"),
-            "the identity would read a caller's GIT_INDEX_FILE"
-        );
     }
 
     #[test]

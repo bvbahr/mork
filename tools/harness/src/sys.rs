@@ -9,6 +9,8 @@
 use std::io;
 use std::os::fd::RawFd;
 
+use crate::Exit;
+
 /// One flock call on `fd`; `Ok(false)` when it does not wait and another holds the lock.
 fn flock(fd: RawFd, operation: libc::c_int) -> io::Result<bool> {
     // SAFETY: flock reads a descriptor number and flags and touches no memory of this process's; a
@@ -29,11 +31,6 @@ pub fn try_lock_exclusive(fd: RawFd) -> io::Result<bool> {
     flock(fd, libc::LOCK_EX | libc::LOCK_NB)
 }
 
-/// Takes the lock on `fd` exclusively, waiting for as long as others hold it.
-pub fn lock_exclusive(fd: RawFd) -> io::Result<()> {
-    flock(fd, libc::LOCK_EX).map(|_| ())
-}
-
 /// Lets go of the lock on `fd`, for every process that shares the description, as closing the
 /// script's descriptor would.
 pub fn unlock(fd: RawFd) -> io::Result<()> {
@@ -41,18 +38,21 @@ pub fn unlock(fd: RawFd) -> io::Result<()> {
 }
 
 /// A configuration value of the system; `sysconf` fails only for a name it does not know.
-fn sysconf(name: libc::c_int, what: &str) -> u64 {
+fn sysconf(name: libc::c_int, what: &str) -> Result<u64, Exit> {
     // SAFETY: sysconf reads a constant name and touches no memory of this process's.
     let value = unsafe { libc::sysconf(name) };
-    u64::try_from(value).ok().filter(|&value| value > 0).unwrap_or_else(|| panic!("the system does not say its {what}"))
+    u64::try_from(value)
+        .ok()
+        .filter(|&value| value > 0)
+        .ok_or_else(|| Exit::fail(format!("harness: the system does not say its {what}")))
 }
 
 /// The clock ticks a second that `/proc`'s CPU times count in (`getconf CLK_TCK`).
-pub fn ticks_per_second() -> u64 {
+pub fn ticks_per_second() -> Result<u64, Exit> {
     sysconf(libc::_SC_CLK_TCK, "clock ticks a second")
 }
 
 /// The online threads, which `/proc/stat`'s machine-wide CPU time counts (`getconf _NPROCESSORS_ONLN`).
-pub fn online_threads() -> u64 {
+pub fn online_threads() -> Result<u64, Exit> {
     sysconf(libc::_SC_NPROCESSORS_ONLN, "online threads")
 }

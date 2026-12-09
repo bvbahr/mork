@@ -189,7 +189,7 @@ pub fn others(text: &str) -> Result<Others, Exit> {
     if threads == 0.0 || time0 == 0.0 || time1 == 0.0 {
         return Err(die("no threads or ticks to tell the others by"));
     }
-    let hz = ticks_f64(sys::ticks_per_second());
+    let hz = ticks_f64(sys::ticks_per_second()?);
     let own = field(&after, 2) - field(&before, 2) - field(&before, 4);
     let seconds = ((field(&after, 0) - field(&before, 0) - own) / hz).max(0.0);
     let wall = time1 - time0;
@@ -206,7 +206,7 @@ pub fn share(text: &str) -> Result<f64, Exit> {
 /// a run's: what other processes use of the machine now.
 pub fn share_over(seconds: f64) -> Result<f64, Exit> {
     let me = std::process::id();
-    let mut sample = format!("threads {}\n{}\n", sys::online_threads(), ticks("before", me)?);
+    let mut sample = format!("threads {}\n{}\n", sys::online_threads()?, ticks("before", me)?);
     thread::sleep(Duration::from_secs_f64(seconds.max(0.0)));
     sample.push_str(&ticks("after", me)?);
     share(&sample)
@@ -236,12 +236,12 @@ pub fn begin(root: &Path, file: &Path, profile: &str, pid: u32, identity_files: 
         "{recorded}\n{checkout}\nprofile {profile}\nhost {}\ncpu-model {}\nthreads {}\n{}\n{}\n",
         machine::host(),
         machine::cpu_model(),
-        sys::online_threads(),
+        sys::online_threads()?,
         machine::governor(&machine::sys_root()),
         machine::power(&machine::sys_root()),
     );
     // The load is sampled before the start ticks, so that sampling is not part of the run.
-    text.push_str(&machine::load("before"));
+    text.push_str(&machine::load("before")?);
     text.push('\n');
     text.push_str(&ticks("before", pid)?);
     text.push('\n');
@@ -286,7 +286,7 @@ pub fn end(file: &Path, pid: u32, drew: &Drew) -> Done {
     }
     text.push_str(&ticks("after", pid)?);
     text.push('\n');
-    text.push_str(&machine::load("after"));
+    text.push_str(&machine::load("after")?);
     text.push('\n');
     let others = others(&text)?;
     let _ = writeln!(
@@ -456,6 +456,45 @@ pub mod tests {
         assert!(end(&begun(&work, "d.stamp", &[]), 1, &window(&radeon)).is_err(), "a stamp ended by another script");
     }
 
+    /// A run begun for real: in a checkout, on the checkout's own identity; in a bundle, on the one
+    /// its build recorded; either way with the machine and the ticks of the script that began it.
+    #[test]
+    fn a_run_begins_on_the_codes_identity_and_the_machine_as_it_is() {
+        let work = work("begin");
+        let repo = work.join("repo");
+        fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git").arg("-C").arg(&repo).args(args).status().unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        fs::write(repo.join("file"), "one\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["-c", "user.name=test", "-c", "user.email=test@test", "commit", "-q", "-m", "first"]);
+        let me = std::process::id();
+
+        let file = work.join("checkout.stamp");
+        begin(&repo, &file, "test", me, &[]).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let identity = crate::identity::identity(&repo).unwrap();
+        assert!(text.starts_with(&format!("{identity}\ncheckout current\nprofile test\n")), "{text}");
+        assert!(identity.contains("\nchanges clean\n"), "{identity}");
+        for part in ["host ", "cpu-model ", "threads ", "governor ", "power ", "load-before ", "busiest-before"] {
+            assert!(text.lines().any(|line| line.starts_with(part)), "no {part}in {text}");
+        }
+        let ticks = value(&text, "ticks-before").unwrap();
+        assert_eq!(ticks.split_whitespace().nth(3), Some(me.to_string().as_str()), "{ticks}");
+
+        let bundle = work.join("bundle");
+        fs::create_dir(&bundle).unwrap();
+        let recorded = work.join("identity-recorded");
+        fs::write(&recorded, format!("{identity}\n")).unwrap();
+        let file = work.join("bundle.stamp");
+        begin(&bundle, &file, "release", me, &[&recorded]).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(&format!("{identity}\ncheckout none, this is a bundle\nprofile release\n")), "{text}");
+    }
+
     #[test]
     fn a_governor_or_a_power_line_that_changed_during_the_run_is_recorded_unknown_and_refused() {
         let work = work("changed");
@@ -487,7 +526,7 @@ pub mod tests {
 
     #[test]
     fn others_share_is_their_cpu_over_the_threads_and_the_wall_time() {
-        let hz = ticks_f64(sys::ticks_per_second());
+        let hz = ticks_f64(sys::ticks_per_second().unwrap());
         // 6.8 CPU-seconds over 50 s on 8 threads.
         let text = with(&good(), "ticks-after", &[&format!("ticks-after {} 0 0 1 0 1050.0", 6.8 * hz)]);
         assert!((share(&text).unwrap() - 1.7).abs() < 1e-9);

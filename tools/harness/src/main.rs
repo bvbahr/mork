@@ -39,17 +39,11 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                run that draws needs the client's `gpu` line in its log, and names its
                                render path: a window on a real display and one under a virtual X server
                                are not the same measurement
-  stamp verify <file>...       fails unless every part is there and none is unknown
-  stamp verify-folder <folder> verifies every *.stamp under it, and fails when there is none
   stamp part <file> <part>     the part's value: its line without the part's name; <file> may be -, for
                                an identity on stdin
-  stamp share <file>           the share of the machine's CPU, in percent and unrounded, that other
-                               processes used during the run
-  stamp share-over <seconds>   the same share over the next <seconds>: what other processes use now
-  stamp governor               the line the machine's CPU governor gives a stamp now
-  stamp power                  the line the machine's power profile and supply give a stamp now
   lock-held <lock file>        how the run holds the lock: exclusive, shared or none
-  measured [<lock file>]       fails unless the run holds the lock exclusively, which makes it measured
+  measured <lock file>         exits 0 when the run holds the lock exclusively, which makes it measured,
+                               and 1 when it does not
   wait-quiet <what> <others' limit in percent> <longest wait in seconds> [<lock file>]
                                holds the run back until the host is quiet; given the lock, takes it on
                                descriptor 9, which the caller opened on it
@@ -110,15 +104,19 @@ pub type Done = Result<(), Exit>;
 /// A number as awk prints one (its `%.6g`): six significant digits, no trailing zeros, so that a
 /// share or a limit reads in a line as the scripts printed it.
 pub fn number(value: f64) -> String {
+    let trimmed = |text: String| {
+        if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_owned() } else { text }
+    };
     // %g decides by the exponent the value has once rounded to six significant digits.
     let scientific = format!("{value:.5e}");
-    let exponent: i32 = scientific.split_once('e').and_then(|(_, exponent)| exponent.parse().ok()).unwrap_or(0);
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
     match usize::try_from(5 - exponent) {
-        Ok(decimals) if exponent >= -4 => {
-            let text = format!("{value:.decimals$}");
-            if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_owned() } else { text }
+        Ok(decimals) if exponent >= -4 => trimmed(format!("{value:.decimals$}")),
+        _ => {
+            let sign = if exponent < 0 { '-' } else { '+' };
+            format!("{}e{sign}{:02}", trimmed(mantissa.to_owned()), exponent.unsigned_abs())
         }
-        _ => scientific,
     }
 }
 
@@ -139,7 +137,6 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
     match words.as_slice() {
         ["stamp", rest @ ..] => run_stamp(rest, out),
         ["lock-held", file] => Ok(writeln!(out, "{}", lock::held(Path::new(file)))?),
-        ["measured"] => Err(Exit::status(1)),
         ["measured", file] => {
             if lock::measured(file) {
                 Ok(())
@@ -207,13 +204,7 @@ fn run_stamp(words: &[&str], out: &mut dyn Write) -> Done {
             let render_path = rest.get(1).ok_or_else(|| stamp::die("a run that draws names its render path"))?;
             stamp::end(Path::new(file), parse(pid)?, &stamp::Drew::Window { log: Path::new(log), render_path })
         }
-        ["verify", files @ ..] if !files.is_empty() => files.iter().try_for_each(|file| stamp::verify(Path::new(file))),
-        ["verify-folder", folder] => stamp::verify_folder(Path::new(folder)),
         ["part", file, part] => Ok(writeln!(out, "{}", stamp::part(file, part)?)?),
-        ["share", file] => Ok(writeln!(out, "{}", number(stamp::share(&stamp::read(Path::new(file))?)?))?),
-        ["share-over", seconds] => Ok(writeln!(out, "{}", number(stamp::share_over(parse(seconds)?)?))?),
-        ["governor"] => Ok(writeln!(out, "{}", machine::governor(&machine::sys_root()))?),
-        ["power"] => Ok(writeln!(out, "{}", machine::power(&machine::sys_root()))?),
         _ => Err(Exit::usage()),
     }
 }
@@ -235,7 +226,72 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::number;
+    use super::*;
+    use crate::stamp::tests::{begun, work};
+    use std::fs;
+
+    /// A command as a script calls it: its status, what it printed and what it said on stderr.
+    fn called(words: &[&str]) -> (u8, String, String) {
+        let arguments: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        let mut out = Vec::new();
+        let (status, said) = match run(&arguments, &mut out) {
+            Ok(()) => (0, String::new()),
+            Err(exit) => (exit.status, exit.said.unwrap_or_default()),
+        };
+        (status, String::from_utf8(out).unwrap(), said)
+    }
+
+    #[test]
+    fn a_drawing_run_names_its_client_log_and_its_render_path() {
+        let work = work("dispatch-draws");
+        let stamp = begun(&work, "draws.stamp", &[]);
+        let stamp = stamp.to_str().unwrap();
+        let log = work.join("radeon.log");
+        fs::write(&log, "gpu vendor AMD | renderer VERDE | version 4.5 Mesa\n").unwrap();
+        let me = std::process::id().to_string();
+        let (status, _, said) = called(&["stamp", "end", stamp, &me, "draws", log.to_str().unwrap()]);
+        assert_eq!((status, said.as_str()), (1, "stamp: a run that draws names its render path"));
+        let (status, _, said) = called(&["stamp", "end", stamp, &me, "draws"]);
+        assert_eq!((status, said.as_str()), (1, "stamp: a run that draws needs the log of the client"));
+    }
+
+    /// The commands only a measured run calls, which CI never is, take their arguments in the order
+    /// the scripts give them (test.sh's `suite_judge`, budget.sh).
+    #[test]
+    fn the_scripts_arguments_reach_the_commands_in_their_order() {
+        let work = work("dispatch-order");
+        let lock = work.join("measure.lock");
+        let held = fs::File::options().create(true).append(true).open(&lock).unwrap();
+        let lock = lock.to_str().unwrap();
+        assert_eq!(called(&["measured", lock]).0, 1, "an unheld lock");
+        held.lock().unwrap();
+        assert_eq!(called(&["measured", lock]).0, 0, "a lock held exclusively");
+        assert_eq!(called(&["measured"]).0, 2, "no lock named");
+
+        let (status, out, _) = called(&["budget", "the run", "100", "120"]);
+        assert_eq!((status, out.as_str()), (0, "the run took 100 s of its 120 s budget\n"));
+        assert_eq!(called(&["budget", "the run", "130", "120"]).0, 1, "a run over its budget");
+
+        // judge <what> <limit> <spent> <stamp> <others> <lock> <status>: unmeasured, a failure is the
+        // run's own and a pass says what it took; measured, a stamp that does not hold voids it.
+        let stamp = begun(&work, "judged.stamp", &[]);
+        let stamp = stamp.to_str().unwrap();
+        let (status, out, _) = called(&["judge", "the suite", "120", "130", stamp, "7", "", "0"]);
+        assert_eq!(status, 0, "{out}");
+        assert!(out.starts_with("the suite took 130 s of its 120 s budget\n"), "{out}");
+        assert_eq!(called(&["judge", "the suite", "120", "100", stamp, "7", "", "5"]).0, 5);
+        let (status, out, _) = called(&["judge", "the suite", "120", "100", stamp, "7", lock, "0"]);
+        assert_eq!(status, verdict::VOID, "{out}");
+        assert!(out.contains("the suite is void, neither pass nor fail: its stamp does not hold"), "{out}");
+
+        // run-verdict <run> <stamp> <why> <render path> <measures|nothing>
+        let (status, out, _) = called(&["run-verdict", "doll-close", stamp, "its window was short", "", "nothing"]);
+        assert_eq!(
+            (status, out.as_str()),
+            (0, "doll-close is not judged, as it measures nothing: its window was short\n")
+        );
+        assert_eq!(called(&["run-verdict", "doll-close", stamp, "", "", "maybe"]).0, 2, "an answer that is neither");
+    }
 
     #[test]
     fn numbers_read_as_awk_prints_them() {
@@ -247,5 +303,9 @@ mod tests {
         assert_eq!(number(0.2), "0.2");
         assert_eq!(number(0.0), "0");
         assert_eq!(number(12.345_678), "12.3457");
+        assert_eq!(number(1e6), "1e+06");
+        assert_eq!(number(1_234_567.0), "1.23457e+06");
+        assert_eq!(number(0.000_012_5), "1.25e-05");
+        assert_eq!(number(-2.5e-7), "-2.5e-07");
     }
 }

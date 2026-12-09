@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::sys;
+use crate::{Exit, sys};
 
 /// Where the kernel describes the machine: `/sys`, or the folder `MORK_STAMP_SYS` names, which is
 /// for the tests alone: a made-up machine, to prove how each kind is read.
@@ -136,7 +136,9 @@ pub fn load_average() -> String {
 /// How many of the busiest other processes a stamp names.
 const BUSIEST: usize = 3;
 /// How long the busiest processes are sampled over; the unit tests, which read no stamp's busiest,
-/// take no time over it.
+/// take no time over it. They run in this binary, so a constant set for them is enough; the process
+/// tests (measure-test.sh) run the built harness, and shorten the wait's sample through
+/// `MORK_QUIET_SAMPLE` instead (wait.rs), as no constant can reach a binary built without `cfg(test)`.
 const BUSIEST_SAMPLE: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 500 });
 
 /// The fields of `/proc/<pid>/stat` after the command name, which may hold spaces and parentheses,
@@ -208,7 +210,7 @@ pub fn now() -> String {
 
 /// The busiest processes other than this one over a short sample, as `<percent of one thread>%
 /// <name>`, busiest first, `count` of them.
-fn busiest(count: usize) -> Vec<String> {
+fn busiest(count: usize) -> Result<Vec<String>, Exit> {
     let me = std::process::id();
     let sample = || -> HashMap<u32, (String, u64)> {
         fs::read_dir("/proc")
@@ -230,7 +232,7 @@ fn busiest(count: usize) -> Vec<String> {
     thread::sleep(BUSIEST_SAMPLE);
     let after = sample();
     let seconds = began.elapsed().as_secs_f64();
-    let hz = ticks_f64(sys::ticks_per_second());
+    let hz = ticks_f64(sys::ticks_per_second()?);
     let mut used: Vec<(f64, String)> = after
         .into_iter()
         .filter_map(|(pid, (name, ticks))| {
@@ -239,18 +241,18 @@ fn busiest(count: usize) -> Vec<String> {
         })
         .collect();
     used.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    used.into_iter().take(count).map(|(percent, name)| format!("{percent:.1}% {name}")).collect()
+    Ok(used.into_iter().take(count).map(|(percent, name)| format!("{percent:.1}% {name}")).collect())
 }
 
 /// The lines a stamp holds for the load at `when` (before or after): the load average, and the
 /// busiest processes other than the one measuring.
-pub fn load(when: &str) -> String {
+pub fn load(when: &str) -> Result<String, Exit> {
     let mut lines = format!("load-{when} {}\nbusiest-{when}", load_average());
-    for (index, process) in busiest(BUSIEST).iter().enumerate() {
+    for (index, process) in busiest(BUSIEST)?.iter().enumerate() {
         let separator = if index > 0 { "," } else { "" };
         let _ = write!(lines, "{separator} {process}");
     }
-    lines
+    Ok(lines)
 }
 
 /// A tick count or a thread count as floating point, for shares and seconds. Neither comes near

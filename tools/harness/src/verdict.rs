@@ -327,7 +327,7 @@ mod tests {
     /// A good stamp with its governor and its ticks set: 8 threads over 50 s, so that other
     /// processes' share in percent is their CPU-seconds over 4.
     fn judged_stamp(folder: &Path, name: &str, governor: &str, others: f64) -> std::path::PathBuf {
-        let hz = ticks_f64(sys::ticks_per_second());
+        let hz = ticks_f64(sys::ticks_per_second().unwrap());
         let text = with(&good(), "governor", &[&format!("governor {governor}")]);
         let text = with(&text, "ticks-before", &["ticks-before 0 0 0 1 0 1000.0"]);
         let text = with(&text, "ticks-after", &[&format!("ticks-after {} 0 0 1 0 1050.0", others * hz)]);

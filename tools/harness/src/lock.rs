@@ -9,9 +9,8 @@ use std::io::Write;
 use std::os::fd::RawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Done, Exit, sys, verdict};
 
@@ -43,9 +42,7 @@ impl fmt::Display for Held {
 fn lock_name(file: &Path) -> Option<String> {
     let metadata = fs::metadata(file).ok()?;
     let device = metadata.dev();
-    // The kernel's encoding of a device number, as glibc's major() and minor() decode it.
-    let major = ((device >> 8) & 0xfff) | ((device >> 32) & !0xfff);
-    let minor = (device & 0xff) | ((device >> 12) & !0xff);
+    let (major, minor) = (libc::major(device), libc::minor(device));
     Some(format!("{major:02x}:{minor:02x}:{}", metadata.ino()))
 }
 
@@ -117,17 +114,20 @@ pub fn take(what: &str, seconds_left: i64, file: &Path, fd: RawFd, out: &mut dyn
     if seconds == 0 {
         return Err(not_free(out));
     }
-    // The wait blocks in a thread of its own, which the harness leaves behind when the time is up: its
-    // request ends with the process.
-    let (taken, waited) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = taken.send(sys::lock_exclusive(fd));
-    });
-    match waited.recv_timeout(Duration::from_secs(seconds)) {
-        Ok(result) => Ok(result?),
-        Err(_) => Err(not_free(out)),
+    // The wait asks again and again without blocking, so that nothing can take the lock once the
+    // time is up and the run is void.
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < deadline {
+        thread::sleep(TAKE_EVERY);
+        if sys::try_lock_exclusive(fd)? {
+            return Ok(());
+        }
     }
+    Err(not_free(out))
 }
+
+/// How often a run that waits for the lock asks for it again.
+const TAKE_EVERY: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 mod tests {
