@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -9,8 +9,8 @@ success_criteria:
   - DESIGN.md holds the friction's evidence from this repo's history (git log, records, CI runs), its root cause, 2-4 options with their cost and what each removes, and one recommendation
   - a Fable review of DESIGN.md's findings and recommendation is answered in it
   - the owner's call is on a dert sheet and recorded; follow-up work is backlog items or units
-  - "O1 is in, as DESIGN.md has it: the tools build in the dev profile, build.sh is the only release cargo caller, and world-test is built only for a deploy's bundle; CI's job and step timings show its saving against main's"
-  - "O2 is in, as DESIGN.md has it: pinned third-party outputs come from an immutable store under MORK_BUILD, keyed by stamps that name the compiler, cached on CI; CI's timings show its saving against O1's"
+  - 'O1 is in, as DESIGN.md has it: the tools build in the dev profile, build.sh is the only release cargo caller, and world-test is built only for a deploy''s bundle; CI''s job and step timings show its saving against main''s'
+  - 'O2 is in, as DESIGN.md has it: pinned third-party outputs come from an immutable store under MORK_BUILD, keyed by stamps that name the compiler, cached on CI; CI''s timings show its saving against O1''s'
 ---
 
 # task/suite-lead-time
@@ -49,13 +49,13 @@ O1 and O2 are in, reviewed and measured on CI (Evidence); the branch awaits the 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: fixtures.sh#fetch races between worktrees (a fixed .partial name, rm -rf, mv onto an existing folder); use mktemp -d beside the target and mv -T
-- [ ] backlog: the windows job builds the same vendor objects cold on every run; it could restore the third-party store as the linux job does, with B-WXOJH5O4LP5HKW5M (its rust-cache)
-- [ ] backlog: about 45 s of CI's build linux is spent after cargo, on first-party C and links, with the vendor objects cached; find whether zig's global cache (its per-target libc, libunwind and compiler-rt) is rebuilt on every runner and, if so, cache it (perf; suite-lead-time's after-O2 Evidence)
-- [ ] backlog: nothing prunes MORK_BUILD (35 folders, 68 GB on rob1): remove store keys no pin names, `<key>.XXXXXX` folders a killed build left in the store, folders of checkouts that are gone, and in the rest the `deps`, `<variant>/vendor` and `luau-analyze` folders O2 orphaned
-- [ ] decision: tools build in the dev profile; shipped binaries come from build.sh, the one release caller (with O1; refines D-SD7M4DRPYS7VCG7N and D-25NNWIRHCCKJBMSL)
-- [ ] decision: the release world-test is built only for a deploy's bundle (`build.sh linux --bundle`), not by the suite; a release-only compile failure of `world` shows at the next deploy (owner, sheet 2026-12-09-suite-lead-time)
-- [ ] perf: the unit is performance work on the build, not on the game: O1 removes the duplicate release compiles and world-test from the suite's preparation, O2 the third-party compiles. Not done: O3 (the overlap), which waits for a CI sample of idle cores after O2; the windows job's store (backlog above); the rob1 measurement (DESIGN.md), which also decides whether the fixtures join the store.
+- [x] backlog: fixtures.sh#fetch races between worktrees (a fixed .partial name, rm -rf, mv onto an existing folder); use mktemp -d beside the target and mv -T
+- [x] backlog: the windows job builds the same vendor objects cold on every run; it could restore the third-party store as the linux job does, with B-WXOJH5O4LP5HKW5M (its rust-cache)
+- [x] backlog: about 45 s of CI's build linux is spent after cargo, on first-party C and links, with the vendor objects cached; find whether zig's global cache (its per-target libc, libunwind and compiler-rt) is rebuilt on every runner and, if so, cache it (perf; suite-lead-time's after-O2 Evidence)
+- [x] backlog: nothing prunes MORK_BUILD (35 folders, 68 GB on rob1): remove store keys no pin names, `<key>.XXXXXX` folders a killed build left in the store, folders of checkouts that are gone, and in the rest the `deps`, `<variant>/vendor` and `luau-analyze` folders O2 orphaned
+- [x] decision: tools build in the dev profile; shipped binaries come from build.sh, the one release caller (with O1; refines D-SD7M4DRPYS7VCG7N and D-25NNWIRHCCKJBMSL)
+- [x] decision: the release world-test is built only for a deploy's bundle (`build.sh linux --bundle`), not by the suite; a release-only compile failure of `world` shows at the next deploy (owner, sheet 2026-12-09-suite-lead-time)
+- [x] perf: the unit is performance work on the build, not on the game: O1 removes the duplicate release compiles and world-test from the suite's preparation, O2 the third-party compiles. Not done: O3 (the overlap), which waits for a CI sample of idle cores after O2; the windows job's store (backlog above); the rob1 measurement (DESIGN.md), which also decides whether the fixtures join the store.
 
 ## Log
 - 2026-12-09 initialized
@@ -69,3 +69,4 @@ O1 and O2 are in, reviewed and measured on CI (Evidence); the branch awaits the 
 - 2026-12-09 coder: O2. deps.sh, vendor.sh and ui-analyze.sh keep their outputs in env.sh's third-party store under MORK_BUILD, each folder keyed by what it is made from, made whole beside its place and renamed in; deps_dir gives way to dep_dir; ci.yml caches the store
 - 2026-12-09 Fable review of 19ed35e..48dab2b: no High. Accepted: M1 (each store key names the script that lays its folder out, so a changed layout is a new folder on rob1 too), M2 (INT and TERM end the builds through the EXIT trap, which dash skips on a signal), L1-L9 (the comments, cmake told the compiler its key names, the analyzer's stamp, dep_pin fails on an unknown name, world.sh names `--bundle` when it finds no world-test, deps keep no .git); L10 joined the pruning item
 - 2026-12-09 CI on O2: cold runs 48204377288 and 48209171360 green (each saved a store), warm run 48211721688 green: the linux job at 458 s against main's 571-591, preparation at 176 s against 290-305 (Evidence)
+- 2026-12-09 phase execute → finalize
