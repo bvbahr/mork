@@ -1,0 +1,59 @@
+---
+phase: execute
+parent: U-X5SCOV2KF2G6VDXU
+owner:
+  - agent (drive coder, opus)
+created: 2026-12-09
+success_criteria:
+  - 'capi/src/state.rs#pump and #pump_actors record the API thread''s CPU (core/src/thread_cpu.rs), not the wall clock, and `MorkTiming::clock` names `thread_cpu::CLOCK` for Pump and ActorsPump; no wall reading is kept beside them, as no use of one is named'
+  - 'core/src/workers.rs records worker-job, mesh-job and column-job from the worker thread''s CPU; worker-latency and edit-shown stay wall; `MorkTiming::clock` and every variant''s doc comment name the clock each is read on'
+  - 'What a scope does when `thread_cpu::used` answers None is stated where it is timed (the pump, the actors'' pump and a worker''s job are then not counted, as the server''s tick is not), and one helper reads a span of the thread''s CPU for the tick, the pumps and the workers'
+  - 'A test holds the timings to D-NBONQOCRU2UWE2FN: the frame interval and the latencies alone are wall, every other non-GPU timing thread CPU'
+  - 'server/tests/world.rs''s PUMP_P99_LIMIT says it holds the pump''s thread CPU, and the lines the tests print for the timings that moved name their clock'
+  - 'CI (ci.yml) green on task/pump-cpu'
+---
+
+# task/pump-cpu
+
+## Purpose
+Time the core's own work scopes (the client's pump, the actors' pump and the workers' jobs) on the thread's CPU, as D-NBONQOCRU2UWE2FN says main-thread scopes are and the server's tick already is, so a figure judged against D-CBCY4M2MH23FPM7A reads the code, not the scheduler.
+
+## Scope
+In: capi/src/timings.rs (doc comments, `MorkTiming::clock`, a test), capi/src/state.rs#pump and #pump_actors, core/src/workers.rs's job timing, core/src/thread_cpu.rs (a span helper), server/src/sim.rs's tick reading through that helper, server/tests' PUMP_P99_LIMIT and the printed timing lines.
+Out: budgets' values (re-judged by B-34HS on the reference machine); core/src/actors/layers.rs (task/twist-order's); the C client's own timings (already thread CPU); records outside this unit (harvested).
+
+## Context & constraints
+- D-NBONQOCRU2UWE2FN: main-thread scopes count thread CPU; frame interval and latencies alone are wall; each line names its clock. Windows' GetThreadTimes is tick-coarse and labelled so (`thread_cpu::CLOCK`).
+- D-GFA2WEPZTFD5MWA7: the clock label is the core's, `MorkTiming::clock`, asked for by the C client through `mork_core_timing_info`.
+- D-CBCY4M2MH23FPM7A: the 3 ms per-system budget is main-thread CPU; the tick is read as sim-thread CPU with wall beside as host health.
+- D-PSG42SGCEEZ762OS: nothing allocates on these paths; the clock read is a system call into a stack timespec.
+
+### Origin
+Promoted from backlog: B-3NCM2M2I7ER7NRNT The core times its main-thread scopes (pump, actors' pump) on the thread's CPU, as the tick is
+
+### Why
+The client's pump and actors' pump are timed on wall time, while D-NBONQOCRU2UWE2FN has main-thread scopes count the thread's CPU, so a pump figure on a loaded or throttled host reads the scheduler, not the code. Whoever judges a pump against D-CBCY4M2MH23FPM7A's 3 ms reads them.
+
+### Notes
+- Performance work (overarching review 5, finding 1). D-NBONQOCRU2UWE2FN says main-thread scopes count the thread's CPU time, but capi/src/timings.rs's Pump and ActorsPump are wall (capi/src/state.rs#pump, #pump_actors time them with Instant::now()), and server/tests/world.rs's PUMP_P99_LIMIT holds that wall time. core/src/thread_cpu.rs#used now exists; record both from it, wall beside only where a use is named; PUMP_P99_LIMIT follows. EditShown is a latency and stays wall.
+- Widened 2026-12-09 (platform-facts-once's call 2, Fable-checked; follows from D-NBONQOCRU2UWE2FN's why and D-CBCY4M2MH23FPM7A): the worker job durations worker-job, mesh-job and column-job are timed on the worker thread's CPU too; worker-latency stays wall. Their doc comments in capi/src/timings.rs name the clock; state what the worker path does when thread_cpu::used answers None. Windows' GetThreadTimes is tick-coarse, as D-NBON accepts.
+- The clock's label is `MorkTiming::clock` (capi/src/timings.rs): a clock move changes that match and the variant's doc comment (D-GFA2WEPZTFD5MWA7).
+
+
+## Next
+Move the pumps and the workers' jobs to thread CPU, then push and run CI.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-09 initialized
+- 2026-12-09 criteria written; execute
