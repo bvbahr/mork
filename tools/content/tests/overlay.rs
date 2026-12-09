@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use mork_content::{Files, compile_searching};
+use mork_content::{Files, compile};
 use mork_test_support::Scratch;
 
 /// Compiles a set laying `changes` over `{a: {b: 1}, c: [1]}` with the repository's overlay, which
@@ -15,7 +15,7 @@ fn overlaid(changes: &str) -> Result<Files, String> {
         "local overlay = import 'lib/overlay.libsonnet'; {{ 'f.json': overlay.change({{ a: {{ b: 1 }}, c: [1] }}, {changes}) }}"
     );
     std::fs::write(&set, source).expect("the set is written");
-    compile_searching(&set, &[&content])
+    compile(&set, &[&content])
 }
 
 fn parsed(files: &Files) -> serde_json::Value {
