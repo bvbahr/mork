@@ -38,7 +38,7 @@ mark content-footprint:
 mark content-load:
 mark launch-to-first-frame:
 mark connect-to-first-chunk:
-mark connect-to-near-view:
+mark connect-to-near-meshed:
 mark connect-to-playable:
 memory process frozen:
 memory ui frozen:
