@@ -7,26 +7,21 @@ use std::path::Path;
 use std::process::Command;
 
 use mork_core::actors::manifest::{self, MANIFEST_FILE};
+use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_tool_support::placing::{self, Partial};
 
 use crate::cache::{Cache, CacheError};
 use crate::pin::Pin;
 
-/// Names what a folder was unpacked from, so a folder from another pin is never taken for this one.
-const STAMP: &str = ".unpacked";
-
 fn io(path: &Path, error: &std::io::Error) -> CacheError {
     CacheError::Io(format!("{}: {error}", path.display()))
 }
 
-/// How the folder is laid out, first in its stamp, so a folder this tool laid out otherwise is unpacked again: a
-/// change to what is placed beside the asset packs changes this line.
-const LAYOUT: &str = "layout: the asset packs, and the manifest trimmed to them\n";
-
-/// What the stamp of a folder unpacked from `pin` says: its layout, the pinned manifest's digest and every asset
-/// pack's.
+/// What the stamp of a folder unpacked from `pin` says (`mork_core::actors::stamp`), so a folder from another
+/// pin is never taken for this one: the pinned manifest's digest and every asset pack's.
 fn stamp_of(pin: &Pin) -> String {
-    pin.files().fold(LAYOUT.to_owned(), |stamp, (name, file)| stamp + name + " " + &file.sha256 + "\n")
+    let asset_packs = pin.asset_packs.iter().map(|(name, file)| (name.clone(), file.sha256.clone())).collect();
+    Stamp { manifest: pin.manifest.sha256.clone(), asset_packs }.text()
 }
 
 /// Unpacks every asset pack of `pin`, which must already be in `cache` with its manifest, into `dir`, and
@@ -38,7 +33,7 @@ pub fn unpack(cache: &Cache, pin: &Pin, dir: &Path) -> Result<bool, CacheError> 
     let placing_failed = |error: std::io::Error| CacheError::Io(error.to_string());
     let _lock = placing::lock(dir).map_err(placing_failed)?;
     let stamp = stamp_of(pin);
-    if std::fs::read_to_string(dir.join(STAMP)).is_ok_and(|held| held == stamp) {
+    if std::fs::read_to_string(dir.join(STAMP_FILE)).is_ok_and(|held| held == stamp) {
         return Ok(false);
     }
     let partial = Partial::new(dir).map_err(placing_failed)?;
@@ -65,7 +60,7 @@ pub fn unpack(cache: &Cache, pin: &Pin, dir: &Path) -> Result<bool, CacheError> 
     let trimmed = manifest::trim(&manifest, &asset_packs).map_err(CacheError::Io)?;
     let placed = partial.path().join(MANIFEST_FILE);
     std::fs::write(&placed, trimmed).map_err(|error| io(&placed, &error))?;
-    let stamped = partial.path().join(STAMP);
+    let stamped = partial.path().join(STAMP_FILE);
     std::fs::write(&stamped, stamp).map_err(|error| io(&stamped, &error))?;
     partial.place().map_err(placing_failed)?;
     Ok(true)
@@ -127,7 +122,7 @@ mod tests {
             serde_json::json!({"models": pinned_one, "dolls": [], "motions": pinned_one}),
             "the pinned manifest's lists, with the pinned asset pack's entries alone"
         );
-        assert!(std::fs::read_to_string(dir.join(STAMP)).expect("stamped").contains(&pin.manifest.sha256));
+        assert!(std::fs::read_to_string(dir.join(STAMP_FILE)).expect("stamped").contains(&pin.manifest.sha256));
         assert!(!unpack(&cache, &pin, &dir).expect("is kept"), "the same pin is unpacked once");
         let (cache, pin) = pinned(root.path(), release_manifest("two").as_bytes());
         assert!(unpack(&cache, &pin, &dir).expect("unpacks again"), "another manifest is another folder");
@@ -145,7 +140,7 @@ mod tests {
         });
         assert_eq!(unpacked.iter().filter(|&&made| made).count(), 1, "one unpacks, the others find it stamped");
         assert_eq!(std::fs::read(dir.join("p/a.txt")).expect("the asset pack is whole"), b"a");
-        assert!(std::fs::read_to_string(dir.join(STAMP)).expect("stamped").contains(&pin.manifest.sha256));
+        assert!(std::fs::read_to_string(dir.join(STAMP_FILE)).expect("stamped").contains(&pin.manifest.sha256));
         assert!(!dir.with_added_extension("partial").exists(), "no half-made folder is left");
     }
 

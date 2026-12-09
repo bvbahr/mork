@@ -22,4 +22,5 @@ pub mod position;
 mod raw;
 pub mod rig;
 pub mod rigs;
+pub mod stamp;
 pub mod table;

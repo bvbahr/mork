@@ -67,9 +67,11 @@ fn a_kind_the_tick_or_the_assets_cannot_hold_is_named_by_its_key() {
     assert_eq!(both.validate_against_tick(30), Ok(()));
     let slow = both.validate_against_tick(1);
     assert!(slow.is_err_and(|why| why.starts_with("actor kind a:gore_horn: an actor reaches ")), "keys sort a: first");
+    let digest = "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b".to_owned();
     let assets = |asset_packs: &[&str]| AssetsContent {
         release: "v1".to_owned(),
-        asset_packs: asset_packs.iter().map(|&name| name.to_owned()).collect(),
+        manifest: digest.clone(),
+        asset_packs: asset_packs.iter().map(|&name| (name.to_owned(), digest.clone())).collect(),
     };
     assert_eq!(both.validate_against_assets(&assets(&["p", "q"])), Ok(()));
     assert_eq!(

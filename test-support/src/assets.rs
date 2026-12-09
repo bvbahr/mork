@@ -4,12 +4,13 @@
 
 use std::path::PathBuf;
 
-/// The folder the pinned asset packs are unpacked into.
+/// The folder the pinned asset packs are unpacked into, which must hold the stamp `stamp_file` names: the core's
+/// `actors::stamp::STAMP_FILE`, passed in, as this crate is below the core and cannot name it.
 #[must_use]
-pub fn unpacked() -> PathBuf {
+pub fn unpacked(stamp_file: &str) -> PathBuf {
     let out =
         std::env::var_os("MORK_OUT").expect("MORK_OUT names the checkout's build folder: run the tests under mise");
     let folder = PathBuf::from(out).join("assets");
-    assert!(folder.join(".unpacked").exists(), "{} is not unpacked: mise run assets unpacks it", folder.display());
+    assert!(folder.join(stamp_file).exists(), "{} is not unpacked: mise run assets unpacks it", folder.display());
     folder
 }

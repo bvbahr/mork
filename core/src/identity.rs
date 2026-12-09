@@ -25,11 +25,10 @@ const STRUCTURAL_SCHEMA_DIGEST: u64 = source_digest(&STRUCTURAL_SOURCES);
 /// The source that defines the structural identity: this file, which hashes and composes it, the
 /// FNV-1a it is built from, and each content type that is `Structural`, with the numbering that says
 /// what a stored number means.
-const STRUCTURAL_SOURCES: [&[u8]; 6] = [
+const STRUCTURAL_SOURCES: [&[u8]; 5] = [
     include_bytes!("identity.rs"),
     include_bytes!("world/hash.rs"),
     include_bytes!("content/actors.rs"),
-    include_bytes!("content/assets.rs"),
     include_bytes!("content/blocks.rs"),
     include_bytes!("content/worldgen.rs"),
 ];
@@ -56,7 +55,6 @@ impl MorkContentIdentity {
         blocks.feed_structural(&mut structural);
         worldgen.feed_structural(&mut structural);
         actors.feed_structural(&mut structural);
-        assets.feed_structural(&mut structural);
         // The full digest continues from the structural one, so it covers everything it does.
         let mut full = structural;
         blocks.feed_tunable(&mut full);

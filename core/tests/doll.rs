@@ -15,12 +15,13 @@ use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::{DollContent, KindModel, PitchSharesContent, SharedContent};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
 fn files() -> DollFiles {
-    let assets = mork_test_support::assets::unpacked();
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let model = KindModel::try_from("skelly.body/player".to_owned()).expect("<asset pack>/<name>");
     let Ok(Drawn::Doll(doll)) = manifest.resolve(&model) else {
@@ -618,7 +619,8 @@ fn a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault() {
 /// The base set's kinds load, the player as the doll at the eye it states.
 #[test]
 fn the_base_set_loads() {
-    let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
+    let (assets, content) =
+        (mork_test_support::assets::unpacked(STAMP_FILE), mork_test_support::content::compiled("base"));
     let shared = SharedContent::load(&content).expect("the base shared content loads");
     let actors = shared.actors();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");

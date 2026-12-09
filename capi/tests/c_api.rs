@@ -29,6 +29,7 @@ use mork_capi::{
     mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
+use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ClientContent, Local, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, SharedContent};
@@ -815,7 +816,7 @@ fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
 
 /// The unpacked assets in the build folder, which the suite unpacks first (`mork_test_support::assets`).
 fn assets_dir() -> CString {
-    let dir = mork_test_support::assets::unpacked();
+    let dir = mork_test_support::assets::unpacked(STAMP_FILE);
     CString::new(dir.to_str().expect("a UTF-8 path")).expect("no NUL in a path")
 }
 
@@ -862,8 +863,8 @@ fn the_content_footprint_explains_an_error() {
     assert!(reason.contains("blocks.json"), "the reason names the file: {reason}");
 }
 
-/// The test content's shared files with only `asset_packs` listed and its actor kinds changed by `change`, in a
-/// folder of its own, and the key `change` returns.
+/// The test content's shared files with only `asset_packs` of its asset packs wanted and its actor kinds changed by
+/// `change`, in a folder of its own, and the key `change` returns.
 fn content_with(
     scratch: &mork_test_support::Scratch,
     asset_packs: &[&str],
@@ -877,7 +878,10 @@ fn content_with(
         std::fs::write(scratch.path().join(file), read(file).to_string()).expect("writes a shared file");
     }
     let mut assets = read("assets.json");
-    assets["asset_packs"] = serde_json::json!(asset_packs);
+    assets["asset_packs"]
+        .as_object_mut()
+        .expect("asset packs by name")
+        .retain(|name, _| asset_packs.contains(&&**name));
     std::fs::write(scratch.path().join("assets.json"), assets.to_string()).expect("writes assets.json");
     let mut actors = read("actors.json");
     let key = change(&mut actors);
@@ -887,7 +891,11 @@ fn content_with(
 
 /// Why the client's content measure refuses `content` with the test's assets.
 fn refused(content: &CString) -> String {
-    let assets = assets_dir();
+    refused_with(content, &assets_dir())
+}
+
+/// Why the client's content measure refuses `content` with the asset packs unpacked into `assets`.
+fn refused_with(content: &CString, assets: &CString) -> String {
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let mut why = [b'?'.cast_signed(); 1024];
     // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
@@ -896,6 +904,77 @@ fn refused(content: &CString) -> String {
     };
     assert_eq!(result, MorkResult::BadContent);
     text_of(&why)
+}
+
+/// An asset folder that lacks a wanted asset pack, holds one at another digest or another manifest fails the
+/// content's measure and its load, each `BadContent` naming the asset pack and the digest content wants, and the
+/// failed load holds no content. The stamp is read before the manifest or any asset file, so a folder of the stamp
+/// alone shows it.
+#[test]
+fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_asset_pack_and_its_digest() {
+    let (content, assets) = (content_dir(), assets_dir());
+    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
+    let result =
+        unsafe { mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), 0) };
+    assert_eq!(result, MorkResult::Ok);
+    let (process_block, player, content_block) = (Block::new(), Player::new(), Block::of(&measured));
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let loaded_with = |assets: &CString| {
+        let mut why = [b'?'.cast_signed(); 1024];
+        // SAFETY: the handle is live; the block is valid for its whole size.
+        let result = unsafe {
+            mork_core_content_load(
+                core,
+                content_block.0.cast(),
+                measured.bytes,
+                content.as_ptr(),
+                assets.as_ptr(),
+                why.as_mut_ptr(),
+                why.len(),
+            )
+        };
+        let mut kinds = 0;
+        // SAFETY: the handle is live and `kinds` valid for a write.
+        let held = unsafe { mork_core_actor_kinds(core, &raw mut kinds) };
+        (result, text_of(&why), held)
+    };
+
+    let wanted = shared().assets();
+    let unpacked =
+        Stamp::load(&mork_test_support::assets::unpacked(STAMP_FILE)).expect("the unpacked assets are stamped");
+    let refused_by = |change: &dyn Fn(&mut Stamp), why: &dyn Fn(&str) -> String| {
+        let scratch = Scratch::new("capi-asset-stamp");
+        let mut stamp = unpacked.clone();
+        change(&mut stamp);
+        std::fs::write(scratch.path().join(STAMP_FILE), stamp.text()).expect("writes the stamp");
+        let assets = CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+        let why = why(&scratch.path().display().to_string());
+        assert_eq!(refused_with(&content, &assets), why, "the measure");
+        assert_eq!(loaded_with(&assets), (MorkResult::BadContent, why, MorkResult::BadState), "the load holds nothing");
+    };
+    let (name, digest) = wanted.asset_packs.iter().next().expect("the test content wants an asset pack");
+    let other = "0".repeat(64);
+    refused_by(
+        &|stamp| {
+            stamp.asset_packs.remove(name);
+        },
+        &|folder| format!("{folder}: asset pack {name} at {digest} is not unpacked"),
+    );
+    refused_by(
+        &|stamp| {
+            stamp.asset_packs.insert(name.clone(), other.clone());
+        },
+        &|folder| format!("{folder}: asset pack {name} is unpacked at {other}, not at {digest}"),
+    );
+    refused_by(&|stamp| stamp.manifest.clone_from(&other), &|folder| {
+        format!("{folder}: the manifest is unpacked at {other}, not at {}", wanted.manifest)
+    });
+    assert_eq!(loaded_with(&assets), (MorkResult::Ok, String::new(), MorkResult::Ok), "the unpacked assets load");
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok);
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 #[test]

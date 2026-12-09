@@ -13,10 +13,11 @@ use mork_core::actors::math::{IDENTITY, Mat3, mul_mm, mul_mv, rot_y, transpose};
 use mork_core::actors::motion::Support;
 use mork_core::actors::pose::{BoneXform, blend, sample_clip};
 use mork_core::actors::rig::{Pose, PoseRef};
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::SharedContent;
 
 fn with_doll(run: impl FnOnce(Doll<'_>)) {
-    let assets = mork_test_support::assets::unpacked();
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let folder = mork_test_support::content::compiled("base");
     let shared = SharedContent::load(&folder).expect("the base shared content loads");
     let actors = shared.actors();

@@ -60,11 +60,12 @@ fn padded_text(field: &[u8]) -> Option<&str> {
 }
 
 impl MorkAnnouncement {
-    /// What this build announces, or compares against, with `shared` content.
+    /// What this build announces, or compares against, with `shared` content; the asset packs in the
+    /// order of their names.
     pub fn of_this_build(shared: &SharedContent) -> Self {
         let assets = shared.assets();
         let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
-        for (field, name) in asset_packs.iter_mut().zip(&assets.asset_packs) {
+        for (field, name) in asset_packs.iter_mut().zip(assets.asset_packs.keys()) {
             field[..name.len()].copy_from_slice(name.as_bytes());
         }
         Self {
