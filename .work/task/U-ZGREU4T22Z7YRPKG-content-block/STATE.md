@@ -41,11 +41,38 @@ records' amendments (Harvest, for the lead).
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on the branch (linux, windows); then the content and process blocks' bytes before (main) and after on the
-reference machine, and the shots against main's.
+Done, for the lead's review: CI green, measured, shots compared. Calls for the owner are in the report: the budget
+named in KiB, the decline mapping, `client.json` read from `--content` until task 4.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Held record and budget: `MorkContent` (`capi/src/actors.rs`) is placed first in the content block, then the Rigs.
+  It is measured and filled by one placing (`ContentFiles::place`), and judged against `content_block_budget_kib`
+  (65536 in `content/local/client.libsonnet`; the field is `_kib`, not the criterion's `_bytes`, see Harvest). Tests:
+  `content_the_client_cannot_run_is_said_to_decline_a_join` (a 1 KiB budget and an unknown build block, both
+  `ContentUnusable`).
+- Fields and C client: `MorkConfig` keeps threads, link, crash log, player, easing and pump; `MorkSettings` has no
+  content; `mork_core_content` (ffi.rs). The C client loads before it connects (`host_load_content`,
+  `client/src/launch.c`), and terrain colours, the player's habitus, the build block and the crowd's kind come from
+  it (`terrain.c`, `window_main.c`, `dig.c`).
+- PLAN step 3's tests:
+  - allocation: `a_content_footprint_load_and_release_leave_no_net_heap`;
+  - BadState: session footprint, connect and send_input without content, release during a session, release while
+    `Connecting` (`c_api.rs`);
+  - `a_load_without_an_asset_folder_holds_the_content_and_no_kinds`;
+  - declines: the asset stamp → `AssetPackMissing`, the kinds model → `ContentUnusable` / `None`.
+  Run locally under nextest: c_api 24/24, capi lib 13/13, core content 53/53, server content/doll 11/11. The
+  window scripts `window-smoke.sh` and `window-play.sh` were also run locally, against both asset folder cases.
+- CI: run 48362183191 green on linux and windows (at 14202b4f).
+- Shots (CI 48362183191 against main's 48343774286): the terrain, sky and fog are pixel-identical. The 4
+  window-smoke viewpoints and `not-started` are 0% different. Every other difference is run-varying text (ports,
+  keys, ticks, build hash) and the actors' positions.
+- Perf, `frame` on the reference machine, with main's base 0c755fc2 against 69893a24:
+  - process block 905152 → 904896 bytes (−256: the config's content copies gone);
+  - content block 2658880 → 2662976 bytes (+4096: the held record);
+  - content-footprint 13.462 → 13.885 ms; content-load 10.351 → 10.698 ms.
+  At a7c600aa the process block was 906944 bytes, because the identity was copied into `Command::Connect`
+  (+8 bytes × 256 slots), which 69893a24 undid.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -77,6 +104,8 @@ reference machine, and the shots against main's.
   default folder, and a missing `--assets` folder fails its start (`client/src/actors_scene.c`,
   `actors_scene_assets`). The no-net-heap test runs through the C API's Rust calls
   (`server/tests/allocation.rs`, `a_content_footprint_load_and_release_leave_no_net_heap`).
+- [ ] process: the slice's PLAN step 3 perf line can read "content block 2658880 → 2662976 bytes (+4096, the
+  held record), process block 905152 → 904896 (−256), on the reference machine's `frame` run".
 - [ ] backlog: `client.json` is read from the `--content` folder by both the settings and the content load until
   task 4 parts the cache from the client's own content; task 4 should say which folder each reads.
 
@@ -94,3 +123,5 @@ reference machine, and the shots against main's.
 - 2026-12-09 `Command::Connect` borrows the held identity rather than copying it, so the command slots keep their size
   (a 16-byte copy widened all 256 by 8 bytes, +1792 bytes of process block); the net task copies it as it takes the
   command, and release is `BadState` while the view shows `Connecting` or `Closing`
+- 2026-12-09 a given `--assets` that is not there fails the start, so the window scripts stand a client without
+  assets through `window_no_assets` (`scripts/env.sh`); CI 48362183191 green; measured and shot
