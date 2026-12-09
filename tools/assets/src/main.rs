@@ -18,7 +18,8 @@ use mork_core::content::{ActorsContent, AssetsContent, Content};
 const PIN: &str = "assets/skelly-release.json";
 
 fn cache() -> Result<Cache, Box<dyn Error>> {
-    let root = Cache::default_root().ok_or("no cache folder: set MORK_CACHE, XDG_CACHE_HOME or HOME")?;
+    let root = Cache::default_root()
+        .ok_or("no cache folder: set MORK_CACHE, or XDG_CACHE_HOME or HOME to an absolute path")?;
     Ok(Cache::new(root))
 }
 

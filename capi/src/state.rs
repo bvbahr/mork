@@ -217,6 +217,9 @@ pub enum MorkResult {
     OtherContent = 13,
     /// The player's key in the player's folder could not be read, or could not be made there.
     NoPlayerKey = 14,
+    /// The system names no folder for the player's files: the environment value the core finds it by
+    /// is unset, empty or relative, or names a folder that is not text.
+    NoPlayerFolder = 15,
 }
 
 /// A call's error, and the core's words for it where the code alone would not say enough to act on,
