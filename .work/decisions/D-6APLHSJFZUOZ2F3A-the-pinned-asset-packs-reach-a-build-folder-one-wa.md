@@ -10,6 +10,7 @@ refs:
   - scripts/env.sh
   - tools/assets/src/unpack.rs#unpack
   - core/src/actors/stamp.rs#Stamp
+  - client/src/actors_scene.c#actors_scene_assets
 ---
 
 # D-6APLHSJFZUOZ2F3A The pinned asset packs reach a build folder one way, assets_unpack; a run that must not unpack refuses with assets_needed
@@ -28,4 +29,4 @@ A build that a deploy depends on makes its own input, by the same rule build.sh 
 ## Consequences
 - Each assets_unpack costs one cargo run start and a digest of the cached packs; it downloads only what the shared cache lacks. On a build folder with no cargo output the first call compiles mork-assets in dev, about 11 s after content.sh's dev build of mork-core, which a deploy already makes.
 - The lock file stays after a crash, harmlessly; the kernel releases the lock, and the next unpack removes a leftover partial folder.
-- The client's own "no unpacked assets" line stays product output: a bundled client has no mise.
+- The client's own "no unpacked assets" line stays product output, for a client with no asset folder, which joins and draws no actors (a bundled client has no mise): the client passes a null asset folder when it has no unpacked assets at the default folder, and a missing `--assets` folder fails its start (`client/src/actors_scene.c`, `actors_scene_assets`). A folder given but lacking a wanted pack fails the content load with `AssetPackMissing` (slice cache, task 3), which declines the join once task 5 sends it.

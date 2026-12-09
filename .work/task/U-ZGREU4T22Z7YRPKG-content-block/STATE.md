@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MXTSFWNDMKIC4E7Y
 owner:
   - BR
@@ -105,22 +105,22 @@ handed to task 4 in Harvest); none is left for the owner.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] process: PILLARS.md's Errors paragraph: "the one exception is `why`, the reason a call gives, which every
+- [x] process: PILLARS.md's Errors paragraph: "the one exception is `why`, the reason a call gives, which every
   return writes." becomes "the exceptions are `why`, the reason a call gives, which every return writes, and the
   content calls' `decline`, whether their failure declines the join at hand, which each of their returns writes."
   (`mork_core_content_footprint` and `_content_load` write it on every return, as `capi/src/ffi.rs`'s checklist now
   says.)
-- [ ] process: the slice's DESIGN.md (part 3, twice) and PLAN.md (step 3, twice): `content_block_budget_bytes`
+- [x] process: the slice's DESIGN.md (part 3, twice) and PLAN.md (step 3, twice): `content_block_budget_bytes`
   becomes `content_block_budget_kib`, as the client's other memory budgets, in `ui.json`, are named (`_kib`); DESIGN's
   line reads "The footprint is judged against `client.json`'s `content_block_budget_kib`, set within
   D-CBCY4M2MH23FPM7A's memory budget: …", and its table's row "the footprint over `content_block_budget_kib`".
-- [ ] process: the slice's PLAN.md step 5: "`Decline` retires `StructuralContent` and `FullContent`, appends
+- [x] process: the slice's PLAN.md step 5: "`Decline` retires `StructuralContent` and `FullContent`, appends
   `ContentMismatch`, `AssetPackMissing`, `ContentUnusable`;" becomes "`Decline` retires `StructuralContent` and
   `FullContent`, appends `ContentMismatch` (task 3 appended `AssetPackMissing` and `ContentUnusable`);", and
   "`content/local/declines.libsonnet` words the three." becomes "`content/local/declines.libsonnet` words it.";
   DESIGN's amendment of D-HH3NYQT5LVTDT3SP: "three declines appended" becomes "`ContentMismatch` appended (task 5;
   `AssetPackMissing` and `ContentUnusable` by task 3)".
-- [ ] decision: D-VJ4AJBXXRDPTBKNA's and D-6APLHSJFZUOZ2F3A's task-3 amendments as the slice's DESIGN.md words them
+- [x] decision: D-VJ4AJBXXRDPTBKNA's and D-6APLHSJFZUOZ2F3A's task-3 amendments as the slice's DESIGN.md words them
   (its list of the records' amendments) now hold in the code: the block holds the palette and its colours,
   worldgen, every kind's habitus, the kinds, the identity and the resolved references (`capi/src/actors.rs`,
   `MorkContent`); `MorkConfig` carries no content; release is `BadState` while a session is open; footprint and load
@@ -128,7 +128,7 @@ handed to task 4 in Harvest); none is left for the owner.
   default folder, and a missing `--assets` folder fails its start (`client/src/actors_scene.c`,
   `actors_scene_assets`). The no-net-heap test runs through the C API's Rust calls
   (`server/tests/allocation.rs`, `a_content_footprint_fill_and_release_each_leave_no_net_heap`).
-- [ ] process: the slice's DESIGN.md part 3, the table under "The core sets:", made concrete by whose fault a
+- [x] process: the slice's DESIGN.md part 3, the table under "The core sets:", made concrete by whose fault a
   failure is (`LoadError::Broken` and `::Unusable`, `core/src/actors/rig.rs`); its rows become:
   ```
   | Failure | `MorkDecline` |
@@ -139,7 +139,7 @@ handed to task 4 in Harvest); none is left for the owner.
   | the footprint over `content_block_budget_kib` | `ContentUnusable` |
   | the client's own folder unreadable or malformed, shared content that breaks its own rules, the asset folder's manifest or files unreadable or malformed, a model the manifest lists as both a mob and a doll (`LoadError::Broken`), the cache entry gone or no longer its key, an argument wrong | `None` |
   ```
-- [ ] process: perf: the slice's PLAN step 3 perf line can read "measured on the reference machine, `frame`, two
+- [x] process: perf: the slice's PLAN step 3 perf line can read "measured on the reference machine, `frame`, two
   interleaved runs a side, main 9e68bb34 against 2e2c8ecd: content block 2658880 → 2662976 bytes (+4096, the held
   record), process block 905152 → 904896 (−256), both the same in every run; content-load 10.99 → 10.85 ms,
   frame thread CPU 1490.5 → 1486.5 us, connect-to-playable 3358.7 → 3358.2 ms (means); content-footprint
@@ -147,17 +147,17 @@ handed to task 4 in Harvest); none is left for the owner.
   13.4, 13.1), most likely the heap's first touch moved into the footprint, which now runs before the world
   opens (supported by phase timings on the build host; launch-to-first-frame 250.0 → 236.6 ms). Unmeasured: the
   split on the reference machine (backlog)."
-- [ ] backlog: priority 3: measure the content footprint's heap first-touch split on the reference machine: a
+- [x] backlog: priority 3: measure the content footprint's heap first-touch split on the reference machine: a
   `frame` run whose client times `mork_core_content_footprint` after touching the heap first (as the build host's
   phase timing did, 64 MiB), against one without, to confirm that the +4.3 ms task 3's A/B showed is the first
   touch moved from the world's opening into the footprint, not a cost of the footprint.
-- [ ] process: handoff to the slice's task 4 (the cache), a line under its PLAN step: "`client.json` is read from the
+- [x] process: handoff to the slice's task 4 (the cache), a line under its PLAN step: "`client.json` is read from the
   `--content` folder by both `mork_core_settings` and the content load, as task 3 left it; parting the cache from
   the client's own content, task 4 says which folder each reads."
-- [ ] decision: D-P47MGYQK4IQPVQZO, in its loaders paragraph, "and its caller adds the prefix (`MorkConfig::validate`,
+- [x] decision: D-P47MGYQK4IQPVQZO, in its loaders paragraph, "and its caller adds the prefix (`MorkConfig::validate`,
   `Server::start`)." becomes "and its caller adds the prefix (`Server::start`; the client's palette is built from
   the shared content its load checked, `SharedContent::table`)." `MorkConfig` holds no palette since task 3.
-- [ ] decision: D-VJ4AJBXXRDPTBKNA, the release contract task 3 adds: "`mork_core_content_release` is
+- [x] decision: D-VJ4AJBXXRDPTBKNA, the release contract task 3 adds: "`mork_core_content_release` is
   `MorkResult_BadState` while a session is open or ending, and while the view shows `Connecting` or `Closing`,
   as a connect the net task may not have taken yet reads the held identity (`Command::Connect` borrows it);
   `Trusting` and `Connected` without a session may release. The block is the core's until the release succeeds or
@@ -198,3 +198,4 @@ handed to task 4 in Harvest); none is left for the owner.
   the manifest lists as both a mob and a doll is `Broken` (declines nothing), tested at footprint and load
   (`a_model_the_manifest_lists_twice_is_no_reason_to_decline`); the footprint's cost worded as the evidence
   bears, its reference-machine split a backlog item
+- 2026-12-09 phase execute → finalize
