@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -55,13 +55,15 @@ CI on the branch; then the lead's review
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-I3IQ65MTM54VNXKW Consequences, line 37: replace "while evidence runs (doll-close, pitch) and software frame runs are neither waited for nor judged; bench and shot wait for a quiet target" with "while evidence runs (doll-close, pitch) and software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged; bench and a shot on a display wait for a quiet target"; add scripts/env.sh#display_needed to its refs
-- [ ] decision: D-NBONQOCRU2UWE2FN: append to Consequences "The check is one, env.sh's display_needed, which the frame runs, ui-screen and the shot make before they stamp (task/shot-display)."; add the refs scripts/env.sh#display_needed and scripts/play.sh
-- [ ] backlog: B-AHDLGENGYCIIONZC Notes: "bench and shot" means a shot on a display; a software shot measures nothing since task/shot-display (budget_run_measures), so it is neither waited for nor judged
-- [ ] backlog: B-G6JAVPO2P37ETLD6 Notes: play.sh has no verdict, so budget_stamp_end there needs the gate B-4CGACVPFSUQR2DTH adds for the non-frame runs (a shot on a display must still fail or be void on a refused stamp outside deploy); do the play.sh part with that gate.
-- [ ] perf: no runtime surface; a shot with no display is refused before it stamps or starts a server, and a software shot (MORK_SOFTWARE_RENDER=1) no longer waits for a quiet target under deploy. No caller runs a shot today without a display: the reference machine's deploy env gives MORK_DISPLAY=:0 (D-I3IQ65MTM54VNXKW), CI runs no shot, and `mise run shot` on a host without one now needs MORK_SOFTWARE_RENDER=1
+- [x] decision: D-I3IQ65MTM54VNXKW Consequences, line 37: replace "while evidence runs (doll-close, pitch) and software frame runs are neither waited for nor judged; bench and shot wait for a quiet target" with "while evidence runs (doll-close, pitch) and software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged; bench and a shot on a display wait for a quiet target"; add scripts/env.sh#display_needed to its refs
+- [x] decision: D-NBONQOCRU2UWE2FN: append to Consequences "The check is one, env.sh's display_needed, which the frame runs, ui-screen and the shot make before they stamp (task/shot-display)."; add the refs scripts/env.sh#display_needed and scripts/play.sh
+- [x] backlog: B-AHDLGENGYCIIONZC Notes: "bench and shot" means a shot on a display; a software shot measures nothing since task/shot-display (budget_run_measures), so it is neither waited for nor judged
+- [x] backlog: B-G6JAVPO2P37ETLD6 Notes: play.sh has no verdict, so budget_stamp_end there needs the gate B-4CGACVPFSUQR2DTH adds for the non-frame runs (a shot on a display must still fail or be void on a refused stamp outside deploy); do the play.sh part with that gate.
+- [x] perf: no runtime surface; a shot with no display is refused before it stamps or starts a server, and a software shot (MORK_SOFTWARE_RENDER=1) no longer waits for a quiet target under deploy. No caller runs a shot today without a display: the reference machine's deploy env gives MORK_DISPLAY=:0 (D-I3IQ65MTM54VNXKW), CI runs no shot, and `mise run shot` on a host without one now needs MORK_SOFTWARE_RENDER=1
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 display_needed in env.sh: frames.sh, ui-screen.sh and play.sh's shot refuse through it; shot in bundle-run.sh's drawn list; stamp-test cases (local run green; reverting the drawn entry or play.sh's refusal fails them)
+- 2026-12-09 harvested: D-I3IQ line 37 and ref, D-NBON Consequences and refs, B-AHDL note; the B-G6JA note is carried by task/measure-gate, which does B-G6JA's play.sh part and retires the item. perf: no runtime surface; a software shot no longer waits for a quiet target under deploy
+- 2026-12-09 phase execute → finalize
