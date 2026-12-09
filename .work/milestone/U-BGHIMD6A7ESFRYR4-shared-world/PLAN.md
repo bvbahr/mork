@@ -69,7 +69,8 @@ A client keeps a cache keyed by digest that it refetches or refuses on mismatch;
 from is decided at its start. The content block's remainder comes here (owner, 2026-12-08): the other peer-shared
 content moves into the block (B-H7WQF7SAJOMQ55JR), and shared content is identified and checked by construction
 (B-GE4IO7DBECSNTNTK). The asset packs become a sorted set, hashed in sorted order (D-KXNRJ3JUHPPXMNEZ), and their
-contents are hashed into the identity in place of their names.
+names, their archives' digests and the manifest's digest are hashed into the full digest, the structural identity
+holding none of them.
 Done when: scenario tests cover refetch and refusal; every peer-shared file lives in the content block and feeds the
 identity through one load; reordering the asset packs changes no identity.
 
