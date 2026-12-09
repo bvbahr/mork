@@ -59,7 +59,8 @@ fi
 # The actor fixtures compile the content first (content.sh), the suite's one compile, which every
 # later step reads.
 prepare "content and actor fixtures" scripts/fixtures.sh
-# The fixtures' doll cases read the unpacked release.
+# The tests read the unpacked release (the dolls', the C API's), which fixtures.sh unpacks only when
+# it makes a set.
 prepare "unpack assets" assets_unpack
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux

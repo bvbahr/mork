@@ -63,3 +63,4 @@ CI on task/fixtures-content; then hand to the lead.
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 fixtures.sh compiles content on every run; the suite's own content step folded into it
+- 2026-12-09 test.sh's unpack step comment says the tests read the release, not the fixtures' generator
