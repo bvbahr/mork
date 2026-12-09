@@ -813,7 +813,7 @@ fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }
 
-/// The unpacked assets in the build folder; `mise run test` unpacks them first.
+/// The unpacked assets in the build folder, which the suite unpacks first (`mork_test_support::assets`).
 fn assets_dir() -> CString {
     let dir = mork_test_support::assets::unpacked();
     CString::new(dir.to_str().expect("a UTF-8 path")).expect("no NUL in a path")
