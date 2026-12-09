@@ -16,12 +16,14 @@ pub const MAX_WORKER_THREADS: u32 = 8;
 /// The largest window edge, in pixels, that a graphics API takes.
 pub const MAX_WINDOW_EDGE: u32 = 16384;
 
-/// The most slots a session block holds, resident and spare together: room for the view distance
-/// a frame is budgeted for (D-CBCY4M2MH23FPM7A), 128 m by 48 m each way, which is 14157 chunks,
-/// and 15925 with the ring a session keeps around it.
-/// The workers' queues are sized by it whatever the view distance, so it is no larger than that
-/// view distance needs.
-pub const MAX_SLOTS: u32 = 1 << 14;
+/// The most slots a session block holds, resident and spare together: the engine's bound on the view
+/// distance content may ask for, not the view distance a machine holds. The frame is budgeted at
+/// 128 m by 48 m each way (D-CBCY4M2MH23FPM7A); a stronger machine sees farther, as far as the view
+/// trial measures it can (slice/limits), up to 256 m by 48 m, 58357 chunks with the ring a session
+/// keeps around them. A session block is sized from its content's view distance, not from this, so
+/// the bound costs nothing until content asks for it, and the workers' queues are sized apart from
+/// it (`workers::MAX_QUEUED_TASKS`).
+pub const MAX_SLOTS: u32 = 1 << 16;
 
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
 /// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
@@ -440,8 +442,12 @@ mod tests {
         assert!(view_distance("[0, 1000000, 0]", 0, 0).is_err(), "above the world");
         assert!(view_distance(&format!("[{}, 1, 0]", i32::MAX), 8, 8).is_err(), "past the world's edge");
         assert!(view_distance("[0, 1, 0]", WORLD_HEIGHT_METRES + 1, 8).is_err());
-        let slots = view_distance("[0, 1, 0]", 512, 48)
-            .expect_err("131 by 131 by 13 chunks, with the ring, are more than a session's slots");
+        assert!(
+            view_distance("[0, 1, 0]", 256, 48).is_ok(),
+            "67 by 67 by 13 chunks with the ring, the view trial's top"
+        );
+        let slots = view_distance("[0, 1, 0]", 280, 48)
+            .expect_err("73 by 73 by 13 chunks, with the ring, are more than a session's slots");
         assert!(slots.contains("the view distance's chunks"), "{slots}");
         let pages = |per_column: u32| {
             let content = view_distance("[0, 1, 0]", 128, 48).expect("a client");

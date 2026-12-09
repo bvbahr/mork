@@ -12,14 +12,13 @@
 #![allow(unsafe_code)]
 
 use std::sync::atomic::{
-    AtomicBool, AtomicPtr, AtomicU32, AtomicU64,
+    AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize,
     Ordering::{Acquire, Relaxed, Release},
 };
 use std::sync::{Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::content::MAX_SLOTS;
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram, MorkSummary};
@@ -33,11 +32,16 @@ use crate::world::sky::{Heights, SEEDED};
 use crate::world::worldgen::Generator;
 use crate::{clock, thread_cpu};
 
-/// The most tasks a session has at once: one per chunk slot, mesh slot and column record, each of
-/// which is at most `MAX_SLOTS`.
-const MAX_TASKS: usize = 3 * MAX_SLOTS as usize;
+/// The most tasks a session has out at once, queued, in work or done and not yet taken back
+/// (`Pool::next_done`), which sizes both queues. It is a bound of its own, not one task per record a
+/// session holds (`MAX_SLOTS` chunk slots, as many mesh slots and fewer columns), so that the slots
+/// can grow without growing the queues: a task refused past it is listed and tried again, as one
+/// that finds no free slot is (replica.rs). The queues need only keep every worker fed between two
+/// pumps, each of which hands out and takes back as many tasks as content's `pump` limits allow:
+/// this holds many pumps' worth of the base set's, so a join fills them before it meets the bound.
+pub const MAX_QUEUED_TASKS: usize = 1 << 14;
 
-type TaskQueue = Mutex<Fifo<u32, MAX_TASKS>>;
+type TaskQueue = Mutex<Fifo<u32, MAX_QUEUED_TASKS>>;
 
 /// What the workers have done, cumulative since init. Counters, read for reporting, not synchronisation.
 #[repr(C)]
@@ -78,6 +82,9 @@ pub struct Pool {
     done: TaskQueue,
     /// Jobs requested and not yet finished: while nonzero the session block may not be returned.
     in_flight: AtomicU32,
+    /// Tasks submitted and not yet taken back by `next_done`, which the API thread alone counts: at
+    /// most `MAX_QUEUED_TASKS`, so neither queue can be full when a task is pushed onto it.
+    out: AtomicUsize,
     stop: AtomicBool,
     /// The session the queued jobs belong to; null between sessions.
     session: AtomicPtr<Session>,
@@ -106,6 +113,7 @@ impl Pool {
             wake: Condvar::new(),
             done: Mutex::new(Fifo::new(0)),
             in_flight: AtomicU32::new(0),
+            out: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             session: AtomicPtr::new(std::ptr::null_mut()),
             counters: Counters::default(),
@@ -130,15 +138,17 @@ impl Pool {
         self.in_flight.load(Acquire) == 0
     }
 
-    /// API thread: queues a task of the attached session; false when the queue is full.
+    /// API thread: queues a task of the attached session; false when `MAX_QUEUED_TASKS` are out.
     pub fn submit(&self, task: Task) -> bool {
-        let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
-        if !jobs.push(task.encode()) {
+        if self.out.load(Relaxed) == MAX_QUEUED_TASKS {
             return false;
         }
+        let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
+        assert!(jobs.push(task.encode()), "the queued are some of the tasks out, so the queue has room");
         // Counted under the lock, before any worker can take the job.
         self.in_flight.fetch_add(1, Relaxed);
         drop(jobs);
+        self.out.fetch_add(1, Relaxed);
         self.wake.notify_one();
         true
     }
@@ -146,7 +156,9 @@ impl Pool {
     /// API thread: the next finished task, if any. Never waits for a worker, only for the moment
     /// a worker holds the lock to queue one.
     pub fn next_done(&self) -> Option<Task> {
-        self.done.lock().expect("a panic aborts, so the lock is never poisoned").pop().map(Task::decode)
+        let task = self.done.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
+        self.out.fetch_sub(1, Relaxed);
+        Some(Task::decode(task))
     }
 
     /// API thread: ends the workers once the queue has drained.
@@ -281,7 +293,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
         side.finish(task, outcome);
         assert!(
             pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
-            "a task has one undelivered completion, so the queue has room"
+            "the done are some of the tasks out, so the queue has room"
         );
         // The last word about the session: after this the client may take the block back.
         pool.in_flight.fetch_sub(1, Release);
@@ -409,6 +421,22 @@ mod tests {
     use crate::world::light::NO_TOP;
 
     const SEED_TOP: i32 = 20;
+
+    #[test]
+    fn the_tasks_out_are_bounded_apart_from_the_slots_until_one_is_taken_back() {
+        let pool = Pool::new();
+        for slot in 0..MAX_QUEUED_TASKS {
+            assert!(pool.submit(Task::Chunk(u32::try_from(slot).expect("a slot"))), "task {slot} of the bound");
+        }
+        assert!(!pool.submit(Task::Mesh(0)), "a task past the bound is refused, to be tried again");
+        // A worker's part, done here: it takes a job and queues its completion.
+        let job = pool.jobs.lock().expect("unpoisoned").pop().expect("a job");
+        assert!(pool.done.lock().expect("unpoisoned").push(job));
+        assert!(!pool.submit(Task::Mesh(0)), "a completion not yet taken back is still out");
+        assert_eq!(pool.next_done(), Some(Task::Chunk(0)));
+        assert!(pool.submit(Task::Mesh(0)), "taken back, it makes room for one more");
+        assert!(!pool.submit(Task::Mesh(1)));
+    }
 
     fn seeded() -> ColumnTops {
         [SEED_TOP; AREA]
