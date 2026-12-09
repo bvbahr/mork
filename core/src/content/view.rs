@@ -211,6 +211,9 @@ impl Content for ViewContent {
                 between("measure.least_frames", measure.least_frames, LEAST_MEASURED_FRAMES, u32::MAX)?;
                 within("measure.window_ms", measure.window_ms, measure.longest_ms)?;
                 within("measure.longest_ms", measure.warmup_ms.saturating_add(measure.longest_ms), MAX_MEASURE_MS)?;
+                // The hold and the warm-up both start on arrival, the warm-up no earlier, so the
+                // viewpoint's shot, drawn when its hold ends, is never drawn inside the window.
+                within("hold_ms of a measured viewpoint", viewpoint.hold_ms, measure.warmup_ms)?;
             }
             let named = (1..MORK_VIEWPOINT_NAME_BYTES).contains(&viewpoint.name.len())
                 && viewpoint
@@ -345,6 +348,7 @@ mod tests {
         assert!(measured(measure(3000, 20_000, 99, 60_000)).is_err(), "too few frames for a p99");
         assert!(measured(measure(3000, 70_000, 1200, 60_000)).is_err(), "a window longer than its longest");
         assert!(measured(measure(3000, 20_000, 1200, MAX_MEASURE_MS)).is_err(), "past the scripts' guard");
+        assert!(measured(measure(0, 20_000, 1200, 60_000)).is_err(), "a hold, and its shot, past the warm-up");
         let mut first = viewpoint([10.0, 0.0, 0.0]);
         first["measure"] = measure(3000, 20_000, 1200, 60_000);
         let measured_first =
