@@ -202,3 +202,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: evidence-runs (batch29, CI 48249331891) and schema-identity (batch30, CI 48249672661) merged, harvested and closed; merges 1 and 2 of 3 since the review at e373e57
 - 2026-12-09 drive: count-between (batch31, CI 48250304117) merged, harvested and closed; merge 3 of 3 since the review at e373e57: overarching review 16 due
 - 2026-12-09 drive: overarching review 16 at 69fe64c (0b2ced5..56d7a53): limits DESIGN and STATE, B-Y4FB fixed; backlog B-G6JA, B-4CGA; no owner call. The merge count restarts here
+- 2026-12-09 drive: unpack-once (batch32, CI 48251895858) merged, harvested and closed; merge 1 of 3 since the review at a5cc703
