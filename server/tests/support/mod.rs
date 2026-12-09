@@ -31,7 +31,7 @@ use mork_core::panic_hook;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::world::block::MorkBlockId;
-use mork_core::world::hash::chunk_hash;
+use mork_core::world::codec::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;

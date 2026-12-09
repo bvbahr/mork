@@ -8,7 +8,7 @@ refs:
   - core/build.rs
   - scripts/stamp.sh
   - scripts/build.sh
-  - core/src/identity.rs
+  - core/src/identity/build_id.rs#BUILD_ID
 ---
 
 # D-SD7M4DRPYS7VCG7N A build id is told, never judged: the stamp name, set by the build scripts
