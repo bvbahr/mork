@@ -44,6 +44,7 @@ CI on task/door-height; then the lead's review and merge.
 - Doors 4 voxels, from content: `MorkShape::door_height` (core/src/world/worldgen.rs), 4 in both content packs that carry a shape (mork.deadvox.site-generation, mork.test); the carve reads `1..=door_height`, no literal. Validated to `1..=storey - 1` (under the ground floor's ceiling; the 7-voxel least storey holds a 4-voxel door), tested in `every_role_names_a_block_and_every_shape_is_bounded`; fed to the structural identity.
 - Player box: `the_player_walks_through_a_generated_door` (core/src/movement.rs, outside the float-free world module) walks the base player (1.8 m, radius 0.3) a second at the base set's generated door: wholly past the wall at 4 voxels, stopped at the wall at 3. Local targeted run: 5 worldgen tests ok, mork-core lib 222 ok.
 - Version and pin: WORLDGEN_VERSION 1 → 2. The old pin's box held no building (plot 0 0 has none with seed 0x5eed), so the door change left its hash unmoved; the box is now around the first plot's building's door at seed 5, pinned (2, 12_492_253_861_653_831_957), and a door of 3 moves it (checked locally). Saves: none is written yet; the handshake declines a peer of another worldgen version, and the structural identity, which a save is to record (D-D6P6OYIFXHKOTV7Z), moves with the shape.
+- CI green: run 48226684410 on task/door-height (linux check, test, scenarios; windows)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
