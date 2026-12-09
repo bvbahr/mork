@@ -36,7 +36,7 @@ CI's rust tests step swings 67-78 s with the runner and is bound by the sum of i
 
 
 ## Next
-Dispatch CI on the opening commit for per-test times before any change; then the desk and the scenarios.
+Left in execute for the lead: the Rust step reads 59-60 s on CI, not well under 60. What remains is no tail but the whole sum; the next cuts are calls: the allocation tests' 4 s warm-ups (backlog line), the eight walkers' 10 s and the builders' 8 s windows (budget measures, kept), and adding clients_agree_on_every_chunk_after_edits_on_a_lossy_link (10.6 s on CI 48287068567) to nextest's slow list
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -51,6 +51,7 @@ Dispatch CI on the opening commit for per-test times before any change; then the
 - Joins among players open the seated players' view distances together (open_together, shared with the eight opening at once) and no longer draw a lone join's full view distance, which only a report read and the view distance walked already reports: rob1, join among seven 28.8 s (lone 15.0 s + among 10.4 s) -> 16.0 s (among 12.7 s); eight opening at once 5.9 s -> 3.5 s by the helper alone (noise)
 - Before, CI 48284089517 (green, the opening commit, main's code): rust tests 68 s (Summary 67.8 s), the suite but its drawn steps 86 s of 105; tests past 10 s: roof clean 28.2 s, roof lossy 29.8 s, join among seven 16.1 s, eight walking 14.4 s, dig eight building 14.3 s, view distance walked 13.6 s, doll watcher 13.4 s, allocation steady 12.8 s, allocation leave and join 11.6 s. The walk, the allocation and the doll tests finished 442nd-468th of 486: started late, they were the run's tail
 - After, CI 48285601050 (green linux and windows, fd17d341): rust tests 59 s (Summary 59.1 s) from 68 s; the suite but its drawn steps 80 s of 105 from 86 s; tests past 10 s, all now finishing among the first 15 of 487: roof clean 28.2 -> 17.0 s, roof lossy 29.8 -> 18.1 s, join among seven 16.1 -> 10.1 s, dig eight building 14.3 -> 12.2 s, eight walking 14.4 -> 14.2 s (window kept), view distance walked 13.6 -> 11.1 s, doll watcher 13.4 -> 11.6 s, allocation steady 12.8 -> 13.0 s, allocation leave and join 11.6 -> 11.8 s. The step is now bound by the sum of the many short tests over four threads, no longer by a tail
+- After, CI 48287068567 (green linux and windows, 10cf766f): rust tests 60 s (Summary 59.4 s), the suite but its drawn steps 79 s of 105; the same slow tests within 0.4 s of the first run, and the lossy edit agreement named slow at 10.6 s (finished 59th, not a tail). Criterion 'well under 60 s' not met: 68 -> 59-60 s; the step is now bound by the sum of the short and middling tests over four threads
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
