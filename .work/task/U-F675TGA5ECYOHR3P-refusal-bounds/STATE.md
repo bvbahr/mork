@@ -36,10 +36,14 @@ is_well_formed, pitch_is_valid and VoxelWidth::for_kinds decide which bytes deco
 
 
 ## Next
-Write the literal bounds into protocol.rs's refusal tests.
+Wait on the ci.yml run on task/refusal-bounds; record it under Evidence.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- is_well_formed and for_kinds: new `an_announcement_decodes_within_bounds_named_by_value` in core/src/protocol.rs: bytes 0x20 and 0x7f refused, `!` and `~` accepted, in a build id and in an asset pack name; an empty build id accepted; text after padding refused; block_kinds 0 and 65537 refused, 1 and 65536 accepted; 8 asset packs accepted, 9 refused. The block_kinds 0 case moved here from `an_announce_with_an_announcement_no_build_makes_is_refused`.
+- pitch: `a_pitch_past_straight_up_or_down_is_refused` now tables 16384, -16384 (decode), 16385, -16385, i16::MIN (refused), in an Input and an Actors; MAX_PITCH stays only in the samples the golden pin folds.
+- Local `cargo test -p mork-core --lib protocol`: 23 passed. Mutations, each reverted: for_kinds' upper bound to 0x1_0001 fails "65537 block kinds"; padded_text taking a space, and pitch_is_valid widened by one, fail the two tests.
+- PROTOCOL_SOURCES unchanged (`git diff origin/main -- core/src/protocol.rs` touches only `mod tests`).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,6 +52,7 @@ Write the literal bounds into protocol.rs's refusal tests.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-4Y4EBIKXBMFBDA77's third consequence ends "reviews hold the rest (backlog)"; with this unit every bound of the three is named by value in protocol.rs, so it can read "…moves the digest through refusal tests in protocol.rs that name each of their bounds by value (`an_announcement_decodes_within_bounds_named_by_value`, `a_pitch_past_straight_up_or_down_is_refused`); a new rule judged outside the four files needs its own, which reviews hold". Look::new (core/src/build.rs, a look of zeros refused) is a fourth such judge the decision does not list; its one refusal is already named by value in `an_input_that_names_what_its_build_does_not_is_refused`, so the list in the consequence and in read_if could add it.
 
 ## Log
 - 2026-12-09 initialized

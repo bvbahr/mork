@@ -1308,6 +1308,9 @@ mod tests {
         }
     }
 
+    /// The bound is `pitch_is_valid`'s (core/src/movement.rs), named here by value: it judges which
+    /// pitches decode from outside the protocol's source, so a change to it fails here, and the
+    /// fix, in this file, moves `PROTOCOL_DIGEST`.
     #[test]
     fn a_pitch_past_straight_up_or_down_is_refused() {
         let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
@@ -1317,7 +1320,9 @@ mod tests {
         // The pitch is an actor's last two bytes.
         let last = actors.len() - 2;
         for (mut bytes, at) in [(input, pitch), (actors, last)] {
-            for (beyond, decodes) in [(MAX_PITCH, true), (-MAX_PITCH, true), (MAX_PITCH + 1, false), (i16::MIN, false)]
+            // A quarter turn, straight up or down, of the 65536 steps of a turn.
+            for (beyond, decodes) in
+                [(16_384, true), (-16_384, true), (16_385, false), (-16_385, false), (i16::MIN, false)]
             {
                 bytes[at..at + 2].copy_from_slice(&beyond.to_le_bytes());
                 assert_eq!(Message::decode(&bytes).is_some(), decodes, "pitch {beyond}");
@@ -1389,9 +1394,41 @@ mod tests {
         assert!(broken(|_| {}).is_some());
         assert_eq!(broken(|a| a.asset_pack_count = 3), None, "a counted asset pack without a name");
         assert_eq!(broken(|a| a.asset_packs[5][0] = b'x'), None, "a name past the count");
-        assert_eq!(broken(|a| a.block_kinds = 0), None, "a palette no chunk can hold");
         assert_eq!(broken(|a| a.build_id[0] = 0xff), None, "text that is not printable");
         assert_eq!(broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'a'), None, "text with no end");
+    }
+
+    /// The bounds of `is_well_formed` (core/src/announcement.rs) and of `VoxelWidth::for_kinds`
+    /// (core/src/world/chunk.rs), named here by value: they judge which announcements decode from
+    /// outside the protocol's source, so a change to either fails here, and the fix, in this file,
+    /// moves `PROTOCOL_DIGEST`.
+    #[test]
+    fn an_announcement_decodes_within_bounds_named_by_value() {
+        fn decodes(change: impl FnOnce(&mut MorkAnnouncement)) -> bool {
+            let mut announcement = announcement();
+            change(&mut announcement);
+            Message::decode(&announce(&announcement).encode()).is_some()
+        }
+        // Text is printable ASCII, '!' to '~': not a space, nor DEL.
+        for (byte, printable) in [(b' ', false), (b'!', true), (b'~', true), (0x7f, false)] {
+            assert_eq!(decodes(|a| a.build_id[0] = byte), printable, "a build id's byte {byte:#04x}");
+            assert_eq!(decodes(|a| a.asset_packs[0][0] = byte), printable, "an asset pack name's byte {byte:#04x}");
+        }
+        assert!(decodes(|a| a.build_id.fill(0)), "an empty build id");
+        assert!(!decodes(|a| a.build_id[5] = 0), "text after padding");
+        // From one block kind to as many as a 16-bit id names.
+        for (kinds, holds) in [(0, false), (1, true), (65_536, true), (65_537, false)] {
+            assert_eq!(decodes(|a| a.block_kinds = kinds), holds, "{kinds} block kinds");
+        }
+        for (count, holds) in [(8, true), (9, false)] {
+            let named = |a: &mut MorkAnnouncement| {
+                for field in &mut a.asset_packs {
+                    field[0] = b'n';
+                }
+                a.asset_pack_count = count;
+            };
+            assert_eq!(decodes(named), holds, "{count} asset packs");
+        }
     }
 
     /// What a peer of any protocol must still read, so that it can be told no or say which protocol
