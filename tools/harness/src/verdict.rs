@@ -172,20 +172,48 @@ pub struct Run<'a> {
     pub measures: Measures,
 }
 
+/// The renderers that draw on the CPU, as Mesa names them in the client's `gpu` line.
+const SOFTWARE_RENDERERS: [&str; 3] = ["llvmpipe", "softpipe", "swrast"];
+
 /// The gate's verdict on a run once its stamp has ended and its numbers are out, before anything else
-/// fails it (D-I3IQ65MTM54VNXKW). A run that measures ends void for any reason `why_void` finds, the
+/// fails it (D-I3IQ65MTM54VNXKW). A run that drew (a render path given) is refused first (exit 2) when
+/// its client drew on the real display `MORK_DISPLAY` names with a software renderer, as the `gpu` line
+/// its stamp keeps says, measurement or evidence alike: such a run measures nothing of the GPU
+/// (D-NBONQOCRU2UWE2FN), and running it again would not change that. A run with no display is a
+/// software run asked for by name (env.sh's `display_needed`), and is not refused. A run that measures
+/// ends void for any reason `why_void` finds, the
 /// governor's only on a measured run (one that holds `MORK_MEASURE_LOCK` exclusively), for its own
 /// reason, or, on a measured run that drew, for a compositor between its frames and the screen that its
 /// render path names; otherwise it returns, and counts. A run that measures nothing is not judged, and
 /// says any such reason it has.
 pub fn run_verdict(run: &Run, out: &mut dyn Write) -> Done {
+    let display = std::env::var("MORK_DISPLAY").unwrap_or_default();
     let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
-    run_verdict_by(run, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
+    run_verdict_by(run, &display, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
 }
 
-/// `run_verdict` under the lock and others' limit given; the limit is asked for only of a run that
-/// measures.
-fn run_verdict_by(run: &Run, lock: &str, others: &dyn Fn() -> Result<f64, Exit>, out: &mut dyn Write) -> Done {
+/// `run_verdict` on the display, under the lock and others' limit given; the limit is asked for only
+/// of a run that measures.
+fn run_verdict_by(
+    run: &Run,
+    display: &str,
+    lock: &str,
+    others: &dyn Fn() -> Result<f64, Exit>,
+    out: &mut dyn Write,
+) -> Done {
+    if !run.render_path.is_empty() && !display.is_empty() {
+        let gpu = stamp::part(&run.stamp.to_string_lossy(), "gpu")?;
+        if SOFTWARE_RENDERERS.iter().any(|renderer| gpu.contains(renderer)) {
+            return Err(Exit {
+                status: 2,
+                said: Some(format!(
+                    "{} drew with a software renderer on X display {display} ({gpu}): give it a display whose GL is \
+                     the GPU's, or MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY for a software run",
+                    run.name
+                )),
+            });
+        }
+    }
     let measured = lock::measured(lock);
     let mut why = run.why.to_owned();
     if measured && run.render_path.contains("compositor on") {
@@ -459,10 +487,29 @@ mod tests {
     const COMPOSITED: &str = "window on X display :0, mode 1920x1080 60.00; display: x11, compositor on, window manager kwin, window 1280x720";
     const UNCOMPOSITED: &str = "window on X display :0, mode 1920x1080 60.00; display: x11, compositor off, window manager kwin, window 1280x720";
 
+    /// The gate's verdict on the run, on the display named (empty for none) and under the lock, against
+    /// others' limit of 7 %, held to the exit wanted: counted (0), void, saying it is void exactly when
+    /// it is, or refused (2), saying it drew with a software renderer exactly when it is. What it
+    /// printed, and what it said on stderr.
+    fn gated(want: u8, case: &str, run: &Run, display: &str, lock: &str) -> (String, String) {
+        let mut said = Vec::new();
+        let done = run_verdict_by(run, display, lock, &|| Ok(7.0), &mut said);
+        let refused = done.as_ref().err().and_then(|exit| exit.said.clone()).unwrap_or_default();
+        let said = String::from_utf8(said).unwrap();
+        let lines = |text: &str, start: &str| text.lines().filter(|line| line.starts_with(start)).count();
+        let void_lines = lines(&said, &format!("{} is void, neither pass nor fail: ", run.name));
+        let refused_lines = lines(&refused, &format!("{} drew with a software renderer on X display ", run.name));
+        assert_eq!(
+            (judge_exit(done), void_lines, refused_lines),
+            (want, usize::from(want == VOID), usize::from(want == 2)),
+            "{case}: {said}{refused}"
+        );
+        (said, refused)
+    }
+
     /// The gate's verdict on a run (world, bench or shot by name; whether it measures is the gate's
     /// answer, which budget.sh gives from bundle-run.sh's lists and measure-test.sh proves) whose stamp
-    /// and render path are given, with or without the lock held exclusively, against others' limit of
-    /// 7 %: it exits counted (0) or void, saying it is void exactly when it is.
+    /// and render path are given, with or without the lock held exclusively: it exits counted or void.
     #[test]
     fn the_gate_judges_a_run_that_measures_by_the_suites_rules_and_not_one_that_measures_nothing() {
         use Measures::{Nothing, Yes};
@@ -473,20 +520,8 @@ mod tests {
         let unknown_power = unknown_power(&work);
         let (lock, file) = held_lock(&work, &Hold::None);
         let lock = lock.to_string_lossy();
-        let verdict = |name: &str, stamp: &Path, why: &str, render_path: &str, measures: Measures| -> (u8, String) {
-            let mut said = Vec::new();
-            let run = Run { name, stamp, why, render_path, measures };
-            let exited = judge_exit(run_verdict_by(&run, &lock, &|| Ok(7.0), &mut said));
-            (exited, String::from_utf8(said).unwrap())
-        };
         let judged = |want: u8, case: &str, name: &str, stamp: &Path, why: &str, render_path: &str, measures| {
-            let (exited, said) = verdict(name, stamp, why, render_path, measures);
-            let void_lines = said
-                .lines()
-                .filter(|line| line.starts_with(&format!("{name} is void, neither pass nor fail: ")))
-                .count();
-            assert_eq!((exited, void_lines), (want, usize::from(want == VOID)), "{case}: {said}");
-            said
+            gated(want, case, &Run { name, stamp, why, render_path, measures }, "", &lock).0
         };
         // Measured: the lock held exclusively.
         file.lock().unwrap();
@@ -534,6 +569,75 @@ mod tests {
             Nothing,
         );
         assert_eq!(said, "doll-close is not judged, as it measures nothing: its window was short\n");
+    }
+
+    /// A stamp like another but for the `gpu` line its client named.
+    fn drawn_by(folder: &Path, name: &str, from: &Path, gpu: &str) -> std::path::PathBuf {
+        let file = folder.join(name);
+        fs::write(&file, with(&fs::read_to_string(from).unwrap(), "gpu", &[gpu])).unwrap();
+        file
+    }
+
+    const LLVMPIPE: &str = "gpu vendor Mesa | renderer llvmpipe (LLVM 19.1.7, 256 bits) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1";
+
+    /// What drew, as the stamp of a run that drew keeps the client's gpu line: the shot and ui-screen on
+    /// a named display whose GL is llvmpipe are refused, a measured one on a loaded host too, before
+    /// its verdict; the same runs on the Radeon pass that check (the control); a software run asked for
+    /// by name, which llvmpipe draws under a virtual X server, stays as it is, not judged; and every
+    /// software renderer of the list is refused, not llvmpipe alone.
+    #[test]
+    fn the_gate_refuses_a_run_drawn_by_a_software_renderer_on_a_named_display() {
+        use Measures::{Nothing, Yes};
+        let work = work("renderer");
+        let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
+        let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
+        let llvmpipe = drawn_by(&work, "llvmpipe.stamp", &counts, LLVMPIPE);
+        let llvmpipe_busy = drawn_by(&work, "llvmpipe-busy.stamp", &busy, LLVMPIPE);
+        let radeon = drawn_by(&work, "radeon.stamp", &counts, crate::stamp::tests::RADEON);
+        let softpipe = drawn_by(
+            &work,
+            "softpipe.stamp",
+            &counts,
+            "gpu vendor Mesa | renderer softpipe | version 3.3 (Core Profile) Mesa 25.0.7-2+deb13u1",
+        );
+        let software = "window under Xvfb; display: x11, compositor off, window manager none, window 1280x720";
+        let (lock, file) = held_lock(&work, &Hold::None);
+        let lock = lock.to_string_lossy();
+        let drawn = |want: u8, case: &str, name: &str, stamp: &Path, display: &str, render_path: &str, measures| {
+            gated(want, case, &Run { name, stamp, why: "", render_path, measures }, display, &lock)
+        };
+        for name in ["shot", "ui-screen"] {
+            file.lock().unwrap();
+            let case =
+                format!("a measured {name} on a named display whose GL is llvmpipe, beside busy other processes");
+            drawn(2, &case, name, &llvmpipe_busy, ":0", UNCOMPOSITED, Yes);
+            file.unlock().unwrap();
+            drawn(
+                2,
+                &format!("a {name} on a named display whose GL is llvmpipe"),
+                name,
+                &llvmpipe,
+                ":0",
+                UNCOMPOSITED,
+                Yes,
+            );
+            let case = format!("a {name} on a named display whose GL is the Radeon's");
+            drawn(0, &case, name, &radeon, ":0", UNCOMPOSITED, Yes);
+            let case = format!("a software {name} asked for by name, drawn by llvmpipe");
+            assert_eq!(
+                drawn(0, &case, name, &llvmpipe, "", software, Nothing),
+                (String::new(), String::new()),
+                "{case}"
+            );
+        }
+        let (_, refused) =
+            drawn(2, "a shot on a named display whose GL is softpipe", "shot", &softpipe, ":0", UNCOMPOSITED, Yes);
+        assert_eq!(
+            refused,
+            "shot drew with a software renderer on X display :0 (vendor Mesa | renderer softpipe | version 3.3 \
+             (Core Profile) Mesa 25.0.7-2+deb13u1): give it a display whose GL is the GPU's, or \
+             MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY for a software run"
+        );
     }
 
     /// Deploy holds a run's logs by the answer the target wrote into them: the same stamp, refused for

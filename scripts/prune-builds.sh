@@ -18,8 +18,9 @@
 # as gone, as nothing tells it from a removed one; and a listing on a filesystem that folds case or
 # normalizes names may spell a name otherwise than the record, which then reads as absent.
 # Never listed nor removed: a folder whose name is not a checkout key (the third-party store, the
-# reference fixtures and anything else a caller named), a symbolic link, and a folder a running
-# process uses, as its working folder, executable, root, an open file or a mapped one.
+# reference fixtures and anything else a caller named) and a symbolic link. A dead folder a running
+# process uses, as its working folder, executable, root, an open file or a mapped one, is listed as
+# in use and kept.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

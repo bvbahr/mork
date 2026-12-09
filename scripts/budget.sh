@@ -98,7 +98,8 @@ budget_run_measures() {
 # The gate, the one way a run of bundle-run.sh's waits and is judged (D-I3IQ65MTM54VNXKW), which the
 # frame runs (frames.sh), ui-screen.sh, world.sh, bench.sh and play.sh's shot go through:
 # budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended (`harness
-# stamp-end`) and its numbers are out. Each asks budget_run_measures by the run's name and hands the
+# stamp-end`) and its numbers are out, which also checks what a drawn run's client drew with (the
+# harness's, tools/harness/src/verdict.rs). Each asks budget_run_measures by the run's name and hands the
 # answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait, its lock
 # and its verdict together; and bundle-run.sh writes the same answer into the run's logs
 # (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no stamp,
@@ -133,8 +134,9 @@ budget_run_wait() {
 
 # budget_run_verdict <run> <stamp> <why> [<render path>]: once the run's stamp has ended and its
 # numbers are out, before anything else fails it: the harness's verdict (`harness run-verdict`) given
-# the gate's answer, which ends a run that measures and does not count void, and judges none that
-# measures nothing.
+# the gate's answer, which first refuses (exit 2) a drawn run whose client drew on the real display
+# MORK_DISPLAY names with a software renderer, measurement or evidence alike, then ends a run that
+# measures and does not count void, and judges none that measures nothing.
 budget_run_verdict() {
     budget_answer "$1"
     harness run-verdict "$1" "$2" "$3" "${4:-}" "$budget_answer" || exit $?

@@ -2,9 +2,9 @@
 # Makes the actor conformance fixtures in $MORK_OUT/fixtures (tools/fixtures/gen.mjs says what they
 # hold) from the reference tools/fixtures/reference.pin names: `fixtures.sh`. A set this generator
 # made from the pinned commits is kept. `fixtures.sh --key` prints only the key a set is kept on, so a
-# cache of the set (ci.yml) is keyed on exactly what decides whether it is kept. The key is asked
-# outside the suite, so it compiles the content it reads (content.sh) first; a set is made in the
-# suite, which compiles the content before; making one unpacks the assets it reads (assets_unpack).
+# cache of the set (ci.yml) is keyed on exactly what decides whether it is kept. Either way it makes
+# its own inputs, as a build does (D-6APLHSJFZUOZ2F3A): it compiles the content it reads (content.sh)
+# first, and making a set unpacks the assets it reads (assets_unpack).
 # The reference checkouts are SKELLY_ASSETS and SKELLY when set, which must be at the pin, clean and
 # prepared; otherwise the pipeline fetches and prepares its own, once per pinned commit, under
 # MORK_BUILD, where every checkout on the host shares them. Every check runs before node does, so an
@@ -29,8 +29,8 @@ skelly_commit=$(pinned skelly 3)
 [ -n "$assets_commit" ] && [ -n "$skelly_commit" ] || { echo "fixtures: $pin names no skelly-assets or skelly commit" >&2; exit 1; }
 
 fixtures=$out/fixtures
-# Its report goes to stderr, since the key is this script's output.
-[ "${1:-}" != --key ] || "$here/scripts/content.sh" >&2
+# Its report goes to stderr, since --key's output is the key.
+"$here/scripts/content.sh" >&2
 MORK_CONTENT=$(content_dir base)
 export MORK_CONTENT
 # The dolls' cases read the release's files as the asset tool unpacks them (dolls.mjs).

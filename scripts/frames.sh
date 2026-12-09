@@ -27,7 +27,7 @@
 # A run on a real display needs MORK_DISPLAY; a run without one falls back to a software renderer,
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it
 # (env.sh's display_needed), and its stamp says so. A software renderer on a real display is refused
-# too.
+# too, once the client has named it (budget.sh's gate, by the harness's verdict.rs), before the verdict.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
 # bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
@@ -60,8 +60,6 @@ frames_interval_tenths_limit=15
 # in at most this much of one: a wait on the refresh would hold them to a whole one.
 frames_unsynced_work_tenths=8
 frames_unsynced_interval_tenths=9
-# The renderers that draw on the CPU, as Mesa names them in the `gpu ` line.
-frames_software_renderers='llvmpipe|softpipe|swrast'
 
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
 # instrument that went quiet. The timings among them are taken on every frame.
@@ -263,8 +261,6 @@ $frames_reported_on_work"
         || frames_fail "the GPU left $frames_untimed of $frames_count frames untimed, past $frames_untimed_percent_limit%"
 
     if [ -n "${MORK_DISPLAY:-}" ]; then
-        ! grep -m1 '^gpu ' "$frames_client_log" | grep -Eq "$frames_software_renderers" \
-            || frames_fail "X display $MORK_DISPLAY draws with a software renderer"
         frames_refresh_hz=$(display_refresh_hz)
         [ -n "$frames_refresh_hz" ] || frames_fail "xrandr does not say the refresh rate of X display $MORK_DISPLAY"
         if [ "$frames_sync" = synced ]; then

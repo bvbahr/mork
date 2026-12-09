@@ -64,10 +64,12 @@ elif [ -n "$measure_lock" ]; then
     esac
 fi
 
-prepare "content" scripts/content.sh
-# The fixtures' doll cases read the unpacked release.
+# The actor fixtures compile the content first (content.sh), the suite's one compile, which every
+# later step reads.
+prepare "content and actor fixtures" scripts/fixtures.sh
+# The tests read the unpacked release (the dolls', the C API's), which fixtures.sh unpacks only when
+# it makes a set.
 prepare "unpack assets" assets_unpack
-prepare "actor fixtures" scripts/fixtures.sh
 # The harness, which the steps call through env.sh's `harness`, built here under the builds' hold. The
 # lock queries above may have built it before that hold, as env.sh's `harness` says.
 prepare "build harness" cargo build --quiet -p mork-harness

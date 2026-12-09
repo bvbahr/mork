@@ -368,7 +368,7 @@ pub mod tests {
         verify(&file).is_ok()
     }
 
-    const RADEON: &str = "gpu vendor AMD | renderer VERDE (radeonsi, , ACO, DRM 2.50, 6.12.111+deb13-amd64) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1";
+    pub const RADEON: &str = "gpu vendor AMD | renderer VERDE (radeonsi, , ACO, DRM 2.50, 6.12.111+deb13-amd64) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1";
 
     #[test]
     fn a_stamp_without_any_part_or_with_one_unknown_is_refused() {

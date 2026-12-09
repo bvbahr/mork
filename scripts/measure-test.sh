@@ -3,7 +3,9 @@
 # (tools/harness): that a bundle refuses a checkout that moved since its build; that a frame run is
 # judged void before anything fails it (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
-# drawing measurement with no display must ask for by name (display_needed); and that the measurement
+# drawing measurement with no display must ask for by name (display_needed), while one drawn by a
+# software renderer on a named display is refused before its verdict (the harness's gate), and every
+# drawn run hands the gate its render path; and that the measurement
 # lock the harness takes on the script's descriptor stays the script's (budget_wait_quiet), that a
 # run that measures does not wait again once it holds the lock (budget_run_wait), while one that
 # measures nothing takes it without the wait (budget_lock_exclusive); that the gate hands the harness
@@ -40,6 +42,10 @@ judged_stamp() {
 }
 judged_stamp powersave 6.8 > "$work/counts.stamp"
 judged_stamp powersave 28.16 > "$work/busy.stamp"
+# The same, drawn by llvmpipe as the client's gpu line names it.
+llvmpipe='gpu vendor Mesa | renderer llvmpipe (LLVM 19.1.7, 256 bits) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1'
+{ without "$work/counts.stamp" '^gpu '; echo "$llvmpipe"; } > "$work/llvmpipe.stamp"
+{ without "$work/busy.stamp" '^gpu '; echo "$llvmpipe"; } > "$work/llvmpipe-busy.stamp"
 
 # machine <name> <governor>: a made-up machine of two cores on that governor, for MORK_STAMP_SYS.
 machine() {
@@ -132,6 +138,11 @@ frames_judged "$void" "a frame run whose window closed short, whose client faile
     "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
 frames_judged 124 "a frame run that holds, whose client failed" "$work/counts.stamp" "$work/frames-whole.log" 124 \
     "other processes used "
+# A frame run on a named display whose GL is llvmpipe is refused before its verdict and its client's
+# failure (the harness's gate): on a loaded host, its client failed, it is neither void nor failed as
+# its client did.
+frames_judged 2 "a frame run drawn by llvmpipe on a named display, loaded, whose client failed" \
+    "$work/llvmpipe-busy.stamp" "$work/frames-whole.log" 124 "frame drew with a software renderer on X display :0"
 # On a host past the load limit, a measurement is void, while evidence (doll-close), which measures
 # nothing, is not judged: it fails as its frames or its client did, and is never void.
 frames_judged "$void" "a measured frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
@@ -159,6 +170,19 @@ frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
     "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-close ""
 frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \
     "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-close ""
+# Evidence drawn by llvmpipe is refused on a named display as a measurement is, and is not off one,
+# where a software renderer is what was asked for.
+frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$work/llvmpipe.stamp" \
+    "$work/frames-held.log" 0 "doll-close drew with a software renderer on X display :0" doll-close
+frames_judged 0 "an evidence frame run drawn by llvmpipe off any display" "$work/llvmpipe.stamp" \
+    "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
+
+# Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs,
+# ui-screen and the shot.
+for script in frames.sh ui-screen.sh play.sh; do
+    grep -Eq '^ *budget_run_verdict .* "\$\{?render_path' "$here/scripts/$script" \
+        || { echo "measure-test: $script does not hand budget_run_verdict its render path" >&2; failed=1; }
+done
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked

@@ -16,7 +16,7 @@ Build outputs live under MORK_BUILD, one folder per checkout path, and checkouts
 
 ## Decision
 - A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent is proved, never inferred from a test that failed: the nearest ancestor of the path that a lookup finds is a regular file, or a folder whose listing can be read and does not name the next component toward the path. Behind a folder that cannot be listed or a link that leads nowhere, under a name a listing has but no lookup finds, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed.
-- Anything else is listed as unknown, with its size, and kept.
+- A folder whose checkout is there is live, and is not listed. Any other that is not proved dead (no record, a record naming a path of another key, something at the path that is no checkout, a path that cannot be looked up) is listed as unknown, with its size, and kept. A dead folder that a running process uses is listed as in use and kept; under --remove, so is one whose checkout came back, or can no longer be looked up, when it is judged again.
 
 ## Why
 The clones sharing MORK_BUILD cannot be enumerated, so no worktree list proves a folder dead: a folder missing from one clone's worktree list may belong to another clone. Rejected: removing what no worktree list names (removes a live clone's build), and an age limit (removes a checkout merely idle).

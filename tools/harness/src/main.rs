@@ -56,8 +56,10 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                exit with
   run-verdict <run> <stamp> <why> <render path> <measures|nothing>
                                the gate's verdict on a run of bundle-run.sh's once its stamp has ended,
-                               given whether it measures: one that measures ends void when it does not
-                               count, one that measures nothing is not judged
+                               given whether it measures: one that drew on the display MORK_DISPLAY
+                               names with a software renderer is refused (exit 2) first; then one that
+                               measures ends void when it does not count, one that measures nothing is
+                               not judged
   run-tell <run> <logs folder> <measures|nothing>
                                writes into the run's logs whether it measures, for deploy to hold them by
   logs-hold <logs folder> <run>
