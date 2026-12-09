@@ -1,10 +1,11 @@
 use serde::Deserialize;
 
+use super::between;
 use crate::identity::IdentityHasher;
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// How many chunks each way from its own an actor's step reads: its box and the step it takes are
-/// less than a chunk, which `MorkHabitus::check_for_tick` holds the content to.
+/// less than a chunk, which `MorkHabitus::validate_against_tick` holds the content to.
 pub const STEP_REACH_CHUNKS: i32 = 1;
 
 /// The fastest any actor may move, in metres a second: past it a tick's step could leave the
@@ -68,14 +69,10 @@ const LEAST_RADIUS_METRES: f32 = 0.05;
 /// The least height an actor's box may have, in metres.
 const LEAST_HEIGHT_METRES: f32 = 0.1;
 
-fn ranged(name: &str, value: f32, least: f32, most: f32) -> Result<(), String> {
-    if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
-}
-
 impl MorkHabitus {
-    /// Whether the actors can be held to the chunks around them at `tick_hz`: what an actor moves
-    /// in a tick, and its box, must fit the chunk it is in and the one beside it.
-    pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {
+    /// Fails with the reason when the actors cannot be held to the chunks around them at `tick_hz`:
+    /// what an actor moves in a tick, and its box, must fit the chunk it is in and the one beside it.
+    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         let fastest = self.walk_speed.max(self.terminal_speed).max(self.jump_speed);
         #[allow(clippy::cast_precision_loss)] // a rate of at most MAX_TICK_HZ
         let step = fastest / tick_hz as f32;
@@ -90,17 +87,17 @@ impl MorkHabitus {
 
     /// Fails with the reason when a value is outside what the code can run.
     pub fn validate(&self) -> Result<(), String> {
-        ranged("walk_speed", self.walk_speed, LEAST_RATE, MAX_SPEED_METRES)?;
-        ranged("ground_acceleration", self.ground_acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?;
-        ranged("air_acceleration", self.air_acceleration, 0.0, MAX_ACCELERATION_METRES)?;
-        ranged("gravity", self.gravity, LEAST_RATE, MAX_ACCELERATION_METRES)?;
-        ranged("jump_speed", self.jump_speed, 0.0, MAX_SPEED_METRES)?;
-        ranged("terminal_speed", self.terminal_speed, LEAST_RATE, MAX_SPEED_METRES)?;
-        ranged("radius", self.radius, LEAST_RADIUS_METRES, MAX_BODY_METRES / 2.0)?;
-        ranged("height", self.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?;
-        ranged("eye_height", self.eye_height, 0.0, self.height)?;
-        ranged("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
-        ranged("step_height", self.step_height, 0.0, self.height / 2.0)
+        between("walk_speed", self.walk_speed, LEAST_RATE, MAX_SPEED_METRES)?;
+        between("ground_acceleration", self.ground_acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?;
+        between("air_acceleration", self.air_acceleration, 0.0, MAX_ACCELERATION_METRES)?;
+        between("gravity", self.gravity, LEAST_RATE, MAX_ACCELERATION_METRES)?;
+        between("jump_speed", self.jump_speed, 0.0, MAX_SPEED_METRES)?;
+        between("terminal_speed", self.terminal_speed, LEAST_RATE, MAX_SPEED_METRES)?;
+        between("radius", self.radius, LEAST_RADIUS_METRES, MAX_BODY_METRES / 2.0)?;
+        between("height", self.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?;
+        between("eye_height", self.eye_height, 0.0, self.height)?;
+        between("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
+        between("step_height", self.step_height, 0.0, self.height / 2.0)
     }
 
     /// Feeds every value, each a tunable, into the identities of the actors content that holds the

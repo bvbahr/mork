@@ -235,8 +235,8 @@ impl<'a> Doll<'a> {
         self.eye_in(self.clips.idle.base.pose(), &mut bones)[1]
     }
 
-    /// An error unless `eye_height`, actor kind `kind`'s, lies within `EYE_SLACK_METRES` of the standing eye.
-    pub fn check_eye(&self, kind: &str, eye_height: f64) -> Result<(), LoadError> {
+    /// Fails with the reason unless `eye_height`, actor kind `kind`'s, lies within `EYE_SLACK_METRES` of the standing eye.
+    pub fn validate_eye_height(&self, kind: &str, eye_height: f64) -> Result<(), LoadError> {
         let standing = self.standing_eye_height();
         if (eye_height - standing).abs() <= EYE_SLACK_METRES {
             return Ok(());

@@ -87,7 +87,7 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     StartFailureContent::load(folder).map_err(text)?;
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     let actors = ActorsContent::load(folder).map_err(text)?;
-    DollsContent::load(folder).map_err(text)?.check_kinds(&actors)?;
+    DollsContent::load(folder).map_err(text)?.validate_against_actors(&actors)?;
     let assets = AssetsContent::load(folder).map_err(text)?;
     if let Some(model) = actors.models().find(|model| !assets.asset_packs.contains(&model.asset_pack)) {
         return Err(format!(
@@ -100,7 +100,10 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     let world = WorldContent::load(folder).map_err(text)?;
     client.place_block(&world.blocks).map_err(|why| format!("{}: {why}", folder.display()))?;
     client.actor_kind(&actors).map_err(|why| format!("{}: {why}", folder.display()))?;
-    actors.habitus_table().check_for_tick(server.tick_hz).map_err(|why| format!("{}: {why}", folder.display()))?;
+    actors
+        .habitus_table()
+        .validate_against_tick(server.tick_hz)
+        .map_err(|why| format!("{}: {why}", folder.display()))?;
     let (kept, followed) = (&client.world, server.world);
     if kept.resident_chunks() > followed.max_subscriptions() || kept.columns() > followed.max_column_subscriptions() {
         return Err(format!(

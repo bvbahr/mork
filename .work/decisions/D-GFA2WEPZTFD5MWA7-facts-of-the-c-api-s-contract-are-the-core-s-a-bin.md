@@ -23,8 +23,10 @@ platform-facts-once (owner, 2026-12-09).
 
 ## Decision
 - A fact is the contract's when every client must state it the same way, to be correct or for its reports to
-  compare. The core owns it, and a client asks for it through the C API. A text crosses as a `MorkText` the
-  client lends, and a count crosses as a header constant asserted against the core.
+  compare. The core owns it, and a client asks for it through the C API. A bounded label (a timing's name, a clock)
+  crosses in a `MorkText` the client lends; a path is written whole into a buffer and capacity the caller lends,
+  as `mork_core_known_servers` does, and too small a buffer is an error; a count crosses as a header constant
+  asserted against the core.
 - A fact that serves only one binary stays in that binary's platform layer.
 - D-EXHBTKQYWWCHTYMC's "the C client owns platform" is read through D-WAITJHUJJGGWCIPM's first bullet: a rule
   found by asking the system is still a rule, and lives in the core.

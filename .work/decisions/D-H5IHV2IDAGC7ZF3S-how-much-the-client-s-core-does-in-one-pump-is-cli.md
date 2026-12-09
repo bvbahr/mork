@@ -6,7 +6,6 @@ read_if:
   - the view distance loads too slowly, or a pump goes over its share of the frame
 refs:
   - core/src/content/client.rs#MorkPumpLimits
-  - core/src/content/client.rs#check_pump_limits
 ---
 
 # D-H5IHV2IDAGC7ZF3S How much the client's core does in one pump is client content, held to the mechanism's bounds
