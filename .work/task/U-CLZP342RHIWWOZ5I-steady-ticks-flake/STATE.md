@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -58,9 +58,10 @@ CI on task/steady-ticks-flake, then the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: A scripted client's build is judged where its player stands when the build applies, so a test that counts builds builds from a player standing still and grounded, on ground the sim holds (`residency_settled`), from a client current to the server's tick, and holds the chunk the eyes are in; a walking player's builds are denied and a held one's dropped (refs: server/tests/allocation.rs#stand_still, server/src/sim.rs#step_player)
+- [x] learning: A scripted client's build is judged where its player stands when the build applies, so a test that counts builds builds from a player standing still and grounded, on ground the sim holds (`residency_settled`), from a client current to the server's tick, and holds the chunk the eyes are in; a walking player's builds are denied and a held one's dropped (refs: server/tests/allocation.rs#stand_still, server/src/sim.rs#step_player)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 CI 48226541534 failed at Check: clippy's float_cmp on comparing the velocity array to zeros; compared per component instead
+- 2026-12-09 phase execute → finalize
