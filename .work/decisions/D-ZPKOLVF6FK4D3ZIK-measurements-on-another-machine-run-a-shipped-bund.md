@@ -6,6 +6,7 @@ read_if:
   - you add a bench, shot or check that should run on the target
 refs:
   - scripts/budget.sh#budget_run_tell
+  - tools/harness/src/verdict.rs#run_tell
   - scripts/deploy.sh
   - scripts/bundle.sh
   - scripts/bundle-run.sh
