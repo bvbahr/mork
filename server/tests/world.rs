@@ -1069,11 +1069,12 @@ fn players_limit() {
     println!(
         "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
          the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance drawn \
-         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [wall] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
+         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
          busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
          {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
          threads",
         mork_core::thread_cpu::CLOCK,
+        mork_core::clock::WALL,
         after.lateness.since(&before.lateness),
         after.inputs_late - before.inputs_late,
         after.inputs_refused - before.inputs_refused,
