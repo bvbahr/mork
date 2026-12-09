@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "core_digest.h"
 #include "crash_log.h"
 #include "launch.h"
 #include "mork_core.h"
@@ -16,6 +17,9 @@ constexpr unsigned PUMP_INTERVAL_MS = 1;
 
 int main(int argc, char **argv)
 {
+    if (!core_agrees()) {
+        return 1;
+    }
     if (!utf8_arguments(&argc, &argv)) {
         fprintf(stderr, "the arguments are not text\n");
         return 2;

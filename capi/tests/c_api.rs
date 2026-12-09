@@ -19,12 +19,12 @@ use mork_capi::state::{
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
-    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_chunk, mork_core_connect,
-    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_disconnect,
-    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers, mork_core_load_settings,
-    mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk,
-    mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_check_digest, mork_core_chunk,
+    mork_core_connect, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
+    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_send_input,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_trust,
+    mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -757,6 +757,14 @@ fn a_join_no_server_answers_can_be_given_up() {
     // SAFETY: a live handle, and a NUL-terminated address.
     assert_eq!(unsafe { mork_core_connect(core, address.as_ptr()) }, MorkResult::Ok, "a closed core connects again");
     assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn the_digest_check_takes_only_this_cores_digest() {
+    assert_eq!(mork_core_check_digest(MORK_API_DIGEST), MorkResult::Ok);
+    for other in [MORK_API_DIGEST.wrapping_add(1), !MORK_API_DIGEST] {
+        assert_eq!(mork_core_check_digest(other), MorkResult::DigestMismatch, "digest {other}");
+    }
 }
 
 #[test]

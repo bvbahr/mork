@@ -14,6 +14,7 @@
 
 #include "actors_scene.h"
 #include "camera.h"
+#include "core_digest.h"
 #include "crash_log.h"
 #include "dig.h"
 #include "gpu.h"
@@ -607,6 +608,9 @@ static void cleanup(void)
 
 sapp_desc sokol_main(int argc, char *argv[])
 {
+    if (!core_agrees()) {
+        exit(1);
+    }
     if (!utf8_arguments(&argc, &argv)) {
         fprintf(stderr, "the arguments are not text\n");
         exit(2);

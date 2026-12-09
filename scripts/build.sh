@@ -4,9 +4,10 @@
 #   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
-# Client outputs: `client` (headless) and `ui-test` in every variant, `client-window` (sokol) except
-# under asan. --bundle, with linux only, adds what only the bundle ships: the server's optimised
-# world scenarios, `world-test`, which the suite does not run.
+# Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
+# header) and `ui-test` in every variant, `client-window` (sokol) except under asan. --bundle, with
+# linux only, adds what only the bundle ships: the server's optimised world scenarios,
+# `world-test`, which the suite does not run.
 # The build also records the code it was made from beside the client and the server, and
 # beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
 # does not finish leaves none.
@@ -24,8 +25,8 @@ esac
 [ "$for_bundle" = no ] || [ "$variant" = linux ] \
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
-headless_sources="platform crash_log launch visit report walk headless_main"
-window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
+headless_sources="platform core_digest crash_log launch visit report walk headless_main"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes
@@ -162,11 +163,28 @@ for name in $headless_sources; do compile "$here/client/src/$name.c" "$name"; do
 $cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_capi.a" $ldflags
 built="$dir/client$exe_suffix"
 
+# The headless client again, against a copy of the header that carries another digest, linked with
+# the same core: client-test.sh shows that it stops before the core writes anything.
+other_include=$dir/other-digest-include
+mkdir -p "$other_include"
+digest=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
+sed -E "s/^#define MORK_API_DIGEST [0-9]+u$/#define MORK_API_DIGEST $(((digest + 1) % 4294967296))u/" \
+    "$include_dir/mork_core.h" > "$other_include/mork_core.h"
+if cmp -s "$include_dir/mork_core.h" "$other_include/mork_core.h"; then
+    echo "build: the header's copy for the other digest carries the same one" >&2
+    exit 1
+fi
+for name in $headless_sources; do compile "$here/client/src/$name.c" "other-digest-$name" -I"$other_include"; done
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$(other_digest_client_binary "$variant")" $(objects $(printf 'other-digest-%s ' $headless_sources)) \
+    "$target_dir/libmork_capi.a" $ldflags
+built="$built, $(other_digest_client_binary "$variant")"
+
 # shellcheck disable=SC2086
 for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
 # Linked as C++, which Luau and Dear ImGui are written in.
 # shellcheck disable=SC2046,SC2086
-$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform $ui_sources) $vendor_objects \
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform core_digest $ui_sources) $vendor_objects \
     "$target_dir/libmork_capi.a" $ldflags
 built="$built, $dir/ui-test$exe_suffix"
 
