@@ -133,10 +133,7 @@ began=$(date +%s)
 # The bundle is made of what was just built, and names the code that the build recorded. Both build,
 # so both hold this host's measurement lock shared, on a descriptor of this shell's that is closed
 # once the bundle is made.
-if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
-    exec 9>> "$MORK_MEASURE_LOCK"
-    flock -s -n 9 || { echo "deploy: waiting for a measured run here to let go of $MORK_MEASURE_LOCK" >&2; flock -s 9; }
-fi
+[ -z "${MORK_MEASURE_LOCK:-}" ] || budget_lock_shared deploy "$MORK_MEASURE_LOCK"
 "$here/scripts/build.sh" linux --bundle
 bundle=$("$here/scripts/bundle.sh")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-

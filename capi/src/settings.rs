@@ -104,7 +104,8 @@ const _: () = {
     }
 };
 
-/// A text the client shows the player, NUL-terminated.
+/// A text the core hands the client, NUL-terminated: words the client shows the player, or a
+/// label its reports print.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkText {
@@ -114,8 +115,9 @@ pub struct MorkText {
 impl MorkText {
     const EMPTY: Self = Self { chars: [0; MORK_TEXT_BYTES] };
 
-    /// `text` and its NUL; the content check has bounded it to fit.
-    fn of(text: &str) -> Self {
+    /// `text` and its NUL; the content check, or the test of the core's own labels, has bounded it
+    /// to fit.
+    pub(crate) fn of(text: &str) -> Self {
         let mut chars = [0; MORK_TEXT_BYTES];
         for (char, byte) in chars.iter_mut().zip(text.bytes()) {
             *char = c_char::from_ne_bytes([byte]);

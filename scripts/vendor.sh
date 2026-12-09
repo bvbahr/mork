@@ -1,7 +1,8 @@
 #!/bin/sh
 # Compiles third-party sources into the store (env.sh's third_party), in parallel, and prints the
 # objects: `vendor.sh <variant> <name> <pin> <compiler and flags> <sources...>`, where <pin> names
-# what the sources are, such as the dependency's pinned commit and a header forced into them. They
+# what the sources are, such as the dependency's folder (env.sh's dep_identity) and a header forced
+# into them. They
 # are never held to the client's own warnings. A cold build of Luau and ImGui is slow, so the
 # objects are kept in a folder keyed by all they are made from: the pin, the compiler's version, the
 # command, the sources and this script, which lays the folder out. The key spells the checkout's path and the store's by name, since they

@@ -1,4 +1,4 @@
 #!/bin/sh
-#MISE description="The suite, as scripts/test.sh runs it"
+#MISE description="The suite, as scripts/test.sh runs it; --measured judges its time on the build host"
 set -eu
-exec scripts/test.sh
+exec scripts/test.sh "$@"

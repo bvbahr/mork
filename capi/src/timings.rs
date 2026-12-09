@@ -10,9 +10,29 @@ use std::time::Duration;
 
 use mork_core::metrics::{Histogram, MorkSummary};
 use mork_core::workers::Pool;
+use mork_core::{clock, thread_cpu};
+
+use crate::settings::MorkText;
+
+/// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
+/// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
+/// holds it to the list.
+pub const MORK_TIMINGS: usize = 19;
+
+/// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
+const GPU_TIMER: &str = "gpu timer";
+
+/// A timing's name and the clock it is read on, as a report prints them: the core's words, so that
+/// every client's report names a timing and a clock as the server's does (D-GFA2WEPZTFD5MWA7).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkTimingInfo {
+    pub name: MorkText,
+    pub clock: MorkText,
+}
 
 /// What a timing measures. The core measures some itself and the client records the rest, as
-/// `Timings::record_clients` says.
+/// `Timings::record_clients` says; `MorkTiming::clock` says which clock each is read on.
 /// The client's main-thread systems count that thread's CPU, not the wall clock: the graphics driver
 /// makes a frame wait for the screen inside whichever call first needs the GPU, and that wait
 /// belongs to no system. Codes are appended, never renumbered: the client compiles them in.
@@ -67,7 +87,7 @@ pub enum MorkTiming {
 
 impl MorkTiming {
     /// Every timing, in code order.
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; MORK_TIMINGS] = [
         Self::Pump,
         Self::WorkerJob,
         Self::WorkerLatency,
@@ -92,6 +112,59 @@ impl MorkTiming {
     /// The timing a code from C names; `None` for a code that names none.
     pub fn from_code(code: u32) -> Option<Self> {
         Self::ALL.into_iter().find(|timing| *timing as u32 == code)
+    }
+
+    /// The timing's name, as a report prints it and the measurement scripts read it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Pump => "pump",
+            Self::WorkerJob => "worker-job",
+            Self::WorkerLatency => "worker-latency",
+            Self::Frame => "frame",
+            Self::FrameInterval => "frame-interval",
+            Self::Visit => "visit",
+            Self::Draw => "draw",
+            Self::Gpu => "gpu",
+            Self::ActorsPump => "actors-pump",
+            Self::ActorsScript => "actors-script",
+            Self::GpuActors => "gpu-actors",
+            Self::GpuUpload => "gpu-upload",
+            Self::GpuTerrain => "gpu-terrain",
+            Self::MeshJob => "mesh-job",
+            Self::TerrainUpload => "terrain-upload",
+            Self::Ui => "ui",
+            Self::UiScript => "ui-script",
+            Self::ColumnJob => "column-job",
+            Self::EditShown => "edit-shown",
+        }
+    }
+
+    /// The clock the timing is read on, as a report names it: the one place that says it
+    /// (D-NBONQOCRU2UWE2FN).
+    pub const fn clock(self) -> &'static str {
+        match self {
+            Self::Pump
+            | Self::WorkerJob
+            | Self::WorkerLatency
+            | Self::FrameInterval
+            | Self::ActorsPump
+            | Self::MeshJob
+            | Self::ColumnJob
+            | Self::EditShown => clock::WALL,
+            Self::Frame
+            | Self::Visit
+            | Self::Draw
+            | Self::ActorsScript
+            | Self::TerrainUpload
+            | Self::Ui
+            | Self::UiScript => thread_cpu::CLOCK,
+            Self::Gpu | Self::GpuActors | Self::GpuUpload | Self::GpuTerrain => GPU_TIMER,
+        }
+    }
+
+    /// The name and the clock, in the texts that cross to C.
+    pub(crate) fn info(self) -> MorkTimingInfo {
+        MorkTimingInfo { name: MorkText::of(self.name()), clock: MorkText::of(self.clock()) }
     }
 }
 
@@ -228,6 +301,7 @@ impl Timings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::MORK_TEXT_BYTES;
 
     #[test]
     fn every_code_names_its_timing_and_no_other() {
@@ -237,6 +311,25 @@ mod tests {
         }
         let past_the_end = u32::try_from(MorkTiming::ALL.len()).expect("a few timings");
         assert_eq!(MorkTiming::from_code(past_the_end), None);
+    }
+
+    #[test]
+    fn every_timing_has_a_name_of_its_own_and_a_clock() {
+        let clocks = [clock::WALL, thread_cpu::CLOCK, GPU_TIMER];
+        let mut names = std::collections::HashSet::new();
+        for timing in MorkTiming::ALL {
+            let name = timing.name();
+            assert!(!name.is_empty(), "{timing:?} has no name");
+            assert!(
+                name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-'),
+                "{timing:?}'s name {name:?} is not lowercase words joined by '-'"
+            );
+            assert!(names.insert(name), "{timing:?}'s name {name:?} names another timing too");
+            assert!(clocks.contains(&timing.clock()), "{timing:?} is read on no clock the core names");
+        }
+        for label in MorkTiming::ALL.into_iter().map(MorkTiming::name).chain(clocks) {
+            assert!(!label.is_empty() && label.len() < MORK_TEXT_BYTES, "{label:?} is a text with its NUL");
+        }
     }
 
     #[test]
