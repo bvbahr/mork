@@ -5,11 +5,10 @@
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them.
 # Given a lock as MORK_MEASURE_LOCK, as deploy gives the target's, a measurement waits for a quiet
 # machine without the lock, then takes it exclusively itself (budget.sh's budget_run_wait), and its
-# script holds it on the descriptor it inherits, finds itself measured and does not wait again. A frame
-# run without MORK_DISPLAY, drawn in software, waits here too, as frames_run measures it, though off
-# deploy it does not wait (frames.sh's frames_wait). A run
-# that measures nothing takes the lock exclusively without the wait (budget_lock_exclusive), so that
-# no measured run shares the machine with it, and is never void.
+# script holds it on the descriptor it inherits, finds itself measured and does not wait again. A run
+# that measures nothing (budget_run_measures), evidence or a measurement drawn in software, takes the
+# lock exclusively without the wait (budget_lock_exclusive), so that no measured run shares the
+# machine with it, and is never void.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/scripts/budget.sh"
@@ -64,10 +63,11 @@ esac
 # The folder a void at the wait leaves its stamp's reason in, where deploy.sh looks for it.
 mkdir -p "$MORK_OUT/run"
 if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
-    case " $measurements " in
-        *" $run "*) budget_run_wait "$run" "$MORK_MEASURE_LOCK" ;;
-        *) budget_lock_exclusive "$run" "$MORK_MEASURE_LOCK" ;;
-    esac
+    if budget_run_measures "$run"; then
+        budget_run_wait "$run" "$MORK_MEASURE_LOCK"
+    else
+        budget_lock_exclusive "$run" "$MORK_MEASURE_LOCK"
+    fi
 fi
 
 # kill_tree <pid>: the process and everything below it, children first. The scripts start their

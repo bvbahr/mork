@@ -8,7 +8,8 @@
 # failed or not, and leaves an unmeasured one unjudged; that a run's stamp is ended for that
 # judgement as the run got (budget_stamp_end); that a run that measures is judged void by the same
 # rules, the governor's on a measured run only (budget_run_verdict), and a frame run before its
-# client's failure or its frames' gates (frames_judge); and that a run waits for a quiet
+# client's failure or its frames' gates (frames_judge), while evidence, which measures nothing
+# (budget_run_measures), is never judged void; and that a run waits for a quiet
 # host (budget_wait_quiet), and is void when none comes within its longest wait or, measured, its
 # governor is not powersave, that a measured run takes the lock itself, waits without it and judges
 # the load again under it, and that a run that measures does not wait again once it holds the lock
@@ -451,7 +452,7 @@ run_judged void "an unmeasured run that measures beside busy other processes" "$
 run_judged void "an unmeasured run that measures whose stamp does not hold" "$work/unknown-power.stamp" none ""
 run_judged void "a run that measures and gives its own reason" "$work/counts.stamp" none "its window was short"
 
-# A frame run on a real display is judged void before anything fails it (frames_judge): a power line
+# A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
 # frames fail a gate, while one that holds fails by that gate. Each case is a window run whose GPU
 # left half its frames untimed. How a stamp ends is proven above, and each end costs a sample of the
@@ -469,7 +470,7 @@ case \$1 in
 esac
 EOF
 chmod +x "$frames_fake/scripts/stamp.sh"
-{ without "$work/radeon.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
+{ without "$work/counts.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
     > "$work/frames-power-changed.stamp"
 # frames_log <window line>: a window run's client log, every line it reports there.
 frames_log() {
@@ -480,37 +481,82 @@ frames_log() {
 }
 frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
 frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
-: > "$work/frames-server.log"
-# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted>
+# Which runs measure is bundle-run.sh's to say, which the stand-in asks the real one.
+cat > "$frames_fake/scripts/bundle-run.sh" << EOF
+#!/bin/sh
+exec '$here/scripts/bundle-run.sh' "\$@"
+EOF
+chmod +x "$frames_fake/scripts/bundle-run.sh"
+: > "$work/frame-server.log"
+: > "$work/doll-close-server.log"
+# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run>]:
+# the run is frame, a measurement, unless named; others' limit is 7 %, which counts.stamp keeps to
+# and busy.stamp passes.
 frames_judged() {
-    want=$1 what=$2 log=$4 ran=$5 said=$6
+    want=$1 what=$2 log=$4 ran=$5 said=$6 frames_judged_run=${7:-frame}
     cp "$3" "$work/frames.stamp"
     status=0
     # It exits with its verdict, so it runs in a shell of its own, unmeasured, on the stand-in.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=:0 TEST_OTHERS_PERCENT=100 MORK_MEASURE_LOCK='' sh -euc \
+    MORK_DISPLAY=:0 TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
         'here=$1; . "$here/scripts/frames.sh"; here=$2 run_dir=$3 frames_client_log=$4 frames_ticks=window
-        frames_sync=unsynced render_path="window on X display :0"; frames_judge frames "$5" "$6"' \
-        frames_judged "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" > "$work/out" 2>&1 || status=$?
+        frames_sync=unsynced render_path="window on X display :0"; frames_judge "$7" "$5" "$6"' \
+        frames_judged "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" "$frames_judged_run" \
+        > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     grep -q "^$said" "$work/out" || { echo "stamp-test: $what did not say '$said':" >&2; cat "$work/out" >&2; failed=1; }
+    ! grep -q " is void, " "$work/out" || [ "$want" -eq "$budget_void" ] \
+        || { echo "stamp-test: $what said it was void:" >&2; cat "$work/out" >&2; failed=1; }
 }
-frames_judged 1 "a frame run that holds, whose frames fail a gate" "$work/radeon.stamp" "$work/frames-whole.log" 0 \
+frames_judged 1 "a frame run that holds, whose frames fail a gate" "$work/counts.stamp" "$work/frames-whole.log" 0 \
     "the GPU left 50 of 100 frames untimed"
 frames_judged "$budget_void" "a frame run whose power changed, whose frames fail a gate" \
     "$work/frames-power-changed.stamp" "$work/frames-whole.log" 0 \
-    "frames is void, neither pass nor fail: its stamp does not hold; run it again"
-frames_judged "$budget_void" "a frame run whose window closed short, whose frames fail a gate" "$work/radeon.stamp" \
+    "frame is void, neither pass nor fail: its stamp does not hold; run it again"
+frames_judged "$budget_void" "a frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
     "$work/frames-short.log" 0 \
-    "frames is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
+    "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
 frames_judged "$budget_void" "a frame run whose power changed, whose client failed" \
     "$work/frames-power-changed.stamp" "$work/frames-whole.log" 124 \
-    "frames is void, neither pass nor fail: its stamp does not hold; run it again"
-frames_judged "$budget_void" "a frame run whose window closed short, whose client failed" "$work/radeon.stamp" \
+    "frame is void, neither pass nor fail: its stamp does not hold; run it again"
+frames_judged "$budget_void" "a frame run whose window closed short, whose client failed" "$work/counts.stamp" \
     "$work/frames-short.log" 124 \
-    "frames is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
-frames_judged 124 "a frame run that holds, whose client failed" "$work/radeon.stamp" "$work/frames-whole.log" 124 \
+    "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
+frames_judged 124 "a frame run that holds, whose client failed" "$work/counts.stamp" "$work/frames-whole.log" 124 \
     "other processes used "
+# On a host past the load limit, a measurement is void, while evidence (doll-close), which measures
+# nothing, is not judged: it fails as its frames or its client did, and is never void.
+frames_judged "$budget_void" "a measured frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
+    "$work/frames-whole.log" 0 \
+    "frame is void, neither pass nor fail: other processes used more than 7 % of the machine's CPU; run it again"
+frames_judged 1 "an evidence frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
+    "$work/frames-whole.log" 0 "the GPU left 50 of 100 frames untimed" doll-close
+frames_judged 124 "an evidence frame run on a loaded host, whose client failed" "$work/busy.stamp" \
+    "$work/frames-whole.log" 124 "window: 1200 frames" doll-close
+frames_judged 1 "an evidence frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
+    "$work/frames-short.log" 0 "doll-close is not judged, as it measures nothing: its measured window closed short" \
+    doll-close
+
+# Whether a run measures (budget_run_measures): a measurement on a real display, or one that draws
+# nothing and is not asked to draw in software, does; evidence does not, nor a measurement drawn in
+# software.
+# measures <yes|no> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+measures() {
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_measures "$2"' \
+        measures "$here" "$2" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$([ "$1" = yes ] && echo 0 || echo 1)" ] \
+        || { echo "stamp-test: $2 (display '$3', software '$4') measures: exit $status, not $1" >&2; failed=1; }
+}
+measures yes frame :0 ""
+measures yes crowd :0 1
+measures no doll-close :0 ""
+measures no pitch :0 ""
+measures no frame "" 1
+measures no doll-close "" 1
+measures yes bench "" ""
+measures no client-test "" ""
 
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
 # its governor. Over short samples: a limit no share exceeds lets it start at once, and one every

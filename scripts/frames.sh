@@ -18,14 +18,16 @@
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it, and
 # its stamp says so. A software renderer on a real display is refused too.
 #
-# A run on a real display measures, so the void rule holds it (budget.sh, B-AHDLGENGYCIIONZC): it
-# waits for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
-# processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a measured
-# run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor ran. That
-# verdict comes before anything fails the run, its client's failure and its frames' gates among them,
-# so that a measurement that did not hold reads as void, to be run again, never as a failed workload
-# (frames_judge). A software run measures nothing, so it is stamped and not judged: a stamp the
-# machine left refused fails nothing there.
+# A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
+# bundle-run.sh names, drawn on a real display. The void rule holds such a run (budget.sh,
+# B-AHDLGENGYCIIONZC): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
+# does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
+# opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
+# a compositor ran. That verdict comes before anything fails the run, its client's failure and its
+# frames' gates among them, so that a measurement that did not hold reads as void, to be run again,
+# never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-close
+# or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp
+# the machine left refused fails nothing there.
 
 . "$here/scripts/budget.sh"
 
@@ -287,17 +289,17 @@ $frames_reported_on_work"
     fi
 }
 
-# frames_wait <name>: before a drawing run's stamp begins. A run on a real display measures, so it
-# waits for a quiet host (budget_run_wait); a software run does not.
+# frames_wait <name>: before a drawing run's stamp begins. A run that measures (budget_run_measures)
+# waits for a quiet host (budget_run_wait); one that measures nothing does not.
 frames_wait() {
-    [ -z "${MORK_DISPLAY:-}" ] || budget_run_wait "$1"
+    ! budget_run_measures "$1" || budget_run_wait "$1"
 }
 
 # frames_verdict <name> <stamp> <why>: once a drawing run's stamp has ended and its numbers are out.
-# A run on a real display is void (exit 3) by budget_run_verdict's rules, or for <why>, the run's own
-# reason, empty for none, or, on a measured run, for a compositor between its frames and the screen
-# (C2); otherwise it counts. A software run measures nothing, so it is not judged, and says any such
-# reason it has.
+# A run that measures (budget_run_measures) is void (exit 3) by budget_run_verdict's rules, or for
+# <why>, the run's own reason, empty for none, or, on a measured run, for a compositor between its
+# frames and the screen (C2); otherwise it counts. A run that measures nothing is not judged, and
+# says any such reason it has.
 frames_verdict() {
     frames_why=$3
     if budget_measured "${MORK_MEASURE_LOCK:-}"; then
@@ -305,9 +307,9 @@ frames_verdict() {
             *"compositor on"*) frames_why="${frames_why:+$frames_why; }a compositor ran on the measured display" ;;
         esac
     fi
-    if [ -n "${MORK_DISPLAY:-}" ]; then
+    if budget_run_measures "$1"; then
         budget_run_verdict "$1" "$2" "$frames_why"
     elif [ -n "$frames_why" ]; then
-        echo "$1 is not judged, as a software run measures nothing: $frames_why"
+        echo "$1 is not judged, as it measures nothing: $frames_why"
     fi
 }
