@@ -17,7 +17,6 @@ pub mod movement;
 pub mod net;
 pub mod pages;
 pub mod panic_hook;
-pub mod placing;
 pub mod protocol;
 pub mod replica;
 pub mod ring;

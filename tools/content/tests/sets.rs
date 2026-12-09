@@ -34,7 +34,9 @@ fn held(folder: &Path) -> Files {
             if path.is_dir() {
                 open.push(path);
             } else {
-                let name = path.strip_prefix(folder).expect("inside").to_string_lossy().replace('\\', "/");
+                let inside = path.strip_prefix(folder).expect("inside");
+                let parts: Vec<_> = inside.components().map(|part| part.as_os_str().to_string_lossy()).collect();
+                let name = parts.join("/");
                 files.insert(name, std::fs::read_to_string(&path).expect("a file reads"));
             }
         }
@@ -84,7 +86,9 @@ fn a_set_that_fails_to_validate_or_to_compile_loses_its_folder_and_leaves_none_h
 
     // An object of files that compiles, but is no content a peer can run.
     write_set(&sets, "bad", "{ 'server.json': { tick_hz: 'fast' } }");
-    assert!(compile_sets(&sets, &out, &[&content()]).is_err(), "a set that fails validation fails the run");
+    let why = compile_sets(&sets, &out, &[&content()]).expect_err("a set that fails validation fails the run");
+    let named = format!("{} is not put in place: ", out.join("bad").display());
+    assert!(why.starts_with(&named), "the error names the set's folder: {why}");
     assert_eq!(folders(&out), ["good"], "no folder answers for the set, and none is half-made");
 
     write_set(&sets, "bad", VALID);
@@ -92,6 +96,30 @@ fn a_set_that_fails_to_validate_or_to_compile_loses_its_folder_and_leaves_none_h
     write_set(&sets, "bad", "{");
     assert!(compile_sets(&sets, &out, &[&content()]).is_err(), "a set that does not evaluate fails the run");
     assert_eq!(folders(&out), ["good"], "no folder answers for the set");
+}
+
+#[test]
+fn a_half_made_folder_a_stopped_run_left_is_removed() {
+    let scratch = Scratch::new("content-sets-leftover");
+    let (sets, out) = sets_in(&scratch, &[("kept", VALID)]);
+    for (leftover, files) in [("kept.partial", &[".mork-content", "stray"][..]), ("gone.partial", &[".mork-content"])] {
+        std::fs::create_dir_all(out.join(leftover)).expect("a leftover folder is made");
+        for file in files {
+            std::fs::write(out.join(leftover).join(file), "").expect("its file is written");
+        }
+    }
+    assert_eq!(compile_sets(&sets, &out, &[&content()]), Ok(1));
+    assert_eq!(folders(&out), ["kept"], "the set's own leftover is remade and placed, a deleted set's pruned");
+    let whole = compile(&sets.join("kept.jsonnet"), &[&content()]).expect("compiles");
+    assert_eq!(held(&out.join("kept")), whole, "the set holds its files alone");
+}
+
+#[test]
+fn a_set_named_as_a_half_made_folder_is_refused() {
+    let scratch = Scratch::new("content-sets-partial-name");
+    let (sets, out) = sets_in(&scratch, &[("x.partial", VALID)]);
+    let why = compile_sets(&sets, &out, &[&content()]).expect_err("the set is refused");
+    assert!(why.ends_with("a set's name does not end in .partial"), "{why}");
 }
 
 #[test]

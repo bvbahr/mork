@@ -103,9 +103,12 @@ variant_dir() { echo "$out/$1"; }
 # Two builds of one checkout never run at once: its variants share the cargo tree, the header and the
 # server's and world-test's identities, and each build clears its variant's folder and identities as
 # it starts. build.sh holds build_lock exclusively across a build, and bundle.sh across its read of
-# what the build made, so a second waits for the first. Builds of other checkouts share only the
-# third-party store, which needs no lock (store_put). build_lock_take <who>: takes it on descriptor
-# 8, saying on stderr under <who> that it waits; it is let go when the script and what it started end.
+# what the build made, so a second waits for the first. A run that reads a build (the suite, play,
+# the measured runs) holds nothing: a build of the same checkout under it clears what it reads, and
+# a build between deploy's build and its bundle is refused by stamp.sh's `built`, not waited for.
+# Builds of other checkouts share only the third-party store, which needs no lock (store_put).
+# build_lock_take <who>: takes it on descriptor 8, saying on stderr under <who> that it waits; it is
+# let go when the script and what it started end.
 build_lock=$out/build.lock
 build_lock_take() {
     mkdir -p "$out"

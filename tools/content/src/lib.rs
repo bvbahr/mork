@@ -15,7 +15,7 @@ use mork_core::content::{
     ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, DollsContent, ServerContent,
     StartFailureContent, UiContent, ViewContent, WorldContent,
 };
-use mork_core::placing::{self, Partial};
+use mork_tool_support::placing::{self, Partial};
 
 /// Marks a folder as this tool's output, which is the only kind it replaces.
 const MARKER: &str = ".mork-content";
@@ -62,7 +62,7 @@ pub fn compile(set: &Path, folders: &[&Path]) -> Result<Files, String> {
 /// folder, so no folder answers for it. A folder in `out` without the marker is left as it is. An
 /// import a set's own folder lacks is looked for in `folders`, as in `compile`. The run holds an
 /// exclusive lock on `<out>.lock` throughout, so a second run into the same `out` waits for it
-/// (`mork_core::placing`). Answers how many sets it compiled.
+/// (`mork_tool_support::placing`). Answers how many sets it compiled.
 pub fn compile_sets(sets: &Path, out: &Path, folders: &[&Path]) -> Result<usize, String> {
     let _lock = placing::lock(out).map_err(|error| error.to_string())?;
     // An entry that cannot be read fails the run, as in `prune`: skipped, it would prune its set.
@@ -78,10 +78,16 @@ pub fn compile_sets(sets: &Path, out: &Path, folders: &[&Path]) -> Result<usize,
     let mut compiled = BTreeSet::new();
     for set in &paths {
         let name = set.file_stem().ok_or_else(|| format!("{} has no name", set.display()))?;
+        // Its folder would be another set's half-made one (`place`).
+        if Path::new(name).extension().is_some_and(|extension| extension == "partial") {
+            return Err(format!("{}: a set's name does not end in .partial", set.display()));
+        }
         let folder = out.join(name);
         if let Err(why) = compile(set, folders).and_then(|files| place(&files, &folder)) {
-            withdraw(&folder)?;
-            return Err(why);
+            return Err(match withdraw(&folder) {
+                Ok(()) => why,
+                Err(kept) => format!("{why}; and {kept}"),
+            });
         }
         compiled.insert(name.to_os_string());
     }
@@ -97,7 +103,9 @@ fn withdraw(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes every folder in `out` carrying the marker whose name is not in `compiled`.
+/// Removes every folder in `out` carrying the marker whose name is not in `compiled`. A set's
+/// half-made folder lies in `out` too and carries the marker (`place`), so one a stopped run left is
+/// removed here; one it left before writing the marker stays until its set's next run remakes it.
 fn prune(out: &Path, compiled: &BTreeSet<OsString>) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("{}: {error}", out.display());
     let listed = match std::fs::read_dir(out) {
@@ -117,8 +125,9 @@ fn prune(out: &Path, compiled: &BTreeSet<OsString>) -> Result<(), String> {
 /// Makes `folder` hold `files` and nothing else, once they are validated (`validate`). A folder that
 /// is there must be one this wrote. One that already holds exactly `files` is validated where it is and
 /// kept, so its readers on an unchanged checkout are left alone; otherwise the set is made beside it,
-/// validated there and renamed in (`mork_core::placing`), so a set that fails validation is never put
-/// in place. The caller is the folder's one maker: `compile_sets` holds its root's lock.
+/// in `<folder>.partial` with the marker, validated there and renamed in (`mork_tool_support::placing`),
+/// so a set that fails validation is never put in place, and its error names `folder`. The caller is
+/// the folder's one maker: `compile_sets` holds its root's lock.
 pub fn place(files: &Files, folder: &Path) -> Result<(), String> {
     if folder.exists() && !folder.join(MARKER).is_file() {
         return Err(format!("{} is not compiled content, so it is left as it is", folder.display()));
@@ -128,7 +137,7 @@ pub fn place(files: &Files, folder: &Path) -> Result<(), String> {
     }
     let partial = Partial::new(folder).map_err(|error| error.to_string())?;
     write(files, partial.path())?;
-    validate(partial.path())?;
+    validate(partial.path()).map_err(|why| format!("{} is not put in place: {why}", folder.display()))?;
     partial.place().map_err(|error| error.to_string())
 }
 

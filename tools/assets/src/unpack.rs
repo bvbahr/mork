@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use mork_core::actors::manifest::{self, MANIFEST_FILE};
-use mork_core::placing::{self, Partial};
+use mork_tool_support::placing::{self, Partial};
 
 use crate::cache::{Cache, CacheError};
 use crate::pin::Pin;
@@ -33,7 +33,7 @@ fn stamp_of(pin: &Pin) -> String {
 /// places the manifest beside them; false when `dir` already holds them. The folder is made beside
 /// `dir` and renamed into place, so a reader never sees half of it. An exclusive lock on `<dir>.lock`, held
 /// from the stamp's check to the rename, makes a second unpack into the same folder wait for the first and
-/// then find the folder stamped, so two never make the same half-made folder at once (`mork_core::placing`).
+/// then find the folder stamped, so two never make the same half-made folder at once (`mork_tool_support::placing`).
 pub fn unpack(cache: &Cache, pin: &Pin, dir: &Path) -> Result<bool, CacheError> {
     let placing_failed = |error: std::io::Error| CacheError::Io(error.to_string());
     let _lock = placing::lock(dir).map_err(placing_failed)?;

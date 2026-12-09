@@ -1,8 +1,8 @@
-//! A folder made whole beside its place and renamed into it, so that a reader never sees half of one,
-//! by a maker holding an exclusive lock beside it, so that two makers never make the same one at once:
-//! the build tools' one way of putting a folder in place (mork-content's sets, mork-assets' unpacked
-//! asset packs). The lock and the half-made folder are named by the place's whole name with `.lock` and
-//! `.partial` added: `art.v2` gives `art.v2.lock` and `art.v2.partial`, never `art.lock`.
+//! A folder is made whole beside its place and renamed into it, so a reader never sees half of one. Its
+//! maker holds an exclusive lock beside it, so two makers never make the same one at once: the build
+//! tools' one way of putting a folder in place (mork-content's sets, mork-assets' unpacked asset packs).
+//! The lock and the half-made folder are named by the place's whole name with `.lock` and `.partial`
+//! added: `art.v2` gives `art.v2.lock` and `art.v2.partial`, never `art.lock`.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -13,11 +13,21 @@ fn at(path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
+/// `place` with `.<extension>` added to its whole name. A place with no name of its own (`.`, `..`, `/`)
+/// has nothing beside it to name, and is refused.
+fn beside(place: &Path, extension: &str) -> io::Result<PathBuf> {
+    if place.file_name().is_none() {
+        let why = format!("{} names no folder a lock or a half-made folder can sit beside", place.display());
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    Ok(place.with_added_extension(extension))
+}
+
 /// Waits for and takes an exclusive lock on `<place>.lock`, making the folder it is in, and holds it
 /// until the file answered is dropped. The file stays after a crash, harmlessly: the kernel lets go of
 /// the lock when the process ends, however it ends.
 pub fn lock(place: &Path) -> io::Result<File> {
-    let path = place.with_added_extension("lock");
+    let path = beside(place, "lock")?;
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|error| at(parent, &error))?;
     }
@@ -37,8 +47,9 @@ pub struct Partial {
 }
 
 impl Partial {
+    /// Makes `<place>.partial` empty, removing what is there.
     pub fn new(place: &Path) -> io::Result<Self> {
-        let path = place.with_added_extension("partial");
+        let path = beside(place, "partial")?;
         match std::fs::remove_dir_all(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(at(&path, &error)),
             _ => {}

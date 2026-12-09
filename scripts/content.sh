@@ -4,10 +4,10 @@
 # holds those sets alone: the folder of a set deleted or renamed since is removed, so it neither
 # ships in a bundle nor answers content_dir. A set is put in place only once validated, so one that
 # fails loses its folder, and a run holds $content_root.lock, so a second run waits for the first.
-# Nothing reads content from the repository itself
-# (D-4YGMDV6C6WHJW46H), so whatever reads a compiled set runs this first: the suite, the build task
-# (and with it the runs that build first), the bundle, the assets task and `fixtures.sh --key`.
-# build.sh does not, so that the suite and a deploy, which call it, compile content once.
+# Nothing reads content from the repository itself (D-4YGMDV6C6WHJW46H), so whatever reads a
+# compiled set runs this first: the suite, the build task (and with it the runs that build first),
+# the bundle, the assets task and `fixtures.sh --key`. build.sh does not, so that the suite and a
+# deploy, which call it, compile content once.
 set -eu
 . "$(dirname "$0")/env.sh"
 cd "$here"
