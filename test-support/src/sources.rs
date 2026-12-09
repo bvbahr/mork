@@ -210,4 +210,18 @@ mod tests {
         let missing = super::agree(&[text(1)], &files, &["gone.rs"], &TRAITS);
         assert_eq!(missing, Err("gone.rs is no source".to_owned()));
     }
+
+    /// A file that implements any one of the traits is covered: one feed moved out of the file that
+    /// declares the type is still a source.
+    #[test]
+    fn a_file_that_implements_any_of_the_traits_is_covered() {
+        let files = [
+            (PathBuf::from("a.rs"), "impl Shared for A {}".to_owned()),
+            (PathBuf::from("a_feed.rs"), "impl Feeds for A {}".to_owned()),
+        ];
+        let (a, feed) = (files[0].1.as_bytes(), files[1].1.as_bytes());
+        let traits = ["Shared", "Feeds"];
+        assert_eq!(agree(&[a, feed], &files, &[], &traits), Ok(()));
+        assert_eq!(agree(&[a], &files, &[], &traits), Err("a_feed.rs is not listed".to_owned()));
+    }
 }

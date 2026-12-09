@@ -279,7 +279,7 @@ fn steepest_pitch_degrees(from: [f32; 3], to: [f32; 3]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse;
+    use super::super::Local;
     use super::super::tests_support::base;
     use super::*;
 
@@ -291,7 +291,7 @@ mod tests {
         let viewpoints = |viewpoints: serde_json::Value| {
             let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["camera"]["viewpoints"] = viewpoints;
-            parse::<ViewContent>(&values.to_string())
+            ViewContent::parse(&values.to_string())
         };
         let viewpoint = |eye: [f64; 3], target: [f64; 3]| serde_json::json!({ "name": "v", "eye_m": eye, "target_m": target, "hold_ms": 1 });
         assert!(viewpoints(serde_json::json!([viewpoint([0.0, 10.0, 0.0], [1.0, 0.0, 1.0])])).is_ok());
@@ -316,7 +316,7 @@ mod tests {
         let level_from = |eye_x: f64, target_x: f64| viewpoint([eye_x, 0.0, 0.0], [target_x, 0.0, 0.0]);
         let reversing = viewpoints(serde_json::json!([level_from(0.0, 10.0), level_from(10.0, 0.0)]));
         assert!(reversing.is_err(), "the way from one viewpoint to the other passes an aim of no length");
-        let base = parse::<ViewContent>(&base).expect("the base view");
+        let base = ViewContent::parse(&base).expect("the base view");
         let near = |near_m| ViewContent { camera: CameraContent { near_m, ..base.camera.clone() }, ..base.clone() };
         assert_eq!(near(0.0).validate(), Err("camera.near_m 0 is outside 0.01..=0.125".to_owned()));
         assert!(near(1.0).validate().is_err());
@@ -352,7 +352,7 @@ mod tests {
         let viewpoints = |viewpoints: serde_json::Value| {
             let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["camera"]["viewpoints"] = viewpoints;
-            parse::<ViewContent>(&values.to_string())
+            ViewContent::parse(&values.to_string())
         };
         let viewpoint = |target: [f64; 3]| serde_json::json!({ "name": "v", "eye_m": [0.0, 10.0, 0.0], "target_m": target, "hold_ms": 1 });
         let measured = |measure: serde_json::Value| {

@@ -1,5 +1,6 @@
 use super::*;
-use crate::content::{MAX_ACTOR_KINDS, parse};
+use crate::content::MAX_ACTOR_KINDS;
+use crate::content::shared::parse_alone;
 use serde_json::json;
 
 fn dolls() -> serde_json::Value {
@@ -20,21 +21,21 @@ fn dolls() -> serde_json::Value {
 #[test]
 fn every_role_is_explicit_and_unknown_fields_are_errors() {
     let value = dolls();
-    assert!(parse::<DollsContent>(&value.to_string()).is_ok());
+    assert!(parse_alone::<DollsContent>(&value.to_string()).is_ok());
     for role in ["idle", "gaits", "rising", "falling", "landing", "breaking", "placing"] {
         let mut missing = value.clone();
         missing["kinds"]["test:player"]["clips"].as_object_mut().expect("roles").remove(role);
-        let error = parse::<DollsContent>(&missing.to_string()).expect_err("missing role");
+        let error = parse_alone::<DollsContent>(&missing.to_string()).expect_err("missing role");
         assert!(error.contains(role), "{error}");
     }
     for key in ["gait", "future_role"] {
         let mut unknown = value.clone();
         unknown["kinds"]["test:player"]["clips"][key] = json!("motion/walk");
-        assert!(parse::<DollsContent>(&unknown.to_string()).expect_err("unknown role").contains(key));
+        assert!(parse_alone::<DollsContent>(&unknown.to_string()).expect_err("unknown role").contains(key));
     }
     let mut unknown = value;
     unknown["kinds"]["test:player"]["future_field"] = json!(1);
-    assert!(parse::<DollsContent>(&unknown.to_string()).is_err());
+    assert!(parse_alone::<DollsContent>(&unknown.to_string()).is_err());
 }
 
 /// A role map validates as it is made, so one that does not validate does not parse: no `RoleMap` is ever
@@ -44,7 +45,7 @@ fn a_role_map_that_does_not_validate_does_not_parse() {
     let with_gaits = |gaits: serde_json::Value| {
         let mut value = dolls();
         value["kinds"]["test:player"]["clips"]["gaits"] = gaits;
-        parse::<DollsContent>(&value.to_string()).map(|_| ())
+        parse_alone::<DollsContent>(&value.to_string()).map(|_| ())
     };
     assert!(with_gaits(json!(["motion/walk"])).is_ok(), "one gait is enough");
     let refused = |gaits| with_gaits(gaits).expect_err("the role map does not validate");
@@ -74,7 +75,7 @@ fn the_doll_kinds_are_counted_to_the_actor_kinds() {
     let counted = |count: usize| {
         let doll = dolls()["kinds"]["test:player"].clone();
         let kinds: serde_json::Map<_, _> = (0..count).map(|n| (format!("test:k{n}"), doll.clone())).collect();
-        parse::<DollsContent>(&json!({"kinds": kinds}).to_string()).map(|_| ())
+        parse_alone::<DollsContent>(&json!({"kinds": kinds}).to_string()).map(|_| ())
     };
     assert!(counted(0).is_ok(), "no actor kind need be drawn as a doll");
     assert!(counted(MAX_ACTOR_KINDS).is_ok(), "every actor kind may be drawn as a doll");
@@ -94,7 +95,7 @@ fn locomotion_tuning_is_held_to_what_the_layers_can_play() {
     ] {
         let mut value = dolls();
         value["kinds"]["test:player"][field][key] = json!(bad);
-        let error = parse::<DollsContent>(&value.to_string()).expect_err("out of bounds");
+        let error = parse_alone::<DollsContent>(&value.to_string()).expect_err("out of bounds");
         assert!(error.contains(key), "{error}");
     }
 }
@@ -111,13 +112,13 @@ fn each_direction_s_pitch_shares_are_each_some_and_make_the_whole() {
         ] {
             let mut value = dolls();
             value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = shares;
-            let error = parse::<DollsContent>(&value.to_string()).expect_err("not shares of the whole");
+            let error = parse_alone::<DollsContent>(&value.to_string()).expect_err("not shares of the whole");
             assert!(error.contains(&format!("pitch.{direction}.")) && error.contains(key), "{error}");
         }
         let shared = |shares: serde_json::Value| {
             let mut value = dolls();
             value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = shares;
-            parse::<DollsContent>(&value.to_string()).map(|_| ())
+            parse_alone::<DollsContent>(&value.to_string()).map(|_| ())
         };
         let refused = |why: &str| Err(format!("doll kind test:player: pitch.{direction}.{why}"));
         assert_eq!(shared(json!({})), refused("share_percent 0 is outside 1.."));
@@ -129,15 +130,15 @@ fn each_direction_s_pitch_shares_are_each_some_and_make_the_whole() {
         );
         let mut value = dolls();
         value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = json!({"head": 100});
-        assert!(parse::<DollsContent>(&value.to_string()).is_ok());
+        assert!(parse_alone::<DollsContent>(&value.to_string()).is_ok());
         value["kinds"]["test:player"]["pitch"].as_object_mut().expect("a pitch").remove(direction);
-        assert!(parse::<DollsContent>(&value.to_string()).expect_err("no direction").contains(direction));
+        assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("no direction").contains(direction));
     }
     let mut value = dolls();
     value["kinds"]["test:player"]["pitch"]["share_percent"] = json!({"head": 100});
-    assert!(parse::<DollsContent>(&value.to_string()).expect_err("the old key").contains("share_percent"));
+    assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("the old key").contains("share_percent"));
     value["kinds"]["test:player"].as_object_mut().expect("a doll entry").remove("pitch");
-    assert!(parse::<DollsContent>(&value.to_string()).expect_err("no pitch").contains("pitch"));
+    assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("no pitch").contains("pitch"));
 }
 
 #[test]
@@ -145,15 +146,15 @@ fn selections_are_named_nonempty_and_unique() {
     for selection in [json!([]), json!(["motion/walk", "motion/walk"]), json!(["walk"])] {
         let mut value = dolls();
         value["kinds"]["test:player"]["clips"]["gaits"] = selection;
-        assert!(parse::<DollsContent>(&value.to_string()).is_err());
+        assert!(parse_alone::<DollsContent>(&value.to_string()).is_err());
     }
     for bad in ["", "fallback", "motion/", "/clip", "motion/clip/extra"] {
         let mut value = dolls();
         value["kinds"]["test:player"]["clips"]["rising"] = json!(bad);
-        assert!(parse::<DollsContent>(&value.to_string()).is_err(), "{bad}");
+        assert!(parse_alone::<DollsContent>(&value.to_string()).is_err(), "{bad}");
     }
     let mut value = dolls();
     let entry = value["kinds"]["test:player"].take();
     value["kinds"] = json!({"player": entry});
-    assert!(parse::<DollsContent>(&value.to_string()).is_err());
+    assert!(parse_alone::<DollsContent>(&value.to_string()).is_err());
 }

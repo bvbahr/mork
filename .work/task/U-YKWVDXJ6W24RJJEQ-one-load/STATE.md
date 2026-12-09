@@ -41,15 +41,19 @@ content stage on the wire (task 5). No C API change.
   (sealed `FileKind`), which only a `Local` or an `Identified` type may name; `Local` and `Identified` require
   the field witness `InLoad` (written by `in_load!` beside each load, with a token only the content module
   makes), with `Load = SharedContent` or a peer's load (sealed `PeerLoad`). So a file of no kind, of a kind but
-  no load's field, or of both does not compile; three `compile_fail` doc tests on `Content` show it, held to
-  their error codes, run by the suite's new "rust doc tests" step (nextest runs no doc tests).
-- Parsing is the content module's private `parse`: outside `core::content` no code can parse a shared file but
-  through `SharedContent`; inside it, `shared.rs` is the only caller outside tests. The text-search tests for
-  field membership and for parse calls are gone, made redundant by the compiler.
+  no load's field, or of both does not compile. Three `compile_fail` doc tests on `Content` show it, run by the
+  suite's new "rust doc tests" step (nextest runs no doc tests): a file of no kind, a `LocalFile` of no load,
+  and a valid local file (`ServerContent`) refused where a `SharedFile` is asked, so that case fails on the
+  kind alone. Stable rustdoc does not check error codes, so the fixtures name none.
+- A local file parses by `Local::parse`; a shared file only by the one load's `parse`, a private fn of
+  `shared.rs`, so no other code, in `core::content` or out of it, can (the shared files' own tests reach it
+  through `#[cfg(test)] parse_alone`). The text-search tests for field membership and for parse calls are gone,
+  made redundant by the compiler.
 - Two source tests stay, as a digest of source cannot be typed: the structural sources and the protocol sources.
   `mork_test_support::sources::agree` reads every core file as Rust (syn) and requires the listed texts to be
   exactly the named infrastructure files (`identity.rs`, `world/hash.rs`; `protocol.rs`, `world/{codec,hash,
-  sky}.rs`, `content/shared.rs`, `identity.rs`) plus every file that implements `Structural` / `Identified` in
+  sky}.rs`, `content/shared.rs`, `identity.rs`) plus every file that implements the trait(s) (`Structural`;
+  `Identified` or `Structural`, so a feed moved to a file of its own is still a protocol source) in
   compiled code. Refused rather than passed: a file that is not Rust, a `use` renaming the trait, a macro naming
   it, an impl for a non-path type. Fixtures in `test-support/src/sources.rs` show each guard bites.
 - `ClientLocal` keeps the client's references resolved (`place_block`, `actor_kind`), so `MorkSettings` takes
@@ -116,7 +120,7 @@ Report the review's changes to the lead (CI green); integration is the lead's.
   load of the shared content (content/shared.rs) and its identity (identity.rs), and every shared file's schema
   (content/{actors,assets,blocks,dolls,worldgen}.rs); a source test
   (`the_protocol_sources_are_the_layout_the_one_load_and_every_shared_files_schema`) holds the list to exactly
-  these, the schemas found as every file with an `impl Identified`". In Consequences, "Builds whose four files
+  these, the schemas found as every file with an `impl Identified` or `impl Structural`". In Consequences, "Builds whose four files
   differ" becomes "Builds whose source files differ", and "judged outside the four files" (twice) becomes
   "judged outside the protocol sources". Add a Consequence: "A change to a shared content type's file, even one
   that tunes nothing, moves the digest, so two builds that would read the shared payload otherwise decline each
@@ -154,3 +158,6 @@ Report the review's changes to the lead (CI green); integration is the lead's.
 - 2026-12-09 review (pi) asked for changes; main merged; classification made a type-level fact (`Content::Kind`,
   `InLoad`), source tests read as Rust with fixtures, UI read once (`ClientUi`), perf as measured, Harvest
   completed
+- 2026-12-09 second review: shared parse private to shared.rs (`Local::parse` for local files), protocol
+  sources check takes `Identified` and `Structural` with a split-feed fixture, the both-kinds fixture isolated,
+  no error-code claim

@@ -148,7 +148,7 @@ impl Content for UiContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse;
+    use super::super::Local;
     use super::super::tests_support::base;
     use super::*;
 
@@ -158,7 +158,7 @@ mod tests {
         let naming = |script: &str| {
             let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["script"] = script.into();
-            parse::<UiContent>(&values.to_string())
+            UiContent::parse(&values.to_string())
         };
         assert!(naming("ui/base.luau").is_ok());
         let outside = "script \"../ui/base.luau\" is not a .luau file inside the content folder";
@@ -176,7 +176,7 @@ mod tests {
         let sized = |text_px: u32| {
             let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["look"]["text_px"] = text_px.into();
-            parse::<UiContent>(&values.to_string())
+            UiContent::parse(&values.to_string())
         };
         assert!(sized(MIN_UI_TEXT_PX).is_ok());
         assert!(sized(MAX_UI_TEXT_PX).is_ok());

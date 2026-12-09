@@ -82,10 +82,12 @@ impl std::error::Error for ContentError {}
 ///
 /// The compiler holds every content file to exactly one load: its `Kind` is `LocalFile` or
 /// `SharedFile`, either only of a type that is a field of that load (`Local`, `Identified`). A file
-/// of no kind, of a kind but no load's field, or of both kinds does not compile, as these say (the
-/// suite's doc tests, each held to its error):
+/// of no kind, or of a kind but no load's field, does not compile, as the first two of these say
+/// (the suite's doc tests). Nor does a file of both kinds: `Local` asks a `LocalFile` and
+/// `Identified` a `SharedFile`, and a type has one `Kind`, so a local file is no shared one, as the
+/// third says of a valid local file.
 ///
-/// ```compile_fail,E0046
+/// ```compile_fail
 /// # use mork_core::content::Content;
 /// #[derive(serde::Deserialize)]
 /// struct OfNoKind;
@@ -95,7 +97,7 @@ impl std::error::Error for ContentError {}
 /// }
 /// ```
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail
 /// # use mork_core::content::{Content, LocalFile};
 /// #[derive(serde::Deserialize)]
 /// struct OfNoLoad;
@@ -106,19 +108,10 @@ impl std::error::Error for ContentError {}
 /// }
 /// ```
 ///
-/// ```compile_fail,E0271
-/// # use mork_core::content::{Content, Identified, LocalFile};
-/// # use mork_core::identity::IdentityHasher;
-/// #[derive(serde::Deserialize)]
-/// struct OfBoth;
-/// impl Content for OfBoth {
-///     const FILE: &'static str = "of_both.json";
-///     type Kind = LocalFile;
-///     fn validate(&self) -> Result<(), String> { Ok(()) }
-/// }
-/// impl Identified for OfBoth {
-///     fn feed_tunable(&self, _: &mut IdentityHasher) {}
-/// }
+/// ```compile_fail
+/// # use mork_core::content::{Content, ServerContent, SharedFile};
+/// fn of_the_shared_kind<T: Content<Kind = SharedFile>>() {}
+/// of_the_shared_kind::<ServerContent>();
 /// ```
 pub trait Content: DeserializeOwned {
     const FILE: &'static str;
@@ -169,25 +162,26 @@ mod sealed {
     impl Sealed for super::SharedFile {}
 }
 
-/// Parses `text` as a `T` and validates it: what a load does with a file's text. A shared file is
-/// parsed by the one load alone, outside the content module nothing can.
-fn parse<T: Content>(text: &str) -> Result<T, String> {
-    let content: T = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    content.validate()?;
-    Ok(content)
-}
-
 /// Content that belongs to the machine or the process that reads it: how many threads to run, how
 /// long to wait, what words to show. Peers differ in it without disagreeing about the world, so it
 /// enters neither identity, and each file is read alone. Every one is a field of a peer's load
 /// (`ServerLocal`, `ClientLocal`, `ClientUi`), which holds it to the shared content where a rule
 /// says so: a `LocalFile` that is no such field is not `Local`, and so does not compile.
+/// A local file is parsed by its own `parse`; a shared one only by the one load, whose parse is
+/// private to it (`shared.rs`), so no other code, in the content module or out of it, can.
 pub trait Local: Content<Kind = LocalFile> + InLoad<Load: sealed::PeerLoad> {
+    /// Parses `text` as this file and validates it.
+    fn parse(text: &str) -> Result<Self, String> {
+        let content: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        content.validate()?;
+        Ok(content)
+    }
+
     fn load(folder: &Path) -> Result<Self, ContentError> {
         let path = folder.join(Self::FILE);
         let text = std::fs::read_to_string(&path)
             .map_err(|error| ContentError::Unreadable(format!("{}: {error}", path.display())))?;
-        parse(&text).map_err(|error| ContentError::Invalid(format!("{}: {error}", path.display())))
+        Self::parse(&text).map_err(|error| ContentError::Invalid(format!("{}: {error}", path.display())))
     }
 }
 

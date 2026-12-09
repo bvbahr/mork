@@ -361,8 +361,8 @@ impl ClientContent {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Local;
     use super::super::tests_support::base;
-    use super::super::{Local, parse};
     use super::*;
     use crate::world::coords::WORLD_HEIGHT_METRES;
 
@@ -370,7 +370,7 @@ mod tests {
     /// down.
     fn client_with(width: u32, centre: &str, view_distance: (u32, u32), spare: u32) -> Result<ClientContent, String> {
         let (horizontal, vertical) = view_distance;
-        parse::<ClientContent>(&format!(
+        ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},

@@ -12,7 +12,6 @@ use std::path::Path;
 
 use super::{
     ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, Identified, WorldgenContent,
-    parse,
 };
 use crate::world::block::MorkBlockTable;
 use crate::world::worldgen::MorkWorldgen;
@@ -63,6 +62,20 @@ fn next<T: Identified>(rest: &mut &[u8]) -> Result<T, ContentError> {
     *rest = after;
     let text = std::str::from_utf8(text).map_err(|error| invalid(error.to_string()))?;
     parse(text).map_err(invalid)
+}
+
+/// Parses `text` as the shared file `T` and validates it, alone: a step of the one load, private to
+/// it, so no other code parses a shared file (a local file's is `Local::parse`).
+fn parse<T: Identified>(text: &str) -> Result<T, String> {
+    let content: T = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    content.validate()?;
+    Ok(content)
+}
+
+/// `parse`, for the tests of a shared file's own rules, which judge one file without the others.
+#[cfg(test)]
+pub(super) fn parse_alone<T: Identified>(text: &str) -> Result<T, String> {
+    parse(text)
 }
 
 impl SharedContent {

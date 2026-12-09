@@ -69,7 +69,7 @@ impl Content for StartFailureContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::parse;
+    use super::super::Local;
     use super::*;
 
     #[test]
@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(named, ["key_unusable", "no_memory", "config_error", "core_not_started"]);
         let keyed: serde_json::Map<String, serde_json::Value> =
             named.into_iter().map(|field| (field.to_owned(), "x".into())).collect();
-        let parsed = parse::<StartFailureContent>(&serde_json::Value::Object(keyed).to_string());
+        let parsed = StartFailureContent::parse(&serde_json::Value::Object(keyed).to_string());
         assert!(parsed.is_ok(), "each name is its key in start_failures.json: {parsed:?}");
     }
 }

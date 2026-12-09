@@ -49,7 +49,7 @@ impl Content for DeclineContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{MORK_TEXT_BYTES, parse};
+    use super::super::{Local, MORK_TEXT_BYTES};
     use super::*;
 
     #[test]
@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(full.validate(), Err(empty));
         let keyed: serde_json::Map<String, serde_json::Value> =
             Decline::all().into_iter().map(|decline| (full.named_text(decline).0.to_owned(), "x".into())).collect();
-        let parsed = parse::<DeclineContent>(&serde_json::Value::Object(keyed).to_string());
+        let parsed = DeclineContent::parse(&serde_json::Value::Object(keyed).to_string());
         assert!(parsed.is_ok(), "each name is its key in declines.json: {parsed:?}");
     }
 }
