@@ -217,3 +217,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: count-least (batch41, CI 48268016549) merged, harvested and closed (B-DRAF done); merge 1 of 3 since review 19 at dab24ae6
 - 2026-12-09 drive: measure-gate (batch42, CI 48268659065) merged, harvested and closed (B-G6JA done); merge 2 of 3 since review 19; B-LUZW, B-O3PM and B-WDAL now pickable
 - 2026-12-09 drive: prune-proof (batch43, CI 48271141945) merged, harvested and closed (B-OEN3 done); merge 3 of 3 since review 19, overarching review 20 due
+- 2026-12-09 drive: overarching review 20 at de54ae44 (report review-overarching-2026-12-09o.md): D-KMHX, prune-builds' header and B-OVJL fixed; B-R4W7 (p2), B-QCG4 and B-M7PG recorded; merge count restarts
