@@ -11,3 +11,4 @@ The actors' pump is a main-thread system held to 3 ms (D-CBCY4M2MH23FPM7A); at 3
 perf. The actor table's pump walks every kind across its whole capacity (core/src/actors/table.rs#pump), so a sparse table costs as much as a full one. Walk the live slots per kind.
 - Terrain's crowd run on rob1 (300 actors): actors pump p99 3.52 ms, over the 3 ms system share.
 - The walk is a slot check per kind, small beside composing, so it is unlikely to explain B-3FGUTOQCAHMLI2S6's threefold cost; measure both before folding them together.
+- The 2.94 to 3.52 ms figures are wall time, taken before task/pump-cpu; re-read on thread CPU.
