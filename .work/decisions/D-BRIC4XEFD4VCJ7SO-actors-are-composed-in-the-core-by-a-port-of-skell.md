@@ -14,7 +14,7 @@ refs:
   - tools/fixtures/gen.mjs
   - core/src/content/dolls.rs#RoleMap
   - core/src/content/dolls.rs#DollsContent
-  - core/src/content/mod.rs#Local
+  - core/src/content/shared.rs#SharedContent
 supersedes:
   - D-RU4GBQ3TL5VLVQQ4
 ---
@@ -31,8 +31,8 @@ Actors must be posed identically on server and client, from the content skelly-a
   their motions expose named clips rather than role groups, so keeping game choices in code would prevent remapping
   without a rebuild (owner, avatar-inline sheet, 2026-12-08).
 - Doll primitive conformance does not establish selection or playback orchestration; those need their own tests.
-- Doll selection may be Local only while it is client-only presentation. Before any authoritative server posing
-  consumes it, including perception, it must be peer-shared and covered by the full content digest: poses that affect
+- Doll selection (`dolls.json`) is peer-shared tunable content, a field of the one load (`SharedContent`) covered by
+  the full content digest, so authoritative server posing, perception included, may consume it: poses that affect
   gameplay cannot depend on content the peers' identities omit.
 - The port keeps skelly's units and facing so assets and conformance fixtures load unchanged. It starts with humanoids, which share one motion path and are most of the cast; the other kinds follow.
 - The client draws one instanced draw per kind, with rigid bones read from an RGBA32F palette texture in the vertex shader.
