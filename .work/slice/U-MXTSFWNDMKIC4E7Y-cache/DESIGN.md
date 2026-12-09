@@ -33,7 +33,9 @@ Four things on main fall short of what the decisions say.
 4. **A client plays only the content it started with**, and a server of other content is declined
    (`core/src/net/client.rs#join`). The milestone asks that a client with a mismatched cache refetch or refuse
    before play. The asset packs are a list hashed in its order (`content/shared/assets.libsonnet`,
-   `AssetsContent::feed_structural`), and their names stand in for what they hold (D-2SMYAVH65PNJUJ37).
+   `AssetsContent::feed_structural`), and their names stand in for what they hold (D-2SMYAVH65PNJUJ37). The
+   asset-pack half settled by task 2 (asset-packs): `assets.json` is a keyed map of each asset pack's name to its
+   archive's digest, beside the manifest's digest, all of it tuning, fed to the full digest only.
 
 ## Approach
 
@@ -56,9 +58,9 @@ their place:
   generation depends on (D-2SMYAVH65PNJUJ37). `MorkContentIdentity::of` feeds every field's tunables and the
   `Structural` fields' structure.
 
-Being peer-shared is being `Identified`, and being a structural source is being `Structural`. After task 1, blocks,
-worldgen, actors and assets implement `Structural`; dolls implement `Identified` only. Task 2 removes assets from the
-structural identity and removes `assets.rs` from `STRUCTURAL_SOURCES`. A shared file with no structural values does
+Being peer-shared is being `Identified`, and being a structural source is being `Structural`. Blocks, worldgen and
+actors implement `Structural`; assets and dolls implement `Identified` only. Task 2 removed assets from the
+structural identity and `assets.rs` from `STRUCTURAL_SOURCES`. A shared file with no structural values does
 not implement `Structural`, so its schema does not enter the structural identity. D-SVTMN53MHEW7BS6X's source test
 keys on `impl Structural for`.
 
@@ -162,14 +164,22 @@ digest:
   rule: `tools/assets/src/pin.rs` calls it for the pin's digests in place of `is_lower_hex(…, 64)`. The pin's
   commit check, which no content value shares, keeps the pin's own.
 - The digests and the names feed the full identity only, nothing of the art structural (decided below, "Asset
-  packs count as tuning"); `assets.rs` leaves `STRUCTURAL_SOURCES`.
+  packs count as tuning"); `assets.rs` left `STRUCTURAL_SOURCES` in task 2.
 - `content/shared/assets.libsonnet` imports the pin (`assets/skelly-release.json`) and takes the release's tag, the
   manifest's digest and each wanted asset pack's digest from it (decided below), so each is written once.
   `Pin::agrees_with` compares digests as well as names, as the check of a compiled set against the pin.
 - Until part 4 drops them, the announcement lists the names in sorted order, as the map gives them.
 - The content load learns what the asset folder holds from the stamp mork-assets writes beside the unpacked asset
-  packs (`tools/assets/src/unpack.rs#stamp_of`). The stamp's format moves into the core (beside
-  `core/src/actors/manifest.rs`), so the tool that writes it and the core that reads it share one definition.
+  packs. The stamp's format is in the core, `core/src/actors/stamp.rs` (`Stamp`, `STAMP_FILE`), so the tool that
+  writes it (`tools/assets/src/unpack.rs#stamp_of`) and the core that reads it share one definition.
+
+As built (task 2): `AssetsContent` is `{ release, manifest, asset_packs: BTreeMap<String, String> }`, compiled from
+the pin, `impl Identified` only. The content footprint and load (`capi/src/actors.rs#kind_files`) read the stamp and
+hold the folder to `assets.json` by `Stamp::validate_against_assets` before the manifest is read; a wanted pack
+missing, one at another digest or another manifest fails them as `BadContent`, the `why` naming the pack and its
+digest. The decline those failures become (`AssetPackMissing`) and the null asset folder below are tasks 3 and 5's.
+A server of other asset packs now differs in the full digest only, so it is a `FullContent` decline until task 5
+retires it.
 
 **The asset folder rule.** A null `assets_dir` is the client stating it draws no actors: the headless client, and a
 backend without actor shaders (D3D11, B-6AIAUXWVSCGRCF5S). Its load holds everything but the kinds, and it joins

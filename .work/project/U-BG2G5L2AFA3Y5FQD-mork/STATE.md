@@ -230,3 +230,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: merged task/one-load (slice 5c step 1, CI 48327879886) and its Harvest; closed. merge 3 of 3 since the review at 52aff48c: overarching review 22 due
 - 2026-12-09 drive: overarching review 22 started (pi, range 52aff48c..6a3a2473); task/asset-packs (cache step 2) started; task/trial-driver back with the coder for review changes
 - 2026-12-09 drive: overarching review 22 done (report review-overarching-2026-12-09q.md, 3 findings fixed, no owner calls); next review after 3 merges since 6a3a2473
+- 2026-12-09 drive: merged task/asset-packs (slice 5c step 2, CI 48343774286) and its Harvest; closed. merge 1 of 3 since the review at 6a3a2473. task/content-block (step 3) started
