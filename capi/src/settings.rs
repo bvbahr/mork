@@ -185,6 +185,16 @@ pub struct MorkViewpoint {
     pub hold_ms: u32,
 }
 
+/// The window a measured viewpoint's figures are read over (`content::MeasureContent`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkMeasure {
+    pub warmup_ms: u32,
+    pub window_ms: u32,
+    pub least_frames: u32,
+    pub longest_ms: u32,
+}
+
 /// How the client shows the world (`content::ViewContent`), its colours sRGB from 0 to 1.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,6 +228,9 @@ pub struct MorkViewSettings {
     pub travel_ms: u32,
     pub viewpoint_count: u32,
     pub viewpoints: [MorkViewpoint; MORK_MAX_VIEWPOINTS],
+    /// 1 when the last viewpoint is measured, over `measure`; 0, and `measure` all zero, when none is.
+    pub measured: u8,
+    pub measure: MorkMeasure,
     /// The mark where the eyes aim, while a block is in reach and while none is.
     pub crosshair_aimed: [f32; 3],
     pub crosshair_unaimed: [f32; 3],
@@ -242,6 +255,12 @@ impl MorkViewSettings {
             hold_ms: 0,
         };
         let mut viewpoints = [unset; MORK_MAX_VIEWPOINTS];
+        let measure = content.camera.viewpoints.last().and_then(|last| last.measure).map(|measure| MorkMeasure {
+            warmup_ms: measure.warmup_ms,
+            window_ms: measure.window_ms,
+            least_frames: measure.least_frames,
+            longest_ms: measure.longest_ms,
+        });
         for (viewpoint, point) in viewpoints.iter_mut().zip(&content.camera.viewpoints) {
             for (char, byte) in viewpoint.name.iter_mut().zip(point.name.bytes()) {
                 *char = c_char::from_ne_bytes([byte]);
@@ -273,6 +292,8 @@ impl MorkViewSettings {
             viewpoint_count: u32::try_from(content.camera.viewpoints.len())
                 .expect("the content check bounded the viewpoints"),
             viewpoints,
+            measured: u8::from(measure.is_some()),
+            measure: measure.unwrap_or_default(),
             crosshair_aimed: srgb(content.crosshair.aimed),
             crosshair_unaimed: srgb(content.crosshair.unaimed),
         }

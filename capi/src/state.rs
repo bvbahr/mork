@@ -1061,6 +1061,12 @@ impl CoreApi {
         }
     }
 
+    /// Forgets what every timing has counted, so that a measured window counts its own.
+    pub fn clear_timings(&self) -> MorkResult {
+        self.timings.clear(self.pool);
+        MorkResult::Ok
+    }
+
     /// What the timing whose code is given has counted so far.
     pub fn timing_summary(&self, code: u32) -> Result<MorkSummary, MorkResult> {
         let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;

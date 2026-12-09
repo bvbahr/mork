@@ -173,6 +173,32 @@ impl Timings {
         true
     }
 
+    /// Forgets everything every timing has counted, the workers' too, so that what follows is
+    /// counted on its own: a measured window opens (`mork_core_timings_clear`).
+    pub fn clear(&self, pool: &Pool) {
+        let histograms = [
+            &self.pump,
+            &self.frame,
+            &self.frame_interval,
+            &self.visit,
+            &self.draw,
+            &self.gpu,
+            &self.actors_pump,
+            &self.actors_script,
+            &self.gpu_actors,
+            &self.gpu_upload,
+            &self.gpu_terrain,
+            &self.terrain_upload,
+            &self.ui,
+            &self.ui_script,
+            &self.edits_shown,
+        ];
+        for histogram in histograms {
+            histogram.clear();
+        }
+        pool.clear_timings();
+    }
+
     /// What a timing has counted so far, read in place.
     pub fn summary(&self, timing: MorkTiming, pool: &Pool) -> MorkSummary {
         match timing {
@@ -235,6 +261,22 @@ mod tests {
         assert_eq!(timings.summary(MorkTiming::Pump, &pool).count, 1);
         timings.record_actors_pump(Duration::from_micros(5));
         assert_eq!(timings.summary(MorkTiming::ActorsPump, &pool).count, 1);
+    }
+
+    #[test]
+    fn clearing_forgets_every_timing() {
+        let timings = Timings::default();
+        let pool = Pool::new();
+        for timing in MorkTiming::ALL {
+            timings.record_clients(timing, Duration::from_micros(5));
+        }
+        timings.record_pump(Duration::from_micros(5));
+        timings.record_actors_pump(Duration::from_micros(5));
+        timings.edits_shown().record(Duration::from_micros(5));
+        timings.clear(&pool);
+        for timing in MorkTiming::ALL {
+            assert_eq!(timings.summary(timing, &pool).count, 0, "{timing:?}");
+        }
     }
 
     #[test]

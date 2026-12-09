@@ -20,6 +20,12 @@ const MAX_FOG_METRES: f32 = WORLD_HEIGHT_METRES as f32;
 /// The camera's near plane, in metres: past a quarter of a voxel an eye that stands against a wall
 /// sees through it, and below a centimetre the depth buffer loses what lies near the fog's end.
 const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;
+/// The longest a measured window may wait to warm up, and may last at most, together, in
+/// milliseconds: the scripts that run a measured visit end it past this (scripts/frames.sh,
+/// `frames_window_guard_seconds`).
+pub const MAX_MEASURE_MS: u32 = 240_000;
+/// The fewest frames a measured window may count: below a hundred, a p99 is the window's slowest frame.
+const LEAST_MEASURED_FRAMES: u32 = 100;
 /// The steepest a viewpoint may look up or down, in degrees, at a viewpoint or on the way between
 /// two: a camera looking straight up or down has no way that is right.
 const MAX_PITCH_DEGREES: f32 = 85.0;
@@ -117,7 +123,7 @@ pub struct CameraContent {
 }
 
 /// A viewpoint the camera holds: where the eye is and what it looks at, in metres from the world's
-/// origin, and for how long.
+/// origin, and for how long. The last may be measured: the camera stays on it once it has held it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ViewpointContent {
@@ -125,6 +131,20 @@ pub struct ViewpointContent {
     pub eye_m: [f64; 3],
     pub target_m: [f64; 3],
     pub hold_ms: u32,
+    pub measure: Option<MeasureContent>,
+}
+
+/// The window a measured viewpoint's figures are read over: it opens once the camera is at the
+/// viewpoint, every chunk within the view distance is held and meshed, and `warmup_ms` have passed
+/// since, and closes after `window_ms` and `least_frames` frames, whichever is later; a window that
+/// reaches `longest_ms` short of its frames closes there, short. Its close ends the visit.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MeasureContent {
+    pub warmup_ms: u32,
+    pub window_ms: u32,
+    pub least_frames: u32,
+    pub longest_ms: u32,
 }
 
 impl Content for ViewContent {
@@ -180,7 +200,18 @@ impl Content for ViewContent {
             ));
         }
         let mut aims = Vec::with_capacity(viewpoints.len());
-        for viewpoint in viewpoints {
+        for (at, viewpoint) in viewpoints.iter().enumerate() {
+            if let Some(measure) = viewpoint.measure {
+                if at + 1 != viewpoints.len() {
+                    return Err(format!(
+                        "viewpoint {} is measured and not the last, which the camera stays on",
+                        viewpoint.name
+                    ));
+                }
+                between("measure.least_frames", measure.least_frames, LEAST_MEASURED_FRAMES, u32::MAX)?;
+                within("measure.window_ms", measure.window_ms, measure.longest_ms)?;
+                within("measure.longest_ms", measure.warmup_ms.saturating_add(measure.longest_ms), MAX_MEASURE_MS)?;
+            }
             let named = (1..MORK_VIEWPOINT_NAME_BYTES).contains(&viewpoint.name.len())
                 && viewpoint
                     .name
@@ -289,5 +320,35 @@ mod tests {
             |sun| ViewContent { actor_light: ActorLightContent { sun, ..base.actor_light }, ..base.clone() };
         assert!(actor_sun(-0.1).validate().is_err() && actor_sun(1.1).validate().is_err());
         assert!(actor_sun(f32::NAN).validate().is_err());
+    }
+
+    /// Only the last viewpoint, which the camera stays on, is measured, over a window long enough for
+    /// a p99 and short enough for the scripts' guard.
+    #[test]
+    fn a_measured_window_is_the_last_viewpoints_and_bounded() {
+        let base = std::fs::read_to_string(base().join(ViewContent::FILE)).expect("the base view");
+        let viewpoints = |viewpoints: serde_json::Value| {
+            let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
+            values["camera"]["viewpoints"] = viewpoints;
+            ViewContent::parse(&values.to_string())
+        };
+        let viewpoint = |target: [f64; 3]| serde_json::json!({ "name": "v", "eye_m": [0.0, 10.0, 0.0], "target_m": target, "hold_ms": 1 });
+        let measured = |measure: serde_json::Value| {
+            let mut last = viewpoint([10.0, 0.0, 10.0]);
+            last["measure"] = measure;
+            viewpoints(serde_json::json!([viewpoint([10.0, 0.0, 0.0]), last]))
+        };
+        let measure = |warmup_ms: u32, window_ms: u32, least_frames: u32, longest_ms: u32| {
+            serde_json::json!({ "warmup_ms": warmup_ms, "window_ms": window_ms, "least_frames": least_frames, "longest_ms": longest_ms })
+        };
+        assert!(measured(measure(3000, 20_000, 1200, 60_000)).is_ok());
+        assert!(measured(measure(3000, 20_000, 99, 60_000)).is_err(), "too few frames for a p99");
+        assert!(measured(measure(3000, 70_000, 1200, 60_000)).is_err(), "a window longer than its longest");
+        assert!(measured(measure(3000, 20_000, 1200, MAX_MEASURE_MS)).is_err(), "past the scripts' guard");
+        let mut first = viewpoint([10.0, 0.0, 0.0]);
+        first["measure"] = measure(3000, 20_000, 1200, 60_000);
+        let measured_first =
+            viewpoints(serde_json::json!([first, viewpoint([10.0, 0.0, 10.0])]));
+        assert!(measured_first.is_err(), "only the last viewpoint, which the camera stays on, is measured");
     }
 }

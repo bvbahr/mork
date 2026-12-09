@@ -50,6 +50,8 @@ pub struct MorkSummary {
     pub count: u64,
     pub p50_low_us: u64,
     pub p50_high_us: u64,
+    pub p95_low_us: u64,
+    pub p95_high_us: u64,
     pub p99_low_us: u64,
     pub p99_high_us: u64,
     pub max_us: u64,
@@ -60,8 +62,16 @@ impl std::fmt::Display for MorkSummary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "p50 {}..{} p99 {}..{} max {} mean {} us, {} counted",
-            self.p50_low_us, self.p50_high_us, self.p99_low_us, self.p99_high_us, self.max_us, self.mean_us, self.count
+            "p50 {}..{} p95 {}..{} p99 {}..{} max {} mean {} us, {} counted",
+            self.p50_low_us,
+            self.p50_high_us,
+            self.p95_low_us,
+            self.p95_high_us,
+            self.p99_low_us,
+            self.p99_high_us,
+            self.max_us,
+            self.mean_us,
+            self.count
         )
     }
 }
@@ -90,11 +100,14 @@ fn percentile_of(counts: impl Iterator<Item = u64>, count: u64, max_micros: u64,
 fn summarise(counts: impl Iterator<Item = u64> + Clone, total_micros: u64, max_micros: u64) -> MorkSummary {
     let count = counts.clone().sum();
     let (p50_low_us, p50_high_us) = percentile_of(counts.clone(), count, max_micros, 0.5);
+    let (p95_low_us, p95_high_us) = percentile_of(counts.clone(), count, max_micros, 0.95);
     let (p99_low_us, p99_high_us) = percentile_of(counts, count, max_micros, 0.99);
     MorkSummary {
         count,
         p50_low_us,
         p50_high_us,
+        p95_low_us,
+        p95_high_us,
         p99_low_us,
         p99_high_us,
         max_us: max_micros,
@@ -139,6 +152,18 @@ impl Histogram {
     pub fn summary(&self) -> MorkSummary {
         let counts = self.buckets.iter().map(|bucket| bucket.load(Relaxed));
         summarise(counts, self.total_micros.load(Relaxed), self.max_micros.load(Relaxed))
+    }
+
+    /// Forgets everything counted, so that what follows is counted on its own: a measured window's
+    /// start. It allocates nothing and takes no lock, so a duration recorded by another thread while
+    /// it runs may be kept in part (its bucket but not its total, or the reverse); the thread that
+    /// clears records nothing meanwhile, and a window of hundreds of durations does not feel one.
+    pub fn clear(&self) {
+        for bucket in &self.buckets {
+            bucket.store(0, Relaxed);
+        }
+        self.total_micros.store(0, Relaxed);
+        self.max_micros.store(0, Relaxed);
     }
 }
 
@@ -190,6 +215,21 @@ impl Distribution {
     pub fn summary(&self) -> MorkSummary {
         summarise(self.buckets.iter().copied(), self.total_micros, self.max_micros)
     }
+
+    /// What was counted between `earlier` and this read of the same histogram: a window held
+    /// between two snapshots. Its largest value is not known, only its bucket, so the maximum is that
+    /// bucket's upper bound, never above the largest value this read had seen: never below the truth,
+    /// as a percentile is not.
+    #[must_use]
+    pub fn since(&self, earlier: &Self) -> Self {
+        let buckets: Vec<u64> =
+            self.buckets.iter().zip(&earlier.buckets).map(|(now, then)| now.saturating_sub(*then)).collect();
+        let max_micros = buckets
+            .iter()
+            .rposition(|counted| *counted > 0)
+            .map_or(0, |bucket| bounds_of(bucket).1.min(self.max_micros));
+        Self { buckets, total_micros: self.total_micros.saturating_sub(earlier.total_micros), max_micros }
+    }
 }
 
 impl std::fmt::Display for Distribution {
@@ -231,6 +271,7 @@ mod tests {
         assert_eq!(summary, histogram.snapshot().summary(), "read in place and from a snapshot alike");
         assert_eq!(summary.count, 1000);
         assert!((summary.p99_low_us..=summary.p99_high_us).contains(&990), "{summary}");
+        assert!((summary.p95_low_us..=summary.p95_high_us).contains(&950), "{summary}");
         assert!((summary.p50_low_us..=summary.p50_high_us).contains(&500), "{summary}");
         assert_eq!((summary.max_us, summary.mean_us), (1000, 500));
         assert_eq!(histogram.snapshot().percentile(0.99), Duration::from_micros(summary.p99_high_us));
@@ -244,5 +285,34 @@ mod tests {
         histogram.record(Duration::from_secs(10_000_000));
         assert_eq!(histogram.snapshot().count(), 1);
         assert_eq!(histogram.summary().p99_high_us, MAX_MICROS);
+    }
+
+    #[test]
+    fn a_window_between_two_snapshots_counts_only_what_came_between() {
+        let histogram = Histogram::default();
+        for micros in 1..=100 {
+            histogram.record(Duration::from_micros(micros * 100));
+        }
+        let before = histogram.snapshot();
+        for micros in 1..=10 {
+            histogram.record(Duration::from_micros(micros));
+        }
+        let window = histogram.snapshot().since(&before);
+        assert_eq!(window.count(), 10);
+        assert_eq!(window.total(), Duration::from_micros(55));
+        assert_eq!(window.max(), Duration::from_micros(10), "the window's largest bucket, not the run's largest value");
+        assert_eq!(window.percentile(0.99), Duration::from_micros(10));
+        assert_eq!(histogram.snapshot().since(&histogram.snapshot()), Distribution::default());
+    }
+
+    #[test]
+    fn a_cleared_histogram_counts_afresh() {
+        let histogram = Histogram::default();
+        histogram.record(Duration::from_millis(40));
+        histogram.clear();
+        assert_eq!(histogram.summary(), MorkSummary::default());
+        histogram.record(Duration::from_micros(7));
+        let summary = histogram.summary();
+        assert_eq!((summary.count, summary.max_us, summary.p99_high_us), (1, 7, 7));
     }
 }

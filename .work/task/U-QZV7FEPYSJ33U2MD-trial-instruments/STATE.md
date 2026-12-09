@@ -15,19 +15,22 @@ success_criteria:
 # task/trial-instruments
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+The instruments slice/limits' trials stand on (DESIGN.md, ordering item 1): a measured window and its figures, the void verdict in every measured run, the content sets the trials step through, and first figures from the reference machine read rung by rung by hand, before task/trial-driver drives them.
 
 ## Scope
-In: TODO
-Out: TODO
+In: p95; `Distribution::since`; `mork_core_timings_clear`; the measured viewpoint (`measure` on the last viewpoint) and the client's `window:` line; the `display:` line and the compositor in the render path; frames_run's content set and void verdict; world.sh's arguments and void verdict; budget.sh and measure.env in the bundle; deploy's flock command form; the trial-* content sets; crowd.sh's default count in content; the `players_limit` scenario; first figures by hand.
+Out: the trial driver and the report (task/trial-driver); Windows (C4); new budgets.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Branch task/trial-instruments from main; merges before harness-language step 1 (it touches frames.sh, env.sh, bundle-run.sh).
+- Rules reused, not re-implemented: the stamp, budget.sh, frames_run's gates (DESIGN.md, One home per number).
+- The reference machine draws on agent1's X11 session on :0, compositor off; deploy runs bare and takes its own locks.
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Core done (p95, since, clear, the measure content). Now: the client's window and display reading, then the scripts, the content sets, players_limit, CI, the figures.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,3 +47,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 Opened by the lead in 70ad155, whose Work: trailer carries new's whole output line by mistake; this commit carries the correct one.
+- 2026-12-09 core: p95 in every summary, `Distribution::since`, `Histogram::clear` and `mork_core_timings_clear`; a viewpoint's `measure` window, only on the last, passed to C as `MorkViewSettings.measured`/`measure`
