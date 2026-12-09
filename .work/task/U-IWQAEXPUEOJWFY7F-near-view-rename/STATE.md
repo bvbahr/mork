@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -48,10 +48,11 @@ Review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: no performance surface: a renamed mark, test, wait label and comment; the mark times the same moment. The mark's series breaks at this commit, and no decision, learning, budget or unit cites a connect-to-near-view figure.
+- [x] perf: no performance surface: a renamed mark, test, wait label and comment; the mark times the same moment. The mark's series breaks at this commit, and no decision, learning, budget or unit cites a connect-to-near-view figure.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 renamed the mark to connect-to-near-meshed and the test, wait and comment to the near part of the view distance
 - 2026-12-09 CI green on 70608ab (run 48196147214)
+- 2026-12-09 phase execute → finalize
