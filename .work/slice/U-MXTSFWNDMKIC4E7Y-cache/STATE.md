@@ -1,6 +1,5 @@
 ---
-phase: initialize
-awaiting: owner
+phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -48,7 +47,7 @@ B-H7WQF7SAJOMQ55JR: D-VJ4AJBXXRDPTBKNA has everything loaded content becomes liv
 - Checked against the code at the design (2026-12-09; DESIGN.md "The backlog's claims"): every claim holds but two. The two model-pack checks no longer differ in their message, and "validate runs once, at parse" is the review's remedy, not today's code. A load leaving no net heap is settled in DESIGN.md, part 1.
 
 ## Next
-Awaiting the owner: the calls asset-source and content-reach (DESIGN.md's "Calls for the owner"), on the sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-09-cache.ask.json. Then a review of DESIGN.md with the answers folded in, and task 1 (one-load) starts. Tasks 1 to 3 wait on no call; task 4 waits on content-reach, task 5 on asset-source.
+
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -74,3 +73,4 @@ Awaiting the owner: the calls asset-source and content-reach (DESIGN.md's "Calls
 - 2026-12-09 B-H7WQF7SAJOMQ55JR folded in, its file deleted; design pass: DESIGN.md and PLAN.md
 - 2026-12-09 merged main (keys-stop, readable-font and play-in-eyes closed there); revised after the Fable design review: one payload for wire and cache (placing task dropped), the cache task split in two, calls 5 and 6 decided, call 4 rewritten
 - 2026-12-09 after the Fable review of the calls: calls 2 (asset packs count as tuning) and 3 (cache keyed by the full digest) decided in the design; asset-source and content-reach to the owner on drive-calls/2026-12-09-cache.ask.json; awaiting owner
+- 2026-12-09 phase initialize → execute

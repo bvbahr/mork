@@ -6,6 +6,8 @@ load, 4 needs 3's block and 5 needs 4's cache. DESIGN.md's part for each says wh
 changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
 ## Steps
+
+Owner gates: task 4 (content-cache) waits on the owner's content-reach answer and task 5 (content-fetch) on asset-source, both on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-09-cache.ask.json; neither starts before its answer. Tasks 1-3 wait on no call.
 - [ ] The owner answers DESIGN.md's calls asset-source and content-reach (sheet `drive-calls/2026-12-09-cache.ask.json`); a review of DESIGN.md after the answers are folded in
 - [ ] 1. one-load
 - [ ] 2. asset-packs
