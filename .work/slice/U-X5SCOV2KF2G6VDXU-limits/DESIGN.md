@@ -243,12 +243,12 @@ that ran, as deploy's do. The bundle needs what it needs on the reference machin
 **What is recorded about the display.** A real display cannot be checked unattended, so the run records what it
 can detect and keeps judging the result, not the display (D-NBONQOCRU2UWE2FN). Detected, into the stamp's
 existing `render-path` part, which already names the display: the client's `display:` line, which it prints
-once its window exists (client/src/display.c, called from window_main.c beside `gpu_report`), and the mode and
-refresh `xrandr` gives (`display_refresh_hz` exists). The line names the X server, `xwayland` when it offers
-the XWAYLAND extension and `x11` otherwise (asked of X, not of the session's environment, which over ssh
-describes another shell); whether a compositor runs, always under Xwayland, whose Wayland compositor
-composites every window, and otherwise when a compositing manager owns the screen's `_NET_WM_CM_S<n>`
-selection; the window manager's name; and the window's size. Judged as today: the
+once its window exists (client/src/display.c, called from window_main.c beside `gpu_report`, the line made by
+client/src/display_line.c), and the mode and refresh `xrandr` gives (`display_refresh_hz` exists). The line
+names the X server, `xwayland` when it offers the XWAYLAND extension and `x11` otherwise (asked of X, not of
+the session's environment, which over ssh describes another shell); whether a compositor runs, always under
+Xwayland, whose Wayland compositor composites every window, and otherwise when a compositing manager owns the
+screen's `_NET_WM_CM_S<n>` selection; the window manager's name; and the window's size. Judged as today: the
 frame-interval gates, the software-renderer refusal, the untimed-frames limit. What a composited path means is
 C2.
 

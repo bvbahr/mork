@@ -86,17 +86,18 @@ scripts/stamp.sh begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet
 scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
 step "client linux" scripts/client-test.sh linux
-step "display linux" "$(variant_dir linux)/display-test"
+step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux
 drawn_step "window without assets" scripts/window-smoke.sh
 drawn_step "window ui" scripts/window-ui.sh
 drawn_step "window play" scripts/window-play.sh
 step "client asan" scripts/client-test.sh asan
-step "display asan" "$(variant_dir asan)/display-test"
+step "unit asan" scripts/unit-test.sh asan
 step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
 [ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
+[ "${MORK_WINE:-0}" != 1 ] || step "unit windows" scripts/unit-test.sh windows
 
 if [ "${MORK_CI:-0}" = 1 ]; then
     echo "the suite took $budget_spent s of the $whole_budget s it is held to on the build host"

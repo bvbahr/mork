@@ -118,15 +118,15 @@ void display_report(void)
     char selection[NAME_CAPACITY];
     snprintf(selection, sizeof selection, "_NET_WM_CM_S%d", screen);
     Atom compositing = XInternAtom(display, selection, False);
-    /* Xwayland, the X server a Wayland session runs, says so by an extension of its own; the session's
-       environment would describe the shell the client was started from, which over ssh is not the
-       display's. */
     int opcode = 0;
     int event = 0;
     int error = 0;
     char manager[NAME_CAPACITY];
     window_manager(display, RootWindow(display, screen), manager);
     DisplayX11 found = {
+        /* Xwayland, the X server a Wayland session runs, says so by an extension of its own; the
+           session's environment would describe the shell the client was started from, which over ssh
+           is not the display's. */
         .xwayland = XQueryExtension(display, "XWAYLAND", &opcode, &event, &error),
         .selection_owned = XGetSelectionOwner(display, compositing) != None,
         .window_manager = manager,

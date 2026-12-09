@@ -1,30 +1,21 @@
-/* The `display:` line's tests, without a display, in the variants that draw on X:
-     display-test
-   what the line says for each of what display_report can find of an X server: a bare X server,
-   one with a compositing manager, and Xwayland with and without an owner of the X selection,
-   which is composited either way. */
+/* What the `display:` line says for each of what display_report can find of an X server: a bare X
+   server, one with a compositing manager, and Xwayland with and without an owner of the X
+   selection, which is composited either way (unit_test.h). */
 
-#include <stdio.h>
 #include <string.h>
 
 #include "display_line.h"
-
-static int checks;
-static int failures;
+#include "unit_test.h"
 
 /* Fails unless the line made from `found` is `expected`. */
 static void check_line(const char *what, DisplayX11 found, const char *expected)
 {
-    checks++;
     char line[DISPLAY_LINE_CAPACITY];
     display_x11_line(&found, line, sizeof line);
-    if (strcmp(line, expected) != 0) {
-        failures++;
-        printf("FAIL: %s: `%s`, not `%s`\n", what, line, expected);
-    }
+    unit_check(strcmp(line, expected) == 0, "%s: `%s`, not `%s`", what, line, expected);
 }
 
-int main(void)
+void display_line_checks(void)
 {
     check_line("a bare X server", (DisplayX11){.window_manager = "i3", .width = 1920, .height = 1080},
                "display: x11, compositor off, window manager i3, window 1920x1080");
@@ -38,6 +29,4 @@ int main(void)
                (DisplayX11){.xwayland = true, .selection_owned = true, .window_manager = "KWin", .width = 1280,
                             .height = 720},
                "display: xwayland, compositor on, window manager KWin, window 1280x720");
-    printf("display: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
 }

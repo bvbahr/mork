@@ -5,10 +5,10 @@
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
-# header) and `ui-test` in every variant, `display-test` except on Windows, `client-window` (sokol)
-# except under asan; beside them, the licence of the font the client draws its text in. --bundle, with linux only, adds what only
-# the bundle ships: the server's optimised world scenarios, `world-test`, which the suite does not
-# run.
+# header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
+# beside them, the licence of the font the client draws its text in. --bundle, with linux only, adds
+# what only the bundle ships: the server's optimised world scenarios, `world-test`, which the suite
+# does not run.
 # The build also records the code it was made from beside the client and the server, and
 # beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
 # does not finish leaves none.
@@ -27,9 +27,14 @@ esac
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
 headless_sources="platform core_digest crash_log launch visit report walk headless_main"
-window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display display_line measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window screen_text"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window screen_text"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
+# The `display:` line, which the windowed client prints and unit-test tests in every variant.
+display_line_sources="display_line"
+# The client's tests that need no display and no server (unit_test.h): the runner and each subject's
+# checks, linked with the sources they test.
+unit_sources="unit_test_main display_line_test"
 build_window=yes
 sokol=$(dep_dir sokol)
 
@@ -196,13 +201,10 @@ $cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform core_d
     "$target_dir/libmork_capi.a" $ldflags
 built="$built, $dir/ui-test$exe_suffix"
 
-# The `display:` line's tests, where the client draws on X: everywhere but Windows.
-if [ "$variant" != windows ]; then
-    for name in display_line display_test_main; do compile "$here/client/src/$name.c" "$name"; done
-    # shellcheck disable=SC2046,SC2086
-    $cc $cflags -o "$dir/display-test" $(objects display_test_main display_line) $ldflags
-    built="$built, $dir/display-test"
-fi
+for name in $display_line_sources $unit_sources; do compile "$here/client/src/$name.c" "$name"; done
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $display_line_sources) $ldflags
+built="$built, $dir/unit-test$exe_suffix"
 
 if [ "$build_window" = yes ]; then
     # sokol is third-party: its own relaxed flags, compiled once, never with -Werror, and its
@@ -215,8 +217,8 @@ if [ "$build_window" = yes ]; then
         compile "$here/client/src/$name.c" "$name" -isystem "$sokol" -isystem "$sokol/util" $ui_includes $window_cflags
     done
     # shellcheck disable=SC2046,SC2086
-    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $ui_sources) "$dir/obj/sokol_impl.o" \
-        $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
+    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $display_line_sources $ui_sources) \
+        "$dir/obj/sokol_impl.o" $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi
 

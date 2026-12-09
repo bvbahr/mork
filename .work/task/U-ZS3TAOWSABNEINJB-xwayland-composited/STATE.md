@@ -42,9 +42,9 @@ CI on the branch; then review and merge by the lead.
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Xwayland is composited: client/src/display_line.c makes the `display:` line for an X server, its compositor on when the server is Xwayland or a compositing manager owns `_NET_WM_CM_S<n>`; display.c gathers what it finds into a DisplayX11 and prints that line. scripts/frames.sh's `compositor on` match (C2) is unchanged.
-- Test: client/src/display_test_main.c (`display-test`, built by scripts/build.sh in linux and asan, steps "display linux" and "display asan" in scripts/test.sh) checks the line for a bare X server, a compositing manager, and Xwayland with and without a selection owner. Locally (gcc, ASan+UBSan, -fanalyzer): 4 of 4 pass; with the old rule (selection alone) the Xwayland-without-owner case fails: `display: xwayland, compositor off, …`.
+- Test: the display subject of the client's one `unit-test` binary (client/src/unit_test_main.c, unit_test.h; the checks in client/src/display_line_test.c), built in every variant by scripts/build.sh (unit_sources, with display_line_sources compiled once and linked into both client-window and unit-test) and run by scripts/unit-test.sh as steps "unit linux", "unit asan" and, under MORK_WINE, "unit windows". It checks the line for a bare X server, a compositing manager, and Xwayland with and without a selection owner. Locally (gcc, ASan+UBSan, -fanalyzer): `unit-test: 4 checks, 0 failed`; with the old rule (selection alone) the Xwayland-without-owner case fails: `display: xwayland, compositor off, …`.
 - slice/limits DESIGN.md's "What is recorded about the display" paragraph now says what the code does: the `display:` line from display.c, Xwayland by its extension and not the environment, Xwayland always composited, the screen's `_NET_WM_CM_S<n>` otherwise. It also no longer names `XDG_SESSION_TYPE`/`WAYLAND_DISPLAY` or window_main.c as the detector, which the code never did.
-- CI green: run 48232896130 on f02b45ee (linux 8m37s, windows 2m52s); 'display linux' and 'display asan' each 4 of 4 checks passed
+- CI green on the first test shape (a separate display-test): run 48232896130 on f02b45ee; superseded by the unit-test shape after review.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,8 +53,11 @@ CI on the branch; then review and merge by the lead.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: client C logic that needs no display or server is tested in the one unit-test binary (a subject adds its checks function to unit_test.h and its files to unit_sources in scripts/build.sh); ui-test stays the UI host's. Why: one way per thing, and B-QGG6NUZHNX646FLX's dig test is already queued.
+- [ ] backlog: B-QGG6NUZHNX646FLX's note becomes "add to unit-test" (a dig subject in client/src/unit_test.h), not a harness of its own.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 CI 48232315328 red at Check: shellcheck SC2086 on display-test's link line; given the disable the other links carry
+- 2026-12-09 review (Fable, lead): one unit-test binary for display- and server-free C tests; display_line compiled once; nits
