@@ -16,7 +16,9 @@ mkdir -p "$out"
 bundle=$(mktemp -d "$out/bundle.XXXXXX")
 mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 
-cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$(variant_dir linux)/world-test" "$(world_identity linux)" "$(client_identity linux)" "$bundle/out/linux/"
+# The font's licence goes with the binaries that carry the font (build.sh).
+cp "$(client_binary linux)" "$(variant_dir linux)/client-window" "$(variant_dir linux)/world-test" "$(world_identity linux)" "$(client_identity linux)" \
+    "$(variant_dir linux)/IntelOneMono-OFL.txt" "$bundle/out/linux/"
 cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/release/"
 # Compiled here, as the target has no toolchain to compile them with: every set where content_dir
 # looks, and the base set where the binaries look by default. Its report goes to stderr, since

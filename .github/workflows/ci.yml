@@ -65,12 +65,12 @@ jobs:
         with:
           path: ${{ env.MORK_BUILD }}/*/fixtures
           key: actor-fixtures-${{ env.FIXTURES_KEY }}
-      # The pinned third-party sources, their objects and Luau's analyzer, about three minutes to
-      # build on a runner, come from the store scripts/env.sh describes. Each of its folders is keyed
-      # by all it is made from, so a restored store is correct whatever this key says; the key only
-      # starts a new, empty store when what the outputs are made from may have changed: the pins, the
-      # scripts that build them and the compilers' versions. It has no restore-keys, so a store never
-      # grows past one key's outputs.
+      # The pinned third-party sources, the files embedded as C sources, their objects and Luau's
+      # analyzer, about three minutes to build on a runner, come from the store scripts/env.sh
+      # describes. Each of its folders is keyed by all it is made from, so a restored store is
+      # correct whatever this key says; the key only starts a new, empty store when what the outputs
+      # are made from may have changed: the pins, the scripts that build them and the compilers'
+      # versions. It has no restore-keys, so a store never grows past one key's outputs.
       - name: Key the third-party store
         run: |
           compilers=$(mise exec -- sh -c 'zig version && cmake --version && gcc --version && g++ --version && c++ --version')
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MORK_BUILD }}/third-party
-          key: third-party-${{ env.THIRD_PARTY_COMPILERS }}-${{ hashFiles('client/deps.pin', 'client/vendor/luau_config.h', 'scripts/env.sh', 'scripts/deps.sh', 'scripts/vendor.sh', 'scripts/build.sh', 'scripts/ui-analyze.sh') }}
+          key: third-party-${{ env.THIRD_PARTY_COMPILERS }}-${{ hashFiles('client/deps.pin', 'client/vendor/luau_config.h', 'scripts/env.sh', 'scripts/deps.sh', 'scripts/embed.sh', 'scripts/vendor.sh', 'scripts/build.sh', 'scripts/ui-analyze.sh') }}
       - name: Check
         run: mise run check
       # MORK_CI holds the suite to its CI budget, which counts every step it runs but the

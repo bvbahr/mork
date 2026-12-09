@@ -14,6 +14,7 @@ typedef struct UiPool {
     /* TLSF's control structure, at the start of the region. */
     void *tlsf;
     size_t live;
+    size_t peak;
 } UiPool;
 
 /* False when the region is too small for the pool's own bookkeeping. */
@@ -29,6 +30,8 @@ void ui_pool_free(UiPool *pool, void *allocation);
 
 /* Bytes the pool's allocations hold now, rounded up as the pool rounds them. */
 size_t ui_pool_live(const UiPool *pool);
+/* The most they have held since the pool was made or last reset. */
+size_t ui_pool_peak(const UiPool *pool);
 
 /* The functions Luau and Dear ImGui allocate with, their user data the pool. */
 void *ui_pool_luau_alloc(void *pool, void *old, size_t old_bytes, size_t new_bytes);

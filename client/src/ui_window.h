@@ -67,15 +67,19 @@ void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const 
    `event`, which the rest of the client then leaves alone. */
 bool ui_window_event(UiWindow *ui, const sapp_event *event);
 
-/* Shows the visit, lays out this frame's UI and readies it to draw, outside any pass; returns what
+/* Shows the visit and begins this frame's Dear ImGui frame with the UI laid out in it; returns what
    the player asked for. Counts the main thread's CPU on it, and the script's on each frame it
    finished, in `core`'s timings. Once the window shows why the core did not start, `core` and
-   `visit` are nullptr. */
+   `visit` are nullptr. The frame stays open for the window's own text (screen_text.h) until
+   ui_window_flush. */
 UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit);
 /* Shows the known server in place of the screen of its changed key, or that screen again. */
 void ui_window_show_known_server(UiWindow *ui, bool shown);
 
-/* Draws the UI, inside the pass to the window. */
+/* Ends the frame ui_window_update began and readies it to draw, outside any pass. */
+void ui_window_flush(const UiWindow *ui);
+
+/* Draws the UI and the window's text, inside the pass to the window. */
 void ui_window_draw(const UiWindow *ui);
 
 /* Whether every click the command line asked for is made, and the UI shows the visit as it last
