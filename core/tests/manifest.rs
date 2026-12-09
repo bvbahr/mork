@@ -6,10 +6,11 @@ use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::manifest::{Drawn, KindFiles, Manifest};
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::{KindModel, SharedContent};
 
 fn manifest() -> Manifest {
-    let assets = mork_test_support::assets::unpacked();
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let started = Instant::now();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     println!("the manifest parsed in {:?}", started.elapsed());
@@ -21,7 +22,8 @@ fn manifest() -> Manifest {
 
 #[test]
 fn the_base_kinds_resolve_to_their_files_in_their_asset_pack() {
-    let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
+    let (assets, content) =
+        (mork_test_support::assets::unpacked(STAMP_FILE), mork_test_support::content::compiled("base"));
     let shared = SharedContent::load(&content).expect("the base shared content loads");
     let (actors, dolls) = (shared.actors(), shared.dolls());
     let files = manifest().kind_files(&assets, &shared).expect("every base kind is in the release");
@@ -46,7 +48,7 @@ fn the_base_kinds_resolve_to_their_files_in_their_asset_pack() {
 
 #[test]
 fn the_player_doll_resolves_to_its_rig_parts_and_motions() {
-    let assets = mork_test_support::assets::unpacked();
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let manifest = manifest();
     let model = KindModel::try_from("skelly.body/player".to_owned()).expect("<asset pack>/<name>");
     let Ok(Drawn::Doll(doll)) = manifest.resolve(&model) else {

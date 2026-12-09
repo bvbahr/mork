@@ -23,6 +23,7 @@ use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{Mat3, clamp};
 use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
 use mork_core::actors::rig::{Body, Humanoid, Pose, PoseClip, PoseRef};
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::KindModel;
 use serde_json::{Value, json};
 
@@ -273,7 +274,7 @@ fn walk_and_idle_are_reached_by_the_cases() {
 /// The doll `doll` of `asset_pack` from the unpacked release, posing `stance` as its idle, handed to `check`: the
 /// stance is the role map's only clip the cases read, so the configured map has its idle swapped.
 fn with_doll<T>(asset_pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> T {
-    let assets = mork_test_support::assets::unpacked();
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let model = KindModel::try_from(format!("{asset_pack}/{doll}")).expect("<asset pack>/<name>");
     let Ok(Drawn::Doll(entry)) = manifest.resolve(&model) else {

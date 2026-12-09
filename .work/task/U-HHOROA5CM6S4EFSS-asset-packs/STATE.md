@@ -64,6 +64,20 @@ Done on the branch, CI green; the lead merges it and takes the Harvest.
   is a `FullContent` decline. `declines.json`'s texts now say this (structural: content packs; full: game values or
   asset packs), and client-test.sh counts `structural 0 content 1`.
 
+## For the owner
+The decline texts (`content/local/declines.libsonnet`). A server whose asset packs differ from the client's now differs
+in the full digest only: asset packs are tuning. So `structural_content` no longer covers asset packs. What it does
+cover is block names, their order and whether they stop light, actor kind names, and worldgen's inputs. Those can
+change within the same named content packs, so naming the packs is not enough. The final wording is the owner's.
+
+On main:
+- structural_content: "This server's content packs or asset packs differ from yours, so its world could not be read correctly. Use the same game content as the server."
+- full_content: "This server's game values differ from yours. Use the same game content as the server."
+
+Proposed (on this branch):
+- structural_content: "This server's world is made of other blocks, creatures or terrain than yours, so your game could not read it correctly. Use the same game content as the server."
+- full_content: "This server's game values or asset packs differ from yours. Use the same game content as the server."
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -73,8 +87,8 @@ Done on the branch, CI green; the lead merges it and takes the Harvest.
 -->
 - [ ] decision: D-2SMYAVH65PNJUJ37, record fix (DESIGN.md "Proposed amendments"): replace "Until pack contents are
   hashed (slice 5c), the pack names stand in for them in the structural identity." with "Asset packs are tuning:
-  `assets.json` is `Identified` and not `Structural`, and its digests, the manifest's and each asset pack's archive's,
-  feed the full digest only." Add the ref `core/src/content/assets.rs#AssetsContent`.
+  `assets.json` is `Identified` and not `Structural`, and all of it, the release, the manifest's digest and each asset
+  pack's name and archive's digest, feeds the full digest only." Add the ref `core/src/content/assets.rs#AssetsContent`.
 - [ ] decision: D-SVTMN53MHEW7BS6X: replace "(identity.rs, world/hash.rs and content/{actors,assets,blocks,worldgen}.rs)"
   with "(identity.rs, world/hash.rs and content/{actors,blocks,worldgen}.rs)", and "`dolls.rs` is not a structural
   source (not `Structural`)." with "`dolls.rs` and `assets.rs` are not structural sources (neither is `Structural`;
@@ -93,8 +107,8 @@ Done on the branch, CI green; the lead merges it and takes the Harvest.
   `core/src/content/mod.rs#validate_sha256`. The stamp, a loader outside content, judges a folder against content by
   `Stamp::validate_against_assets`, under this record's names.
 - [ ] decision: milestone shared-world PLAN.md 5c: replace "and their contents are hashed into the identity in place of
-  their names." with "and their contents, by the archives' digests, are hashed into the full digest in place of their
-  names." (The own-install restatement waits on asset-source.)
+  their names." with "and their names, their archives' digests and the manifest's digest are hashed into the full
+  digest, the structural identity holding none of them." (The own-install restatement waits on asset-source.)
 
 ## Log
 - 2026-12-09 initialized

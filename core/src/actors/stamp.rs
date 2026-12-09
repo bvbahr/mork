@@ -2,7 +2,8 @@
 //! from: its layout, the manifest's digest and each asset pack's. Its format is defined here, once, for the
 //! tool that writes it and the content load that reads it. The load holds the folder to the content's
 //! `assets.json` through it, so a folder that lacks a wanted asset pack, or holds one or the manifest at
-//! another digest, fails the load by name before a file of it is read, without hashing the unpacked files:
+//! another digest, fails the load by name before the manifest or any asset file is read, without hashing the
+//! unpacked files:
 //! the archives' digests, which the tool verified, already say what they hold.
 
 use std::collections::BTreeMap;
@@ -104,6 +105,16 @@ mod tests {
     fn wanting(asset_packs: &[(&str, &str)]) -> AssetsContent {
         let Stamp { manifest, asset_packs } = stamp(asset_packs);
         AssetsContent { release: "v1".to_owned(), manifest, asset_packs }
+    }
+
+    /// The scripts cannot name `STAMP_FILE`, so their one spelling of it, `assets_needed`'s test for unpacked assets
+    /// (`scripts/env.sh`), is held to it here, and moves with it.
+    #[test]
+    fn the_scripts_look_for_the_stamp_by_its_name() {
+        let env = include_str!("../../../scripts/env.sh");
+        let looked_for = format!(r#"[ -f "$assets_dir/{STAMP_FILE}" ]"#);
+        assert!(env.contains(&looked_for), "scripts/env.sh looks for unpacked assets otherwise than {looked_for}");
+        assert_eq!(env.matches(STAMP_FILE).count(), 1, "scripts/env.sh spells the stamp's name once");
     }
 
     /// The text the asset tool wrote before the format moved into the core, so a folder unpacked then is kept.
