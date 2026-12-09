@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - agent (drive coder)
@@ -55,12 +55,14 @@ Done in execute; awaits the lead's merge and harvest.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-NBONQOCRU2UWE2FN, Consequences, its last sentence becomes: "The check is one, env.sh's display_needed, which the frame runs, ui-screen and the shot make before they stamp (task/shot-display), made again once the client has named what drew: env.sh's renderer_needed, in budget.sh's gate (budget_run_verdict, given the run's render path), refuses (exit 2) a drawn run on MORK_DISPLAY whose stamp's gpu line names a software renderer, before its void verdict and its client's failure, while a software run asked for by MORK_SOFTWARE_RENDER=1 without a display is not judged (task/renderer-check)." Its refs gain `scripts/env.sh#renderer_needed` and `scripts/budget.sh#budget_run_verdict`.
-- [ ] decision: D-I3IQ65MTM54VNXKW, Consequences, after "software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged" insert, before the full stop: "; a drawn run on MORK_DISPLAY whose client drew with a software renderer is refused (exit 2) at the verdict, before it is judged void (env.sh's renderer_needed, D-NBONQOCRU2UWE2FN)". Its refs gain `scripts/env.sh#renderer_needed`.
-- [ ] backlog: B-O3PMNQODPBSEHZOK, Notes, gains: "pitch.sh keeps no stamp, so it never reaches budget_run_verdict and env.sh's renderer_needed: on a MORK_DISPLAY whose GL is a software renderer it passes where doll-close is refused (task/renderer-check). When pitch gains display_needed, it also reaches the renderer check, through the gate rather than by a call of its own."
-- [ ] perf: none; the check reads one stamp line per drawn run, no measured run's numbers move.
+- [x] decision: D-NBONQOCRU2UWE2FN, Consequences, its last sentence becomes: "The check is one, env.sh's display_needed, which the frame runs, ui-screen and the shot make before they stamp (task/shot-display), made again once the client has named what drew: env.sh's renderer_needed, in budget.sh's gate (budget_run_verdict, given the run's render path), refuses (exit 2) a drawn run on MORK_DISPLAY whose stamp's gpu line names a software renderer, before its void verdict and its client's failure, while a software run asked for by MORK_SOFTWARE_RENDER=1 without a display is not judged (task/renderer-check)." Its refs gain `scripts/env.sh#renderer_needed` and `scripts/budget.sh#budget_run_verdict`.
+- [x] decision: D-I3IQ65MTM54VNXKW, Consequences, after "software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged" insert, before the full stop: "; a drawn run on MORK_DISPLAY whose client drew with a software renderer is refused (exit 2) at the verdict, before it is judged void (env.sh's renderer_needed, D-NBONQOCRU2UWE2FN)". Its refs gain `scripts/env.sh#renderer_needed`.
+- [x] backlog: B-O3PMNQODPBSEHZOK, Notes, gains: "pitch.sh keeps no stamp, so it never reaches budget_run_verdict and env.sh's renderer_needed: on a MORK_DISPLAY whose GL is a software renderer it passes where doll-close is refused (task/renderer-check). When pitch gains display_needed, it also reaches the renderer check, through the gate rather than by a call of its own."
+- [x] perf: none; the check reads one stamp line per drawn run, no measured run's numbers move.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 Fable review's S1-S3 and nits 1, 2, 4, 5 done; origin/main merged
+- 2026-12-09 harvested: D-NBON and D-I3IQ amended with refs; B-O3PM noted. perf: none, one stamp line read per drawn run
+- 2026-12-09 phase execute → finalize
