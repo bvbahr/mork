@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -53,7 +53,7 @@ CI on task/door-height; then the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: the worldgen pin claimed to span the first plot's building, but with its seed that plot had none, so no building rule was pinned; a pin's coverage holds only once a change it should catch is seen to move it.
+- [x] learning: the worldgen pin claimed to span the first plot's building, but with its seed that plot had none, so no building rule was pinned; a pin's coverage holds only once a change it should catch is seen to move it.
 
 ## Log
 - 2026-12-09 initialized
@@ -61,3 +61,4 @@ CI on task/door-height; then the lead's review and merge.
 - 2026-12-09 door height a shape number, 4 voxels; WORLDGEN_VERSION 2; the pin's box moved onto a building's door
 - 2026-12-09 CI 48225134523 failed check: the walk test used floats in the world module; moved to movement's tests
 - 2026-12-09 CI 48226098994 failed clippy manual_midpoint in the walk test; i32::midpoint
+- 2026-12-09 phase execute → finalize
