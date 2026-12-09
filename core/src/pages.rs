@@ -24,7 +24,7 @@ enum Copying {
 }
 
 pub struct PageList<'a> {
-    /// The pages drawn, in no order.
+    /// The live pages, in no order.
     live: Stack<'a, u32>,
     /// Where each page is in `live`, or `NOT_LIVE`.
     live_at: &'a mut [u32],

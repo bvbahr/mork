@@ -14,9 +14,11 @@
 
      window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes;
        gpu memory <bytes> bytes|unknown; view <resident>/<meshed>/<chunks> chunks at open, <resident>/<meshed>/<chunks>
-       at close, <pages> pages[; not whole at close][; short of <n> frames]
+       at close, <pages> live pages, <runs> runs drawn[; not whole at close][; short of <n> frames]
 
-   on one line. A view never whole within `longest_ms` of the camera's arrival closes it unopened:
+   on one line. The live pages are every mesh page the core holds, seen or not; the runs drawn are
+   the terrain renderer's own count for the window's last frame (terrain.h), the load it drew. A
+   view never whole within `longest_ms` of the camera's arrival closes it unopened:
      window: none, the view was not whole in <ms> ms; view <resident>/<meshed>/<chunks> chunks
    Its close ends the visit (window_main.c), and the scripts read a short or unopened window as a
    void run (scripts/frames.sh). */
@@ -66,10 +68,11 @@ bool measure_holds(const Measure *measure);
    this frame, whose interval since the last runs from outside the window. */
 bool measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns);
 
-/* As a frame ends: `at_viewpoint` when the camera holds the measured viewpoint, `view` the frame's.
-   True when an open window closed with this frame, after printing its `window:` line; the caller
-   then prints the figures it covers. A window that closes unopened prints its line and returns
+/* As a frame ends: `at_viewpoint` when the camera holds the measured viewpoint, `view` the frame's,
+   `runs_drawn` the terrain renderer's count of the runs it drew in it. True when an open window
+   closed with this frame, after printing its `window:` line; the caller then prints the figures it
+   covers. A window that closes unopened prints its line and returns
    false: it covers no figures, and the run's end prints the whole run's. */
-bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view);
+bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view, uint32_t runs_drawn);
 
 #endif

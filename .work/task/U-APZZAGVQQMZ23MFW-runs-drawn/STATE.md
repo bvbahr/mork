@@ -37,9 +37,13 @@ The view trial asks for the load actually drawn, but client/src/measure.c prints
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on task/runs-drawn; then the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1 (two labelled counts): `window:` now ends `<pages> live pages, <runs> runs drawn`, the runs being `TerrainRenderer.drawn_count` passed into `measure_frame_end` by window_main.c (the count its status text and shot line already print); no second count. measure.h's contract says what each is.
+- Criterion 2 (DESIGN.md): slice/limits DESIGN.md's view trial ("beside the live pages and the runs drawn"), the `window:` line (brought to the code's whole format, open and close counts and the void suffixes, citing measure.h) and the KPI table's "the load drawn" row name them as printed; no "pages drawn" left in it.
+- Criterion 3 (readers): the only parser is scripts/frames.sh, which reads `window: none` and the `; not whole at close` / `; short of` suffixes; both stay after the counts, so it follows unchanged. No trial driver exists yet (tools/harness is planned). The same misnomer in the core's docs is fixed: `MorkWorldStats.pages_live` ("Mesh pages drawn" → live), `PageList.live`, the replica test's message and world.rs's walk line ("mesh pages live").
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,7 +52,9 @@ The view trial asks for the load actually drawn, but client/src/measure.c prints
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: L-GD2FKL5WRNUN7H5R's title and D-CBCY4M2MH23FPM7A ("a count of pages drawn") name terrain's cost in "pages drawn"; the client now draws runs (D-ZNEPML7YU2PGJMU4) and the window reports `runs drawn`, so check whether those records' unit should read runs drawn, or say the pages were the unit when measured (the lead's records)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 window: reports live pages and runs drawn; limits DESIGN.md and the core's page docs follow

@@ -47,7 +47,7 @@ static bool view_whole(const MorkWorldStats *world)
         && world->view_distance_meshed >= world->view_distance_chunks;
 }
 
-static void print_window(const Measure *measure, uint64_t elapsed_ns, const MorkWorldStats *world)
+static void print_window(const Measure *measure, uint64_t elapsed_ns, const MorkWorldStats *world, uint32_t runs_drawn)
 {
     uint64_t cpu_ns = 0;
     bool cpu = measure->cpu_known && process_cpu_ns(&cpu_ns) && cpu_ns >= measure->cpu_ns;
@@ -74,9 +74,9 @@ static void print_window(const Measure *measure, uint64_t elapsed_ns, const Mork
         printf("gpu memory unknown; ");
     }
     printf("view %" PRIu32 "/%" PRIu32 "/%" PRIu32 " chunks at open, %" PRIu32 "/%" PRIu32 "/%" PRIu32
-           " at close, %" PRIu32 " pages",
+           " at close, %" PRIu32 " live pages, %" PRIu32 " runs drawn",
            measure->open_resident, measure->open_meshed, measure->open_chunks, world->view_distance_resident,
-           world->view_distance_meshed, world->view_distance_chunks, world->pages_live);
+           world->view_distance_meshed, world->view_distance_chunks, world->pages_live, runs_drawn);
     if (!view_whole(world)) {
         printf("; not whole at close");
     }
@@ -87,7 +87,7 @@ static void print_window(const Measure *measure, uint64_t elapsed_ns, const Mork
     fflush(stdout);
 }
 
-bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view)
+bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view, uint32_t runs_drawn)
 {
     if (!measure_holds(measure) || measure->stage == MEASURE_OPENING) {
         return false;
@@ -101,7 +101,7 @@ bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view
         if (!full && elapsed < (uint64_t)measure->limits.longest_ms * NANOS_PER_MILLI) {
             return false;
         }
-        print_window(measure, elapsed, world);
+        print_window(measure, elapsed, world, runs_drawn);
         measure->stage = MEASURE_CLOSED;
         return true;
     }
