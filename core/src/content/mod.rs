@@ -105,7 +105,7 @@ pub fn between<T: Copy + PartialOrd + std::fmt::Display>(
     if (least..=most).contains(&value) { Ok(()) } else { Err(format!("{name} {value} is outside {least}..={most}")) }
 }
 
-/// Fails with the reason when `value` is outside `1..=most`: a count that must be some and is bounded.
+/// Fails with the reason when `value` is outside `1..=most`: `between` from 1, whether a count or a measure.
 pub fn within<T: Copy + PartialOrd + std::fmt::Display + From<u8>>(
     name: &str,
     value: T,
@@ -114,8 +114,8 @@ pub fn within<T: Copy + PartialOrd + std::fmt::Display + From<u8>>(
     between(name, value, T::from(1), most)
 }
 
-/// Fails with the reason when `value` is outside `least..`: `between` with no upper end, for a count
-/// that must be some and that nothing bounds.
+/// Fails with the reason when `value` is outside `least..`: `between` with no upper end, whether a count or a
+/// measure. Nothing that is unbounded takes its type's maximum as `between`'s or `within`'s `most`.
 pub fn at_least<T: Copy + PartialOrd + std::fmt::Display>(name: &str, value: T, least: T) -> Result<(), String> {
     if value >= least { Ok(()) } else { Err(format!("{name} {value} is outside {least}..")) }
 }

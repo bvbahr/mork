@@ -85,8 +85,7 @@ impl PitchContent {
 
 impl PitchSharesContent {
     fn validate(&self) -> Result<(), String> {
-        // Each share is at least 1 and they make the whole, so no more bones than the whole has shares.
-        within("share_percent", self.share_percent.len(), PITCH_SHARES_PERCENT as usize)?;
+        at_least("share_percent", self.share_percent.len(), 1)?;
         for (bone, &share) in &self.share_percent {
             within(&format!("share_percent.{bone}"), share, PITCH_SHARES_PERCENT)?;
         }
@@ -320,7 +319,7 @@ mod tests {
     fn each_direction_s_pitch_shares_are_each_some_and_make_the_whole() {
         for direction in ["up", "down"] {
             for (shares, key) in [
-                (json!({}), "share_percent 0 is outside 1..=100"),
+                (json!({}), "share_percent 0 is outside 1.."),
                 (json!({"spine": 0, "neck": 60, "head": 40}), "share_percent.spine"),
                 (json!({"spine": 101}), "share_percent.spine"),
                 (json!({"spine": 30, "neck": 30, "head": 30}), "adds up to 90"),
@@ -331,6 +330,19 @@ mod tests {
                 let error = DollsContent::parse(&value.to_string()).expect_err("not shares of the whole");
                 assert!(error.contains(&format!("pitch.{direction}.")) && error.contains(key), "{error}");
             }
+            let shared = |shares: serde_json::Value| {
+                let mut value = dolls();
+                value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = shares;
+                DollsContent::parse(&value.to_string()).map(|_| ())
+            };
+            let refused = |why: &str| Err(format!("doll kind test:player: pitch.{direction}.{why}"));
+            assert_eq!(shared(json!({})), refused("share_percent 0 is outside 1.."));
+            // The total bounds the bones: each takes at least 1 of the 100, so a 101st takes more than the whole.
+            let many: serde_json::Map<_, _> = (0..=PITCH_SHARES_PERCENT).map(|n| (format!("b{n}"), json!(1))).collect();
+            assert_eq!(
+                shared(json!(many)),
+                refused(&format!("share_percent adds up to {}, not 100", PITCH_SHARES_PERCENT + 1))
+            );
             let mut value = dolls();
             value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = json!({"head": 100});
             assert!(DollsContent::parse(&value.to_string()).is_ok());
