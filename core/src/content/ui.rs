@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{Content, ContentError, Local, between, within};
+use super::{Content, ContentError, LocalFile, between, within};
 
 /// The largest UI script the client takes: the client holds its text, and compiles it once.
 pub const MORK_UI_SCRIPT_BYTES: usize = 64 * 1024;
@@ -128,10 +128,9 @@ fn validate_script_path(script: &str) -> Result<(), String> {
     Ok(())
 }
 
-impl Local for UiContent {}
-
 impl Content for UiContent {
     const FILE: &'static str = "ui.json";
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         validate_script_path(&self.script)?;
@@ -149,6 +148,7 @@ impl Content for UiContent {
 
 #[cfg(test)]
 mod tests {
+    use super::super::parse;
     use super::super::tests_support::base;
     use super::*;
 
@@ -158,7 +158,7 @@ mod tests {
         let naming = |script: &str| {
             let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["script"] = script.into();
-            UiContent::parse(&values.to_string())
+            parse::<UiContent>(&values.to_string())
         };
         assert!(naming("ui/base.luau").is_ok());
         let outside = "script \"../ui/base.luau\" is not a .luau file inside the content folder";
@@ -176,7 +176,7 @@ mod tests {
         let sized = |text_px: u32| {
             let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
             values["look"]["text_px"] = text_px.into();
-            UiContent::parse(&values.to_string())
+            parse::<UiContent>(&values.to_string())
         };
         assert!(sized(MIN_UI_TEXT_PX).is_ok());
         assert!(sized(MAX_UI_TEXT_PX).is_ok());

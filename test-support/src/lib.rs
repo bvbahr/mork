@@ -12,7 +12,7 @@
 //!
 //! `Scratch` is a folder a test writes into and that is removed after it.
 //!
-//! `sources` reads the workspace's Rust sources, for the tests that hold which file defines what.
+//! `sources` reads the workspace's Rust sources as Rust, for the tests that hold which files a digest of source covers.
 
 // An allocator is unsafe by its trait's contract; it only counts, and hands every call to the system's.
 #![allow(unsafe_code)]

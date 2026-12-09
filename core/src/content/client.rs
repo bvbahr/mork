@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, ServerWorldContent,
+    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, ServerWorldContent,
     at_least, between, chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::replica::MorkViewDistance;
@@ -286,10 +286,9 @@ pub struct ClientContent {
     pub pump: MorkPumpLimits,
 }
 
-impl Local for ClientContent {}
-
 impl Content for ClientContent {
     const FILE: &'static str = "client.json";
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
@@ -363,6 +362,7 @@ impl ClientContent {
 #[cfg(test)]
 mod tests {
     use super::super::tests_support::base;
+    use super::super::{Local, parse};
     use super::*;
     use crate::world::coords::WORLD_HEIGHT_METRES;
 
@@ -370,7 +370,7 @@ mod tests {
     /// down.
     fn client_with(width: u32, centre: &str, view_distance: (u32, u32), spare: u32) -> Result<ClientContent, String> {
         let (horizontal, vertical) = view_distance;
-        ClientContent::parse(&format!(
+        parse::<ClientContent>(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},

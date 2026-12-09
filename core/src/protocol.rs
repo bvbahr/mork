@@ -1520,23 +1520,15 @@ mod tests {
     }
 
     /// A shared file's schema, or how it is identified, read otherwise by two builds is content one
-    /// of them misreads; so every file that declares one is a protocol source.
+    /// of them misreads; so the protocol sources are the layout's own files, the one load, the
+    /// identity, and every file that declares a shared file's schema (`impl Identified`), and no
+    /// other.
     #[test]
-    fn every_shared_files_schema_is_a_protocol_source() {
-        use mork_test_support::sources::{rust_files, without_test_items};
+    fn the_protocol_sources_are_the_layout_the_one_load_and_every_shared_files_schema() {
+        use mork_test_support::sources::{agree, rust_files};
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let declaring: Vec<_> = rust_files(&src)
-            .into_iter()
-            .map(|path| (std::fs::read_to_string(&path).expect("a source reads"), path))
-            // Outside the tests, which may quote what they look for, as these do.
-            .filter(|(text, _)| {
-                let code = without_test_items(text);
-                code.contains("impl Identified for ") || code.contains("impl Structural for ")
-            })
-            .collect();
-        assert_eq!(declaring.len(), 5, "the shared files' sources");
-        for (text, path) in declaring {
-            assert!(PROTOCOL_SOURCES.contains(&text.as_bytes()), "{} is not a protocol source", path.display());
-        }
+        let layout =
+            ["protocol.rs", "world/codec.rs", "world/hash.rs", "world/sky.rs", "content/shared.rs", "identity.rs"];
+        assert_eq!(agree(&PROTOCOL_SOURCES, &rust_files(&src), &layout, &["Identified"]), Ok(()));
     }
 }

@@ -10,7 +10,10 @@
 
 use std::path::Path;
 
-use super::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, WorldgenContent};
+use super::{
+    ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, Identified, WorldgenContent,
+    parse,
+};
 use crate::world::block::MorkBlockTable;
 use crate::world::worldgen::MorkWorldgen;
 
@@ -28,6 +31,7 @@ const FILES: [&str; 5] =
 
 /// The content a server and its clients share, one field per `Identified` file, every rule between
 /// them held. Made only by the one load, so whatever holds one holds content that was judged whole.
+/// A type is `Identified` only as one of its fields (`in_load!` below).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharedContent {
     pub(crate) blocks: BlocksContent,
@@ -39,8 +43,16 @@ pub struct SharedContent {
     pub(crate) payload: Vec<u8>,
 }
 
+in_load!(SharedContent {
+    blocks: BlocksContent,
+    worldgen: WorldgenContent,
+    actors: ActorsContent,
+    assets: AssetsContent,
+    dolls: DollsContent,
+});
+
 /// The next shared file of the payload's `rest`, parsed and validated, its errors named by its file.
-fn next<T: Content>(rest: &mut &[u8]) -> Result<T, ContentError> {
+fn next<T: Identified>(rest: &mut &[u8]) -> Result<T, ContentError> {
     let invalid = |why: String| ContentError::Invalid(format!("{}: {why}", T::FILE));
     let (length, after) =
         rest.split_first_chunk::<LENGTH_BYTES>().ok_or_else(|| invalid("the payload ends before its length".into()))?;
@@ -50,7 +62,7 @@ fn next<T: Content>(rest: &mut &[u8]) -> Result<T, ContentError> {
     };
     *rest = after;
     let text = std::str::from_utf8(text).map_err(|error| invalid(error.to_string()))?;
-    T::parse(text).map_err(invalid)
+    parse(text).map_err(invalid)
 }
 
 impl SharedContent {

@@ -5,7 +5,9 @@ use super::{
     Airborne, ClipName, DollContent, DollsContent, MAX_FADE_MS, MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND,
     MAX_LOWER_BODY_YAW_LIMIT_DEGREES, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap, RoleMapFields,
 };
-use crate::content::{ActorsContent, Content, MAX_ACTOR_KINDS, at_least, between, validate_entry_key, within};
+use crate::content::{
+    ActorsContent, Content, MAX_ACTOR_KINDS, SharedFile, at_least, between, validate_entry_key, within,
+};
 
 impl PitchContent {
     fn validate(&self) -> Result<(), String> {
@@ -44,6 +46,7 @@ impl DollContent {
 
 impl Content for DollsContent {
     const FILE: &'static str = "dolls.json";
+    type Kind = SharedFile;
 
     fn validate(&self) -> Result<(), String> {
         between("kinds", self.kinds.len(), 0, MAX_ACTOR_KINDS)?;

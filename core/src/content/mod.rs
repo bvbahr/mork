@@ -9,6 +9,20 @@ use serde::de::DeserializeOwned;
 
 use crate::identity::IdentityHasher;
 
+/// Writes the field witness (`InLoad`) of each field of a load that holds a content file:
+/// `in_load!(Load { field: Type, .. })`.
+macro_rules! in_load {
+    ($load:ty { $($field:ident: $type:ty),+ $(,)? }) => {
+        $(impl $crate::content::InLoad for $type {
+            type Load = $load;
+
+            fn field(load: &$load, _: $crate::content::sealed::Token) -> &Self {
+                &load.$field
+            }
+        })+
+    };
+}
+
 mod actors;
 mod assets;
 mod blocks;
@@ -63,42 +77,128 @@ impl std::fmt::Display for ContentError {
 
 impl std::error::Error for ContentError {}
 
-/// A content file: its name in the content folder, and what makes its values possible. Unknown
-/// fields are errors, so a misspelt value is never a silent default. Every content file is either
-/// `Local` or `Identified`, and is read as its kind says: a local file alone, a shared one only
-/// through the one load (`SharedContent`).
+/// A content file: its name in the content folder, which load reads it, and what makes its values
+/// possible. Unknown fields are errors, so a misspelt value is never a silent default.
+///
+/// The compiler holds every content file to exactly one load: its `Kind` is `LocalFile` or
+/// `SharedFile`, either only of a type that is a field of that load (`Local`, `Identified`). A file
+/// of no kind, of a kind but no load's field, or of both kinds does not compile, as these say (the
+/// suite's doc tests, each held to its error):
+///
+/// ```compile_fail,E0046
+/// # use mork_core::content::Content;
+/// #[derive(serde::Deserialize)]
+/// struct OfNoKind;
+/// impl Content for OfNoKind {
+///     const FILE: &'static str = "of_no_kind.json";
+///     fn validate(&self) -> Result<(), String> { Ok(()) }
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// # use mork_core::content::{Content, LocalFile};
+/// #[derive(serde::Deserialize)]
+/// struct OfNoLoad;
+/// impl Content for OfNoLoad {
+///     const FILE: &'static str = "of_no_load.json";
+///     type Kind = LocalFile;
+///     fn validate(&self) -> Result<(), String> { Ok(()) }
+/// }
+/// ```
+///
+/// ```compile_fail,E0271
+/// # use mork_core::content::{Content, Identified, LocalFile};
+/// # use mork_core::identity::IdentityHasher;
+/// #[derive(serde::Deserialize)]
+/// struct OfBoth;
+/// impl Content for OfBoth {
+///     const FILE: &'static str = "of_both.json";
+///     type Kind = LocalFile;
+///     fn validate(&self) -> Result<(), String> { Ok(()) }
+/// }
+/// impl Identified for OfBoth {
+///     fn feed_tunable(&self, _: &mut IdentityHasher) {}
+/// }
+/// ```
 pub trait Content: DeserializeOwned {
     const FILE: &'static str;
 
+    /// Which load reads it.
+    type Kind: FileKind<Self>;
+
     /// Fails with the reason when a value is outside what the code can run.
     fn validate(&self) -> Result<(), String>;
+}
 
-    fn parse(text: &str) -> Result<Self, String> {
-        let content: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
-        content.validate()?;
-        Ok(content)
-    }
+/// The kinds of content file, one per load; no other is.
+pub trait FileKind<T>: sealed::Sealed {}
+
+/// A local file, read alone by the peer whose load holds it (`Local`).
+pub enum LocalFile {}
+
+/// A shared file, read only through the one load (`Identified`).
+pub enum SharedFile {}
+
+impl<T: Local> FileKind<T> for LocalFile {}
+
+impl<T: Identified> FileKind<T> for SharedFile {}
+
+/// A content file as the field of the load that holds it, which `Local` and `Identified` require, so
+/// a file is of a kind only as a field of that kind's load. Written by `in_load!` beside each load.
+/// Its argument only the content module can make, so a witness is a proof for the compiler and no
+/// second way to read a field: a load's fields are read as fields, or through its accessors.
+pub trait InLoad {
+    type Load;
+
+    fn field(load: &Self::Load, _: sealed::Token) -> &Self;
+}
+
+/// What only the content module names.
+mod sealed {
+    /// The kinds of file there are (`FileKind`).
+    pub trait Sealed {}
+
+    /// The loads that hold local files (`Local`): `ServerLocal`, `ClientLocal` and `ClientUi`.
+    pub trait PeerLoad {}
+
+    /// The argument of a field witness (`InLoad`).
+    pub struct Token;
+
+    impl Sealed for super::LocalFile {}
+
+    impl Sealed for super::SharedFile {}
+}
+
+/// Parses `text` as a `T` and validates it: what a load does with a file's text. A shared file is
+/// parsed by the one load alone, outside the content module nothing can.
+fn parse<T: Content>(text: &str) -> Result<T, String> {
+    let content: T = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    content.validate()?;
+    Ok(content)
 }
 
 /// Content that belongs to the machine or the process that reads it: how many threads to run, how
 /// long to wait, what words to show. Peers differ in it without disagreeing about the world, so it
-/// enters neither identity, and each file is read alone. Every one is held by `ServerLocal` or
-/// `ClientLocal`, which hold it to the shared content (a source test says every one is).
-pub trait Local: Content {
+/// enters neither identity, and each file is read alone. Every one is a field of a peer's load
+/// (`ServerLocal`, `ClientLocal`, `ClientUi`), which holds it to the shared content where a rule
+/// says so: a `LocalFile` that is no such field is not `Local`, and so does not compile.
+pub trait Local: Content<Kind = LocalFile> + InLoad<Load: sealed::PeerLoad> {
     fn load(folder: &Path) -> Result<Self, ContentError> {
         let path = folder.join(Self::FILE);
         let text = std::fs::read_to_string(&path)
             .map_err(|error| ContentError::Unreadable(format!("{}: {error}", path.display())))?;
-        Self::parse(&text).map_err(|error| ContentError::Invalid(format!("{}: {error}", path.display())))
+        parse(&text).map_err(|error| ContentError::Invalid(format!("{}: {error}", path.display())))
     }
 }
 
+impl<T: Content<Kind = LocalFile> + InLoad<Load: sealed::PeerLoad>> Local for T {}
+
 /// Content a server and its clients must share, because a world depends on it: a field of
-/// `SharedContent`, read only through its one load, which feeds every value to the full digest
-/// (D-2SMYAVH65PNJUJ37; source tests say both). Each feed destructures its type without `..`, so a
-/// field added to it does not compile until it is declared structural or tunable (or, by being left
-/// out of both, said to be of no concern to a peer).
-pub trait Identified: Content {
+/// `SharedContent` (`InLoad`), read only through its one load, which feeds every value to
+/// the full digest (D-2SMYAVH65PNJUJ37). Each feed destructures its type without `..`, so a field
+/// added to it does not compile until it is declared structural or tunable (or, by being left out of
+/// both, said to be of no concern to a peer).
+pub trait Identified: Content<Kind = SharedFile> + InLoad<Load = SharedContent> {
     /// Feeds every value a peer must share that `Structural::feed_structural` does not.
     fn feed_tunable(&self, into: &mut IdentityHasher);
 }

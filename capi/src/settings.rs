@@ -6,8 +6,8 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    BlocksContent, ClientLocal, ContentError, Local, MS_PER_SECOND, MorkHabitus, MorkPumpLimits, MorkRemoteEasing,
-    SharedContent, StartFailure, UiContent, UiLookContent, ViewContent,
+    BlocksContent, ClientLocal, ClientUi, ContentError, MS_PER_SECOND, MorkHabitus, MorkPumpLimits, MorkRemoteEasing,
+    SharedContent, StartFailure, UiLookContent, ViewContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::Decline;
@@ -316,7 +316,7 @@ impl MorkSettings {
     }
 
     fn from_content(local: &ClientLocal, shared: &SharedContent) -> Self {
-        let ClientLocal { client: content, view, declines, start_failures, ui: _, place_block, actor_kind } = local;
+        let ClientLocal { client: content, view, declines, start_failures, place_block, actor_kind } = local;
         let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
         for decline in Decline::all() {
             decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
@@ -409,10 +409,9 @@ impl MorkUiLook {
 }
 
 impl MorkUiSettings {
-    /// The settings and the script's text.
+    /// The settings and the script's text, through the client's UI load.
     pub fn load(folder: &Path) -> Result<(Self, Vec<u8>), ContentError> {
-        let content = UiContent::load(folder)?;
-        let source = content.script_source(folder)?;
+        let ClientUi { ui: content, script: source } = ClientUi::load(folder)?;
         let kib = |kib: u32| u64::from(kib) * 1024;
         let ms = |ms: u32| u64::from(ms) * 1_000_000;
         let mut script_name = [0; MORK_UI_SCRIPT_NAME_BYTES];

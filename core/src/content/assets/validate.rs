@@ -1,9 +1,10 @@
 use super::AssetsContent;
 use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS};
-use crate::content::{Content, between, is_plain};
+use crate::content::{Content, SharedFile, between, is_plain};
 
 impl Content for AssetsContent {
     const FILE: &'static str = "assets.json";
+    type Kind = SharedFile;
 
     fn validate(&self) -> Result<(), String> {
         validate_release(&self.release)?;

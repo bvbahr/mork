@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::{
-    Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, STEP_REACH_CHUNKS, between, chunks_in_reach,
+    Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, STEP_REACH_CHUNKS, between, chunks_in_reach,
     columns_lighting, reach_chunks, within,
 };
 use crate::protocol::MAX_DIGESTS;
@@ -263,10 +263,9 @@ pub struct ServerContent {
     pub players: ServerPlayersContent,
 }
 
-impl Local for ServerContent {}
-
 impl Content for ServerContent {
     const FILE: &'static str = "server.json";
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
@@ -337,6 +336,7 @@ impl Content for ServerContent {
 #[cfg(test)]
 mod tests {
     use super::super::tests_support::base;
+    use super::super::{Local, parse};
     use super::*;
     use crate::world::coords::CHUNK_EDGE_METRES;
 
@@ -358,7 +358,7 @@ mod tests {
     const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4, "keep_character_after_s": 600}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
-        ServerContent::parse(&format!(
+        parse::<ServerContent>(&format!(
             r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, {capacity}, {world}, {PLAYERS}}}"#
         ))
     }
@@ -404,8 +404,10 @@ mod tests {
         assert!(server(100_000, 5000, &fine).is_err());
         assert!(server(20, MIN_IDLE_TIMEOUT_MS - 1, &fine).is_err());
         assert!(server(20, MAX_IDLE_TIMEOUT_MS + 1, &fine).is_err());
-        assert!(ServerContent::parse("{}").is_err());
-        assert!(ServerContent::parse(r#"{"tick_hz": 20, "port": 1, "threads": 0, "idle_timeout_ms": 5000}"#).is_err());
+        assert!(parse::<ServerContent>("{}").is_err());
+        assert!(
+            parse::<ServerContent>(r#"{"tick_hz": 20, "port": 1, "threads": 0, "idle_timeout_ms": 5000}"#).is_err()
+        );
     }
 
     #[test]
@@ -490,7 +492,7 @@ mod tests {
                 r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}}}"#,
                 world(1, 1, 1, 1)
             );
-            ServerContent::parse(&json).is_ok()
+            parse::<ServerContent>(&json).is_ok()
         };
         assert!(parses(MIN_JOIN_PATIENCE_MS) && parses(MAX_JOIN_PATIENCE_MS));
         assert!(!parses(MIN_JOIN_PATIENCE_MS - 1) && !parses(MAX_JOIN_PATIENCE_MS + 1));
@@ -505,7 +507,7 @@ mod tests {
                 r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
-            ServerContent::parse(&json).is_ok()
+            parse::<ServerContent>(&json).is_ok()
         };
         assert!(keeping(0) && keeping(MAX_KEEP_CHARACTER_AFTER_S));
         assert!(!keeping(MAX_KEEP_CHARACTER_AFTER_S + 1));
@@ -520,7 +522,7 @@ mod tests {
                 r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
-            ServerContent::parse(&json).map(drop)
+            parse::<ServerContent>(&json).map(drop)
         };
         // Two seats: the second is one spacing from the first.
         assert!(spawning(0).is_ok() && spawning(MAX_SPAWN_VOXELS).is_ok() && spawning(-MAX_SPAWN_VOXELS).is_ok());

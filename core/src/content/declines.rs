@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, named_text, validate_player_text};
+use super::{Content, LocalFile, named_text, validate_player_text};
 use crate::protocol::Decline;
 
 /// `declines.json`: what a player is told for each way a join is declined, so the words are
@@ -35,10 +35,9 @@ impl DeclineContent {
     }
 }
 
-impl Local for DeclineContent {}
-
 impl Content for DeclineContent {
     const FILE: &'static str = "declines.json";
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         Decline::all().into_iter().try_for_each(|decline| {
@@ -50,7 +49,7 @@ impl Content for DeclineContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::MORK_TEXT_BYTES;
+    use super::super::{MORK_TEXT_BYTES, parse};
     use super::*;
 
     #[test]
@@ -95,7 +94,7 @@ mod tests {
         assert_eq!(full.validate(), Err(empty));
         let keyed: serde_json::Map<String, serde_json::Value> =
             Decline::all().into_iter().map(|decline| (full.named_text(decline).0.to_owned(), "x".into())).collect();
-        let parsed = DeclineContent::parse(&serde_json::Value::Object(keyed).to_string());
+        let parsed = parse::<DeclineContent>(&serde_json::Value::Object(keyed).to_string());
         assert!(parsed.is_ok(), "each name is its key in declines.json: {parsed:?}");
     }
 }
