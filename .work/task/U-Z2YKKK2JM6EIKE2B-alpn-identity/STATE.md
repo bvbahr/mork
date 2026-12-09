@@ -41,12 +41,14 @@ The ALPN (mork/handshake2) is a hand counter, moved whenever the layout of Hello
 
 
 ## Next
-Push task/alpn-identity, run ci.yml on it and record the run in Evidence; merge origin/main in once batch30 lands.
+Merge origin/main in once batch30 lands; then the lead reviews and finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: Notes weigh (a), (a'), (b) and (c). scratchpad alpn-merge (old test's shape): two handshake3 bumps, Hello changed on one branch and the Announce prefix on the other, merge with exit 0. scratchpad alpn-merge-pin.sh (new shape): the same bumps conflict on the pin line, exit 1.
 - Criterion 2: core/src/protocol.rs: ALPN's doc says it is a counter raised with the value its test pins; the test asserts (ALPN, fold) on one line, value 5_653_851_168_094_881_314. Local: cargo test -p mork-core --lib protocol:: 23 passed. Mutations seen to move the pin: Hello's digest written big-endian, MORK_BUILD_ID_BYTES 20 to 21: both fail the test (L-6DHJHC7BSF6ZVBJG).
+- Criterion 3: CI 48250810522 (ci.yml, linux and windows) green on task/alpn-identity at 0ae89074.
+- Criterion 4: Harvest holds the decision, the replacement text for D-HH3NYQT5LVTDT3SP and D-4Y4EBIKXBMFBDA77, the addition to L-QX5IJODVWULNBLJC and the perf line; B-WVOK6WUD2TFPMURT was consumed into this unit.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
