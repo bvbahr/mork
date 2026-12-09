@@ -101,7 +101,8 @@ The lead's merge (beside task/timing-names' C API call), after CI on the review'
 - Wine: `client-test.sh windows` at 545348f5 on rob1, all eight scenarios ok, "ok: APPDATA named in more than ASCII"
   among them (/tmp/claude-1001/s/201058435993/scratchpad/U-26MHDZWWAFDPCR3T-wine.log). Run with WINEDEBUG=-all:
   this host's wine wrapper prints a wine32 hint otherwise, which fails the digest scenario's exact-output check.
-- CI run 48233198027 at 545348f5: linux (check and test) and windows green.
+- CI run 48233198027 at 545348f5: linux (check and test) and windows green; after the review's fixes, run
+  48234722672 at 8becb250 green on both.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
