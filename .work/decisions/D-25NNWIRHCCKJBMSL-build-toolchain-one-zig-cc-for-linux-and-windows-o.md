@@ -13,6 +13,7 @@ refs:
   - scripts/build.sh
   - scripts/vendor.sh
   - scripts/deps.sh
+  - scripts/embed.sh
   - scripts/zig-cc.sh
   - scripts/header.sh
   - scripts/glibc-floor.sh

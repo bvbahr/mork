@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
@@ -28,7 +29,7 @@ Out: a font a mod chooses (a backlog candidate); the headless client, which draw
 - task/play-in-eyes and task/doll-proportions touch client/src/window_main.c too: the change there is kept to draw_text, draw_crosshair and the frame's order around the text, apart from the camera code.
 
 ## Next
-The owner's check in play (criterion 4), on a demo built from this branch: whether 18 px reads, and whether the light text wants a shadow where it crosses the pale sky and terrain.
+Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.md, What to judge): whether 18 px Intel One Mono reads, and whether the light text wants a shadow where it crosses pale sky and terrain. Then finalize (the perf line: measured at the milestone's measure) and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,9 +46,9 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: a font a mod chooses: a TTF in content, read through the core and handed to the client, in place of the embedded one, with the glyph set it draws, which the client bakes before the first frame as it bakes its own (client/src/ui_render.c, UI_GLYPHS) and the draw heap's floor is measured against
-- [ ] learning: Intel One Mono's repository keeps its release fonts in its tree beside 38 MiB of UFO sources, so client/deps.pin names the files it needs and scripts/deps.sh fetches them sparse, without the other blobs
-- [ ] record: D-25NNWIRHCCKJBMSL's refs gain scripts/embed.sh, which writes the font as a C source into the third-party store for the build
+- [x] backlog: a font a mod chooses: a TTF in content, read through the core and handed to the client, in place of the embedded one, with the glyph set it draws, which the client bakes before the first frame as it bakes its own (client/src/ui_render.c, UI_GLYPHS) and the draw heap's floor is measured against
+- [x] learning: Intel One Mono's repository keeps its release fonts in its tree beside 38 MiB of UFO sources, so client/deps.pin names the files it needs and scripts/deps.sh fetches them sparse, without the other blobs
+- [x] record: D-25NNWIRHCCKJBMSL's refs gain scripts/embed.sh, which writes the font as a C source into the third-party store for the build
 - [ ] perf: the text is ImGui's now: its glyphs are baked once into the atlas and each frame adds a few hundred quads to the UI's draw list, against debugtext's own pass; ImGui's Render moved from the Ui timing into the Draw timing with the text. Not measured on rob1 yet; the gap is that measurement at the milestone's measure
 
 ## Log
