@@ -14,12 +14,19 @@ final-status-level = "slow"
 # stuck where nothing gives up, and ending it names it instead of leaving it to the job's timeout.
 slow-timeout = { period = "10s", terminate-after = 12 }
 
-# The world scenarios hold most of the run's test time, and the roof's are the longest of them,
-# paced by the desk's requests a tick. Started first, they run beside the short tests rather than
-# after them, which would leave the run waiting on them alone at its end. The first override that
-# matches a test sets its priority.
+# The tests a run names slow, past the period above, are started first, then the rest of the world
+# scenarios, which hold most of the run's test time: started early, they run beside the short tests
+# rather than after them, which would leave the run waiting on them alone at its end (CI
+# 48284089517: the view distance walked, the allocation and the doll tests started last and were
+# its tail). A test that a run names slow and is not listed here joins the list. The first
+# override that matches a test sets its priority.
 [[profile.default.overrides]]
-filter = "binary(world) & test(/^roof::/)"
+filter = """
+(binary(world) & (test(/^roof::/) | test(/^dig::eight_players_building/) | test(/^eight_walking_players/) \
+  | test(/^a_join_among_seven/) | test(/^the_client_view_distance_walked/))) \
+| (binary(allocation) & (test(/^steady_ticks_allocate/) | test(/^a_leave_and_a_join/))) \
+| (binary(doll) & test(/^a_watcher_derives_the_walkers_doll/))
+"""
 priority = 20
 
 [[profile.default.overrides]]
