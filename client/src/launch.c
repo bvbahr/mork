@@ -7,6 +7,7 @@
 
 #include "platform.h"
 #include "report.h"
+#include "walk.h"
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
@@ -62,6 +63,26 @@ static bool u32_flag(int argc, char **argv, int *i, uint32_t *out)
         return false;
     }
     *out = (uint32_t)number;
+    return true;
+}
+
+static bool pitch_flag(int argc, char **argv, int *i, float *out)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    /* Narrowed before it is held to the bound, a float, so that the bound itself is a pitch it takes. */
+    float turns = (float)strtod(text, &end);
+    if (errno != 0 || end == text || *end != '\0' || !(turns >= -WALK_PITCH_LIMIT_TURNS && turns <= WALK_PITCH_LIMIT_TURNS)) {
+        fprintf(stderr, "%s needs turns from %g to %g, not '%s'\n", flag, -(double)WALK_PITCH_LIMIT_TURNS,
+                (double)WALK_PITCH_LIMIT_TURNS, text);
+        return false;
+    }
+    *out = turns;
     return true;
 }
 
@@ -139,6 +160,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
         } else if (strcmp(argv[i], "--crash-test") == 0) {
             options->crash_test = true;
+        } else if (strcmp(argv[i], "--pitch") == 0) {
+            if (!pitch_flag(argc, argv, &i, &options->pitch_turns)) {
+                return false;
+            }
+            options->pitch_given = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -150,7 +176,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
-                        "[--actors N] ADDRESS\n",
+                        "[--pitch TURNS (headless)] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }

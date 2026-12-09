@@ -1,11 +1,11 @@
-//! The layers that go on a base pose: idle oscillators, the ground fit, action overlays, head yaw.
+//! The layers that go on a base pose: idle oscillators, the ground fit, action overlays, head yaw, bends.
 
 use std::f64::consts::PI;
 
 use super::arena::{Arena, Full};
 use super::math::{IDENTITY, Mat3, Vec3, clamp, euler_to_mat, mul_mm, rot_axis, rot_x, rot_y, rot_z, transpose};
 use super::pose::{BoneXform, forward_kinematics};
-use super::rig::{Body, Oscillator, OverlayClip, Pose};
+use super::rig::{Body, Joint, Oscillator, OverlayClip, Pose};
 
 /// How far the ground fit's smooth minimum may undershoot: metres, times ln of the near-tied corners.
 pub const GROUND_SMOOTHING: f64 = 0.006;
@@ -147,6 +147,18 @@ fn joint_rotation(frame: &Mat3, angles: Vec3) -> Mat3 {
     mul_mm(frame, &mul_mm(&mul_mm(&rot_z(angles[2]), &mul_mm(&rot_y(angles[1]), &rot_x(angles[0]))), &transpose(frame)))
 }
 
+/// `rotation` held to the limits of `joint`, where the bone is a framed joint.
+fn held(joint: Option<&Joint>, rotation: Mat3) -> Mat3 {
+    let Some(joint) = joint else { return rotation };
+    let [flex, twist, abduct] = joint_angles(&joint.frame, &rotation);
+    let held = [
+        clamp(flex, joint.flex[0], joint.flex[1]),
+        clamp(twist, joint.twist[0], joint.twist[1]),
+        clamp(abduct, joint.abduct[0], joint.abduct[1]),
+    ];
+    joint_rotation(&joint.frame, held)
+}
+
 /// Turns the head `yaw` radians about its own y, innermost, held to its limits where it is a framed joint.
 pub fn apply_head_yaw(body: &Body<'_>, pose: &mut Pose<'_>, yaw: f64) {
     if yaw == 0.0 {
@@ -154,16 +166,19 @@ pub fn apply_head_yaw(body: &Body<'_>, pose: &mut Pose<'_>, yaw: f64) {
     }
     let head = body.head;
     let turned = mul_mm(&pose.rot[head], &rot_y(yaw * 180.0 / PI));
-    pose.rot[head] = match &body.bones[head].joint {
-        None => turned,
-        Some(joint) => {
-            let [flex, twist, abduct] = joint_angles(&joint.frame, &turned);
-            let held = [
-                clamp(flex, joint.flex[0], joint.flex[1]),
-                clamp(twist, joint.twist[0], joint.twist[1]),
-                clamp(abduct, joint.abduct[0], joint.abduct[1]),
-            ];
-            joint_rotation(&joint.frame, held)
-        }
-    };
+    pose.rot[head] = held(body.bones[head].joint.as_ref(), turned);
+}
+
+/// Bends the framed joint `bone` `radians` up, innermost (down when negative), held to its limits. A rig's flex
+/// is forward, so up is against it. The limits hold in flex, twist, abduct order, which a bone that twists last
+/// (`DollRig::pronates`) does not keep, so the doll's loading refuses to bend one. The pose bent is taken to be
+/// within the limits already, as the clips' authored poses are: the limits hold the bent pose, so a clip past them
+/// would be pulled back to them by any bend at all.
+pub fn apply_bend(body: &Body<'_>, pose: &mut Pose<'_>, bone: usize, radians: f64) {
+    if radians == 0.0 {
+        return;
+    }
+    let joint = body.bones[bone].joint.as_ref().expect("a bent bone is a framed joint");
+    let bend = joint_rotation(&joint.frame, [-radians * 180.0 / PI, 0.0, 0.0]);
+    pose.rot[bone] = held(Some(joint), mul_mm(&pose.rot[bone], &bend));
 }

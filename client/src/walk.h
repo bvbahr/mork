@@ -9,6 +9,10 @@
    tick, as the server expects, and no more. Turning and looking up and down are on keys too, so
    that they need nothing of the window but key events. */
 
+/* The steepest pitch the player may have, in turns either way: short of straight up or down, where
+   the camera would have no way up left. */
+constexpr float WALK_PITCH_LIMIT_TURNS = 0.24f;
+
 typedef enum {
     WALK_FORWARD,
     WALK_BACK,
@@ -16,8 +20,8 @@ typedef enum {
     WALK_RIGHT,
     WALK_TURN_LEFT,
     WALK_TURN_RIGHT,
-    WALK_LOOK_UP,
-    WALK_LOOK_DOWN,
+    WALK_PITCH_UP,
+    WALK_PITCH_DOWN,
     WALK_JUMP,
     WALK_KEYS
 } WalkKey;
@@ -26,8 +30,8 @@ typedef struct Walk {
     bool held[WALK_KEYS];
     /* The facing, in turns from +z toward +x. */
     float turns;
-    /* How far above level the player looks, in turns. It moves no one, so the server hears of it
-       only in a build's look. */
+    /* How far above level the player looks, in turns. It moves no one; the server hears of it with
+       every input, so that others see the player look up and down. */
     float pitch_turns;
     /* How fast the keys turn the player, in turns a second; from the content. */
     float turn_rate;
@@ -40,8 +44,8 @@ typedef struct Walk {
 
 void walk_key(Walk *walk, WalkKey key, bool down);
 
-/* Looks `turns` above level, as near straight up or down as the player may. */
-void walk_look(Walk *walk, float turns);
+/* Sets the pitch to `turns` above level, held within `WALK_PITCH_LIMIT_TURNS`. */
+void walk_pitch(Walk *walk, float turns);
 
 /* How far above level the player looks, in radians. */
 float walk_pitch_radians(const Walk *walk);

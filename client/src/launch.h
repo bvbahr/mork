@@ -52,6 +52,11 @@ typedef struct Options {
     uint64_t seed;
     /* The headless client crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
+    /* The headless client's pitch, in turns above level (below when negative), which it tells the
+       server every tick of the visit so that others see its player look up or down: the scenarios
+       play a pitched player with it. Without `pitch_given` it tells the server nothing. */
+    float pitch_turns;
+    bool pitch_given;
     /* The unpacked skelly-assets the actors are loaded from. */
     const char *assets_dir;
     /* Actors the session holds and the windowed client draws, when given, in place of the content's. */

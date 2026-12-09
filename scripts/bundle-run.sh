@@ -6,8 +6,8 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench frame frame-unsynced crowd doll-close dig ui-screen shot client-test world"
-# doll-close is evidence of the doll's assembly and gait, not a measurement.
+runs="bench frame frame-unsynced crowd doll-close pitch dig ui-screen shot client-test world"
+# doll-close and pitch are evidence of the doll's assembly, gait and pitch, not measurements.
 measurements="bench frame frame-unsynced crowd dig ui-screen shot world"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
@@ -39,6 +39,7 @@ case "$run" in
     frame-unsynced) script=frame-unsynced.sh ;;
     crowd) script=crowd.sh ;;
     doll-close) no_arguments "$@"; script=doll-close.sh ;;
+    pitch) no_arguments "$@"; script=pitch.sh ;;
     dig) script=dig.sh ;;
     ui-screen) script=ui-screen.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;

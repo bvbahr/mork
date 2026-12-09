@@ -160,6 +160,7 @@ mod tests {
             velocity: [1.0, -9.0, 0.0],
             grounded: true,
             yaw: 0x4000,
+            pitch: 0,
         }
     }
 

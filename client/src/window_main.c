@@ -245,7 +245,7 @@ static const struct {
     { SAPP_KEYCODE_W, WALK_FORWARD },      { SAPP_KEYCODE_S, WALK_BACK },
     { SAPP_KEYCODE_A, WALK_LEFT },         { SAPP_KEYCODE_D, WALK_RIGHT },
     { SAPP_KEYCODE_LEFT, WALK_TURN_LEFT }, { SAPP_KEYCODE_RIGHT, WALK_TURN_RIGHT },
-    { SAPP_KEYCODE_UP, WALK_LOOK_UP },     { SAPP_KEYCODE_DOWN, WALK_LOOK_DOWN },
+    { SAPP_KEYCODE_UP, WALK_PITCH_UP },    { SAPP_KEYCODE_DOWN, WALK_PITCH_DOWN },
     { SAPP_KEYCODE_SPACE, WALK_JUMP },
 };
 
@@ -612,6 +612,11 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(2);
     }
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
+        exit(2);
+    }
+    /* The window's player pitches by its keys, so a pitch given on the command line would be lost. */
+    if (app.options.pitch_given) {
+        fprintf(stderr, "--pitch is the headless client's\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);

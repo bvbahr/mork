@@ -91,6 +91,7 @@ const NOBODY: ActorWire = ActorWire {
         velocity: [0.0; 3],
         grounded: false,
         yaw: 0,
+        pitch: 0,
     },
 };
 

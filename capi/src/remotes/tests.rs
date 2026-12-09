@@ -1,5 +1,5 @@
 //! Stateful replicas through the same receive/advance/table path the client uses: two replicas fed the same
-//! snapshot stream derive the same doll state, input and palette every frame.
+//! snapshot stream derive the same doll state, input and palette every frame, the pitch's bend among them.
 
 use super::*;
 use mork_core::actors::arena::OwnedBlock;
@@ -8,6 +8,7 @@ use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Figure;
 use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent};
+use mork_core::movement::{MAX_PITCH, pitch_radians};
 use mork_core::protocol::{ActorsHeader, actors_in, encode_actors};
 
 const OWN: u16 = 99;
@@ -69,19 +70,19 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
         let own = ActorWire { id: OWN, incarnation: 0, kind, state: ActorState::default() };
         let mut state = ActorState { position: CAMERA, ..ActorState::default() };
         let stream = [
-            ([0.0, 0.0, 0.0], true, 0),
-            ([0.0, 0.0, 1.5], true, 0),
-            ([0.0, 0.0, 5.0], true, 0),
-            ([3.0, 4.0, 0.0], false, 16384),
-            ([3.0, 0.0, 0.0], false, 16384),
-            ([3.0, -4.0, 0.0], false, 16384),
-            ([0.0, 0.0, -2.0], true, 0),
-            ([2.0, 0.0, 0.5], true, 0),
-            ([0.0, 0.0, 0.0], true, 32768),
+            ([0.0, 0.0, 0.0], true, 0, 0),
+            ([0.0, 0.0, 1.5], true, 0, 4000),
+            ([0.0, 0.0, 5.0], true, 0, MAX_PITCH),
+            ([3.0, 4.0, 0.0], false, 16384, 2000),
+            ([3.0, 0.0, 0.0], false, 16384, -6000),
+            ([3.0, -4.0, 0.0], false, 16384, -MAX_PITCH),
+            ([0.0, 0.0, -2.0], true, 0, -1),
+            ([2.0, 0.0, 0.5], true, 0, 9000),
+            ([0.0, 0.0, 0.0], true, 32768, 0),
         ];
-        let (mut airborne, mut turned) = (false, false);
-        for (tick, (velocity, grounded, yaw)) in (0u64..).zip(stream) {
-            state = ActorState { velocity, grounded, yaw, ..state };
+        let (mut airborne, mut turned, mut pitched) = (false, false, false);
+        for (tick, (velocity, grounded, yaw, pitch)) in (0u64..).zip(stream) {
+            state = ActorState { velocity, grounded, yaw, pitch, ..state };
             let remote = ActorWire { id: 1, incarnation: 0, kind, state };
             let bytes = snapshot(tick, &[own, remote]);
             assert_eq!(receive(&mut left, rigs, a, &bytes), Some(own.state));
@@ -106,11 +107,16 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 let FigureInput::Doll(doll) = &ai.figure else { panic!("a doll's input") };
                 airborne |= doll.airborne > 0.0;
                 turned |= doll.lower_body_turn != 0.0;
+                assert_eq!(doll.pitch, f64::from(pitch_radians(pitch)), "the pitch heard at tick {tick}");
+                pitched |= doll.pitch != 0.0;
                 assert_eq!(left.entries[0].told, right.entries[0].told);
             }
             state.position = state.position.moved(velocity.map(|v| v * 0.05)).expect("short step");
         }
-        assert!(airborne && turned, "the stream reaches the airborne fade and the lower-body turn");
+        assert!(
+            airborne && turned && pitched,
+            "the stream reaches the airborne fade, the lower-body turn and the pitch"
+        );
     });
 }
 

@@ -8,12 +8,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, RIG_REVISION, RoleMap};
+use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, PitchShare, RIG_REVISION, RoleMap};
 use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
-use mork_core::content::{ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel};
+use mork_core::content::{
+    ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel, PitchSharesContent,
+};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -293,6 +295,43 @@ fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn(
     assert_names(&with("head", 60), &files.rig, "lower_body.counter_bone head: not a child of the rig's root");
     assert_names(&with("pelvis", 60), &files.rig, "not a child of the rig's root");
     assert_names(&with("spine", 85), &files.rig, "short of lower_body.yaw_limit_degrees 85");
+}
+
+#[test]
+fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
+    fn named(doll: &Doll<'_>, shares: &[PitchShare]) -> Vec<(String, f64)> {
+        shares.iter().map(|share| (doll.rig.body.names[share.bone].to_owned(), share.share)).collect()
+    }
+    let files = files();
+    let base = fixtures::player_doll();
+    let (up, down) = load_with(&files, &base, |doll| (named(&doll, doll.pitch.up), named(&doll, doll.pitch.down)))
+        .expect("the base doll loads");
+    let expected = |content: &PitchSharesContent| {
+        content
+            .share_percent
+            .iter()
+            .map(|(bone, &percent)| (bone.clone(), f64::from(percent) / 100.0))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((up, down), (expected(&base.pitch.up), expected(&base.pitch.down)));
+    let with = |direction: &str, bone: &str| {
+        let mut doll_content = base.clone();
+        let shares = if direction == "up" { &mut doll_content.pitch.up } else { &mut doll_content.pitch.down };
+        shares.share_percent = [(bone.to_owned(), 100)].into();
+        load_with(&files, &doll_content, |_| ()).expect_err("refused")
+    };
+    for direction in ["up", "down"] {
+        assert_names(
+            &with(direction, "tail"),
+            &files.rig,
+            &format!("pitch.{direction}.share_percent.tail: no bone of the rig"),
+        );
+        assert_names(
+            &with(direction, "forearm.L"),
+            &files.rig,
+            &format!("pitch.{direction}.share_percent.forearm.L: twists last"),
+        );
+    }
 }
 
 #[test]

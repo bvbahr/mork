@@ -1,7 +1,7 @@
 //! Presentation motion derived from replicated movement, independent of a figure's clip choices.
 //! Facing and travel are distinct: a player can strafe or retreat without turning its whole body.
 
-use crate::movement::{ActorState, heading_radians};
+use crate::movement::{ActorState, heading_radians, pitch_radians};
 
 /// The instantaneous support state. Landing transitions belong to the figure's playback state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub struct Motion {
     pub velocity: [f32; 3],
     /// Radians about +y, from +z toward +x, independent of the velocity.
     pub heading: f32,
+    /// Radians above level the actor looks, at most a quarter turn either way; level for the crowd.
+    pub pitch: f32,
     pub grounded: bool,
     /// The mob crowd's aggravated stance; player movement does not imply aggression.
     pub chasing: bool,
@@ -25,7 +27,13 @@ pub struct Motion {
 
 impl Motion {
     pub fn from_state(state: &ActorState) -> Self {
-        Self { velocity: state.velocity, heading: heading_radians(state.yaw), grounded: state.grounded, chasing: false }
+        Self {
+            velocity: state.velocity,
+            heading: heading_radians(state.yaw),
+            pitch: pitch_radians(state.pitch),
+            grounded: state.grounded,
+            chasing: false,
+        }
     }
 
     /// The scripted crowd's forward-only motion, not the replicated-player path.
@@ -34,11 +42,13 @@ impl Motion {
             return None;
         }
         let (sin, cos) = heading.sin_cos();
-        Some(Self { velocity: [speed * sin, 0.0, speed * cos], heading, grounded: true, chasing })
+        Some(Self { velocity: [speed * sin, 0.0, speed * cos], heading, pitch: 0.0, grounded: true, chasing })
     }
 
     pub fn is_valid(self) -> bool {
-        self.heading.is_finite() && self.velocity.iter().all(|value| value.is_finite())
+        self.heading.is_finite()
+            && self.pitch.abs() <= std::f32::consts::FRAC_PI_2
+            && self.velocity.iter().all(|value| value.is_finite())
     }
 
     pub fn speed(self) -> f64 {
@@ -60,6 +70,7 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movement::MAX_PITCH;
 
     #[test]
     fn replicated_motion_keeps_travel_separate_from_facing() {
@@ -69,6 +80,18 @@ mod tests {
             assert_eq!(motion.heading, 0.0);
             assert!(!motion.chasing);
         }
+    }
+
+    #[test]
+    fn replicated_motion_carries_the_pitch_and_the_crowd_looks_level() {
+        let up = Motion::from_state(&ActorState { pitch: MAX_PITCH, ..ActorState::default() });
+        assert_eq!(up.pitch, std::f32::consts::FRAC_PI_2);
+        assert!(up.is_valid());
+        let down = Motion::from_state(&ActorState { pitch: -MAX_PITCH / 2, ..ActorState::default() });
+        assert_eq!(down.pitch, -std::f32::consts::FRAC_PI_4);
+        assert_eq!(Motion::walking(1.0, 0.0, false).expect("valid crowd input").pitch, 0.0);
+        assert!(!Motion { pitch: f32::NAN, ..up }.is_valid());
+        assert!(!Motion { pitch: 2.0, ..up }.is_valid());
     }
 
     #[test]

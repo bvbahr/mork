@@ -1,6 +1,6 @@
 # What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, ui-screen.sh), sourced
 # after env.sh: one visit in the windowed client against a local server, judged under D-NBONQOCRU2UWE2FN's gates
-# and reported under the run's stamp.
+# and reported under the run's stamp. pitch.sh, which judges no frames, shoots its visit with the same frames_shoot.
 #
 # frames_run <name> <ticks> <synced|unsynced> [client arguments...]
 #
@@ -74,6 +74,33 @@ frames_p50() {
         "$frames_client_log"
 }
 
+# frames_shoot <name> <seconds> [client arguments...]: one visit in the windowed client, ended within
+# <seconds>, which shoots its last frame to <name>.png in the run folder and every viewpoint of its content
+# into <name>-viewpoints there, emptied first, logging to <name>-client.log (frames_client_log). The client
+# draws the actors from the unpacked asset packs, which must be there. Returns the client's status.
+frames_shoot() {
+    frames_client_log=$run_dir/$1-client.log
+    frames_viewpoints=$run_dir/$1-viewpoints
+    frames_shoot_seconds=$2
+    frames_shoot_last=$run_dir/$1.png
+    shift 2
+    [ -f "$assets_dir/.unpacked" ] \
+        || { echo "no unpacked assets in $assets_dir; mise run test unpacks them" >&2; exit 1; }
+    rm -rf -- "$frames_viewpoints"
+    mkdir -p "$frames_viewpoints"
+    window_client "$frames_client_log" "$frames_shoot_seconds" --ui-clicks trust --shot "$frames_shoot_last" \
+        --viewpoint-shots "$frames_viewpoints" "$@"
+}
+
+# frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
+# each while its session was held: the actors are placed by the session's pump, which a shot after the
+# session ended would not show.
+frames_held() {
+    grep -q '^shot: viewpoint ' "$frames_client_log" || frames_fail "the client shot no viewpoint"
+    ! grep -q '^shot: viewpoint .*, session ended$' "$frames_client_log" \
+        || frames_fail "a viewpoint was shot after the session ended, its actors placed about an earlier eye"
+}
+
 frames_run() {
     frames_name=$1 frames_ticks=$2 frames_sync=$3
     shift 3
@@ -81,8 +108,6 @@ frames_run() {
         echo "$frames_name measures the GPU: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
         exit 2
     fi
-    [ -f "$assets_dir/.unpacked" ] \
-        || { echo "$frames_name: no unpacked assets in $assets_dir; mise run test unpacks them" >&2; exit 1; }
     mkdir -p "$run_dir"
     cd "$here"
     frames_stamp=$run_dir/$frames_name.stamp
@@ -91,7 +116,6 @@ frames_run() {
     frames_guard=$((frames_guard_base_seconds + frames_ticks))
     server_start "$run_dir/$frames_name-server.log" "$frames_guard"
 
-    frames_client_log=$run_dir/$frames_name-client.log
     case "$frames_sync" in
         synced) unset vblank_mode ;;
         # Mesa's switch for the wait on the screen's refresh.
@@ -100,12 +124,8 @@ frames_run() {
     esac
     # The visit ends in a shot, which is what makes the windowed client quit on its own, once its
     # camera has flown content's viewpoints and shot each of them.
-    frames_viewpoints=$run_dir/$frames_name-viewpoints
-    rm -rf -- "$frames_viewpoints"
-    mkdir -p "$frames_viewpoints"
     frames_status=0
-    window_client "$frames_client_log" "$frames_guard" --ui-clicks trust --ticks "$frames_ticks" --shot "$run_dir/$frames_name.png" \
-        --viewpoint-shots "$frames_viewpoints" "$@" "$address" || frames_status=$?
+    frames_shoot "$frames_name" "$frames_guard" --ticks "$frames_ticks" "$@" "$address" || frames_status=$?
     if [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
