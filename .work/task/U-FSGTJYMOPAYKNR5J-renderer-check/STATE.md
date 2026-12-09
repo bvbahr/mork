@@ -21,7 +21,7 @@ In: the renderer check in env.sh, its one call in budget.sh's gate, frames.sh's 
 Out: the compositor judgement and the gate's other rules (task/measure-gate's); the stamp's format.
 
 ## Context & constraints
-Built on task/measure-gate's gate (budget_run_wait, budget_run_verdict, budget_run_measures), merged into local main (a725e8a8) and not yet on origin/main, so the branch starts there.
+Built on task/measure-gate's gate (budget_run_wait, budget_run_verdict, budget_run_measures), on main since a725e8a8, which the branch starts from.
 
 ### Origin
 Promoted from backlog: B-LUZWIX56M2TJTF5F A shot or ui-screen on a display that draws in software passes as a measurement
@@ -45,6 +45,7 @@ Done in execute; awaits the lead's merge and harvest.
 - Criterion 3: stamp-test.sh, for shot and ui-screen: llvmpipe on :0 refused (exit 2, says "<run> drew with a software renderer on X display :0"), also measured on a loaded host (2, not void); Radeon on :0 counts (control); software asked for by name (no display, MORK_SOFTWARE_RENDER=1, llvmpipe) exits 0 and prints nothing. A frame run, llvmpipe on :0, loaded, client failed: exit 2. Mutants bite: renderer_needed always passing fails 13 checks (refusals read 0 or 3); renderer_needed judging runs without a display fails the 6 software checks.
 - Criterion 4: `flock -s rob1.lock mise x -- scripts/stamp-test.sh` exit 0 (25 s); shellcheck -x --source-path=SCRIPTDIR over the changed executable scripts clean.
 - CI 48272383967 on c5d7645b green: linux (check, shellcheck, stamp-test, suite) and windows
+- Review fixes: doll-close drawn by llvmpipe on :0 refused (2), off any display passes (0); a softpipe shot on :0 refused. The review's suggested '! printf | grep -Eq || return 0' inverts the check (! negates the pipeline): stamp-test failed 49 checks on it, so the line is the plain 'printf | grep -Eq || return 0'. stamp-test exit 0 locally after the fix; shellcheck clean.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,9 +55,11 @@ Done in execute; awaits the lead's merge and harvest.
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: D-NBONQOCRU2UWE2FN, Consequences, its last sentence becomes: "The check is one, env.sh's display_needed, which the frame runs, ui-screen and the shot make before they stamp (task/shot-display), made again once the client has named what drew: env.sh's renderer_needed, in budget.sh's gate (budget_run_verdict, given the run's render path), refuses (exit 2) a drawn run on MORK_DISPLAY whose stamp's gpu line names a software renderer, before its void verdict and its client's failure, while a software run asked for by MORK_SOFTWARE_RENDER=1 without a display is not judged (task/renderer-check)." Its refs gain `scripts/env.sh#renderer_needed` and `scripts/budget.sh#budget_run_verdict`.
-- [ ] decision: D-I3IQ65MTM54VNXKW, Consequences, in "software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged" append after "display_needed": ", while a run drawn in software on a named display is refused at the verdict, env.sh's renderer_needed". Its refs gain `scripts/env.sh#renderer_needed`.
+- [ ] decision: D-I3IQ65MTM54VNXKW, Consequences, after "software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged" insert, before the full stop: "; a drawn run on MORK_DISPLAY whose client drew with a software renderer is refused (exit 2) at the verdict, before it is judged void (env.sh's renderer_needed, D-NBONQOCRU2UWE2FN)". Its refs gain `scripts/env.sh#renderer_needed`.
+- [ ] backlog: B-O3PMNQODPBSEHZOK, Notes, gains: "pitch.sh keeps no stamp, so it never reaches budget_run_verdict and env.sh's renderer_needed: on a MORK_DISPLAY whose GL is a software renderer it passes where doll-close is refused (task/renderer-check). When pitch gains display_needed, it also reaches the renderer check, through the gate rather than by a call of its own."
 - [ ] perf: none; the check reads one stamp line per drawn run, no measured run's numbers move.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 Fable review's S1-S3 and nits 1, 2, 4, 5 done; origin/main merged

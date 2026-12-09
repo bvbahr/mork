@@ -501,6 +501,10 @@ for drawn in shot ui-screen; do
         "$software"
     [ ! -s "$work/out" ] || { echo "stamp-test: a software $drawn asked for by name was judged:" >&2; cat "$work/out" >&2; failed=1; }
 done
+# Every software renderer of the list is refused, not llvmpipe alone.
+{ without "$work/counts.stamp" '^gpu '; echo 'gpu vendor Mesa | renderer softpipe | version 3.3 (Core Profile) Mesa 25.0.7-2+deb13u1'; } \
+    > "$work/softpipe.stamp"
+run_judged refused "a shot on a named display whose GL is softpipe" shot "$work/softpipe.stamp" none "" :0 "" "$uncomposited"
 # Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs,
 # ui-screen and the shot.
 for script in frames.sh ui-screen.sh play.sh; do
@@ -612,6 +616,12 @@ frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
     "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-close ""
 frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \
     "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-close ""
+# Evidence drawn by llvmpipe is refused on a named display as a measurement is, and is not off one,
+# where a software renderer is what was asked for.
+frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$work/llvmpipe.stamp" \
+    "$work/frames-held.log" 0 "doll-close drew with a software renderer on X display :0" doll-close
+frames_judged 0 "an evidence frame run drawn by llvmpipe off any display" "$work/llvmpipe.stamp" \
+    "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked

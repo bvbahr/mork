@@ -317,7 +317,7 @@ software_renderers='llvmpipe|softpipe|swrast'
 # anything else judges the run.
 renderer_needed() {
     [ -n "${MORK_DISPLAY:-}" ] || return 0
-    printf '%s\n' "$2" | grep -Eqv "$software_renderers" && return 0
+    printf '%s\n' "$2" | grep -Eq "$software_renderers" || return 0
     echo "$1 drew with a software renderer on X display $MORK_DISPLAY ($2): give it a display whose GL is the GPU's, or MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY for a software run" >&2
     exit 2
 }
