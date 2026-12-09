@@ -1,5 +1,5 @@
 use super::WorldgenContent;
-use crate::content::{Content, PeerShared, between, validate_entry_key};
+use crate::content::{Content, PeerShared, validate_entry_key, within};
 use crate::world::worldgen::MORK_MAX_WALLS;
 
 impl Content for WorldgenContent {
@@ -10,7 +10,7 @@ impl Content for WorldgenContent {
         for (role, name) in self.roles.single() {
             validate_entry_key(&format!("worldgen role {role}'s block"), name)?;
         }
-        between("roles.walls", self.roles.walls.len(), 1, MORK_MAX_WALLS)?;
+        within("roles.walls", self.roles.walls.len(), MORK_MAX_WALLS)?;
         self.roles.walls.iter().try_for_each(|name| validate_entry_key("worldgen role walls' block", name))?;
         self.shape.validate().map_err(|why| format!("shape.{why}"))
     }

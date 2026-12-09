@@ -37,9 +37,11 @@ const SPEC: MorkSessionSpec =
 const TICK_HZ: u32 = 30;
 /// A generation thread's job, on its CPU (`generation_work`): a chunk generated and hashed for an
 /// answer or loaded for the sim, or an edited chunk encoded for an answer. It runs beside the tick,
-/// so only its sum with the tick's work has to fit the period; the value, set on wall time, holds
-/// for the CPU, which is never more and leaves out the waits the scenario's own clients cause
-/// (L-2F3F3OPZ7SQ2PKS6). Judged on Linux; Windows counts this clock per scheduler tick
+/// on a thread of its own, so the limit bounds a job's CPU apart from the tick's budget; the one
+/// deadline a job has, a load's, is held by the sim (`load_overruns`, `assert_tick_budget`). The
+/// value, set on wall time, holds for the CPU, which is never more and leaves out the waits the
+/// scenario's own clients cause (L-2F3F3OPZ7SQ2PKS6), and is re-judged on the reference machine
+/// (B-34HS2RYG4D2XUCKU). Judged on Linux; Windows counts this clock per scheduler tick
 /// (D-NBONQOCRU2UWE2FN).
 const GENERATION_WORK_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_millis(100) } else { Duration::from_millis(8) };

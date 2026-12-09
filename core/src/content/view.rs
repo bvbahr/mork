@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, MAX_WINDOW_EDGE, WindowContent, between, within};
+use super::{Content, Local, MAX_WINDOW_EDGE, WindowContent, at_least, between, within};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::world::coords::WORLD_HEIGHT_METRES;
 use crate::world::light::MAX_LIGHT;
@@ -193,7 +193,7 @@ impl Content for ViewContent {
         between("actor_light.sky_below", actor.sky_below, 0.0, 1.0)?;
         between("actor_light.sky_above", actor.sky_above, 0.0, 1.0)?;
         let viewpoints = &self.camera.viewpoints;
-        between("camera.viewpoints", viewpoints.len(), 1, MORK_MAX_VIEWPOINTS)?;
+        within("camera.viewpoints", viewpoints.len(), MORK_MAX_VIEWPOINTS)?;
         let mut aims = Vec::with_capacity(viewpoints.len());
         for (at, viewpoint) in viewpoints.iter().enumerate() {
             if let Some(measure) = viewpoint.measure {
@@ -203,7 +203,7 @@ impl Content for ViewContent {
                         viewpoint.name
                     ));
                 }
-                between("measure.least_frames", measure.least_frames, LEAST_MEASURED_FRAMES, u32::MAX)?;
+                at_least("measure.least_frames", measure.least_frames, LEAST_MEASURED_FRAMES)?;
                 within("measure.window_ms", measure.window_ms, measure.longest_ms)?;
                 let held = measure.warmup_ms.saturating_add(measure.longest_ms.saturating_mul(2));
                 within("measure.warmup_ms plus twice measure.longest_ms", held, MAX_MEASURE_MS)?;

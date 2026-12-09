@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, between,
+    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, at_least, between,
     chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::replica::MorkViewDistance;
@@ -189,8 +189,8 @@ impl MorkRemoteEasing {
     /// Fails with the reason when a value is outside what content allows, for the core to hold what
     /// a client hands it to the same bounds as the content it came from.
     pub fn validate(&self) -> Result<(), String> {
-        between("blend_per_s", self.blend_per_s, 1, MAX_REMOTE_BLEND_PER_S)?;
-        between("carry_ms", self.carry_ms, 1, MAX_REMOTE_CARRY_MS)
+        within("blend_per_s", self.blend_per_s, MAX_REMOTE_BLEND_PER_S)?;
+        within("carry_ms", self.carry_ms, MAX_REMOTE_CARRY_MS)
     }
 }
 
@@ -291,7 +291,7 @@ impl Content for ClientContent {
             self.world.resident_chunks(),
             MAX_SLOTS - 1,
         )?;
-        between("world.spare_slots", self.world.spare_slots, 1, MAX_SLOTS - self.world.resident_chunks())?;
+        within("world.spare_slots", self.world.spare_slots, MAX_SLOTS - self.world.resident_chunks())?;
         within("the columns the view distance is lit from", self.world.columns(), MAX_SLOTS)?;
         for pages in self.world.mesh_pages_per_column {
             within("world.mesh_pages_per_column", pages, MAX_MESH_PAGES)?;
@@ -308,8 +308,8 @@ impl Content for ClientContent {
         }
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
-        within("visit.ticks", self.visit.ticks, u32::MAX)?;
-        within("visit.timeout_ms", self.visit.timeout_ms, u32::MAX)?;
+        at_least("visit.ticks", self.visit.ticks, 1)?;
+        at_least("visit.timeout_ms", self.visit.timeout_ms, 1)?;
         if !view_distance.in_world_from(self.visit.centre) {
             return Err(format!(
                 "the view distance of {} m by {} m around visit.centre {:?} reaches out of the world",
