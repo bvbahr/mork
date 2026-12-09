@@ -38,7 +38,8 @@ cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 run_dir=$out/run
 # The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
-# The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
+# The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content
+# holds $content_root.lock across a run, as mork-assets holds $assets_dir.lock across an unpack.
 content_root=$out/content
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
@@ -109,6 +110,22 @@ harness() {
     else
         MORK_ROOT=$here "$(variant_dir linux)/mork-harness" "$@"
     fi
+}
+
+# Two builds of one checkout never run at once: its variants share the cargo tree, the header and the
+# server's and world-test's identities, and each build clears its variant's folder and identities as
+# it starts. build.sh holds build_lock exclusively across a build, and bundle.sh across its read of
+# what the build made, so a second waits for the first. A run that reads a build (the suite, play,
+# the measured runs) holds nothing: a build of the same checkout under it clears what it reads, and
+# a build between deploy's build and its bundle is refused by `harness stamp built`, not waited for.
+# Builds of other checkouts share only the third-party store, which needs no lock (store_put).
+# build_lock_take <who>: takes it on descriptor 8, saying on stderr under <who> that it waits; it is
+# let go when the script and what it started end.
+build_lock=$out/build.lock
+build_lock_take() {
+    mkdir -p "$out"
+    exec 8>> "$build_lock"
+    flock -x -n 8 || { echo "$1: waiting for another build of this checkout to finish" >&2; flock -x 8; }
 }
 
 # The one way a Windows binary runs on Linux: under wine, as a command line that timeout can run.
@@ -188,6 +205,21 @@ server_start() {
     echo "the server did not start" >&2
     cat "$1" >&2
     exit 1
+}
+
+# server_end <client status>: ends the server server_start started (server_pid) before the run's
+# stamp ends, as its CPU time counts in the run's own only once it has ended, and sets server_status.
+# After a client that passed, it waits for the server, and server_status is the server's; a client
+# that failed leaves it waiting on its session, so it is stopped, and server_status is 0, the client's
+# failure being the run's.
+server_end() {
+    server_status=0
+    if [ "$1" -eq 0 ]; then
+        wait "$server_pid" || server_status=$?
+    else
+        kill "$server_pid" 2> /dev/null || true
+        wait "$server_pid" || true
+    fi
 }
 
 # server_data <log>: the folder the server logging to <log> keeps its key in, beside the log, so that

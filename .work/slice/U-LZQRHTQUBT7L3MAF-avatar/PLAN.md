@@ -4,14 +4,14 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
 
 ## Steps
 - [x] 0 datagram: the datagram ceiling from the transport (merged 2fc2d07)
-- [x] 1 doll-load: U-M3P4GC6S3AP4HBLA delivered; manifest/rig/eye/clip loading and approved typed content integrated in 3acf095, CI 48126996103 green. Twist-last limits follow-up done by task/twist-order (U-OIVVKOGYSKKOVNUL; each joint reads and builds its turns in its own order, decision D-GNKQZ3VRTUWMPDFC); startup gap remains in task 2 and B-PYQWHCN7EXOY4HQR.
-- [ ] 2 doll-mesh: the assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
+- [x] 1 doll-load: U-M3P4GC6S3AP4HBLA delivered; manifest/rig/eye/clip loading and approved typed content integrated in 3acf095, CI 48126996103 green. Twist-last limits follow-up done by task/twist-order (U-OIVVKOGYSKKOVNUL; each joint reads and builds its turns in its own order, decision D-GNKQZ3VRTUWMPDFC); startup gap remains in B-PYQWHCN7EXOY4HQR.
+- [x] 2 doll-mesh: delivered and closed (CI 48260931457, closed 36fdf0c3); the owner's eye on the grounded doll's height is asked apart (drive-calls/2026-12-09-doll-height). The assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
   height in `content/packs/mork.body.libsonnet`, the eye check at load. *Done when:* every assembled vertex lies in
   its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at load and the base set loads; crowd bench and first-frame time measured on the reference machine; a shot of the standing doll.
 - [ ] 3 locomotion: the derived motion (`actors::motion::Motion`) replaces the table's `Locomotion`; gaits, airborne hold, lower-body turn, reverse;
   remotes feed it. *Done when:* two replicas fed the same snapshot stream derive identical states per tick; a scenario
   takes a scripted player through idle, walk, run, jump; shots from a second client.
-- [ ] 4 pitch: `pitch` in `MoveInput` and `ActorState`; the pitch layer. *Done when:* another client's doll bends to a
+- [x] 4 pitch: delivered and closed (merged 3cb9992a, CI 48201832829). `pitch` in `MoveInput` and `ActorState`; the pitch layer. *Done when:* another client's doll bends to a
   scripted player's pitch; shots.
 - [ ] 5 action: the server's build state, the wire record, the protocol bump, the action layer. *Done when:* a second
   and a third client see break and place on the tick the edit lands, alike; 8-player bandwidth measured; shots.

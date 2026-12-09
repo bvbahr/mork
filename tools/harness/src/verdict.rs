@@ -1,10 +1,12 @@
 //! The verdicts on a run (D-4DCUEZRCVRYPM5K4): a run whose conditions make its time or its failure
 //! mean nothing is void, neither pass nor fail, and is run again. The two rules are applied here
 //! alone: the load rule (`quiet`) and the governor rule (`powersave`). The suite judges its own run
-//! (`judge`); the runs that measure apart from it are held to the same rules (`run_verdict`) by the
-//! limits mise.toml sets, `TEST_OTHERS_PERCENT` and `TEST_QUIET_WAIT_SECONDS`, which a bundle carries
-//! in its measure.env.
+//! (`judge`); the runs that measure apart from it are held to the same rules by the limits mise.toml
+//! sets, `TEST_OTHERS_PERCENT` and `TEST_QUIET_WAIT_SECONDS`, which a bundle carries in its
+//! measure.env, through budget.sh's gate: its verdict (`run_verdict`), and the answer whether a run
+//! measures, which the run's logs carry back to deploy.sh (`run_tell`, `logs_hold`).
 
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 
@@ -132,27 +134,110 @@ fn why_void(file: &Path, limit: f64, measured: Measured, out: &mut dyn Write) ->
     Ok(why)
 }
 
-/// Once the stamp of a run that measures apart from the suite has ended, ends it void for any reason
-/// `why_void` finds, the governor's only on a measured run (one that holds `MORK_MEASURE_LOCK`
-/// exclusively), or for `why`, the run's own reason, empty for none. Returns when the run counts.
-pub fn run_verdict(what: &str, file: &Path, why: &str, out: &mut dyn Write) -> Done {
-    let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
-    run_verdict_by(what, file, why, &lock, setting("TEST_OTHERS_PERCENT")?, out)
+/// Whether a run of bundle-run.sh's measures: the gate's one answer (budget.sh's
+/// `budget_run_measures`, from bundle-run.sh's lists and the run's environment), which decides whether
+/// it waits for a quiet host, is judged void, and has its logs held to its stamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measures {
+    Yes,
+    Nothing,
 }
 
-/// `run_verdict` under the lock and others' limit given.
-fn run_verdict_by(what: &str, file: &Path, why: &str, lock: &str, others: f64, out: &mut dyn Write) -> Done {
-    let measured = if lock::measured(lock) {
-        writeln!(out, "the run held {lock} exclusively")?;
-        Measured::Yes
-    } else {
-        Measured::No
-    };
-    let mut reasons = why_void(file, others, measured, out)?;
-    if !why.is_empty() {
-        reasons.push(why.to_owned());
+impl Measures {
+    /// The answer as the gate passes it: `measures` or `nothing`.
+    pub fn parse(said: &str) -> Result<Self, Exit> {
+        match said {
+            "measures" => Ok(Self::Yes),
+            "nothing" => Ok(Self::Nothing),
+            _ => Err(Exit::usage()),
+        }
     }
-    if reasons.is_empty() { Ok(()) } else { Err(void(out, what, &reasons.join("; "))) }
+
+    /// The line the run's logs hold for it (`run_tell`).
+    fn told(self, run: &str) -> String {
+        match self {
+            Self::Yes => format!("{run} measures"),
+            Self::Nothing => format!("{run} measures nothing"),
+        }
+    }
+}
+
+/// A run of bundle-run.sh's as the gate judges it: its name, its ended stamp, its own reason to be
+/// void (empty for none), the render path it drew by (empty for none) and whether it measures.
+pub struct Run<'a> {
+    pub name: &'a str,
+    pub stamp: &'a Path,
+    pub why: &'a str,
+    pub render_path: &'a str,
+    pub measures: Measures,
+}
+
+/// The gate's verdict on a run once its stamp has ended and its numbers are out, before anything else
+/// fails it (D-I3IQ65MTM54VNXKW). A run that measures ends void for any reason `why_void` finds, the
+/// governor's only on a measured run (one that holds `MORK_MEASURE_LOCK` exclusively), for its own
+/// reason, or, on a measured run that drew, for a compositor between its frames and the screen that its
+/// render path names; otherwise it returns, and counts. A run that measures nothing is not judged, and
+/// says any such reason it has.
+pub fn run_verdict(run: &Run, out: &mut dyn Write) -> Done {
+    let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
+    run_verdict_by(run, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
+}
+
+/// `run_verdict` under the lock and others' limit given; the limit is asked for only of a run that
+/// measures.
+fn run_verdict_by(run: &Run, lock: &str, others: &dyn Fn() -> Result<f64, Exit>, out: &mut dyn Write) -> Done {
+    let measured = lock::measured(lock);
+    let mut why = run.why.to_owned();
+    if measured && run.render_path.contains("compositor on") {
+        if !why.is_empty() {
+            why.push_str("; ");
+        }
+        why.push_str("a compositor ran on the measured display");
+    }
+    if run.measures == Measures::Nothing {
+        if !why.is_empty() {
+            writeln!(out, "{} is not judged, as it measures nothing: {why}", run.name)?;
+        }
+        return Ok(());
+    }
+    if measured {
+        writeln!(out, "the run held {lock} exclusively")?;
+    }
+    let mut reasons = why_void(run.stamp, others()?, if measured { Measured::Yes } else { Measured::No }, out)?;
+    if !why.is_empty() {
+        reasons.push(why);
+    }
+    if reasons.is_empty() { Ok(()) } else { Err(void(out, run.name, &reasons.join("; "))) }
+}
+
+/// The file in a run's logs that holds the gate's answer for it, as the machine that ran it gave it.
+const ANSWER_FILE: &str = "measures";
+
+/// Writes the gate's answer into the run's logs, as bundle-run.sh does before the run waits, so that
+/// deploy.sh, on another machine, whose environment is not the run's (`MORK_DEPLOY_ENV`), reads the
+/// target's answer rather than work out its own (`logs_hold`).
+pub fn run_tell(run: &str, logs: &Path, measures: Measures) -> Done {
+    fs::write(logs.join(ANSWER_FILE), format!("{}\n", measures.told(run)))?;
+    Ok(())
+}
+
+/// Whether a run's logs, brought back from where it ran, hold what its answer asks of them: they hold
+/// only when every stamp under the folder verifies and there is one (`stamp::verify_folder`), unless
+/// the answer, exactly, is that this run measures nothing. Logs with no answer, or another's, are held
+/// to the stamp: a run that did not say it measures nothing is not let off it.
+pub fn logs_hold(logs: &Path, run: &str) -> Done {
+    let told = fs::read_to_string(logs.join(ANSWER_FILE)).unwrap_or_default();
+    let told = told.trim_end_matches('\n');
+    if told == Measures::Nothing.told(run) {
+        return Ok(());
+    }
+    if told != Measures::Yes.told(run) {
+        eprintln!(
+            "the logs in {} do not say whether {run} measures, so they are held to a measurement's stamp",
+            logs.display()
+        );
+    }
+    stamp::verify_folder(logs)
 }
 
 /// What the suite's judgement weighs.
@@ -364,44 +449,148 @@ mod tests {
         judged(&Unjudged, "not holding the lock whose tests failed", 60, 100, &busy, &None, true);
     }
 
+    fn unknown_power(folder: &Path) -> std::path::PathBuf {
+        let file = folder.join("unknown-power.stamp");
+        fs::write(&file, with(&good(), "power", &["power unknown: a mains supply does not say whether it is online"]))
+            .unwrap();
+        file
+    }
+
+    const COMPOSITED: &str = "window on X display :0, mode 1920x1080 60.00; display: x11, compositor on, window manager kwin, window 1280x720";
+    const UNCOMPOSITED: &str = "window on X display :0, mode 1920x1080 60.00; display: x11, compositor off, window manager kwin, window 1280x720";
+
+    /// The gate's verdict on a run (world, bench or shot by name; whether it measures is the gate's
+    /// answer, which budget.sh gives from bundle-run.sh's lists and measure-test.sh proves) whose stamp
+    /// and render path are given, with or without the lock held exclusively, against others' limit of
+    /// 7 %: it exits counted (0) or void, saying it is void exactly when it is.
     #[test]
-    fn a_run_that_measures_is_judged_by_the_suites_rules_the_governors_only_when_measured() {
+    fn the_gate_judges_a_run_that_measures_by_the_suites_rules_and_not_one_that_measures_nothing() {
+        use Measures::{Nothing, Yes};
         let work = work("run-verdict");
         let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
         let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
         let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
-        let unknown_power = work.join("unknown-power.stamp");
-        fs::write(
-            &unknown_power,
-            with(&good(), "power", &["power unknown: a mains supply does not say whether it is online"]),
-        )
-        .unwrap();
-        // The lock is held, as a measured run holds it, only for the cases that name it measured.
-        let lock = work.join("measure.lock");
-        let file = fs::File::options().create(true).append(true).open(&lock).unwrap();
+        let unknown_power = unknown_power(&work);
+        let (lock, file) = held_lock(&work, &Hold::None);
         let lock = lock.to_string_lossy();
-        let verdict = |stamp: &Path, why: &str| -> (u8, String) {
+        let verdict = |name: &str, stamp: &Path, why: &str, render_path: &str, measures: Measures| -> (u8, String) {
             let mut said = Vec::new();
-            let exited = judge_exit(run_verdict_by("the run", stamp, why, &lock, 7.0, &mut said));
+            let run = Run { name, stamp, why, render_path, measures };
+            let exited = judge_exit(run_verdict_by(&run, &lock, &|| Ok(7.0), &mut said));
             (exited, String::from_utf8(said).unwrap())
         };
-        let void_lines = |said: &str| said.lines().filter(|line| line.starts_with("the run is void, ")).count();
+        let judged = |want: u8, case: &str, name: &str, stamp: &Path, why: &str, render_path: &str, measures| {
+            let (exited, said) = verdict(name, stamp, why, render_path, measures);
+            let void_lines = said
+                .lines()
+                .filter(|line| line.starts_with(&format!("{name} is void, neither pass nor fail: ")))
+                .count();
+            assert_eq!((exited, void_lines), (want, usize::from(want == VOID)), "{case}: {said}");
+            said
+        };
+        // Measured: the lock held exclusively.
         file.lock().unwrap();
-        let (exited, said) = verdict(&counts, "");
-        assert_eq!((exited, void_lines(&said)), (0, 0), "a measured run that counts: {said}");
+        let said = judged(0, "a measured run that measures and counts", "world", &counts, "", "", Yes);
         assert!(said.starts_with("the run held "), "{said}");
-        let (exited, said) = verdict(&performance, "");
-        assert_eq!((exited, void_lines(&said)), (VOID, 1), "a measured run off powersave: {said}");
-        file.unlock().unwrap();
-        assert_eq!(verdict(&performance, "").0, 0, "an unmeasured run off powersave");
-        assert_eq!(verdict(&busy, "").0, VOID, "an unmeasured run beside busy others");
-        assert_eq!(verdict(&unknown_power, "").0, VOID, "an unmeasured run whose stamp does not hold");
-        let (exited, said) = verdict(&counts, "its window was short");
-        assert_eq!(exited, VOID, "a run that gives its own reason");
+        judged(VOID, "a measured run that measures off powersave", "world", &performance, "", "", Yes);
+        judged(0, "a measured software shot beside busy other processes", "shot", &busy, "", "", Nothing);
+        let said = judged(VOID, "a measured shot on a composited display", "shot", &counts, "", COMPOSITED, Yes);
         assert!(
-            said.ends_with("the run is void, neither pass nor fail: its window was short; run it again\n"),
+            said.contains(
+                "shot is void, neither pass nor fail: a compositor ran on the measured display; run it again\n"
+            ),
             "{said}"
         );
+        judged(0, "a measured shot on an uncomposited display", "shot", &counts, "", UNCOMPOSITED, Yes);
+        let said =
+            judged(0, "a measured software shot that names a compositor", "shot", &counts, "", COMPOSITED, Nothing);
+        assert_eq!(said, "shot is not judged, as it measures nothing: a compositor ran on the measured display\n");
+        // Unmeasured.
+        file.unlock().unwrap();
+        judged(0, "an unmeasured run that measures off powersave", "world", &performance, "", "", Yes);
+        judged(VOID, "an unmeasured run that measures beside busy other processes", "world", &busy, "", "", Yes);
+        judged(VOID, "a bench beside busy other processes", "bench", &busy, "", "", Yes);
+        judged(VOID, "an unmeasured run that measures whose stamp does not hold", "world", &unknown_power, "", "", Yes);
+        judged(VOID, "a shot on a display whose stamp does not hold", "shot", &unknown_power, "", "", Yes);
+        judged(0, "a software shot whose stamp does not hold", "shot", &unknown_power, "", "", Nothing);
+        judged(0, "an unmeasured shot on a composited display", "shot", &counts, "", COMPOSITED, Yes);
+        let said = judged(
+            VOID,
+            "a run that measures and gives its own reason",
+            "world",
+            &counts,
+            "its window was short",
+            "",
+            Yes,
+        );
+        assert!(said.ends_with("world is void, neither pass nor fail: its window was short; run it again\n"), "{said}");
+        let said = judged(
+            0,
+            "a run that measures nothing and gives its own reason",
+            "doll-close",
+            &busy,
+            "its window was short",
+            "",
+            Nothing,
+        );
+        assert_eq!(said, "doll-close is not judged, as it measures nothing: its window was short\n");
+    }
+
+    /// Deploy holds a run's logs by the answer the target wrote into them: the same stamp, refused for
+    /// a power line that changed, fails a measurement's logs and not those of a run that measures
+    /// nothing; a measurement's whose stamp holds pass; logs that do not say whether the run measures,
+    /// or hold another run's answer, are held as a measurement's; and with no stamp at all, a run that
+    /// measures nothing holds, while a measurement (a void at the wait) fails.
+    #[test]
+    fn deploy_holds_a_runs_logs_by_the_answer_they_carry() {
+        use Measures::{Nothing, Yes};
+        let work = work("logs-hold");
+        let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
+        let unknown_power = unknown_power(&work);
+        let mut case = 0;
+        let mut held = |want: bool, what: &str, run: &str, told: Option<(&str, Measures)>, stamp: Option<&Path>| {
+            case += 1;
+            let logs = work.join(format!("logs-{case}"));
+            fs::create_dir_all(&logs).unwrap();
+            if let Some(stamp) = stamp {
+                fs::copy(stamp, logs.join("run.stamp")).unwrap();
+            }
+            if let Some((told, measures)) = told {
+                run_tell(told, &logs, measures).unwrap();
+            }
+            assert_eq!(logs_hold(&logs, run).is_ok(), want, "{what}");
+        };
+        held(
+            false,
+            "a measurement's logs whose stamp was refused",
+            "bench",
+            Some(("bench", Yes)),
+            Some(&unknown_power),
+        );
+        held(
+            true,
+            "a software shot's logs whose stamp was refused",
+            "shot",
+            Some(("shot", Nothing)),
+            Some(&unknown_power),
+        );
+        held(true, "a measurement's logs whose stamp holds", "bench", Some(("bench", Yes)), Some(&counts));
+        held(false, "logs that do not say whether the run measures", "bench", None, Some(&unknown_power));
+        held(
+            false,
+            "logs that hold another run's answer",
+            "bench",
+            Some(("client-test", Nothing)),
+            Some(&unknown_power),
+        );
+        held(
+            true,
+            "the logs of a run that measures nothing, with no stamp",
+            "client-test",
+            Some(("client-test", Nothing)),
+            None,
+        );
+        held(false, "a measurement's logs with no stamp", "bench", Some(("bench", Yes)), None);
     }
 
     #[test]

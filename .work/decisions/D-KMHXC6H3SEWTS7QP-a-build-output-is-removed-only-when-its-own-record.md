@@ -15,7 +15,7 @@ refs:
 Build outputs live under MORK_BUILD, one folder per checkout path, and checkouts come and go: worktrees of several clones share the build root, and a removed checkout leaves its folder behind (24G and more on rob1 in one day).
 
 ## Decision
-- A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent means the nearest existing ancestor of the path is a folder that can be searched, or a file; behind a folder that cannot be searched or a link that leads nowhere, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed.
+- A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent is proved, never inferred from a test that failed: the nearest ancestor of the path that a lookup finds is a regular file, or a folder whose listing can be read and does not name the next component toward the path. Behind a folder that cannot be listed or a link that leads nowhere, under a name a listing has but no lookup finds, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed.
 - Anything else is listed as unknown, with its size, and kept.
 
 ## Why
@@ -24,3 +24,4 @@ The clones sharing MORK_BUILD cannot be enumerated, so no worktree list proves a
 ## Consequences
 - Folders written before the record existed show as unknown until their checkout builds again or someone removes them by hand.
 - A checkout on a filesystem that is not mounted still reads as gone: a stated limit, as nothing tells it from a removed one; the build host mounts none.
+- A listing on a filesystem that folds case or normalizes names may spell a name otherwise than the record, which then reads as absent: a stated limit, as the build host has none.

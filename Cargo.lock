@@ -418,6 +418,7 @@ version = "0.0.0"
 dependencies = [
  "mork-core",
  "mork-test-support",
+ "mork-tool-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -439,6 +440,7 @@ version = "0.0.0"
 dependencies = [
  "mork-core",
  "mork-test-support",
+ "mork-tool-support",
  "rsjsonnet-front",
  "rsjsonnet-lang",
  "serde_json",
@@ -482,6 +484,10 @@ dependencies = [
 
 [[package]]
 name = "mork-test-support"
+version = "0.0.0"
+
+[[package]]
+name = "mork-tool-support"
 version = "0.0.0"
 
 [[package]]

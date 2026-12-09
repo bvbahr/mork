@@ -4,8 +4,11 @@
 # Builds, ships the bundle to a folder named after the unit, the bundle's name (`harness stamp`) and the
 # run, runs it there and brings the logs back to $MORK_OUT/deploy/<unit>-<name>/<run>/: the console
 # output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
-# the target's folder is removed afterwards, and the exit status is the run's, except that a
-# measurement whose logs hold no complete stamp fails.
+# the target's folder is removed afterwards, and the exit status is the run's, except that logs that
+# did not come back fail, and so do logs that hold no complete stamp, unless the target's answer in
+# them says the run measures nothing. That answer comes back in the logs (bundle-run.sh), as only the
+# run's own environment there, MORK_DEPLOY_ENV's display or software render among it, decides it
+# (budget.sh's budget_run_measures, `harness logs-hold`).
 # It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
 # holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
 # build here does, what deploy does on the target besides the run holds the target's shared
@@ -154,10 +157,9 @@ remote "$(locked "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set
 if [ ! -d "$logs/run" ]; then
     echo "deploy: the logs did not come back from $host" >&2
     [ "$status" -ne 0 ] || status=1
-fi
-# A measurement that did not bring a complete stamp back measured nothing.
-if "$here/scripts/bundle-run.sh" --measurements | grep -qx -- "$run"; then
-    harness stamp verify-folder "$logs/run" || [ "$status" -ne 0 ] || status=1
+else
+    # Logs with no complete stamp are no measurement's, and fail unless they say the run measures nothing.
+    harness logs-hold "$logs/run" "$run" || [ "$status" -ne 0 ] || status=1
 fi
 echo "logs: $logs"
 echo "deploy: $run took $(($(date +%s) - began)) s from start to logs back, exit $status"

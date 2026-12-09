@@ -5,8 +5,9 @@
 # time or its failure means anything, is the harness's (tools/harness: the stamp, the measurement
 # lock, the wait for a quiet host and the verdicts); what stays here is the shell's side of it: the
 # lock taken on a descriptor of the script's own, which a process the script starts cannot open for
-# it, and which runs measure, which bundle-run.sh names. world.sh, frames.sh, deploy.sh and
-# bundle-run.sh source it for those; the bundle ships it for them.
+# it, and which runs measure, which bundle-run.sh names: the gate below. world.sh, bench.sh, play.sh,
+# frames.sh and bundle-run.sh source it for those, deploy.sh for its lock; the bundle ships it for
+# them.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -63,7 +64,7 @@ budget_lock_shared() {
 
 # budget_lock_exclusive <who> <lock file>: takes the lock exclusively on descriptor 9 with no wait
 # for a quiet host and no judgement, for a run that measures nothing and must still not share the
-# machine with a measured run (bundle-run.sh); it says on stderr, under <who>, that it waits. Such
+# machine with a measured run (budget_run_wait); it says on stderr, under <who>, that it waits. Such
 # a run is never void, so its wait is not bounded as a measured run's is (L-FXIA5XY2XRURSIEF).
 budget_lock_exclusive() {
     exec 9>> "$2"
@@ -79,24 +80,71 @@ budget_wait_quiet() {
     harness wait-quiet "$@" || exit $?
 }
 
-# budget_run_wait <what> [<lock file>]: the same wait before a run that measures apart from the suite
-# (`harness run-wait`), by the limits mise.toml sets, which a bundle carries in its measure.env.
-budget_run_wait() {
-    [ -z "${2:-}" ] || exec 9>> "$2"
-    harness run-wait "$@" || exit $?
-}
-
 # budget_run_measures <run>: whether the run of that name measures, the one answer that decides
-# whether it waits for a quiet host and is judged void: it is one of the measurements bundle-run.sh
-# names and, when it draws (bundle-run.sh's drawn), is not drawn in software, as
-# MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's display_needed), which measures nothing
-# of the GPU. A run that does not measure, evidence such as doll-close among them, is neither waited
-# for nor judged: its failure is its own, and it is never void. A name that is not one of
-# bundle-run.sh's runs ends the caller (exit 2).
+# whether it waits for a quiet host, is judged void, and has its stamp held by deploy.sh (the gate
+# below): it is one of the measurements bundle-run.sh names and, when it draws (bundle-run.sh's
+# drawn), is not drawn in software, as MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's
+# display_needed), which measures nothing of the GPU. A run that does not measure, evidence such as
+# doll-close among them, is neither waited for nor judged: its failure is its own, and it is never
+# void. A name that is not one of bundle-run.sh's runs ends the caller (exit 2).
 budget_run_measures() {
     "${here:?budget_run_measures needs env.sh}/scripts/bundle-run.sh" --list | grep -qxF -- "$1" \
         || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
     "$here/scripts/bundle-run.sh" --measurements | grep -qxF -- "$1" || return 1
     [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" = 1 ] || return 0
     ! "$here/scripts/bundle-run.sh" --drawn | grep -qxF -- "$1"
+}
+
+# The gate, the one way a run of bundle-run.sh's waits and is judged (D-I3IQ65MTM54VNXKW), which the
+# frame runs (frames.sh), ui-screen.sh, world.sh, bench.sh and play.sh's shot go through:
+# budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended (`harness
+# stamp-end`) and its numbers are out. Each asks budget_run_measures by the run's name and hands the
+# answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait, its lock
+# and its verdict together; and bundle-run.sh writes the same answer into the run's logs
+# (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no stamp,
+# pitch.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their answer
+# told, the lock taken without the wait. Each stamped script ends its server (env.sh's server_end) and
+# its stamp whatever its client did, and is judged before its client's or its server's failure fails
+# it, so that a measurement that did not hold reads as void.
+
+# budget_answer <run>: the gate's answer for the run as the harness takes it, into budget_answer:
+# measures or nothing. A name that is not one of bundle-run.sh's ends the caller (budget_run_measures).
+budget_answer() {
+    budget_answer=nothing
+    ! budget_run_measures "$1" || budget_answer=measures
+}
+
+# budget_run_wait <run> [<lock file>]: before the run's stamp begins. A run that measures waits for a
+# quiet host (`harness run-wait`, by the limits mise.toml sets, which a bundle carries in its
+# measure.env): given the lock, it takes it, measured, on descriptor 9, opened here on it, as
+# bundle-run.sh does for a deploy's run; without it, a run that holds MORK_MEASURE_LOCK exclusively
+# holds it as bundle-run.sh gave it, after its wait, and goes on at once, and any other waits without
+# a lock, and is not measured. A run that measures nothing does not wait: given the lock, it takes it
+# exclusively at once (budget_lock_exclusive), so that no measured run shares the machine with it, and
+# it is never void.
+budget_run_wait() {
+    if ! budget_run_measures "$1"; then
+        [ -z "${2:-}" ] || budget_lock_exclusive "$1" "$2"
+        return 0
+    fi
+    [ -z "${2:-}" ] || exec 9>> "$2"
+    harness run-wait "$@" || exit $?
+}
+
+# budget_run_verdict <run> <stamp> <why> [<render path>]: once the run's stamp has ended and its
+# numbers are out, before anything else fails it: the harness's verdict (`harness run-verdict`) given
+# the gate's answer, which ends a run that measures and does not count void, and judges none that
+# measures nothing.
+budget_run_verdict() {
+    budget_answer "$1"
+    harness run-verdict "$1" "$2" "$3" "${4:-}" "$budget_answer" || exit $?
+}
+
+# budget_run_tell <run> <logs folder>: writes the gate's answer into the run's logs (`harness
+# run-tell`), as bundle-run.sh does before the run waits, so that deploy.sh, on another machine, whose
+# environment is not the run's (MORK_DEPLOY_ENV), reads the target's answer rather than work out its
+# own.
+budget_run_tell() {
+    budget_answer "$1"
+    harness run-tell "$1" "$2" "$budget_answer"
 }

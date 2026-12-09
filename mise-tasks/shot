@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build, then save a screenshot of a finished visit, on MORK_DISPLAY or, with MORK_SOFTWARE_RENDER=1, in software: mise run shot [path.png]"
+#MISE description="Build, then save a screenshot of a finished visit, on MORK_DISPLAY (waits for a quiet host, void on a loaded one) or, with MORK_SOFTWARE_RENDER=1, in software: mise run shot [path.png]"
 #MISE depends=["build"]
 set -euo pipefail
 shopt -s inherit_errexit

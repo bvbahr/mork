@@ -60,8 +60,14 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   stamp-end <stamp> <pid> <status> [<client log> <render path>]
                                ends a run's stamp for its verdict, <status> being the one the run would
                                exit with
-  run-verdict <what> <stamp> <why>
-                               ends a run that measures apart from the suite void when it does not count
+  run-verdict <run> <stamp> <why> <render path> <measures|nothing>
+                               the gate's verdict on a run of bundle-run.sh's once its stamp has ended,
+                               given whether it measures: one that measures ends void when it does not
+                               count, one that measures nothing is not judged
+  run-tell <run> <logs folder> <measures|nothing>
+                               writes into the run's logs whether it measures, for deploy to hold them by
+  logs-hold <logs folder> <run>
+                               fails unless the logs hold a complete stamp, or say the run measures nothing
   judge <what> <limit in seconds> <seconds spent> <stamp> <others' limit in percent> <lock file> <status>
                                the suite's judgement of its run; exits with the verdict
   budget <what> <seconds spent> <limit in seconds>
@@ -152,7 +158,20 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["stamp-end", file, pid, status, log, render_path] => {
             verdict::stamp_end(Path::new(file), parse(pid)?, parse(status)?, Some((Path::new(log), render_path)))
         }
-        ["run-verdict", what, file, why] => verdict::run_verdict(what, Path::new(file), why, out),
+        ["run-verdict", name, file, why, render_path, measures] => verdict::run_verdict(
+            &verdict::Run {
+                name,
+                stamp: Path::new(file),
+                why,
+                render_path,
+                measures: verdict::Measures::parse(measures)?,
+            },
+            out,
+        ),
+        ["run-tell", run, folder, measures] => {
+            verdict::run_tell(run, Path::new(folder), verdict::Measures::parse(measures)?)
+        }
+        ["logs-hold", folder, run] => verdict::logs_hold(Path::new(folder), run),
         ["judge", what, limit, spent, file, others, lock, status] => verdict::judge(
             &verdict::Judge {
                 what,

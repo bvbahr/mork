@@ -234,7 +234,7 @@ fn a_role_with_no_clip_is_refused() {
     assert!(Airborne::try_from("").is_err());
     assert_eq!(Airborne::try_from("hold"), Ok(Airborne::Hold));
     let roles = RoleMap { gaits: Vec::new(), ..roles() };
-    assert!(refused(&files(), &roles).contains("the role map names no gait"));
+    assert!(refused(&files(), &roles).contains("clips.gaits 0 is outside 1.."));
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
 fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
     let files = files();
     let duplicate = RoleMap { gaits: vec![clip("doll_locomotion/walk"); 2], ..roles() };
-    assert!(refused(&files, &duplicate).contains("duplicate gait"));
+    assert!(refused(&files, &duplicate).contains("clips.gaits names doll_locomotion/walk twice"));
     let reversed = RoleMap { gaits: vec![clip("doll_locomotion/run"), clip("doll_locomotion/walk")], ..roles() };
     assert!(refused(&files, &reversed).contains("strictly increasing"));
     let scratch = Scratch::new("doll-equal-gaits");
