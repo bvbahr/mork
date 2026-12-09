@@ -12,7 +12,7 @@ success_criteria:
 # project/mork
 
 ## Purpose
-Build the native, server/client successor to skelly's deadvox: a multiplayer voxel zombie-survival game, built properly from the start and taking only skelly's good parts.
+Build the native, server/client successor to skelly's deadvox: a multiplayer voxel zombie-survival game, built properly from the start and taking only skelly's good parts. mork is the engine and platform it runs on, made so a second, different game can run on it too (D-3POLEMZNRYHNLS6C).
 
 ## Scope
 In:
@@ -157,3 +157,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: merged task/near-view-rename (B-3VBG done); started task/readable-font (owner: Intel One Mono); drive: merge 2 of 3 since the review at 2d9d36a
 - 2026-12-09 drive: merged task/play-in-eyes (CI 48196452451 green), awaiting the owner's play; drive: merge 3 of 3 since the review at 2d9d36a, overarching review 8 is due
 - 2026-12-09 drive: overarching review 8 at 84d34c2 (review-overarching-2026-12-09c.md): 6 findings, 4 record fixes applied, 2 backlog; drive: merge 0 of 3 since the review at 84d34c2. Started suite-lead-time O1+O2 (owner's sheet); demo server up at 84d34c2
+- 2026-12-09 owner: mork is a platform; deadvox its first game, a 3D terrarioid a second (D-3POLEMZNRYHNLS6C); the riff is on the shelf (riffs/3d-terrarioid.md)
