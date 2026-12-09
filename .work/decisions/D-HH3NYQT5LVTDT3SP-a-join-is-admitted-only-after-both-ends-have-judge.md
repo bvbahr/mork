@@ -16,10 +16,10 @@ refs:
 The protocol version travelled only in the ALPN, so a skewed peer looked like a server that could not be reached. The first cut also let a client decline content skew only after the server had admitted it, which counted the session clean and would spend a slot.
 
 ## Decision
-The client's hello carries the core's protocol digest (D-4Y4EBIKXBMFBDA77) under the ALPN mork/handshake2; the server answers with its announcement or declines the join; the client then joins or declines with a code; only a join is admitted. Declines are codes in the C API, appended and never renumbered, whose text the client takes from its own content. The ALPN moves whenever the layout of these first messages does, held by a golden test.
+The client's hello carries the core's protocol digest (D-4Y4EBIKXBMFBDA77) under the ALPN mork/handshake2; the server answers with its announcement or declines the join; the client then joins or declines with a code; only a join is admitted. Declines are codes in the C API, appended and never renumbered, whose text the client takes from its own content. The ALPN moves only with the layout a peer of another protocol must still read: Hello, the Declined of ProtocolDigest and the start of Announce, held by a golden test (D-4AKEMTYWHOHIXSMO). Any other change to these messages moves the protocol digest alone, and is declined with a reason.
 
 ## Why
 A player told no must learn why, and an operator must see skew: both need a reason on the wire before anything is spent on the session. Text from client content lets modders and translators word it, and the server never needs the player's language.
 
 ## Consequences
-Joining costs one more small round trip. A peer on another ALPN still sees a connect failure, now only when the layout of the first messages moves it, which its one-line pin holds (D-4AKEMTYWHOHIXSMO); a peer of another protocol digest under the same ALPN is declined with a reason.
+Joining costs one more small round trip. A peer on another ALPN still sees a connect failure, now only when the layout the ALPN names moves it, which its one-line pin holds (D-4AKEMTYWHOHIXSMO); a peer of another protocol digest under the same ALPN is declined with a reason.
