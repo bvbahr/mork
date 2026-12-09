@@ -186,8 +186,9 @@ budget_stamp_end() {
 # the status the run would exit with; it exits with the verdict. Only a run that held the lock
 # exclusively is measured. One that is not and passed says on one line that its time is not judged
 # and how to have it judged; any that is not leaves its exit to its tests. A measured run counts
-# when its stamp holds (stamp.sh verify refuses an unknown governor), keeps to budget_powersave and
-# keeps to budget_quiet; it then fails as its tests did, saying that its failure counts, or passes
+# when its stamp holds (stamp.sh verify refuses an unknown governor or power line, one that changed
+# during the run among them), keeps to budget_powersave and keeps to budget_quiet; which power
+# profile and supply it ran on are recorded, not judged (B-AHDLGENGYCIIONZC); it then fails as its tests did, saying that its failure counts, or passes
 # or fails on its time. One that misses any is void (budget_void_exit), a failed one too, whose
 # failure is then not judged. The lock is checked here, not read from the stamp, as only the run's
 # own process tree can tell who holds it.

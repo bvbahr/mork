@@ -38,7 +38,8 @@ CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
 # that enables .githooks) and the suite's own steps (not its builds, which a cold cache makes slow)
 # fail beyond. check's holds wherever it runs.
 CHECK_BUDGET_SECONDS = "60"
-# The whole suite's, held off CI, judged on the build host at each overarching review and milestone measure.
+# The whole suite's, held off CI, judged on the build host at each overarching review and
+# milestone measure.
 TEST_BUDGET_SECONDS = "120"
 # The most of the machine's CPU, in percent, that other processes may use during such a run for its
 # time to count; above it the run is void (D-4DCUEZRCVRYPM5K4, test.sh).

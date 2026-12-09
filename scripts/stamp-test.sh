@@ -298,6 +298,7 @@ judged void "a measured run beside busy other processes, over its time" 130 0 "$
 judged void "a measured run off powersave" 100 0 "$work/performance.stamp" exclusive
 judged void "a measured run on a machine that scales no core's clock" 100 0 "$work/no-governor-judged.stamp" exclusive
 judged void "a measured run whose stamp does not hold" 100 0 "$work/unknown-governor.stamp" exclusive
+judged void "a measured run whose power is unknown" 100 0 "$work/unknown-power.stamp" exclusive
 judged unjudged "a run that held the lock shared" 100 0 "$work/counts.stamp" shared
 judged unjudged "a run that did not hold the lock" 130 0 "$work/busy.stamp" none
 judged unjudged "a run on a host that names no lock" 100 0 "$work/counts.stamp" exclusive ""
@@ -331,13 +332,15 @@ ended() {
 ended ends "a failed run whose client named no GPU" 100 "$begun" "$work/absent.log" "none: "
 ended ends "a failed run whose client named its GPU" 100 "$begun" "$work/radeon.log" "vendor AMD "
 ended ends "a failed run whose governor changed" 100 "$work/governor-changed-begun.stamp" "$work/absent.log" "none: "
+{ without "$begun" '^power '; echo "power profile unlike any machine's"; } > "$work/power-changed-begun.stamp"
+ended ends "a failed run whose power changed" 100 "$work/power-changed-begun.stamp" "$work/absent.log" "none: "
 ended refused "a passed run whose client named no GPU" 0 "$begun" "$work/no-gpu.log"
 
 # A measured run waits for a quiet host before it starts, for at most its longest wait, on made-up
 # cores for its governor. Over short samples: a limit no share exceeds lets it start at once, and
 # one every share exceeds, waited for not at all, leaves it void; a governor other than powersave
 # leaves it void at once.
-# waited <start|void> <what> <others' limit in percent> <cores> <why the run is void>
+# waited <start|void> <what> <others' limit in percent> <machine folder> <why the run is void>
 waited() {
     verdict=$1 what=$2
     case $verdict in

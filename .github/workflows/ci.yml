@@ -80,8 +80,8 @@ jobs:
         run: mise run assets -- --remote
       # The scenarios the suite leaves out, drawn for their shots on what the suite built and
       # unpacked: the doll close up, and the crowd at 30 actors, enough for a shot; its 300-actor
-      # stress default stays on the reference machine. A failed draw fails the job. The step is the named run outside
-      # the suite and its 120 s (D-4DCUEZRCVRYPM5K4): the drawn scenarios do not fit the suite's
+      # stress default stays on the reference machine. A failed draw fails the job. The step is the
+      # named run outside the suite and its 120 s (D-4DCUEZRCVRYPM5K4): the drawn scenarios do not fit the suite's
       # budget, so they stay here; B-ZMJ5UBTQ43G7MLIE adds the frame scenario. Under the
       # software renderer frames.sh judges no refresh, but its check that the GPU timed all but 5%
       # of the frames holds: the doll, the tighter case, had 4 of 167 untimed (2.4%) in run

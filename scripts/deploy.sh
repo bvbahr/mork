@@ -22,8 +22,15 @@
 #                       picks its discrete GPU
 set -eu
 . "$(dirname "$0")/env.sh"
+. "$(dirname "$0")/budget.sh"
 
 die() { echo "deploy: $*" >&2; exit 2; }
+
+# Under a caller's flock(1) of this host's lock deploy would wait for itself: on its build's shared
+# hold behind the caller's exclusive one, or on the run's exclusive hold when the target is this host.
+if [ -n "${MORK_MEASURE_LOCK:-}" ] && [ "$(budget_lock_held "$MORK_MEASURE_LOCK")" != none ]; then
+    die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
+fi
 
 runs=$("$here/scripts/bundle-run.sh" --list)
 usage="usage: deploy.sh <unit> <run> [args]; the runs: $(printf '%s\n' "$runs" | tr '\n' ' ')"
@@ -51,18 +58,30 @@ quote() {
     done
 }
 
-# locked <shared|exclusive> <command>: the command line, for the target's shell, that runs the
-# command under the target's measurement lock, held on a descriptor that the command and everything
-# it starts inherit, so the lock is let go once nothing of it is left. The run holds it exclusively;
-# what deploy does there besides, shipping the bundle, bringing the logs back and removing them,
-# holds it shared, as a build here does, so that it waits for another's measured run rather than
-# load the machine under it. The path is taken from the target's home. Waiting is said on stderr,
-# as the output of some of these is a stream of files.
+# locked <shared|exclusive> <command> [seconds]: the command line, for the target's shell, that runs
+# the command under the target's measurement lock, held on a descriptor that the command and
+# everything it starts inherit, so the lock is let go once nothing of it is left. The run holds it
+# exclusively; what deploy does there besides, shipping the bundle, bringing the logs back and
+# removing them, holds it shared, as a build here does, so that it waits for another's measured run
+# rather than load the machine under it. Given seconds, it waits no longer than that and fails. The
+# path is taken from the target's home. Waiting is said on stderr, as the output of some of these
+# is a stream of files.
 lock=$(quote "$remote_lock")
 locked() {
-    case $1 in shared) mode=-s ;; exclusive) mode=-x ;; esac
+    case $1 in
+        shared) mode=-s ;;
+        exclusive) mode=-x ;;
+        *)
+            # A command line is what the caller sends, so a wrong mode sends one that fails there.
+            echo "deploy: the target's lock is taken shared or exclusive, not $1" >&2
+            printf 'exit 2'
+            return
+            ;;
+    esac
+    bound=""
+    [ -z "${3:-}" ] || bound=" -w $3"
     waiting=$(quote "deploy: waiting for a measured run on $host to let go of $remote_lock")
-    printf '%s' "exec 9>> $lock && { flock $mode -n 9 || { echo $waiting >&2; flock $mode 9; }; } && $2"
+    printf '%s' "exec 9>> $lock && { flock $mode -n 9 || { echo $waiting >&2; flock $mode$bound 9; }; } && $2"
 }
 
 # remote <command>: runs a command line, built here and quoted, in the target's shell. It never
@@ -82,9 +101,11 @@ run_env=$(quote ${MORK_DEPLOY_ENV:-})
 # shellcheck disable=SC2329 # called by the trap
 cleanup() {
     [ -z "$bundle" ] || rm -rf -- "$bundle"
-    # The root goes too, once nothing else lives in it.
-    [ -z "$folder" ] || remote "$(locked shared "rm -rf -- $folder; rmdir -- $root 2> /dev/null || true")" \
-        || echo "deploy: could not remove $folder on $host" >&2
+    # The root goes too, once nothing else lives in it. The wait for the lock is bounded: a process
+    # the run left behind there still holds it, and would hold deploy's exit for ever; a quarter of an
+    # hour outlasts another deploy's measured run, which it is also right to wait for.
+    [ -z "$folder" ] || remote "$(locked shared "rm -rf -- $folder; rmdir -- $root 2> /dev/null || true" 900)" \
+        || echo "deploy: could not remove $folder on $host; a process of the run may still hold $remote_lock there" >&2
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -96,7 +117,7 @@ began=$(date +%s)
 # once the bundle is made.
 if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
     exec 9>> "$MORK_MEASURE_LOCK"
-    flock -s -n 9 || { echo "deploy: waiting for a measured run here to let go of $MORK_MEASURE_LOCK"; flock -s 9; }
+    flock -s -n 9 || { echo "deploy: waiting for a measured run here to let go of $MORK_MEASURE_LOCK" >&2; flock -s 9; }
 fi
 "$here/scripts/build.sh" linux
 bundle=$("$here/scripts/bundle.sh")
