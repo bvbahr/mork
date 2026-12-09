@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Proves that the stamp's enforcement bites: each way a stamp can be wrong must make stamp.sh fail,
 # and the line the client prints for its GPU must be one the stamp accepts, and each kind of
 # machine's governor and power must read as the stamp says; that the identity is the checkout's own,
@@ -16,7 +16,8 @@
 # and judges the load again under it, and that a run that measures does not wait again once it holds
 # the lock (budget_run_wait), while one that measures nothing takes it without the wait
 # (budget_lock_exclusive).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 # frames.sh sources budget.sh, and gives the lines a frame run reports.
 . "$(dirname "$0")/frames.sh"
@@ -340,7 +341,7 @@ judged() {
     status=0
     # The judge runs in a shell of its own, under the flock(1) that holds the lock, as the suite does.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_spent=$2; budget_judge "the run" 120 "$3" 7 "$4" "$5"' \
+    "$@" bash -euc 'here=$1; . "$here/scripts/budget.sh"; budget_spent=$2; budget_judge "the run" 120 "$3" 7 "$4" "$5"' \
         judged "$here" "$spent" "$file" "$named" "$ran" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     for said in "void:the run is void, neither pass nor fail: " "unjudged:time not judged: not run under " \
@@ -440,7 +441,7 @@ run_judged() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     "$@" env TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK="$lock" \
-        sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "the run" "$2" "$3"' \
+        bash -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "the run" "$2" "$3"' \
         run_judged "$here" "$run_stamp" "$run_why" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     lines=$(grep -c "^the run is void, neither pass nor fail: " "$work/out" || true)
@@ -464,7 +465,7 @@ run_judged void "a run that measures and gives its own reason" "$work/counts.sta
 frames_fake=$work/frames-fake
 mkdir -p "$frames_fake/scripts"
 cat > "$frames_fake/scripts/stamp.sh" << EOF
-#!/bin/sh
+#!/usr/bin/env bash
 set -eu
 case \$1 in
     end) exec '$here/scripts/stamp.sh' verify "\$2" ;;
@@ -486,7 +487,7 @@ frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log
 frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
 # Which runs measure is bundle-run.sh's to say, which the stand-in asks the real one.
 cat > "$frames_fake/scripts/bundle-run.sh" << EOF
-#!/bin/sh
+#!/usr/bin/env bash
 exec '$here/scripts/bundle-run.sh' "\$@"
 EOF
 chmod +x "$frames_fake/scripts/bundle-run.sh"
@@ -501,7 +502,7 @@ frames_judged() {
     status=0
     # It exits with its verdict, so it runs in a shell of its own, unmeasured, on the stand-in.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=$frames_judged_display TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
+    MORK_DISPLAY=$frames_judged_display TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' bash -euc \
         'here=$1; . "$here/scripts/frames.sh"; here=$2 run_dir=$3 frames_client_log=$4 frames_ticks=window
         frames_sync=unsynced render_path="window on X display :0"; frames_judge "$7" "$5" "$6"' \
         frames_judged "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" "$frames_judged_run" \
@@ -567,7 +568,7 @@ measures() {
     esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_measures "$2"' \
+    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 bash -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_measures "$2"' \
         measures "$here" "$2" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $2 (display '$3', software '$4') measures: exit $status, not $want ($1)" >&2; failed=1; }
@@ -597,7 +598,7 @@ needs_display() {
     status=0
     # The shell's $0 is a path in scripts/, which env.sh finds the checkout from.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 sh -euc '. "$1/scripts/env.sh"; display_needed "$2"' \
+    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 bash -euc '. "$1/scripts/env.sh"; display_needed "$2"' \
         "$here/scripts/needs-display" "$here" "$2" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $2 (display '$3', software '$4') exited $status, not $want ($1)" >&2; failed=1; }
@@ -640,7 +641,7 @@ waited() {
     waited_lock=""
     [ "$waited_lock_word" != lock ] || waited_lock=$lock
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_SYS=$waited_sys "$@" sh -euc \
+    MORK_STAMP_SYS=$waited_sys "$@" bash -euc \
         'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
         echo "held $(budget_lock_held "$3")"' \
         waited "$here" "$waited_limit" "$lock" "$waited_lock" > "$work/out" 2>&1 || status=$?
@@ -681,7 +682,7 @@ run_waited() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
-        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait "the run"' \
+        "$@" bash -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait "the run"' \
         run_waited "$here" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $run_waited_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -702,7 +703,7 @@ frames_waited() {
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
         MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 \
-        sh -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.2; frames_wait "$2"' \
+        bash -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.2; frames_wait "$2"' \
         frames_waited "$here" "$3" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
 }
@@ -715,7 +716,7 @@ frames_waited start "a frame run drawn in software, on a limit every share excee
 # exceeds, it starts, holding the lock exclusively.
 status=0
 # shellcheck disable=SC2016 # that shell expands the arguments
-MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 sh -euc \
+MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 bash -euc \
     'here=$1; . "$here/scripts/budget.sh"; budget_lock_exclusive "the run" "$2"
     echo "held $(budget_lock_held "$2")"' \
     unmeasured "$here" "$lock" > "$work/out" 2>&1 || status=$?
@@ -733,7 +734,7 @@ mkdir -p "$fake/scripts"
 printf '%s\n' 0 50 0 0 > "$work/shares"
 : > "$work/samples"
 cat > "$fake/scripts/stamp.sh" << EOF
-#!/bin/sh
+#!/usr/bin/env bash
 set -eu
 case \$1 in
     share-over)
@@ -747,7 +748,7 @@ EOF
 chmod +x "$fake/scripts/stamp.sh"
 status=0
 # shellcheck disable=SC2016 # that shell expands the arguments
-MORK_STAMP_SYS=$work/cpus-powersave sh -euc \
+MORK_STAMP_SYS=$work/cpus-powersave bash -euc \
     '. "$1/scripts/budget.sh"; here=$2; budget_quiet_sample=0; budget_wait_quiet "the run" 7 60 "$3"
     echo "held $(budget_lock_held "$3")"' \
     rewaited "$here" "$fake" "$lock" > "$work/out" 2>&1 || status=$?

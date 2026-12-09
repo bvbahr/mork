@@ -82,8 +82,10 @@ clone that enables the hook (`.githooks/pre-commit`, whose header says how). It 
 enforced where it runs, because a check that is slow gets skipped.
 
 What each language is held to is configured, not described: Rust in `Cargo.toml` and
-`clippy.toml`, C in `scripts/lint-c.sh` and the lists under `client/`, shell and CI by the tools
-`mise-tasks/check` runs. Memory safety is the reason `unsafe` and the C banned-function list exist:
+`clippy.toml`, C in `scripts/lint-c.sh` and the lists under `client/`, shell in
+`scripts/lint-shell.sh` (one shell, bash, failing on a failed pipeline head; git's recorded mode
+tells a script from a library, so a lost exec bit fails the check rather than skip the lint), CI by
+the tools `mise-tasks/check` runs. Memory safety is the reason `unsafe` and the C banned-function list exist:
 Rust denies `unsafe` except in modules that say why at their top, and C has no type system to stop a
 bad call, so a list does. Third-party C is compiled apart and is not held to these.
 

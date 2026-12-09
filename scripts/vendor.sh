@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Compiles third-party sources into the store (env.sh's third_party), in parallel, and prints the
 # objects: `vendor.sh <variant> <name> <pin> <compiler and flags> <sources...>`, where <pin> names
 # what the sources are, such as the dependency's folder (env.sh's dep_identity) and a header forced
@@ -7,7 +7,8 @@
 # objects are kept in a folder keyed by all they are made from: the pin, the compiler's version, the
 # command, the sources and this script, which lays the folder out. The key spells the checkout's path and the store's by name, since they
 # differ between checkouts that share the objects. A folder that exists holds every object.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 variant=$1 name=$2 pin=$3 command=$4
 shift 4
@@ -39,7 +40,7 @@ if [ ! -d "$dir" ]; then
     mkdir -p "$(dirname "$dir")"
     made=$(mktemp -d "$dir.XXXXXX")
     trap 'rm -rf -- "$made"' EXIT
-    # An interrupted build leaves no half folder in the store: dash runs the EXIT trap only on exit.
+    # An interrupted build leaves no half folder in the store: an interrupt exits, which runs the EXIT trap.
     trap 'exit 130' INT
     trap 'exit 143' TERM
     # shellcheck disable=SC2016 # the inner shell expands them, once per source

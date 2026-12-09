@@ -1,8 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Measures one long visit: the server's tick and bandwidth counters and the client's link counters.
 # `bench.sh [ticks]`. It reports, under the run's stamp; the budgets that would judge the numbers are
 # not set yet.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 ticks=${1:-400}
 mkdir -p "$run_dir"

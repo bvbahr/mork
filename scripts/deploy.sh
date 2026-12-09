@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs a measurement or check on the reference machine from a bundle built here, on the build host:
 # `deploy.sh <unit> <run> [args]`; bundle-run.sh --list names the runs.
 # Builds, ships the bundle to a folder named after the unit, the bundle's name (see stamp.sh) and the
@@ -24,7 +24,8 @@
 #                       picks its discrete GPU
 # The run there is told the target's lock as MORK_MEASURE_LOCK, which it takes so (bundle-run.sh,
 # budget.sh), and is given a trial's rung variables set here (forwarded, below).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
 

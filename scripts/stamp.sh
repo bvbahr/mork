@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware and how busy
 # the machine was, with the CPU governor (D-4DCUEZRCVRYPM5K4, L-B4FDU6J4UGHQGRBS) and a laptop's
 # power profile and supply. A result without a complete stamp is not a measurement, so a script
@@ -36,7 +36,8 @@
 #                                   sample: what other processes use of the machine now
 #   stamp.sh governor               the line the machine's CPU governor gives a stamp now
 #   stamp.sh power                  the line the machine's power profile and supply give a stamp now
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 # The checkout's own repository and index, whoever runs this: run from a git hook, or under a caller's
 # GIT_INDEX_FILE, git would read the caller's instead. Outside a checkout, or without git, there is
 # nothing to unset.

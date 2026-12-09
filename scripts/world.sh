@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs the world scenarios from the optimised build, one at a time so that they do not share the
 # machine: the budgets they assert are the release ones, measured where the run happens. In a
 # checkout, `build.sh linux --bundle` builds them.
@@ -9,7 +9,8 @@
 # the void rule's limits (budget.sh, B-AHDLGENGYCIIONZC).
 # The binary runs as one process, so a panic, which aborts it, ends the scenarios after it too: the
 # log names the first failure only, and a run after its fix may find the next.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"
 # The optimised scenarios are built only for the bundle, so a checkout's build may have left none,

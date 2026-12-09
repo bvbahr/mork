@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The standing UI scenario: the windowed client held on the screen of a join the server declines,
 # which it shows for the whole run, `ui-screen.sh [frames]`. It reports, under the run's stamp, the
 # UI's cost on the main thread and the script's on its own, with the screen up, which the UI's
@@ -6,7 +6,8 @@
 # it declines every join (D-4YGMDV6C6WHJW46H); the client presses quit once the screen has been up
 # for the frames asked. The player is new to the server, so the screen that asks whether to trust
 # its key is up as long before it.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
 frames=${1:-$frames_standing_ticks}

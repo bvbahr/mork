@@ -1,10 +1,11 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The UI host's own tests for a variant: `ui-test.sh [linux|asan|windows]`. They hold the host to the
 # hostile scripts of client/tests/ui, check the base mod's every screen, and refuse every global
 # Luau's builtins name; under ASan they also count what the UI allocates once started, which must be
 # nothing. Last they draw every base screen at the largest text in a draw heap of exactly its floor,
 # and say how much of it the drawing took, beside the summary. Windows runs under wine.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 cd "$here"

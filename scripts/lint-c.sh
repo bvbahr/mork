@@ -1,8 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Static analysis of the client's own C: no banned function, no unapproved system header, and
 # every source compiles clean under strict warnings and gcc's static analyzer.
 # Third-party code (client/vendor, sokol) is not held to this.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 cd "$here/client"
 

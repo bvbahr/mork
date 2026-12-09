@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements, whose
 # stamp deploy verifies (stamp.sh), `--drawn` for the measurements that draw. The lists below are where
@@ -10,7 +10,8 @@
 # that measures nothing (budget_run_measures), evidence or a measurement drawn in software, takes the
 # lock exclusively without the wait (budget_lock_exclusive), so that no measured run shares the
 # machine with it, and is never void.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/scripts/budget.sh"
 
@@ -39,7 +40,6 @@ set -a
 . "$here/measure.env"
 set +a
 # The crash scenario must not leave a core file on the machine.
-# shellcheck disable=SC3045 # every sh that has run it, dash included, knows -c
 ulimit -c 0
 
 run=${1:?usage: bundle-run.sh <run> [args]; bundle-run.sh --list names the runs}

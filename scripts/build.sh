@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Builds the core, its header, the server and the clients: `build.sh [linux|asan|windows] [--bundle]`.
 #   linux    zig cc, glibc floor from env.sh
 #   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
@@ -13,7 +13,8 @@
 # The build also records the code it was made from beside the client and the server, and
 # beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
 # does not finish leaves none.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 usage="usage: build.sh [linux|asan|windows] [--bundle]"
 variant=${1:-linux}

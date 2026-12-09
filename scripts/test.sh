@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The suite: the steps below, each named where it runs. MORK_WINE=1 adds the Windows build under
 # wine, which needs wine installed. Everything is built first, outside the time budget. Which steps
 # the budget holds depends on where the suite runs:
@@ -30,7 +30,8 @@
 # - On CI (MORK_CI=1, which ci.yml sets), every step but the drawn ones is held to
 #   CI_TEST_BUDGET_SECONDS. A shared runner's speed swings the software-drawn steps most, by half a
 #   minute, and a budget that trips on that blocks merges without saying anything about the suite.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
 cd "$here"
@@ -74,8 +75,7 @@ suite_stamp=$run_dir/suite.stamp
 # not do for this one.
 suite_gpu_log=$run_dir/window-smoke-client.log
 
-# suite_judge <status>: off CI, on any exit but one by a signal, which runs no EXIT trap, ends the
-# suite's stamp (budget_stamp_end) and judges the run (budget_judge), <status> being the one it
+# suite_judge <status>: off CI, on any exit but one by a signal, ends the suite's stamp (budget_stamp_end) and judges the run (budget_judge), <status> being the one it
 # would exit with. Its windows were drawn by the software rasteriser under a virtual X server. A
 # failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
 # failure to end the stamp but the machine's fails the suite (budget_stamp_end).
@@ -100,6 +100,11 @@ if [ "${MORK_CI:-0}" != 1 ]; then
     rm -f "$suite_gpu_log"
     scripts/stamp.sh begin "$suite_stamp" suite $$
     trap 'suite_judge $?' EXIT
+    # A run that a signal ends is not judged (D-4DCUEZRCVRYPM5K4). bash runs the EXIT trap for a
+    # signal too, so each signal lets go of the judgement first.
+    trap 'trap - EXIT; exit 129' HUP
+    trap 'trap - EXIT; exit 130' INT
+    trap 'trap - EXIT; exit 143' TERM
 fi
 step "stamp enforcement" scripts/stamp-test.sh
 step "prune builds" scripts/prune-builds-test.sh

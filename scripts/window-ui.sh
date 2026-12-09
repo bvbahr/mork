@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The windowed client's UI on joins that end before the world, under a virtual X server:
 # `window-ui.sh`. The client presses the base UI mod's buttons as a player would, through the UI's
 # input, and shoots each screen it presses one on into the run's window-ui-shots folder.
@@ -14,7 +14,8 @@
 # - The player's known servers file, damaged: the screen must name it and offer retry and quit.
 # - The player's key, readable by others: the game must not start, must say why and offer to quit,
 #   and must end with status 1 once the player quits.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
 cd "$here"

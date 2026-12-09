@@ -1,11 +1,12 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Starts a local server and the windowed client against it: `play.sh [shot.png]`.
 # With a path the client saves a screenshot of the finished visit there and quits. A shot is a
 # drawing measurement of the renderer, so it carries a stamp naming its render path and draws on the
 # X display MORK_DISPLAY names; with none it is refused unless MORK_SOFTWARE_RENDER=1 asks for a
 # software run, under a virtual X server, which measures nothing of the GPU (display_needed). Without
 # a path it opens a window on the current display, in which the player plays until they quit.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 shot=${1:-}
 [ -z "$shot" ] || display_needed shot

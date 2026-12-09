@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
 # What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh,
 # ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
 # D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh, which judges no frames, shoots its
@@ -150,7 +151,7 @@ frames_run() {
             ;;
     esac
     mkdir -p "$run_dir"
-    cd "$here"
+    cd "$here" || exit 1
     frames_wait "$frames_name"
     frames_stamp=$run_dir/$frames_name.stamp
     "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"

@@ -1,11 +1,12 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Type-checks the UI mods with Luau's own analyzer, built from the pinned Luau: `ui-analyze.sh
 # build` builds it, `ui-analyze.sh` checks. The base mod must check against the types the client
 # gives (content/ui/types.luau), and each script under client/tests/ui-rejects must not, or the
 # types check nothing (D-XWZZ4ZLC54CTEBWR: scripts are checked against the view model before they
 # run). The hostile cases of client/tests/ui are not checked: they stand for scripts that never
 # were, which the host must survive.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 cd "$here"
 
@@ -29,7 +30,7 @@ if [ "${1:-}" = build ]; then
     mkdir -p "$(dirname "$analyzer_dir")"
     made=$(mktemp -d "$analyzer_dir.XXXXXX")
     trap 'rm -rf -- "$made"' EXIT
-    # An interrupted build leaves no half folder in the store: dash runs the EXIT trap only on exit.
+    # An interrupted build leaves no half folder in the store: an interrupt exits, which runs the EXIT trap.
     trap 'exit 130' INT
     trap 'exit 143' TERM
     # shellcheck disable=SC2086 # the configuration is words

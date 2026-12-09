@@ -9,6 +9,8 @@ success_criteria:
   - DESIGN.md holds the friction's evidence from this repo's history (git log, records, CI runs), its root cause, 2-4 options with their cost and what each removes, and one recommendation
   - a Fable review of DESIGN.md's findings and recommendation is answered in it
   - the owner's call is on a dert sheet and recorded; follow-up work is backlog items or units
+  - the glue's gates hold in check: every script bash with set -euo pipefail (and inherit_errexit), every file under scripts/, mise-tasks/ and .githooks/ a script, a library or the one data file by git's recorded mode, each linted on its own
+  - step 1: tools/harness carries the measurement law (the stamp, the lock, the quiet wait, the verdicts), its shell deleted in the same change, stamp-test's law cases as unit tests, green on CI, and its cold and warm build within a ceiling stated here from its first measurement on rob1
 ---
 
 # task/harness-language
@@ -27,13 +29,14 @@ The design was read-only: nothing built or run, as rob1 is loaded; evidence from
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Now: the script-mode and one-shell checks in check.sh, then step 1 of the crate on task/harness-step1.
+Now: step 1 of the crate on task/harness-step1. The gates are in check (scripts/lint-shell.sh).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: DESIGN.md, read at e56d85e and the open branches (pitch, doll-proportions, keys-stop); no build or CI run, by the brief.
 - Criterion 2: the Fable review's 4 high, 5 medium, 6 low findings and 7 corrections answered in DESIGN.md's Review, body amended to match.
 - Criterion 3: the owner's three calls on sheet 2026-12-09-harness, recorded in the Log.
+- Criterion 4: `check`'s "shell analysis" step is scripts/lint-shell.sh; every script is bash, `set -euo pipefail` and `shopt -s inherit_errexit` (bash's command substitution does not inherit -e, which dash's did); env.sh and budget.sh are now libraries (100644), frames.sh gained its directive and is linted on its own. Run locally: clean; with scripts/zig-ar.sh's recorded mode set to 100644 it fails, naming the file. Pipelines that pipefail would break were rewritten (client-test's `tr | grep -q`, env.sh's xset, xrandr and display line). bash runs the EXIT trap on a signal, which dash did not, so test.sh's HUP, INT and TERM traps drop the judgement first: a run a signal ends stays unjudged (D-4DCUEZRCVRYPM5K4).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -43,7 +46,9 @@ Now: the script-mode and one-shell checks in check.sh, then step 1 of the crate 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: harness code (supervising processes, parsing structured data, judging a result) lives in one Rust crate, tools/harness, that depends on nothing in the workspace, runs in a checkout as a dev tool through `cargo run -p` (env.sh's `harness`) and ships in bundles as a release binary build.sh builds; glue that runs tools in a line stays shell (owner, sheet 2026-12-09-harness)
-- [ ] decision: one shell for the scripts, bash with `set -euo pipefail`
+- [ ] decision: one shell for the scripts: every script under scripts/, mise-tasks/ and .githooks/ is bash (`#!/usr/bin/env bash`), opening with `set -euo pipefail` and `shopt -s inherit_errexit`; a library is 100644 with `# shellcheck shell=bash` first, a script 100755; git's recorded mode decides which, and scripts/lint-shell.sh holds both in check (refs: scripts/lint-shell.sh, scripts/check.sh)
+- [ ] learning: moving dash scripts to bash changes two things beside pipefail: bash's command substitution does not inherit `set -e` (inherit_errexit restores it), and bash runs the EXIT trap when a signal ends the script, which dash did not, so a trap that judges a run (test.sh's suite_judge) must be dropped by the signal traps to keep a signal-ended run unjudged
+- [ ] decision edit (D-4DCUEZRCVRYPM5K4): "A run killed by a signal is not judged at all: the shell runs no exit handler for it" becomes "A run killed by a signal is not judged at all: test.sh's signal traps drop the judgement before they exit"
 - [ ] backlog: DESIGN.md's steps 2 and 3, each its own unit, step 2 absorbing B-MAD5VM4UTP2MHXDP and B-AHDLGENGYCIIONZC
 - [ ] backlog: the stamp as JSON rather than line-per-part text, after step 1
 - [ ] learning: most of the cited "shell bugs" were not the language's (the racy index is git's stat cache, the moved checkout was build.sh's check working, the twin helpers were two units editing an unowned file); the shell-shaped ones are process ownership, signals, pipelines, file modes and text-parsed records

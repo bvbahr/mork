@@ -1,5 +1,6 @@
-#!/bin/sh
+#!/usr/bin/env bash
 #MISE description="Build, then run the standing frame scenario: GPU and CPU time of the frames, memory, wall-time marks"
 #MISE depends=["build"]
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 exec scripts/frame.sh "$@"

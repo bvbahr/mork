@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Compiles every content set (content/sets/*.jsonnet) into the checkout's out folder and validates
 # it: `content.sh`; content_dir names a set's folder. Its content folder (content_root, env.sh) then
 # holds those sets alone: the folder of a set deleted or renamed since is removed, so it neither
@@ -6,7 +6,8 @@
 # (D-4YGMDV6C6WHJW46H), so whatever reads a compiled set runs this first: the suite, the build task
 # (and with it the runs that build first), the bundle, the assets task and `fixtures.sh --key`.
 # build.sh does not, so that the suite and a deploy, which call it, compile content once.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 cd "$here"
 cargo run --quiet -p mork-content -- content/sets "$content_root"

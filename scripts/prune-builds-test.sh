@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Proves that prune-builds.sh judges each output in a throwaway MORK_BUILD by its own record: one
 # whose recorded checkout is gone, or whose recorded path is under a file, is dead, listed and
 # removed; one without a record, whose record names another folder's path, whose recorded path is
@@ -8,7 +8,8 @@
 # process uses is touched. A dry run removes nothing. That a checkout records itself in its own
 # folder, again when the record names another path, and never in a folder it was pointed at. And
 # that mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key does.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 prune=$here/scripts/prune-builds.sh
 work=$run_dir/prune-builds-test
@@ -33,7 +34,7 @@ recording=$work/recording
 mkdir -p "$recording/scripts" "$work/recorded"
 cp "$here/scripts/env.sh" "$recording/scripts/env.sh"
 # shellcheck disable=SC2016 # the script expands it
-printf '#!/bin/sh\n. "$(dirname "$0")/env.sh"\n' > "$recording/scripts/run.sh"
+printf '#!/usr/bin/env bash\n. "$(dirname "$0")/env.sh"\n' > "$recording/scripts/run.sh"
 chmod +x "$recording/scripts/run.sh"
 recorded=$work/recorded/$(checkout_key "$recording")
 env -u MORK_OUT MORK_BUILD="$work/recorded" "$recording/scripts/run.sh"

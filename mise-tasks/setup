@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Install what needs no root (mise tools, Rust targets), list the system packages that do, then run doctor"
 set -euo pipefail
+shopt -s inherit_errexit
 # shellcheck source=mise-tasks/prerequisites.sh
 source "$(dirname "${BASH_SOURCE[0]}")/prerequisites.sh"
 

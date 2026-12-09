@@ -1,4 +1,4 @@
-# shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
+# shellcheck shell=bash disable=SC2034 # the variables are used by the scripts that source this
 # Sourced by the build scripts: where things live. Everything a checkout generates for itself goes
 # under MORK_OUT, the checkout's own folder inside MORK_BUILD; what every checkout on the host shares,
 # the third-party store below, sits beside it. mise.toml sets it, always from the checkout's own path;
@@ -22,7 +22,7 @@ out=${MORK_OUT:-$build_root/$(checkout_key "$here")}
 # script that runs once the folder is there, and written again by one that finds it naming another
 # path (a folder copied whole): prune-builds.sh removes a folder only when the checkout its record
 # names is gone. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh
-# sourced from `sh -c`, which finds another checkout) writes none. It is written beside and renamed
+# sourced from `bash -c`, which finds another checkout) writes none. It is written beside and renamed
 # into place, so a prune never reads half of one.
 checkout_record=$out/checkout
 if [ -d "$out" ]; then
@@ -301,7 +301,7 @@ window_client() {
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.
         DISPLAY=$MORK_DISPLAY xset dpms force on || { echo "could not wake X display $MORK_DISPLAY" >&2; return 1; }
         DISPLAY=$MORK_DISPLAY xset s reset
-        if DISPLAY=$MORK_DISPLAY xset q | grep -Eq 'Monitor is (Off|Standby|Suspend)'; then
+        if grep -Eq 'Monitor is (Off|Standby|Suspend)' <<< "$(DISPLAY=$MORK_DISPLAY xset q)"; then
             echo "X display $MORK_DISPLAY stays asleep" >&2
             return 1
         fi
@@ -334,7 +334,7 @@ window_client() {
         kill "$window_xvfb_pid" 2> /dev/null || true
         wait "$window_xvfb_pid" 2> /dev/null || true
     fi
-    window_found=$(sed -n 's/^display: //p' "$window_log" | head -n 1)
+    window_found=$(sed -n '/^display: /{s///p;q}' "$window_log")
     render_path="$render_path; ${window_found:-the client said nothing of the display}"
     return "$window_status"
 }
@@ -353,10 +353,11 @@ window_close() {
 }
 
 # display_in_use: the mode in use on the first output of the X display MORK_DISPLAY names, as xrandr
-# marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read.
+# marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read, xrandr's
+# failure among them.
 display_in_use() {
-    DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
-        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1, $i; exit } }'
+    display_xrandr=$(DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null) || display_xrandr=""
+    awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1, $i; exit } }' <<< "$display_xrandr"
 }
 
 # display_mode: that mode and its refresh as `<width>x<height> at <hz> Hz`; `unknown` when xrandr

@@ -1,5 +1,6 @@
-#!/bin/sh
+#!/usr/bin/env bash
 #MISE description="Build, then measure one long visit: the server's tick and bandwidth counters"
 #MISE depends=["build"]
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 exec scripts/bench.sh "$@"

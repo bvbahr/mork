@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Assembles the release bundle from what `build.sh linux --bundle` built: `bundle.sh`, printing its folder.
 # The bundle is laid out like a checkout that has been built, so the run scripts work in it
 # unchanged: scripts/ and content/ at the root, the binaries where env.sh looks for them under
@@ -8,7 +8,8 @@
 # stamps of the bundle's runs take the identity from the same file.
 # A bundle offers only runs it can make: it ships every script and every file the linux build made,
 # as a built checkout holds them, not a list kept per run (D-ZPKOLVF6FK4D3ZIK).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 
 # The binaries must come from the one build that the identity names.
