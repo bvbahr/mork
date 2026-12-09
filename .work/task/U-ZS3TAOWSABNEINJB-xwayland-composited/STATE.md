@@ -46,6 +46,7 @@ Review and merge by the lead.
 - slice/limits DESIGN.md's "What is recorded about the display" paragraph now says what the code does: the `display:` line from display.c, Xwayland by its extension and not the environment, Xwayland always composited, the screen's `_NET_WM_CM_S<n>` otherwise. It also no longer names `XDG_SESSION_TYPE`/`WAYLAND_DISPLAY` or window_main.c as the detector, which the code never did.
 - CI green on the first test shape (a separate display-test): run 48232896130 on f02b45ee; superseded by the unit-test shape after review.
 - CI green on the unit-test shape: run 48234711606 on 435696d7 (linux 10m3s, windows 2m40s, which builds unit-test.exe); 'unit linux' and 'unit asan' each 'unit-test: 4 checks, 0 failed'
+- CI green after the re-check: run 48236514634 on 908a5917 (linux 8m39s, windows 3m21s); linux and asan each 'unit-test: 4 checks, 0 failed', ui-test on the shared helper 'ui-test: 492 checks, 0 failed, 23 cases' (asan 495)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
