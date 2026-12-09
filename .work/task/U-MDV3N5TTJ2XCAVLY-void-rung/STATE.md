@@ -44,7 +44,7 @@ A void trial rung tells the driver to retry; a failed one tells it to stop (slic
 
 
 ## Next
-CI on the review's fixes; then the lead's merge.
+The lead's merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,6 +53,7 @@ CI on the review's fixes; then the lead's merge.
 - the test bites: with frames_gates moved before frames_verdict in frames_judge, stamp-test.sh fails both void-over-gate cases (exited 1, not 3); shellcheck -x clean on every executable script
 - criterion 5: CI run 48237381903 on 19d5b836 green, linux (check, test with stamp-test.sh, scenarios) and windows
 - review fixes: second mutation, the client's status exit put before frames_verdict in frames_judge, fails 'power changed, client failed' and 'window closed short, client failed' (exited 124, not 3); third, the window reasons read only after a client that passed (the guard S1 dropped), fails 'window closed short, client failed'; stamp-test.sh passes in 18 s under load ~19; shellcheck clean
+- review fixes, criterion 5: CI run 48239358170 on 95386123 green, linux (check, test with stamp-test.sh, scenarios) and windows
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
