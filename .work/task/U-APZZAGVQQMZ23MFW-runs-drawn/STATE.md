@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -53,9 +53,10 @@ CI green (48232309610); the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: L-GD2FKL5WRNUN7H5R's title and D-CBCY4M2MH23FPM7A ("a count of pages drawn") name terrain's cost in "pages drawn"; the client now draws runs (D-ZNEPML7YU2PGJMU4) and the window reports `runs drawn`, so check whether those records' unit should read runs drawn, or say the pages were the unit when measured (the lead's records)
+- [x] backlog: L-GD2FKL5WRNUN7H5R's title and D-CBCY4M2MH23FPM7A ("a count of pages drawn") name terrain's cost in "pages drawn"; the client now draws runs (D-ZNEPML7YU2PGJMU4) and the window reports `runs drawn`, so check whether those records' unit should read runs drawn, or say the pages were the unit when measured (the lead's records)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 window: reports live pages and runs drawn; limits DESIGN.md and the core's page docs follow
+- 2026-12-09 phase execute → finalize
