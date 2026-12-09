@@ -3,9 +3,10 @@
 # run when its counted steps overran the time budget, so a slow suite is a failure to fix rather
 # than a habit. The suite's time is judged only on a measured run, which waits for a quiet host
 # before it takes the measurement lock and starts (budget_wait_quiet); one whose conditions make its
-# time or its failure mean nothing is void instead (budget_judge). stamp-test.sh sources it to prove
-# that judgement. The runs that measure, every frame run on a real display (frames.sh) and world.sh,
-# wait and are judged void by the same rules (budget_run_verdict); the bundle ships it for them.
+# time or its failure mean nothing is void instead (budget_judge). The runs that measure, every frame
+# run on a real display and world.sh, source it too, the frame runs through frames.sh, and wait and
+# are judged void by the same rules (budget_run_verdict); the bundle ships it for them. deploy.sh
+# sources it for its lock, and stamp-test.sh, through frames.sh, to prove each judgement.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -208,7 +209,7 @@ budget_wait_lock() {
 }
 
 # budget_stamp_end <stamp> <pid> <status> [<client log> <render path>]: ends a run's stamp for its
-# verdict, before anything else judges the run, <status> being the one the run would exit with. A
+# verdict, when it has one, before anything else judges the run, <status> being the one the run would exit with. A
 # run that drew names the GPU its client logged and the render path; a run that failed before its
 # client named a GPU drew nothing it can name, and is stamped as headless, as is a run that names no
 # client log. A stamp refused for an unknown CPU governor or power line, one that changed during the

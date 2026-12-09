@@ -104,7 +104,8 @@ step "stamp enforcement" scripts/stamp-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 scripts/stamp.sh begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet
-scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
+# Ended as the suite's is (budget_stamp_end): a governor or power line that changed is recorded, and fails nothing here.
+budget_stamp_end "$run_dir/rust-tests.stamp" $$ 0
 step "client linux" scripts/client-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux

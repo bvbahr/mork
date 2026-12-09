@@ -21,9 +21,9 @@ trial: the stamp's end and every gate on the run's figures come after the void v
 ## Scope
 In: scripts/budget.sh's `budget_stamp_end` (an optional client log, for headless runs; it ends the run on
 an instrument failure), world.sh, frames.sh (`frames_run` split into `frames_judge` and `frames_gates`),
-ui-screen.sh (the other frame run with the same order), test.sh's use of `budget_stamp_end`, stamp-test.sh.
-Out: play.sh and bench.sh, which judge no void; the rust-tests stamp inside test.sh, which the suite's own
-verdict covers; the trial driver itself.
+ui-screen.sh (the other frame run with the same order; the server's end shared as `frames_server_end`),
+test.sh's use of `budget_stamp_end`, the rust-tests stamp inside test.sh included, stamp-test.sh.
+Out: play.sh and bench.sh, which judge no void; the trial driver itself.
 
 ## Context & constraints
 The void rule's one home is budget.sh (slice/limits DESIGN.md, Measurement validity; D-4DCUEZRCVRYPM5K4).
@@ -44,7 +44,7 @@ A void trial rung tells the driver to retry; a failed one tells it to stop (slic
 
 
 ## Next
-CI on the branch; then the lead's review.
+CI on the review's fixes; then the lead's merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +52,7 @@ CI on the branch; then the lead's review.
 - criterion 4: stamp-test.sh, run locally on rob1, exit 0 in 14 s under load ~11 (11.6 s before on main): new cases a headless run whose power changed (ends), a failed run whose stamp another script began (exits 100), and frames_judge on a frame run that holds and fails a gate (exit 1), whose power changed and fails a gate (3), whose window closed short and fails a gate (3), whose power changed and client failed (3), that holds and whose client failed (124)
 - the test bites: with frames_gates moved before frames_verdict in frames_judge, stamp-test.sh fails both void-over-gate cases (exited 1, not 3); shellcheck -x clean on every executable script
 - criterion 5: CI run 48237381903 on 19d5b836 green, linux (check, test with stamp-test.sh, scenarios) and windows
+- review fixes: second mutation, the client's status exit put before frames_verdict in frames_judge, fails 'power changed, client failed' and 'window closed short, client failed' (exited 124, not 3); third, the window reasons read only after a client that passed (the guard S1 dropped), fails 'window closed short, client failed'; stamp-test.sh passes in 18 s under load ~19; shellcheck clean
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -60,9 +61,10 @@ CI on the branch; then the lead's review.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: test.sh ends the rust tests' stamp with a bare stamp.sh end under set -e (test.sh, after the rust tests step), so a governor or power line that changes during an unmeasured suite run fails it with exit 1 though nothing failed; end it through budget_stamp_end, or record the change without failing, as the suite's own stamp is
+- [ ] perf: no runtime surface. stamp-test.sh gains 8 cases; one ends a real stamp (one load sample, about 1 s), the frame cases end through a stand-in and sample nothing: 14 s against 11.6 s on rob1, both under load ~11, so not a quiet-host figure, inside the build host's 120 s suite (D-4DCUEZRCVRYPM5K4). A failed frame run now takes one stamp end (about 1 s) longer.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 budget_stamp_end gains a headless form and ends the run on an instrument failure; frames_run split into frames_judge and frames_gates; ui-screen.sh takes the same order
+- 2026-12-09 review fixes: the rust-tests stamp ends through budget_stamp_end; window reasons void a run whose client failed; frames_server_end shared by frames_run and ui-screen.sh; world.sh prints its log before the stamp ends; header comments

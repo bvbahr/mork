@@ -1,6 +1,7 @@
 # What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, ui-screen.sh), sourced
 # after env.sh: one visit in the windowed client against a local server, judged under D-NBONQOCRU2UWE2FN's gates
-# and reported under the run's stamp. pitch.sh, which judges no frames, shoots its visit with the same frames_shoot.
+# and reported under the run's stamp. pitch.sh, which judges no frames, shoots its visit with the same frames_shoot,
+# and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
@@ -23,7 +24,8 @@
 # run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor ran. That
 # verdict comes before anything fails the run, its client's failure and its frames' gates among them,
 # so that a measurement that did not hold reads as void, to be run again, never as a failed workload
-# (frames_judge). A software run measures nothing, so it is stamped and not judged.
+# (frames_judge). A software run measures nothing, so it is stamped and not judged: a stamp the
+# machine left refused fails nothing there.
 
 . "$here/scripts/budget.sh"
 
@@ -159,15 +161,27 @@ frames_run() {
     elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
-    # The server's CPU time counts in the run's own only once it has ended. A client that failed
-    # leaves it waiting on its session, so it is stopped.
-    if [ "$frames_status" -eq 0 ]; then
-        wait "$server_pid" || { frames_status=$?; echo "the server ended with status $frames_status" >&2; }
+    frames_server_end "$frames_status"
+    if [ "$frames_server_status" -ne 0 ]; then
+        echo "the server ended with status $frames_server_status" >&2
+        frames_status=$frames_server_status
+    fi
+    frames_judge "$frames_name" "$frames_stamp" "$frames_status"
+}
+
+# frames_server_end <client status>: ends the run's server (server_pid) before its stamp does, as its
+# CPU time counts in the run's own only once it has ended, and sets frames_server_status. After a
+# client that passed, it waits for the server, and frames_server_status is the server's; a client
+# that failed leaves it waiting on its session, so it is stopped, and frames_server_status is 0, the
+# client's failure being the run's.
+frames_server_end() {
+    frames_server_status=0
+    if [ "$1" -eq 0 ]; then
+        wait "$server_pid" || frames_server_status=$?
     else
         kill "$server_pid" 2> /dev/null || true
         wait "$server_pid" || true
     fi
-    frames_judge "$frames_name" "$frames_stamp" "$frames_status"
 }
 
 # frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,
@@ -180,11 +194,11 @@ frames_run() {
 frames_judge() {
     budget_stamp_end "$2" $$ "$3" "$frames_client_log" "$render_path"
     # A window run's own reasons to be void: a window that never opened, or one whose view did not
-    # stay whole, or that closed short of the frames a p99 needs. A window not reported at all is a
-    # gate's to fail.
+    # stay whole, or that closed short of the frames a p99 needs, whatever the client did after. A
+    # window not reported at all is a gate's to fail.
     frames_void_why=""
     frames_window=""
-    if [ "$3" -eq 0 ] && [ "$frames_ticks" = window ]; then
+    if [ "$frames_ticks" = window ]; then
         frames_window=$(grep -m1 '^window: ' "$frames_client_log" || true)
         case "$frames_window" in
             "") ;;

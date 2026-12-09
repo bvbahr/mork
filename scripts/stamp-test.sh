@@ -458,6 +458,9 @@ frames_judged "$budget_void" "a frame run whose window closed short, whose frame
 frames_judged "$budget_void" "a frame run whose power changed, whose client failed" \
     "$work/frames-power-changed.stamp" "$work/frames-whole.log" 124 \
     "frames is void, neither pass nor fail: its stamp does not hold; run it again"
+frames_judged "$budget_void" "a frame run whose window closed short, whose client failed" "$work/radeon.stamp" \
+    "$work/frames-short.log" 124 \
+    "frames is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
 frames_judged 124 "a frame run that holds, whose client failed" "$work/radeon.stamp" "$work/frames-whole.log" 124 \
     "other processes used "
 
