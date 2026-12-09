@@ -38,7 +38,7 @@ D-P47MGYQK4IQPVQZO has no shape for a count that must be some and has no upper b
 
 
 ## Next
-ci.yml run 48263721620 on the code commit is running; when it is green the lead reviews, harvests and finalizes.
+CI is green on run 48263721620. The lead reviews, harvests and finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -47,6 +47,7 @@ ci.yml run 48263721620 on the code commit is running; when it is green the lead 
 - criterion 3: `PitchSharesContent::validate` calls `within("share_percent", self.share_percent.len(), PITCH_SHARES_PERCENT as usize)`; more than 100 bones already failed the per-share (each at least 1) or total (100) check, so nothing newly refused; no content, pin or identity file changes
 - criterion 4: rg 'names no|is empty|at least one' core/src/content now finds: ui.rs:68 and :141 and worldgen/world.rs:41, comments, no refusal; assets/validate.rs:11 `release is empty`, the length of a text (the release tag), not a count of entries, which D-P47MGYQK4IQPVQZO gives a bare value's own wording, as validate_player_text, validate_asset_pack_name and validate_script_source word theirs; left as is
 - criterion 5: dolls::tests::a_doll_plays_some_gaits_each_once (one gait accepted; `[]` refused as `doll kind test:player: clips.gaits 0 is outside 1..`; a duplicate as `doll kind test:player: clips.gaits names motion/walk twice`); each_direction_s_pitch_shares_are_each_some_and_make_the_whole takes `share_percent 0 is outside 1..=100`; core/tests/doll.rs a_role_with_no_clip_is_refused takes `gaits 0 is outside 1..`, duplicate_reversed_and_equal_speed_gaits_are_refused `gaits names doll_locomotion/walk twice`. Local: `cargo test -p mork-core --lib content::dolls` 6 passed; `--test doll gait` 3 passed, `a_role_with_no_clip` 1 passed. `cargo test -p mork-core --lib content`: 38 passed, 3 failed, all three (the_base_set_is_valid, ui script folder, worldgen roles) reading the shared build folder's base content built before door_height (03:11), not this change; CI builds the content fresh
+- criterion 6: ci.yml run 48263721620 on 518c2dcb green (linux: check, test, pinned assets, scenarios; windows)
 - criterion 7, before and after:
   - gaits empty, in dolls.json: `doll kind test:player: the role map names no gait` → `doll kind test:player: clips.gaits 0 is outside 1..`
   - gaits empty, at doll load: `doll <name>: the role map names no gait` → `doll <name>: gaits 0 is outside 1..`
