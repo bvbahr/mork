@@ -41,14 +41,13 @@ Owner, 2026-12-09 (drive-calls/2026-12-09-backlog-curation): a waiting step is s
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on task/stalled-names; then the lead's review and merge.
+the lead's review and merge; CI green (run 48229588439)
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1 (the stall is "stalled"): `ServerStats::steps_stalled` / `builds_stalled` and their recorders `step_stalled` / `builds_stalled` (server/src/stats.rs), `Pilot::stall` and its doc (server/src/pilot.rs), the call in `Sim::step_player` (server/src/sim.rs), the tests `a_stalled_player_builds_nothing`, `a_stall_never_refuses_a_client_that_stamps_within_the_lead`, `a_stall_refuses_no_input_of_a_client_that_stamps_the_full_lead`, and the readers in server/tests/world.rs (`stalled_walking`, "stalled for chunks", "ignored (… stalled …)") and server/tests/allocation.rs. Printed lines: "residency: steps stalled {} load overruns {}" and "builds: … ignored {} while stalled". No script, mise task or doc parses either line (rg over scripts/, mise-tasks/, client/, AGENTS.md, PILLARS.md); scripts/dig.sh greps only the client's own "builds:" line.
 - Criterion 2 (no name means both): the uses of "held" that meant neither the chunks nor the stall have words of their own: `seats_held` → `seats_taken` (its recorder was already `seat_taken`) and "a client that holds a seat" → "has a seat"; chunk asks and inputs "held back" → "pushed back" (the counters are `*_pushbacks`), the network task's `held` want → `pushed_back` (server/src/session.rs); the sim's want waiting for an answer slot, `Client::held` → `Client::deferred` (server/src/sim.rs); the test peer's `holds_the_server_back` → `blocks_the_server` (core/src/net/test_peers.rs; QUIC's own word, `stream_data_blocked`); "a held input" / "hold its last input" (the standing intent) → "stays its intent" (core/src/content/server.rs); pilot.rs's "a late one holds the ones after it back" and "held at tick". Left as they are, in neither sense of this call: "held to" a bound or budget, the client's keys held (client/src/walk.c, the scenario tests' `hold(client, input, ticks)` helper), a camera's viewpoint hold (`hold_ms`), and the residency's `hold` of a chunk (the chunk sense).
+- Criterion 3 (CI green): run 48229588439 on 8b4e0484, linux (check and test) and windows green
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
