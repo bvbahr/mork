@@ -1,6 +1,5 @@
 ---
-awaiting: owner
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -47,6 +46,7 @@ Awaiting the owner's play (shelf demo/client-manual.md): the view goes to the pl
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 23242c2: CI run 48196452451 green, linux and windows. window-play.sh: "ok: the played window client stayed in the world, in the player's eyes, playable after 131.989 ms, held 2 s" (the client says "camera: the player's eyes" with no key pressed, and refuses --viewpoint-shots without --shot or --ticks, exit 2); window-smoke.sh: "ok: window client without assets, its viewpoints culled after the session" with no line of the eyes.
 - Shots against main's run 48195987680 (717ba89), fetched with scripts/ci-shots.sh: every terrain-only shot is pixel-identical (window-smoke's four viewpoints, crowd's cave, the UI's not-started); the others differ by text (ports, timings) and walking actors, as much as main differs from task/near-view-rename's run 48196147214, which leaves the drawing alone (crowd far: 55099 px branch-vs-main, 54722 branch-vs-rename, same camera and terrain side by side). ui-screen.sh (rob1 only, not in CI) is a run for play whose join is declined, so its player is never in the world and its camera holds the first viewpoint, as before.
+- owner (2026-12-09): it works; the player spawns some metres up and drops, which is the content's spawn_height_m (6 m above the seed's surface), placed so on purpose (B-BERSMNCMPEO32DWV)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -62,3 +62,5 @@ Awaiting the owner's play (shelf demo/client-manual.md): the view goes to the pl
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 a run for play sees from the player's eyes (options_for_play); CI green, shots unchanged
+- 2026-12-09 owner judged it working
+- 2026-12-09 phase execute → finalize

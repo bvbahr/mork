@@ -1,6 +1,5 @@
 ---
-awaiting: owner
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -38,6 +37,7 @@ Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.m
 - draw heap: ui-test bakes the glyph set and draws every base screen, and text from outside the set, at MAX_UI_TEXT_PX (48 px) in a heap of exactly the floor; the atlas does not change after the first frame; the peak is 1363 KiB in CI 48214697718 (linux and asan), so MIN_UI_DRAW_HEAP_KIB is 2048
 - shots from CI 48209368737 in /tmp/claude-1001/s/201058435993/scratchpad/U-JTTGTG5UFUWOTXUR-shots/ (window-smoke, crowd, window-ui-shots/*): every text is Intel One Mono, the status lines and the UI windows alike, and reads at 1280x720; light text on the pale sky and terrain has no shadow, and "visit complete" in green on the sky is the faintest
 - suite time on CI 48209368737: 130 s for the whole suite; 92 s excluding drawn steps, within CI's 105 s budget. This was not a judged build-host run.
+- owner (2026-12-09): the font is good; the text wants a background for contrast (B-2XNDZRWNFVNZ43OJ)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,7 +49,7 @@ Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.m
 - [x] backlog: a font a mod chooses: a TTF in content, read through the core and handed to the client, in place of the embedded one, with the glyph set it draws, which the client bakes before the first frame as it bakes its own (client/src/ui_render.c, UI_GLYPHS) and the draw heap's floor is measured against
 - [x] learning: Intel One Mono's repository keeps its release fonts in its tree beside 38 MiB of UFO sources, so client/deps.pin names the files it needs and scripts/deps.sh fetches them sparse, without the other blobs
 - [x] record: D-25NNWIRHCCKJBMSL's refs gain scripts/embed.sh, which writes the font as a C source into the third-party store for the build
-- [ ] perf: the text is ImGui's now: its glyphs are baked once into the atlas and each frame adds a few hundred quads to the UI's draw list, against debugtext's own pass; ImGui's Render moved from the Ui timing into the Draw timing with the text. The frame cost is not yet measured. At the milestone measure, run the frame scenario through deploy on the reference machine; the build host judges suite time only.
+- [x] perf: the text is ImGui's now: its glyphs are baked once into the atlas and each frame adds a few hundred quads to the UI's draw list, against debugtext's own pass; ImGui's Render moved from the Ui timing into the Draw timing with the text. The frame cost is not yet measured. At the milestone measure, run the frame scenario through deploy on the reference machine; the build host judges suite time only.
 
 ## Log
 - 2026-12-09 initialized
@@ -64,3 +64,5 @@ Awaiting the owner's play on main at the demo commit (shelf demo/client-manual.m
 - 2026-12-09 CI 48222942579 (bvbahr/mork) green on the merge at 127352b: the floor's peak 1363 KiB of 2048 (linux and asan); the suite but its drawn steps 93 s of CI's 105 s, the whole suite 134 s (the 120 s budget is the build host's)
 - 2026-12-09 Fable review of the merge: embed.sh's entries are folders put by store_put, the file's name in its key; dep_paths is the one reader of a pin's paths (dep_dir, deps.sh); ci.yml's store comment names the embedded sources; D-25NN's ref to embed.sh left to Harvest
 - 2026-12-09 CI 48225084545 (bvbahr/mork) green on the review's fixes at 08e75b0: a cold store, intel-one-mono fetched sparse into it; the floor's peak 1363 KiB of 2048; the suite but its drawn steps 91 s of CI's 105 s, the whole suite 130 s
+- 2026-12-09 owner judged it good; perf gap noted on B-34HS (the frame cost measured with the frame scenario on the reference machine)
+- 2026-12-09 phase execute → finalize
