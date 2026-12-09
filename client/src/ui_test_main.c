@@ -9,7 +9,6 @@
      its `-- expect:` line says (run_case);
    - under ASan, that nothing allocates outside the UI's block once it has started. */
 
-#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +18,7 @@
 #include "core_digest.h"
 #include "mork_core.h"
 #include "platform.h"
+#include "test_check.h"
 #include "triple_buffer.h"
 #include "ui_host.h"
 #include "ui_pool.h"
@@ -45,24 +45,6 @@ constexpr size_t LINE_BYTES = 512;
 constexpr size_t SOURCE_BYTES = 64 * 1024;
 constexpr float SCREEN_WIDTH = 1280.0f;
 constexpr float SCREEN_HEIGHT = 720.0f;
-
-static int checks;
-static int failures;
-
-static bool check(bool ok, const char *format, ...)
-{
-    checks++;
-    if (!ok) {
-        failures++;
-        va_list args;
-        va_start(args, format);
-        printf("FAIL: ");
-        vprintf(format, args);
-        printf("\n");
-        va_end(args);
-    }
-    return ok;
-}
 
 /* The base UI mod: its limits, and its script compiled. */
 static MorkUiSettings base;
@@ -986,7 +968,7 @@ int main(int argc, char **argv)
     }
     test_no_allocation_after_start();
     test_draw_heap_floor();
-    printf("ui-test: %d checks, %d failed, %d cases, %llu ms\n", checks, failures, argc - 3,
-           (unsigned long long)(now_ms() - start));
-    return failures == 0 ? 0 : 1;
+    char more[LINE_BYTES];
+    snprintf(more, sizeof more, ", %d cases, %llu ms", argc - 3, (unsigned long long)(now_ms() - start));
+    return check_summary("ui-test", more);
 }
