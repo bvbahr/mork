@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - agent
@@ -72,11 +72,13 @@ Lead's review of the reworked rule (Fable review M1-M3, S1-S4, N1-N2); CI below.
 - CI run 48242878309 on f38095b3 (the reworked rule, origin/main merged): green (linux check and test, windows)
 
 ## Harvest
-- [ ] backlog: B-TTBUOXWQ435L7A4S's Notes: Remove store keys no pin names, <key>.XXXXXX folders a killed build left in the store, and, in the checkouts' folders that remain, the deps, <variant>/vendor and luau-analyze folders that O2 orphaned. Folders of checkouts that are gone are prune-builds' (scripts/prune-builds.sh).
-- [ ] backlog: AGENTS.md's Drive gains a line: the drive runs mise run prune-builds after each merge's worktree removal and reports the unknown folders with their sizes; whether it passes --remove itself is the owner's call
-- [ ] decision: a build output is removed only when its own record proves its checkout gone (the record's path keys the folder and is absent); the clones sharing MORK_BUILD cannot be enumerated, so no worktree list proves a folder dead; anything else is listed as unknown and kept. read_if: you change what prune-builds removes, or what env.sh records. refs: scripts/prune-builds.sh, scripts/env.sh#checkout_key
-- [ ] perf: the prune's dry run takes 1.7 s over 27 GB in 11 folders on rob1 (du over each listed folder); the suite gains the prune-builds step, 0.7 s locally, within its budget; no gap left
+- [x] backlog: B-TTBUOXWQ435L7A4S's Notes: Remove store keys no pin names, <key>.XXXXXX folders a killed build left in the store, and, in the checkouts' folders that remain, the deps, <variant>/vendor and luau-analyze folders that O2 orphaned. Folders of checkouts that are gone are prune-builds' (scripts/prune-builds.sh).
+- [x] backlog: AGENTS.md's Drive gains a line: the drive runs mise run prune-builds after each merge's worktree removal and reports the unknown folders with their sizes; whether it passes --remove itself is the owner's call
+- [x] decision: a build output is removed only when its own record proves its checkout gone (the record's path keys the folder and is absent); the clones sharing MORK_BUILD cannot be enumerated, so no worktree list proves a folder dead; anything else is listed as unknown and kept. read_if: you change what prune-builds removes, or what env.sh records. refs: scripts/prune-builds.sh, scripts/env.sh#checkout_key
+- [x] perf: the prune's dry run takes 1.7 s over 27 GB in 11 folders on rob1 (du over each listed folder); the suite gains the prune-builds step, 0.7 s locally, within its budget; no gap left
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: B-TTBU note; decision D-KMHXC6H3SEWTS7QP; backlog B-Z2G566HU4QPTEJET (needs owner: drive-calls/2026-12-09-prune-builds); perf: dry run 1.7 s over 27 GB in 11 folders on rob1; the suite's prune-builds step 0.7 s
+- 2026-12-09 phase execute → finalize
