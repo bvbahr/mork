@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -134,13 +134,15 @@ Eight-player animated proof remains slice task 7, not this 300-actor stress run.
   doll where it stands, its soles on the pad's grass, its crown well over the one- and two-voxel terraces behind it;
   side.png no longer draws it 2.8 m off. doll-close-viewpoints/side.png draws the doll (it drew none before);
   pitch-viewpoints show the three pitched dolls as on main.
+
+## Harvest
 - [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
 - [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
 - [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
 - [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
 - [x] backlog: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; the owner raised them, B-VWSFZWE4EIOCVC45
   (already recorded; nothing new to add).
-- [ ] backlog: edit B-CIRWSNYZCCMJIJB7's third Notes bullet: replace "and task/doll-proportions' watched idle player
+- [x] backlog: edit B-CIRWSNYZCCMJIJB7's third Notes bullet: replace "and task/doll-proportions' watched idle player
   meet the watcher half of the second bullet once they merge" with "and task/doll-mesh's scripts/doll-grounded.sh
   (frames.sh's `frames_watched=1`: a headless player joins first, idle) meet the watcher half of the second bullet",
   and append "Once the scripted walker gives grounded gait evidence, scripts/doll-close.sh and its set retire: the
@@ -175,3 +177,5 @@ Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 - 2026-12-08 owner, drive-calls/2026-12-09-doll-scale: block-scale = keep-half-metre (D-IBHNQ4KHH6FS5FEP stands; the close-up misled), door-height = raise-doors (B-VWSFZWE4EIOCVC45)
 - 2026-12-09 merged origin/main 1ce1e1f; stays_for_path beside play's stays, frames_held a gate of every frames_run, one player_join; CI green at 5a9d052, side.png shots right
 - 2026-12-09 review (Fable, fix then merge): the hold only for viewpoint shots (play.sh's shot unchanged), stamp-test proves frames_held, Harvest reworded; merged origin/main b249ba19; CI green at dc7defe, shots shelved under doll-mesh/
+- 2026-12-09 harvested: B-CIRW's third note edited; the Harvest heading, lost in an earlier edit, restored. perf: frames after the heard ticks now carry session work only on runs that shoot viewpoints; no measurement window moved. The owner's eye on the grounded doll's height goes on the doll-height sheet
+- 2026-12-09 phase execute → finalize
