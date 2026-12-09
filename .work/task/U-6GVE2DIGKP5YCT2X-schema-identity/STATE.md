@@ -1,0 +1,61 @@
+---
+phase: execute
+parent: U-BGHIMD6A7ESFRYR4
+owner:
+  - agent (drive coder)
+created: 2026-12-09
+success_criteria:
+  - 'No hand counter guards the structural identity: STRUCTURAL_SCHEMA is gone from the code, and what replaces it is derived by the compiler from a named set of sources, nobody assigning it'
+  - 'An edit to a structural declaration moves that derived digest, and a CR LF checkout of the same sources does not (a test in core/src/identity.rs)'
+  - 'Every content type that is Identified lives in a file the sources list: a test fails when one does not'
+  - 'PROTOCOL_DIGEST and the structural schema digest are folded by one function, and the content identity is composed in one place (identity.rs)'
+  - 'Tuning still keeps the structural identity and a structural change still moves it (tools/content tests/identity.rs), and ci.yml is green on the branch'
+---
+
+# task/schema-identity
+
+## Purpose
+Make the structural identity's schema a value no branch can collide on: derive it from the source that defines it, as the wire's identity already is, instead of a hand counter git merges silently.
+
+## Scope
+In: STRUCTURAL_SCHEMA in core/src/identity.rs and its one reader, MorkAnnouncement::of_this_build; the source digest PROTOCOL_DIGEST uses.
+Out: the ALPN's hand counter (B-WVOK6WUD2TFPMURT); the decline text for a schema-only structural disagreement (B-TGJ3WLXDKC3CF33B); WORLDGEN_VERSION.
+
+## Context & constraints
+- STRUCTURAL_SCHEMA (a u32, 5) was fed first into the structural identity, so that a build that hashes differently never claims the identity of one that hashed the old way. Its only reader is the fold in `MorkAnnouncement::of_this_build`. The structural identity is read only by the handshake today (`Decline::StructuralContent`); no save or content cache exists yet, though D-2SMYAVH65PNJUJ37 and D-D6P6OYIFXHKOTV7Z key both by it when they come.
+- It was bumped 5 times (827a15d8, ec56a2e3, f9178b10, d16b5aba, 3281fb7d), with nothing to make two equal bumps conflict (L-QX5IJODVWULNBLJC).
+- Constraints: D-2SMYAVH65PNJUJ37 (each field declared structural or tunable where its content type is defined), D-276Z5EFVMZJ73CIW (no digest depends on std or the platform), D-4Y4EBIKXBMFBDA77 (the precedent).
+
+### Origin
+Promoted from backlog: B-BURLS3MFXYSLUGCW STRUCTURAL_SCHEMA is a hand counter with no pin to catch a merged collision
+
+### Why
+STRUCTURAL_SCHEMA is still a hand counter with no pin beside it, so two branches that both bump it to the same number merge cleanly (L-QX5IJODVWULNBLJC). WORLDGEN_VERSION is safe only because its golden pin turns such bumps into a conflict.
+
+### Notes
+- From task/protocol-digest. Weigh a golden pin of the structural identity's input, as WORLDGEN_VERSION has, or deriving it as PROTOCOL_DIGEST is (D-4Y4EBIKXBMFBDA77).
+- Design, the choice: derive (a), not pin (b).
+  - What the counter guards is the code that makes the structural identity: which fields each content type feeds as structural (its `impl Identified`, beside the type per D-2SMY), the order they are composed in, and the hasher. That is a set of files: identity.rs (hasher, trait, and now the composition, moved there from announcement.rs so that its module doc's "the one place that defines how either is made" is true), world/hash.rs (FNV-1a), and content/{actors,assets,blocks,worldgen}.rs. Its input can be named as sources, so the records' direction (L-QX5I, D-MCHY, D-4Y4E) applies.
+  - A pin (b) would keep a counter and a pinned identity of a fixture beside it: two things a change must touch, and re-pinning alone passes the test without the bump, so the pin enforces the hash, not the counter. The derived digest needs no step and cannot collide by merge order; mork's other identities (MORK_API_DIGEST, PROTOCOL_DIGEST) are already derived, so (a) keeps one way, with one fold (`world::hash::source_digest`, moved from protocol.rs).
+  - Narrower inputs were weighed and dropped: digesting only the `impl Identified` blocks would need a bespoke extractor beside the whole-file rule PROTOCOL_DIGEST follows; moving the impls into one file would break D-2SMY's "declared where its schema is defined".
+  - No golden pin is added beside it, unlike the wire: the destructuring without `..` in every impl forces a field change into a listed file, and a change of meaning made elsewhere (what a value read from content means) changes the values fed, not the hashing. What the sources could miss is a new Identified type in an unlisted file; a test scans core/src for that.
+  - Cost: every edit to the four content files (validation, comments, tests) moves the structural identity, as every edit to the protocol's files moves its digest. 25 commits touched them against 5 bumps of the counter. Today that only changes which reason a cross-build handshake is declined for; once saves exist it refuses worlds a code edit could have kept. Refusing is the safe side (D-D6P6), but it is the owner's call (Harvest).
+- The ALPN (B-WVOK6WUD2TFPMURT): `source_digest` can fold any file set, but the ALPN names only the layout of Hello, Declined and the start of Announce, which live in protocol.rs with every other message; a digest of that file would move the ALPN with every protocol change, which is what the ALPN must not do. It serves that item only if those layouts move to a file of their own.
+
+## Next
+CI on the branch; then the lead's review and merge.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-09 initialized
+- 2026-12-09 execute: derive the structural schema from its source (design in Notes)
