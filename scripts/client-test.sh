@@ -51,7 +51,7 @@ start_server() {
     server_log=$run_dir/server-$1.log
     server_log_fresh "$server_log"
     server_key=$(server_data "$server_log")
-    # shellcheck disable=SC2086 # the runner is a command or empty
+    # shellcheck disable=SC2086 # the runner is a command line or empty
     timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$base}" \
         --data "$server_key" > "$server_log" 2>&1 &
     server_pid=$!

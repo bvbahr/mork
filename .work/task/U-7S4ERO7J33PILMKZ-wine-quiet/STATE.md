@@ -22,7 +22,7 @@ In: scripts/env.sh's wine runner; client-test.sh, unit-test.sh, ui-test.sh using
 Out: scripts/bundle.sh, build.sh (task/bundle-runs) and frames.sh (task/evidence-runs); the CI workflow, whose windows job only cross-builds and runs nothing under wine.
 
 ## Context & constraints
-Debian's /usr/bin/wine (wine-stable, which winepath also execs) prints the wine32 hint on stderr unless WINEDEBUG starts with -all or holds err-all, and sets WINEDEBUG=fixme-all when it is empty. Wine lacks the socket options quinn's default UDP layer insists on (core/src/net/socket.rs), so everything under wine runs with MORK_PLAIN_UDP. No test reads a wine debug channel: they read the binaries' own lines, exit statuses and the crash log.
+Debian's /usr/bin/wine (wine-stable, which winepath also execs) prints the wine32 hint on stderr when only wine64 is installed, unless WINEDEBUG starts with -all, holds ,-all or holds err-all; it sets WINEDEBUG=fixme-all when empty. No setting silences the hint and keeps wine's err: lines, so a failing wine run's log holds only the binary's words. Wine lacks the socket options quinn's default UDP layer insists on (core/src/net/socket.rs), so everything under wine runs with MORK_PLAIN_UDP. No test reads a wine debug channel: they read the binaries' own lines, exit statuses and the crash log.
 
 ### Origin
 Promoted from backlog: B-OORHT2TJGYN26WCV client-test.sh's windows run passes on a host without wine32
@@ -51,9 +51,10 @@ Done in execute: awaiting the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: Debian's wine wrapper (/usr/bin/wine, and winepath, which execs it) prints a wine32 hint on stderr unless WINEDEBUG starts with -all or holds err-all, and sets WINEDEBUG=fixme-all when it is empty; scripts run Windows binaries through env.sh's wine_runner, which sets -all (scripts/env.sh)
-- [ ] process: the brief said CI's windows job runs these runners under wine; it only cross-builds (ci.yml), so the wine runs are proved only on a host with MORK_WINE=1 (B-62X67LUUJ2HQHUJN tracks real Windows in CI)
-- [ ] learning: perf: on rob1 the MORK_WINE windows runners take 1 s (unit-test), 1 s (ui-test) and 8 s (client-test), wall time of one run each, not measured against a baseline
+- [ ] learning: Debian's wine wrapper (/usr/bin/wine, which winepath also execs) prints a wine32 hint on stderr when only wine64 is installed, unless WINEDEBUG starts with -all, holds ,-all or holds err-all; it sets WINEDEBUG=fixme-all when empty. No setting silences the hint and keeps wine's err: lines, so a failing wine run's log holds only the binary's words. Scripts run Windows binaries through env.sh's wine_runner (scripts/env.sh).
+- [ ] perf: no runtime surface: the change is in how the opt-in MORK_WINE steps start wine. On rob1 they take 1 s (unit-test), 1 s (ui-test) and 8 s (client-test), one run each, no baseline taken; they are outside the default suite. No gap left.
+- [ ] learning: L-2XJVQS2LZWAM7ALV gains refs scripts/env.sh and core/src/net/socket.rs
+- [ ] learning: L-S4C73MZL6PXGSMAZ gains ref scripts/env.sh; its wine cmd /c "…" reads "the wine runner's cmd /c"
 
 ## Log
 - 2026-12-09 initialized

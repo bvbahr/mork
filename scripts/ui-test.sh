@@ -14,7 +14,7 @@ binary=$(variant_dir "$variant")/ui-test
 [ "$variant" != windows ] || binary=$binary.exe
 log=$run_dir/ui-test-$variant.log
 mkdir -p "$run_dir"
-# shellcheck disable=SC2086 # the runner is a command or empty
+# shellcheck disable=SC2086 # the runner is a command line or empty
 timeout 60 $runner "$binary" "$(content_dir base)" "$(dep_dir luau)/Compiler/src/Builtins.cpp" client/tests/ui/*.luau > "$log" 2>&1 \
     || { echo "FAIL: the UI tests ($variant):" >&2; grep -v '^case .*: ok' "$log" >&2; exit 1; }
 tr -d '\r' < "$log" | grep '^draw heap at its floor' || true

@@ -11,7 +11,7 @@ binary=$(variant_dir "$variant")/unit-test
 [ "$variant" != windows ] || binary=$binary.exe
 log=$run_dir/unit-test-$variant.log
 mkdir -p "$run_dir"
-# shellcheck disable=SC2086 # the runner is a command or empty
+# shellcheck disable=SC2086 # the runner is a command line or empty
 timeout 60 $runner "$binary" > "$log" 2>&1 \
     || { echo "FAIL: the unit tests ($variant):" >&2; cat "$log" >&2; exit 1; }
 tr -d '\r' < "$log" | tail -n 1
