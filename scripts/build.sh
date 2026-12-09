@@ -13,7 +13,7 @@ set -eu
 variant=${1:-linux}
 
 headless_sources="platform crash_log launch visit report walk headless_main"
-window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
+window_sources="platform crash_log launch visit report window_main shot png gpu display measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes

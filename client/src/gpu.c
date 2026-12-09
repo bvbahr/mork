@@ -314,6 +314,14 @@ void gpu_timer_shutdown(void)
     timer.live = false;
 }
 
+void gpu_timer_restart(void)
+{
+    for (int slot = 0; slot < GPU_TIMER_RING; slot++) {
+        timer.pending[slot] = false;
+    }
+    timer.dropped = 0;
+}
+
 bool gpu_timer_begin(GpuTimes *times)
 {
     if (!timer.live) {

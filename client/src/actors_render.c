@@ -177,6 +177,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
             .label = "actor mesh indices",
         });
         renderer->index_counts[kind] = mesh.index_count;
+        renderer->bones[kind] = mesh.bones;
     }
     renderer->palette = sg_make_image(&(sg_image_desc){
         .usage.write_transient = true,
@@ -254,4 +255,17 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
         sg_apply_uniforms(0, &SG_RANGE(uniforms));
         sg_draw(0, (int)renderer->index_counts[kind], (int)range->rows);
     }
+}
+
+ActorsLoad actors_render_load(const ActorsRenderer *renderer)
+{
+    ActorsLoad load = {};
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        uint64_t rows = renderer->drawn[kind].rows;
+        load.actors += rows;
+        /* Three indices a triangle. */
+        load.triangles += rows * (renderer->index_counts[kind] / 3);
+        load.bones += rows * renderer->bones[kind];
+    }
+    return load;
 }

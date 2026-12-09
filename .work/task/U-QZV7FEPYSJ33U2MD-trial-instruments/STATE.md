@@ -30,7 +30,7 @@ Out: the trial driver and the report (task/trial-driver); Windows (C4); new budg
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Core done (p95, since, clear, the measure content). Now: the client's window and display reading, then the scripts, the content sets, players_limit, CI, the figures.
+Core and client done. Now: the scripts' void verdict, the bundle and deploy, the content sets, players_limit, CI, the figures.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,3 +48,4 @@ Core done (p95, since, clear, the measure content). Now: the client's window and
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 Opened by the lead in 70ad155, whose Work: trailer carries new's whole output line by mistake; this commit carries the correct one.
 - 2026-12-09 core: p95 in every summary, `Distribution::since`, `Histogram::clear` and `mork_core_timings_clear`; a viewpoint's `measure` window, only on the last, passed to C as `MorkViewSettings.measured`/`measure`
+- 2026-12-09 client: the measured window (measure.c: warm-up once the view is whole, the timings and GPU counters cleared at open, the `window:` line at close, `--ticks` refused with a measured viewpoint), the `display:` line (X server, compositor, window manager, window), triangles and bones on the `actors:` line. Deviations from DESIGN.md: process CPU by `CLOCK_PROCESS_CPUTIME_ID` (one call, nanoseconds) rather than `getrusage`; Xwayland read from the X server's XWAYLAND extension rather than `XDG_SESSION_TYPE`, which over ssh names the ssh session

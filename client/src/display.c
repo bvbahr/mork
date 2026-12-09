@@ -1,0 +1,104 @@
+/* How the client's frames reach the screen, asked of the window system once (display.h). */
+
+#include "display.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "sokol_app.h"
+
+#if defined(_WIN32)
+
+void display_report(void)
+{
+    /* Since Windows 8 the desktop window manager composites every window, and cannot be turned off. */
+    printf("display: windows, compositor on, window manager dwm, window %dx%d\n", sapp_width(), sapp_height());
+    fflush(stdout);
+}
+
+#else
+
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+
+/* Enough for a window manager's name as the report gives it, and for an atom's name. */
+constexpr size_t NAME_CAPACITY = 64;
+
+/* A property of `window` of `type`, as X gives it, for the caller to XFree; nullptr when the window
+   has none of that type. */
+static unsigned char *property(Display *display, Window window, const char *name, Atom type, unsigned long *items)
+{
+    Atom actual = None;
+    int format = 0;
+    unsigned long after = 0;
+    unsigned char *value = nullptr;
+    *items = 0;
+    Atom atom = XInternAtom(display, name, True);
+    if (atom == None
+        || XGetWindowProperty(display, window, atom, 0, NAME_CAPACITY, False, type, &actual, &format, items, &after,
+                              &value)
+               != Success) {
+        return nullptr;
+    }
+    if (actual != type || *items == 0) {
+        if (value != nullptr) {
+            XFree(value);
+        }
+        return nullptr;
+    }
+    return value;
+}
+
+/* The window manager's name, by the EWMH check window it says it runs, into `out`: "none" when no
+   window manager says so, "unnamed" when one does and gives no name. */
+static void window_manager(Display *display, Window root, char out[NAME_CAPACITY])
+{
+    snprintf(out, NAME_CAPACITY, "none");
+    unsigned long items = 0;
+    unsigned char *check = property(display, root, "_NET_SUPPORTING_WM_CHECK", XA_WINDOW, &items);
+    if (check == nullptr) {
+        return;
+    }
+    Window manager = *(Window *)check;
+    XFree(check);
+    Atom utf8 = XInternAtom(display, "UTF8_STRING", True);
+    unsigned char *name = utf8 == None ? nullptr : property(display, manager, "_NET_WM_NAME", utf8, &items);
+    if (name == nullptr) {
+        snprintf(out, NAME_CAPACITY, "unnamed");
+        return;
+    }
+    snprintf(out, NAME_CAPACITY, "%.*s", (int)items, (const char *)name);
+    XFree(name);
+    /* The report is a line of words: a name with spaces or controls is kept to its first word. */
+    out[strcspn(out, " \t\r\n")] = '\0';
+}
+
+void display_report(void)
+{
+    Display *display = (Display *)sapp_x11_get_display();
+    if (display == nullptr) {
+        printf("display: unknown, compositor unknown, window manager unknown, window %dx%d\n", sapp_width(),
+               sapp_height());
+        fflush(stdout);
+        return;
+    }
+    int screen = DefaultScreen(display);
+    char selection[NAME_CAPACITY];
+    snprintf(selection, sizeof selection, "_NET_WM_CM_S%d", screen);
+    Atom compositing = XInternAtom(display, selection, False);
+    bool composited = XGetSelectionOwner(display, compositing) != None;
+    /* Xwayland, the X server a Wayland session runs, says so by an extension of its own; the session's
+       environment would describe the shell the client was started from, which over ssh is not the
+       display's. */
+    int opcode = 0;
+    int event = 0;
+    int error = 0;
+    bool xwayland = XQueryExtension(display, "XWAYLAND", &opcode, &event, &error);
+    char manager[NAME_CAPACITY];
+    window_manager(display, RootWindow(display, screen), manager);
+    printf("display: %s, compositor %s, window manager %s, window %dx%d\n", xwayland ? "xwayland" : "x11",
+           composited ? "on" : "off", manager, sapp_width(), sapp_height());
+    fflush(stdout);
+}
+
+#endif

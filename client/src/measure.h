@@ -1,0 +1,65 @@
+#ifndef MORK_CLIENT_MEASURE_H
+#define MORK_CLIENT_MEASURE_H
+
+#include <stdint.h>
+
+#include "mork_core.h"
+
+/* The measured window of a content whose last viewpoint carries `measure` (MorkViewSettings): the
+   span of frames a trial's figures are read over. It waits until the camera holds that viewpoint and
+   every chunk within the view distance is held and meshed, then for the warm-up; then it clears the
+   core's timings, the GPU timer's frames and its own count, so every figure covers the same frames,
+   and prints `mark measure-open`. It closes after `window_ms` and `least_frames` frames, whichever is
+   later, or at `longest_ms` short of its frames, and prints
+
+     window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes;
+       gpu memory <bytes> bytes|unknown; view <resident>/<meshed>/<chunks> chunks, <pages> pages[; short of <n> frames]
+
+   on one line. A view never whole within `longest_ms` of the camera's arrival closes it unopened:
+     window: none, the view was not whole in <ms> ms; view <resident>/<meshed>/<chunks> chunks
+   Its close ends the visit (window_main.c), and the scripts read a short or unopened window as a
+   void run (scripts/frames.sh). */
+
+typedef enum MeasureStage {
+    /* The content measures no viewpoint. */
+    MEASURE_OFF,
+    /* Until the camera holds the measured viewpoint with the view whole. */
+    MEASURE_WAITING,
+    MEASURE_WARMING,
+    /* The warm-up is over: the window opens as the next frame begins. */
+    MEASURE_OPENING,
+    MEASURE_OPEN,
+    MEASURE_CLOSED,
+} MeasureStage;
+
+typedef struct Measure {
+    MorkMeasure limits;
+    MeasureStage stage;
+    /* Whether and when the camera reached the viewpoint. */
+    bool arrived;
+    uint64_t arrived_ns;
+    /* When the warm-up began, or the window opened, by the stage. */
+    uint64_t since_ns;
+    /* Frames begun since the window opened. */
+    uint64_t frames;
+    /* The process's CPU when the window opened, when the system said. */
+    uint64_t cpu_ns;
+    bool cpu_known;
+} Measure;
+
+void measure_init(Measure *measure, const MorkViewSettings *view);
+
+/* Whether the visit stays for the window: the content measures a viewpoint, and its window has not
+   closed. */
+bool measure_holds(const Measure *measure);
+
+/* As a frame begins at `now_ns`, before any of its timings is counted: opens the window the last
+   frame's end found warm, and counts the frame in an open one. */
+void measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns);
+
+/* As a frame ends: `at_viewpoint` when the camera holds the measured viewpoint, `view` the frame's.
+   True when the window closed with this frame, after printing its `window:` line; the caller then
+   prints the figures it covers. */
+bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view);
+
+#endif
