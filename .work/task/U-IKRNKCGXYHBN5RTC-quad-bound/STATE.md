@@ -41,6 +41,7 @@ From the overarching review of 2026-12-08 (part 4). Size the bound for the worst
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - bound: MAX_QUADS = VOLUME * 6 in core/src/world/mesh.rs, its doc giving the worst case `shows` allows and why a bound, not a cap; rg finds no other statement of it in core, client or the docs.
 - test: `a_checkerboard_of_two_see_through_blocks_meshes_to_the_bound_within_its_capacity` meshes a glass/lamp checkerboard into a Vec sized as the worker scratch: exactly MAX_QUADS quads, coarse levels no more, pointer and capacity unchanged. Under the old bound it fails (24576 quads against 12288). Targeted local run: 6 of 6 mesh tests pass.
+- CI: run 48220164203 on roobie/mork at 9e413b3, linux and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
