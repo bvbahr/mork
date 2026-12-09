@@ -4,7 +4,7 @@ date: 2026-12-09
 read_if:
   - you change the wire's messages or payloads
   - you change streams or the session's order in core/src/net or server/src/session.rs
-  - you change what a decoder accepts of a message (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds)
+  - you change what a decoder accepts of a message (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), or judge it anywhere else outside the four files
 refs:
   - core/src/protocol.rs#PROTOCOL_DIGEST
   - core/src/protocol.rs#PROTOCOL_SOURCES
@@ -26,6 +26,6 @@ A derived identity cannot collide by merge order. The source text is the precede
 ## Consequences
 - Builds whose four files differ only in a comment or a test decline each other: D-SD7M4DRPYS7VCG7N's "changes that cannot affect play" no longer covers edits to those files.
 - A change to the session made only in core/src/net or server/src/session.rs (a stream, the order of messages) moves neither the digest nor the pin unless protocol.rs's module doc, which describes the session, changes with it; reviews hold that.
-- The pin holds the bytes a message is written as, not the bytes a decoder accepts. Part of that is judged outside the four files (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds), so a change there moves the digest only where a refusal test in protocol.rs names the case by value; reviews hold the rest (backlog).
+- The pin holds the bytes a message is written as, not the bytes a decoder accepts. Part of that is judged outside the four files (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), so a change there moves the digest through the refusal tests in protocol.rs that name each of their bounds by value (an_announce_with_an_announcement_no_build_makes_is_refused, an_announcement_decodes_within_bounds_named_by_value, a_pitch_past_straight_up_or_down_is_refused, an_input_that_names_what_its_build_does_not_is_refused). A rule added to one of them, or a judge added outside the four files, needs its own case there; reviews hold that.
 - The ALPN (mork/handshake2) is still a hand counter, pinned by its own golden test and bounded by the digest (backlog).
 - No run-time cost: the digest is a compile-time constant; Hello and Announce each carry 4 more bytes.

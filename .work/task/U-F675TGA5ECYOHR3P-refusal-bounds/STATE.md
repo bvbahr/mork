@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -53,9 +53,10 @@ Done in execute: awaits the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-4Y4EBIKXBMFBDA77: the read_if line becomes "you change what a decoder accepts of a message (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), or judge it anywhere else outside the four files"; the consequence "The pin holds the bytes a message is written as…" becomes "- The pin holds the bytes a message is written as, not the bytes a decoder accepts. Part of that is judged outside the four files (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), so a change there moves the digest through the refusal tests in protocol.rs that name each of their bounds by value (an_announce_with_an_announcement_no_build_makes_is_refused, an_announcement_decodes_within_bounds_named_by_value, a_pitch_past_straight_up_or_down_is_refused, an_input_that_names_what_its_build_does_not_is_refused). A rule added to one of them, or a judge added outside the four files, needs its own case there; reviews hold that."
-- [ ] perf: none: tests only.
+- [x] decision: D-4Y4EBIKXBMFBDA77: the read_if line becomes "you change what a decoder accepts of a message (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), or judge it anywhere else outside the four files"; the consequence "The pin holds the bytes a message is written as…" becomes "- The pin holds the bytes a message is written as, not the bytes a decoder accepts. Part of that is judged outside the four files (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), so a change there moves the digest through the refusal tests in protocol.rs that name each of their bounds by value (an_announce_with_an_announcement_no_build_makes_is_refused, an_announcement_decodes_within_bounds_named_by_value, a_pitch_past_straight_up_or_down_is_refused, an_input_that_names_what_its_build_does_not_is_refused). A rule added to one of them, or a judge added outside the four files, needs its own case there; reviews hold that."
+- [x] perf: none: tests only.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 phase execute → finalize
