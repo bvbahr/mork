@@ -36,7 +36,7 @@ From overarching review 14. dolls: `between("kinds", self.kinds.len(), 0, MAX_AC
 
 
 ## Next
-Wait on ci.yml on task/count-between; the lead harvests and finalizes.
+CI is green on run 48246721398. The lead harvests the unit and finalizes it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +45,7 @@ Wait on ci.yml on task/count-between; the lead harvests and finalizes.
 - criterion 3: tests dolls::the_doll_kinds_are_counted_to_the_actor_kinds (0 and 64 accepted, 65 refused as 'kinds 65 is outside 0..=64') and blocks::the_blocks_are_counted_to_the_palette_less_air (0 and 63 accepted, 64 refused as 'blocks 64 is outside 0..=63'); local cargo test -p mork-core --lib content::blocks content::dolls content::actors content::assets: 12 passed
 - criterion 4: the diff touches only dolls.rs and blocks.rs and the unit's STATE; no pin, fixture or identity code changes; local identity/golden filter: 2 passed
 - criterion 5: rg of len() comparisons and is_empty() in core/src/content and server/src: the only other entry counts are dolls.rs RoleMap gaits.is_empty() ('the role map names no gait') and PitchSharesContent share_percent.is_empty() ('share_percent names no bone'), lower bounds with no upper one, so not this shape; the rest (ui.rs script bytes, assets.rs and player_text.rs name bytes, mod.rs key bytes) are a bare value's length, which D-P47MGYQK4IQPVQZO gives its validate_<noun>; server/src/characters.rs:93 is a runtime capacity check, no content
+- CI: ci.yml run 48246721398 on 29502e60 green (linux: check, test, pinned assets, scenarios; windows)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
