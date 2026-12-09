@@ -36,7 +36,7 @@ is_well_formed, pitch_is_valid and VoxelWidth::for_kinds decide which bytes deco
 
 
 ## Next
-Wait on the ci.yml run on task/refusal-bounds; record it under Evidence.
+Done in execute: awaits the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,6 +44,7 @@ Wait on the ci.yml run on task/refusal-bounds; record it under Evidence.
 - pitch: `a_pitch_past_straight_up_or_down_is_refused` now tables 16384, -16384 (decode), 16385, -16385, i16::MIN (refused), in an Input and an Actors; MAX_PITCH stays only in the samples the golden pin folds.
 - Local `cargo test -p mork-core --lib protocol`: 23 passed. Mutations, each reverted: for_kinds' upper bound to 0x1_0001 fails "65537 block kinds"; padded_text taking a space, and pitch_is_valid widened by one, fail the two tests.
 - PROTOCOL_SOURCES unchanged (`git diff origin/main -- core/src/protocol.rs` touches only `mod tests`).
+- CI: ci.yml run 48236700837 on dc71b8ce, green (linux check and test, windows).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
