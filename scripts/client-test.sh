@@ -16,10 +16,7 @@ rm -rf "$run_dir"
 mkdir -p "$run_dir"
 cd "$here"
 
-# Wine lacks the socket options quinn's default UDP layer insists on, so the core is told to use
-# plain sockets there.
-runner=""
-[ "$variant" = windows ] && runner="env MORK_PLAIN_UDP=1 wine"
+runner=$(variant_runner "$variant")
 client=$(client_binary "$variant")
 server=$(server_binary "$variant")
 # Every server unless a scenario says otherwise, and every client a scenario starts itself, runs on
@@ -54,7 +51,7 @@ start_server() {
     server_log=$run_dir/server-$1.log
     server_log_fresh "$server_log"
     server_key=$(server_data "$server_log")
-    # shellcheck disable=SC2086 # the runner is a command or empty
+    # shellcheck disable=SC2086 # the runner is a command line or empty
     timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$base}" \
         --data "$server_key" > "$server_log" 2>&1 &
     server_pid=$!
@@ -105,8 +102,7 @@ timeout 60 $runner "$(other_digest_client_binary "$variant")" --content "$run_di
 status=$?
 set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a client with another digest ended with status $status, not 1:" >&2; cat "$mismatch_log" >&2; exit 1; }
-# Wine's own diagnostics, "0024:fixme:…", are not the client's words.
-said=$(tr -d '\r' < "$mismatch_log" | grep -vE '^[0-9a-f]+:(fixme|err|warn|trace):' || true)
+said=$(tr -d '\r' < "$mismatch_log")
 [ "$said" = "the core's header carries a different digest from this program's (result 8)" ] \
     || { echo "FAIL: a client with another digest did more than say so:" >&2; cat "$mismatch_log" >&2; exit 1; }
 echo "ok: another digest stops the client first"
@@ -128,8 +124,9 @@ if [ "$variant" = windows ]; then
     appdata=$run_dir/benutzer-äö-日本
     mkdir -p "$appdata"
     start_server appdata
-    timeout 60 env LC_ALL=C.UTF-8 MORK_PLAIN_UDP=1 wine cmd /c \
-        "set APPDATA=$(winepath -w "$appdata")&& $(winepath -w "$client") --content $(winepath -w "$short_view_distance") --ticks 10 $server_addr" \
+    # shellcheck disable=SC2086 # the runner is a command line
+    timeout 60 env LC_ALL=C.UTF-8 $wine_runner cmd /c \
+        "set APPDATA=$(wine_path "$appdata")&& $(wine_path "$client") --content $(wine_path "$short_view_distance") --ticks 10 $server_addr" \
         > "$run_dir/client-appdata.log" 2>&1 \
         || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
     tr -d '\r' < "$run_dir/client-appdata.log" | grep -q '^visit-result OK' \
