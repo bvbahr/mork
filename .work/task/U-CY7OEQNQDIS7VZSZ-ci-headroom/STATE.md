@@ -79,3 +79,4 @@ Done on the branch, left in execute for the lead: review, merge, then finalize w
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 stamp-test: a stand-in for top after the two real stamps; the other seven ends sampled the load for a second each
 - 2026-12-09 stamp-test: the waits for a quiet host sample 0.05 s, not 0.2 s
+- 2026-12-09 merged origin/main (de54ae44): main's run_waited and gated_wait with the 0.05 s sample; stamp-test's two comments on the load sample made one

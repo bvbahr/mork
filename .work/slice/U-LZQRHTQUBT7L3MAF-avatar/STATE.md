@@ -24,7 +24,7 @@ Out: dressing (a later slice), mouse look, third-person view, the downlink budge
 
 ## Context & constraints
 - Slice/content is on main: each kind's entry holds its habitus and its model, `pack/name`, both tuning (D-X2RP3UPR2HQ62XAI, `core/src/content/{actors,habitus}.rs`); the player kind is `content/packs/mork.body.libsonnet`'s, drawn as the doll, its eye height checked against the doll's at load.
-- The core resolves mobs and dolls through the pinned manifest and loads/assembles the player doll (D-L5Z3CAXLHO5IQNRE). Clip selection is typed per-kind content (dolls.json); locomotion is on main; pitch, action and first person remain.
+- The core resolves mobs and dolls through the pinned manifest and loads/assembles the player doll (D-L5Z3CAXLHO5IQNRE). Clip selection is typed per-kind content (dolls.json); locomotion and pitch are on main, the second-client walking shots still open on task/locomotion (B-CIRWSNYZCCMJIJB7); action and first person remain.
 - Must stay true: one table and one instanced draw per kind (D-BRIC4XEFD4VCJ7SO, L-DKE6PW55RUZ5O5UH); state not events on the wire (D-X64KZJS6PXJEYSZI); the C client never parses content; the suite under its budget.
 - Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m box and accept head clipping under a ceiling; the slice may close on interim motions; measurements wait for low outside load and retain the existing validity checks.
 - Resources: skelly-assets v0.16.0 (the pin) and issues 497-499 asked of it; skelly's first-person body as prior art; the reference machine for measurement.
