@@ -22,4 +22,4 @@ The client's hello carries the core's protocol digest (D-4Y4EBIKXBMFBDA77) under
 A player told no must learn why, and an operator must see skew: both need a reason on the wire before anything is spent on the session. Text from client content lets modders and translators word it, and the server never needs the player's language.
 
 ## Consequences
-Joining costs one more small round trip. A peer on another ALPN still sees a connect failure, now only when the layout of the first messages moves it (backlog); a peer of another protocol digest under the same ALPN is declined with a reason.
+Joining costs one more small round trip. A peer on another ALPN still sees a connect failure, now only when the layout of the first messages moves it, which its one-line pin holds (D-4AKEMTYWHOHIXSMO); a peer of another protocol digest under the same ALPN is declined with a reason.
