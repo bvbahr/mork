@@ -296,8 +296,8 @@ impl Content for ServerContent {
         between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
         // The sim reaches at least a metre each way, where an extent may reach none.
-        between("world.sim_reach.horizontal_m", world.sim_reach.horizontal_m, 1, WORLD_HEIGHT_METRES)?;
-        between("world.sim_reach.vertical_m", world.sim_reach.vertical_m, 1, WORLD_HEIGHT_METRES)?;
+        within("world.sim_reach.horizontal_m", world.sim_reach.horizontal_m, WORLD_HEIGHT_METRES)?;
+        within("world.sim_reach.vertical_m", world.sim_reach.vertical_m, WORLD_HEIGHT_METRES)?;
         world.sim_reach.validate().map_err(|why| format!("world.sim_reach.{why}"))?;
         let (_, vertical_reach) = world.sim_reach_chunks();
         if vertical_reach <= STEP_REACH_CHUNKS {
@@ -314,7 +314,7 @@ impl Content for ServerContent {
             MAX_RESIDENT_CHUNKS,
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
-        between("world.load_ticks", world.load_ticks, 1, MAX_LOAD_TICKS)?;
+        within("world.load_ticks", world.load_ticks, MAX_LOAD_TICKS)?;
         world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;

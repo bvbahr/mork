@@ -1,5 +1,5 @@
 use super::{ActorsContent, KindModel, MAX_ACTOR_KINDS};
-use crate::content::{AssetsContent, Content, PeerShared, between, validate_entry_key};
+use crate::content::{AssetsContent, Content, PeerShared, validate_entry_key, within};
 
 impl std::fmt::Display for KindModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -61,7 +61,7 @@ impl Content for ActorsContent {
     type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
-        between("kinds", self.kinds.len(), 1, MAX_ACTOR_KINDS)?;
+        within("kinds", self.kinds.len(), MAX_ACTOR_KINDS)?;
         for (key, kind) in &self.kinds {
             validate_entry_key("actor kind", key)?;
             kind.habitus.validate().map_err(|why| format!("actor kind {key}: {why}"))?;

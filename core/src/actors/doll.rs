@@ -465,7 +465,7 @@ fn read_clips<'a>(
     body: &Body<'_>,
     roles: &RoleMap,
 ) -> Result<DollClips<'a>, LoadError> {
-    roles.validate().map_err(|why| at(&files.rig, format_args!("doll {}: {why}", files.name)))?;
+    roles.validate().map_err(|why| at(&files.rig, format_args!("doll {}: clips.{why}", files.name)))?;
     let motions = read_motions(files, rig, roles)?;
     // The clip `role` names, its file, and the kind it names.
     let clip = |role: &str, name: &ClipName| -> Result<(&Path, &str, Option<String>), LoadError> {
