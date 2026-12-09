@@ -5,6 +5,7 @@
 use super::block::MorkBlockId;
 use super::chunk::Blocks;
 use super::coords::VOLUME;
+use super::hash::{OFFSET_BASIS, fnv1a_step};
 
 const RAW: u8 = 0;
 const RUNS: u8 = 1;
@@ -74,6 +75,11 @@ pub fn decode(bytes: &[u8], kinds: u32, out: &mut Blocks) -> Result<(), CodecErr
     }
 }
 
+/// FNV-1a over the blocks as little-endian `u16`s, whatever width a store keeps them in.
+pub fn chunk_hash(blocks: impl IntoIterator<Item = MorkBlockId>) -> u64 {
+    blocks.into_iter().flat_map(MorkBlockId::to_le_bytes).fold(OFFSET_BASIS, fnv1a_step)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +127,19 @@ mod tests {
         let unknown = [&[RUNS][..], &[16, 0, 0, 0x10][..]].concat();
         assert_eq!(decode(&unknown, 16, &mut out), Err(CodecError::UnknownBlock));
         assert_eq!(decode(&[RAW, 1, 2], 16, &mut out), Err(CodecError::Malformed));
+    }
+
+    #[test]
+    fn the_chunk_hash_is_fnv_1a_over_little_endian_blocks() {
+        // "a" is 0x61 0x00 as one little-endian u16; the vector below is FNV-1a of those two bytes.
+        assert_eq!(chunk_hash([]), OFFSET_BASIS);
+        assert_eq!(chunk_hash([0x0061]), fnv1a_step(fnv1a_step(OFFSET_BASIS, 0x61), 0));
+        assert_eq!(chunk_hash([0x6f66, 0x626f, 0x7261]), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn a_different_block_is_a_different_hash() {
+        assert_ne!(chunk_hash([1, 2, 3]), chunk_hash([1, 2, 4]));
+        assert_ne!(chunk_hash([1, 2]), chunk_hash([2, 1]));
     }
 }
