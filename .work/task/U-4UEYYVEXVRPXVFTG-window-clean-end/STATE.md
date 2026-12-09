@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -54,12 +54,13 @@ Done in execute: evidence below; awaiting the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: Any X client closes a window as a window manager does, by a WM_DELETE_WINDOW ClientMessage sent to the window (no window manager needed under Xvfb); Ubuntu 24.04's xdotool (3.20160805) has no command that sends it (windowclose destroys the window and windowkill kills its client's connection), and wmctrl -c asks a window manager, which Xvfb runs none of. refs: client/src/window_close_main.c, scripts/env.sh#window_close
-- [ ] learning: amend L-YWYPHZCRLS5MYCWW: no script signals the windowed client any more (window-play.sh closes its window, env.sh#window_close). The rule stands for its real cause: a line a script waits for while the client still runs must be flushed where it is printed; only lines read after the client's own exit are safe unflushed. Add ref scripts/env.sh#window_close.
-- [ ] learning: amend L-YRNJK3TXR3K7JSKU: its last sentence becomes 'one that means to play, as window-play.sh does, is ended by the script closing its window (env.sh's window_close) once it has checked it, and the suite holds that this end is clean'. Add ref client/src/window_close_main.c.
+- [x] learning: Any X client closes a window as a window manager does, by a WM_DELETE_WINDOW ClientMessage sent to the window (no window manager needed under Xvfb); Ubuntu 24.04's xdotool (3.20160805) has no command that sends it (windowclose destroys the window and windowkill kills its client's connection), and wmctrl -c asks a window manager, which Xvfb runs none of. refs: client/src/window_close_main.c, scripts/env.sh#window_close
+- [x] learning: amend L-YWYPHZCRLS5MYCWW: no script signals the windowed client any more (window-play.sh closes its window, env.sh#window_close). The rule stands for its real cause: a line a script waits for while the client still runs must be flushed where it is printed; only lines read after the client's own exit are safe unflushed. Add ref scripts/env.sh#window_close.
+- [x] learning: amend L-YRNJK3TXR3K7JSKU: its last sentence becomes 'one that means to play, as window-play.sh does, is ended by the script closing its window (env.sh's window_close) once it has checked it, and the suite holds that this end is clean'. Add ref client/src/window_close_main.c.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 review (M1, S1, S2, N1-N5) addressed after merging origin/main; CI 48236959954 green
 - 2026-12-09 window-play ends both clients by the window's close; CI 48234921166 green; negative check failed as it should (48234924958)
+- 2026-12-09 phase execute → finalize
