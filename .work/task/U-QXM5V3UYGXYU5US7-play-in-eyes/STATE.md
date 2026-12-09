@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
@@ -40,9 +41,7 @@ The owner, in the LAN demo: a join starts in the camera fly-through until a walk
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The owner's play: a join starts in the player's eyes, with no key pressed.
+Awaiting the owner's play (shelf demo/client-manual.md): the view goes to the player's eyes as soon as they are in the world, no key pressed, and the mouse digs at once. Then finalize and close (B-KXSF is done with it).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -56,7 +55,7 @@ The owner's play: a join starts in the player's eyes, with no key pressed.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: amend L-YRNJK3TXR3K7JSKU: a run for play also sees from the player's eyes and flies no viewpoints, and --viewpoint-shots needs --shot or --ticks
+- [x] learning: amend L-YRNJK3TXR3K7JSKU: a run for play also sees from the player's eyes and flies no viewpoints, and --viewpoint-shots needs --shot or --ticks
 - perf: none: the camera picks one of two placements it already had, once a frame; no measured surface changes (the scenarios fly the same path).
 
 ## Log
