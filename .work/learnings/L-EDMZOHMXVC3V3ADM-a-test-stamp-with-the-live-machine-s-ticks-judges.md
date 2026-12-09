@@ -10,7 +10,7 @@ refs:
 # L-EDMZOHMXVC3V3ADM A test stamp with the live machine's ticks judges the test host's load
 
 ## Observation
-stamp-test's frame cases ran a stamp with the live machine's ticks against a 100 % limit and went void when rob1's other processes reached 104 %.
+The shell stamp tests' frame cases, before tools/harness took them over, ran a stamp with the live machine's ticks against a 100 % limit and went void when rob1's other processes reached 104 %.
 
 ## Why it matters
 A test stamp with live ticks judges the test host's load, not the case; judged cases use stamps with fixed ticks (judged_stamp), so a loaded build host cannot flip them.

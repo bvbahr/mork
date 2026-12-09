@@ -2,7 +2,7 @@
 date: 2026-12-09
 read_if:
   - you measure on a laptop
-  - you change scripts/stamp.sh's power part
+  - you change the stamp's power part (tools/harness/src/machine.rs `power`)
 refs:
   - tools/harness/src/machine.rs#power
 ---

@@ -7,6 +7,7 @@ read_if:
 refs:
   - scripts/budget.sh
   - .github/workflows/ci.yml
+  - tools/harness/src/verdict.rs#budget
 supersedes:
   - D-SBD2YLMUDS6ZXK2L
 ---

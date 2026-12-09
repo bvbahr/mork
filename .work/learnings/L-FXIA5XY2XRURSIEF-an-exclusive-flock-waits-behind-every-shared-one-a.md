@@ -12,4 +12,4 @@ refs:
 Linux flock gives a waiting exclusive request no preference: shared holds asked for after it are granted past it.
 
 ## Why it matters
-A steady stream of `flock -s` builds can keep a measured run from its lock indefinitely. The old caller's `flock -x` had that exposure unbounded; budget_wait_lock bounds it by what is left of the quiet wait, and a run past it is void (D-4DCUEZRCVRYPM5K4).
+A steady stream of `flock -s` builds can keep a measured run from its lock indefinitely. The old caller's `flock -x` had that exposure unbounded; the harness's lock wait (lock.rs `take`) bounds it by what is left of the quiet wait, and a run past it is void (D-4DCUEZRCVRYPM5K4).
