@@ -17,8 +17,9 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 runs="bench frame frame-unsynced crowd doll-close pitch dig ui-screen shot client-test world"
 # doll-close and pitch are evidence of the doll's assembly, gait and pitch, not measurements.
 measurements="bench frame frame-unsynced crowd dig ui-screen shot world"
-# The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software (frames.sh).
-drawn="frame frame-unsynced crowd dig ui-screen"
+# The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software, and
+# without either they are refused (env.sh's display_needed).
+drawn="frame frame-unsynced crowd dig ui-screen shot"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
