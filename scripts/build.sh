@@ -30,11 +30,13 @@ headless_sources="platform core_digest crash_log launch visit report walk headle
 window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window screen_text"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
-# The `display:` line, which the windowed client prints and unit-test tests in every variant.
-display_line_sources="display_line"
+# What unit-test tests of the windowed client, compiled once and linked into both.
+unit_tested_sources="display_line"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
 unit_sources="unit_test_main display_line_test"
+# The checks every test binary counts (test_check.h), ui-test's and unit-test's.
+check_sources="test_check"
 build_window=yes
 sokol=$(dep_dir sokol)
 
@@ -193,17 +195,19 @@ $cc $cflags -o "$(other_digest_client_binary "$variant")" $(objects $(printf 'ot
     "$target_dir/libmork_capi.a" $ldflags
 built="$built, $(other_digest_client_binary "$variant")"
 
+for name in $check_sources; do compile "$here/client/src/$name.c" "$name"; done
+
 # shellcheck disable=SC2086
 for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
 # Linked as C++, which Luau and Dear ImGui are written in.
 # shellcheck disable=SC2046,SC2086
-$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform core_digest $ui_sources) $vendor_objects \
-    "$target_dir/libmork_capi.a" $ldflags
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main $check_sources platform core_digest $ui_sources) \
+    $vendor_objects "$target_dir/libmork_capi.a" $ldflags
 built="$built, $dir/ui-test$exe_suffix"
 
-for name in $display_line_sources $unit_sources; do compile "$here/client/src/$name.c" "$name"; done
+for name in $unit_tested_sources $unit_sources; do compile "$here/client/src/$name.c" "$name"; done
 # shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $display_line_sources) $ldflags
+$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources) $ldflags
 built="$built, $dir/unit-test$exe_suffix"
 
 if [ "$build_window" = yes ]; then
@@ -217,7 +221,7 @@ if [ "$build_window" = yes ]; then
         compile "$here/client/src/$name.c" "$name" -isystem "$sokol" -isystem "$sokol/util" $ui_includes $window_cflags
     done
     # shellcheck disable=SC2046,SC2086
-    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $display_line_sources $ui_sources) \
+    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $unit_tested_sources $ui_sources) \
         "$dir/obj/sokol_impl.o" $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi

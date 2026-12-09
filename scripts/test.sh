@@ -96,8 +96,8 @@ step "client asan" scripts/client-test.sh asan
 step "unit asan" scripts/unit-test.sh asan
 step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
-[ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 [ "${MORK_WINE:-0}" != 1 ] || step "unit windows" scripts/unit-test.sh windows
+[ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 
 if [ "${MORK_CI:-0}" = 1 ]; then
     echo "the suite took $budget_spent s of the $whole_budget s it is held to on the build host"

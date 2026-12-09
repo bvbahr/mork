@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "display_line.h"
+#include "test_check.h"
 #include "unit_test.h"
 
 /* Fails unless the line made from `found` is `expected`. */
@@ -12,7 +13,7 @@ static void check_line(const char *what, DisplayX11 found, const char *expected)
 {
     char line[DISPLAY_LINE_CAPACITY];
     display_x11_line(&found, line, sizeof line);
-    unit_check(strcmp(line, expected) == 0, "%s: `%s`, not `%s`", what, line, expected);
+    check(strcmp(line, expected) == 0, "%s: `%s`, not `%s`", what, line, expected);
 }
 
 void display_line_checks(void)
