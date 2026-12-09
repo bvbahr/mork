@@ -629,7 +629,8 @@ if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out
 fi
 
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
-# its governor. Over short samples: a limit no share exceeds lets it start at once, and one every
+# its governor. Over samples of a twentieth of a second, a few of the kernel's clock ticks on each
+# core, which no limit below comes near: a limit no share exceeds lets it start at once, and one every
 # share exceeds, waited for not at all, leaves it void; a governor other than powersave leaves a
 # measured run void at once, and an unmeasured one starts, under a lock its caller holds too. A run
 # given the lock takes it, measured, and starts holding it exclusively on a descriptor of its own,
@@ -653,7 +654,7 @@ waited() {
     [ "$waited_lock_word" != lock ] || waited_lock=$lock
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$waited_sys "$@" sh -euc \
-        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
+        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.05; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
         echo "held $(budget_lock_held "$3")"' \
         waited "$here" "$waited_limit" "$lock" "$waited_lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -693,7 +694,7 @@ run_waited() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
-        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait "the run"' \
+        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.05; budget_run_wait "the run"' \
         run_waited "$here" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $run_waited_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -714,7 +715,7 @@ frames_waited() {
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
         MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 \
-        sh -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.2; frames_wait "$2"' \
+        sh -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.05; frames_wait "$2"' \
         frames_waited "$here" "$3" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
 }
