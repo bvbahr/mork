@@ -674,7 +674,7 @@ pub fn tick_busy(stats: &ServerStats) -> String {
 ///
 /// The wall clock of the tick's work is reported, not judged in its percentile: beside the
 /// scenario's own clients it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6). The budget
-/// itself is judged on rob1's Linux (D-NBONQOCRU2UWE2FN), where the thread CPU clock is fine;
+/// itself is judged on the reference machine's Linux (D-NBONQOCRU2UWE2FN), where the thread CPU clock is fine;
 /// Windows counts it only at each scheduler tick.
 pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
     assert_eq!(

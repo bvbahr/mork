@@ -4,7 +4,7 @@
 //! chunk, and reports it through a completion queue the pump drains: a worker never publishes
 //! anything to the client itself.
 //!
-//! The queue is one lock on purpose: at realistic job costs it scaled near-linearly on rob1 (see
+//! The queue is one lock on purpose: at realistic job costs it scaled near-linearly where measured (see
 //! the decision), and it cannot lose a wake-up. The queue lives in the process block and each
 //! worker's scratch is allocated when it starts, so a request allocates nothing.
 
