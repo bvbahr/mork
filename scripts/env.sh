@@ -342,10 +342,15 @@ window_client() {
     # would not be asked.
     window_player=$(player_folder "$window_log")
     rm -rf -- "$window_player"
-    # The actors it draws are loaded from the unpacked asset packs. A later --content or --assets in the
-    # arguments is the one the client takes.
+    # The actors it draws are loaded from the unpacked asset packs, or, with window_default_assets=yes,
+    # from the default folder in its working directory, as a client given no --assets is. A later
+    # --content or --assets in the arguments is the one the client takes.
     window_content=$(content_dir base) || return 1
-    set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"
+    if [ "${window_default_assets:-no}" = yes ]; then
+        set -- --content "$window_content" --player "$window_player" "$@"
+    else
+        set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"
+    fi
     if [ -n "${MORK_DISPLAY:-}" ]; then
         # A screen that has gone to sleep holds presentation to about once a second, so its frames
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.

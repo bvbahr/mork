@@ -659,8 +659,9 @@ static void cleanup(void)
     ui_window_close(&app.ui);
     terrain_shutdown(&app.terrain);
     sg_shutdown();
-    /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. */
-    if (not_started || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
+    /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. A
+       client whose content did not load did not start either. */
+    if (not_started || app.content_failed || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
         exit(1);
     }
 }
