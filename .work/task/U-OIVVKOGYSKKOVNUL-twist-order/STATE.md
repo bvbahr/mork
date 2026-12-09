@@ -40,10 +40,14 @@ From task/doll-load U-M3P4GC6S3AP4HBLA. Inspect core/src/actors/layers.rs#joint_
 
 
 ## Next
-Move the pronates flag into rig::Joint, make the joint helpers order-aware, add the reference's joint cases, lift the refusal; push and run CI.
+Push, run ci.yml on the branch, record the run against criterion 4.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Change: the order is a property of the joint, `rig::Joint::pronates` (the doll's rig sets it from the bone, a mob's is always false); `DollRig::pronates` is gone, one place for it. `layers::joint_angles`, `joint_rotation` and `held` (now public, taking a `Joint`) read and build each joint in its own order as site/kinematics.mjs does; `apply_bend` turns the joint's flex angle and keeps its twist and abduct, so a twisted forearm bends at the elbow's hinge; `read_pitch` no longer refuses a pronating bone.
+- Criterion 1 (local targeted run against dolls.json regenerated from the branch's dolls.mjs with the pinned reference cached on rob1): `doll_cases_match` passes with the new `joints` case, 50 bones of the player doll, 5 samples each (within the limits, past them, two fixed asks, one off-axis turn), both orders reached (forearm.L and forearm.R pronate). Max errors: joint rotation 3.3e-16, joint angles 4.3e-14, held 6.7e-16. Mutation: reading every joint in the ball joint's order fails `doll_cases_match`.
+- Criterion 2: mob joints are resolved with `pronates` false (`rig::resolve_body`), and the ball joint's operations are the same as before; `low_level_cases_match` (head yaw: rotations 2.2e-16) and `orchestrated_humanoids_match` pass unchanged.
+- Criterion 3: `a_bend_turns_the_flex_of_a_joint_in_its_own_order` (core/tests/doll_gaits.rs) bends forearm.L twisted 50 degrees and spine (ball joint) by +-0.3 and +-2.5 rad: flex moves by the bend or stops at its limit, twist and abduct kept within 1e-9. `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares` now loads forearm.L as an up and a down pitch bone (pronates true). The pitch test still passes on the base shares.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

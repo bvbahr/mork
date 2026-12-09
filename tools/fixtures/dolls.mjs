@@ -1,8 +1,9 @@
 // The doll cases (slice/avatar, task doll-load): each doll a kind is drawn as, posed by skelly-assets' own doll
 // kinematics (site/kinematics.mjs, boneTransforms) from the release's rig and motions files, the files the core loads.
 // They hold what does not hang on which clip plays a role: the rig at rest, every stance's base with its oscillators
-// over it, and the eye, at rest and standing in each stance's base. A clip a role plays is content's (dolls.json); no
-// reference picks it, so mork's own tests hold it (core/tests/doll_gaits.rs, D-BRIC4XEFD4VCJ7SO).
+// over it, the eye, at rest and standing in each stance's base, and every bone's joint, read, built and held in its own
+// order (a forearm twists last, `pronates`). A clip a role plays is content's (dolls.json); no reference picks it, so
+// mork's own tests hold it (core/tests/doll_gaits.rs, D-BRIC4XEFD4VCJ7SO).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +28,40 @@ const STANCE_SAMPLES = [
 ];
 
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+/** Where in a joint's limits its turns are sampled, as a share of each range (flex, twist, abduct). */
+const WITHIN = [0.3, 0.8, 0.6];
+/** Degrees past its limits a joint is turned: flex above, twist below, abduct above. */
+const BEYOND = [20, -15, 10];
+/** Turns in degrees (flex, twist, abduct) asked of every joint whatever its limits. */
+const ASKED = [
+  [35, -50, 20],
+  [-70, 25, -40],
+];
+/** A turn about no joint's axis, as `rotAxis(axis, degrees)`, which each joint reads in its own order. */
+const OFF_AXIS = [[0.3, -0.8, 0.5], 70];
+
+/**
+ * A joint's samples: a rotation, with the turns it was built from where it was built from turns, and what the joint
+ * reads of it and holds it to (site/kinematics.mjs: `jointRotation`, `jointAngles`, and `held`'s
+ * `jointRotation(clampJointAngles(jointAngles))`).
+ */
+const jointSamples = (bone) => {
+  const { flex, twist, abduct } = bone.limits;
+  const limits = [flex, twist, abduct];
+  const within = limits.map(([least, most], i) => least + (most - least) * WITHIN[i]);
+  const beyond = limits.map(([least, most], i) => (BEYOND[i] > 0 ? most : least) + BEYOND[i]);
+  const built = [within, beyond, ...ASKED].map((angles) => ({
+    angles,
+    rotation: kinematics.jointRotation(bone, angles),
+  }));
+  const samples = [...built, { rotation: kinematics.rotAxis(...OFF_AXIS) }];
+  return samples.map(({ angles, rotation }) => {
+    const angleRead = kinematics.jointAngles(bone, rotation);
+    const held = kinematics.jointRotation(bone, kinematics.clampJointAngles(bone, angleRead));
+    return { ...(angles && { angles }), rotation, expected: { angles: angleRead, held } };
+  });
+};
 
 /** Per bone in rig order: r (9) then t (3), rest to posed. */
 const world = (bones, pose) => {
@@ -67,6 +102,10 @@ const dollCases = (doll) => {
   const cases = [
     { kind: 'rest', expected: { root: rest.root, world: world(bones, rest) } },
     { kind: 'eye', expected: { at: eye.at } },
+    {
+      kind: 'joints',
+      bones: bones.map((bone) => ({ bone: bone.id, pronates: Boolean(bone.pronates), samples: jointSamples(bone) })),
+    },
   ];
   for (const motions of doll.motions) {
     const { clips } = read(motions.path);
