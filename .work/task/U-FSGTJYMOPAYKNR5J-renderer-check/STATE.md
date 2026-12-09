@@ -37,10 +37,13 @@ D-NBONQOCRU2UWE2FN refuses a software renderer unless asked for by name, but onl
 
 
 ## Next
-Write renderer_needed in env.sh, call it from budget_run_verdict, drop frames_gates' check, add stamp-test cases
+Push task/renderer-check and run ci.yml on it; record the run in Evidence.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: env.sh's `renderer_needed <who> <gpu line>` and `software_renderers` sit after display_needed, before window_client; frames.sh's `frames_software_renderers` and frames_gates' check are gone (`rg frames_software_renderers` finds nothing).
+- Criterion 2: budget_run_verdict, given a non-empty render path, reads the gpu line its stamp keeps (`stamp.sh part <stamp> gpu`) and calls renderer_needed before it asks budget_run_measures or judges void; frames_judge, ui-screen.sh and play.sh each pass their render path (stamp-test.sh greps the three). A refusal is exit 2, as display_needed's.
+- Criterion 3: stamp-test.sh, for shot and ui-screen: llvmpipe on :0 refused (exit 2, says "<run> drew with a software renderer on X display :0"), also measured on a loaded host (2, not void); Radeon on :0 counts (control); software asked for by name (no display, MORK_SOFTWARE_RENDER=1, llvmpipe) exits 0 and prints nothing. A frame run, llvmpipe on :0, loaded, client failed: exit 2. Mutants bite: renderer_needed always passing fails 13 checks (refusals read 0 or 3); renderer_needed judging runs without a display fails the 6 software checks.
+- Criterion 4: `flock -s rob1.lock mise x -- scripts/stamp-test.sh` exit 0 (25 s); shellcheck -x --source-path=SCRIPTDIR over the changed executable scripts clean.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,6 +52,9 @@ Write renderer_needed in env.sh, call it from budget_run_verdict, drop frames_ga
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-NBONQOCRU2UWE2FN, Consequences, its last sentence becomes: "The check is one, env.sh's display_needed, which the frame runs, ui-screen and the shot make before they stamp (task/shot-display), made again once the client has named what drew: env.sh's renderer_needed, in budget.sh's gate (budget_run_verdict, given the run's render path), refuses (exit 2) a drawn run on MORK_DISPLAY whose stamp's gpu line names a software renderer, before its void verdict and its client's failure, while a software run asked for by MORK_SOFTWARE_RENDER=1 without a display is not judged (task/renderer-check)." Its refs gain `scripts/env.sh#renderer_needed` and `scripts/budget.sh#budget_run_verdict`.
+- [ ] decision: D-I3IQ65MTM54VNXKW, Consequences, in "software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged" append after "display_needed": ", while a run drawn in software on a named display is refused at the verdict, env.sh's renderer_needed". Its refs gain `scripts/env.sh#renderer_needed`.
+- [ ] perf: none; the check reads one stamp line per drawn run, no measured run's numbers move.
 
 ## Log
 - 2026-12-09 initialized

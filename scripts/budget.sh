@@ -290,7 +290,8 @@ budget_run_measures() {
 
 # The gate, the one way a run of bundle-run.sh's waits and is judged, which the frame runs (frames.sh),
 # ui-screen.sh, world.sh, bench.sh and play.sh's shot go through: budget_run_wait before its stamp
-# begins, budget_run_verdict once its stamp has ended (budget_stamp_end) and its numbers are out. Each
+# begins, budget_run_verdict once its stamp has ended (budget_stamp_end) and its numbers are out, which
+# also checks what a drawn run's client drew with (env.sh's renderer_needed). Each
 # asks budget_run_measures by the run's name, so a run moved in or out of bundle-run.sh's lists moves
 # its wait, its lock and its verdict together; and bundle-run.sh writes the same answer into the
 # run's logs (budget_run_tell), by which deploy.sh holds them (budget_logs_hold). The runs that keep
@@ -317,13 +318,20 @@ budget_run_wait() {
 }
 
 # budget_run_verdict <run> <stamp> <why> [<render path>]: once the run's stamp has ended and its
-# numbers are out, before anything else fails it. A run that measures (budget_run_measures) ends void
+# numbers are out, before anything else fails it. A run that drew (a render path given) is refused
+# first (exit 2) when its client drew on a real display with a software renderer, as the gpu line its
+# stamp keeps says (env.sh's renderer_needed), measurement or evidence alike: such a run measures
+# nothing, and running it again would not change that. A run that measures (budget_run_measures) ends void
 # (budget_void_exit) for any reason budget_why_void finds, the governor's only on a measured run
 # (MORK_MEASURE_LOCK held exclusively), for <why>, the run's own reason, empty for none, or, on a
 # measured run that drew, for a compositor between its frames and the screen that its render path
 # names (D-I3IQ65MTM54VNXKW); otherwise it returns, and counts. A run that measures nothing is not
 # judged, and says any such reason it has.
 budget_run_verdict() {
+    if [ -n "${4:-}" ]; then
+        budget_run_gpu=$("${here:?budget_run_verdict needs env.sh}/scripts/stamp.sh" part "$2" gpu)
+        renderer_needed "$1" "$budget_run_gpu"
+    fi
     budget_run_why=$3
     budget_run_measured=unmeasured
     if budget_measured "${MORK_MEASURE_LOCK:-}"; then
