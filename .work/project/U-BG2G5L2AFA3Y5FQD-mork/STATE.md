@@ -177,3 +177,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: stamp-identity merged and closed (a build identity needs the real index); merge 1 of 3 since the review at edcc285
 - 2026-12-09 drive: block-key-reasons merged and closed; merge 2 of 3 since the review at edcc285
 - 2026-12-09 drive: stalled-names merged and closed; merge 3 of 3 since the review at edcc285: overarching review 12 due
+- 2026-12-09 drive: ticks-given merged and closed; merge 1 of 3 since review 12 (running at 29d29bb)
