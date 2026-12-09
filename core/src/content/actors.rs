@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Content, MorkHabitus, PeerShared, validate_entry_key};
+use super::{AssetsContent, Content, MorkHabitus, PeerShared, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
@@ -84,7 +84,9 @@ impl HabitusTable {
     }
 
     /// Fails with the reason when a kind's actors cannot be held to the chunks around them at
-    /// `tick_hz` (`MorkHabitus::validate_against_tick`); the first that cannot is named by its number.
+    /// `tick_hz` (`MorkHabitus::validate_against_tick`); the first that cannot is named by its number,
+    /// as the table holds no keys. Content is validated by key, while it has them
+    /// (`ActorsContent::validate_against_tick`): this guards the options a server starts on.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         self.habitus[..self.kinds].iter().enumerate().try_for_each(|(kind, habitus)| {
             habitus.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {kind}: {why}"))
@@ -112,6 +114,26 @@ impl ActorsContent {
     /// The habitus of the player's kind.
     pub fn player_habitus(&self) -> MorkHabitus {
         self.kinds[&self.player].habitus
+    }
+
+    /// Fails with the reason when a kind's actors cannot be held to the chunks around them at
+    /// `tick_hz` (`MorkHabitus::validate_against_tick`); the first that cannot is named by its key.
+    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
+        self.kinds.iter().try_for_each(|(key, kind)| {
+            kind.habitus.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))
+        })
+    }
+
+    /// Fails with the reason when a kind is drawn as a model of an asset pack `assets` do not name,
+    /// which no client has unpacked; the first such kind is named by its key.
+    pub fn validate_against_assets(&self, assets: &AssetsContent) -> Result<(), String> {
+        self.kinds.iter().try_for_each(|(key, kind)| {
+            if assets.asset_packs.contains(&kind.model.asset_pack) {
+                Ok(())
+            } else {
+                Err(format!("actor kind {key}: model {} is of an asset pack the assets do not name", kind.model))
+            }
+        })
     }
 
     /// Each kind's habitus by its number, and the player's kind.
@@ -232,6 +254,31 @@ mod tests {
         assert_eq!(parsed.player_habitus().walk_speed, 1.0);
         let still = serde_json::json!({"model": "p/m", "habitus": habitus(0.0)});
         let still = serde_json::json!({"player": "t:player", "kinds": {"t:player": still}});
-        assert!(ActorsContent::parse(&still.to_string()).is_err(), "a habitus is held to the bounds of one");
+        let held = ActorsContent::parse(&still.to_string());
+        assert!(
+            held.is_err_and(|why| why.starts_with("actor kind t:player: walk_speed 0 ")),
+            "held to a habitus's bounds"
+        );
+    }
+
+    /// A kind that content cannot run is named by the key the author edits, not by its number.
+    #[test]
+    fn a_kind_the_tick_or_the_assets_cannot_hold_is_named_by_its_key() {
+        let both = actors(&[("t:player", "p/shambler"), ("a:gore_horn", "q/gore_horn")]).expect("two kinds");
+        assert_eq!(both.validate_against_tick(30), Ok(()));
+        let slow = both.validate_against_tick(1);
+        assert!(
+            slow.is_err_and(|why| why.starts_with("actor kind a:gore_horn: an actor reaches ")),
+            "keys sort a: first"
+        );
+        let assets = |asset_packs: &[&str]| AssetsContent {
+            release: "v1".to_owned(),
+            asset_packs: asset_packs.iter().map(|&name| name.to_owned()).collect(),
+        };
+        assert_eq!(both.validate_against_assets(&assets(&["p", "q"])), Ok(()));
+        assert_eq!(
+            both.validate_against_assets(&assets(&["q"])),
+            Err("actor kind t:player: model p/shambler is of an asset pack the assets do not name".to_owned())
+        );
     }
 }

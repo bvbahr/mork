@@ -155,9 +155,7 @@ impl Content for ViewContent {
     fn validate(&self) -> Result<(), String> {
         within("render.width", self.render.width, MAX_WINDOW_EDGE)?;
         within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
-        if !FOV_Y_DEGREES.contains(&self.fov_y_degrees) {
-            return Err(format!("fov_y_degrees {} is outside {FOV_Y_DEGREES:?}", self.fov_y_degrees));
-        }
+        between("fov_y_degrees", self.fov_y_degrees, *FOV_Y_DEGREES.start(), *FOV_Y_DEGREES.end())?;
         between("sky.level", u32::from(self.sky.level), 0, u32::from(MAX_LIGHT))?;
         let fog = self.fog;
         if !(0.0 <= fog.start_m && fog.start_m < fog.end_m && fog.end_m <= MAX_FOG_METRES) {
@@ -166,9 +164,7 @@ impl Content for ViewContent {
                 fog.start_m, fog.end_m
             ));
         }
-        if !NEAR_METRES.contains(&self.camera.near_m) {
-            return Err(format!("camera.near_m {} is outside {NEAR_METRES:?}", self.camera.near_m));
-        }
+        between("camera.near_m", self.camera.near_m, *NEAR_METRES.start(), *NEAR_METRES.end())?;
         if self.sky.sun_direction().is_none() {
             return Err(format!("sky.sun {:?} is not a direction", self.sky.sun));
         }
@@ -187,12 +183,9 @@ impl Content for ViewContent {
             ));
         }
         let actor = self.actor_light;
-        if ![actor.sun, actor.sky_below, actor.sky_above].iter().all(|scale| (0.0..=1.0).contains(scale)) {
-            return Err(format!(
-                "actor_light.sun {}, sky_below {} or sky_above {} is outside [0, 1]",
-                actor.sun, actor.sky_below, actor.sky_above
-            ));
-        }
+        between("actor_light.sun", actor.sun, 0.0, 1.0)?;
+        between("actor_light.sky_below", actor.sky_below, 0.0, 1.0)?;
+        between("actor_light.sky_above", actor.sky_above, 0.0, 1.0)?;
         let viewpoints = &self.camera.viewpoints;
         if !(1..=MORK_MAX_VIEWPOINTS).contains(&viewpoints.len()) {
             return Err(format!(
@@ -217,17 +210,7 @@ impl Content for ViewContent {
                 // viewpoint's shot, drawn when its hold ends, is never drawn inside the window.
                 within("hold_ms of a measured viewpoint", viewpoint.hold_ms, measure.warmup_ms)?;
             }
-            let named = (1..MORK_VIEWPOINT_NAME_BYTES).contains(&viewpoint.name.len())
-                && viewpoint
-                    .name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-            if !named {
-                return Err(format!(
-                    "viewpoint {:?} is not a name of a-z, 0-9 and '-' shorter than {MORK_VIEWPOINT_NAME_BYTES}",
-                    viewpoint.name
-                ));
-            }
+            validate_viewpoint_name(&viewpoint.name)?;
             let (Some(eye), Some(target)) =
                 (MorkPosition::at_metres(viewpoint.eye_m), MorkPosition::at_metres(viewpoint.target_m))
             else {
@@ -258,6 +241,19 @@ impl Content for ViewContent {
         }
         Ok(())
     }
+}
+
+/// Fails with the reason when `name` cannot name a viewpoint, and so its shot file: a-z, 0-9 and
+/// '-', in a field of `MORK_VIEWPOINT_NAME_BYTES` with its NUL.
+fn validate_viewpoint_name(name: &str) -> Result<(), String> {
+    let named = (1..MORK_VIEWPOINT_NAME_BYTES).contains(&name.len())
+        && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if !named {
+        return Err(format!(
+            "viewpoint {name:?} is not a name of a-z, 0-9 and '-' shorter than {MORK_VIEWPOINT_NAME_BYTES}"
+        ));
+    }
+    Ok(())
 }
 
 /// At least as steep as the steepest an aim moving straight from `from` to `to` looks up or down,
@@ -318,13 +314,30 @@ mod tests {
         assert!(reversing.is_err(), "the way from one viewpoint to the other passes an aim of no length");
         let base = ViewContent::parse(&base).expect("the base view");
         let near = |near_m| ViewContent { camera: CameraContent { near_m, ..base.camera.clone() }, ..base.clone() };
-        assert!(near(0.0).validate().is_err() && near(1.0).validate().is_err());
+        assert_eq!(near(0.0).validate(), Err("camera.near_m 0 is outside 0.01..=0.125".to_owned()));
+        assert!(near(1.0).validate().is_err());
+        let fov = |fov_y_degrees| ViewContent { fov_y_degrees, ..base.clone() };
+        assert_eq!(fov(10.0).validate(), Err("fov_y_degrees 10 is outside 20..=120".to_owned()));
+        assert!(fov(120.0).validate().is_ok() && fov(f32::NAN).validate().is_err());
         let sun = |sun| ViewContent { sky: SkyContent { sun, ..base.sky }, ..base.clone() };
         assert!(sun([0.0; 3]).validate().is_err() && sun([f32::NAN, 1.0, 0.0]).validate().is_err());
         let actor_sun =
             |sun| ViewContent { actor_light: ActorLightContent { sun, ..base.actor_light }, ..base.clone() };
-        assert!(actor_sun(-0.1).validate().is_err() && actor_sun(1.1).validate().is_err());
-        assert!(actor_sun(f32::NAN).validate().is_err());
+        assert_eq!(actor_sun(1.1).validate(), Err("actor_light.sun 1.1 is outside 0..=1".to_owned()));
+        assert!(actor_sun(-0.1).validate().is_err() && actor_sun(f32::NAN).validate().is_err());
+        let sky_above = |sky_above| ViewContent {
+            actor_light: ActorLightContent { sky_above, ..base.actor_light },
+            ..base.clone()
+        };
+        assert!(sky_above(2.0).validate().is_err_and(|why| why.starts_with("actor_light.sky_above 2 ")));
+        assert!(validate_viewpoint_name("high-street-2").is_ok());
+        let named = |name: &str| {
+            let mut viewpoints = base.camera.viewpoints.clone();
+            viewpoints[0].name = name.to_owned();
+            ViewContent { camera: CameraContent { viewpoints, ..base.camera.clone() }, ..base.clone() }.validate()
+        };
+        assert!(named("High").is_err_and(|why| why.starts_with("viewpoint \"High\" is not a name")));
+        assert!(named("").is_err() && named(&"a".repeat(MORK_VIEWPOINT_NAME_BYTES)).is_err());
     }
 
     /// Only the last viewpoint, which the camera stays on, is measured, over a window long enough for

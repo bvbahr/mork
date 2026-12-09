@@ -41,10 +41,14 @@ D-P47MGYQK4IQPVQZO gives content validation one shape, and task/validate-one-way
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Apply the Notes site by site, then dispatch CI on the branch.
+Wait on CI for the branch; the lead reviews and merges.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Shape: `UiLookContent::validate` returns its own field names and `UiContent::validate` adds `look.` (message unchanged). `MorkShape::validate` (core/src/world/worldgen.rs) and `MorkWorldgen::validate_against_blocks`' `wall_kinds`, view.rs's `fov_y_degrees`, `camera.near_m` and the three `actor_light` scales go through `between`; the open intervals (fog, light) and the list lengths stay. Bare values have their own `validate_asset_pack_name` (assets.rs), `validate_viewpoint_name` (view.rs) and `validate_script_path` (ui.rs), each with its grammar kept.
+- Names: `ActorsContent::validate_against_tick` and `validate_against_assets` name the actor key (`actor kind <key>: …`); tools/content/src/lib.rs calls them in place of the habitus table and its own model check. `HabitusTable::validate_against_tick` stays for the server's options, which hold no keys. Player texts: `DeclineContent::named_text` and `StartFailureContent::named_text` give each field's name through `named_text!`, which takes it from the field itself (`stringify!`, the structs take no serde rename), beside `text()`, so the error says `the text for server_full`.
+- Tests assert the returned message or its leading names: ui (`look.text_px`, script path), assets, view (`camera.near_m`, `fov_y_degrees`, `actor_light.*`, viewpoint name), worldgen (`shape.storey`, `shape.door_height`, `shape.cave_skin`, `wall_kinds`), actors (key on habitus, tick and assets), declines and start failures (field names), tools/content's actors test (whole message with the key).
+- Locally, targeted: `cargo test -p mork-core --lib content::` 38 passed, `worldgen` 4 passed, `cargo test -p mork-content` all passed, server's `options_the_content_s_own_checks_refuse_start_nothing` passed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,6 +57,9 @@ Apply the Notes site by site, then dispatch CI on the branch.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: list-length bounds still judge inline with their own wording (actors.rs `kinds`, view.rs `camera.viewpoints`, content/worldgen.rs `roles.walls`); decide whether a count of entries goes through `within` too, and if so, say it in D-P47MGYQK4IQPVQZO.
+- [ ] backlog: server/src/main.rs has the keyed actors at hand but leaves the tick check to `Server::start`, which names a kind by number; content the build validated never reaches it, but a hand-edited folder would. Either call `ActorsContent::validate_against_tick` there or accept the number.
+- [ ] decision: D-P47MGYQK4IQPVQZO: a table of player texts names a field by the field itself (`named_text!`), not by a hand-kept list or the Rust variant; add `core/src/content/actors.rs#validate_against_tick` to its refs as the keyed form.
 
 ## Log
 - 2026-12-09 initialized
