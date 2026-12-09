@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -56,12 +56,14 @@ Ready for the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-P47MGYQK4IQPVQZO in three edits. (1) refs: add `core/src/content/mod.rs#validate_file_name`, `core/src/content/mod.rs#is_plain`, `core/src/content/assets/validate.rs#validate_release`. (2) The bare-value bullet: "(a key, a file name, a text, bytes)" becomes "(a key, a file name, a release, a text, bytes)", and after its first sentence add: "Bare values held to one rule share it as a predicate (`is_plain`: a file name, a release), and each keeps its own `validate_<noun>` for the message." (3) The loaders bullet becomes: "Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`), and for a value content already checks they call content's check under that type rather than copy its rule (the pin's file names through `validate_file_name` and its tag through `validate_release`, as `PinError::Invalid`)."
-- [ ] learning: "assets.json's release is a skelly-assets git tag. The pin must name the same tag (`Pin::agrees_with`), and tools/assets places the pin's tag in the download URL (`Pin::url`) and in `refs/tags/<tag>` (`verify_tag`), unencoded. So the form mork checks is one plain path component. It assumes no semver: nothing records skelly-assets' tagging scheme." Refs: `tools/assets/src/pin.rs#url`, `tools/assets/src/cache.rs#verify_tag`, `core/src/content/assets/validate.rs#validate_release`.
-- [ ] backlog note on B-VOT7QAKPXBHPKKGN: a run went over at 107 s with every test passing (48278649135)
-- [ ] perf: none. The change only checks values at load and adds no work on a hot path.
+- [x] decision: amend D-P47MGYQK4IQPVQZO in three edits. (1) refs: add `core/src/content/mod.rs#validate_file_name`, `core/src/content/mod.rs#is_plain`, `core/src/content/assets/validate.rs#validate_release`. (2) The bare-value bullet: "(a key, a file name, a text, bytes)" becomes "(a key, a file name, a release, a text, bytes)", and after its first sentence add: "Bare values held to one rule share it as a predicate (`is_plain`: a file name, a release), and each keeps its own `validate_<noun>` for the message." (3) The loaders bullet becomes: "Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`), and for a value content already checks they call content's check under that type rather than copy its rule (the pin's file names through `validate_file_name` and its tag through `validate_release`, as `PinError::Invalid`)."
+- [x] learning: "assets.json's release is a skelly-assets git tag. The pin must name the same tag (`Pin::agrees_with`), and tools/assets places the pin's tag in the download URL (`Pin::url`) and in `refs/tags/<tag>` (`verify_tag`), unencoded. So the form mork checks is one plain path component. It assumes no semver: nothing records skelly-assets' tagging scheme." Refs: `tools/assets/src/pin.rs#url`, `tools/assets/src/cache.rs#verify_tag`, `core/src/content/assets/validate.rs#validate_release`.
+- [x] backlog note on B-VOT7QAKPXBHPKKGN: a run went over at 107 s with every test passing (48278649135)
+- [x] perf: none. The change only checks values at load and adds no work on a hot path.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 execute: the release goes through validate_release, the pin's file names through validate_file_name
 - 2026-12-09 review applied (M1, S1-S3, N1-N4): plain-tag wording, the pin's tag checked, one quoting, Harvest corrected
+- 2026-12-09 harvested: D-P47M amended (release, is_plain, loaders call content's checks) with refs; learning L-VUQYAXAFO2PZ3GRW; B-VOT7 noted. perf: none, load-time checks only
+- 2026-12-09 phase execute → finalize
