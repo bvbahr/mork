@@ -31,4 +31,4 @@ Skelly's unloaded zombies became regional hordes. mork adds multiplayer, vertica
 - Revisit if the mechanism count grows past what explicit ordering keeps readable.
 
 ## Consequences
-- Abstract hordes keep moving whether or not any player is joined; that follows from D-ACRGUUGY43XFEXGW.
+- In deadvox, abstract hordes can therefore keep moving while the server is empty (D-ACRGUUGY43XFEXGW).

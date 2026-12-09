@@ -25,5 +25,5 @@ MORK_API_VERSION was a hand counter. Parallel branches bumped it to the same num
 A value derived from the artefact it guards cannot go stale or be forgotten, and it needs no step at merge: two branches can no longer pick the same next number. Every byte of the generated header, comments included, goes into the checksum. Different checksums establish a mismatch; equal ones do not prove the headers identical, a residual risk a 32-bit CRC accepts. The header is what a C client compiles against, so its checksum is exactly the contract. Equality is all init needs; release-time compatibility for replacement clients is a separate question (B-CIGVZOGUCJ4RVU6V).
 
 ## Consequences
-- Any change to the header, a comment included, changes the digest. That is conservative and costs nothing, since client and library are built together.
+- Every header byte, including comments, contributes to the digest. That is conservative and costs nothing, since client and library are built together.
 - The hand counters keep the collision risk; PROTOCOL_VERSION's is the larger (backlog).

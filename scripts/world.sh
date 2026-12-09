@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the world scenarios from the optimised build, one at a time so that they do not share the
-# machine: the budgets they assert are the release ones, measured where the run happens.
+# machine: the budgets they assert are the release ones, measured where the run happens. In a
+# checkout, `build.sh linux --bundle` builds them.
 # `world.sh [world-test arguments...]`: the arguments go to the test binary after its own, so that a
 # run may name the scenarios it runs, and `--ignored players_limit` runs the players trial's rung,
 # whose count MORK_TRIAL_PLAYERS gives. The scenarios print the figures they judge, which are reported
@@ -11,6 +12,11 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"
+# The optimised scenarios are built only for the bundle, so a checkout's build may have left none,
+# or one from an earlier build, whose identity that build removed. Said before the wait for a quiet
+# host, which a run that cannot start need not hold.
+[ -s "$(world_identity linux)" ] \
+    || { echo "world: no optimised scenarios from the current build; \`build.sh linux --bundle\` builds them" >&2; exit 1; }
 mkdir -p "$run_dir"
 budget_run_wait world
 stamp=$run_dir/world.stamp

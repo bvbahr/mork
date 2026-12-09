@@ -49,7 +49,7 @@ The slice ships three, in order of value. Edits and the UI script are out of sco
 | # | Trial (engine term) | Rung run | The rung's value comes from | Rungs | Cap |
 |---|---|---|---|---|---|
 | 1 | `actors`: skinned actors drawn | `crowd.sh` (frames_run, unsynced) on content set `trial-actors` | `--actors N` (exists) | 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 | the last rung, or memory (verdicts) |
-| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128, 160, 192, 256, 320, 384 m horizontal; vertical 48 m throughout (D-CBCY's), coarse rings scaled with it | the last rung, a join that does not finish inside the visit's timeout, or memory |
+| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128 m horizontal, the rungs content admits; vertical 48 m throughout (D-CBCY's), coarse rings scaled with it. 160 to 384 m wait on the owner's call (Risks) | the last rung, a join that does not finish inside the visit's timeout, or memory |
 | 3 | `players`: players seated and replicated | the world-test scenario `players_limit`, `#[ignore]`d, run by name through `world.sh`, one fresh process a rung | `MORK_TRIAL_PLAYERS` read by the scenario | 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 | the last rung, or the content's seat count |
 
 Why this order:
@@ -89,8 +89,9 @@ Per trial, what is held steady and what the limit is:
 
 ### Walking the rungs, one rule for every trial
 
-1. **Ascend.** Run every other rung from the first (64, 128, 256 ... for actors), once each, until one breaks or
-   the rungs run out.
+1. **Ascend.** Run every other rung from the first, then the last rung if the stride skips it, once each,
+   until every limit the trial reports has a rung that breaks it or the rungs run out. **Narrow** and
+   **Confirm** run per limit, reusing rung runs already made.
 2. **Narrow.** Bisect over the declared rungs between the last that held and the first that broke, until they
    are adjacent. The rungs are spaced at about a fifth or less, coarser than the run-to-run spread here and
    finer than any decision needs.
@@ -101,7 +102,8 @@ Per trial, what is held steady and what the limit is:
    run (exit 1) ends it as failed, with its log.
 
 A ran rung's verdict is **holds** (every judged figure within its budget), **breaks** (names each figure over,
-its value and its budget) or **host-bound** (players only, above). The trial's outcome, in `limit.state`:
+its value and its budget) or **host-bound** (players only, above). Each limit's outcome, in the `state` of its
+entry in `limit.limits`:
 
 | State | When |
 |---|---|
@@ -114,8 +116,8 @@ its value and its budget) or **host-bound** (players only, above). The trial's o
 
 A percentile is judged on its bucket's upper bound, as `Distribution::percentile` does, so a limit is never
 flattered (B-QOFKQFYNQF2MXYAF). No new budget is set here. On the reference machine the GPU and memory figures
-are judged against D-CBCY's numbers as written, labelled as such, pending the reference-machine unit's
-gpu-memory call: a limit is "where these numbers break on this machine", which stays true whichever GPU the
+are judged against D-CBCY's numbers as written, labelled as such, pending the owner's deferred call
+(D-I3IQ65MTM54VNXKW): a limit is "where these numbers break on this machine", which stays true whichever GPU the
 budgets end up for.
 
 ### One home per number
@@ -192,9 +194,10 @@ cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95
                  "broke": [ { "kpi": "gpu.p99", "us": [15900, 17400], "limit_us": 14000 } ],
                  "kpis": { "frame_interval": { "p50": [lo, hi], "p95": [...], "p99": [...], "max": n }, ... },
                  "stamp": "rungs/512-1/crowd.stamp", "others_percent": 0.4 } ],
-    "limit": { "state": "settled", "value": 384, "next": 512,
-               "limits": [ { "bound": "actors.gpu-share", "value": 192 }, { "bound": "frame", "value": 384 } ],
-               "bound_by": "gpu.p99", "spread": { "gpu.p99": [lo, hi] } } }
+    "limit": { "limits": [
+                 { "bound": "actors.gpu-share", "state": "settled", "value": 192, "next": 256 },
+                 { "bound": "frame", "state": "settled", "value": 384, "next": 512, "bound_by": "gpu.p99" } ],
+               "spread": { "gpu.p99": [lo, hi] } } }
   ```
 - `report.md`, the human table rendered from the JSON by the driver: one row a rung run, the columns value,
   verdict, fps, frame p50/p95/p99, main CPU p99, GPU p50/p95/p99, the trial's own share, tick p99, resident,
@@ -351,10 +354,14 @@ Other open work:
 
 ## Risks & open questions
 
+- **The view trial's rungs past 128 m.** Content refuses them on every machine: resident and spare slots
+  together are capped at `MAX_SLOTS` (16,384, `core/src/content/client.rs`), and 160 m already needs 24,037
+  resident; the server's `MAX_SUBSCRIPTIONS` also refuses 320 and 384 m. Whether the first view trial stops at
+  128 m or the cap is resized first is the owner's call (overarching review 9); until then the rungs end at 128 m.
 - **The reference machine's 7.6 GB.** The view trial's top rungs and 64 in-process players may meet the memory
   cap before a budget; that is `capped-memory`, reported as such, not as a limit.
 - **`breaks-at-floor` on the UHD 620** is likely for the GPU budget, which would leave the actors and view
-  trials naming no GPU limit there until the gpu-memory call; their CPU and memory figures still stand.
+  trials naming no GPU limit there until the owner's deferred call (D-I3IQ65MTM54VNXKW); their CPU and memory figures still stand.
 - **Thermal.** Trial runs last minutes, past the turbo window of a 15 W CPU (the reference-machine unit saw runs
   of 13 to 160 s); the stamp records nothing thermal. Confirm's alternation spreads it over both rungs; a
   sustained-throttle figure is a later stamp part if the spread shows it.

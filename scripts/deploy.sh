@@ -137,7 +137,7 @@ if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
     exec 9>> "$MORK_MEASURE_LOCK"
     flock -s -n 9 || { echo "deploy: waiting for a measured run here to let go of $MORK_MEASURE_LOCK" >&2; flock -s 9; }
 fi
-"$here/scripts/build.sh" linux
+"$here/scripts/build.sh" linux --bundle
 bundle=$("$here/scripts/bundle.sh")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
