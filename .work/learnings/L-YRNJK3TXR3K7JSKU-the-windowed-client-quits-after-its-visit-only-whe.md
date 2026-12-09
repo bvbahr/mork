@@ -6,6 +6,7 @@ read_if:
 refs:
   - client/src/window_main.c
   - scripts/window-ui.sh
+  - scripts/window-play.sh
 ---
 
 # L-YRNJK3TXR3K7JSKU The windowed client quits after its visit only when given --shot
@@ -13,5 +14,7 @@ refs:
 ## Observation
 The windowed client stays open after its visit is done unless it is given --shot, after which it saves the shot and quits. A scripted run that only joins and clicks, with no --shot and no quit click, hangs until its timeout kills it.
 
+Given neither --shot nor --ticks, the run is for play: its visit stays in the world once it has heard its ticks and never leaves by itself (task/keys-stop), so such a run ends at a quit (clean: closing the window says goodbye) or at its timeout (lost). Before that unit the visit left the session under the player while the window stayed open, and the keys moved no one.
+
 ## Why it matters
-The hang looks like a client stuck in its visit; a window UI scenario ends with a quit click or a --shot.
+The hang looks like a client stuck in its visit; a window UI scenario ends with a quit click or a --shot. A scenario that means to see the visit end passes --ticks or --shot; one that means to play, as window-play.sh does, is ended by the script once it has checked it.

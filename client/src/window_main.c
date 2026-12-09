@@ -1,7 +1,8 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
    actors, seen from the camera content scripts until the player takes the keys and walks, then
    from the player's eyes, which break and place the block they look at. One core pump per frame.
-   With --shot PATH it saves a screenshot once the visit is done, then quits.
+   With --shot PATH it saves a screenshot once the visit is done, then quits. With neither --shot nor
+   --ticks a player plays it, and the visit stays until they quit.
    It exits 2 on a command line it cannot read, and 1 when the game did not start, as the headless
    client does: at once when the client's content is unusable, else once the player quits the
    screen that says why. 1 too when a shot failed, and with --shot when the visit failed; 0
@@ -220,6 +221,13 @@ static bool place_camera(const MorkView *view, int32_t *ended)
         camera_path_start(&app.path, now);
     }
     return camera_path_step(&app.path, now, &app.camera, ended);
+}
+
+/* Whether the client is run for play, a run given neither --shot nor --ticks: the visit stays in the
+   world until the player quits, as leaving would end the session under their keys. */
+static bool for_play(void)
+{
+    return app.options.shot_path == nullptr && app.options.ticks == 0;
 }
 
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. */
@@ -504,6 +512,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
+    app.visit.stays = for_play();
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, check_player_text};
+use super::{Content, Local, validate_player_text};
 use crate::protocol::Decline;
 
 /// `declines.json`: what a player is told for each way a join is declined, so the words are
@@ -34,7 +34,7 @@ impl Content for DeclineContent {
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
-        Decline::all().into_iter().try_for_each(|decline| check_player_text(decline, self.text(decline)))
+        Decline::all().into_iter().try_for_each(|decline| validate_player_text(decline, self.text(decline)))
     }
 }
 

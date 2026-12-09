@@ -82,20 +82,21 @@ impl UiContent {
         let path = folder.join(&self.script);
         let source =
             std::fs::read(&path).map_err(|error| ContentError::Unreadable(format!("{}: {error}", path.display())))?;
-        Self::check_source(&source).map_err(|why| ContentError::Invalid(format!("{}: {why}", path.display())))?;
+        validate_script_source(&source).map_err(|why| ContentError::Invalid(format!("{}: {why}", path.display())))?;
         Ok(source)
     }
+}
 
-    fn check_source(source: &[u8]) -> Result<(), String> {
-        if source.is_empty() || source.len() > MORK_UI_SCRIPT_BYTES {
-            return Err(format!("a UI script is 1..={MORK_UI_SCRIPT_BYTES} bytes, not {}", source.len()));
-        }
-        // The client hands the text to Luau as a C string's bytes and a length; UTF-8 is what Luau reads.
-        if std::str::from_utf8(source).is_err() || source.contains(&0) {
-            return Err("a UI script is UTF-8 text without NUL bytes".to_owned());
-        }
-        Ok(())
+/// Fails with the reason when `source` is not a UI script the client can hand to Luau.
+fn validate_script_source(source: &[u8]) -> Result<(), String> {
+    if source.is_empty() || source.len() > MORK_UI_SCRIPT_BYTES {
+        return Err(format!("a UI script is 1..={MORK_UI_SCRIPT_BYTES} bytes, not {}", source.len()));
     }
+    // The client hands the text to Luau as a C string's bytes and a length; UTF-8 is what Luau reads.
+    if std::str::from_utf8(source).is_err() || source.contains(&0) {
+        return Err("a UI script is UTF-8 text without NUL bytes".to_owned());
+    }
+    Ok(())
 }
 
 impl Content for UiContent {
@@ -146,11 +147,11 @@ mod tests {
 
     #[test]
     fn a_ui_script_is_bounded_text() {
-        assert!(UiContent::check_source(b"return {}").is_ok());
-        assert!(UiContent::check_source(b"").is_err());
-        assert!(UiContent::check_source(b"return {}\0").is_err());
-        assert!(UiContent::check_source(&[0xff, 0xfe]).is_err());
-        assert!(UiContent::check_source(&vec![b' '; MORK_UI_SCRIPT_BYTES]).is_ok());
-        assert!(UiContent::check_source(&vec![b' '; MORK_UI_SCRIPT_BYTES + 1]).is_err());
+        assert!(validate_script_source(b"return {}").is_ok());
+        assert!(validate_script_source(b"").is_err());
+        assert!(validate_script_source(b"return {}\0").is_err());
+        assert!(validate_script_source(&[0xff, 0xfe]).is_err());
+        assert!(validate_script_source(&vec![b' '; MORK_UI_SCRIPT_BYTES]).is_ok());
+        assert!(validate_script_source(&vec![b' '; MORK_UI_SCRIPT_BYTES + 1]).is_err());
     }
 }

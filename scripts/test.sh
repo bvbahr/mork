@@ -90,6 +90,7 @@ step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux
 drawn_step "window without assets" scripts/window-smoke.sh
 drawn_step "window ui" scripts/window-ui.sh
+drawn_step "window play" scripts/window-play.sh
 step "client asan" scripts/client-test.sh asan
 step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows

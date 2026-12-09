@@ -7,7 +7,7 @@ refs:
   - core/src/content/habitus.rs#MorkHabitus
   - core/src/content/server.rs#ServerPlayersContent
   - server/src/actors.rs#spawn_state
-  - core/src/actors/doll.rs#check_eye
+  - core/src/actors/doll.rs#validate_eye_height
 ---
 
 # D-2A5WZM4ZFZPHHUAU The eye height is shared body geometry, and seats spawn in spaced columns

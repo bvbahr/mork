@@ -85,3 +85,7 @@ These are fixes to **existing instructions**, not new items for work already in 
 
 - `core/src/actors/doll.rs:43–45` cites “slice/avatar DESIGN section 4” for the eye-height constraint. `PILLARS.md:50–51` says unit docs disappear at close; `.work/decisions/D-2A5WZM4ZFZPHHUAU-*.md:27` already carries this exact rule. **Comment fix:** replace `(slice/avatar DESIGN section 4)` with `(D-2A5WZM4ZFZPHHUAU)`.
 - `scripts/ci-shots.sh:3` still copies the retention duration owned by `.github/workflows/ci.yml:105`. Review 5 corrected `AGENTS.md:22` but left the same drift risk in the fetch tool. **Comment fix:** “`ci.yml` sets how long each job’s `shots-<job>` artifact is kept; its layout matches the job’s run folder.”
+
+## Applied
+
+The fixes were merged to main as 36b5990 (task/review-6-fixes, CI 48185317826 green); finding items went to the backlog then (B-IDEIVQTQMJ7AFTIP among them). Section added by the lead at review 7, which found it missing.
