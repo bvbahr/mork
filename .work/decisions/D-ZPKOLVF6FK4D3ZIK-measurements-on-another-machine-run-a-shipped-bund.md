@@ -5,6 +5,7 @@ read_if:
   - you measure or check anything on the reference machine
   - you add a bench, shot or check that should run on the target
 refs:
+  - scripts/budget.sh#budget_run_tell
   - scripts/deploy.sh
   - scripts/bundle.sh
   - scripts/bundle-run.sh
@@ -24,4 +25,4 @@ Runs on the target ship a bundle built here, laid out like a built checkout, wit
 A measurement should time the machine, not its build, and say exactly which binaries it timed. A software-rendered frame says nothing about the GPU the budget is for. Keeping host names out of the repo keeps it publishable (B-6K6IQMTBLIKOY6JC).
 
 ## Consequences
-New runs are added to bundle-run.sh's list. What the target's own session would provide, a display or a GPU's selection, reaches the run through MORK_DEPLOY_ENV. Deploy holds the target's measurement lock (MORK_DEPLOY_LOCK) shared for shipping, fetching and removing; the run takes it exclusively itself (scripts/bundle-run.sh), a measurement after it waited without the lock for a quiet target, a run that measures nothing without the wait. The client logs the GPU it draws on, and the stamp refuses a drawing run whose GPU is unknown.
+New runs are added to bundle-run.sh's list. What the target's own session would provide, a display or a GPU's selection, reaches the run through MORK_DEPLOY_ENV. Deploy holds the target's measurement lock (MORK_DEPLOY_LOCK) shared for shipping, fetching and removing; the run takes it exclusively itself (scripts/bundle-run.sh), a measurement after it waited without the lock for a quiet target, a run that measures nothing without the wait. Whether the run measures is the target's answer, written into its logs (budget.sh#budget_run_tell) and read by deploy, which holds the logs to a complete stamp unless the answer says the run measures nothing. The client logs the GPU it draws on, and the stamp refuses a drawing run whose GPU is unknown.
