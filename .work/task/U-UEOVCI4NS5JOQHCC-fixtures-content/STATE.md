@@ -47,6 +47,7 @@ CI on task/fixtures-content; then hand to the lead.
 - One call: fixtures.sh runs "$here/scripts/content.sh" >&2 unconditionally; the --key-only branch is gone.
 - Compile once: content.sh on unchanged content took 2017, 1904, 1602 ms on rob1, so test.sh drops its own content step; its first step, "content and actor fixtures", is the suite's one compile, before assets_unpack and every build.
 - content.sh's header list now reads: fixtures.sh (and with it the suite, which runs that first), the build task (...), the bundle and the assets task; D-4YGM's matching list is in Harvest.
+- CI 48268853482 (b1ab8fbd): linux and windows green. The suite compiled once: "--- content and actor fixtures", "compiled 15 content sets", "fixtures: keeping", ": 1 s", then "--- unpack assets: 2 s"; the other two compiles in the run are the fixtures-key step and the Pinned assets step (mise run assets), outside the suite, as on main. ddf4793e after it changes a comment only.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
