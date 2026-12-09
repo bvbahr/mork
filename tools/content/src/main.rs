@@ -1,6 +1,6 @@
 //! `mork-content <sets> <out>`: compiles every set in the folder `<sets>` into `<out>/<set>`, the
-//! set's file name without its `.jsonnet`, validates each, and removes the folder of a set no longer
-//! in `<sets>` (`mork_content::compile_sets`). A run is always every set: there is no run of some.
+//! set's file name without its `.jsonnet`, puts each in place once validated, and removes the folder
+//! of a set no longer in `<sets>` (`mork_content::compile_sets`). A run is always every set: there is no run of some.
 
 use std::path::Path;
 use std::process::ExitCode;

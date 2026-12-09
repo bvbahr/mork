@@ -99,6 +99,9 @@ case "$variant" in
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;
 esac
 
+# One build of the checkout at a time (build_lock, env.sh).
+build_lock_take build
+
 # What is built is what the stamps of its runs name: the checkout must not move while it builds. The
 # identity is sampled once, here: the build id the core announces and the identity files it leaves
 # are both this one.
