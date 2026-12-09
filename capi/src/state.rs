@@ -157,7 +157,7 @@ const _: () = {
 
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
 /// borrowed from the session's block, the pages to copy since the client last said it had, and
-/// the live pages, of which the client draws those it sees. Valid until the next pump.
+/// the live pages, of which the client draws runs of those it sees. Valid until the next pump.
 #[repr(C)]
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
