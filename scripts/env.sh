@@ -2,12 +2,32 @@
 # Sourced by the build scripts: where things live. Everything a checkout generates for itself goes
 # under MORK_OUT, the checkout's own folder inside MORK_BUILD; what every checkout on the host shares,
 # the third-party store below, sits beside it. mise.toml sets it, always from the checkout's own path;
-# the fallback keys it the same way (the first 12 hex digits of the SHA-256 of the checkout's path,
-# as mise's `hash(len=12)`) for scripts run outside mise, which may pass their own MORK_OUT.
+# the fallback keys it the same way (checkout_key) for scripts run outside mise, which may pass their
+# own MORK_OUT.
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 build_root=${MORK_BUILD:-$here/build}
-out=${MORK_OUT:-$build_root/$(printf %s "$here" | sha256sum | cut -c1-12)}
+# checkout_key <path>: the name of a checkout's folder in MORK_BUILD: the first 12 hex digits of the
+# SHA-256 of its path, as mise.toml's `hash(len=12)` makes MORK_OUT (prune-builds-test.sh holds the
+# two to one rule). is_checkout_key <name>: whether a folder's name is one, so the folder a checkout's.
+checkout_key() { printf %s "$1" | sha256sum | cut -c1-12; }
+hex_digit='[0-9a-f]'
+checkout_key_glob=$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit
+is_checkout_key() {
+    # shellcheck disable=SC2254 # the glob is the pattern
+    case $1 in $checkout_key_glob) return 0 ;; *) return 1 ;; esac
+}
+out=${MORK_OUT:-$build_root/$(checkout_key "$here")}
+# Each checkout's folder names the checkout it belongs to in its file `checkout`, written by the first
+# script that runs once the folder is there: prune-builds.sh finds the clones that build in MORK_BUILD
+# from these. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh sourced
+# from `sh -c`, which finds another checkout) writes none. It is written beside and renamed into
+# place, so a prune never reads half of one.
+checkout_record=$out/checkout
+if [ -d "$out" ] && [ ! -e "$checkout_record" ] && [ "$out" = "$build_root/$(checkout_key "$here")" ]; then
+    printf '%s\n' "$here" > "$checkout_record.$$"
+    mv -f "$checkout_record.$$" "$checkout_record"
+fi
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 run_dir=$out/run

@@ -104,6 +104,7 @@ if [ "${MORK_CI:-0}" != 1 ]; then
     trap 'suite_judge $?' EXIT
 fi
 step "stamp enforcement" scripts/stamp-test.sh
+step "prune builds" scripts/prune-builds-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 scripts/stamp.sh begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet

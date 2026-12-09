@@ -43,18 +43,37 @@ Each checkout builds into its own folder under MORK_BUILD, named by a hash of it
 
 
 ## Next
-Write checkout_key and the record in env.sh, scripts/prune-builds.sh with its mise task and test; push and dispatch CI
+CI on the branch; then the lead's review. Before the first `--remove` on rob1, the second clone (mork2) must have run a
+script with this change, or its main checkout's output (6a06bd3cec67) reads as dead (Evidence, dry run).
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1 (lists, --remove removes exactly those): `scripts/prune-builds.sh`, `mise-tasks/prune-builds`;
+  prune-builds-test.sh's dry run names exactly the outputs of a removed worktree, a prunable one and an unrecorded gone
+  checkout and changes nothing in MORK_BUILD; its `--remove` run removes those three and every other folder stays.
+- Criterion 2 (clones from records): env.sh writes `checkout` in a checkout's own folder (renamed into place, never into a
+  folder a run was pointed at); the prune reads this checkout's clone and every recorded checkout's. The test finds clone b
+  only through its worktree's record, and checks the record is written in the checkout's folder, not made, and not
+  written into a folder given as MORK_OUT. No path is named in the repo.
+- Criterion 3 (never listed or removed): the test keeps third-party/deps, reference, cargo, U-HHY4JEQIQJ7DFSUV, an
+  11-hex folder, a key-named symbolic link (and its target), and a dead folder a `sleep` works in (`in use …, kept`).
+- Criterion 4 (one key rule): env.sh's `checkout_key` and `is_checkout_key`; `out` and the prune call them; the test fails
+  when mise.toml's MORK_OUT is not `$MORK_BUILD/$(checkout_key "$here")`.
+- Criterion 5: local targeted run of prune-builds-test.sh passes in 1.4 s; negative controls, each mutation caught: no
+  in-use check, prunable worktrees counted live, no symlinked-record match, no key-name filter, symbolic links followed,
+  records ignored, removal on a dry run; in env.sh: record without the own-folder guard, record not put in place, an
+  11-digit key. CI: pending.
+- Criterion 6, dry run on rob1 (`mise run prune-builds`, 0.8 s): clone /home/agent1/devel/mork/.git, 21 worktrees; 14
+  dead folders, 37G: 0380d116c6f9 753M, 08f5d263aaef 3.8G, 09e40fc5f7d5 1004M, 10c22c30a3a6 616K, 1976abacfb39 4.0G,
+  37d96fe78e18 1.9G, 489aca8e6e07 4.7G, 6a06bd3cec67 2.9G, b9dd48c38e3f 3.5G, c5168826dc2c 6.4G, d805a1077c51 559M,
+  db4833954864 4.8G, e4be0750d665 337M, ee1da845650c 2.6G, all without a record. Checked by hand against mork2's
+  worktree metadata: 13 are worktrees whose folders are gone (prunable in mork2, so dead either way); 6a06bd3cec67 is
+  mork2's main checkout, live, read as dead only because no mork2 checkout has recorded itself yet.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] backlog: B-TTBUOXWQ435L7A4S (Prune MORK_BUILD) overlaps this unit: its "folders of checkouts that are gone" part is done here; narrow it to the third-party store's unnamed keys, killed builds' `<key>.XXXXXX` folders and the folders O2 orphaned
+- [ ] backlog: the drive's census runs `mise run prune-builds` (dry) and removes with `--remove` once every clone building in MORK_BUILD is read
+- [ ] learning: a clone's worktrees whose folders were deleted without `git worktree remove` stay in its list as prunable until `git worktree prune`; mork2 holds 19 such entries, which a reader of `git worktree list` must skip
+- [ ] perf: the prune's dry run takes 0.8 s over 37 GB on rob1 (du over cached metadata); the suite gains the prune-builds step, 1.4 s locally, within its budget; no gap left
 
 ## Log
 - 2026-12-09 initialized
