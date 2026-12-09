@@ -11,6 +11,8 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 
+# No build of the checkout changes what is read here while it is read (build_lock, env.sh).
+build_lock_take bundle
 # The binaries must come from the one build that the identity names.
 identity=$("$here/scripts/stamp.sh" built "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)")
 # The run scripts and the content come from the checkout as it is now, and a bundle carries no

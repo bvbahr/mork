@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use mork_core::actors::manifest::{self, MANIFEST_FILE};
+use mork_tool_support::placing::{self, Partial};
 
 use crate::cache::{Cache, CacheError};
 use crate::pin::Pin;
@@ -32,33 +33,22 @@ fn stamp_of(pin: &Pin) -> String {
 /// places the manifest beside them; false when `dir` already holds them. The folder is made beside
 /// `dir` and renamed into place, so a reader never sees half of it. An exclusive lock on `<dir>.lock`, held
 /// from the stamp's check to the rename, makes a second unpack into the same folder wait for the first and
-/// then find the folder stamped, so two never make the same half-made folder at once.
+/// then find the folder stamped, so two never make the same half-made folder at once (`mork_tool_support::placing`).
 pub fn unpack(cache: &Cache, pin: &Pin, dir: &Path) -> Result<bool, CacheError> {
-    let lock_path = dir.with_extension("lock");
-    if let Some(parent) = lock_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|error| io(parent, &error))?;
-    }
-    let lock = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|error| io(&lock_path, &error))?;
-    lock.lock().map_err(|error| io(&lock_path, &error))?;
+    let placing_failed = |error: std::io::Error| CacheError::Io(error.to_string());
+    let _lock = placing::lock(dir).map_err(placing_failed)?;
     let stamp = stamp_of(pin);
     if std::fs::read_to_string(dir.join(STAMP)).is_ok_and(|held| held == stamp) {
         return Ok(false);
     }
-    let partial = dir.with_extension("partial");
-    let _ = std::fs::remove_dir_all(&partial);
-    std::fs::create_dir_all(&partial).map_err(|error| io(&partial, &error))?;
+    let partial = Partial::new(dir).map_err(placing_failed)?;
     for file in pin.asset_packs.values() {
         let archive = cache.path_of(file);
         let status = Command::new("tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")
-            .arg(&partial)
+            .arg(partial.path())
             .status()
             .map_err(|error| CacheError::Tool(format!("tar: {error}")))?;
         if !status.success() {
@@ -73,13 +63,11 @@ pub fn unpack(cache: &Cache, pin: &Pin, dir: &Path) -> Result<bool, CacheError> 
     let manifest = String::from_utf8(manifest).map_err(|error| CacheError::Io(format!("{MANIFEST_FILE}: {error}")))?;
     let asset_packs: Vec<&str> = pin.asset_packs.keys().map(String::as_str).collect();
     let trimmed = manifest::trim(&manifest, &asset_packs).map_err(CacheError::Io)?;
-    let placed = partial.join(MANIFEST_FILE);
+    let placed = partial.path().join(MANIFEST_FILE);
     std::fs::write(&placed, trimmed).map_err(|error| io(&placed, &error))?;
-    std::fs::write(partial.join(STAMP), stamp).map_err(|error| io(&partial, &error))?;
-    if dir.exists() {
-        std::fs::remove_dir_all(dir).map_err(|error| io(dir, &error))?;
-    }
-    std::fs::rename(&partial, dir).map_err(|error| io(dir, &error))?;
+    let stamped = partial.path().join(STAMP);
+    std::fs::write(&stamped, stamp).map_err(|error| io(&stamped, &error))?;
+    partial.place().map_err(placing_failed)?;
     Ok(true)
 }
 
@@ -158,6 +146,22 @@ mod tests {
         assert_eq!(unpacked.iter().filter(|&&made| made).count(), 1, "one unpacks, the others find it stamped");
         assert_eq!(std::fs::read(dir.join("p/a.txt")).expect("the asset pack is whole"), b"a");
         assert!(std::fs::read_to_string(dir.join(STAMP)).expect("stamped").contains(&pin.manifest.sha256));
-        assert!(!dir.with_extension("partial").exists(), "no half-made folder is left");
+        assert!(!dir.with_added_extension("partial").exists(), "no half-made folder is left");
+    }
+
+    #[test]
+    fn a_dotted_folder_is_locked_and_made_beside_by_its_whole_name() {
+        let root = Scratch::new("unpack-dotted");
+        let dir = root.path().join("art.v2");
+        let sibling = root.path().join("art.partial");
+        std::fs::create_dir_all(&sibling).expect("makes a sibling named by the stem");
+        std::fs::write(sibling.join("kept"), b"kept").expect("writes into it");
+        let (cache, pin) = pinned(root.path(), release_manifest("one").as_bytes());
+        assert!(unpack(&cache, &pin, &dir).expect("unpacks"));
+        assert_eq!(std::fs::read(dir.join("p/a.txt")).expect("the asset pack is unpacked"), b"a");
+        assert_eq!(std::fs::read(sibling.join("kept")).expect("the sibling is left alone"), b"kept");
+        assert!(root.path().join("art.v2.lock").is_file(), "the lock is named by the whole name");
+        assert!(!root.path().join("art.lock").exists(), "no lock is named by the stem");
+        assert!(!root.path().join("art.v2.partial").exists(), "no half-made folder is left");
     }
 }
