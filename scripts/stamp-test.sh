@@ -14,8 +14,10 @@
 # for a quiet host (budget_wait_quiet), and is void when none comes within its longest wait or,
 # measured, its governor is not powersave, that a measured run takes the lock itself, waits without it
 # and judges the load again under it, and that a run that measures does not wait again once it holds
-# the lock (budget_run_wait), while one that measures nothing takes it without the wait
-# (budget_lock_exclusive).
+# the lock (budget_run_wait), while one that measures nothing takes it without the wait; that the
+# gate asks bundle-run.sh's lists each time, so a run taken out of its measurements changes both its
+# wait for the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer
+# the run wrote into them (budget_run_tell, budget_logs_hold), a software shot's not.
 set -eu
 . "$(dirname "$0")/env.sh"
 # frames.sh sources budget.sh, and gives the lines a frame run reports.
@@ -424,35 +426,42 @@ awk '$1 == "ticks-before" { $5 = 1 } { print }' "$begun" > "$work/other-script-b
 ended refused "a failed run whose stamp another script began" 100 "$work/other-script-begun.stamp" -
 
 # A run that measures is judged once its stamp ends by the suite's rules, but the governor's only when
-# it is measured; its own reason, when it gives one, voids it too.
-# run_judged <counts|void> <what> <stamp> <exclusive|none> <the run's own reason>
+# it is measured; its own reason, when it gives one, voids it too (budget_run_verdict). A run that
+# measures nothing is not judged on the same stamp: a software shot whose power changed passes, where
+# a shot on a display is void.
+# run_judged <counts|void> <what> <run> <stamp> <exclusive|none> <the run's own reason> [<MORK_DISPLAY>
+# <MORK_SOFTWARE_RENDER>]
 run_judged() {
-    verdict=$1 what=$2
+    verdict=$1 what=$2 run_judged_run=$3
     case $verdict in
         counts) want=0 ;;
         void) want=$budget_void ;;
     esac
-    case $4 in
-        exclusive) set -- "$@" flock -x "$lock" ;;
+    run_stamp=$4 run_why=$6 run_display=${7-} run_software=${8-}
+    case $5 in
+        exclusive) set -- flock -x "$lock" ;;
+        *) set -- ;;
     esac
-    run_stamp=$3 run_why=$5
-    shift 5
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    "$@" env TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK="$lock" \
-        sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "the run" "$2" "$3"' \
-        run_judged "$here" "$run_stamp" "$run_why" > "$work/out" 2>&1 || status=$?
+    "$@" env TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK="$lock" MORK_DISPLAY="$run_display" MORK_SOFTWARE_RENDER="$run_software" \
+        sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "$2" "$3" "$4"' \
+        run_judged "$here" "$run_judged_run" "$run_stamp" "$run_why" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    lines=$(grep -c "^the run is void, neither pass nor fail: " "$work/out" || true)
+    lines=$(grep -c "^$run_judged_run is void, neither pass nor fail: " "$work/out" || true)
     [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
         || { echo "stamp-test: $what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
 }
-run_judged counts "a measured run that measures and counts" "$work/counts.stamp" exclusive ""
-run_judged void "a measured run that measures off powersave" "$work/performance.stamp" exclusive ""
-run_judged counts "an unmeasured run that measures off powersave" "$work/performance.stamp" none ""
-run_judged void "an unmeasured run that measures beside busy other processes" "$work/busy.stamp" none ""
-run_judged void "an unmeasured run that measures whose stamp does not hold" "$work/unknown-power.stamp" none ""
-run_judged void "a run that measures and gives its own reason" "$work/counts.stamp" none "its window was short"
+run_judged counts "a measured run that measures and counts" world "$work/counts.stamp" exclusive ""
+run_judged void "a measured run that measures off powersave" world "$work/performance.stamp" exclusive ""
+run_judged counts "an unmeasured run that measures off powersave" world "$work/performance.stamp" none ""
+run_judged void "an unmeasured run that measures beside busy other processes" world "$work/busy.stamp" none ""
+run_judged void "an unmeasured run that measures whose stamp does not hold" world "$work/unknown-power.stamp" none ""
+run_judged void "a run that measures and gives its own reason" world "$work/counts.stamp" none "its window was short"
+run_judged void "a bench beside busy other processes" bench "$work/busy.stamp" none ""
+run_judged void "a shot on a display whose stamp does not hold" shot "$work/unknown-power.stamp" none "" :0 ""
+run_judged counts "a software shot whose stamp does not hold" shot "$work/unknown-power.stamp" none "" "" 1
+run_judged counts "a measured software shot beside busy other processes" shot "$work/busy.stamp" exclusive "" "" 1
 
 # A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
@@ -665,7 +674,7 @@ run_waited() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
-        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait "the run"' \
+        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait world' \
         run_waited "$here" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $run_waited_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -673,41 +682,98 @@ run_waited() {
 run_waited start "a run that measures under the lock it took" exclusive
 run_waited void "a run that measures without the lock, on a limit every share exceeds" none
 
-# A frame run waits for a quiet host only when it measures (frames_wait, budget_run_measures): on a
-# limit every share exceeds, waited for not at all and with no lock held, a measurement on a real
-# display is void, while evidence on it, and a measurement drawn in software, start.
-# frames_waited <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
-frames_waited() {
+# A run waits for a quiet host only when it measures (budget_run_wait asks budget_run_measures): on a
+# governor other than powersave and a limit every share exceeds, waited for not at all and with no
+# lock held, a measurement is void, a frame run or a shot on a real display among them, while evidence
+# on it, and a measurement drawn in software, start. Given the lock, as bundle-run.sh gives it, a run
+# that measures nothing takes it exclusively without the wait and is never void, while a measurement
+# is void.
+# gated_wait <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER> [lock|-] [<checkout>]: the
+# checkout is the one whose scripts the gate asks, this one unless named.
+gated_wait() {
     case $1 in
         start) want=0 ;;
         void) want=$budget_void ;;
     esac
+    gated_lock=""
+    [ "${6-}" != lock ] || gated_lock=$lock
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
+    MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
         MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 \
-        sh -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.2; frames_wait "$2"' \
-        frames_waited "$here" "$3" > "$work/out" 2>&1 || status=$?
+        sh -euc 'here=$1; . "$here/scripts/budget.sh"; here=$4; budget_quiet_sample=0.2; budget_run_wait "$2" ${3:+"$3"}
+        echo "held $(budget_lock_held "$5")"' \
+        gated_wait "$here" "$3" "$gated_lock" "${7:-$here}" "$lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    [ "$1:$gated_lock" != "start:$lock" ] || grep -qx "held exclusive" "$work/out" \
+        || { echo "stamp-test: $2 started without holding the lock exclusively:" >&2; cat "$work/out" >&2; failed=1; }
 }
-frames_waited start "an evidence frame run on a real display, on a limit every share exceeds" doll-close :0 ""
-frames_waited void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
-frames_waited start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
+gated_wait start "an evidence frame run on a real display, on a limit every share exceeds" doll-close :0 ""
+gated_wait void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
+gated_wait start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
+gated_wait void "a bench, on a limit every share exceeds" bench "" ""
+gated_wait void "a shot on a real display, on a limit every share exceeds" shot :0 ""
+gated_wait start "a software shot, on a limit every share exceeds" shot "" 1
+gated_wait start "an evidence run given the lock, off powersave and on a limit every share exceeds" doll-close :0 "" lock
+gated_wait void "a measurement given the lock, off powersave" world "" "" lock
 
-# A deploy's run that measures nothing takes the lock exclusively without a wait for quiet and is
-# never void (budget_lock_exclusive): on a governor other than powersave and a limit every share
-# exceeds, it starts, holding the lock exclusively.
+# Which runs measure is bundle-run.sh's lists' to say, and the gate asks them each time: with world
+# taken out of a stand-in's measurements, the same wait given the lock takes it at once rather than
+# void the run, and the same loaded stamp is not judged rather than void.
+reclassed=$work/reclassed
+mkdir -p "$reclassed/scripts"
+cat > "$reclassed/scripts/bundle-run.sh" << EOF
+#!/bin/sh
+set -eu
+case \$1 in
+    --measurements) '$here/scripts/bundle-run.sh' --measurements | grep -vx world ;;
+    *) exec '$here/scripts/bundle-run.sh' "\$@" ;;
+esac
+EOF
+cat > "$reclassed/scripts/stamp.sh" << EOF
+#!/bin/sh
+exec '$here/scripts/stamp.sh' "\$@"
+EOF
+chmod +x "$reclassed/scripts/bundle-run.sh" "$reclassed/scripts/stamp.sh"
+gated_wait start "world taken out of the measurements, given the lock, off powersave" world "" "" lock "$reclassed"
 status=0
 # shellcheck disable=SC2016 # that shell expands the arguments
-MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 sh -euc \
-    'here=$1; . "$here/scripts/budget.sh"; budget_lock_exclusive "the run" "$2"
-    echo "held $(budget_lock_held "$2")"' \
-    unmeasured "$here" "$lock" > "$work/out" 2>&1 || status=$?
-if ! { [ "$status" -eq 0 ] && grep -qx "held exclusive" "$work/out"; }; then
-    echo "stamp-test: a run that measures nothing did not start holding the lock exclusively (exit $status):" >&2
+TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
+    'here=$1; . "$here/scripts/budget.sh"; here=$2; budget_run_verdict world "$3" ""' \
+    reclassed "$here" "$reclassed" "$work/busy.stamp" > "$work/out" 2>&1 || status=$?
+if ! { [ "$status" -eq 0 ] && ! grep -q " is void, " "$work/out"; }; then
+    echo "stamp-test: world taken out of the measurements was judged on a loaded stamp (exit $status):" >&2
     cat "$work/out" >&2
     failed=1
 fi
+
+# Deploy holds a run's logs by the answer the target wrote into them (budget_run_tell,
+# budget_logs_hold): the same stamp, refused for a power line that changed, fails a measurement's logs
+# and not a software shot's, which measures nothing; a measurement's whose stamp holds pass, and logs
+# that do not say whether the run measures are held as a measurement's.
+# logs_held <hold|fail> <what> <run, or - for no answer> <stamp> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+logs_held=0
+logs_held() {
+    case $1 in
+        hold) want=0 ;;
+        fail) want=1 ;;
+    esac
+    logs_held=$((logs_held + 1))
+    logs_folder=$work/logs-$logs_held
+    mkdir -p "$logs_folder"
+    cp "$4" "$logs_folder/run.stamp"
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_DISPLAY=$5 MORK_SOFTWARE_RENDER=$6 sh -euc \
+        'here=$1; . "$here/scripts/budget.sh"; [ "$2" = - ] || budget_run_tell "$2" "$3"; budget_logs_hold "$3"' \
+        logs_held "$here" "$3" "$logs_folder" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+}
+logs_held fail "a measurement's logs whose stamp was refused" bench "$work/unknown-power.stamp" "" ""
+logs_held fail "a shot's logs on a display whose stamp was refused" shot "$work/unknown-power.stamp" :0 ""
+logs_held hold "a software shot's logs whose stamp was refused" shot "$work/unknown-power.stamp" "" 1
+logs_held hold "a measurement's logs whose stamp holds" bench "$work/counts.stamp" "" ""
+logs_held fail "logs that do not say whether the run measures, whose stamp was refused" - "$work/unknown-power.stamp" "" ""
 
 # A run that takes the lock waits for quiet without it, and judges the load again under it: load
 # that came back by then has it let go of the lock and wait again. A stand-in for stamp.sh gives the

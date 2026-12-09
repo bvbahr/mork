@@ -20,7 +20,8 @@
 # too.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
-# bundle-run.sh names, not drawn in software. The void rule holds such a run (budget.sh,
+# bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
+# budget_run_verdict). The void rule holds such a run (budget.sh,
 # B-AHDLGENGYCIIONZC): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
 # does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
 # opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
@@ -139,7 +140,7 @@ frames_run() {
     esac
     mkdir -p "$run_dir"
     cd "$here"
-    frames_wait "$frames_name"
+    budget_run_wait "$frames_name"
     frames_stamp=$run_dir/$frames_name.stamp
     "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
@@ -185,7 +186,7 @@ frames_server_end() {
 
 # frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,
 # <status> being the one the run would exit with. Its stamp is ended (budget_stamp_end) and its
-# numbers reported under it, and the run is judged void (frames_verdict) before anything fails it:
+# numbers reported under it, and the run is judged void (budget_run_verdict) before anything fails it:
 # a run whose measurement did not hold is void whatever its client or its frames did. A run that
 # counts then fails as its client or server did, or by the gates on its frames (frames_gates); so
 # does a run that is not judged. A stamp the run itself left unable to end, an instrument failure,
@@ -221,7 +222,7 @@ frames_judge() {
 $frames_reported_on_work" "$frames_client_log" || true
     echo "server:"
     grep -v '^listening ' "$run_dir/$1-server.log" || true
-    frames_verdict "$1" "$2" "$frames_void_why"
+    budget_run_verdict "$1" "$2" "$frames_void_why" "$render_path"
     [ "$3" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$3"; }
     frames_gates
 }
@@ -283,30 +284,5 @@ $frames_reported_on_work"
                 echo "unsynced: the $frames_work_us us of work fills most of a $frames_refresh_hz Hz refresh, so the frames cannot show the wait was off"
             fi
         fi
-    fi
-}
-
-# frames_wait <name>: before a drawing run's stamp begins. A run that measures (budget_run_measures)
-# waits for a quiet host (budget_run_wait); one that measures nothing does not.
-frames_wait() {
-    ! budget_run_measures "$1" || budget_run_wait "$1"
-}
-
-# frames_verdict <name> <stamp> <why>: once a drawing run's stamp has ended and its numbers are out.
-# A run that measures (budget_run_measures) is void (exit 3) by budget_run_verdict's rules, or for
-# <why>, the run's own reason, empty for none, or, on a measured run, for a compositor between its
-# frames and the screen (C2); otherwise it counts. A run that measures nothing is not judged, and
-# says any such reason it has.
-frames_verdict() {
-    frames_why=$3
-    if budget_measured "${MORK_MEASURE_LOCK:-}"; then
-        case "$render_path" in
-            *"compositor on"*) frames_why="${frames_why:+$frames_why; }a compositor ran on the measured display" ;;
-        esac
-    fi
-    if budget_run_measures "$1"; then
-        budget_run_verdict "$1" "$2" "$frames_why"
-    elif [ -n "$frames_why" ]; then
-        echo "$1 is not judged, as it measures nothing: $frames_why"
     fi
 }

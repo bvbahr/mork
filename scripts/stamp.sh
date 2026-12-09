@@ -2,8 +2,9 @@
 # The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware and how busy
 # the machine was, with the CPU governor (D-4DCUEZRCVRYPM5K4, L-B4FDU6J4UGHQGRBS) and a laptop's
 # power profile and supply. A result without a complete stamp is not a measurement, so a script
-# reports its numbers under the stamp `end` leaves, and a run that judges void (budget.sh) is void
-# when it does not verify; deploy fails a measurement whose logs hold no complete stamp.
+# reports its numbers under the stamp `end` leaves, and a run that measures (budget.sh's
+# budget_run_measures) is void when it does not verify (budget_run_verdict); deploy fails a run whose
+# logs say it measures and hold no complete stamp (verify-folder, through budget.sh's budget_logs_hold).
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
 #   stamp.sh identity               the commit, the tree of the files as they are, a name, which the
 #                                   core's build announces as its build id; fails outside a checkout

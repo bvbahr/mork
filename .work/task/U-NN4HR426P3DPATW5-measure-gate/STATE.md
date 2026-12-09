@@ -39,10 +39,12 @@ budget_run_measures is the one answer to whether a run waits for a quiet host an
 
 
 ## Next
-Make the gate in budget.sh and move every run onto it; then the deploy check, the tests, CI and a bench deploy.
+Push, CI on the branch, a bench deploy to the reference machine.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- stamp-test.sh passes locally under `flock -s` on rob1.lock (20 s). Negative controls, each a mutation of budget.sh, restored after: a verdict that judges every run fails 13 checks (the software shots, the evidence frame runs, world taken out of the measurements); a wait that waits for every run fails 7 (evidence and software runs, the evidence run's lock path, world taken out of the measurements); logs held to every run's stamps fail the software shot's logs; logs let off when they say nothing fail that case.
+- Shellcheck as check.sh runs it (every executable under scripts, mise-tasks and the hooks folder, `-x --source-path=SCRIPTDIR`): clean.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,3 +57,4 @@ Make the gate in budget.sh and move every run onto it; then the deploy check, th
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 the gate in budget.sh: budget_run_wait and budget_run_verdict ask budget_run_measures; frame runs, ui-screen, world, bench and the shot go through it; deploy holds logs by the target's answer (budget_run_tell, budget_logs_hold)

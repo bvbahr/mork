@@ -15,7 +15,7 @@ display_needed ui-screen
 assets_needed ui-screen
 mkdir -p "$run_dir"
 cd "$here"
-frames_wait ui-screen
+budget_run_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
@@ -54,7 +54,7 @@ budget_stamp_end "$stamp" $$ "$run_status" "$log" "$render_path"
 cat "$stamp"
 grep -E '^display: ' "$log" || true
 grep -F -- "$reported" "$log" || true
-frames_verdict ui-screen "$stamp" ""
+budget_run_verdict ui-screen "$stamp" "" "$render_path"
 
 [ "$status" -eq 0 ] || fail "the client ended with status $status"
 [ "$frames_server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
