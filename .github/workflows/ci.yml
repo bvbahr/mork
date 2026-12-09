@@ -4,12 +4,11 @@ on:
   # Only main is pushed here; a branch is run by dispatch.
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
-# A newer push makes an older run of the same branch or pull request worthless.
+# A newer push or dispatch makes an older run of the same branch worthless.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
