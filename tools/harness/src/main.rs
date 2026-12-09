@@ -1,6 +1,7 @@
 //! mork's test harness: the measurement law. The stamp every measurement carries (stamp.rs, with the
 //! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
-//! lock (lock.rs), the wait for a quiet host (wait.rs) and the verdicts on a run (verdict.rs). The
+//! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), and the
+//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
@@ -10,6 +11,7 @@ mod lock;
 mod machine;
 mod stamp;
 mod sys;
+mod trial;
 mod verdict;
 mod wait;
 
@@ -67,7 +69,20 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   judge <what> <limit in seconds> <seconds spent> <stamp> <others' limit in percent> <lock file> <status>
                                the suite's judgement of its run; exits with the verdict
   budget <what> <seconds spent> <limit in seconds>
-                               says what a run took of its budget, and fails when it took more";
+                               says what a run took of its budget, and fails when it took more
+  trial run <actors|view|players> <folder>
+                               walks the trial's rungs (tools/harness/trials.json), each a run of the
+                               script that runs its load, under <folder>/rungs/<value>-<run>/, judges each
+                               ran rung by the budgets there and writes <folder>/report.json and report.md;
+                               exits 3 when a rung was void three times in a row, 1 when one failed
+  trial hold <folder>          fails unless each counted rung run's stamp is there and verifies, and every
+                               other stamp under the folder but those of rung runs a trial's report says
+                               were void or capped by memory, and one is left
+  trial supervise <ended file> <script> <argument>...
+                               a rung run's supervisor, which trial run starts: runs the script, adopts
+                               and reaps all it leaves, and says how the script ended in the file
+  trial compare <report.json>...
+                               the reports of one trial from several machines, side by side";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -184,6 +199,10 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
             out,
         ),
         ["budget", what, spent, limit] => verdict::budget(what, parse(spent)?, parse(limit)?, out),
+        ["trial", "run", kind, folder] => trial::run(&root()?, trial::Kind::parse(kind)?, Path::new(folder), out),
+        ["trial", "hold", folder] => trial::hold(Path::new(folder)),
+        ["trial", "supervise", ended, script, arguments @ ..] => trial::supervise(Path::new(ended), script, arguments),
+        ["trial", "compare", files @ ..] if !files.is_empty() => trial::compare(files, out),
         _ => Err(Exit::usage()),
     }
 }

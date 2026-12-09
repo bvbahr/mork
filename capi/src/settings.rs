@@ -5,19 +5,14 @@ use std::ffi::c_char;
 use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, BlocksContent, ClientContent, Content, ContentError, DeclineContent, MS_PER_SECOND, MorkHabitus,
-    MorkPumpLimits, MorkRemoteEasing, OPAQUE_UI_BACKING_PERCENT, StartFailure, StartFailureContent, UiContent,
-    UiLookContent, ViewContent, WorldContent,
+    ClientLocal, ClientUi, ContentError, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing, OPAQUE_UI_BACKING_PERCENT,
+    StartFailure, UiLookContent, ViewContent,
 };
-use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::light::MAX_LIGHT;
-use mork_core::world::worldgen::MorkWorldgen;
 
 use crate::state::MorkDecline;
 
@@ -30,7 +25,7 @@ pub const MORK_TEXT_BYTES: usize = 256;
 
 /// How many entries the decline texts hold: one per decline code, which start at 1, and the
 /// entry 0 of `MorkDecline::None`, so that a code indexes its own text.
-pub const MORK_DECLINE_TEXTS: usize = 6;
+pub const MORK_DECLINE_TEXTS: usize = 8;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 5;
@@ -47,9 +42,6 @@ pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
 pub const MORK_UI_MIN_DRAW_HEAP_KIB: u32 = 2048;
 /// The largest text the UI may be drawn at, which the draw heap's floor is sized for.
 pub const MORK_UI_MAX_TEXT_PX: u32 = 48;
-/// `MorkSettings::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
-/// `MORK_MAX_ACTOR_KINDS`; no assertion holds it there, as clippy refuses one that cannot fail.
-pub const MORK_ACTOR_KIND_MIXED: u32 = u32::MAX;
 
 const _: () = {
     assert!(MORK_UI_MAX_WINDOW_FRAMES == mork_core::content::MAX_UI_WINDOW_FRAMES);
@@ -126,7 +118,8 @@ impl MorkText {
     }
 }
 
-/// What the client needs from its content before it can open a window or a connection.
+/// What the client needs from its own content before it can start a core: its local files. The
+/// content it runs, which a server's may be, is held in the content block (`MorkContent`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkSettings {
@@ -144,17 +137,6 @@ pub struct MorkSettings {
     pub remote_easing: MorkRemoteEasing,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
-    /// The player's habitus: how it walks, and where its eyes are, which the camera looks out from.
-    /// Goes into `MorkConfig`, for the core to aim from the player's eyes as the server judges. Its
-    /// fields keep the names of the habitus in `actors.json`, which the content is read from and a
-    /// modder edits, so their units are in their docs rather than in a suffix: `eye_height` and
-    /// `reach` are metres.
-    pub habitus: MorkHabitus,
-    /// The block the player places.
-    pub place_block: MorkBlockId,
-    /// The number of the kind every one of the client's actors (`session.actors`) is, or
-    /// `MORK_ACTOR_KIND_MIXED`.
-    pub actor_kind: u32,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -165,18 +147,11 @@ pub struct MorkSettings {
     /// check has made sure it lies, around the first, inside the world.
     pub visit_centre: [i32; 3],
     pub visit_view_distance: MorkViewDistance,
-    /// What this client is: goes into `MorkConfig::local`.
-    pub local: MorkContentIdentity,
     /// What the player is told when a join is declined, indexed by the view's `decline` code.
     pub decline_texts: [MorkText; MORK_DECLINE_TEXTS],
     /// What the player is told when the game did not start, and what they can do about it, indexed
     /// by the `MorkStartFailure` the client names.
     pub start_failure_texts: [MorkText; MORK_START_FAILURE_TEXTS],
-    /// What each block id is (whether it stops light and actors, the light it makes) and how many
-    /// ids the palette has: goes into `MorkConfig::blocks`.
-    pub blocks: MorkBlockTable,
-    /// What the world's generator places: goes into `MorkConfig::worldgen`.
-    pub worldgen: MorkWorldgen,
     pub view: MorkViewSettings,
     /// How much of each kind of work a pump does: goes into `MorkConfig::pump`.
     pub pump: MorkPumpLimits,
@@ -231,8 +206,6 @@ pub struct MorkViewSettings {
     pub actor_sun_share: f32,
     pub actor_sky_below_share: f32,
     pub actor_sky_above_share: f32,
-    /// By block id; air's and those past the world's blocks are unused.
-    pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
     pub travel_ms: u32,
     pub viewpoint_count: u32,
     pub viewpoints: [MorkViewpoint; MORK_MAX_VIEWPOINTS],
@@ -244,18 +217,12 @@ pub struct MorkViewSettings {
     pub crosshair_unaimed: [f32; 3],
 }
 
-fn srgb(colour: [u8; 3]) -> [f32; 3] {
+pub(crate) fn srgb(colour: [u8; 3]) -> [f32; 3] {
     colour.map(|channel| f32::from(channel) / f32::from(u8::MAX))
 }
 
 impl MorkViewSettings {
-    fn from_content(content: &ViewContent, blocks: &BlocksContent) -> Self {
-        let mut block_colours = [[0.0; 4]; MORK_BLOCK_KINDS];
-        // Air is id 0, so the blocks in id order fill from 1.
-        for (colour, (_, block)) in block_colours.iter_mut().skip(1).zip(blocks.in_id_order()) {
-            let [r, g, b] = srgb(block.colour);
-            *colour = [r, g, b, 1.0];
-        }
+    fn from_content(content: &ViewContent) -> Self {
         let unset = MorkViewpoint {
             name: [0; MORK_VIEWPOINT_NAME_BYTES],
             eye: MorkPosition::default(),
@@ -295,7 +262,6 @@ impl MorkViewSettings {
             actor_sun_share: content.actor_light.sun,
             actor_sky_below_share: content.actor_light.sky_below,
             actor_sky_above_share: content.actor_light.sky_above,
-            block_colours,
             travel_ms: content.camera.travel_ms,
             viewpoint_count: u32::try_from(content.camera.viewpoints.len())
                 .expect("the content check bounded the viewpoints"),
@@ -309,31 +275,13 @@ impl MorkViewSettings {
 }
 
 impl MorkSettings {
+    /// The settings of the client's local files in `folder`.
     pub fn load(folder: &Path) -> Result<Self, ContentError> {
-        let client = ClientContent::load(folder)?;
-        let declines = DeclineContent::load(folder)?;
-        let start_failures = StartFailureContent::load(folder)?;
-        let local = MorkAnnouncement::of_this_build(folder)?.content;
-        let actors = ActorsContent::load(folder)?;
-        let world = WorldContent::load(folder)?;
-        let view = ViewContent::load(folder)?;
-        Self::from_content(&client, &declines, &start_failures, local, &actors, &world, &view)
-            .map_err(|error| ContentError::Invalid(format!("{}: {error}", folder.join(ClientContent::FILE).display())))
+        Ok(Self::from_content(&ClientLocal::load(folder)?))
     }
 
-    /// Fails when the client's content and the rest disagree: when the block the player places is
-    /// none the world has a player place, or the crowd's kind is none of the actor kinds.
-    fn from_content(
-        content: &ClientContent,
-        declines: &DeclineContent,
-        start_failures: &StartFailureContent,
-        local: MorkContentIdentity,
-        actors: &ActorsContent,
-        world: &WorldContent,
-        view: &ViewContent,
-    ) -> Result<Self, String> {
-        let place_block = content.place_block(&world.blocks)?;
-        let actor_kind = content.actor_kind(actors)?.map_or(MORK_ACTOR_KIND_MIXED, u32::from);
+    fn from_content(local: &ClientLocal) -> Self {
+        let ClientLocal { client: content, view, declines, start_failures } = local;
         let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
         for decline in Decline::all() {
             decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
@@ -343,7 +291,7 @@ impl MorkSettings {
             start_failure_texts[MorkStartFailure::from_start(failure) as usize] =
                 MorkText::of(start_failures.text(failure));
         }
-        Ok(Self {
+        Self {
             net_threads: content.net_threads,
             worker_threads: content.worker_threads,
             session: content.world.session(),
@@ -352,23 +300,17 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
-            habitus: actors.player_habitus(),
-            place_block,
-            actor_kind,
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
             visit_timeout_ms: content.visit.timeout_ms,
             visit_centre: content.visit.centre,
             visit_view_distance: content.world.view_distance.in_chunks(),
-            local,
             decline_texts,
             start_failure_texts,
-            blocks: world.table(),
-            worldgen: world.worldgen,
-            view: MorkViewSettings::from_content(view, &world.blocks),
+            view: MorkViewSettings::from_content(view),
             pump: content.pump,
-        })
+        }
     }
 }
 
@@ -438,10 +380,9 @@ impl MorkUiLook {
 }
 
 impl MorkUiSettings {
-    /// The settings and the script's text.
+    /// The settings and the script's text, through the client's UI load.
     pub fn load(folder: &Path) -> Result<(Self, Vec<u8>), ContentError> {
-        let content = UiContent::load(folder)?;
-        let source = content.script_source(folder)?;
+        let ClientUi { ui: content, script: source } = ClientUi::load(folder)?;
         let kib = |kib: u32| u64::from(kib) * 1024;
         let ms = |ms: u32| u64::from(ms) * 1_000_000;
         let mut script_name = [0; MORK_UI_SCRIPT_NAME_BYTES];
@@ -489,7 +430,7 @@ mod tests {
         // Each value is the f32 nearest the fraction, so the bits compare exactly.
         let bits = |backing: [f32; 4]| backing.map(f32::to_bits);
         let folder = mork_test_support::content::compiled("base");
-        let mut content = UiContent::load(&folder).expect("the base UI content loads").look;
+        let mut content = ClientUi::load(&folder).expect("the base UI content loads").ui.look;
         content.backing_colour = [255, 0, 51];
         content.window_backing_opacity_percent = OPAQUE_UI_BACKING_PERCENT;
         content.line_backing_opacity_percent = 0;
@@ -504,16 +445,6 @@ mod tests {
     fn the_base_content_becomes_settings() {
         let settings = base();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
-        assert_ne!(settings.local, MorkContentIdentity::default());
-    }
-
-    #[test]
-    fn the_base_actors_mix_their_kinds_and_the_doll_close_up_names_the_players() {
-        assert_eq!(base().actor_kind, MORK_ACTOR_KIND_MIXED);
-        let folder = mork_test_support::content::compiled("doll-close");
-        let settings = MorkSettings::load(&folder).expect("the doll close-up's client content loads");
-        let actors = ActorsContent::load(&folder).expect("the doll close-up's actors load");
-        assert_eq!(settings.actor_kind, u32::from(actors.player_kind()));
     }
 
     #[test]

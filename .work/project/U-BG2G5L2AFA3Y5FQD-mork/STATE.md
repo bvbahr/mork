@@ -226,3 +226,16 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: the owner's play closed readable-font, keys-stop and play-in-eyes; backlog B-2XNDZRWNFVNZ43OJ (text background, p1) and B-BERSMNCMPEO32DWV (spawn on the ground); parallel set to 2 by the owner
 - 2026-12-09 drive: batch49 (CI 48286325013) merged mesh-p50 (closed) and harness-step1 (harvest in progress); merge 3 of 3 since review 21, whose pi run is being redone
 - 2026-12-09 drive: overarching review 21 (a7b3c678..52aff48c) done: review-overarching-2026-12-09p.md; B-N5VB, B-4TXX, B-5HU4 recorded, B-2WDR fixed. batch49 came after its range, so it is merge 1 of 3 since the review at 52aff48c (the earlier 3-of-3 line miscounted)
+- 2026-12-09 drive: batch50 (CI 48294704461) merged tick-paced (harvest in progress) and owner/decline-text; merge 2 of 3 since the review at 52aff48c
+- 2026-12-09 drive: merged task/one-load (slice 5c step 1, CI 48327879886) and its Harvest; closed. merge 3 of 3 since the review at 52aff48c: overarching review 22 due
+- 2026-12-09 drive: overarching review 22 started (pi, range 52aff48c..6a3a2473); task/asset-packs (cache step 2) started; task/trial-driver back with the coder for review changes
+- 2026-12-09 drive: overarching review 22 done (report review-overarching-2026-12-09q.md, 3 findings fixed, no owner calls); next review after 3 merges since 6a3a2473
+- 2026-12-09 drive: merged task/asset-packs (slice 5c step 2, CI 48343774286) and its Harvest; closed. merge 1 of 3 since the review at 6a3a2473. task/content-block (step 3) started
+- 2026-12-09 drive: merged task/trial-driver (merge/batch51, CI 48368325497) and its Harvest; closed. merge 2 of 3 since the review at 6a3a2473. Queue variants (B-F5YAB3CRTBGGMUYX, p2) feed the owner's call on the queue
+- 2026-12-09 drive: task/queue-variants measured (no join gain from a bigger queue); its docs merged; gated on the owner's queue sheet
+- 2026-12-09 drive: merged task/content-block (merge/batch52, CI 48384502503) and its Harvest; closed. merge 3 of 3 since the review at 6a3a2473: overarching review 23 due
+- 2026-12-09 drive: overarching review 23 at aee37c17 (report beside milestone/shared-world, 2026-12-09r): three record/doc fixes applied, no owner calls; the merge count restarts at the review at aee37c17
+- 2026-12-09 drive: owner asked whether the focus is too narrow; tandem plan (frontier and depth slots, tracers of full quality, direction reviews) reviewed by pi and put on drive-calls/2026-12-09-tandem.ask.json
+- 2026-12-09 owner answered drive-calls/2026-12-09-tandem: frontier and depth slots, pull rule, direction reviews after each tracer's play, one sheet per pass (CLAUDE.local.md's Drive); drift reviews stay every third merge; frontier order in shared-world's PLAN.md
+- 2026-12-09 drive: owner answered the queue sheet (keep 16,384; task/queue-variants closed) and the declines sheet (texts applied; D-WKXBE4UQWRSC7MZS; B-UOVBSSBHBHYQDJST); parallel set to 1
+- 2026-12-09 owner answered the cache sheet (own-install, per-server; slice/cache's tasks 4 and 5 freed) and the text-backing sheet (all as built; the look's settings from content whole: B-DKKLK4KZJUO7GTXH)

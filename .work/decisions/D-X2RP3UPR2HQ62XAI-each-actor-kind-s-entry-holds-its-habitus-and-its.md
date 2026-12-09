@@ -7,7 +7,7 @@ read_if:
   - you decide whether a value of an actor kind is structural or tunable
 refs:
   - core/src/content/actors.rs#KindContent
-  - core/src/content/actors/kinds.rs#HabitusTable
+  - core/src/content/actors/kinds.rs#MorkHabitusTable
   - core/src/content/habitus.rs#MorkHabitus
   - server/src/server.rs#habitus_table
   - server/src/sim.rs#step_player

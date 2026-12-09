@@ -27,7 +27,7 @@ static bool due(uint32_t every, uint64_t before, uint64_t now)
     return every != 0 && now / every != before / every;
 }
 
-bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkSettings *settings)
+bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content)
 {
     float looking[3];
     camera_facing(&view->player, walk_pitch_radians(walk), looking);
@@ -50,7 +50,7 @@ bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const 
         return true;
     }
     /* The look the core aimed along, which the server walks again to judge the build. */
-    MorkBuild build = { .block = settings->place_block, .place = places ? 1 : 0 };
+    MorkBuild build = { .block = content->place_block, .place = places ? 1 : 0 };
     memcpy(build.at, places ? dig->aim.before : dig->aim.hit, sizeof build.at);
     memcpy(build.look, dig->aim.look, sizeof build.look);
     walk_build(walk, &build);

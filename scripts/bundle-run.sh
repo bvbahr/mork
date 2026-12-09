@@ -16,13 +16,13 @@ set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench frame frame-unsynced crowd doll-close doll-grounded pitch dig ui-screen shot client-test world"
+runs="bench frame frame-unsynced crowd doll-close doll-grounded pitch dig ui-screen shot client-test world trial-actors trial-view trial-players"
 # doll-close, doll-grounded and pitch are evidence of the doll (its assembly, gait and pitch; its size against the
 # world), not measurements.
-measurements="bench frame frame-unsynced crowd dig ui-screen shot world"
+measurements="bench frame frame-unsynced crowd dig ui-screen shot world trial-actors trial-view trial-players"
 # The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software, and
 # without either they are refused (env.sh's display_needed).
-drawn="frame frame-unsynced crowd dig ui-screen shot"
+drawn="frame frame-unsynced crowd dig ui-screen shot trial-actors trial-view"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
@@ -69,6 +69,8 @@ case "$run" in
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
     client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
     world) script=world.sh ;;
+    # A trial a run, not one run with an argument, as deploy keeps one log folder a unit and run.
+    trial-actors | trial-view | trial-players) no_arguments "$@"; script=trial.sh; set -- "${run#trial-}" ;;
 esac
 
 # The folder of the run's logs, where deploy.sh looks for the answer whether it measures and for its

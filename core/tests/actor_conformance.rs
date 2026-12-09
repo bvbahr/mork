@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
 use mork_core::actors::compose::{CommonInput, MobInput, Scratch, flinch_side_for_id};
-use mork_core::actors::doll::{ClipName, Doll};
+use mork_core::actors::doll::{ClipName, Doll, RoleMap, RoleMapFields};
 use mork_core::actors::layers::{
     FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, held, joint_angles, joint_rotation,
     phase_for,
@@ -23,6 +23,7 @@ use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{Mat3, clamp};
 use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
 use mork_core::actors::rig::{Body, Humanoid, Pose, PoseClip, PoseRef};
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::KindModel;
 use serde_json::{Value, json};
 
@@ -273,15 +274,17 @@ fn walk_and_idle_are_reached_by_the_cases() {
 /// The doll `doll` of `asset_pack` from the unpacked release, posing `stance` as its idle, handed to `check`: the
 /// stance is the role map's only clip the cases read, so the configured map has its idle swapped.
 fn with_doll<T>(asset_pack: &str, doll: &str, stance: &str, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> T {
-    let assets = mork_test_support::assets::unpacked();
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let model = KindModel::try_from(format!("{asset_pack}/{doll}")).expect("<asset pack>/<name>");
-    let Ok(Drawn::Doll(entry)) = manifest.resolve(&model, &[asset_pack.to_owned()]) else {
+    let Ok(Drawn::Doll(entry)) = manifest.resolve(&model) else {
         panic!("{asset_pack}/{doll} is no doll of the placed manifest");
     };
     let files = manifest.doll_files(&assets, entry).expect("its files");
     let mut doll_content = fixtures::player_doll();
-    doll_content.clips.idle = ClipName::try_from(stance).expect("motions/clip");
+    let idle = ClipName::try_from(stance).expect("motions/clip");
+    doll_content.clips =
+        RoleMap::try_from(RoleMapFields { idle, ..(*doll_content.clips).clone() }).expect("the role map validates");
     let mut block = OwnedBlock::new(Doll::footprint(&files, &doll_content).expect("the doll measures"));
     let arena: Arena<'_> = block.arena();
     check(Doll::load(&arena, &files, &doll_content).unwrap_or_else(|e| panic!("{asset_pack}/{doll}: {e}")))

@@ -17,7 +17,8 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 
 use super::files;
-use crate::content::{ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel};
+use super::rig::LoadError;
+use crate::content::{Content, DollContent, DollsContent, KindModel, SharedContent};
 
 /// The manifest's file name, in the release and beside the asset packs the asset tool unpacks.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -193,74 +194,80 @@ impl Manifest {
         files::json(&path, &text).map_err(|error| error.to_string())
     }
 
-    /// What `model` is: a mob or a doll of the release in its asset pack, which must be one of `asset_packs`.
-    pub fn resolve(&self, model: &KindModel, asset_packs: &[String]) -> Result<Drawn<'_>, String> {
+    /// What `model` is: a mob or a doll of the release in its asset pack. That the assets list its asset pack is
+    /// the shared content's rule (`ActorsContent::validate_against_assets`). A model the release does not have,
+    /// or has in another asset pack, is the shared content's fault (`LoadError::Unusable`); one the manifest
+    /// lists as both, the manifest's (`Broken`).
+    pub fn resolve(&self, model: &KindModel) -> Result<Drawn<'_>, LoadError> {
         let mob = self.models.iter().find(|entry| entry.kind == MOB && entry.id == model.name);
         let doll = self.dolls.iter().find(|entry| entry.id == model.name);
         let (asset_pack, drawn) = match (mob, doll) {
             (Some(mob), None) => (&mob.asset_pack, Drawn::Mob(mob)),
             (None, Some(doll)) => (&doll.asset_pack, Drawn::Doll(doll)),
-            (None, None) => return Err(format!("model {model} is neither a mob nor a doll of the release")),
-            (Some(_), Some(_)) => return Err(format!("model {model} is both a mob and a doll of the release")),
+            (None, None) => {
+                return Err(LoadError::Unusable(format!("model {model} is neither a mob nor a doll of the release")));
+            }
+            (Some(_), Some(_)) => {
+                return Err(LoadError::Broken(format!(
+                    "{MANIFEST_FILE}: model {model} is both a mob and a doll of the release"
+                )));
+            }
         };
         if *asset_pack != model.asset_pack {
-            return Err(format!(
+            return Err(LoadError::Unusable(format!(
                 "model {model} is in asset pack {asset_pack} of the release, not in {}",
                 model.asset_pack
-            ));
-        }
-        if !asset_packs.contains(asset_pack) {
-            return Err(format!("model {model} is in asset pack {asset_pack}, which the assets do not list"));
+            )));
         }
         Ok(drawn)
     }
 
-    /// What each kind of `actors` is drawn as, in the order the kinds are numbered; the first that is
-    /// not found is named with its model.
-    pub fn kinds(&self, actors: &ActorsContent, assets: &AssetsContent) -> Result<Vec<Drawn<'_>>, String> {
-        actors
+    /// What each kind of `shared` is drawn as, in the order the kinds are numbered, the first that is not
+    /// found named with its model; and whether `dolls.json` covers the dolls: a doll has its entry and a mob
+    /// none. Which kinds are dolls is the manifest's to say, so this is the one place it is judged, for the
+    /// asset tool's fetch and the client's load alike. A `dolls.json` that does not cover the release's dolls is
+    /// the shared content's fault (`LoadError::Unusable`); a model's fault is as `resolve` says.
+    pub fn kinds<'a>(&'a self, shared: &SharedContent) -> Result<Vec<Drawn<'a>>, LoadError> {
+        let dolls = &shared.dolls().kinds;
+        shared
+            .actors()
             .kinds
             .iter()
             .map(|(key, kind)| {
-                self.resolve(&kind.model, &assets.asset_packs).map_err(|why| format!("actor kind {key}: {why}"))
+                let drawn =
+                    self.resolve(&kind.model).map_err(|error| error.prefixed(format_args!("actor kind {key}")))?;
+                let unusable = |why: String| Err(LoadError::Unusable(format!("{}: {why}", DollsContent::FILE)));
+                match (&drawn, dolls.contains_key(key)) {
+                    (Drawn::Mob(_), true) => unusable(format!("actor kind {key} is not a doll")),
+                    (Drawn::Doll(_), false) => unusable(format!("doll kind {key} has no entry")),
+                    _ => Ok(drawn),
+                }
             })
             .collect()
     }
 
-    /// What each kind of `actors` is loaded from inside the unpacked `assets`, in the order the kinds are
-    /// numbered: a mob's files, or a doll's with its role map and its kind's eye height.
-    pub fn kind_files(
-        &self,
-        assets: &Path,
-        actors: &ActorsContent,
-        assets_content: &AssetsContent,
-        dolls: &DollsContent,
-    ) -> Result<Vec<KindFiles>, String> {
-        dolls.validate()?;
-        dolls.validate_against_actors(actors)?;
-        actors
+    /// What each kind of `shared` is loaded from inside the unpacked `assets`, in the order the kinds are
+    /// numbered: a mob's files, or a doll's with its role map and its kind's eye height. Each kind's fault
+    /// is as `kinds` says; an entry of the manifest that does not say where its files are is the
+    /// manifest's (`LoadError::Broken`).
+    pub fn kind_files(&self, assets: &Path, shared: &SharedContent) -> Result<Vec<KindFiles>, LoadError> {
+        let drawn = self.kinds(shared)?;
+        shared
+            .actors()
             .kinds
             .iter()
-            .zip(self.kinds(actors, assets_content)?)
+            .zip(drawn)
             .map(|((key, kind), drawn)| match drawn {
-                Drawn::Mob(mob) => {
-                    if dolls.kinds.contains_key(key) {
-                        return Err(format!("{}: actor kind {key} is not a doll", DollsContent::FILE));
-                    }
-                    self.mob_files(assets, mob).map(KindFiles::Mob)
-                }
+                Drawn::Mob(mob) => self.mob_files(assets, mob).map(KindFiles::Mob),
                 Drawn::Doll(doll) => Ok(KindFiles::Doll {
                     kind: key.clone(),
                     files: self.doll_files(assets, doll)?,
-                    doll_content: dolls
-                        .kinds
-                        .get(key)
-                        .ok_or_else(|| format!("{}: doll kind {key} has no entry", DollsContent::FILE))?
-                        .clone(),
+                    doll_content: shared.dolls().kinds[key].clone(),
                     eye_height: f64::from(kind.habitus.eye_height),
                 }),
             })
-            .collect()
+            .collect::<Result<_, String>>()
+            .map_err(LoadError::Broken)
     }
 
     /// A mob's files inside the unpacked `assets`.
@@ -344,42 +351,33 @@ mod tests {
         KindModel::try_from(text.to_owned()).expect("<asset pack>/<name>")
     }
 
-    fn asset_packs(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
-    }
-
     #[test]
-    fn a_mob_and_a_doll_are_found_in_a_listed_asset_pack() {
+    fn a_mob_and_a_doll_are_found_in_their_asset_pack() {
         let manifest = Manifest::parse(MANIFEST).expect("parses");
-        let listed = asset_packs(&["p", "q"]);
-        assert!(
-            matches!(manifest.resolve(&model("p/shambler"), &listed), Ok(Drawn::Mob(mob)) if mob.path == "a/shambler.glb")
-        );
-        assert!(
-            matches!(manifest.resolve(&model("q/player"), &listed), Ok(Drawn::Doll(doll)) if doll.rig == "m/rig.json")
-        );
+        assert!(matches!(manifest.resolve(&model("p/shambler")), Ok(Drawn::Mob(mob)) if mob.path == "a/shambler.glb"));
+        assert!(matches!(manifest.resolve(&model("q/player")), Ok(Drawn::Doll(doll)) if doll.rig == "m/rig.json"));
     }
 
     #[test]
     fn a_name_in_neither_list_in_both_or_in_another_asset_pack_is_refused_by_name() {
         let manifest = Manifest::parse(MANIFEST).expect("parses");
-        let listed = asset_packs(&["p", "q"]);
-        let refused = |name: &str, asset_packs: &[String]| manifest.resolve(&model(name), asset_packs).expect_err(name);
-        assert!(refused("p/ghost", &listed).contains("p/ghost is neither a mob nor a doll"));
-        assert!(refused("q/bust", &listed).contains("q/bust is neither"), "an item is not a mob");
-        assert!(refused("p/twin", &listed).contains("p/twin is both a mob and a doll"));
-        assert!(refused("p/player", &listed).contains("is in asset pack q of the release, not in p"));
-        assert!(
-            refused("q/player", &asset_packs(&["p"]))
-                .contains("q/player is in asset pack q, which the assets do not list")
-        );
+        let refused = |name: &str| manifest.resolve(&model(name)).expect_err(name);
+        let unusable = |name: &str| match refused(name) {
+            LoadError::Unusable(why) => why,
+            broken @ LoadError::Broken(_) => panic!("{name}: the content's fault, not the manifest's: {broken}"),
+        };
+        assert!(unusable("p/ghost").contains("p/ghost is neither a mob nor a doll"));
+        assert!(unusable("q/bust").contains("q/bust is neither"), "an item is not a mob");
+        assert!(unusable("p/player").contains("is in asset pack q of the release, not in p"));
+        let LoadError::Broken(why) = refused("p/twin") else { panic!("a model listed twice is the manifest's fault") };
+        assert_eq!(why, "manifest.json: model p/twin is both a mob and a doll of the release");
     }
 
     #[test]
     fn a_mob_and_a_doll_resolve_to_their_files_inside_their_asset_pack() {
         let manifest = Manifest::parse(MANIFEST).expect("parses");
         let assets = Path::new("/assets");
-        let Drawn::Mob(mob) = manifest.resolve(&model("p/shambler"), &asset_packs(&["p"])).expect("a mob") else {
+        let Drawn::Mob(mob) = manifest.resolve(&model("p/shambler")).expect("a mob") else {
             panic!("shambler is a mob");
         };
         let files = manifest.mob_files(assets, mob).expect("its files");
@@ -390,7 +388,7 @@ mod tests {
         let faraway = manifest.models.iter().find(|model| model.id == "faraway").expect("listed");
         assert!(manifest.mob_files(assets, faraway).expect_err("outside").contains("not a path inside its asset pack"));
 
-        let Drawn::Doll(doll) = manifest.resolve(&model("q/player"), &asset_packs(&["q"])).expect("a doll") else {
+        let Drawn::Doll(doll) = manifest.resolve(&model("q/player")).expect("a doll") else {
             panic!("player is a doll");
         };
         let files = manifest.doll_files(assets, doll).expect("its files");
@@ -406,21 +404,50 @@ mod tests {
         assert!(refused.contains("doll partless has a bust shambler, which is no model of asset pack q"), "{refused}");
     }
 
+    /// The test set's shared content with its first kind a mob, `p/shambler`, and every other a doll,
+    /// `q/player`, each with its entry in `dolls.json`; and the first kind's key.
+    fn a_mob_and_dolls() -> (SharedContent, String) {
+        let mut shared = crate::content::tests_support::test_shared().clone();
+        let entry = crate::content::tests_support::base_shared().dolls.kinds.into_values().next().expect("a base doll");
+        let mob = shared.actors.kinds.keys().next().expect("a kind").clone();
+        for (key, kind) in &mut shared.actors.kinds {
+            if *key == mob {
+                kind.model = model("p/shambler");
+            } else {
+                kind.model = model("q/player");
+                shared.dolls.kinds.insert(key.clone(), entry.clone());
+            }
+        }
+        (shared, mob)
+    }
+
     #[test]
     fn a_kind_whose_model_is_not_found_is_named_with_its_key() {
         let manifest = Manifest::parse(MANIFEST).expect("parses");
-        let mut actors = crate::content::tests_support::test_actors();
-        let assets = AssetsContent { release: "v1".into(), asset_packs: asset_packs(&["p", "q"]) };
-        let (key, kind) = actors.kinds.iter_mut().next().expect("a kind");
-        kind.model = model("p/shambler");
-        let key = key.clone();
-        for other in actors.kinds.values_mut().skip(1) {
-            other.model = model("q/player");
-        }
-        assert_eq!(manifest.kinds(&actors, &assets).expect("all found").len(), actors.kinds.len());
-        actors.kinds.get_mut(&key).expect("the kind").model = model("p/ghost");
-        let refused = manifest.kinds(&actors, &assets).expect_err("a model in neither list");
-        assert_eq!(refused, format!("actor kind {key}: model p/ghost is neither a mob nor a doll of the release"));
+        let (mut shared, key) = a_mob_and_dolls();
+        assert_eq!(manifest.kinds(&shared).expect("all found").len(), shared.actors.kinds.len());
+        shared.actors.kinds.get_mut(&key).expect("the kind").model = model("p/ghost");
+        let refused = manifest.kinds(&shared).expect_err("a model in neither list");
+        assert_eq!(
+            refused.why(),
+            format!("actor kind {key}: model p/ghost is neither a mob nor a doll of the release")
+        );
+    }
+
+    #[test]
+    fn a_mob_with_a_dolls_entry_and_a_doll_without_one_are_refused() {
+        let manifest = Manifest::parse(MANIFEST).expect("parses");
+        let (shared, mob) = a_mob_and_dolls();
+        let doll = shared.actors.kinds.keys().nth(1).expect("the test set has two kinds").clone();
+        let mut entry_for_a_mob = shared.clone();
+        let entry = shared.dolls.kinds[&doll].clone();
+        entry_for_a_mob.dolls.kinds.insert(mob.clone(), entry);
+        let refused = manifest.kinds(&entry_for_a_mob).expect_err("a mob with an entry");
+        assert_eq!(refused.why(), format!("dolls.json: actor kind {mob} is not a doll"));
+        let mut no_entry = shared;
+        no_entry.dolls.kinds.remove(&doll);
+        let refused = manifest.kinds(&no_entry).expect_err("a doll without one");
+        assert_eq!(refused.why(), format!("dolls.json: doll kind {doll} has no entry"));
     }
 
     #[test]

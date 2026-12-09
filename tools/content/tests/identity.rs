@@ -5,14 +5,14 @@
 
 mod support;
 
-use mork_core::announcement::MorkAnnouncement;
+use mork_core::content::SharedContent;
 use mork_core::identity::MorkContentIdentity;
 use mork_test_support::Scratch;
 
 /// The identities of the test set with `changes` laid over it.
 fn identities(scratch: &Scratch, name: &str, changes: &str) -> MorkContentIdentity {
     let folder = support::overlaid(scratch.path(), name, changes).unwrap_or_else(|why| panic!("{name}: {why}"));
-    MorkAnnouncement::of_this_build(&folder).unwrap_or_else(|why| panic!("{name}: {why}")).content
+    MorkContentIdentity::of(&SharedContent::load(&folder).unwrap_or_else(|why| panic!("{name}: {why}")))
 }
 
 #[test]
@@ -29,6 +29,10 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("solid", "{ 'blocks.json': { 'mork.test:glass': { solid: false } } }"),
         ("colour", "{ 'blocks.json': { 'mork.test:stone': { colour: [1, 2, 3] } } }"),
         ("release", "{ 'assets.json': { release: 'v9' } }"),
+        // Asset packs are tuning: the server holds none, so nothing a world stores or generates depends on one.
+        ("manifest", "{ 'assets.json': { manifest: std.repeat('0', 64) } }"),
+        ("asset pack", "{ 'assets.json': { asset_packs: { more: overlay.new(std.repeat('0', 64)) } } }"),
+        ("asset pack digest", "{ 'assets.json': { asset_packs: { 'skelly.body': std.repeat('0', 64) } } }"),
     ];
     for (name, changes) in tuned {
         let identities = identities(&scratch, name, changes);
@@ -58,7 +62,6 @@ fn a_structural_change_moves_the_structural_identity() {
             "added kind",
             "{ 'actors.json': { kinds: { 'mork.a:first': overlay.new(test['actors.json'].kinds['mork.test:player']) } } }",
         ),
-        ("asset_packs", "{ 'assets.json': { asset_packs: ['skelly.bestiary', 'more'] } }"),
     ];
     for (name, changes) in structural {
         assert_ne!(identities(&scratch, name, changes).structural, base.structural, "{name} is structural");

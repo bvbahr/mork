@@ -7,7 +7,8 @@ use mork_core::actors::compose::FigureInput;
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Figure;
-use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent};
+use mork_core::actors::stamp::STAMP_FILE;
+use mork_core::content::SharedContent;
 use mork_core::movement::{MAX_PITCH, pitch_radians};
 use mork_core::protocol::{ActorsHeader, actors_in, encode_actors};
 
@@ -16,14 +17,9 @@ const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset
 
 fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) {
     let content = mork_test_support::content::compiled("base");
-    let assets = mork_test_support::assets::unpacked();
-    let actors = ActorsContent::load(&content).expect("base actors");
-    let assets_content = AssetsContent::load(&content).expect("base assets content");
-    let dolls = DollsContent::load(&content).expect("dolls");
-    let files = Manifest::load(&assets)
-        .expect("manifest")
-        .kind_files(&assets, &actors, &assets_content, &dolls)
-        .expect("kind files");
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
+    let shared = SharedContent::load(&content).expect("the base shared content loads");
+    let files = Manifest::load(&assets).expect("manifest").kind_files(&assets, &shared).expect("kind files");
     let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files).expect("rig footprint"));
     let rigs = Rigs::load(&rigs_block.arena(), &files).expect("rigs");
     let kind = u8::try_from(rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("doll"))

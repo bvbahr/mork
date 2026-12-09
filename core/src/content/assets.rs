@@ -1,33 +1,35 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
-use crate::identity::{Identified, IdentityHasher};
+use crate::content::Identified;
+use crate::identity::IdentityHasher;
 
 mod validate;
 
 pub use validate::validate_release;
 
-/// `assets.json`: the release the art comes from and the asset packs the game wants of it; which of their
-/// models a kind is drawn as is the kind's (`KindContent::model`).
-/// The server announces its asset packs, and the content identities cover all of it. `PeerShared`: a
-/// world is made of what the asset packs hold.
+/// `assets.json`: the release the art comes from, the digest of its manifest and the asset packs the game
+/// wants of it, each by its name to its archive's SHA-256, the digests the asset pin names; which of their
+/// models a kind is drawn as is the kind's (`KindContent::model`). Keyed by name, so it reads sorted
+/// (D-KXNRJ3JUHPPXMNEZ) and no order of the source reaches the identities.
+/// Tuning only (D-2SMYAVH65PNJUJ37): the server holds no asset pack, so nothing a world stores or
+/// generates depends on one, and the full digest covers all of it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AssetsContent {
     pub release: String,
-    pub asset_packs: Vec<String>,
+    pub manifest: String,
+    pub asset_packs: BTreeMap<String, String>,
 }
 
 impl Identified for AssetsContent {
-    fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { asset_packs, release: _ } = self;
-        // The names stand in for what the asset packs hold until slice 5c hashes the contents: a world
-        // made with other asset packs is another world, and a name is all that can say so before then.
-        into.texts(asset_packs.iter().map(String::as_str));
-    }
-
     fn feed_tunable(&self, into: &mut IdentityHasher) {
-        let Self { release, asset_packs: _ } = self;
+        let Self { release, manifest, asset_packs } = self;
         into.text(release);
+        into.text(manifest);
+        into.texts(asset_packs.keys().map(String::as_str));
+        into.texts(asset_packs.values().map(String::as_str));
     }
 }
 

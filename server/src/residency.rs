@@ -371,14 +371,14 @@ mod tests {
     use std::thread;
 
     use super::*;
-    use crate::block::{test_block, test_world};
+    use crate::block::{test_block, test_shared, test_worldgen};
     use mork_core::world::store::generated_chunk;
     use mork_core::world::worldgen::block_at;
 
     const SEED: u64 = 7;
 
     fn worldgen() -> &'static MorkWorldgen {
-        &test_world().worldgen
+        test_worldgen()
     }
 
     fn centre() -> ChunkPos {
@@ -411,9 +411,9 @@ mod tests {
                     (1, 1),
                     loads_per_tick,
                     load_ticks,
-                    test_world().table(),
+                    test_shared().table(),
                 ),
-                store: ChunkStore::new(SEED, *worldgen(), test_world().table().kinds, 4),
+                store: ChunkStore::new(SEED, *worldgen(), test_shared().table().kinds, 4),
                 loads: Loads::new(slots),
                 jobs: Jobs::new(slots),
                 generator: Generator::new(),
@@ -496,7 +496,7 @@ mod tests {
         rig.ticks_until_held_around(centre());
         assert_eq!(
             rig.residency.solid([probe.x, probe.y, probe.z]),
-            test_world().table().solid(block_at(worldgen(), SEED, probe))
+            test_shared().table().solid(block_at(worldgen(), SEED, probe))
         );
         assert!(rig.residency.solid([probe.x + 1000, probe.y, probe.z]), "not held");
         assert!(rig.residency.solid([0, mork_core::world::coords::MIN_Y - 1, 0]), "below the world");

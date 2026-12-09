@@ -1,3 +1,7 @@
+use std::path::Path;
+
+use mork_test_support::sources::{agree, rust_files};
+
 use super::*;
 
 #[test]
@@ -17,47 +21,34 @@ fn a_text_is_told_from_its_neighbours() {
 #[test]
 fn a_changed_structural_declaration_changes_the_schema_digest() {
     let mut texts = STRUCTURAL_SOURCES;
-    let blocks = std::str::from_utf8(texts[4]).expect("the source is text");
+    let at = texts.iter().position(|text| *text == include_bytes!("../content/blocks.rs")).expect("blocks are listed");
+    let blocks = std::str::from_utf8(texts[at]).expect("the source is text");
     // Whether a block stops light, fed as structural; the blocks' tests are in a file of their own.
     let opaque = "into.u32(u32::from(*opaque));";
     assert!(blocks.contains(opaque), "the blocks' structural feed");
     let changed = blocks.replacen(opaque, "", 1);
-    texts[4] = changed.as_bytes();
+    texts[at] = changed.as_bytes();
     assert_ne!(source_digest(&texts), STRUCTURAL_SCHEMA_DIGEST);
 
     let crlf = blocks.replace('\n', "\r\n");
-    texts[4] = crlf.as_bytes();
+    texts[at] = crlf.as_bytes();
     assert_eq!(source_digest(&texts), STRUCTURAL_SCHEMA_DIGEST);
 }
 
-/// A structural feed in a file the sources do not list would feed the structural identity from
-/// source its digest does not cover.
+/// Asset packs are tuning (D-2SMYAVH65PNJUJ37): `assets.json`'s type is `Identified` and not `Structural`, so
+/// its source is no structural source, and an edit to its schema refuses no save.
 #[test]
-fn every_structural_feed_is_in_the_structural_sources() {
-    fn files(folder: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(folder).expect("the source folder reads") {
-            let path = entry.expect("an entry reads").path();
-            if path.is_dir() {
-                files(&path, into);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                into.push(path);
-            }
-        }
-    }
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut sources = Vec::new();
-    files(&src, &mut sources);
-    // This file names the feed it looks for, and feeds nothing.
-    let this_file = src.join("identity").join("tests.rs");
-    let feeding: Vec<_> = sources
-        .iter()
-        .filter(|path| **path != this_file)
-        .filter(|path| std::fs::read_to_string(path).expect("a source reads").contains("feed_structural"))
-        .collect();
-    // Every source but the FNV-1a feeds or composes the structural identity.
-    assert!(feeding.len() >= STRUCTURAL_SOURCES.len() - 1, "the files that feed it: {feeding:?}");
-    for path in feeding {
-        let text = std::fs::read(path).expect("a source reads");
-        assert!(STRUCTURAL_SOURCES.contains(&text.as_slice()), "{} is not a structural source", path.display());
-    }
+fn an_edit_to_the_assets_schema_moves_no_structural_schema_digest() {
+    let assets: &[u8] = include_bytes!("../content/assets.rs");
+    assert!(!STRUCTURAL_SOURCES.contains(&assets), "assets.rs is no structural source");
+}
+
+/// The structural identity is fed from no source its digest does not cover: the sources are this
+/// file, which composes it, the FNV-1a it is built from, and every file with a structural feed.
+/// (Which content is shared and read by the one load the compiler holds: `content::Content`.)
+#[test]
+fn the_structural_sources_are_this_file_the_hash_and_every_structural_feed() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let sources = rust_files(&src);
+    assert_eq!(agree(&STRUCTURAL_SOURCES, &sources, &["identity.rs", "world/hash.rs"], &["Structural"]), Ok(()));
 }

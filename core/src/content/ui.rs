@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{Content, ContentError, Local, between, within};
+use super::{Content, ContentError, LocalFile, between, within};
 
 /// The largest UI script the client takes: the client holds its text, and compiles it once.
 pub const MORK_UI_SCRIPT_BYTES: usize = 64 * 1024;
@@ -141,7 +141,7 @@ fn validate_script_path(script: &str) -> Result<(), String> {
 
 impl Content for UiContent {
     const FILE: &'static str = "ui.json";
-    type Scope = Local;
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         validate_script_path(&self.script)?;
@@ -159,6 +159,7 @@ impl Content for UiContent {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Local;
     use super::super::tests_support::base;
     use super::*;
 

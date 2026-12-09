@@ -64,9 +64,8 @@ viewpoints=$run_dir/window-play-ticks-0-viewpoints
 rm -rf -- "$viewpoints"
 mkdir -p "$viewpoints"
 : > "$log"
-# The later --assets is the one the client takes, over the unpacked packs window_client names.
-MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 0 --viewpoint-shots "$viewpoints" \
-    --content "$short_view_distance" --assets "$run_dir/no-assets" "$address" &
+window_no_assets=yes MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 0 --viewpoint-shots "$viewpoints" \
+    --content "$short_view_distance" "$address" &
 client_pid=$!
 for _ in $(seq 600); do
     grep -q '^shot: viewpoint .*, session ended$' "$log" && break
@@ -86,8 +85,7 @@ client_end
 
 log=$run_dir/window-play-client.log
 : > "$log"
-MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --content "$short_view_distance" \
-    --assets "$run_dir/no-assets" "$address" &
+window_no_assets=yes MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --content "$short_view_distance" "$address" &
 client_pid=$!
 for _ in $(seq 600); do
     grep -q '^mark connect-to-playable: ' "$log" && break

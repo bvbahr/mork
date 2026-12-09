@@ -2,22 +2,30 @@ use super::{ActorsContent, KindModel};
 use crate::content::MorkHabitus;
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
-pub const MAX_ACTOR_KINDS: usize = 64;
+pub const MORK_MAX_ACTOR_KINDS: usize = 64;
 
 /// Each kind's habitus by the kind's number, and which kind the players are, as plain data that a
-/// server's options hold. Made only from validated content, so the players' kind is one of the
-/// kinds.
+/// server's options and a client's content block hold, and C reads. Made only from validated
+/// content, so the players' kind is one of the kinds; Rust reads it through its methods.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HabitusTable {
-    kinds: usize,
+pub struct MorkHabitusTable {
+    /// How many kinds there are; the entries of `habitus` past them are no kind's.
+    kinds: u32,
+    /// The number of the kind every player is.
     player: u8,
-    habitus: [MorkHabitus; MAX_ACTOR_KINDS],
+    habitus: [MorkHabitus; MORK_MAX_ACTOR_KINDS],
 }
 
-impl HabitusTable {
+impl MorkHabitusTable {
     /// The habitus of the kind numbered `kind`; `None` for a number no kind has.
     pub fn of(&self, kind: u8) -> Option<&MorkHabitus> {
-        self.habitus[..self.kinds].get(usize::from(kind))
+        self.by_kind().get(usize::from(kind))
+    }
+
+    /// Each kind's habitus, by the kind's number.
+    fn by_kind(&self) -> &[MorkHabitus] {
+        &self.habitus[..usize::try_from(self.kinds).expect("a u32 is a usize")]
     }
 
     /// The number of the kind every player is.
@@ -35,7 +43,7 @@ impl HabitusTable {
     /// as the table holds no keys. Content is validated by key, while it has them
     /// (`ActorsContent::validate_against_tick`): this guards the options a server starts on.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
-        self.habitus[..self.kinds].iter().enumerate().try_for_each(|(kind, habitus)| {
+        self.by_kind().iter().enumerate().try_for_each(|(kind, habitus)| {
             habitus.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {kind}: {why}"))
         })
     }
@@ -58,11 +66,12 @@ impl ActorsContent {
     }
 
     /// Each kind's habitus by its number, and the player's kind.
-    pub fn habitus_table(&self) -> HabitusTable {
-        let mut habitus = [self.player_habitus(); MAX_ACTOR_KINDS];
+    pub fn habitus_table(&self) -> MorkHabitusTable {
+        let mut habitus = [self.player_habitus(); MORK_MAX_ACTOR_KINDS];
         for (slot, kind) in habitus.iter_mut().zip(self.kinds.values()) {
             *slot = kind.habitus;
         }
-        HabitusTable { kinds: self.kinds.len(), player: self.player_kind(), habitus }
+        let kinds = u32::try_from(self.kinds.len()).expect("validation bounded the kinds");
+        MorkHabitusTable { kinds, player: self.player_kind(), habitus }
     }
 }

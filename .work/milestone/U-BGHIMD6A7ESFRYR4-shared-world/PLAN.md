@@ -7,6 +7,11 @@ streamed, 2 block actions, 3 predicted movement and feel, 4 handshake, 5 compose
 and chases, 7 night and glowstick, 8 save identity, 9 character across reconnect, 10 scenario tests and frame
 budget on rob1, 11 content holds the values).
 
+**Frontier order** (owner, 2026-12-09, the tandem sheet): the remaining slices are taken as 10 night, 12 zombie,
+11b persist, then 8 predict-walk and 9 predict-build, then 13 playable; wave and number below are names, not the
+order. Each is built first as a tracer (CLAUDE.local.md's Drive: narrow scope, full quality); its "Done when" is
+unchanged and closes it. The glowstick needs 5a and 5b, not 5c.
+
 ## Wave A — foundations and the riskiest unknown
 
 ### 0. workers — spike: core workers writing into client-owned blocks
@@ -69,7 +74,8 @@ A client keeps a cache keyed by digest that it refetches or refuses on mismatch;
 from is decided at its start. The content block's remainder comes here (owner, 2026-12-08): the other peer-shared
 content moves into the block (B-H7WQF7SAJOMQ55JR), and shared content is identified and checked by construction
 (B-GE4IO7DBECSNTNTK). The asset packs become a sorted set, hashed in sorted order (D-KXNRJ3JUHPPXMNEZ), and their
-contents are hashed into the identity in place of their names.
+names, their archives' digests and the manifest's digest are hashed into the full digest, the structural identity
+holding none of them.
 Done when: scenario tests cover refetch and refusal; every peer-shared file lives in the content block and feeds the
 identity through one load; reordering the asset packs changes no identity.
 
@@ -130,7 +136,7 @@ in sync.
 ### 10. night — darkness, then the glowstick [7]
 Darkness first, parallel with 7 to 9: server time drives day and night (D-ACRGUUGY43XFEXGW); night is black
 without light and moonlit blue under open sky; the sim light model and the picture agree. Then the glowstick,
-after 5 and 6: the spawn kit from content holds it, the first held item and the first moving light. The
+after 5a, 5b and 6 (owner, 2026-12-09: not 5c): the spawn kit from content holds it, the first held item and the first moving light. The
 shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) lands here, with the other held light.
 Done when: night shots with and without the glowstick pass the never-darker check; the glowstick is content.
 

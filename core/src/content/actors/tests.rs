@@ -1,5 +1,6 @@
 use super::*;
-use crate::content::{AssetsContent, Content};
+use crate::content::AssetsContent;
+use crate::content::shared::parse_alone;
 
 /// A habitus that fits every bound, `walk_speed` aside.
 fn habitus(walk_speed: f32) -> serde_json::Value {
@@ -21,7 +22,7 @@ fn actors(kinds: &[(&str, &str)]) -> Result<ActorsContent, String> {
             ((*key).to_owned(), serde_json::json!({"model": model, "habitus": habitus(speed)}))
         })
         .collect();
-    ActorsContent::parse(&serde_json::json!({"kinds": kinds, "player": "t:player"}).to_string())
+    parse_alone::<ActorsContent>(&serde_json::json!({"kinds": kinds, "player": "t:player"}).to_string())
 }
 
 #[test]
@@ -38,10 +39,10 @@ fn actor_kinds_are_keyed_with_models_of_an_asset_pack_and_numbered_by_key() {
     }
     let bare = [("t:player", "p/shambler"), ("bogling", "p/bogling")];
     assert!(actors(&bare).is_err(), "a key names its content pack");
-    let keys: Vec<_> = (0..MAX_ACTOR_KINDS).map(|n| format!("t:k{n}")).collect();
+    let keys: Vec<_> = (0..MORK_MAX_ACTOR_KINDS).map(|n| format!("t:k{n}")).collect();
     let many: Vec<_> = keys.iter().map(|key| (key.as_str(), "p/x")).chain([("t:player", "p/x")]).collect();
-    let past = MAX_ACTOR_KINDS + 1;
-    assert_eq!(actors(&many), Err(format!("kinds {past} is outside 1..={MAX_ACTOR_KINDS}")));
+    let past = MORK_MAX_ACTOR_KINDS + 1;
+    assert_eq!(actors(&many), Err(format!("kinds {past} is outside 1..={MORK_MAX_ACTOR_KINDS}")));
 }
 
 #[test]
@@ -55,7 +56,7 @@ fn each_kind_has_a_habitus_of_its_own_by_its_number() {
     assert_eq!(parsed.player_habitus().walk_speed, 1.0);
     let still = serde_json::json!({"model": "p/m", "habitus": habitus(0.0)});
     let still = serde_json::json!({"player": "t:player", "kinds": {"t:player": still}});
-    let held = ActorsContent::parse(&still.to_string());
+    let held = parse_alone::<ActorsContent>(&still.to_string());
     assert!(held.is_err_and(|why| why.starts_with("actor kind t:player: walk_speed 0 ")), "held to a habitus's bounds");
 }
 
@@ -66,9 +67,11 @@ fn a_kind_the_tick_or_the_assets_cannot_hold_is_named_by_its_key() {
     assert_eq!(both.validate_against_tick(30), Ok(()));
     let slow = both.validate_against_tick(1);
     assert!(slow.is_err_and(|why| why.starts_with("actor kind a:gore_horn: an actor reaches ")), "keys sort a: first");
+    let digest = "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b".to_owned();
     let assets = |asset_packs: &[&str]| AssetsContent {
         release: "v1".to_owned(),
-        asset_packs: asset_packs.iter().map(|&name| name.to_owned()).collect(),
+        manifest: digest.clone(),
+        asset_packs: asset_packs.iter().map(|&name| (name.to_owned(), digest.clone())).collect(),
     };
     assert_eq!(both.validate_against_assets(&assets(&["p", "q"])), Ok(()));
     assert_eq!(

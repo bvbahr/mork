@@ -3,9 +3,10 @@
 //! budget is a percentile, so durations are histograms, and bandwidth is a rate per player, so
 //! bytes come with the time they were carried in. A tick's work is counted twice: by the sim
 //! thread's CPU, which the tick budget is judged on, and by the wall clock, which also counts the
-//! sim's waits, for a CPU and for its own (a chunk load not yet done, the desk's lock), and so tells
-//! how the host is keeping up (D-CBCY4M2MH23FPM7A). A generation thread's job is counted by its CPU
-//! alone: the deadline a load has is held by the sim, as the loads it waited for (`load_overruns`).
+//! sim's waits, for a CPU and for its own (a chunk load not yet done, the generation queue's
+//! lock), and so tells how the host is keeping up (D-CBCY4M2MH23FPM7A). A generation thread's job
+//! is counted by its CPU alone: the deadline a load has is held by the sim, as the loads it waited
+//! for (`load_overruns`).
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -48,7 +49,7 @@ pub struct ServerStats {
     /// than `ticks`.
     pub busy_cpu: Distribution,
     /// Each tick's work by the wall clock: its CPU, its waits for one, and the sim's own waits for a
-    /// chunk load not yet done or the desk's lock; the host's health beside `busy_cpu`.
+    /// chunk load not yet done or the generation queue's lock; the host's health beside `busy_cpu`.
     pub busy_wall: Distribution,
     /// Jobs the generation threads built: answers for clients and chunks loaded for the sim.
     pub generation_jobs: u64,
@@ -453,12 +454,15 @@ impl std::fmt::Display for ServerStats {
         let by = |reason: Decline| self.sessions_declined[reason.index()];
         writeln!(
             f,
-            "declined by reason: protocol {} worldgen {} structural {} content {} server full {}",
+            "declined by reason: protocol {} worldgen {} structural {} content {} server full {} asset pack missing {} \
+             content unusable {}",
             by(Decline::ProtocolDigest),
             by(Decline::WorldgenVersion),
             by(Decline::StructuralContent),
             by(Decline::FullContent),
-            by(Decline::ServerFull)
+            by(Decline::ServerFull),
+            by(Decline::AssetPackMissing),
+            by(Decline::ContentUnusable)
         )?;
         writeln!(
             f,

@@ -37,9 +37,9 @@ void dig_script(Dig *dig, Walk *walk, uint32_t break_every, uint32_t place_every
 void dig_want(Dig *dig, DigAct act);
 
 /* Finds what the player aims at, and hands the walk the build it asked for when the aim allows
-   one. Call while a session holds the world and the server has said where the player is. False
-   when the core gives an error. */
-bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkSettings *settings);
+   one, placing the content's block. Call while a session holds the world and the server has said
+   where the player is. False when the core gives an error. */
+bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content);
 
 /* The step while the player is not in the world: it aims at nothing, and what it asked for then
    is dropped, so that a click made before it stands somewhere breaks nothing once it does. */

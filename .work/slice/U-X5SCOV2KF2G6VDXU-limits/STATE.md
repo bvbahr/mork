@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-09
 success_criteria:
-  - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, bench.sh, bundle.sh and stamp.sh rather than adding a second way'
+  - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, bench.sh, bundle.sh and tools/harness through scripts/env.sh#harness rather than adding a second way'
   - The fixtures run from a bundle on the reference machine (mise run deploy) and on a machine the owner runs by hand, each producing the report with its stamp (D-RD4M4XKIL3AKTVZI)
   - A first report from the reference machine and one from the owner's machine, side by side
 ---
@@ -20,18 +20,23 @@ Owner, 2026-12-09: fixtures that test mork's limits, run on the reference machin
 In: the actors, view and players trials, each stepping one dimension until a D-CBCY4M2MH23FPM7A budget breaks; the steady window, p95 and the `window:` line in the client and core; the void verdict in every frame run that measures (budget_run_measures) and in world.sh (B-AHDLGENGYCIIONZC); one report (JSON and a Markdown table, side by side by `compare`); packaging as bundle-run entries for deploy and as an archive the owner runs by hand on Linux; the display detected into the render path (DESIGN.md).
 Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the owner's deferred call (D-I3IQ65MTM54VNXKW)); the standing frame scenario's own window.
 
-Plan: the trial instruments are merged; after task/harness-language's step 1, task/trial-driver in the harness crate.
+Plan: both units are merged: task/trial-instruments, then, after task/harness-language's step 1, task/trial-driver in the harness crate (4914b45a). Left for the criteria: the actors and players trials on the reference machine (`mise run deploy <unit> trial-actors`, `trial-players`); the owner's machine, by hand from `mise run bundle`'s archive through a dert link, its results archive sent back and held by `harness trial hold`; then `harness trial compare` on the two machines' reports. Open for the owner: whether to remove the workers' queue bottleneck the view trial meets at 160 m, and at what memory, once B-F5YAB3CRTBGGMUYX has measured how much of the join it costs.
 
 ## Context & constraints
 - Uses deploy's locks and the `power` stamp part (task/reference-machine, merged). The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
 - Two units in sequence: task/trial-instruments merges before harness-language step 1 starts (it touches frames.sh, env.sh and bundle-run.sh, which step 1 waits on); task/trial-driver, harness code, goes in harness-language's crate after step 1.
-- Measurement rules reused, not re-implemented: the stamp, budget.sh's quiet, wait, measured and powersave rules, frames_run's gates; each number has one home (DESIGN.md, One home per number).
+- Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 
 ## Next
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The design (criterion 1): DESIGN.md, its owner calls answered (Log, sheet limits/limits.ask.json; review-9's view-rungs), kept true to the code as built through task/trial-driver's harvest.
+- The instruments (task/trial-instruments, merged): p95, the measured window and `window:` line, the void verdict in every frame run that measures and in world.sh, the `trial-*` content sets, `players_limit`.
+- The driver (task/trial-driver, merged at 4914b45a, CI 48368325497 green on linux and windows): `harness trial run <actors|view|players>` in tools/harness/src/trial/ walks Ascend, Narrow, Confirm and Stop over the rungs and budgets of tools/harness/trials.json (one home for the client's budgets, each citing D-CBCY4M2MH23FPM7A), each rung run the run that exists today under a supervisor of its own (`harness trial supervise`, a subreaper), its process tree's memory polled against 80 % of MemAvailable; it writes report.json and report.md, and `harness trial hold` and `harness trial compare` hold and set side by side results from any machine. MAX_SLOTS is 65,536, so content admits the view to 256 m; the workers' queues are sized apart from it (`workers::MAX_QUEUED_TASKS`, 16,384). Packaging: `mise run bundle` writes the bundle archive, trial.sh the results archive.
+- The three trials are wired (criterion 2, in part): bundle-run.sh's `trial-actors`, `trial-view` and `trial-players` run scripts/trial.sh, and bundle.sh ships trials.json. Run on the reference machine so far: the view trial only.
+- The view trial on the reference machine (i5-8250U, UHD 620, powersave, X :0 with the compositor off), `mise run deploy U-L6FOCRTWQF2L36PP trial-view`, four times (the last at ebccdb15), each exit 0 with its logs held, 9 rung runs, none void, others 1.0 to 4.3 %: **the frame limit holds at 128 m and breaks at 160 m, settled, bound by the join** (the 5 s connect-to-playable budget: 128 m joined in 3.5 to 4.4 s, 160 m in 4.9 to 6.1 s); every other figure held with room at 192 m (GPU p99 3.6 ms of 14, frame p99 2.5 ms of 8). At 160 m the workers' queue is full: `submit` refused 1,292 to 2,306 a run with all 16,384 tasks out, none at 128 m (at most about 11,000 out), so the report qualifies the limit "pressure seen"; that is pressure, not proof it caused the join (B-F5YAB3CRTBGGMUYX, L-VCVFIH5LDN32DY64).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

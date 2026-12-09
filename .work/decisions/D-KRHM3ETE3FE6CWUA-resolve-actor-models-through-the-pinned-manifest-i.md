@@ -5,6 +5,7 @@ read_if:
   - you change actor model lookup, asset layout or doll clip selection
 refs:
   - core/src/actors/manifest.rs#resolve
+  - core/src/actors/manifest.rs#kinds
   - tools/assets/src/main.rs
   - core/src/content/dolls.rs
   - tools/fixtures/reference.mjs
@@ -16,7 +17,7 @@ refs:
 The runtime formerly reconstructed mob paths from release layout while the asset tool maintained its own content shape. Dolls exposed the split: the same configured model could be accepted by one path and unavailable in the other.
 
 ## Decision
-The pinned manifest is the authority for whether an actor kind's configured model is a mob or a doll and which asset pack and files supply it. Fetch and runtime use the core's resolution rather than maintaining separate layout rules or a duplicate list of models. An unavailable or ambiguous model is an error, never a fallback figure.
+The pinned manifest is the authority for whether an actor kind's configured model is a mob or a doll and which asset pack and files supply it. Fetch and runtime use the core's resolution rather than maintaining separate layout rules or a duplicate list of models: both resolve through `Manifest::kinds(&SharedContent)`, which judges doll coverage for both (a doll has its dolls.json entry, a mob none), so a fetch fails where a load would. `Manifest::resolve` no longer checks that a model's asset pack is listed; the one load's `ActorsContent::validate_against_assets` does. An unavailable or ambiguous model is an error, never a fallback figure.
 
 ## Why
 One resolution contract keeps build-time acceptance and runtime loading aligned as assets evolve. The manifest owns asset identity and layout; typed per-kind dolls content (dolls.json) owns game clip selection, so neither needs to duplicate the other's choices.

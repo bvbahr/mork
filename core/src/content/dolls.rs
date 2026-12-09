@@ -1,14 +1,16 @@
-//! Client-only doll presentation. Before authoritative posing reads selection, this must become
-//! peer-shared and identity-covered (D-BRIC4XEFD4VCJ7SO); Local selection must never influence gameplay.
-
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use std::collections::BTreeMap;
+use std::ops::Deref;
 
 use serde::Deserialize;
 
-use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, at_least, between, validate_entry_key, within};
+use super::Identified;
+use crate::identity::IdentityHasher;
+
+mod validate;
 
 /// `dolls.json`: for each actor kind drawn as a doll, the clips its roles play and how its layers are tuned.
+/// Peer-shared tuning (D-BRIC4XEFD4VCJ7SO): a server's kinds come with their dolls' entries, and how a doll is
+/// posed is no input to what a world stores or generates, so nothing here is structural.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DollsContent {
@@ -76,101 +78,12 @@ pub struct PitchSharesContent {
 /// What a direction's pitch shares add up to: all of the pitch.
 pub const PITCH_SHARES_PERCENT: u32 = 100;
 
-impl PitchContent {
-    fn validate(&self) -> Result<(), String> {
-        self.up.validate().map_err(|why| format!("up.{why}"))?;
-        self.down.validate().map_err(|why| format!("down.{why}"))
-    }
-}
-
-impl PitchSharesContent {
-    fn validate(&self) -> Result<(), String> {
-        at_least("share_percent", self.share_percent.len(), 1)?;
-        for (bone, &share) in &self.share_percent {
-            within(&format!("share_percent.{bone}"), share, PITCH_SHARES_PERCENT)?;
-        }
-        let total: u32 = self.share_percent.values().sum();
-        if total != PITCH_SHARES_PERCENT {
-            return Err(format!("share_percent adds up to {total}, not {PITCH_SHARES_PERCENT}"));
-        }
-        Ok(())
-    }
-}
-
-impl DollContent {
-    fn validate(&self) -> Result<(), String> {
-        self.clips.validate().map_err(|why| format!("clips.{why}"))?;
-        within("airborne.fade_ms", self.airborne.fade_ms, MAX_FADE_MS)?;
-        within("lower_body.yaw_limit_degrees", self.lower_body.yaw_limit_degrees, MAX_LOWER_BODY_YAW_LIMIT_DEGREES)?;
-        within(
-            "lower_body.turn_rate_degrees_per_second",
-            self.lower_body.turn_rate_degrees_per_second,
-            MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND,
-        )?;
-        self.pitch.validate().map_err(|why| format!("pitch.{why}"))
-    }
-}
-
-impl Content for DollsContent {
-    const FILE: &'static str = "dolls.json";
-    type Scope = Local;
-
-    fn validate(&self) -> Result<(), String> {
-        between("kinds", self.kinds.len(), 0, MAX_ACTOR_KINDS)?;
-        for (key, doll) in &self.kinds {
-            validate_entry_key("doll kind", key)?;
-            doll.validate().map_err(|why| format!("doll kind {key}: {why}"))?;
-        }
-        Ok(())
-    }
-}
-
-impl DollsContent {
-    /// Fails with the reason when a named kind is none of `actors`'. Doll coverage and non-doll
-    /// entries need the manifest, so `Manifest::kind_files` validates them when resolving the assets.
-    pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
-        for key in self.kinds.keys() {
-            if !actors.kinds.contains_key(key) {
-                return Err(format!("{}: unknown actor kind {key}", Self::FILE));
-            }
-        }
-        Ok(())
-    }
-}
-
 /// A named clip of a motions file, written `motions/clip`. It is an asset id, not a file path.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(try_from = "String")]
 pub struct ClipName {
     pub motions: String,
     pub clip: String,
-}
-
-impl fmt::Display for ClipName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.motions, self.clip)
-    }
-}
-
-impl TryFrom<&str> for ClipName {
-    type Error = String;
-
-    fn try_from(name: &str) -> Result<Self, String> {
-        match name.split_once('/') {
-            Some((motions, clip)) if !motions.is_empty() && !clip.is_empty() && !clip.contains('/') => {
-                Ok(Self { motions: motions.to_owned(), clip: clip.to_owned() })
-            }
-            _ => Err(format!("clip {name:?} is not motions/clip")),
-        }
-    }
-}
-
-impl TryFrom<String> for ClipName {
-    type Error = String;
-
-    fn try_from(name: String) -> Result<Self, String> {
-        Self::try_from(name.as_str())
-    }
 }
 
 /// Explicitly play a clip, or hold: the gait phase holds and the pose fades to the idle; a missing airborne clip is
@@ -182,32 +95,19 @@ pub enum Airborne {
     Hold,
 }
 
-impl TryFrom<&str> for Airborne {
-    type Error = String;
+/// The clips a doll's roles play, validated as it is made (`TryFrom<RoleMapFields>`), so no role map that fails
+/// validation exists: its fields are read through `RoleMapFields` and never written.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "RoleMapFields")]
+pub struct RoleMap(RoleMapFields);
 
-    fn try_from(name: &str) -> Result<Self, String> {
-        if name == "hold" {
-            Ok(Self::Hold)
-        } else {
-            ClipName::try_from(name).map(Self::Clip).map_err(|why| format!("{why}, nor hold"))
-        }
-    }
-}
-
-impl TryFrom<String> for Airborne {
-    type Error = String;
-
-    fn try_from(name: String) -> Result<Self, String> {
-        Self::try_from(name.as_str())
-    }
-}
-
-/// The core owns these supported roles; content selects their clips. Asset resolution validates
-/// rig/kind/metadata, strictly increasing gait speeds of one cycle each and airborne clips that play once. Unique
-/// resolved names bound selection by the available asset clips, without an arbitrary extra gait-count limit.
+/// A role map's fields before validation. The core owns these supported roles; content selects their clips. Asset
+/// resolution validates rig/kind/metadata, strictly increasing gait speeds of one cycle each and airborne clips that
+/// play once. Unique resolved names bound selection by the available asset clips, without an arbitrary extra
+/// gait-count limit.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct RoleMap {
+pub struct RoleMapFields {
     pub idle: ClipName,
     pub gaits: Vec<ClipName>,
     pub rising: Airborne,
@@ -217,160 +117,66 @@ pub struct RoleMap {
     pub placing: ClipName,
 }
 
-impl RoleMap {
-    pub fn validate(&self) -> Result<(), String> {
-        at_least("gaits", self.gaits.len(), 1)?;
-        let mut names = BTreeSet::new();
-        for gait in &self.gaits {
-            if !names.insert(gait) {
-                return Err(format!("gaits names {gait} twice"));
+impl Deref for RoleMap {
+    type Target = RoleMapFields;
+
+    fn deref(&self) -> &RoleMapFields {
+        &self.0
+    }
+}
+
+impl ClipName {
+    fn feed(&self, into: &mut IdentityHasher) {
+        let Self { motions, clip } = self;
+        into.text(motions);
+        into.text(clip);
+    }
+}
+
+impl Airborne {
+    fn feed(&self, into: &mut IdentityHasher) {
+        match self {
+            Self::Hold => into.u32(0),
+            Self::Clip(name) => {
+                into.u32(1);
+                name.feed(into);
             }
         }
-        Ok(())
+    }
+}
+
+impl Identified for DollsContent {
+    fn feed_tunable(&self, into: &mut IdentityHasher) {
+        let Self { kinds } = self;
+        into.texts(kinds.keys().map(String::as_str));
+        for doll in kinds.values() {
+            let DollContent { clips, airborne: AirborneContent { fade_ms }, lower_body, pitch } = doll;
+            let RoleMapFields { idle, gaits, rising, falling, landing, breaking, placing } = &**clips;
+            idle.feed(into);
+            into.u32(u32::try_from(gaits.len()).expect("a content list is short"));
+            for gait in gaits {
+                gait.feed(into);
+            }
+            for airborne in [rising, falling, landing] {
+                airborne.feed(into);
+            }
+            breaking.feed(into);
+            placing.feed(into);
+            into.u32(*fade_ms);
+            let LowerBodyContent { counter_bone, yaw_limit_degrees, turn_rate_degrees_per_second } = lower_body;
+            into.text(counter_bone);
+            into.u32(*yaw_limit_degrees);
+            into.u32(*turn_rate_degrees_per_second);
+            let PitchContent { up, down } = pitch;
+            for PitchSharesContent { share_percent } in [up, down] {
+                into.texts(share_percent.keys().map(String::as_str));
+                for share in share_percent.values() {
+                    into.u32(*share);
+                }
+            }
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn dolls() -> serde_json::Value {
-        json!({"kinds": {"test:player": {"clips": {
-            "idle": "motion/idle", "gaits": ["motion/walk", "motion/run"],
-            "rising": "hold", "falling": "hold", "landing": "hold",
-            "breaking": "motion/strike", "placing": "motion/strike"
-        },
-        "airborne": {"fade_ms": 150},
-        "lower_body": {"counter_bone": "spine", "yaw_limit_degrees": 60, "turn_rate_degrees_per_second": 360},
-        "pitch": {
-            "up": {"share_percent": {"spine": 20, "neck": 40, "head": 40}},
-            "down": {"share_percent": {"spine": 30, "neck": 30, "head": 40}}
-        }
-        }}})
-    }
-
-    #[test]
-    fn every_role_is_explicit_and_unknown_fields_are_errors() {
-        let value = dolls();
-        assert!(DollsContent::parse(&value.to_string()).is_ok());
-        for role in ["idle", "gaits", "rising", "falling", "landing", "breaking", "placing"] {
-            let mut missing = value.clone();
-            missing["kinds"]["test:player"]["clips"].as_object_mut().expect("roles").remove(role);
-            let error = DollsContent::parse(&missing.to_string()).expect_err("missing role");
-            assert!(error.contains(role), "{error}");
-        }
-        for key in ["gait", "future_role"] {
-            let mut unknown = value.clone();
-            unknown["kinds"]["test:player"]["clips"][key] = json!("motion/walk");
-            assert!(DollsContent::parse(&unknown.to_string()).expect_err("unknown role").contains(key));
-        }
-        let mut unknown = value;
-        unknown["kinds"]["test:player"]["future_field"] = json!(1);
-        assert!(DollsContent::parse(&unknown.to_string()).is_err());
-    }
-
-    #[test]
-    fn a_doll_plays_some_gaits_each_once() {
-        let with_gaits = |gaits: serde_json::Value| {
-            let mut value = dolls();
-            value["kinds"]["test:player"]["clips"]["gaits"] = gaits;
-            DollsContent::parse(&value.to_string()).map(|_| ())
-        };
-        assert!(with_gaits(json!(["motion/walk"])).is_ok(), "one gait is enough");
-        assert_eq!(with_gaits(json!([])), Err("doll kind test:player: clips.gaits 0 is outside 1..".to_owned()));
-        assert_eq!(
-            with_gaits(json!(["motion/walk", "motion/walk"])),
-            Err("doll kind test:player: clips.gaits names motion/walk twice".to_owned())
-        );
-    }
-
-    #[test]
-    fn the_doll_kinds_are_counted_to_the_actor_kinds() {
-        let counted = |count: usize| {
-            let doll = dolls()["kinds"]["test:player"].clone();
-            let kinds: serde_json::Map<_, _> = (0..count).map(|n| (format!("test:k{n}"), doll.clone())).collect();
-            DollsContent::parse(&json!({"kinds": kinds}).to_string()).map(|_| ())
-        };
-        assert!(counted(0).is_ok(), "no actor kind need be drawn as a doll");
-        assert!(counted(MAX_ACTOR_KINDS).is_ok(), "every actor kind may be drawn as a doll");
-        let past = MAX_ACTOR_KINDS + 1;
-        assert_eq!(counted(past), Err(format!("kinds {past} is outside 0..={MAX_ACTOR_KINDS}")));
-    }
-
-    #[test]
-    fn locomotion_tuning_is_held_to_what_the_layers_can_play() {
-        for (field, key, bad) in [
-            ("airborne", "fade_ms", 0),
-            ("airborne", "fade_ms", MAX_FADE_MS + 1),
-            ("lower_body", "yaw_limit_degrees", 0),
-            ("lower_body", "yaw_limit_degrees", MAX_LOWER_BODY_YAW_LIMIT_DEGREES + 1),
-            ("lower_body", "turn_rate_degrees_per_second", 0),
-            ("lower_body", "turn_rate_degrees_per_second", MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND + 1),
-        ] {
-            let mut value = dolls();
-            value["kinds"]["test:player"][field][key] = json!(bad);
-            let error = DollsContent::parse(&value.to_string()).expect_err("out of bounds");
-            assert!(error.contains(key), "{error}");
-        }
-    }
-
-    #[test]
-    fn each_direction_s_pitch_shares_are_each_some_and_make_the_whole() {
-        for direction in ["up", "down"] {
-            for (shares, key) in [
-                (json!({}), "share_percent 0 is outside 1.."),
-                (json!({"spine": 0, "neck": 60, "head": 40}), "share_percent.spine"),
-                (json!({"spine": 101}), "share_percent.spine"),
-                (json!({"spine": 30, "neck": 30, "head": 30}), "adds up to 90"),
-                (json!({"spine": 30, "neck": 30, "head": 50}), "adds up to 110"),
-            ] {
-                let mut value = dolls();
-                value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = shares;
-                let error = DollsContent::parse(&value.to_string()).expect_err("not shares of the whole");
-                assert!(error.contains(&format!("pitch.{direction}.")) && error.contains(key), "{error}");
-            }
-            let shared = |shares: serde_json::Value| {
-                let mut value = dolls();
-                value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = shares;
-                DollsContent::parse(&value.to_string()).map(|_| ())
-            };
-            let refused = |why: &str| Err(format!("doll kind test:player: pitch.{direction}.{why}"));
-            assert_eq!(shared(json!({})), refused("share_percent 0 is outside 1.."));
-            // The total bounds the bones: each takes at least 1 of the 100, so a 101st takes more than the whole.
-            let many: serde_json::Map<_, _> = (0..=PITCH_SHARES_PERCENT).map(|n| (format!("b{n}"), json!(1))).collect();
-            assert_eq!(
-                shared(json!(many)),
-                refused(&format!("share_percent adds up to {}, not 100", PITCH_SHARES_PERCENT + 1))
-            );
-            let mut value = dolls();
-            value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = json!({"head": 100});
-            assert!(DollsContent::parse(&value.to_string()).is_ok());
-            value["kinds"]["test:player"]["pitch"].as_object_mut().expect("a pitch").remove(direction);
-            assert!(DollsContent::parse(&value.to_string()).expect_err("no direction").contains(direction));
-        }
-        let mut value = dolls();
-        value["kinds"]["test:player"]["pitch"]["share_percent"] = json!({"head": 100});
-        assert!(DollsContent::parse(&value.to_string()).expect_err("the old key").contains("share_percent"));
-        value["kinds"]["test:player"].as_object_mut().expect("a doll entry").remove("pitch");
-        assert!(DollsContent::parse(&value.to_string()).expect_err("no pitch").contains("pitch"));
-    }
-
-    #[test]
-    fn selections_are_named_nonempty_and_unique() {
-        for selection in [json!([]), json!(["motion/walk", "motion/walk"]), json!(["walk"])] {
-            let mut value = dolls();
-            value["kinds"]["test:player"]["clips"]["gaits"] = selection;
-            assert!(DollsContent::parse(&value.to_string()).is_err());
-        }
-        for bad in ["", "fallback", "motion/", "/clip", "motion/clip/extra"] {
-            let mut value = dolls();
-            value["kinds"]["test:player"]["clips"]["rising"] = json!(bad);
-            assert!(DollsContent::parse(&value.to_string()).is_err(), "{bad}");
-        }
-        let mut value = dolls();
-        let entry = value["kinds"]["test:player"].take();
-        value["kinds"] = json!({"player": entry});
-        assert!(DollsContent::parse(&value.to_string()).is_err());
-    }
-}
+mod tests;

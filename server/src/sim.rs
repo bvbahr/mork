@@ -452,15 +452,11 @@ impl Sim {
 
     fn take_operator_requests(&mut self, shared: &Shared) {
         let most = shared.options.content.world.desk_requests_per_tick as usize;
-        for _ in 0..most {
-            let Some((id, request)) = shared.desk.take() else { break };
-            let reply = match request {
-                Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
-                Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
-                Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
-            };
-            shared.desk.reply(id, reply);
-        }
+        shared.desk.serve(most, |request| match request {
+            Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
+            Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
+            Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
+        });
     }
 
     /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
@@ -990,11 +986,11 @@ mod tests {
     use mork_core::world::block::AIR;
 
     use super::*;
-    use crate::block::{Block, test_block as block, test_options, test_world};
+    use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
     use crate::stats::ServerStats;
 
     fn is_solid(id: MorkBlockId) -> bool {
-        test_world().table().solid(id)
+        test_shared().table().solid(id)
     }
 
     const PERIOD: Duration = Duration::from_millis(10);
@@ -1036,7 +1032,7 @@ mod tests {
                         match shared.jobs.take() {
                             Some(Job::Load { slot }) => {
                                 thread::sleep(build_time);
-                                shared.loads.build(slot as usize, &mut Generator::new(), &test_world().worldgen, seed);
+                                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
                             }
                             Some(Job::Answer { .. }) => unreachable!("the walk wants no chunk of a client"),
                             None => thread::yield_now(),
@@ -1059,7 +1055,7 @@ mod tests {
                 states.push(sim.actors.get(actor).expect("the actor stays").state);
                 if matches!(building, Building::Promptly) {
                     while let Some(Job::Load { slot }) = shared.jobs.take() {
-                        shared.loads.build(slot as usize, &mut Generator::new(), &test_world().worldgen, seed);
+                        shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
                     }
                 }
             }
@@ -1130,7 +1126,7 @@ mod tests {
                 while lane.outbox.pop().is_some() {}
             }
             while let Some(Job::Load { slot }) = self.shared.jobs.take() {
-                self.shared.loads.build(slot as usize, &mut Generator::new(), &test_world().worldgen, self.seed);
+                self.shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), self.seed);
             }
         }
 

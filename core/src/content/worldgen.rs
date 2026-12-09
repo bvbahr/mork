@@ -1,12 +1,11 @@
 use serde::Deserialize;
 
-use crate::identity::{Identified, IdentityHasher};
+use crate::content::{Identified, Structural};
+use crate::identity::IdentityHasher;
 use crate::world::worldgen::MorkShape;
 
+mod resolve;
 mod validate;
-mod world;
-
-pub use world::*;
 
 /// `worldgen.json`: which block fills each of worldgen's roles, and the numbers its shapes are
 /// sized by (D-4E4CXEBLW34HYYGO). Peer-shared and wholly structural: a client generates the
@@ -39,7 +38,7 @@ impl RolesContent {
     }
 }
 
-impl Identified for WorldgenContent {
+impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { roles, shape } = self;
         roles.single().iter().for_each(|(_, name)| into.text(name));
@@ -49,7 +48,9 @@ impl Identified for WorldgenContent {
             into.u32(number.cast_unsigned());
         }
     }
+}
 
+impl Identified for WorldgenContent {
     fn feed_tunable(&self, _: &mut IdentityHasher) {}
 }
 

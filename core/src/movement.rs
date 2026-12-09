@@ -262,7 +262,7 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{base_blocks, base_habitus, base_world};
+    use crate::content::tests_support::{base_blocks, base_habitus, base_shared};
     use crate::world::block::MorkBlockTable;
     use crate::world::coords::VoxelPos;
     use crate::world::worldgen::{Building, MorkShape, MorkWorldgen, block_at, plot_building};
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn the_player_walks_through_a_generated_door() {
-        let worldgen = base_world().worldgen;
+        let worldgen = base_shared().worldgen();
         let player = base_habitus();
         assert!(player.height > 3.0 * VOXEL_METRES, "the player is taller than a door of 3 voxels");
         let past = walked_through_the_door(worldgen);

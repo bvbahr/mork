@@ -92,6 +92,7 @@ static struct {
     ActorsScene actors;
     Walk walk;
     Dig dig;
+    bool content_failed;
     bool world_failed;
     bool actors_failed;
     UiWindow ui;
@@ -104,11 +105,10 @@ static struct {
     bool core_failed;
 } app;
 
-/* The world's target, terrain and camera, when this backend can draw them. False, after saying why,
-   when it should and cannot. */
+/* The world's target, terrain and camera, when this backend draws them (app.world), in the colours of
+   the held content's blocks. False, after saying why, when it should and cannot. */
 static bool open_world(void)
 {
-    app.world = world_target_supported() && terrain_supported();
     if (!app.world) {
         printf("world: left out, as this graphics backend has no world shaders yet\n");
         return true;
@@ -117,7 +117,7 @@ static bool open_world(void)
     camera_path_init(&app.path, view);
     measure_init(&app.measure, view);
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
-        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view);
+        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content);
 }
 
 static void init(void)
@@ -139,21 +139,29 @@ static void init(void)
         ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.player_dir);
         return;
     }
+    /* The content is loaded before the visit connects, with the kinds when actors are drawn: a client
+       that cannot show them has none in its session. */
+    app.world = world_target_supported() && terrain_supported();
+    uint32_t crowd = app.settings.session.actors;
+    uint32_t remotes = app.settings.remote_actors;
+    const char *assets_dir = nullptr;
+    if (!actors_scene_assets(&app.options, crowd + remotes > 0, app.world, &assets_dir)
+        || !host_load_content(&app.host, &app.options, assets_dir)) {
+        app.content_failed = true;
+        sapp_quit();
+        return;
+    }
+    if (assets_dir == nullptr) {
+        crowd = 0;
+        remotes = 0;
+    }
     if (!open_world()) {
         app.world_failed = true;
         sapp_quit();
         return;
     }
-    /* The kinds are loaded before the visit sizes a session that holds actors; a client that cannot
-       show them has none in its session. They stand in the world, so one without it has none. */
-    uint32_t crowd = app.settings.session.actors;
-    uint32_t remotes = app.settings.remote_actors;
-    if (crowd + remotes > 0 && (!app.world || !actors_scene_possible(&app.options))) {
-        crowd = 0;
-        remotes = 0;
-    }
     if (crowd + remotes > 0
-        && !actors_scene_load(&app.actors, app.host.core, &app.options, crowd, app.settings.actor_kind, remotes,
+        && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content->actor_kind, remotes,
                               &app.settings.view)) {
         app.actors_failed = true;
         sapp_quit();
@@ -236,7 +244,8 @@ static bool place_camera(const MorkView *view, int32_t *ended)
             printf("camera: the player's eyes\n");
             fflush(stdout);
         }
-        return camera_on_player(&app.camera, &view->player, app.settings.habitus.eye_height,
+        const MorkHabitus *habitus = &app.host.content->habitus.habitus[app.host.content->habitus.player];
+        return camera_on_player(&app.camera, &view->player, habitus->eye_height,
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
@@ -309,7 +318,7 @@ static bool play_step(MorkCore *core, const MorkView *view)
 {
     if (!playing(view)) {
         dig_rest(&app.dig);
-    } else if (!dig_step(&app.dig, &app.walk, core, view, &app.settings)) {
+    } else if (!dig_step(&app.dig, &app.walk, core, view, app.host.content)) {
         fprintf(stderr, "the core gave an error for the player's aim\n");
         return false;
     }
@@ -509,18 +518,19 @@ static void not_started_frame(void)
 /* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
    untimed frames, all over the same frames. The run's end prints none again, as the frames after
    the window would blur them. The GPU timer still runs, so the window's last few frames, whose
-   results are not in yet, count as neither timed nor untimed. */
-static void report_window(MorkCore *core)
+   results are not in yet, count as neither timed nor untimed. The queue's pressure is the whole run's
+   so far, the join's with it. */
+static void report_window(MorkCore *core, const MorkView *view)
 {
     actors_scene_report(&app.actors);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
-    fflush(stdout);
+    report_queue(&view->workers);
 }
 
 static void frame(void)
 {
-    if (app.actors_failed || app.world_failed || app.ui_failed) {
+    if (app.content_failed || app.actors_failed || app.world_failed || app.ui_failed) {
         return;
     }
     if (app.host.core == nullptr) {
@@ -623,7 +633,7 @@ static void frame(void)
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
-        report_window(core);
+        report_window(core, view);
     }
 }
 
@@ -631,13 +641,17 @@ static void cleanup(void)
 {
     bool not_started = app.host.core == nullptr;
     bool failed = not_started || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
-               || app.core_failed || app.actors_failed || app.world_failed || app.ui_failed;
+               || app.core_failed || app.content_failed || app.actors_failed || app.world_failed || app.ui_failed;
     /* Shut down first, so that the frames whose results were never read count as untimed. A window
        that closed printed the figures it covers (report_window); any other run prints the whole run's. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+        const MorkView *view = mork_core_view(app.host.core);
+        if (view != nullptr) {
+            report_queue(&view->workers);
+        }
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
@@ -650,8 +664,9 @@ static void cleanup(void)
     ui_window_close(&app.ui);
     terrain_shutdown(&app.terrain);
     sg_shutdown();
-    /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. */
-    if (not_started || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
+    /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. A
+       client whose content did not load did not start either. */
+    if (not_started || app.content_failed || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
         exit(1);
     }
 }

@@ -15,8 +15,9 @@ use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{ActorError, MorkActorHandle, Table};
-use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent};
+use mork_core::content::SharedContent;
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
 
 #[global_allocator]
@@ -35,13 +36,11 @@ const F32_TOLERANCE: f64 = 1e-6;
 /// The base kinds: the mobs as the fixtures hold them, the composer's palette being checked against their
 /// conformance, and the player doll from the release.
 fn files() -> Vec<KindFiles> {
-    let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the base actors content loads");
-    let assets_content = AssetsContent::load(&content).expect("the base assets content loads");
+    let (assets, content) =
+        (mork_test_support::assets::unpacked(STAMP_FILE), mork_test_support::content::compiled("base"));
+    let shared = SharedContent::load(&content).expect("the base shared content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let dolls = DollsContent::load(&content).expect("base dolls");
-    let files =
-        manifest.kind_files(&assets, &actors, &assets_content, &dolls).expect("every base kind is in the release");
+    let files = manifest.kind_files(&assets, &shared).expect("every base kind is in the release");
     files
         .into_iter()
         .map(|files| match files {

@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 pub use crate::content::{
     Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap,
+    RoleMapFields,
 };
 
 use super::arena::Arena;
@@ -244,7 +245,7 @@ impl<'a> Doll<'a> {
         // To a tenth of a millimetre, every height alike: the kind's is read as an f32, so its own digits would
         // not show.
         let off = (eye_height - standing).abs();
-        Err(LoadError(format!(
+        Err(LoadError::Unusable(format!(
             "actor kind {kind}: its eye_height {eye_height:.4} m is {off:.4} m from doll {}'s standing eye at \
              {standing:.4} m, more than the {EYE_SLACK_METRES} m they may differ by",
             self.name
@@ -411,9 +412,16 @@ struct MotionsFile<'f> {
     motions: raw::Motions,
 }
 
-/// An error about the clip `name` that `role` plays, in the file at `path`.
+/// An error about the clip `name` that `role` plays, in the file at `path`: the file's fault, in
+/// the clip's values.
 fn role_error(path: &Path, role: &str, name: &ClipName, why: impl fmt::Display) -> LoadError {
     at(path, format_args!("role {role}'s clip {}: {why}", name.clip))
+}
+
+/// An error about the clip `name` that `role` plays, in the file at `path`: the shared content's
+/// fault, which names a clip the file has not, or one of another kind than the role plays.
+fn role_unusable(path: &Path, role: &str, name: &ClipName, why: impl fmt::Display) -> LoadError {
+    LoadError::Unusable(role_error(path, role, name, why).why().to_owned())
 }
 
 /// The motions files whose clips `roles` names, each read once and checked to pose `rig`.
@@ -436,7 +444,7 @@ fn read_motions<'f>(
             continue;
         }
         let Some((id, path)) = files.motions.iter().find(|(id, _)| *id == name.motions) else {
-            return Err(LoadError(format!(
+            return Err(LoadError::Unusable(format!(
                 "doll {}: role {role}'s clip {name} names motions {}, which no motions file of the doll's rig is",
                 files.name, name.motions
             )));
@@ -464,13 +472,12 @@ fn read_clips<'a>(
     body: &Body<'_>,
     roles: &RoleMap,
 ) -> Result<DollClips<'a>, LoadError> {
-    roles.validate().map_err(|why| at(&files.rig, format_args!("doll {}: clips.{why}", files.name)))?;
     let motions = read_motions(files, rig, roles)?;
     // The clip `role` names, its file, and the kind it names.
     let clip = |role: &str, name: &ClipName| -> Result<(&Path, &str, Option<String>), LoadError> {
         let file = motions.iter().find(|file| file.id == name.motions).expect("every named file is read");
         let Some(text) = file.motions.clips.get(&name.clip) else {
-            return Err(role_error(file.path, role, name, "no such clip"));
+            return Err(role_unusable(file.path, role, name, "no such clip"));
         };
         let kind: raw::ClipKind = files::json(file.path, text.get())?;
         Ok((file.path, text.get(), kind.kind))
@@ -478,7 +485,7 @@ fn read_clips<'a>(
     let pose_raw = |role: &str, name: &ClipName| -> Result<(&Path, raw::PoseClip), LoadError> {
         let (path, text, kind) = clip(role, name)?;
         if kind.as_deref() != Some(POSE_KIND) {
-            return Err(role_error(path, role, name, format_args!("not a {POSE_KIND} clip")));
+            return Err(role_unusable(path, role, name, format_args!("not a {POSE_KIND} clip")));
         }
         Ok((path, files::json(path, text)?))
     };
@@ -494,7 +501,7 @@ fn read_clips<'a>(
         Airborne::Clip(name) => {
             let (path, raw) = pose_raw(role, name)?;
             if raw.looping {
-                return Err(role_error(path, role, name, "a looping clip, where an airborne role plays once"));
+                return Err(role_unusable(path, role, name, "a looping clip, where an airborne role plays once"));
             }
             resolve(path, role, name, &raw).map(Some)
         }
@@ -504,7 +511,7 @@ fn read_clips<'a>(
         let (role, name) = ("idle", &roles.idle);
         let (path, text, kind) = clip(role, name)?;
         if let Some(kind) = kind {
-            return Err(role_error(path, role, name, format_args!("a {kind} clip, not a stance")));
+            return Err(role_unusable(path, role, name, format_args!("a {kind} clip, not a stance")));
         }
         let raw: raw::Stance = files::json(path, text)?;
         resolve_stance(arena, body, &raw).map_err(|error| role_error(path, role, name, error))?
@@ -516,7 +523,7 @@ fn read_clips<'a>(
         let (Some(speed), Some(stride), Some(cycles), true) =
             (raw.speed_metres_per_second, raw.stride_metres, raw.cycles, raw.looping)
         else {
-            return Err(role_error(
+            return Err(role_unusable(
                 path,
                 role,
                 name,
@@ -526,7 +533,8 @@ fn read_clips<'a>(
         let checked = |what: &str, value| positive(what, value).map_err(|error| role_error(path, role, name, error));
         let speed = checked("speedMetresPerSecond", speed)?;
         if speed <= previous_speed {
-            return Err(role_error(path, role, name, "gait speeds must be distinct and strictly increasing"));
+            // The roles list the gaits, so their order is the shared content's.
+            return Err(role_unusable(path, role, name, "gait speeds must be distinct and strictly increasing"));
         }
         previous_speed = speed;
         // The doll's phase turns once over a gait's whole span and every gait plays at that one phase, so a gait

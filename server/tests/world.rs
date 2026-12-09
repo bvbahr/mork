@@ -573,16 +573,16 @@ fn in_a_row(n: i32) -> VoxelPos {
     VoxelPos::new(n, EDIT_HEIGHT, 0)
 }
 
-/// What one edit costs the tick, with no client following: the edits are made one at a time, so
-/// the sim thread's CPU on the ticks above an idle tick's, spread over the edits, is the edit's own
-/// cost. It must fit the tick's budget shared among the requests a tick takes, which is how the cap
-/// is sized: an edit of a chunk never edited has the chunk generated first, and that is the worst
-/// of them.
+/// What one edit costs the tick, with no client following: the edits of a pass fill the ticks the
+/// desk takes them in and nothing else does, so the sim thread's CPU on those ticks above an idle
+/// tick's, spread over the edits, is the edit's own cost. It must fit the tick's budget shared
+/// among the requests a tick takes, which is how the cap is sized: an edit of a chunk never edited
+/// has the chunk generated first, and that is the worst of them.
 #[test]
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::AIR;
 
-    /// Edits a pass makes: enough for a mean, and few, since each waits for a tick of its own.
+    /// Edits a pass makes: enough for a mean.
     const EDITS: i32 = 64;
     let rock = support::rock();
     let passes: [(&str, PassVoxel, u16); 4] = [
@@ -603,9 +603,7 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     };
     for (what, voxel, block) in passes {
         let ((before, ticks_before), started) = (read(&server), Instant::now());
-        for n in 0..EDITS {
-            server.edit(voxel(n), block).expect("the edit is allowed");
-        }
+        support::fill(&server, &(0..EDITS).map(voxel).collect::<Vec<_>>(), block);
         let ((after, ticks_after), took) = (read(&server), started.elapsed());
         let ticks = u32::try_from(ticks_after - ticks_before).expect("few ticks");
         let cost = after.saturating_sub(before).saturating_sub(idle * ticks) / EDITS.unsigned_abs();
@@ -627,13 +625,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
     let at_once = i32::try_from(support::desk_requests_per_tick()).expect("a small cap");
     let server = start_server(TICK_HZ, None);
     for round in 0..ROUNDS {
-        std::thread::scope(|scope| {
-            for n in 0..at_once {
-                let at = in_a_fresh_chunk(round * at_once + n);
-                let server = &server;
-                scope.spawn(move || server.edit(at, rock).expect("the edit is allowed"));
-            }
-        });
+        support::fill(&server, &(0..at_once).map(|n| in_a_fresh_chunk(round * at_once + n)).collect::<Vec<_>>(), rock);
     }
     let stats = server.stop();
     println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
@@ -661,10 +653,6 @@ mod roof {
     const ROOF_REACH: i32 = 8;
     /// The roof's edge, in voxels.
     const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
-    /// Threads that edit at once, so that the roof's voxels share ticks. Few: the sim takes the
-    /// desk's requests with a try-lock, and a crowd of waiting threads woken at every reply keeps
-    /// it from taking more than a few a tick.
-    const EDITORS: usize = 4;
     const FRAME: Duration = Duration::from_millis(5);
     /// Frames the light must hold still for the client to count as having drawn it.
     const STILL_FRAMES: u32 = 40;
@@ -683,20 +671,12 @@ mod roof {
         span.clone().flat_map(move |x| span.clone().map(move |z| ColumnPos::new(x, z)))
     }
 
-    /// Sets the roof's layer to `block`, from several threads at once.
+    /// Sets the roof's layer to `block`, as many voxels a tick as the desk takes.
     fn lay_roof(server: &Server, block: u16) {
         let (first, last) = (-16 * RADIUS - ROOF_REACH, 16 * RADIUS + 15 + ROOF_REACH);
         let voxels: Vec<VoxelPos> =
             (first..=last).flat_map(|x| (first..=last).map(move |z| VoxelPos::new(x, ROOF_Y, z))).collect();
-        std::thread::scope(|scope| {
-            for share in voxels.chunks(voxels.len().div_ceil(EDITORS)) {
-                scope.spawn(move || {
-                    for &at in share {
-                        server.edit(at, block).expect("the edit is allowed");
-                    }
-                });
-            }
-        });
+        support::fill(server, &voxels, block);
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
@@ -931,20 +911,7 @@ fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
         player.enter(server.local_addr());
         player.begin_world(&spec);
     }
-    let started = Instant::now();
-    for player in &mut players {
-        player.look_from(start, view_distance);
-    }
-    let mut opened = vec![false; PLAYERS];
-    while opened.contains(&false) {
-        assert!(started.elapsed() < STEP_LIMIT, "the view distances did not open");
-        for (player, opened) in players.iter_mut().zip(&mut opened) {
-            let world = player.view().world;
-            *opened |= world.view_distance_chunks > 0 && is_drawn(&world);
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let took = started.elapsed();
+    let took = open_together(&mut players, start, view_distance);
     let view_distance_chunks = players[0].view().world.view_distance_chunks;
     let stats = server.stop();
     println!(
@@ -954,6 +921,25 @@ fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
         stats.answers_dropped
     );
     assert_tick_budget(&stats, TICK_HZ);
+}
+
+/// Opens the players' view distances at once, each from `start`, and pumps them all until every one
+/// is drawn: says how long that took.
+fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_distance: MorkViewDistance) -> Duration {
+    let started = Instant::now();
+    for player in &mut *players {
+        player.look_from(start, view_distance);
+    }
+    let mut opened = vec![false; players.len()];
+    while opened.contains(&false) {
+        assert!(started.elapsed() < STEP_LIMIT, "the view distances did not open");
+        for (player, opened) in players.iter_mut().zip(&mut opened) {
+            let world = player.view().world;
+            *opened |= world.view_distance_chunks > 0 && is_drawn(&world);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    started.elapsed()
 }
 
 /// Enters the server at `address` as `joining`, opens the client's view distance and pumps it, and
@@ -978,16 +964,18 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 }
 
 /// A player who joins a server where seven players are seated, their view distances open and drawn,
-/// opens the client's view distance with no tick missed, its ticks within the budget. How long that
-/// takes is reported beside a lone join's, for a run to compare: the answers a tick may start are
-/// shared among the clients that want them, not among those that have a seat, so the two should be
-/// alike. They are not held to a ratio, since the seven still mesh and pump in this process.
+/// opens the client's view distance with no tick missed, its ticks within the budget. The seven hold
+/// a smaller view, 40 m by 24 m, opened together; the joiner opens the client's default. How long
+/// the joiner takes is reported, for a run to compare with a lone client opening the same default,
+/// which the view distance walked reports as drawn after it was asked for (the join's handshake, a
+/// few ticks, aside): the answers a tick may start are shared among the clients that want them, not
+/// among those that have a seat (D-GMUQHCL2EVCVVUDV), so the two should be alike. They are not held
+/// to a ratio, since the seven still mesh and pump in this process, and the lone figure is not
+/// measured again here, as a second view distance drawn would double the test's time. The budget is
+/// judged over the whole run, the seven opening theirs included, which the eight opening at once
+/// hold on their own.
 #[test]
 fn a_join_among_seven_idle_players_misses_no_tick() {
-    let server = start_server(TICK_HZ, None);
-    let alone = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut []);
-    server.stop();
-
     let server = start_server(TICK_HZ, None);
     let (spec, start, view_distance) = support::client_view_distance_with(|client| {
         (client.world.view_distance.horizontal_m, client.world.view_distance.vertical_m) = (40, 24);
@@ -996,15 +984,14 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
     for player in &mut idle {
         player.enter(server.local_addr());
         player.begin_world(&spec);
-        player.look_from(start, view_distance);
-        player.pump_until("its view distance", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world));
     }
+    open_together(&mut idle, start, view_distance);
     let ticks_before = server.stats().ticks;
     let among = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut idle);
     let stats = server.stop();
     println!(
-        "join among idle: the view distance drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
-         seven idle players began, over {} ticks; {}",
+        "join among idle: the view distance drawn {among:.2?} after a join among seven idle players began, over {} \
+         ticks; {}",
         stats.ticks - ticks_before,
         tick_busy(&stats)
     );
@@ -1561,17 +1548,23 @@ mod dig {
     /// Where the players look from their eyes as they build: down at the ground around them.
     const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.2], [0.3, -1.0, -0.7]];
 
-    /// Joins the server, lands, and follows the chunks around `centre`, or around itself.
-    fn joined(server: &Server, link: Option<LinkConditions>, centre: Option<ChunkPos>) -> (ScriptedClient, ChunkPos) {
-        let mut client = ScriptedClient::start(link);
-        client.enter(server.local_addr());
+    /// Enters every client, one after another, so that their players fall and land together.
+    fn enter_all(server: &Server, clients: &mut [ScriptedClient]) {
+        for client in clients {
+            client.enter(server.local_addr());
+        }
+    }
+
+    /// An entered client lands and follows the chunks around `centre`, or around itself: the
+    /// centre it follows.
+    fn land_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>) -> ChunkPos {
         client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
         let [x, y, z] = client.player().position.chunk;
         let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
         client.begin_world(&SPEC);
         client.look_from(centre, VIEW);
         client.pump_until("the chunks around it", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world));
-        (client, centre)
+        centre
     }
 
     /// What a player builds on the `turn`th turn: it breaks what it looks at, then places against
@@ -1615,14 +1608,13 @@ mod dig {
             content
         });
         let placed = support::placed_block();
-        let mut centre = None;
-        let mut clients: Vec<ScriptedClient> = (0..PLAYERS as u64)
-            .map(|seed| {
-                let (client, around) = joined(&server, link(seed), centre);
-                centre = Some(around);
-                client
-            })
-            .collect();
+        let mut clients: Vec<ScriptedClient> =
+            (0..PLAYERS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
+        enter_all(&server, &mut clients);
+        let centre = land_and_follow(&mut clients[0], None);
+        for client in &mut clients[1..] {
+            land_and_follow(client, Some(centre));
+        }
 
         let (mut sent, mut touched) = (0, BTreeSet::new());
         for round in 0..ROUNDS {
@@ -1710,7 +1702,11 @@ mod dig {
         const BUILDING: Duration = Duration::from_secs(8);
         let server = start_server(TICK_HZ, None);
         let placed = support::placed_block();
-        let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| joined(&server, None, None).0).collect();
+        let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
+        enter_all(&server, &mut players);
+        for player in &mut players {
+            land_and_follow(player, None);
+        }
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
         pump_current(&server, &mut players);
 
@@ -1793,8 +1789,8 @@ mod mesh_job {
     #[test]
     #[ignore = "a measurement, run by name through scripts/world.sh"]
     fn bench() {
-        let world = support::world();
-        let (table, worldgen) = (world.table(), world.worldgen);
+        let world = support::shared();
+        let (table, worldgen) = (world.table(), world.worldgen());
         // Chunks are laid from slots at the width the palette gives them, as a session holds them.
         let width = VoxelWidth::for_kinds(table.kinds).expect("the palette fits a width");
         let mut generator = Generator::new();

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, MAX_WINDOW_EDGE, WindowContent, at_least, between, within};
+use super::{Content, LocalFile, MAX_WINDOW_EDGE, WindowContent, at_least, between, within};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::world::coords::WORLD_HEIGHT_METRES;
 use crate::world::light::MAX_LIGHT;
@@ -156,7 +156,7 @@ pub struct MeasureContent {
 
 impl Content for ViewContent {
     const FILE: &'static str = "view.json";
-    type Scope = Local;
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         within("render.width", self.render.width, MAX_WINDOW_EDGE)?;
@@ -279,6 +279,7 @@ fn steepest_pitch_degrees(from: [f32; 3], to: [f32; 3]) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Local;
     use super::super::tests_support::base;
     use super::*;
 

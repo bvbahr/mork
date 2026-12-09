@@ -165,8 +165,14 @@ pub fn process_ticks(pid: u32) -> Option<u64> {
 }
 
 /// The process's parent, from the field after the state.
-fn parent(pid: u32) -> Option<u32> {
+pub fn parent(pid: u32) -> Option<u32> {
     process_stat(pid)?.1.get(1)?.parse().ok()
+}
+
+/// The process's parent and the process group it is in, from one read of `/proc/<pid>/stat`.
+pub fn parent_and_group(pid: u32) -> Option<(u32, u32)> {
+    let (_, fields) = process_stat(pid)?;
+    Some((fields.get(1)?.parse().ok()?, fields.get(2)?.parse().ok()?))
 }
 
 /// What the harness's own call has cost so far, in clock ticks, on behalf of the run `pid` measures:

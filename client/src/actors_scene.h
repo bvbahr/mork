@@ -8,16 +8,13 @@
 #include "launch.h"
 #include "mork_core.h"
 
-/* The actors the windowed client shows: it lends the core a content block for the kinds, and once a
-   session holds a table it spawns a crowd there, drives it, has the core compose it for the
-   camera's eye, and draws it. When the session ends the last frame composed stays drawn. The
-   content block is the client's, freed only after the core is shut down. */
+/* The actors the windowed client shows: once a session holds a table for the kinds the content block
+   holds (host_load_content), it spawns a crowd there, drives it, has the core compose it for the
+   camera's eye, and draws it. When the session ends the last frame composed stays drawn. */
 
 typedef struct ActorsScene {
     MorkCore *core;
     const MorkViewSettings *lit_as;
-    void *content_block;
-    uint64_t content_bytes;
     /* Whether the crowd was spawned. */
     bool started;
     Crowd crowd;
@@ -30,17 +27,19 @@ typedef struct ActorsScene {
     bool composed;
 } ActorsScene;
 
-/* Whether this client can show actors at all, after saying on stdout why not: a backend with no
-   actor shaders, or no unpacked assets to load the kinds from, leaves them out of the session
-   rather than failing a client that has no use for them. Call once the graphics context exists. */
-bool actors_scene_possible(const Options *options);
+/* The asset folder the content's kinds are loaded from (host_load_content), in `assets_dir`, when
+   `wanted` actors are to be drawn: nullptr, after saying on stdout why, when this client cannot show
+   them, as a backend with no actor shaders or no world to stand them in, or no unpacked assets at
+   the default folder, leaves them out of the session rather than failing a client that has no use
+   for them. False, after saying why on stderr, when --assets names a folder that is not there. Call
+   once the graphics context exists. */
+bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir);
 
-/* Loads the kinds into a content block, before any session that holds actors is sized, and makes
-   room for a crowd of `count`, of `kind` (crowd.h), and `remotes` other players the server tells
-   of, lit and fogged as `view` says, which must outlive the scene. False, after saying why on
-   stderr, when the content or the core gives an error. */
-bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
-                       uint32_t kind, uint32_t remotes, const MorkViewSettings *view);
+/* Makes room for a crowd of `count`, of `kind` (crowd.h), and `remotes` other players the server
+   tells of, lit and fogged as `view` says, which must outlive the scene. False, after saying why on
+   stderr, when there is no memory for it. */
+bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
+                       const MorkViewSettings *view);
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
@@ -58,7 +57,7 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
    scene has started. */
 void actors_scene_report(const ActorsScene *scene);
 
-/* After the core is shut down: the content block and the crowd go back to the heap. */
+/* After the core is shut down: the crowd goes back to the heap. */
 void actors_scene_release(ActorsScene *scene);
 
 #endif

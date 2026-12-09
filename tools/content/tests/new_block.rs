@@ -3,7 +3,7 @@
 
 mod support;
 
-use mork_core::content::WorldContent;
+use mork_core::content::SharedContent;
 use mork_test_support::Scratch;
 
 #[test]
@@ -16,9 +16,9 @@ fn a_block_an_overlay_adds_is_one_of_the_world_s() {
     }";
     let folder = support::overlaid(scratch.path(), "marble", changes).expect("the set is content a peer can run");
 
-    let world = WorldContent::load(&folder).expect("the world loads");
-    let marble = world.blocks.id("mork.test:marble").expect("the world has the block");
-    let table = world.table();
+    let shared = SharedContent::load(&folder).expect("the shared content loads");
+    let marble = shared.blocks().id("mork.test:marble").expect("the world has the block");
+    let table = shared.table();
     assert!(table.knows(marble) && table.placeable(marble) && table.opaque(marble));
-    assert_eq!(world.names()[usize::from(marble)], "mork.test:marble");
+    assert_eq!(shared.names()[usize::from(marble)], "mork.test:marble");
 }

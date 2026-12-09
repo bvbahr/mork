@@ -22,4 +22,4 @@ The suite runs the Rust tests with cargo-nextest, which gives every test its own
 One process a test keeps the deliberate abort and still names every failing test. It makes "the process to itself" the runner's property rather than a lock each test file must remember.
 
 ## Consequences
-nextest runs no doctests; there are none, and a later one would be skipped silently until the suite runs them too. Process start-up costs a little per test.
+nextest runs no doctests, so the suite runs them in a step of their own, "rust doc tests" (`cargo test --doc --workspace`); today they are `Content`'s `compile_fail` fixtures (task/one-load). Process start-up costs a little per test.

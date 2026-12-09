@@ -9,6 +9,7 @@
      mark <name>: <ms> ms
      memory <block> frozen: block <bytes> bytes, footprints <bytes> bytes, resident <bytes> bytes
      timing <name> [<clock>]: p50 <low>..<high> p99 <low>..<high> max <us> mean <us> us, <n> counted
+     queue: <n> refused, at most <n> out of <capacity>
    A percentile is the bounds of the histogram bucket it fell in, so its precision is stated
    rather than implied, and each timing names the clock it was read on: the wall, a thread's CPU
    or the GPU's, which are not the same measure. */
@@ -41,5 +42,9 @@ void cpu_scope_end(MorkCore *core, MorkTiming timing, CpuScope scope);
 
 /* Prints every timing the core holds that has counted anything. */
 void report_timings(MorkCore *core);
+
+/* Prints the workers' queue pressure since the core started, the join's included: the tasks refused
+   at the bound, the most ever out, and the bound (MORK_MAX_QUEUED_TASKS). */
+void report_queue(const MorkWorkerStats *workers);
 
 #endif

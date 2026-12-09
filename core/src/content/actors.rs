@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::MorkHabitus;
-use crate::identity::{Identified, IdentityHasher};
+use crate::content::{Identified, Structural};
+use crate::identity::IdentityHasher;
 
 mod kinds;
 mod validate;
@@ -45,18 +46,20 @@ impl ActorsContent {
     /// The number of the kind keyed `key`, its rank among the keys; `None` when no kind has it.
     pub fn kind_number(&self, key: &str) -> Option<u8> {
         let at = self.kinds.keys().position(|kind| kind == key)?;
-        Some(u8::try_from(at).expect("a kind number is below MAX_ACTOR_KINDS"))
+        Some(u8::try_from(at).expect("a kind number is below MORK_MAX_ACTOR_KINDS"))
     }
 }
 
-impl Identified for ActorsContent {
+impl Structural for ActorsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { kinds, player: _ } = self;
         // A kind is told by its number, which its key gives. What it is drawn as is its model,
         // which is tuning (D-X2RP3UPR2HQ62XAI), as its habitus is.
         into.texts(kinds.keys().map(String::as_str));
     }
+}
 
+impl Identified for ActorsContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
         let Self { kinds, player } = self;
         into.text(player);

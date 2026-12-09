@@ -7,11 +7,11 @@ changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
 ## Steps
 
-Owner gates: task 4 (content-cache) waits on the owner's content-reach answer and task 5 (content-fetch) on asset-source, both on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-09-cache.ask.json; neither starts before its answer. Tasks 1-3 wait on no call.
+Owner gates: answered 2026-12-09 on drive-calls/2026-12-09-cache.ask.json: asset-source own-install ("KISS for now; a feature to streamline it may come later") and content-reach per-server. Tasks 4 and 5 are free of the owner; under the tandem drive (CLAUDE.local.md) they run in the depth slot, pulled by the milestone's handshake criterion.
 - [ ] The owner answers DESIGN.md's calls asset-source and content-reach (sheet `drive-calls/2026-12-09-cache.ask.json`); a review of DESIGN.md after the answers are folded in
-- [ ] 1. one-load
-- [ ] 2. asset-packs
-- [ ] 3. content-block
+- [x] 1. one-load
+- [x] 2. asset-packs
+- [x] 3. content-block
 - [ ] 4. content-cache (content-reach for the layout)
 - [ ] 5. content-fetch (asset-source for the missing asset pack)
 - [ ] Slice close: evidence per criterion, the perf lines, the amendments harvested
@@ -29,9 +29,9 @@ Changes:
   the tick, the client's build block and crowd kind, the UI script, the client-server subscription rule).
   `WorldContent` goes; its users (tests' `test_world`, `server/src/block.rs`) take `SharedContent`.
 - `core/src/content/dolls.rs`: `DollsContent` is `Identified` (not `Structural`), a field of `SharedContent`.
-- `core/src/identity.rs`: `MorkContentIdentity::of(&SharedContent)`, destructured without `..`; the source tests:
-  every `Identified` type a field of `SharedContent` and every `Local` one of `ServerLocal` or `ClientLocal`; no
-  `::parse(` of an `Identified` type outside `shared.rs` and tests; D-SVTM's test keyed on `impl Structural for`.
+- `core/src/identity.rs`: `MorkContentIdentity::of(&SharedContent)`, destructured without `..`; D-SVTM's test keyed
+  on `impl Structural for`. (As built: load membership and the private shared parse are held by the type system,
+  `Content::Kind`, `InLoad` and `shared.rs`'s private `parse`, not by source tests; DESIGN.md part 1.)
 - `core/src/protocol.rs`: `PROTOCOL_SOURCES` gains `content/shared.rs`, `identity.rs` and every `Identified`
   type's source; a source test holds that every file with `impl Identified for` or `impl Structural for` is one.
 - `core/src/announcement.rs`: `of_this_build(&SharedContent)`.
@@ -70,14 +70,14 @@ Perf: the stamp read, one small file per load, inside the `content-load` mark; o
 Changes:
 - `capi/src/actors.rs`, `capi/src/state.rs`: the held content record holds the palette, block colours, worldgen,
   the habitus table, the identity and the client's resolved build block and crowd kind, besides the kinds, all
-  placed in the content block; the footprint counts them and is judged against `content_block_budget_bytes`. A
+  placed in the content block; the footprint counts them and is judged against `content_block_budget_kib`. A
   null `assets_dir` holds no kinds. Footprint and load set an out `MorkDecline` per DESIGN part 3's table.
   `begin_session` reads the palette and worldgen from the held content; session footprint without held content is
   `BadState`; release is `BadState` while any session is open; connect with no content held is `BadState`.
 - `MorkConfig` loses `blocks`, `worldgen`, `habitus`, `local`; `MorkSettings` loses those, `place_block`,
   `actor_kind` and `view.block_colours`. New `mork_core_content(core)` returns the borrowed `MorkContent`.
   `core/src/net/client.rs` judges the announcement against the held identity. `client.json` gains
-  `content_block_budget_bytes`. `MorkDecline` gains its `None`.
+  `content_block_budget_kib`. `MorkDecline` gains its `None`.
 - `client/src/launch.c`, `launch.h`, `window_main.c`, `headless_main.c`, `visit.c`, `actors_scene.c`,
   `actors_scene.h`, `terrain.c`, `dig.c`: the client loads its content block from its `--content` folder at start,
   before it connects, and reads the palette's colours, its habitus and its build block from `mork_core_content`. It
@@ -90,6 +90,13 @@ Shown by: the C API allocation test (content footprint, load and release: no net
 that a null asset folder holds no kinds, and that each failure sets its `MorkDecline`; the C client's own tests and
 shots; CI green on both jobs.
 Perf: the content block's and the process block's bytes, before and after, on the reference machine.
+As measured on the reference machine, `frame`, two interleaved runs a side, main 9e68bb34 against 2e2c8ecd: content
+block 2658880 → 2662976 bytes (+4096, the held record), process block 905152 → 904896 (−256), both the same in every
+run; content-load 10.99 → 10.85 ms, frame thread CPU 1490.5 → 1486.5 us, connect-to-playable 3358.7 → 3358.2 ms
+(means); content-footprint 14.81 → 19.11 ms, higher in each tip run (18.8, 19.4, and 35.1 in an earlier pair) than in
+each of main's (16.2, 13.4, 13.1), most likely the heap's first touch moved into the footprint, which now runs before
+the world opens (supported by phase timings on the build host; launch-to-first-frame 250.0 → 236.6 ms). Unmeasured:
+the split on the reference machine (backlog).
 
 ### 4. content-cache: the cache, filled from the client's own folder (DESIGN part 4, the cache)
 Changes:
@@ -103,6 +110,9 @@ Changes:
   hostile one.
 - `client.json`: `content_cache_entries`. The C client: `--cache`, failing to start without a cache folder; it seeds
   the cache from its `--content` folder at start and loads by identity; the crowd and doll close-up scenes too.
+- Handoff from task 3: `client.json` is read from the `--content` folder by both `mork_core_settings` and the
+  content load, as task 3 left it; parting the cache from the client's own content, task 4 says which folder each
+  reads.
 Holds: a client still plays only its own content, now through the cache. `MORK_API_DIGEST` moves.
 Shown by: tests of placing and loading by identity, of a changed entry removed at load, of the eviction bound (the
 oldest by modification time, a young partial file kept, a load refreshing an entry's time), of two placings of one
@@ -114,9 +124,9 @@ Perf: start time with the seeding placing; the parses at start (seed, footprint,
 Changes:
 - `core/src/protocol.rs`: `ContentWant`, the `SharedContent` message (`trailing_len` bounded by
   `MAX_SHARED_CONTENT_BYTES`, read in place); `Decline` retires `StructuralContent` and `FullContent`, appends
-  `ContentMismatch`, `AssetPackMissing`, `ContentUnusable`; `index` goes, the text table indexed by code.
-  `MorkAnnouncement` loses `asset_packs` and `block_kinds`; `disagreement` judges protocol and worldgen only.
-  `content/local/declines.libsonnet` words the three.
+  `ContentMismatch` (task 3 appended `AssetPackMissing` and `ContentUnusable`); `index` goes, the text table indexed
+  by code. `MorkAnnouncement` loses `asset_packs` and `block_kinds`; `disagreement` judges protocol and worldgen only.
+  `content/local/declines.libsonnet` words it.
 - `core/src/net/client.rs#join`: the content stage, the fetch in the join's scratch on the net thread, verified and
   placed there, freed before Join; `core/src/session.rs` reads the palette from the held content.
 - `server/src/session.rs#join`: answers `ContentWant` from its block, counts the content it sent, holds no seat
@@ -136,9 +146,9 @@ fetched entry (verification, footprint, load); measured on the reference machine
 - Criterion 1 (refetch and refusal): task 5's scenario tests, named in Evidence with the CI run.
 - Criterion 2 (everything shared in the block, no net heap): task 3's footprint and allocation tests, and
   `MorkConfig`'s and `MorkSettings`' fields in the generated header.
-- Criterion 3 (one load, by construction): task 1's source tests (which also refuse `::parse(` of an `Identified`
-  type outside `content/shared.rs`) and `validate_folder`'s callers; a grep for `::load(` or `::parse(` of an
-  `Identified` type outside `SharedContent` finds none.
+- Criterion 3 (one load, by construction): task 1's `compile_fail` doc tests (a file of no kind, of no load's
+  field, of both) and `shared.rs`'s private `parse`, which leaves no other code a way to parse a shared file; and
+  `validate_folder`'s callers.
 - Criterion 4 (doll coverage at one stage, a role map validated once): task 1's `Manifest::kinds` and `RoleMap`
   tests; a grep for `.validate()` on a role map or dolls outside parse finds none.
 - Criterion 5 (sorted set, digests in the identity, reorder): task 2's tests.

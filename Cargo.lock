@@ -469,6 +469,7 @@ name = "mork-harness"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "serde_json",
 ]
 
 [[package]]
@@ -485,6 +486,10 @@ dependencies = [
 [[package]]
 name = "mork-test-support"
 version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "mork-tool-support"
