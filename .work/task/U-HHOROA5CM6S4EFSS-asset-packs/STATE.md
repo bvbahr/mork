@@ -34,10 +34,35 @@ Out: `AssetPackMissing` and the decline at join (task 5); a null asset folder an
   read, compared and dropped inside the load.
 
 ## Next
-CI on the branch; then the report to the lead.
+Done on the branch, CI green; the lead merges it and takes the Harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Commits b5ebf1bb (the change) and 6911c636 (`Stamp::validate_against_assets`, D-P47MGYQK4IQPVQZO's names). CI
+  `ci.yml` on task/asset-packs: run 48332579529 at b5ebf1bb and run 48334362015 at 6911c636, both green on linux and
+  windows.
+- Criterion 1: `AssetsContent { release, manifest, asset_packs: BTreeMap<String, String> }`, compiled from the pin
+  (`content/shared/assets.libsonnet`); `content::validate_sha256` for content and the pin (`Pin::validate`);
+  `impl Identified` only, `STRUCTURAL_SOURCES` without assets.rs. Tests: `a_sha256_is_64_lowercase_hex_digits`,
+  `the_manifest_and_every_asset_pack_are_held_to_a_sha256`, `the_pin_and_content_refuse_the_same_digests`,
+  `content_and_pin_must_name_the_same_release_manifest_and_asset_packs_at_the_same_digests`,
+  `the_pin_equals_what_content_names`; tools/content's identity test: manifest, an added asset pack and a pack's
+  digest each keep the structural identity and move the full digest.
+- Criterion 2: `core/src/actors/stamp.rs` (`Stamp`, `STAMP_FILE`), written by `mork-assets unpack` in the text it wrote
+  before, read by `capi/src/actors.rs#kind_files` for both the content footprint and the load. Tests: the stamp's unit
+  tests (format, refusals, the three failures) and
+  `an_asset_folder_short_of_the_content_fails_at_load_naming_the_asset_pack_and_its_digest` through
+  `mork_core_content_footprint`, which says `<folder>: asset pack <name> at <digest> is not unpacked`,
+  `... is unpacked at <held>, not at <wanted>` and `<folder>: the manifest is unpacked at <held>, not at <wanted>`.
+- Criterion 3: reorder `asset_packs_written_in_another_order_are_the_same_content` (equal identities and
+  announcements, names sorted); shared digest as above; the three load failures as above;
+  `an_edit_to_the_assets_schema_moves_no_structural_schema_digest` beside D-SVTM's
+  `the_structural_sources_are_this_file_the_hash_and_every_structural_feed`; CI green as above.
+- Criterion 4 (perf): not measured. The stamp is one file of four lines, about 250 bytes, read once by the footprint
+  and once by the load. That is negligible beside the manifest and the GLBs the same mark reads, so no deploy A/B was run.
+- Side effect, in the change: a server of other asset packs (the skewed set) now differs in the full digest only, so it
+  is a `FullContent` decline. `declines.json`'s texts now say this (structural: content packs; full: game values or
+  asset packs), and client-test.sh counts `structural 0 content 1`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -76,3 +101,4 @@ CI on the branch; then the report to the lead.
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 asset packs a sorted set of digests compiled from the pin, tuning only; the stamp's format in the core and
   the content load held to it; the skewed set's decline is now the full digest's, its texts and client test with it
+- 2026-12-09 CI green at 6911c636 (runs 48332579529, 48334362015); evidence written
