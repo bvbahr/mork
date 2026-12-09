@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - agent (drive coder)
@@ -62,10 +62,11 @@ The lead's merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: no runtime surface. stamp-test.sh gains 8 cases; one ends a real stamp (one load sample, about 1 s), the frame cases end through a stand-in and sample nothing: 14 s against 11.6 s on rob1, both under load ~11, so not a quiet-host figure, inside the build host's 120 s suite (D-4DCUEZRCVRYPM5K4). A failed frame run now takes one stamp end (about 1 s) longer.
+- [x] perf: no runtime surface. stamp-test.sh gains 8 cases; one ends a real stamp (one load sample, about 1 s), the frame cases end through a stand-in and sample nothing: 14 s against 11.6 s on rob1, both under load ~11, so not a quiet-host figure, inside the build host's 120 s suite (D-4DCUEZRCVRYPM5K4). A failed frame run now takes one stamp end (about 1 s) longer.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 budget_stamp_end gains a headless form and ends the run on an instrument failure; frames_run split into frames_judge and frames_gates; ui-screen.sh takes the same order
 - 2026-12-09 review fixes: the rust-tests stamp ends through budget_stamp_end; window reasons void a run whose client failed; frames_server_end shared by frames_run and ui-screen.sh; world.sh prints its log before the stamp ends; header comments
+- 2026-12-09 phase execute → finalize
