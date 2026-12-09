@@ -44,10 +44,14 @@ A deploy from a checkout whose build folder is new (removed by hand on 2026-12-0
 
 
 ## Next
-Write assets_unpack and assets_needed in env.sh, the lock in mork-assets unpack, and move every caller to them.
+CI on the tip; then the lead's review and merge. Once merge/batch27 is on main, merge origin/main in.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- One way (f2228ea1): `rg -n "unpacks them|mork-assets.*unpack|\.unpacked" scripts mise-tasks test-support capi server` finds only env.sh's assets_unpack and assets_needed, the test support's assertion naming `mise run assets`, and a comment of fixtures.sh's; bundle.sh, fixtures.sh, test.sh and the build and assets tasks call assets_unpack; frames.sh's frames_shoot and ui-screen.sh call assets_needed. shellcheck as check.sh runs it: clean.
+- On rob1, this worktree's build folder new (cargo only): `MORK_SOFTWARE_RENDER=1 flock -s rob1.lock scripts/ui-screen.sh` exits 1 with "ui-screen: no unpacked assets in …/0bdeaf2fd2ec/assets; mise run assets unpacks them". After content.sh, `flock -s rob1.lock scripts/fixtures.sh` printed "unpacked v0.16.0 into …/assets" and made the fixtures (135 low-level, 220 orchestrated, 9 doll), exit 0, 6 s. `mise run assets` then, with the folder unpacked: 1.5 s, content.sh included, nothing unpacked.
+- Deploy: with assets/ moved aside, `mise run deploy unpack-once doll-close`, bare: bundle.sh printed "unpacked v0.16.0 into …/assets", the run passed on the reference machine (sessions clean 1, other processes 0.4 % of CPU, governor powersave), "deploy: doll-close took 140 s from start to logs back, exit 0"; logs in …/0bdeaf2fd2ec/deploy/unpack-once-f2228ea1be/doll-close.
+- Race: `cargo test -p mork-assets two_unpacks_into_one_folder_at_once` (four threads into one folder) passes; with the lock line commented out it fails on the count of unpacks, so it proves the lock.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,6 +60,9 @@ Write assets_unpack and assets_needed in env.sh, the lock in mork-assets unpack,
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the pinned asset packs reach a build folder one way, env.sh's assets_unpack (mork-assets unpack, locked on <dir>.lock), called by every build or deploy step that needs them; a run that must not unpack (a bundle's, a measured one) refuses with assets_needed, naming `mise run assets`
+- [ ] learning: perf: on rob1, fixtures.sh from no unpacked assets, the unpack included, took 6 s, and the doll-close deploy that unpacked in bundle.sh 140 s start to logs; a folder already unpacked costs one `cargo run` start: `mise run assets` with content.sh took 1.5 s
+- [ ] backlog: fixtures.sh, run alone on a new build folder, still stops on the uncompiled base set ("content.sh compiles it"); with --key it compiles the set itself, so a make could too, by the same rule a build makes its own inputs
 
 ## Log
 - 2026-12-09 initialized
