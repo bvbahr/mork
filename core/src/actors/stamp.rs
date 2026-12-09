@@ -76,8 +76,8 @@ impl Stamp {
 
     /// Fails, naming the asset pack and the digest `assets` wants of it, unless the folder holds every
     /// asset pack `assets` wants and the manifest, each at the digest it names. Asset packs it holds besides
-    /// are no concern of this content.
-    pub fn holds(&self, assets: &AssetsContent) -> Result<(), String> {
+    /// are no concern of this content. The caller names the folder.
+    pub fn validate_against_assets(&self, assets: &AssetsContent) -> Result<(), String> {
         if self.manifest != assets.manifest {
             return Err(format!("the manifest is unpacked at {}, not at {}", self.manifest, assets.manifest));
         }
@@ -86,12 +86,6 @@ impl Stamp {
             Some(held) if held != wanted => Err(format!("asset pack {name} is unpacked at {held}, not at {wanted}")),
             Some(_) => Ok(()),
         })
-    }
-
-    /// Fails, naming the folder and what it lacks, unless the asset packs unpacked into `assets_dir` are
-    /// the ones `assets` wants (`holds`).
-    pub fn check(assets_dir: &Path, assets: &AssetsContent) -> Result<(), String> {
-        Self::load(assets_dir)?.holds(assets).map_err(|why| format!("{}: {why}", assets_dir.display()))
     }
 }
 
@@ -141,9 +135,9 @@ mod tests {
     #[test]
     fn a_folder_holds_what_content_wants_with_any_more_besides() {
         let held = stamp(&[("a", ONE), ("b", TWO)]);
-        assert_eq!(held.holds(&wanting(&[("a", ONE), ("b", TWO)])), Ok(()));
-        assert_eq!(held.holds(&wanting(&[("b", TWO)])), Ok(()), "an asset pack unpacked besides");
-        assert_eq!(held.holds(&wanting(&[])), Ok(()));
+        assert_eq!(held.validate_against_assets(&wanting(&[("a", ONE), ("b", TWO)])), Ok(()));
+        assert_eq!(held.validate_against_assets(&wanting(&[("b", TWO)])), Ok(()), "an asset pack unpacked besides");
+        assert_eq!(held.validate_against_assets(&wanting(&[])), Ok(()));
     }
 
     /// The three ways a folder falls short of content, each naming the asset pack and the digest content wants.
@@ -151,14 +145,17 @@ mod tests {
     fn a_missing_asset_pack_one_at_another_digest_and_another_manifest_are_named_with_their_digests() {
         let held = stamp(&[("a", ONE)]);
         assert_eq!(
-            held.holds(&wanting(&[("a", ONE), ("b", TWO)])),
+            held.validate_against_assets(&wanting(&[("a", ONE), ("b", TWO)])),
             Err(format!("asset pack b at {TWO} is not unpacked"))
         );
         assert_eq!(
-            held.holds(&wanting(&[("a", TWO)])),
+            held.validate_against_assets(&wanting(&[("a", TWO)])),
             Err(format!("asset pack a is unpacked at {ONE}, not at {TWO}"))
         );
         let other_manifest = AssetsContent { manifest: TWO.to_owned(), ..wanting(&[("a", ONE)]) };
-        assert_eq!(held.holds(&other_manifest), Err(format!("the manifest is unpacked at {ONE}, not at {TWO}")));
+        assert_eq!(
+            held.validate_against_assets(&other_manifest),
+            Err(format!("the manifest is unpacked at {ONE}, not at {TWO}"))
+        );
     }
 }

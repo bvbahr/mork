@@ -62,6 +62,11 @@ CI on the branch; then the report to the lead.
   `asset_packs_written_in_another_order_are_the_same_content`)."
 - [ ] decision: D-6APLHSJFZUOZ2F3A: add the ref `core/src/actors/stamp.rs#Stamp` (the stamp's format, written by
   `mork-assets unpack`, read by the content load, which holds the folder to `assets.json` through it).
+- [ ] decision: D-P47MGYQK4IQPVQZO: replace "(the pin's file names through validate_file_name and its tag through
+  validate_release, as PinError::Invalid)" with "(the pin's file names through validate_file_name, its tag through
+  validate_release and its digests through validate_sha256, as PinError::Invalid)"; add the ref
+  `core/src/content/mod.rs#validate_sha256`. The stamp, a loader outside content, judges a folder against content by
+  `Stamp::validate_against_assets`, under this record's names.
 - [ ] decision: milestone shared-world PLAN.md 5c: replace "and their contents are hashed into the identity in place of
   their names." with "and their contents, by the archives' digests, are hashed into the full digest in place of their
   names." (The own-install restatement waits on asset-source.)

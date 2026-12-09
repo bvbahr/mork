@@ -45,7 +45,9 @@ const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_
 /// The kinds' files under the unpacked assets, each kind of `shared` looked up in the release's manifest
 /// beside them, once the folder's stamp says it holds the asset packs and the manifest `shared` wants.
 fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
-    Stamp::check(assets_dir, shared.assets())?;
+    Stamp::load(assets_dir)?
+        .validate_against_assets(shared.assets())
+        .map_err(|why| format!("{}: {why}", assets_dir.display()))?;
     Manifest::load(assets_dir)?.kind_files(assets_dir, shared)
 }
 
