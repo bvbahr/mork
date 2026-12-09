@@ -6,9 +6,9 @@
 #include "mork_core.h"
 
 /* A visit is the whole of what this client does with a server so far: connect, hold a session's
-   chunks while listening to some ticks, leave in an orderly way. Both mains drive it; call
-   visit_step after every pump. The chunks it holds are those around where it looks from, which is
-   the content's centre until it is told otherwise. */
+   chunks while listening to some ticks, leave in an orderly way, unless the client that drives it
+   says it `stays`. Both mains drive it; call visit_step after every pump. The chunks it holds are
+   those around where it looks from, which is the content's centre until it is told otherwise. */
 
 constexpr int VISIT_LOG_LINES = 16;
 /* Wide enough for a decline's text, which is what a player most needs to read whole. */
@@ -45,8 +45,8 @@ typedef struct Visit {
     int32_t centre[3];
     uint64_t deadline_ms;
     /* When the client asked to connect, for the marks of its first chunk, of when it has meshed the
-       near view, and of when it could play, which is once it holds every chunk within its view
-       distance. */
+       near part of the view distance, and of when it could play, which is once it holds every chunk
+       within the whole view distance. */
     uint64_t connect_ns;
     /* When the player was asked whether to trust the server: the time they take to answer is
        theirs, not the join's, so the marks leave it out. */
@@ -54,6 +54,12 @@ typedef struct Visit {
     bool first_chunk;
     bool near_meshed;
     bool playable;
+    /* Whether the visit has heard the ticks it listens to and can play: the waits on the server are over. */
+    bool heard;
+    /* Set by the client that drives the visit, for as long as it still needs the session: a player plays in
+       it, or the camera still draws from it. A visit that has heard its ticks keeps the session, and the
+       time limit, which is for the waits, no longer runs. */
+    bool stays;
     /* The session's block, while the client has given it to the core or not yet freed it. */
     void *session_block;
     uint64_t session_bytes;

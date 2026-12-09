@@ -1,20 +1,21 @@
 ---
 phase: execute
-parent: U-BG2G5L2AFA3Y5FQD
+parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-09
 success_criteria:
-  - DESIGN.md holds the friction's evidence from this repo's history (git log, records, CI runs), its root cause, 2-4 options with their cost and what each removes, and one recommendation
-  - a Fable review of DESIGN.md's findings and recommendation is answered in it
-  - the owner's call is on a dert sheet and recorded; follow-up work is backlog items or units
+  - Every text the client draws (the window overlay and the UI) is Intel One Mono, at a size the owner can read; one font and one way of drawing text
+  - The font is pinned and fetched the way the repo already brings third-party files in, with its licence shipped beside it, and nothing binary is committed unless a decision allows it
+  - CI green on the branch, with the drawn scenarios' shots updated and looked at
+  - The owner confirms it reads well in play
 ---
 
-# task/api-version-bumps
+# task/readable-font
 
 ## Purpose
-Stack retrospective, friction 1: the C/Rust boundary is versioned by hand. MORK_API_VERSION is a counter bumped by hand, and parallel branches take the same number (2026-12-08/09: three branches took 22). Find whether the version can be derived, checked or assigned so parallel branches stop colliding, without weakening what the version guards.
+The owner cannot read the client's text: the window's overlay is sokol debugtext's 8x8 KC85/3 bitmap font (client/src/window_main.c) and the UI is Dear ImGui's default bitmap font. Owner, 2026-12-09: use Intel One Mono (https://github.com/intel/intel-one-mono, SIL OFL 1.1) instead.
 
 ## Scope
 In: TODO

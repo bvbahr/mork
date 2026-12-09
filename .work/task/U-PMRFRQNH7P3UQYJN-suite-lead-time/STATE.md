@@ -27,7 +27,7 @@ Out: code changes (the follow-up units do them); the suite's budget and what it 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md has the Fable review answered: H1-H4 accepted (O1 reshaped to dev-profile tools, with world-test built only when deploy asks; O2 tightened), M1/M3/M4/M5 accepted, M2 and M6 amended, all Low items accepted. Next, the lead puts the owner's two calls (when O1 and O2 run; whether the release world-test leaves the suite) on a dert sheet and records the answers. The rob1 measurement in DESIGN.md runs when rob1 is quiet enough for M4.
+Now: O1 (one release build environment), then O2 right after; world-test built only when a deploy asks.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,3 +53,4 @@ DESIGN.md has the Fable review answered: H1-H4 accepted (O1 reshaped to dev-prof
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 designer: DESIGN.md filled in from CI logs, rob1 suite logs and the scripts: root causes R1-R4, options O1-O3 and the rejected options, the recommendation, and the measurement for a quiet rob1
 - 2026-12-09 Fable review of 9c7035d answered in DESIGN.md's Review section: O1 builds the tools in dev and world-test only on request; O2 gets a content-keyed immutable store; R1's mechanism comes from the logs; the measurement plan times the prepare commands directly
+- 2026-12-09 owner (sheet 2026-12-09-suite-lead-time): when=o1-now-o2-next; world-test=deploy-only (the release world-test leaves the suite's build; a deploy builds it, and a stale copy fails loudly)

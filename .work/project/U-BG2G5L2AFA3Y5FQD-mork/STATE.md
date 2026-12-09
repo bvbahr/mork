@@ -148,3 +148,11 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: owner answered drive-calls/2026-12-09-backlog-curation: apply the curation with Fable's corrections (after review 6's fixes merge); a waiting step is 'stalled', 'held' stays the chunks; rename the near view (connect-to-near-meshed, 'the near part of the view distance', 'the whole view distance')
 - 2026-12-09 drive: overarching review 6 applied (merge 36b5990, CI 48185317826); the merge count restarts: next merge is 1 of 3 since the review at 36b5990
 - 2026-12-09 drive: merged task/backlog-curation (152 to 127 items, records only); drive: merge 1 of 3 since the review at 36b5990
+- 2026-12-09 drive: owner (2026-12-09) gives britkab2.lan as the reference machine; opened task/reference-machine (U-TSDTZCY6GIJCNULY), project-meta, next free slot
+- 2026-12-09 drive: owner answered drive-calls/2026-12-09-api-version: fix now; the build stamps the header's checksum (E); rename to digest (MORK_API_DIGEST), 'mork owes no-one backwards compat'. task/api-version-bumps implements it after pitch and validate-one-way land.
+- 2026-12-09 drive: merged task/keys-stop; drive: merge 2 of 3 since the review at 36b5990
+- 2026-12-09 drive: merged task/validate-one-way (API 22); drive: merge 3 of 3 since the review at 36b5990, overarching review 7 is due
+- 2026-12-09 drive: overarching review 7 (pi) at f2259a0: 7 findings, all applied (records fixed, B-UTNSYI7UAKWH5JEE, B-JBYTBGQYNZ6XL2LA); the count restarts
+- 2026-12-09 drive: merged task/api-version-bumps (the build-stamped MORK_API_DIGEST; CI 48193309929 green on 602ccd8); drive: merge 1 of 3 since the review at 2d9d36a
+- 2026-12-09 drive: merged task/near-view-rename (B-3VBG done); started task/readable-font (owner: Intel One Mono); drive: merge 2 of 3 since the review at 2d9d36a
+- 2026-12-09 drive: merged task/play-in-eyes (CI 48196452451 green), awaiting the owner's play; drive: merge 3 of 3 since the review at 2d9d36a, overarching review 8 is due

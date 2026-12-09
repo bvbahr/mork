@@ -29,6 +29,7 @@ static void begin(Visit *visit)
     visit->first_chunk = false;
     visit->near_meshed = false;
     visit->playable = false;
+    visit->heard = false;
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
     visit->joined = false;
@@ -300,7 +301,7 @@ static void listen_step(Visit *visit, const MorkView *view)
     const MorkWorldStats *world = &view->world;
     if (!visit->near_meshed && world->near_chunks > 0 && world->near_meshed >= world->near_chunks) {
         visit->near_meshed = true;
-        report_mark("connect-to-near-view", visit->connect_ns);
+        report_mark("connect-to-near-meshed", visit->connect_ns);
     }
     /* Playable until slice 6 says more: every chunk within the view distance is in. */
     if (!visit->playable && world->view_distance_chunks > 0
@@ -311,12 +312,18 @@ static void listen_step(Visit *visit, const MorkView *view)
     if (view->ticks_received < visit->ticks_wanted || !visit->playable) {
         return;
     }
+    visit->heard = true;
+    if (visit->stays) {
+        return;
+    }
     visit_log(visit, "heard %" PRIu64 " ticks, up to server tick %" PRIu64 ", holding %" PRIu32 " chunks",
               view->ticks_received, view->last_server_tick, view->world.chunks_resident);
     if (mork_core_session_end(visit->core) != MorkResult_Ok || mork_core_disconnect(visit->core) != MorkResult_Ok) {
         fail(visit, "could not leave");
         return;
     }
+    /* The time limit is for the waits on the server, which begin again with the goodbye. */
+    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
     visit->stage = VISIT_LEAVE;
 }
 
@@ -330,8 +337,10 @@ void visit_step(Visit *visit)
         return;
     }
     /* The time limit is for the waits on the server and on the player's files: the player answers
-       in their own time. */
-    if (visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST && now_ms() > visit->deadline_ms) {
+       in their own time, and a visit that has heard its ticks waits on nothing while it stays. */
+    bool waiting = visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST
+                && !(visit->stage == VISIT_LISTEN && visit->heard);
+    if (waiting && now_ms() > visit->deadline_ms) {
         if (visit->stage == VISIT_FORGET) {
             unforgotten(visit, " in time");
         } else {

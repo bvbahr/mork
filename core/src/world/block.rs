@@ -17,7 +17,7 @@ pub const AIR: MorkBlockId = 0;
 pub const MORK_BLOCK_KINDS: usize = 64;
 
 /// What one block is, as content says (`content::BlocksContent`). The flags are 0 or 1, as no
-/// `bool` crosses the C API; `MorkBlockTable::fault` refuses any other value.
+/// `bool` crosses the C API; `MorkBlockTable::validate` refuses any other value.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkBlock {
@@ -71,29 +71,30 @@ impl MorkBlockTable {
         id != AIR && self.solid(id)
     }
 
-    /// Why a table cannot make a world, if it cannot: a palette past what the code holds, a level
-    /// past the brightest, light shut inside an opaque block, or air that is not what light, sight
-    /// and actors pass through, which the mesher, the column tops and movement take it to be.
-    pub fn fault(&self) -> Option<String> {
+    /// Fails with the reason when the table cannot make a world: a palette past what the code
+    /// holds, a level past the brightest, light shut inside an opaque block, or air that is not
+    /// what light, sight and actors pass through, which the mesher, the column tops and movement
+    /// take it to be.
+    pub fn validate(&self) -> Result<(), String> {
         let kinds = usize::try_from(self.kinds).unwrap_or(usize::MAX);
         if !(1..=MORK_BLOCK_KINDS).contains(&kinds) {
-            return Some(format!("{} kinds of block are outside 1..={MORK_BLOCK_KINDS}", self.kinds));
+            return Err(format!("{} kinds of block are outside 1..={MORK_BLOCK_KINDS}", self.kinds));
         }
         if self.blocks[usize::from(AIR)] != MorkBlock::default() {
-            return Some("air must be neither opaque, emitting nor solid".to_owned());
+            return Err("air must be neither opaque, emitting nor solid".to_owned());
         }
-        self.blocks[..kinds].iter().enumerate().find_map(|(id, block)| {
+        self.blocks[..kinds].iter().enumerate().try_for_each(|(id, block)| {
             if block.opaque > 1 || block.solid > 1 {
-                Some(format!(
+                Err(format!(
                     "block {id}'s flags are opaque {} and solid {}, where each is 0 or 1",
                     block.opaque, block.solid
                 ))
             } else if block.emission > MAX_LIGHT {
-                Some(format!("block {id}'s emission {} is past {MAX_LIGHT}", block.emission))
+                Err(format!("block {id}'s emission {} is past {MAX_LIGHT}", block.emission))
             } else if block.opaque != 0 && block.emission > 0 {
-                Some(format!("block {id} is opaque, so its emission would never leave it"))
+                Err(format!("block {id} is opaque, so its emission would never leave it"))
             } else {
-                None
+                Ok(())
             }
         })
     }

@@ -18,9 +18,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::clock;
-use mork_core::content::{
-    MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, check_pump_limits, check_remote_easing,
-};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, MorkRemoteEasing, within};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
@@ -46,9 +44,19 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-/// The version of what crosses the C API: any change to it, a record's layout, a constant or a
-/// type the header gives, bumps it, so that a client built against another gets an error at init.
-pub const MORK_API_VERSION: u32 = 21;
+/// The digest of what crosses the C API: the checksum of the header the build generated beside this
+/// library (`capi/build.rs`), so that a client built against any other header gets an error at
+/// init. 0 when the build was not stamped. Not a literal, so cbindgen leaves it out and
+/// `scripts/header.sh` writes the header's own `MORK_API_DIGEST`.
+pub const MORK_API_DIGEST: u32 = stamped(env!("MORK_API_DIGEST"));
+
+/// The stamped digest, a decimal `u32`; anything else fails the build.
+const fn stamped(text: &str) -> u32 {
+    match u32::from_str_radix(text, 10) {
+        Ok(digest) => digest,
+        Err(_) => panic!("MORK_API_DIGEST is not a decimal u32"),
+    }
+}
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -58,7 +66,7 @@ const GOODBYE_POLL: Duration = Duration::from_millis(1);
 /// How the client sizes and configures the core. Plain data, filled in by the client.
 #[repr(C)]
 pub struct MorkConfig {
-    pub api_version: u32,
+    pub api_digest: u32,
     /// Threads of the core's runtime, its networking; from the client's content.
     pub net_threads: u32,
     /// Threads that build chunks; from the client's content.
@@ -77,9 +85,8 @@ pub struct MorkConfig {
     /// they trust. Read once, by init; the key itself never crosses the API.
     pub player_dir: *const c_char,
     /// How quickly the other players' actors close on where the server has them, and how long a
-    /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
-    pub remote_blend_per_second: u32,
-    pub remote_carry_ms: u32,
+    /// silent one is carried on at its last velocity; from `MorkSettings::remote_easing`.
+    pub remote_easing: MorkRemoteEasing,
     /// What each block id is (whether it stops light and actors, the light it makes) and how many
     /// ids the palette has, from `MorkSettings::blocks`; the content identity in `local` covers
     /// it, so it is the table of every world this client joins.
@@ -91,6 +98,20 @@ pub struct MorkConfig {
     /// How the player's habitus moves and where its eyes are, from `MorkSettings::habitus`; the content
     /// identity covers it, as the server judges builds by the same.
     pub habitus: MorkHabitus,
+}
+
+impl MorkConfig {
+    /// Fails with the reason when a value the client's content handed over is outside what the
+    /// core runs: held to the same bounds as the content it came from.
+    fn validate(&self) -> Result<(), String> {
+        within("net_threads", self.net_threads, MAX_THREADS)?;
+        within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
+        self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
+        self.blocks.validate().map_err(|why| format!("blocks: {why}"))?;
+        self.worldgen.validate_against_blocks(&self.blocks).map_err(|why| format!("worldgen: {why}"))?;
+        self.pump.validate().map_err(|why| format!("pump.{why}"))?;
+        self.habitus.validate().map_err(|why| format!("habitus.{why}"))
+    }
 }
 
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
@@ -165,8 +186,8 @@ pub enum MorkResult {
     StartFailed = 6,
     /// A content folder could not be read or holds a value that cannot run.
     BadContent = 7,
-    /// The client was built against another version of the API than this core speaks.
-    VersionMismatch = 8,
+    /// The client was built against another header than this core's: their API digests differ.
+    DigestMismatch = 8,
     /// The call came from a thread other than the one that initialised the core.
     WrongThread = 9,
     /// The client does not hold that chunk.
@@ -526,18 +547,11 @@ pub struct CoreApi {
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
 
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
-    if config.api_version != MORK_API_VERSION {
-        return Err(MorkResult::VersionMismatch);
+    if config.api_digest != MORK_API_DIGEST {
+        return Err(MorkResult::DigestMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
-    check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    let world_fault = config.blocks.fault().is_some() || config.worldgen.fault(&config.blocks).is_some();
-    if world_fault || check_pump_limits(&config.pump).is_err() || config.habitus.validate().is_err() {
-        return Err(MorkResult::BadArgument);
-    }
-    if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
-        return Err(MorkResult::BadArgument);
-    }
+    config.validate().map_err(|_| MorkResult::BadArgument)?;
     Ok(MorkFootprint { bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
 }
 
@@ -626,7 +640,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
-            actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
+            actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             frame_tick: 0,
             timings,

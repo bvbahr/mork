@@ -154,6 +154,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                 argv[0]);
         return false;
     }
+    if (options->viewpoint_shots_dir != nullptr && options_for_play(options)) {
+        fprintf(stderr, "--viewpoint-shots needs --shot or --ticks: a run for play sees from the player's eyes and "
+                        "flies no viewpoints\n");
+        return false;
+    }
     if (options->player_dir == nullptr) {
         if (!player_folder(options->default_player_dir, sizeof options->default_player_dir)) {
             fprintf(stderr, "the system names no folder for the player's key: give one with --player\n");
@@ -177,6 +182,11 @@ bool settings_load(const Options *options, MorkSettings *settings)
     return true;
 }
 
+bool options_for_play(const Options *options)
+{
+    return options->shot_path == nullptr && options->ticks == 0;
+}
+
 uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
 {
     return options->ticks != 0 ? options->ticks : settings->visit_ticks;
@@ -192,7 +202,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
     char why[CORE_WHY_BYTES] = "";
     MorkConfig config = {
-        .api_version = MORK_API_VERSION,
+        .api_digest = MORK_API_DIGEST,
         .net_threads = settings->net_threads,
         .worker_threads = settings->worker_threads,
         .link_latency_ms = options->latency_ms,
@@ -201,8 +211,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .local = settings->local,
         .crash_log_path = options->crash_log,
         .player_dir = options->player_dir,
-        .remote_blend_per_second = settings->remote_blend_per_second,
-        .remote_carry_ms = settings->remote_carry_ms,
+        .remote_easing = settings->remote_easing,
         .blocks = settings->blocks,
         .worldgen = settings->worldgen,
         .pump = settings->pump,

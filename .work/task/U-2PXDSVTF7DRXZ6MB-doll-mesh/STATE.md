@@ -20,7 +20,7 @@ The player is drawn as skelly's doll: the core assembles its mesh, and the playe
 In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#Thing) and the assembler
 (core/src/actors/assemble.rs#assemble) into the content block; a kind is a mob or a doll
 (core/src/actors/manifest.rs#KindFiles, core/src/actors/rigs.rs#Figure), the doll standing in its idle (core/src/actors/compose.rs#Doll::compose);
-the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
+the eye check at load (core/src/actors/doll.rs#Doll::validate_eye_height, EYE_SLACK_METRES); the player kind's model
 `skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
 test case removed.
 Out: the doll's layers (tasks 3 to 6); the dolls.json entry and the role map's source (doll-load step 7).

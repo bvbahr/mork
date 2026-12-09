@@ -62,3 +62,29 @@ if [ -n "$bools" ]; then
     echo "$bools" >&2
     exit 1
 fi
+
+# The header's digest names what crosses the C API. It is the checksum of the header as generated,
+# taken before its own line goes in, and build.sh stamps the library built beside it with the same
+# value (capi/build.rs), so a client built against any other header gets an error at init. 0 is an
+# unstamped library's, which no header may carry.
+digest=$(cksum < "$header" | cut -d' ' -f1)
+if [ "$digest" = 0 ]; then
+    rm -f "$header"
+    echo "header: the header's checksum is 0, the digest of an unstamped library" >&2
+    exit 1
+fi
+guard_end=$(grep -c '^#endif.*MORK_CORE_H' "$header" || true)
+if [ "$guard_end" != 1 ]; then
+    rm -f "$header"
+    echo "header: no single end of the MORK_CORE_H include guard to stamp the digest before" >&2
+    exit 1
+fi
+stamped=$header.stamped
+awk -v digest="$digest" '/^#endif.*MORK_CORE_H/ {
+        print "/* The digest of what crosses the C API: the checksum of this header, which the core built beside"
+        print "   it carries too. A client built against another header gets MorkResult_DigestMismatch at init. */"
+        print "#define MORK_API_DIGEST " digest "u"
+        print ""
+    }
+    { print }' "$header" > "$stamped"
+mv "$stamped" "$header"

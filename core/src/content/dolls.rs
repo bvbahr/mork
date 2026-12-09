@@ -6,7 +6,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, entry_key, within};
+use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, validate_entry_key, within};
 
 /// `dolls.json`: for each actor kind drawn as a doll, the clips its roles play and how its layers are tuned.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -75,7 +75,7 @@ impl Content for DollsContent {
             return Err(format!("more than {MAX_ACTOR_KINDS} doll kinds"));
         }
         for (key, doll) in &self.kinds {
-            entry_key("doll kind", key)?;
+            validate_entry_key("doll kind", key)?;
             doll.validate().map_err(|why| format!("doll kind {key}: {why}"))?;
         }
         Ok(())
@@ -83,9 +83,9 @@ impl Content for DollsContent {
 }
 
 impl DollsContent {
-    /// Whether every named kind exists. Doll coverage and non-doll entries need the manifest,
-    /// so `Manifest::kind_files` checks them when resolving the assets.
-    pub fn check_kinds(&self, actors: &ActorsContent) -> Result<(), String> {
+    /// Fails with the reason when a named kind is none of `actors`'. Doll coverage and non-doll
+    /// entries need the manifest, so `Manifest::kind_files` validates them when resolving the assets.
+    pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
         for key in self.kinds.keys() {
             if !actors.kinds.contains_key(key) {
                 return Err(format!("{}: unknown actor kind {key}", Self::FILE));

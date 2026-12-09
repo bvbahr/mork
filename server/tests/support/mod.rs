@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::{
-    self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
+    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
     MorkView,
 };
 use mork_capi::timings::MorkTiming;
@@ -206,7 +206,7 @@ impl ScriptedClient {
         let client = ClientContent::load(&content_folder()).expect("the client content loads");
         let folder = player.folder();
         let config = MorkConfig {
-            api_version: MORK_API_VERSION,
+            api_digest: MORK_API_DIGEST,
             net_threads: 1,
             worker_threads: 2,
             link_latency_ms: link.map_or(0, |link| u32::try_from(link.latency.as_millis()).expect("a short latency")),
@@ -217,8 +217,7 @@ impl ScriptedClient {
             local: content_announcement().content,
             crash_log_path: std::ptr::null(),
             player_dir: folder.as_ptr(),
-            remote_blend_per_second: client.world.remote_blend_per_second,
-            remote_carry_ms: client.world.remote_carry_ms,
+            remote_easing: client.world.remote_easing,
             blocks: world().table(),
             worldgen: world().worldgen,
             pump: client.pump,
