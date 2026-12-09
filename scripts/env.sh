@@ -99,6 +99,21 @@ dep_dir() {
 
 variant_dir() { echo "$out/$1"; }
 
+# The one way a Windows binary runs on Linux: under wine, as a command line that timeout can run.
+# WINEDEBUG=-all keeps wine to the binary's own words: no diagnostics of its own ("0024:fixme:…"),
+# and none of the hint that wine32 is missing which Debian's wine prints unless WINEDEBUG holds
+# -all. Wine lacks the socket options quinn's default UDP layer insists on, so the core is told to
+# use plain sockets (core/src/net/socket.rs).
+wine_runner="env WINEDEBUG=-all MORK_PLAIN_UDP=1 wine"
+# variant_runner <variant>: what a variant's binary runs under: wine_runner for windows, nothing
+# for the others, which run as they are.
+variant_runner() { [ "$1" != windows ] || echo "$wine_runner"; }
+# wine_path <path>: the Windows form of a path, for a command line read under wine.
+wine_path() {
+    # shellcheck disable=SC2086 # the runner is a command line
+    $wine_runner winepath -w "$1"
+}
+
 # The headless client's binary for a variant.
 client_binary() {
     case "$1" in
