@@ -47,6 +47,7 @@ Dispatch CI on the opening commit for per-test times before any change; then the
   - eight building: an 8 s window of the tick budget under builds; kept.
   - a join among seven: two full view distances opened (a lone join's, which is only reported, and the one among the seven), and seven opened in turn.
 - Desk serves its cap a tick (desk.rs serve, one try-lock, replies under it, one notify_all), rob1 at load 11: roof clean 34.6 s -> 17.2 s, roof lossy 30.5 s -> 18.2 s, each laying 13.1 s -> 5.69 s (171 ticks); an_edit_costs 5.7 s -> 2.5 s (its passes now through support::fill); a tick full of edits to fresh chunks now shares its tick: CPU p99 9.6 ms, mean 5.4 ms on rob1 loaded (debug limit 33 ms)
+- Dig scenarios enter their players together (land_and_follow after enter_all), rob1 at load 14: dig clean 5.0-6.4 s -> 3.8 s, dig lossy 9.8-15.5 s -> 6.3 s, eight building 15.5-16.4 s -> 12.3 s; builds applied 22/22 and 1275/1344 as before
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -1547,17 +1547,23 @@ mod dig {
     /// Where the players look from their eyes as they build: down at the ground around them.
     const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.2], [0.3, -1.0, -0.7]];
 
-    /// Joins the server, lands, and follows the chunks around `centre`, or around itself.
-    fn joined(server: &Server, link: Option<LinkConditions>, centre: Option<ChunkPos>) -> (ScriptedClient, ChunkPos) {
-        let mut client = ScriptedClient::start(link);
-        client.enter(server.local_addr());
+    /// Enters every client, one after another, so that their players fall and land together.
+    fn enter_all(server: &Server, clients: &mut [ScriptedClient]) {
+        for client in clients {
+            client.enter(server.local_addr());
+        }
+    }
+
+    /// An entered client lands and follows the chunks around `centre`, or around itself: the
+    /// centre it follows.
+    fn land_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>) -> ChunkPos {
         client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
         let [x, y, z] = client.player().position.chunk;
         let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
         client.begin_world(&SPEC);
         client.look_from(centre, VIEW);
         client.pump_until("the chunks around it", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world));
-        (client, centre)
+        centre
     }
 
     /// What a player builds on the `turn`th turn: it breaks what it looks at, then places against
@@ -1601,14 +1607,13 @@ mod dig {
             content
         });
         let placed = support::placed_block();
-        let mut centre = None;
-        let mut clients: Vec<ScriptedClient> = (0..PLAYERS as u64)
-            .map(|seed| {
-                let (client, around) = joined(&server, link(seed), centre);
-                centre = Some(around);
-                client
-            })
-            .collect();
+        let mut clients: Vec<ScriptedClient> =
+            (0..PLAYERS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
+        enter_all(&server, &mut clients);
+        let centre = land_and_follow(&mut clients[0], None);
+        for client in &mut clients[1..] {
+            land_and_follow(client, Some(centre));
+        }
 
         let (mut sent, mut touched) = (0, BTreeSet::new());
         for round in 0..ROUNDS {
@@ -1696,7 +1701,11 @@ mod dig {
         const BUILDING: Duration = Duration::from_secs(8);
         let server = start_server(TICK_HZ, None);
         let placed = support::placed_block();
-        let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| joined(&server, None, None).0).collect();
+        let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
+        enter_all(&server, &mut players);
+        for player in &mut players {
+            land_and_follow(player, None);
+        }
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
         pump_current(&server, &mut players);
 
