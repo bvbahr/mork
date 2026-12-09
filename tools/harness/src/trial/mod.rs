@@ -16,9 +16,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::{Done, Exit, stamp, sys, verdict};
+use crate::{Done, Exit, stamp, verdict};
 
 pub use plan::Kind;
+pub use rung::supervise;
 
 /// The files a trial writes in its folder, which a new run of it replaces.
 const REPORT_JSON: &str = "report.json";
@@ -31,7 +32,6 @@ const RUNGS: &str = "rungs";
 pub fn run(root: &Path, kind: Kind, folder: &Path, out: &mut dyn Write) -> Done {
     let plan = plan::Plan::load(root)?;
     let trial = plan.trial(kind)?;
-    sys::adopt_orphans()?;
     fs::create_dir_all(folder)?;
     for file in [REPORT_JSON, REPORT_MD] {
         if folder.join(file).exists() {

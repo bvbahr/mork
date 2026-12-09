@@ -1,7 +1,7 @@
 //! Running one rung: the run that exists today for the trial's load (`Script`), in a folder of its own
-//! (`MORK_RUN_DIR`, env.sh) and a process group of its own, its output kept beside its logs, its
-//! processes' resident memory polled against the trial's cap, whatever of it is left ended when it
-//! exits or passes the cap, and its outcome read from its exit and its logs. The void verdict is the
+//! (`MORK_RUN_DIR`, env.sh) under a supervisor of its own (`supervise`), its output kept beside its
+//! logs, its processes' resident memory polled against the trial's cap, whatever of it is left ended
+//! when it exits or passes the cap, and its outcome read from its exit and its logs. The void verdict is the
 //! rung run's own (the limits slice's DESIGN.md, Shape); the driver reads it from the exit code.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,11 +9,12 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::sys::Signal;
+use crate::sys::{Ended, Signal};
 use crate::trial::logs::{self, Grounds, Logs, Verdict};
 use crate::trial::plan::{Kind, Plan, Trial};
 use crate::trial::walk::{Outcome, Rungs};
@@ -95,22 +96,24 @@ pub struct Made {
 }
 
 /// The driver's memory polls over a rung run, each a pass over `/proc` on this process's thread: how
-/// many, and their wall time in all and at the longest, in microseconds. Their CPU is among the
-/// others' share the run's stamp counts, as the driver is not the run; this says how much of it was the
-/// driver's.
+/// many; their elapsed latency, from a pass's start to its end, in all and at the longest; and the CPU
+/// the driver's thread spent on them, their cost to the machine the run measures on, which the run's
+/// stamp counts among the others' share as the driver is not the run. In microseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Polls {
     pub count: u64,
-    pub total_us: u64,
+    pub elapsed_us: u64,
     pub longest_us: u64,
+    pub cpu_us: u64,
 }
 
 impl Polls {
-    fn add(&mut self, took: Duration) {
-        let us = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+    fn add(&mut self, elapsed: Duration, cpu_us: u64) {
+        let us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
         self.count += 1;
-        self.total_us = self.total_us.saturating_add(us);
+        self.elapsed_us = self.elapsed_us.saturating_add(us);
         self.longest_us = self.longest_us.max(us);
+        self.cpu_us = self.cpu_us.saturating_add(cpu_us);
     }
 }
 
@@ -167,67 +170,86 @@ impl Table {
     }
 }
 
-/// The variable in a rung run's environment that names it, which every process it starts inherits, so
-/// that one it left is known as its own wherever it went (`Processes`).
-const OWNER: &str = "MORK_TRIAL_RUN";
+/// The file in a rung run's folder its supervisor says how the run ended in: `exit <code>` or `signal
+/// <number>`.
+const ENDED: &str = "run.ended";
 
-/// Whether a process's environment holds the entry, `<name>=<value>`.
-fn carries(pid: u32, entry: &str) -> bool {
-    fs::read(format!("/proc/{pid}/environ"))
-        .is_ok_and(|environ| environ.split(|byte| *byte == 0).any(|said| said == entry.as_bytes()))
+/// `harness trial supervise <ended-file> <script> <argument>...`: a rung run's supervisor, the driver's
+/// child, which starts the script as its own and adopts every process below it whose parent ends
+/// (`sys::adopt_orphans`). So every process the run starts stays below the supervisor until it is
+/// reaped, whatever session, group or environment it takes, by construction (`Processes`). It reaps
+/// each as it ends, zombies included, says how the script ended in the file as it does, and ends
+/// itself once none is left.
+pub fn supervise(ended: &Path, script: &str, arguments: &[&str]) -> crate::Done {
+    sys::adopt_orphans()?;
+    let run = Command::new(script)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|error| Exit::fail(format!("trial: {script} does not start: {error}")))?
+        .id();
+    while let Some((pid, how)) = sys::wait_any() {
+        if pid == run {
+            let said = match how {
+                Ended::Exit(code) => format!("exit {code}"),
+                Ended::Signal(number) => format!("signal {number}"),
+            };
+            let part = ended.with_extension("part");
+            fs::write(&part, said)?;
+            fs::rename(&part, ended)?;
+        }
+    }
+    Ok(())
 }
 
-/// A rung run's processes: the run's own and every one below it, and every one it left that this
-/// process adopted (`sys::adopt_orphans`). The ownership is the run's name in their environment
-/// (`OWNER`), unique to the run, so an orphan is the run's however soon its parent ended, even before
-/// any pass over `/proc` saw it under the run; a process seen once stays the run's to reap.
+/// The command that starts a rung run's supervisor over the script, its arguments to follow: this
+/// harness, in a process group of its own.
+fn supervisor(ended: &Path, script: &Path) -> Result<Command, Exit> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command.process_group(0).args(["trial", "supervise"]).arg(ended).arg(script).stdin(Stdio::null());
+    Ok(command)
+}
+
+/// How the rung run ended, once its supervisor has said.
+fn run_ended(file: &Path) -> Result<Option<Ended>, Exit> {
+    let Ok(said) = fs::read_to_string(file) else { return Ok(None) };
+    let how = match said.split_once(' ') {
+        Some(("exit", code)) => code.parse().ok().map(Ended::Exit),
+        Some(("signal", number)) => number.parse().ok().map(Ended::Signal),
+        _ => None,
+    };
+    how.map(Some).ok_or_else(|| Exit::fail(format!("trial: {} says '{said}'", file.display())))
+}
+
+/// A rung run's processes: its supervisor and every process below it, which are all the run's own
+/// and only the run's, as the supervisor adopts what the run leaves (`supervise`).
 struct Processes {
-    run: u32,
-    owner: String,
-    seen: BTreeSet<u32>,
+    supervisor: u32,
 }
 
 impl Processes {
-    /// A name for the next rung run, unique to it: this process's pid and a count of its runs.
-    fn owner() -> String {
-        static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        format!("{}-{run}", std::process::id())
-    }
-
-    /// The processes of the run started as `run`, whose environment names it `owner`.
-    fn new(run: u32, owner: String) -> Self {
-        Self { run, owner, seen: BTreeSet::new() }
-    }
-
-    /// The run's processes there are now, from one pass over `/proc`.
-    fn now(&mut self) -> Vec<u32> {
-        let table = Table::read();
+    /// The supervisor and the run's processes there are now, from one pass over `/proc`.
+    fn now(&self) -> Vec<u32> {
         let mut found = BTreeSet::new();
-        table.tree(self.run, &mut found);
-        let entry = format!("{OWNER}={}", self.owner);
-        let left = table
-            .children(std::process::id())
-            .filter(|pid| *pid != self.run && (self.seen.contains(pid) || carries(*pid, &entry)));
-        for pid in left.collect::<Vec<_>>() {
-            table.tree(pid, &mut found);
-        }
-        self.seen.extend(&found);
+        Table::read().tree(self.supervisor, &mut found);
         found.into_iter().collect()
     }
 
-    /// Ends whatever of the run is left: asks its group and each of its processes to end, gives them the
-    /// grace, then makes those still there end, reaping each as it does. Refused when one outlives
-    /// even that, which only a process stuck in the kernel does.
-    fn end(&mut self, grace: Duration) -> Result<(), Exit> {
-        for (signal, wait) in [(Signal::Terminate, grace), (Signal::Kill, grace)] {
-            sys::signal_group(self.run, signal);
-            self.now().into_iter().for_each(|pid| sys::signal(pid, signal));
-            let deadline = Instant::now() + wait;
+    /// Ends whatever of the run is left below the supervisor: asks each process to end, again on each
+    /// pass so that one started since is asked too, gives them the grace, then makes those still there
+    /// end; the supervisor reaps each and then ends itself, given the grace too before it is made to.
+    /// Refused when a process outlives even that, which only one stuck in the kernel does.
+    fn end(&self, supervisor: &mut Child, grace: Duration) -> Result<(), Exit> {
+        let below = || self.now().into_iter().filter(|pid| *pid != self.supervisor).collect::<Vec<_>>();
+        'signals: for signal in [Signal::Terminate, Signal::Kill] {
+            let deadline = Instant::now() + grace;
             loop {
-                self.seen.iter().for_each(|&pid| sys::reap(pid));
-                if self.now().is_empty() {
-                    return Ok(());
+                let left = below();
+                if left.is_empty() {
+                    break 'signals;
+                }
+                for &pid in &left {
+                    sys::signal(pid, signal);
                 }
                 if Instant::now() > deadline {
                     break;
@@ -235,8 +257,26 @@ impl Processes {
                 thread::sleep(Duration::from_millis(20));
             }
         }
-        Err(Exit::fail(format!("trial: the rung run's processes {:?} outlive SIGKILL", self.now())))
+        let left = below();
+        if !left.is_empty() {
+            return Err(Exit::fail(format!("trial: the rung run's processes {left:?} outlive SIGKILL")));
+        }
+        let deadline = Instant::now() + grace;
+        while supervisor.try_wait()?.is_none() {
+            if Instant::now() > deadline {
+                supervisor.kill()?;
+                supervisor.wait()?;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
     }
+}
+
+/// The CPU time of the calling thread, in microseconds.
+fn thread_cpu_us() -> u64 {
+    u64::try_from(sys::thread_cpu().as_micros()).unwrap_or(u64::MAX)
 }
 
 /// The resident memory of the processes, in bytes; one that has ended holds none.
@@ -252,19 +292,17 @@ fn resident(pids: &[u32], page: u64) -> u64 {
 
 impl Runner<'_> {
     /// The rung run's process: the trial's script in the rung's folder, its output to its console.
-    fn spawn(&self, script: &Script, folder: &Path, owner: &str) -> Result<std::process::Child, Exit> {
+    /// The rung run's supervisor (`supervise`), this harness again, which starts the trial's script.
+    fn spawn(&self, script: &Script, folder: &Path) -> Result<Child, Exit> {
         fs::create_dir_all(folder)?;
         let console = File::create(folder.join(CONSOLE))?;
         // The run inherits the measurement lock's descriptor, as every script under the one that took
-        // it does (lock.rs), so it finds itself measured and does not wait again. It leads a group of its
-        // own, which ending it signals whole, and carries its name to all it starts (`Processes`).
-        Command::new(self.root.join("scripts").join(script.file))
-            .process_group(0)
+        // it does (lock.rs), so it finds itself measured and does not wait again.
+        let mut supervisor = supervisor(&folder.join(ENDED), &self.root.join("scripts").join(script.file))?;
+        supervisor
             .args(&script.arguments)
             .envs(script.environment.iter().map(|(name, value)| (name, value)))
             .env("MORK_RUN_DIR", folder)
-            .env(OWNER, owner)
-            .stdin(Stdio::null())
             .stdout(console.try_clone()?)
             .stderr(console)
             .spawn()
@@ -326,25 +364,33 @@ impl Rungs for Runner<'_> {
         let memory_cap = memory_available()? / 100 * self.plan.memory_cap_percent;
         let page = sys::page_size()?;
         writeln!(self.out, "trial {}: rung {value} {}, run {run}", self.trial.kind.name(), self.trial.kind.unit())?;
-        let owner = Processes::owner();
-        let mut child = self.spawn(&script, &self.folder.join(&folder), &owner)?;
-        let mut processes = Processes::new(child.id(), owner);
+        let ended = self.folder.join(&folder).join(ENDED);
+        let mut supervisor = self.spawn(&script, &self.folder.join(&folder))?;
+        let processes = Processes { supervisor: supervisor.id() };
         let mut resident_peak = 0;
         let mut polls = Polls::default();
         let exit = loop {
-            if let Some(status) = child.try_wait()? {
-                break Some(status.code());
+            // Read in this order, the supervisor's end cannot pass unseen the file it wrote before.
+            let supervisor_gone = supervisor.try_wait()?.is_some();
+            if let Some(how) = run_ended(&ended)? {
+                break Some(match how {
+                    Ended::Exit(code) => Some(code),
+                    Ended::Signal(_) => None,
+                });
             }
-            let polled = Instant::now();
+            if supervisor_gone {
+                break Some(None);
+            }
+            let (polled, cpu) = (Instant::now(), thread_cpu_us());
             resident_peak = resident_peak.max(resident(&processes.now(), page));
-            polls.add(polled.elapsed());
+            polls.add(polled.elapsed(), thread_cpu_us().saturating_sub(cpu));
             if resident_peak > memory_cap {
                 break None;
             }
             thread::sleep(POLL);
         };
         // What the run left, or the run itself at the cap, is ended before the next run starts.
-        processes.end(GRACE)?;
+        processes.end(&mut supervisor, GRACE)?;
         let capped = exit.is_none();
         let exit = exit.flatten();
         let read = |name: &str| fs::read_to_string(self.folder.join(&folder).join(name)).unwrap_or_default();
@@ -381,58 +427,88 @@ impl Rungs for Runner<'_> {
 mod tests {
     use super::*;
 
-    /// A run that will not end when asked, and leaves a process that will not either, is made to end
-    /// within its grace, and nothing of it is left.
-    #[test]
-    fn ending_a_run_makes_what_will_not_end_end_within_its_grace() {
-        sys::adopt_orphans().unwrap();
-        let owner = Processes::owner();
-        let mut child = Command::new("sh")
-            .args(["-c", "trap '' TERM; (trap '' TERM; setsid sleep 60 & sleep 60) & sleep 60"])
+    /// A rung run under its supervisor, the harness built beside this test (cargo builds it for the
+    /// crate's process tests), running `sh -c <line>`.
+    fn supervised(line: &str, folder: &Path) -> (Child, Processes) {
+        let harness = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mork-harness");
+        assert!(harness.is_file(), "the harness is built beside the tests: {}", harness.display());
+        fs::create_dir_all(folder).unwrap();
+        let supervisor = Command::new(harness)
             .process_group(0)
-            .env(OWNER, &owner)
+            .args(["trial", "supervise"])
+            .arg(folder.join(ENDED))
+            .args(["sh", "-c", line])
+            .stdin(Stdio::null())
             .spawn()
             .unwrap();
-        let mut processes = Processes::new(child.id(), owner);
+        let processes = Processes { supervisor: supervisor.id() };
+        (supervisor, processes)
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("mork-rung-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    /// Waits up to 5 s for the run's processes to be at least `count`, the supervisor among them.
+    fn at_least(processes: &Processes, count: usize) -> Vec<u32> {
         let started = Instant::now();
-        while processes.now().len() < 4 && started.elapsed() < Duration::from_secs(5) {
+        let mut pids = processes.now();
+        while pids.len() < count && started.elapsed() < Duration::from_secs(5) {
             thread::sleep(Duration::from_millis(20));
+            pids = processes.now();
         }
-        let pids = processes.now();
-        assert!(pids.len() >= 4, "the run and what it started: {pids:?}");
+        pids
+    }
+
+    /// A run that will not end when asked, and leaves a process that will not either, is made to end
+    /// within its grace, and nothing of it is left, the supervisor reaped too.
+    #[test]
+    fn ending_a_run_makes_what_will_not_end_end_within_its_grace() {
+        let folder = folder("grace");
+        let (mut supervisor, processes) =
+            supervised("trap '' TERM; (trap '' TERM; setsid sleep 60 & sleep 60) & sleep 60", &folder);
+        let pids = at_least(&processes, 5);
+        assert!(pids.len() >= 5, "the supervisor, the run and what it started: {pids:?}");
         let ending = Instant::now();
-        processes.end(Duration::from_millis(300)).unwrap();
+        processes.end(&mut supervisor, Duration::from_millis(300)).unwrap();
         assert!(ending.elapsed() < Duration::from_secs(2), "bounded: {:?}", ending.elapsed());
-        assert!(child.try_wait().is_err() || child.try_wait().unwrap().is_some(), "the run is reaped");
+        assert!(supervisor.try_wait().unwrap().is_some(), "the supervisor is reaped");
+        assert_eq!(
+            run_ended(&folder.join(ENDED)).unwrap(),
+            Some(Ended::Signal(libc::SIGKILL)),
+            "the run ended by a signal"
+        );
         for pid in pids {
             assert!(machine::parent(pid).is_none(), "process {pid} is left");
         }
+        fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// A process the run leaves in a session of its own, its parent gone before any pass saw it, is
-    /// still the run's: adopted, it carries the run's name.
+    /// What the run leaves is its own by construction, whatever it does before any pass sees it: one
+    /// that clears its environment and leaves its session is found and ended, and one that ends at
+    /// once is reaped, a zombie of nobody's; the run's exit is said.
     #[test]
-    fn a_process_left_before_it_was_seen_is_the_runs() {
-        sys::adopt_orphans().unwrap();
-        let owner = Processes::owner();
-        let mut child = Command::new("sh")
-            .args(["-c", "setsid sleep 60 & exit 0"])
-            .process_group(0)
-            .env(OWNER, &owner)
-            .spawn()
-            .unwrap();
-        let mut processes = Processes::new(child.id(), owner);
-        assert!(child.wait().unwrap().success(), "the run ended at once, its process unseen");
+    fn what_a_run_leaves_unseen_is_its_own_and_ended() {
+        let folder = folder("left");
+        let (mut supervisor, processes) =
+            supervised("env -i setsid sleep 60 & (exit 0) & (sleep 0.01) & exit 7", &folder);
+        let mut left = Vec::new();
         let started = Instant::now();
-        let mut left = processes.now();
         while left.is_empty() && started.elapsed() < Duration::from_secs(5) {
             thread::sleep(Duration::from_millis(20));
-            left = processes.now();
+            left = processes.now().into_iter().filter(|pid| *pid != processes.supervisor).collect();
         }
-        assert!(!left.is_empty(), "the orphan is found as the run's");
-        processes.end(Duration::from_millis(300)).unwrap();
+        assert!(!left.is_empty(), "the orphan without an environment is found");
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(run_ended(&folder.join(ENDED)).unwrap(), Some(Ended::Exit(7)), "the run's exit");
+        processes.end(&mut supervisor, Duration::from_millis(300)).unwrap();
+        assert!(supervisor.try_wait().unwrap().is_some(), "the supervisor ended, none left to reap");
+        assert!(processes.now().is_empty(), "nothing of the run is left, zombies included");
         for pid in left {
             assert!(machine::parent(pid).is_none(), "process {pid} is left");
         }
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

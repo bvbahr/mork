@@ -90,7 +90,8 @@ pub struct Pool {
     /// Tasks submitted and not yet taken back by `next_done`, which the API thread alone counts: at
     /// most `MAX_QUEUED_TASKS`, so neither queue can be full when a task is pushed onto it.
     out: AtomicUsize,
-    /// What `submit` saw of the bound, which the API thread alone writes (`MorkWorkerStats`).
+    /// What `submit` saw of the bound (`MorkWorkerStats`). The API thread alone writes them, so each is
+    /// a plain load and store, no read-modify-write: the bound's check costs one load and a branch more.
     refused: AtomicU64,
     most_out: AtomicUsize,
     stop: AtomicBool,
@@ -151,7 +152,7 @@ impl Pool {
     /// API thread: queues a task of the attached session; false when `MAX_QUEUED_TASKS` are out.
     pub fn submit(&self, task: Task) -> bool {
         if self.out.load(Relaxed) == MAX_QUEUED_TASKS {
-            self.refused.fetch_add(1, Relaxed);
+            self.refused.store(self.refused.load(Relaxed) + 1, Relaxed);
             return false;
         }
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
@@ -160,7 +161,9 @@ impl Pool {
         self.in_flight.fetch_add(1, Relaxed);
         drop(jobs);
         let out = self.out.fetch_add(1, Relaxed) + 1;
-        self.most_out.fetch_max(out, Relaxed);
+        if out > self.most_out.load(Relaxed) {
+            self.most_out.store(out, Relaxed);
+        }
         self.wake.notify_one();
         true
     }

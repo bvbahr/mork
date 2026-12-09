@@ -91,17 +91,9 @@ pub fn signal(pid: u32, signal: Signal) {
     }
 }
 
-/// Sends the signal to every process of the group; a group that has emptied is not an error.
-pub fn signal_group(group: u32, signal: Signal) {
-    if let Ok(group) = libc::pid_t::try_from(group)
-        && group > 1
-    {
-        kill(-group, signal);
-    }
-}
-
 /// Makes this process the one the processes below it are given to when their parent ends
-/// (`PR_SET_CHILD_SUBREAPER`), so what a rung run leaves stays where the driver can end and reap it.
+/// (`PR_SET_CHILD_SUBREAPER`), so what a rung run leaves stays below its supervisor (trial/rung.rs
+/// `supervise`), which reaps it.
 pub fn adopt_orphans() -> Result<(), Exit> {
     // SAFETY: prctl with PR_SET_CHILD_SUBREAPER reads one integer and touches no memory of this
     // process's.
@@ -112,11 +104,40 @@ pub fn adopt_orphans() -> Result<(), Exit> {
     }
 }
 
-/// Reaps the process if it has ended and is this one's child; one that is not is left as it is.
-pub fn reap(pid: u32) {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
-    let mut status = 0;
-    // SAFETY: waitpid writes the status to the integer it is given, which lives through the call, and
-    // does not wait with WNOHANG; a process that is no child of this one's fails with ECHILD.
-    unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
+/// How a process ended: its exit code, or the signal that ended it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Exit(i32),
+    Signal(i32),
+}
+
+/// Waits for any child of this process to end and reaps it: its pid and how it ended; `None` once it
+/// has no child left.
+pub fn wait_any() -> Option<(u32, Ended)> {
+    loop {
+        let mut status = 0;
+        // SAFETY: waitpid writes the status to the integer it is given, which lives through the call.
+        let pid = unsafe { libc::waitpid(-1, &raw mut status, 0) };
+        if pid > 0 {
+            let how = if libc::WIFEXITED(status) {
+                Ended::Exit(libc::WEXITSTATUS(status))
+            } else {
+                Ended::Signal(libc::WTERMSIG(status))
+            };
+            return Some((pid.unsigned_abs(), how));
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+/// The CPU time the calling thread has used (`CLOCK_THREAD_CPUTIME_ID`); zero where it cannot be read.
+pub fn thread_cpu() -> std::time::Duration {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime writes the time to the timespec it is given, which lives through the call.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut now) } != 0 {
+        return std::time::Duration::ZERO;
+    }
+    std::time::Duration::new(now.tv_sec.unsigned_abs(), u32::try_from(now.tv_nsec).unwrap_or(0))
 }

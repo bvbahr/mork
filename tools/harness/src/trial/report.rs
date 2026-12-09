@@ -116,7 +116,8 @@ fn rung(folder: &Path, plan: &Plan, trial: &Trial, made: &Made) -> Result<Value,
         "stamp": made.stamp.as_ref().map(|file| file.display().to_string()),
         "folder": made.folder.display().to_string(), "others_percent": others,
         "resident_peak_bytes": made.resident_peak, "memory_cap_bytes": made.memory_cap,
-        "polls": { "count": made.polls.count, "total_us": made.polls.total_us, "longest_us": made.polls.longest_us },
+        "polls": { "count": made.polls.count, "elapsed_us": made.polls.elapsed_us, "longest_us": made.polls.longest_us,
+                   "cpu_us": made.polls.cpu_us },
     }))
 }
 
@@ -712,7 +713,7 @@ pub mod tests {
             grounds: vec![grounds],
             resident_peak: 1,
             memory_cap: 2,
-            polls: crate::trial::rung::Polls { count: 4, total_us: 20_000, longest_us: 6000 },
+            polls: crate::trial::rung::Polls { count: 4, elapsed_us: 20_000, longest_us: 6000, cpu_us: 9000 },
         }
     }
 
@@ -812,7 +813,10 @@ pub mod tests {
             json!({ "capacity": 16384, "held": { "refused": 0, "most_out": 16384 }, "next": { "refused": 5, "most_out": 16384 } })
         );
         assert_eq!(report["rungs"][2]["queue"], json!({ "refused": 5, "most_out": 16384, "capacity": 16384 }));
-        assert_eq!(report["rungs"][2]["polls"], json!({ "count": 4, "total_us": 20000, "longest_us": 6000 }));
+        assert_eq!(
+            report["rungs"][2]["polls"],
+            json!({ "count": 4, "elapsed_us": 20000, "longest_us": 6000, "cpu_us": 9000 })
+        );
         assert_eq!(report["feel"], Value::Null);
         let markdown = markdown(&report);
         assert_eq!(markdown.lines().filter(|line| line.starts_with("| 32 ") || line.starts_with("| 64 ")).count(), 3);
