@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -55,8 +55,8 @@ Review and merge by the lead.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: client C logic that needs no display or server is tested in the one unit-test binary: a subject adds its checks function to client/src/unit_test.h and its call to main, its checks file to unit_sources and the sources it tests to unit_tested_sources in scripts/build.sh (out of window_sources); ui-test stays the UI host's, and both count their checks through client/src/test_check.c. Why: one way per thing, and B-QGG6NUZHNX646FLX's dig test is already queued.
-- [ ] backlog: B-QGG6NUZHNX646FLX's note becomes "add to unit-test" (a dig subject in client/src/unit_test.h), not a harness of its own.
+- [x] decision: client C logic that needs no display or server is tested in the one unit-test binary: a subject adds its checks function to client/src/unit_test.h and its call to main, its checks file to unit_sources and the sources it tests to unit_tested_sources in scripts/build.sh (out of window_sources); ui-test stays the UI host's, and both count their checks through client/src/test_check.c. Why: one way per thing, and B-QGG6NUZHNX646FLX's dig test is already queued.
+- [x] backlog: B-QGG6NUZHNX646FLX's note becomes "add to unit-test" (a dig subject in client/src/unit_test.h), not a harness of its own.
 
 ## Log
 - 2026-12-09 initialized
@@ -64,3 +64,4 @@ Review and merge by the lead.
 - 2026-12-09 CI 48232315328 red at Check: shellcheck SC2086 on display-test's link line; given the disable the other links carry
 - 2026-12-09 review (Fable, lead): one unit-test binary for display- and server-free C tests; display_line compiled once; nits
 - 2026-12-09 re-check (Fable, lead): one unit_tested_sources list; the check helper shared with ui-test (test_check.c); nits
+- 2026-12-09 phase execute → finalize
