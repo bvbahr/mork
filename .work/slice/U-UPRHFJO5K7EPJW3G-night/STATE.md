@@ -17,19 +17,23 @@ success_criteria:
 # slice/night
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+The game rests on darkness (D-DN5S2O3ILYK6OQWP), and mork has no time of day: this slice makes night fall on the
+server's clock and gives players the first lights they carry, the milestone's criterion 7.
 
 ## Scope
-In: TODO
-Out: TODO
+In: time of day from content and the server's tick; the sky's level in the sim's model and the picture; black and
+moonlit night; items, the kit and the spawn kit; carried point and cone lights in the core's model and the picture;
+choosing the hand; the GPU never-darker check; the night frame run (DESIGN.md, PLAN.md).
+Out: perception (slice 12), saving game time and kits (11b), items' models in hand, a moving sun, weather, fog in
+caves (B-VRP67MFGP7V6DLPL), brightness and gamma (B-JY4HKYVLDYMUESVT).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Design and plan in DESIGN.md and PLAN.md; three owner calls there (day-length, cone-shadows, unlit-black). The
+criteria's "held item" and "held light" are written "in hand" and "carried light" in code (D-WBK5FRXWG7ZVCJJW).
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The owner's sheet for DESIGN.md's calls; a review of DESIGN.md; then task 1 (day), the tracer's first.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,3 +48,4 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Log
 - 2026-12-10 initialized
+- 2026-12-10 DESIGN.md and PLAN.md written (the designer, on main at 7550d478)
