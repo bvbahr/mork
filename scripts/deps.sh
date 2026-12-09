@@ -17,8 +17,9 @@ trap '[ -z "$made" ] || rm -rf -- "$made"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 pins=$(grep -v -e '^#' -e '^[[:space:]]*$' "$here/client/deps.pin")
-while read -r name url commit paths; do
+while read -r name url commit _; do
     dir=$(dep_dir "$name")
+    paths=$(dep_paths "$name")
     [ ! -d "$dir" ] || continue
     echo "$name: fetching $commit"
     mkdir -p "$(dirname "$dir")"

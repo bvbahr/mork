@@ -47,6 +47,7 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
 -->
 - [ ] backlog: a font a mod chooses: a TTF in content, read through the core and handed to the client, in place of the embedded one, with the glyph set it draws, which the client bakes before the first frame as it bakes its own (client/src/ui_render.c, UI_GLYPHS) and the draw heap's floor is measured against
 - [ ] learning: Intel One Mono's repository keeps its release fonts in its tree beside 38 MiB of UFO sources, so client/deps.pin names the files it needs and scripts/deps.sh fetches them sparse, without the other blobs
+- [ ] record: D-25NNWIRHCCKJBMSL's refs gain scripts/embed.sh, which writes the font as a C source into the third-party store for the build
 - [ ] perf: the text is ImGui's now: its glyphs are baked once into the atlas and each frame adds a few hundred quads to the UI's draw list, against debugtext's own pass; ImGui's Render moved from the Ui timing into the Draw timing with the text. Not measured on rob1 yet; the gap is that measurement at the milestone's measure
 
 ## Log
@@ -60,3 +61,4 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
 - 2026-12-09 CI 48217380739 green at 0ef901e: the floor test holds at 2048 KiB (peak 1363, linux and asan); the suite took 124 s of the 120 s it is held to on rob1
 - 2026-12-09 merged origin/main (suite-lead-time's third-party store): deps.sh's sparse fetch folded into the store, the pin's paths naming its folder (dep_dir); embed.sh writes its source into the store, keyed by the file's bytes, in place of a checkout's build folder; the font compiled by vendor.sh like the other third-party code
 - 2026-12-09 CI 48222942579 (bvbahr/mork) green on the merge at 127352b: the floor's peak 1363 KiB of 2048 (linux and asan); the suite but its drawn steps 93 s of CI's 105 s, the whole suite 134 s (the 120 s budget is the build host's)
+- 2026-12-09 Fable review of the merge: embed.sh's entries are folders put by store_put, the file's name in its key; dep_paths is the one reader of a pin's paths (dep_dir, deps.sh); ci.yml's store comment names the embedded sources; D-25NN's ref to embed.sh left to Harvest

@@ -67,12 +67,12 @@ jobs:
         with:
           path: ${{ env.MORK_BUILD }}/*/fixtures
           key: actor-fixtures-${{ env.FIXTURES_KEY }}
-      # The pinned third-party sources, their objects and Luau's analyzer, about three minutes to
-      # build on a runner, come from the store scripts/env.sh describes. Each of its folders is keyed
-      # by all it is made from, so a restored store is correct whatever this key says; the key only
-      # starts a new, empty store when what the outputs are made from may have changed: the pins, the
-      # scripts that build them and the compilers' versions. It has no restore-keys, so a store never
-      # grows past one key's outputs.
+      # The pinned third-party sources, the files embedded as C sources, their objects and Luau's
+      # analyzer, about three minutes to build on a runner, come from the store scripts/env.sh
+      # describes. Each of its folders is keyed by all it is made from, so a restored store is
+      # correct whatever this key says; the key only starts a new, empty store when what the outputs
+      # are made from may have changed: the pins, the scripts that build them and the compilers'
+      # versions. It has no restore-keys, so a store never grows past one key's outputs.
       - name: Key the third-party store
         run: |
           compilers=$(mise exec -- sh -c 'zig version && cmake --version && gcc --version && g++ --version && c++ --version')

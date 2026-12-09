@@ -52,13 +52,16 @@ dep_pin() {
     [ -n "$dep_commit" ] || { echo "deps: client/deps.pin names no $1" >&2; return 1; }
     echo "$dep_commit"
 }
+# dep_paths <name>: the paths a pin names after its commit, one space apart, or nothing for a whole
+# repository; the one reading of them, for the folder's name and the sparse fetch alike.
+dep_paths() { awk -v name="$1" '$1 == name { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$here/client/deps.pin"; }
 dep_dir() {
     dep_commit=$(dep_pin "$1") || return 1
-    dep_paths=$(awk -v name="$1" '$1 == name { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$here/client/deps.pin")
-    if [ -z "$dep_paths" ]; then
+    dep_named=$(dep_paths "$1")
+    if [ -z "$dep_named" ]; then
         echo "$third_party/deps/$1-$dep_commit"
     else
-        echo "$third_party/deps/$1-$dep_commit-$(printf '%s\n' "$dep_paths" | store_key)"
+        echo "$third_party/deps/$1-$dep_commit-$(printf '%s\n' "$dep_named" | store_key)"
     fi
 }
 
