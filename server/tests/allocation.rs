@@ -189,7 +189,9 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> Span {
 fn stand_still(server: &Server, client: &mut ScriptedClient) {
     let now = server.stats().last_tick();
     client.stand_until("the player to stand still", |view| {
-        view.last_server_tick >= now && view.player.grounded != 0 && view.player.velocity == [0.0; 3]
+        view.last_server_tick >= now
+            && view.player.grounded != 0
+            && view.player.velocity.iter().all(|&speed| speed == 0.0)
     });
     wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
     let now = server.stats().last_tick();

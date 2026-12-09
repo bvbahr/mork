@@ -62,3 +62,4 @@ CI on task/steady-ticks-flake, then the lead's review and merge.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 CI 48226541534 failed at Check: clippy's float_cmp on comparing the velocity array to zeros; compared per component instead
