@@ -180,3 +180,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: ticks-given merged and closed; merge 1 of 3 since review 12 (running at 29d29bb)
 - 2026-12-09 drive: overarching review 12 at 29d29bb (pi, Fable-verified): records fixed (D-WOOM, D-WBK5, D-4CXQ, L-A7M3, L-DWIW, B-2FX4, B-JJEY), backlog B-VM2A6U3LG2G2JISN and B-IOGYWWEW6LCSOPLY, notes on B-JBYT and B-BCBM, sheet drive-calls/2026-12-09-overarching-12 (D-WBK5's rank, a frame's stall); report review-overarching-2026-12-09g.md
 - 2026-12-09 drive: protocol-digest merged and closed (the wire's identity is PROTOCOL_DIGEST, D-4Y4EBIKXBMFBDA77); merge 2 of 3 since review 12
+- 2026-12-09 drive: analyzer-key merged and closed; merge 3 of 3 since review 12 at 29d29bb: overarching review 13 due
