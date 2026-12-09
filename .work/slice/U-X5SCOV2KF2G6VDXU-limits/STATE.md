@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-09
 success_criteria:
-  - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, bench.sh, bundle.sh and stamp.sh rather than adding a second way'
+  - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, bench.sh, bundle.sh and tools/harness through scripts/env.sh#harness rather than adding a second way'
   - The fixtures run from a bundle on the reference machine (mise run deploy) and on a machine the owner runs by hand, each producing the report with its stamp (D-RD4M4XKIL3AKTVZI)
   - A first report from the reference machine and one from the owner's machine, side by side
 ---
@@ -25,7 +25,7 @@ Plan: the trial instruments are merged; after task/harness-language's step 1, ta
 ## Context & constraints
 - Uses deploy's locks and the `power` stamp part (task/reference-machine, merged). The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
 - Two units in sequence: task/trial-instruments merges before harness-language step 1 starts (it touches frames.sh, env.sh and bundle-run.sh, which step 1 waits on); task/trial-driver, harness code, goes in harness-language's crate after step 1.
-- Measurement rules reused, not re-implemented: the stamp, budget.sh's quiet, wait, measured and powersave rules, frames_run's gates; each number has one home (DESIGN.md, One home per number).
+- Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 
 ## Next

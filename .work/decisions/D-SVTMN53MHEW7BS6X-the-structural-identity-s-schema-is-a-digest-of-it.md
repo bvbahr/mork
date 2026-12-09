@@ -8,6 +8,8 @@ refs:
   - core/src/identity.rs#STRUCTURAL_SCHEMA_DIGEST
   - core/src/identity.rs#STRUCTURAL_SOURCES
   - core/src/world/hash.rs#source_digest
+  - core/src/content/mod.rs#Structural
+  - test-support/src/sources.rs#agree
 ---
 
 # D-SVTMN53MHEW7BS6X The structural identity's schema is a digest of its source, not a hand counter
@@ -18,7 +20,7 @@ The structural identity's schema was STRUCTURAL_SCHEMA, a hand counter with no p
 ## Decision
 - STRUCTURAL_SCHEMA_DIGEST is the FNV-1a source digest of the files listed once in STRUCTURAL_SOURCES (identity.rs, world/hash.rs and content/{actors,assets,blocks,worldgen}.rs), folded by the compiler with world::hash::source_digest, the fold PROTOCOL_DIGEST uses. It is fed first into the structural identity.
 - Every byte but carriage returns counts, comments included.
-- A test requires every file that names `feed_structural`, but the test's own, to be a listed source. No golden pin backs it, unlike the wire: every `impl Identified` destructures its type without `..`, so a field change is forced into a listed file, and a change of meaning made elsewhere changes the values fed, not the hashing.
+- Its source test (`the_structural_sources_are_this_file_the_hash_and_every_structural_feed`) reads the core's files as Rust (`mork_test_support::sources::agree`) and requires `STRUCTURAL_SOURCES` to be exactly `identity.rs`, `world/hash.rs` and every file with an `impl Structural` in compiled code. `identity.rs` feeds `SharedContent` whole; `dolls.rs` is not a structural source (not `Structural`). No golden pin backs it, unlike the wire: every `impl Identified` destructures its type without `..`, so a field change is forced into a listed file, and a change of meaning made elsewhere changes the values fed, not the hashing.
 
 ## Why
 A derived value cannot collide by merge order (L-QX5IJODVWULNBLJC), needs no step at merge, and keeps one way across mork's identities (D-MCHY5XMDLE43RFHO, D-4Y4EBIKXBMFBDA77). A pin of a fixture's identity would keep a counter that re-pinning alone passes.

@@ -29,9 +29,9 @@ Changes:
   the tick, the client's build block and crowd kind, the UI script, the client-server subscription rule).
   `WorldContent` goes; its users (tests' `test_world`, `server/src/block.rs`) take `SharedContent`.
 - `core/src/content/dolls.rs`: `DollsContent` is `Identified` (not `Structural`), a field of `SharedContent`.
-- `core/src/identity.rs`: `MorkContentIdentity::of(&SharedContent)`, destructured without `..`; the source tests:
-  every `Identified` type a field of `SharedContent` and every `Local` one of `ServerLocal` or `ClientLocal`; no
-  `::parse(` of an `Identified` type outside `shared.rs` and tests; D-SVTM's test keyed on `impl Structural for`.
+- `core/src/identity.rs`: `MorkContentIdentity::of(&SharedContent)`, destructured without `..`; D-SVTM's test keyed
+  on `impl Structural for`. (As built: load membership and the private shared parse are held by the type system,
+  `Content::Kind`, `InLoad` and `shared.rs`'s private `parse`, not by source tests; DESIGN.md part 1.)
 - `core/src/protocol.rs`: `PROTOCOL_SOURCES` gains `content/shared.rs`, `identity.rs` and every `Identified`
   type's source; a source test holds that every file with `impl Identified for` or `impl Structural for` is one.
 - `core/src/announcement.rs`: `of_this_build(&SharedContent)`.
@@ -136,9 +136,9 @@ fetched entry (verification, footprint, load); measured on the reference machine
 - Criterion 1 (refetch and refusal): task 5's scenario tests, named in Evidence with the CI run.
 - Criterion 2 (everything shared in the block, no net heap): task 3's footprint and allocation tests, and
   `MorkConfig`'s and `MorkSettings`' fields in the generated header.
-- Criterion 3 (one load, by construction): task 1's source tests (which also refuse `::parse(` of an `Identified`
-  type outside `content/shared.rs`) and `validate_folder`'s callers; a grep for `::load(` or `::parse(` of an
-  `Identified` type outside `SharedContent` finds none.
+- Criterion 3 (one load, by construction): task 1's `compile_fail` doc tests (a file of no kind, of no load's
+  field, of both) and `shared.rs`'s private `parse`, which leaves no other code a way to parse a shared file; and
+  `validate_folder`'s callers.
 - Criterion 4 (doll coverage at one stage, a role map validated once): task 1's `Manifest::kinds` and `RoleMap`
   tests; a grep for `.validate()` on a role map or dolls outside parse finds none.
 - Criterion 5 (sorted set, digests in the identity, reorder): task 2's tests.
