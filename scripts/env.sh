@@ -35,7 +35,9 @@ if [ -d "$out" ]; then
 fi
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
-run_dir=$out/run
+# Where a run writes its logs and stamp; a trial's driver gives each rung run a folder of its own
+# under the trial's (`harness trial run`, trial.sh).
+run_dir=${MORK_RUN_DIR:-$out/run}
 # The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
 # The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content

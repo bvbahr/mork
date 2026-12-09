@@ -165,7 +165,7 @@ pub fn process_ticks(pid: u32) -> Option<u64> {
 }
 
 /// The process's parent, from the field after the state.
-fn parent(pid: u32) -> Option<u32> {
+pub fn parent(pid: u32) -> Option<u32> {
     process_stat(pid)?.1.get(1)?.parse().ok()
 }
 

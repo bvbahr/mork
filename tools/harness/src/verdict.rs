@@ -134,6 +134,16 @@ fn why_void(file: &Path, limit: f64, measured: Measured, out: &mut dyn Write) ->
     Ok(why)
 }
 
+/// Whether a run whose stamp has ended counts by the void rule alone, with none of a run's own reasons
+/// (`why_void`, by the limit in `TEST_OTHERS_PERCENT` and the lock in `MORK_MEASURE_LOCK`, as
+/// `run_verdict` judges): what a trial asks of a view rung run that is void only because its window
+/// never opened (trial/rung.rs).
+pub fn counts(file: &Path, out: &mut dyn Write) -> Result<bool, Exit> {
+    let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
+    let measured = if lock::measured(&lock) { Measured::Yes } else { Measured::No };
+    Ok(why_void(file, setting("TEST_OTHERS_PERCENT")?, measured, out)?.is_empty())
+}
+
 /// Whether a run of bundle-run.sh's measures: the gate's one answer (budget.sh's
 /// `budget_run_measures`, from bundle-run.sh's lists and the run's environment), which decides whether
 /// it waits for a quiet host, is judged void, and has its logs held to its stamp.

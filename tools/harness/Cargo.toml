@@ -10,8 +10,11 @@ workspace = true
 # Nothing of the workspace, and nothing that reads the build id (core/build.rs): in a checkout the
 # harness runs before build.sh has built anything, as a dev tool through `cargo run -p` (env.sh's
 # `harness`), and build.sh asks it for the very identity it compiles into the core. A workspace
-# dependency here is a review finding. Its one external crate is already in the lockfile, with the
-# features the workspace builds it with, so no second copy is compiled.
+# dependency here is a review finding. Its external crates are already in the lockfile, with the
+# features the workspace builds them with, so no second copy is compiled.
 [dependencies]
 # The flock on the shell's lock descriptor and the system's clock rate and thread count (sys.rs).
 libc = "0.2"
+# The trial driver's plan and report, trials.json and report.json (trial/), read and written as
+# values, without derive: tools/assets builds it so.
+serde_json = "1"

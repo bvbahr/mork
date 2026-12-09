@@ -1,5 +1,6 @@
 //! The calls std does not offer, made through the system's C interface: a flock on a descriptor the
-//! harness inherits from the script that runs it, and two of the system's configuration values.
+//! harness inherits from the script that runs it, three of the system's configuration values, and the
+//! signal that ends a trial's rung run where it passes its memory cap (trial/rung.rs).
 //! std's own file locks take a `File` the harness opened, and a lock on a description of its own
 //! would end with the harness; the measurement lock must outlive it, held by the script (lock.rs).
 
@@ -55,4 +56,17 @@ pub fn ticks_per_second() -> Result<u64, Exit> {
 /// The online threads, which `/proc/stat`'s machine-wide CPU time counts (`getconf _NPROCESSORS_ONLN`).
 pub fn online_threads() -> Result<u64, Exit> {
     sysconf(libc::_SC_NPROCESSORS_ONLN, "online threads")
+}
+
+/// The bytes of a page, which `/proc`'s resident sizes count in (`getconf PAGESIZE`).
+pub fn page_size() -> Result<u64, Exit> {
+    sysconf(libc::_SC_PAGESIZE, "page size")
+}
+
+/// Asks the process to end (SIGTERM); one that has already ended is not an error.
+pub fn terminate(pid: u32) {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
+    // SAFETY: kill reads a process number and a signal and touches no memory of this process's; a
+    // process that is gone fails with ESRCH, which is what ending it wanted.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
 }

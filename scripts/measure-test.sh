@@ -11,7 +11,8 @@
 # the wait (budget_lock_exclusive); that the gate hands the harness
 # bundle-run.sh's answer each time, so a run taken out of its measurements changes both its wait for
 # the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer the run
-# wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not.
+# wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not; and that a trial is the
+# measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -214,6 +215,17 @@ measures yes shot :0 ""
 measures no shot "" 1
 measures no client-test "" ""
 measures unknown frames :0 ""
+# A trial is the measurement its rung runs are: the drawn trials draw, the players trial does not.
+measures yes trial-view :0 ""
+measures no trial-view "" 1
+measures no trial-actors "" 1
+measures yes trial-players "" 1
+
+# A trial's driver gives each rung run a folder of its own (MORK_RUN_DIR), where the run's logs and
+# stamp go in place of the checkout's run folder (env.sh's run_dir).
+# shellcheck disable=SC2016 # that shell expands the arguments
+MORK_RUN_DIR=$work/rung bash -euc '. "$1/scripts/env.sh"; [ "$run_dir" = "$2" ]' "$here/scripts/run-dir" "$here" "$work/rung" \
+    || { echo "measure-test: MORK_RUN_DIR does not move a run's folder" >&2; failed=1; }
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
 # exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.

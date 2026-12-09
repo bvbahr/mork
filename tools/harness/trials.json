@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "memory_cap_percent": 80,
+  "budgets": [
+    { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "frame.p99", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "pump.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "actors-pump.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "actors-script.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "draw.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "ui.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "ui-script.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "terrain-upload.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "actors.gpu-share", "limit_us": 4000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "resident", "limit_bytes": 2147483648, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "gpu-memory", "limit_bytes": 1073741824, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A" }
+  ],
+  "trials": {
+    "actors": {
+      "rungs": [64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096],
+      "limits": {
+        "actors.gpu-share": ["actors.gpu-share"],
+        "frame": ["gpu.p99", "frame.p99", "pump.p99", "actors-pump.p99", "actors-script.p99", "draw.p99", "ui.p99",
+                  "ui-script.p99", "terrain-upload.p99", "resident", "gpu-memory"]
+      }
+    },
+    "view": {
+      "rungs": [32, 48, 64, 96, 128, 160, 192, 224, 256],
+      "limits": {
+        "frame": ["gpu.p99", "frame.p99", "pump.p99", "draw.p99", "ui.p99", "ui-script.p99", "terrain-upload.p99",
+                  "resident", "gpu-memory", "join"]
+      }
+    },
+    "players": {
+      "rungs": [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64],
+      "limits": { "server": "scenario" }
+    }
+  }
+}

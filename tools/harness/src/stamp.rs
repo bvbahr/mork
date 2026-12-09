@@ -64,6 +64,11 @@ fn value<'a>(text: &'a str, part: &str) -> Option<&'a str> {
     })
 }
 
+/// Every part the stamp's text holds, in the stamp's order, each with its value.
+pub fn parts(text: &str) -> Vec<(&'static str, &str)> {
+    PARTS.iter().filter_map(|part| Some((*part, value(text, part)?))).collect()
+}
+
 /// The first line that names the part, whole.
 fn line<'a>(text: &'a str, part: &str) -> &'a str {
     text.lines().find(|line| line.split_once(' ').is_some_and(|(name, _)| name == part)).unwrap_or("")
