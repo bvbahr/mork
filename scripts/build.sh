@@ -141,14 +141,14 @@ font=$(dep_dir intel-one-mono)/fonts/intel-one-mono-ttf
 font_source=$("$here/scripts/embed.sh" "$font/IntelOneMono-Regular.ttf" ui_font_ttf)
 luau_config=$here/client/vendor/luau_config.h
 # shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
-vendor_objects="$("$here/scripts/vendor.sh" "$variant" luau "$(dep_pin luau) $(cksum < "$luau_config")" \
+vendor_objects="$("$here/scripts/vendor.sh" "$variant" luau "$(dep_identity luau) $(cksum < "$luau_config")" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize -include $luau_config $luau_includes" $luau_sources)
-$("$here/scripts/vendor.sh" "$variant" imgui "$(dep_pin dcimgui)" \
+$("$here/scripts/vendor.sh" "$variant" imgui "$(dep_identity dcimgui)" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
     "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
     "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
-$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)
-$("$here/scripts/vendor.sh" "$variant" font "$(dep_pin intel-one-mono)" "$cc -std=c23 -w $opt" "$font_source")"
+$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_identity tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)
+$("$here/scripts/vendor.sh" "$variant" font "$(dep_identity intel-one-mono)" "$cc -std=c23 -w $opt" "$font_source")"
 # Its licence asks to travel with it: beside the binaries that carry it.
 cp "$font/OFL.txt" "$dir/IntelOneMono-OFL.txt"
 # Third-party headers are system headers to the strict warnings.
