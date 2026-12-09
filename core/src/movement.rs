@@ -524,7 +524,7 @@ mod tests {
         // The door is the voxel either side of the middle of the wall facing -z.
         let metres = |voxels: i32| f64::from(voxels) * f64::from(VOXEL_METRES);
         let start = [
-            metres((building.min_x + building.max_x) / 2),
+            metres(building.min_x.midpoint(building.max_x)),
             metres(building.base + 1) + f64::from(SKIN),
             metres(building.min_z - 2),
         ];

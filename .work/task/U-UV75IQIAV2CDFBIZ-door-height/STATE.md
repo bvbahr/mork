@@ -59,3 +59,4 @@ CI on task/door-height; then the lead's review and merge.
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 door height a shape number, 4 voxels; WORLDGEN_VERSION 2; the pin's box moved onto a building's door
 - 2026-12-09 CI 48225134523 failed check: the walk test used floats in the world module; moved to movement's tests
+- 2026-12-09 CI 48226098994 failed clippy manual_midpoint in the walk test; i32::midpoint
