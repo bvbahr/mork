@@ -57,3 +57,4 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
 - 2026-12-09 CI 48209368737 green; shots looked at; the floor kept at 4096
 - 2026-12-09 Fable review: the glyph set is fixed and baked before the first frame, so no script grows the atlas; ImGui's own fonts compiled out; ui-test.sh shows the floor's peak on success; deps.sh keeps a checkout until its replacement is whole and takes old whole-repo checkouts; embed.sh writes under a per-process name
 - 2026-12-09 CI 48214697718 green: the floor's peak 1363 KiB; MIN_UI_DRAW_HEAP_KIB set to 2048
+- 2026-12-09 CI 48217380739 green at 0ef901e: the floor test holds at 2048 KiB (peak 1363, linux and asan); the suite took 124 s of the 120 s it is held to on rob1
