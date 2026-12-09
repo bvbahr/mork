@@ -174,6 +174,11 @@ pub(crate) mod tests_support {
         WorldContent::load(&base()).expect("the base world content loads")
     }
 
+    /// The habitus of the base set's player.
+    pub fn base_habitus() -> MorkHabitus {
+        ActorsContent::load(&base()).expect("the base actors load").player_habitus()
+    }
+
     pub fn base_blocks() -> MorkBlockTable {
         base_world().table()
     }

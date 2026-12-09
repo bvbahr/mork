@@ -87,8 +87,8 @@ impl Identified for WorldgenContent {
         let Self { roles, shape } = self;
         roles.single().iter().for_each(|(_, name)| into.text(name));
         into.texts(roles.walls.iter().map(String::as_str));
-        let MorkShape { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation } = *shape;
-        for number in [overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation] {
+        let MorkShape { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height } = *shape;
+        for number in [overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height] {
             into.u32(number.cast_unsigned());
         }
     }
@@ -146,6 +146,9 @@ mod tests {
         }
         let low = WorldgenContent { shape: MorkShape { storey: 6, ..base.shape }, ..base.clone() };
         assert!(low.validate().is_err(), "a storey too low for its windows and lamp");
+        let through =
+            WorldgenContent { shape: MorkShape { door_height: base.shape.storey, ..base.shape }, ..base.clone() };
+        assert!(through.validate().is_err(), "a door through the ground floor's ceiling");
         let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..base.shape }, ..base };
         assert!(open.validate().is_err());
     }

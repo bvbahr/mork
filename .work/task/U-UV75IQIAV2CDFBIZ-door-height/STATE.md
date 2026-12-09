@@ -37,9 +37,13 @@ Generated doors are three voxels (1.5 m), under the 1.8 m player box, so no play
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on task/door-height; then the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Doors 4 voxels, from content: `MorkShape::door_height` (core/src/world/worldgen.rs), 4 in both content packs that carry a shape (mork.deadvox.site-generation, mork.test); the carve reads `1..=door_height`, no literal. Validated to `1..=storey - 1` (under the ground floor's ceiling; the 7-voxel least storey holds a 4-voxel door), tested in `every_role_names_a_block_and_every_shape_is_bounded`; fed to the structural identity.
+- Player box: `the_player_walks_through_a_generated_door` walks the base player (1.8 m, radius 0.3) a second at the base set's generated door: wholly past the wall at 4 voxels, stopped at the wall at 3. Local targeted run: 5 worldgen tests ok, mork-core lib 222 ok.
+- Version and pin: WORLDGEN_VERSION 1 → 2. The old pin's box held no building (plot 0 0 has none with seed 0x5eed), so the door change left its hash unmoved; the box is now around the first plot's building's door at seed 5, pinned (2, 12_492_253_861_653_831_957), and a door of 3 moves it (checked locally). Saves: none is written yet; the handshake declines a peer of another worldgen version, and the structural identity, which a save is to record (D-D6P6OYIFXHKOTV7Z), moves with the shape.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,7 +52,9 @@ Generated doors are three voxels (1.5 m), under the 1.8 m player box, so no play
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: the worldgen pin claimed to span the first plot's building, but with its seed that plot had none, so no building rule was pinned; a pin's coverage holds only once a change it should catch is seen to move it.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 door height a shape number, 4 voxels; WORLDGEN_VERSION 2; the pin's box moved onto a building's door
