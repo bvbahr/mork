@@ -1745,12 +1745,14 @@ mod dig {
 
 /// The mesh job alone, over a fixed set of chunks: what a worker does for one chunk at the finest
 /// level (`workers::mesh_chunk`: begin, lay the 27 neighbours from their slots, look for faces,
-/// flood, mesh), timed over the same neighbourhoods on every run, every chunk generated and stored
-/// before the clock runs. A frame run's mesh-job timing is over the jobs its streaming set off,
-/// whose number and order load moves; this job set is the build's and the content's alone, so it is
+/// flood, mesh), all 27 present, and without the store into the session's mesh pages, which needs a
+/// session. It is timed over the same neighbourhoods on every run, every chunk generated and stored
+/// before the clock runs, and on the thread's CPU, as a worker's job is (`thread_cpu`). A frame
+/// run's mesh-job timing is over the jobs its streaming set off, whose number and order load moves; this job set is the build's and the content's alone, so it is
 /// what an A/B of the mesh job's code compares. One run a process, by name through
 /// `scripts/world.sh`: `--ignored --exact mesh_job::bench`.
 mod mesh_job {
+    use mork_core::thread_cpu;
     use mork_core::world::VoxelWidth;
     use mork_core::world::chunk::air;
     use mork_core::world::coords::SHIFT;
@@ -1769,7 +1771,7 @@ mod mesh_job {
     /// the air above, as a view distance holds them.
     const BELOW: i32 = 3;
     const ABOVE: i32 = 2;
-    /// Each neighbourhood is meshed this many times, the first pass warming what the others time.
+    /// Each neighbourhood is meshed this many times, the first pass faulting the scratch in, untimed.
     const PASSES: usize = 5;
 
     #[test]
@@ -1821,7 +1823,7 @@ mod mesh_job {
                 });
                 let sources: [&[u8]; NEIGHBOURS] =
                     std::array::from_fn(|n| slots[&offset(centre, neighbour_offset(n))].as_slice());
-                let started = Instant::now();
+                let started = thread_cpu::used();
                 volume.begin(centre, columns);
                 for (n, source) in sources.into_iter().enumerate() {
                     volume.lay(n, width.blocks(source), &table);
@@ -1832,7 +1834,7 @@ mod mesh_job {
                     volume.flood(&table);
                     mesher.mesh(&volume, &mut quads);
                 }
-                let took = started.elapsed();
+                let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
                 std::hint::black_box(&quads);
                 if pass == 0 {
                     faced += usize::from(has_faces);
@@ -1844,26 +1846,25 @@ mod mesh_job {
             }
         }
         let mean = all.iter().sum::<Duration>() / u32::try_from(all.len()).expect("a count of jobs");
+        for timings in [&mut all, &mut with_faces, &mut empty] {
+            timings.sort_unstable();
+        }
+        let p50 = |sorted: &[Duration]| support::percentile(sorted, 0.5).as_micros();
         println!(
-            "mesh-job bench: {} jobs a pass, {faced} with faces, {quad_count} quads, {} passes timed; all p50 {} p99 \
-             {} mean {} us; with faces p50 {} us; empty p50 {} us",
+            "mesh-job bench [{}]: {} jobs a pass, {faced} with faces, {quad_count} quads, {} passes timed; all p50 {} \
+             p99 {} mean {} us; with faces p50 {} us; empty p50 {} us",
+            thread_cpu::CLOCK,
             centres.len(),
             PASSES - 1,
-            percentile(&mut all, 50),
-            percentile(&mut all, 99),
+            p50(&all),
+            support::percentile(&all, 0.99).as_micros(),
             mean.as_micros(),
-            percentile(&mut with_faces, 50),
-            percentile(&mut empty, 50)
+            p50(&with_faces),
+            p50(&empty)
         );
     }
 
     fn offset(pos: ChunkPos, [dx, dy, dz]: [i32; 3]) -> ChunkPos {
         ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)
-    }
-
-    /// The `p`th percentile of the timings, in microseconds; 0 for none.
-    fn percentile(timings: &mut [Duration], p: usize) -> u128 {
-        timings.sort_unstable();
-        timings.get(timings.len().saturating_sub(1) * p / 100).map_or(0, Duration::as_micros)
     }
 }
