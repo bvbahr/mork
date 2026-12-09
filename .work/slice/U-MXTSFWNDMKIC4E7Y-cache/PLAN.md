@@ -7,7 +7,7 @@ changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
 ## Steps
 
-Owner gates: task 4 (content-cache) waits on the owner's content-reach answer and task 5 (content-fetch) on asset-source, both on /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-09-cache.ask.json; neither starts before its answer. Tasks 1-3 wait on no call.
+Owner gates: answered 2026-12-09 on drive-calls/2026-12-09-cache.ask.json: asset-source own-install ("KISS for now; a feature to streamline it may come later") and content-reach per-server. Tasks 4 and 5 are free of the owner; under the tandem drive (CLAUDE.local.md) they run in the depth slot, pulled by the milestone's handshake criterion.
 - [ ] The owner answers DESIGN.md's calls asset-source and content-reach (sheet `drive-calls/2026-12-09-cache.ask.json`); a review of DESIGN.md after the answers are folded in
 - [x] 1. one-load
 - [x] 2. asset-packs

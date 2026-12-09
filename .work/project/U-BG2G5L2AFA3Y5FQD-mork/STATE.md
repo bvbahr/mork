@@ -238,3 +238,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: owner asked whether the focus is too narrow; tandem plan (frontier and depth slots, tracers of full quality, direction reviews) reviewed by pi and put on drive-calls/2026-12-09-tandem.ask.json
 - 2026-12-09 owner answered drive-calls/2026-12-09-tandem: frontier and depth slots, pull rule, direction reviews after each tracer's play, one sheet per pass (CLAUDE.local.md's Drive); drift reviews stay every third merge; frontier order in shared-world's PLAN.md
 - 2026-12-09 drive: owner answered the queue sheet (keep 16,384; task/queue-variants closed) and the declines sheet (texts applied; D-WKXBE4UQWRSC7MZS; B-UOVBSSBHBHYQDJST); parallel set to 1
+- 2026-12-09 owner answered the cache sheet (own-install, per-server; slice/cache's tasks 4 and 5 freed) and the text-backing sheet (all as built; the look's settings from content whole: B-DKKLK4KZJUO7GTXH)
