@@ -65,6 +65,11 @@ const PROTOCOL_SOURCES: [&[u8]; 4] = [
     include_bytes!("world/hash.rs"),
     include_bytes!("world/sky.rs"),
 ];
+
+/// Which layout of `Hello`, `Declined` and the start of `Announce` this core speaks (the module's
+/// doc says why it is not the digest). A hand counter, as it must stay put while the rest of the
+/// protocol changes: raise it with every change of that layout, and so with the value
+/// `the_layout_a_peer_of_another_protocol_must_read_is_pinned_by_the_alpn` pins beside it.
 pub const ALPN: &[u8] = b"mork/handshake2";
 
 /// An announcement on the wire: the build id, the protocol digest, two versions and counts, the
@@ -1418,19 +1423,35 @@ mod tests {
     }
 
     /// What a peer of any protocol must still read, so that it can be told no or say which protocol
-    /// it meets: a change here is a change to the ALPN, in this test and in `ALPN`.
+    /// it meets, folded into one value pinned on one line with `ALPN`, as
+    /// `worldgen_is_pinned_across_builds` pins `WORLDGEN_VERSION`. A change to that layout, wherever
+    /// it is made, fails here until the ALPN moves with the value. Two branches that move the ALPN
+    /// to the same name for different layouts both edit that line, so they meet in a git conflict
+    /// rather than a clean merge (L-QX5IJODVWULNBLJC); the merged layout is one neither branch had,
+    /// so it takes a name past both.
     #[test]
     fn the_layout_a_peer_of_another_protocol_must_read_is_pinned_by_the_alpn() {
-        assert_eq!(ALPN, b"mork/handshake2");
-        // The widths of the fields the announcement is made of: a change moves every byte after it.
-        assert_eq!((MORK_BUILD_ID_BYTES, MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS), (20, 33, 8));
-        assert_eq!(Message::Hello { protocol_digest: 0x0807_0605_0403_0201 }.encode(), [1, 1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(Message::Declined { reason: Decline::StructuralContent }.encode(), [10, 3]);
-        let announce = announce(&announcement()).encode();
-        let mut prefix = vec![11];
-        prefix.extend_from_slice(&announcement().build_id);
-        prefix.extend_from_slice(&PROTOCOL_DIGEST.to_le_bytes());
-        assert_eq!(announce[..prefix.len()], prefix[..]);
+        // A digest whose every byte differs, so that the order of its bytes is pinned too; the
+        // build's own digest moves with every edit of this file, which is not what this pins.
+        let protocol_digest = 0x0807_0605_0403_0201;
+        let hello = Message::Hello { protocol_digest }.encode();
+        // The one decline a peer of another protocol is sent, before any announcement.
+        let declined = Message::Declined { reason: Decline::ProtocolDigest }.encode();
+        // The start of an announcement: its tag, its build id and its protocol digest.
+        let start = 1 + MORK_BUILD_ID_BYTES + 8;
+        let announced = announce(&MorkAnnouncement { protocol_digest, ..announcement() }).encode();
+        // Each part's length before its bytes, so that no part can shift into the next alike.
+        let parts = [&hello[..], &declined[..], &announced[..start]];
+        let bytes = parts.into_iter().flat_map(|part| {
+            let len = u64::try_from(part.len()).expect("a message's length").to_le_bytes();
+            len.into_iter().chain(part.iter().copied())
+        });
+        let pinned = bytes.fold(OFFSET_BASIS, fnv1a_step);
+        assert_eq!(
+            (ALPN, pinned),
+            (&b"mork/handshake2"[..], 8_680_647_117_607_154_077),
+            "the handshake changed: move the ALPN with the pin"
+        );
     }
 
     /// Every byte of every sample, folded into one pinned value. The samples hold every tag, at its
