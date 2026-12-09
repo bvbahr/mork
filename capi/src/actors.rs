@@ -20,7 +20,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent};
+use mork_core::content::SharedContent;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
 use mork_core::protocol::ActorWire;
@@ -41,18 +41,16 @@ const _: () = assert!(MORK_MAX_ACTOR_KINDS as usize == mork_core::content::MAX_A
 #[allow(clippy::float_cmp)] // the same literal, restated
 const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
 
-/// The kinds' files under the unpacked assets, each kind's model looked up in the release's manifest
+/// The kinds' files under the unpacked assets, each kind of `shared` looked up in the release's manifest
 /// beside them.
-fn kind_files(content_dir: &Path, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
-    let actors = ActorsContent::load(content_dir).map_err(|error| error.to_string())?;
-    let assets = AssetsContent::load(content_dir).map_err(|error| error.to_string())?;
-    let dolls = DollsContent::load(content_dir).map_err(|error| error.to_string())?;
-    Manifest::load(assets_dir)?.kind_files(assets_dir, &actors, &assets, &dolls)
+fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
+    Manifest::load(assets_dir)?.kind_files(assets_dir, shared)
 }
 
 /// The bytes the content block must have for the content and assets as they are now.
 pub fn content_footprint(content_dir: &Path, assets_dir: &Path) -> Result<usize, String> {
-    Rigs::footprint(&kind_files(content_dir, assets_dir)?).map_err(|error| error.to_string())
+    let shared = SharedContent::load(content_dir).map_err(|error| error.to_string())?;
+    Rigs::footprint(&kind_files(&shared, assets_dir)?).map_err(|error| error.to_string())
 }
 
 impl From<ActorError> for MorkResult {
@@ -111,10 +109,9 @@ impl Actors {
         if self.content.is_some() {
             return Err((MorkResult::BadState, "content is already loaded".into()));
         }
-        let identity = MorkAnnouncement::of_this_build(content_dir)
-            .map_err(|error| (MorkResult::BadContent, error.to_string()))?
-            .content;
-        let files = kind_files(content_dir, assets_dir).map_err(|why| (MorkResult::BadContent, why))?;
+        let shared = SharedContent::load(content_dir).map_err(|error| (MorkResult::BadContent, error.to_string()))?;
+        let identity = MorkContentIdentity::of(&shared);
+        let files = kind_files(&shared, assets_dir).map_err(|why| (MorkResult::BadContent, why))?;
         // SAFETY: from the caller; the block outlives the rigs, which are dropped before it is given back.
         let arena = unsafe { Arena::fill(block, len) }
             .ok_or_else(|| (MorkResult::BadBlock, "the block is null or misaligned".into()))?;

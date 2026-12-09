@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 use super::{
-    Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, STEP_REACH_CHUNKS, between, chunks_in_reach,
+    Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, STEP_REACH_CHUNKS, between, chunks_in_reach,
     columns_lighting, reach_chunks, within,
 };
 use crate::protocol::MAX_DIGESTS;
@@ -265,7 +265,7 @@ pub struct ServerContent {
 
 impl Content for ServerContent {
     const FILE: &'static str = "server.json";
-    type Scope = Local;
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
@@ -335,6 +335,7 @@ impl Content for ServerContent {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Local;
     use super::super::tests_support::base;
     use super::*;
     use crate::world::coords::CHUNK_EDGE_METRES;

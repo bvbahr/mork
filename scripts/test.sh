@@ -128,6 +128,8 @@ harness stamp begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet
 # Ended as the suite's is: a governor or power line that changed is recorded, and fails nothing here.
 harness stamp-end "$run_dir/rust-tests.stamp" $$ 0 || exit $?
+# nextest runs no doc tests; these are the code that must not compile (`content::Content`'s).
+step "rust doc tests" cargo test --doc --workspace --quiet
 step "client linux" scripts/client-test.sh linux
 step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh

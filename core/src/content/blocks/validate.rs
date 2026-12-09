@@ -1,10 +1,10 @@
 use super::BlocksContent;
-use crate::content::{Content, PeerShared, between, validate_entry_key};
+use crate::content::{Content, SharedFile, between, validate_entry_key};
 use crate::world::block::{MORK_BLOCK_KINDS, MorkBlock};
 
 impl Content for BlocksContent {
     const FILE: &'static str = "blocks.json";
-    type Scope = PeerShared;
+    type Kind = SharedFile;
 
     fn validate(&self) -> Result<(), String> {
         self.blocks.keys().try_for_each(|name| validate_entry_key("block", name))?;

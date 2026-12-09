@@ -5,14 +5,14 @@
 
 mod support;
 
-use mork_core::announcement::MorkAnnouncement;
+use mork_core::content::SharedContent;
 use mork_core::identity::MorkContentIdentity;
 use mork_test_support::Scratch;
 
 /// The identities of the test set with `changes` laid over it.
 fn identities(scratch: &Scratch, name: &str, changes: &str) -> MorkContentIdentity {
     let folder = support::overlaid(scratch.path(), name, changes).unwrap_or_else(|why| panic!("{name}: {why}"));
-    MorkAnnouncement::of_this_build(&folder).unwrap_or_else(|why| panic!("{name}: {why}")).content
+    MorkContentIdentity::of(&SharedContent::load(&folder).unwrap_or_else(|why| panic!("{name}: {why}")))
 }
 
 #[test]

@@ -1,3 +1,7 @@
+use std::path::Path;
+
+use mork_test_support::sources::{agree, rust_files};
+
 use super::*;
 
 #[test]
@@ -30,34 +34,12 @@ fn a_changed_structural_declaration_changes_the_schema_digest() {
     assert_eq!(source_digest(&texts), STRUCTURAL_SCHEMA_DIGEST);
 }
 
-/// A structural feed in a file the sources do not list would feed the structural identity from
-/// source its digest does not cover.
+/// The structural identity is fed from no source its digest does not cover: the sources are this
+/// file, which composes it, the FNV-1a it is built from, and every file with a structural feed.
+/// (Which content is shared and read by the one load the compiler holds: `content::Content`.)
 #[test]
-fn every_structural_feed_is_in_the_structural_sources() {
-    fn files(folder: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(folder).expect("the source folder reads") {
-            let path = entry.expect("an entry reads").path();
-            if path.is_dir() {
-                files(&path, into);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                into.push(path);
-            }
-        }
-    }
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut sources = Vec::new();
-    files(&src, &mut sources);
-    // This file names the feed it looks for, and feeds nothing.
-    let this_file = src.join("identity").join("tests.rs");
-    let feeding: Vec<_> = sources
-        .iter()
-        .filter(|path| **path != this_file)
-        .filter(|path| std::fs::read_to_string(path).expect("a source reads").contains("feed_structural"))
-        .collect();
-    // Every source but the FNV-1a feeds or composes the structural identity.
-    assert!(feeding.len() >= STRUCTURAL_SOURCES.len() - 1, "the files that feed it: {feeding:?}");
-    for path in feeding {
-        let text = std::fs::read(path).expect("a source reads");
-        assert!(STRUCTURAL_SOURCES.contains(&text.as_slice()), "{} is not a structural source", path.display());
-    }
+fn the_structural_sources_are_this_file_the_hash_and_every_structural_feed() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let sources = rust_files(&src);
+    assert_eq!(agree(&STRUCTURAL_SOURCES, &sources, &["identity.rs", "world/hash.rs"], &["Structural"]), Ok(()));
 }

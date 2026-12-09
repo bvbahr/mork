@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, named_text, validate_player_text};
+use super::{Content, LocalFile, named_text, validate_player_text};
 
 /// Why the client could not start its core, so that it can tell its player. A code the client
 /// names, and the words the player reads come from content (`StartFailureContent`), as a join's
@@ -57,7 +57,7 @@ impl StartFailureContent {
 
 impl Content for StartFailureContent {
     const FILE: &'static str = "start_failures.json";
-    type Scope = Local;
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         StartFailure::all().into_iter().try_for_each(|failure| {
@@ -69,6 +69,7 @@ impl Content for StartFailureContent {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Local;
     use super::*;
 
     #[test]

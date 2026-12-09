@@ -3,9 +3,7 @@
 //! handshake declines a client the two disagree for, and the same type is the client's own side of
 //! that comparison, so one function judges both.
 
-use std::path::Path;
-
-use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError, WorldgenContent};
+use crate::content::SharedContent;
 use crate::identity::{BUILD_ID, MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::protocol::{Decline, PROTOCOL_DIGEST};
 use crate::world::VoxelWidth;
@@ -62,26 +60,23 @@ fn padded_text(field: &[u8]) -> Option<&str> {
 }
 
 impl MorkAnnouncement {
-    /// What this build announces, or compares against, with the content in `folder`.
-    pub fn of_this_build(folder: &Path) -> Result<Self, ContentError> {
-        let assets = AssetsContent::load(folder)?;
-        let actors = ActorsContent::load(folder)?;
-        let blocks = BlocksContent::load(folder)?;
-        let worldgen = WorldgenContent::load(folder)?;
+    /// What this build announces, or compares against, with `shared` content.
+    pub fn of_this_build(shared: &SharedContent) -> Self {
+        let assets = shared.assets();
         let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
         for (field, name) in asset_packs.iter_mut().zip(&assets.asset_packs) {
             field[..name.len()].copy_from_slice(name.as_bytes());
         }
-        Ok(Self {
+        Self {
             build_id: BUILD_ID,
             worldgen_version: WORLDGEN_VERSION,
-            block_kinds: blocks.table().kinds,
+            block_kinds: shared.table().kinds,
             asset_pack_count: u32::try_from(assets.asset_packs.len())
                 .expect("the content check bounds the asset packs"),
             protocol_digest: PROTOCOL_DIGEST,
-            content: MorkContentIdentity::of(&blocks, &worldgen, &assets, &actors),
+            content: MorkContentIdentity::of(shared),
             asset_packs,
-        })
+        }
     }
 
     /// What a client of this core with content of `content` is, to hold a server against: the
@@ -154,7 +149,7 @@ mod tests {
     use super::*;
 
     fn base() -> MorkAnnouncement {
-        MorkAnnouncement::of_this_build(&crate::content::tests_support::base()).expect("the base set announces")
+        MorkAnnouncement::of_this_build(&crate::content::tests_support::base_shared())
     }
 
     #[test]
@@ -163,8 +158,7 @@ mod tests {
         assert!(announcement.is_well_formed());
         assert_eq!(announcement.disagreement(&announcement), None);
         assert!(announcement.asset_pack_names().eq(["skelly.bestiary", "skelly.body"]));
-        let blocks = BlocksContent::load(&crate::content::tests_support::base()).expect("the base blocks load");
-        assert_eq!(announcement.block_kinds, blocks.table().kinds);
+        assert_eq!(announcement.block_kinds, crate::content::tests_support::base_blocks().kinds);
     }
 
     #[test]

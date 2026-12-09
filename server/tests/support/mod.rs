@@ -23,7 +23,7 @@ use mork_core::actors::compose::ActorInput;
 use mork_core::actors::table::MORK_FLOATS_PER_BONE;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{ActorsContent, ClientContent, Content, MorkHabitus, ServerContent, WorldContent};
+use mork_core::content::{ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -74,37 +74,31 @@ pub fn choose_content(set: &str) {
     assert_eq!(CONTENT.get_or_init(|| chosen.clone()), &chosen, "the process's scenarios run on one content set");
 }
 
-/// The actors of the content the scenarios run on.
-fn actors() -> &'static ActorsContent {
-    static ACTORS: std::sync::OnceLock<ActorsContent> = std::sync::OnceLock::new();
-    ACTORS.get_or_init(|| ActorsContent::load(&content_folder()).expect("the content's actors load"))
+/// The shared content the scenarios run on.
+pub fn shared() -> &'static SharedContent {
+    static SHARED: std::sync::OnceLock<SharedContent> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| SharedContent::load(&content_folder()).expect("the content's shared content loads"))
 }
 
 /// The habitus of the scenarios' players, from the content they run on.
 pub fn player_habitus() -> MorkHabitus {
-    actors().player_habitus()
-}
-
-/// The world of the content the scenarios run on.
-pub fn world() -> &'static WorldContent {
-    static WORLD: std::sync::OnceLock<WorldContent> = std::sync::OnceLock::new();
-    WORLD.get_or_init(|| WorldContent::load(&content_folder()).expect("the content's world loads"))
+    shared().actors().player_habitus()
 }
 
 /// The block the content the scenarios run on has a player place.
 pub fn placed_block() -> MorkBlockId {
     let client = ClientContent::load(&content_folder()).expect("the client content loads");
-    client.place_block(&world().blocks).expect("the client places a block of the world")
+    client.place_block(shared().blocks()).expect("the client places a block of the world")
 }
 
 /// A block that gives light, and one that is solid and dark, of whatever world the scenarios run
 /// on: the generator's own, so that no scenario names a block of the content.
 pub fn lamp() -> MorkBlockId {
-    world().worldgen.lamp
+    shared().worldgen().lamp
 }
 
 pub fn rock() -> MorkBlockId {
-    world().worldgen.rock
+    shared().worldgen().rock
 }
 
 /// A block of memory the client lends the core, freed when dropped.
@@ -187,7 +181,7 @@ pub fn client_view_distance_with(
 
 /// What the content announces: what a scripted client is, and what a scripted server says.
 pub fn content_announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(&content_folder()).expect("the content announces")
+    MorkAnnouncement::of_this_build(shared())
 }
 
 impl ScriptedClient {
@@ -219,8 +213,8 @@ impl ScriptedClient {
             crash_log_path: std::ptr::null(),
             player_dir: folder.as_ptr(),
             remote_easing: client.world.remote_easing,
-            blocks: world().table(),
-            worldgen: world().worldgen,
+            blocks: shared().table(),
+            worldgen: shared().worldgen(),
             pump: client.pump,
             habitus: player_habitus(),
         };
@@ -785,9 +779,9 @@ fn start_server_on(
     let options = ServerOptions {
         listen,
         content,
-        blocks: world().table(),
-        worldgen: world().worldgen,
-        habitus_table: actors().habitus_table(),
+        blocks: shared().table(),
+        worldgen: shared().worldgen(),
+        habitus_table: shared().actors().habitus_table(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

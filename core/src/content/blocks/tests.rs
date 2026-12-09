@@ -1,5 +1,6 @@
 use super::*;
 use crate::content::Content;
+use crate::content::shared::parse_alone;
 use crate::content::tests_support::base;
 use crate::world::block::MORK_BLOCK_KINDS;
 use crate::world::light::MAX_LIGHT;
@@ -19,7 +20,7 @@ fn with(change: impl Fn(&mut Blocks)) -> Result<BlocksContent, String> {
     let base = std::fs::read_to_string(base().join(BlocksContent::FILE)).expect("the base blocks");
     let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
     change(values.as_object_mut().expect("an object"));
-    BlocksContent::parse(&values.to_string())
+    parse_alone::<BlocksContent>(&values.to_string())
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::*;
-use crate::content::{AssetsContent, Content};
+use crate::content::AssetsContent;
+use crate::content::shared::parse_alone;
 
 /// A habitus that fits every bound, `walk_speed` aside.
 fn habitus(walk_speed: f32) -> serde_json::Value {
@@ -21,7 +22,7 @@ fn actors(kinds: &[(&str, &str)]) -> Result<ActorsContent, String> {
             ((*key).to_owned(), serde_json::json!({"model": model, "habitus": habitus(speed)}))
         })
         .collect();
-    ActorsContent::parse(&serde_json::json!({"kinds": kinds, "player": "t:player"}).to_string())
+    parse_alone::<ActorsContent>(&serde_json::json!({"kinds": kinds, "player": "t:player"}).to_string())
 }
 
 #[test]
@@ -55,7 +56,7 @@ fn each_kind_has_a_habitus_of_its_own_by_its_number() {
     assert_eq!(parsed.player_habitus().walk_speed, 1.0);
     let still = serde_json::json!({"model": "p/m", "habitus": habitus(0.0)});
     let still = serde_json::json!({"player": "t:player", "kinds": {"t:player": still}});
-    let held = ActorsContent::parse(&still.to_string());
+    let held = parse_alone::<ActorsContent>(&still.to_string());
     assert!(held.is_err_and(|why| why.starts_with("actor kind t:player: walk_speed 0 ")), "held to a habitus's bounds");
 }
 

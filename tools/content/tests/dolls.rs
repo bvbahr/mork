@@ -1,8 +1,11 @@
-//! Doll presentation is typed Local content, not an input to the peers' identities.
+//! Doll selection is tuning peers share (D-BRIC4XEFD4VCJ7SO): an entry names a kind, and a change of the
+//! clips a doll plays moves the full digest, which the handshake compares, and keeps the structural
+//! identity, as nothing stored or generated depends on it.
 
 mod support;
 
-use mork_core::announcement::MorkAnnouncement;
+use mork_core::content::SharedContent;
+use mork_core::identity::MorkContentIdentity;
 use mork_test_support::Scratch;
 
 fn selection(kind: &str, placing: &str) -> String {
@@ -24,14 +27,14 @@ fn a_doll_entry_cannot_name_an_unknown_actor_kind() {
     let scratch = Scratch::new("doll-kind");
     let error = support::overlaid(scratch.path(), "unknown", &selection("missing:kind", "motion/clip"))
         .expect_err("unknown kind");
-    assert!(error.contains("dolls.json") && error.contains("missing:kind"), "{error}");
+    assert!(error.contains("dolls.json: unknown actor kind missing:kind"), "{error}");
 }
 
 #[test]
-fn changing_a_local_clip_selection_changes_neither_identity() {
+fn a_clip_selection_keeps_the_structural_identity_and_changes_the_full_digest() {
     let scratch = Scratch::new("doll-identity");
     let identity = |name, placing| {
-        // Both variants make the same test actor a doll. Only its local clip choice differs.
+        // Both variants make the same test actor a doll. Only its clip choice differs.
         let changes = format!(
             "{} + {{ 'actors.json': {{ kinds: {{ 'mork.test:player': {{
                 model: 'skelly.body/player', habitus: {{ eye_height: 1.708 }},
@@ -39,7 +42,10 @@ fn changing_a_local_clip_selection_changes_neither_identity() {
             selection("mork.test:player", placing)
         );
         let folder = support::overlaid(scratch.path(), name, &changes).expect("valid typed content");
-        MorkAnnouncement::of_this_build(&folder).expect("announcement").content
+        MorkContentIdentity::of(&SharedContent::load(&folder).expect("the shared content loads"))
     };
-    assert_eq!(identity("jab", "doll_melee/unarmed_strike_jab"), identity("hook", "doll_melee/unarmed_strike_hook"),);
+    let (jab, hook) =
+        (identity("jab", "doll_melee/unarmed_strike_jab"), identity("hook", "doll_melee/unarmed_strike_hook"));
+    assert_eq!(jab.structural, hook.structural, "nothing stored or generated depends on a doll's clips");
+    assert_ne!(jab.full, hook.full, "a doll's clips are content a peer shares");
 }

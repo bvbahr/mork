@@ -1,5 +1,5 @@
 use super::{ActorsContent, KindModel, MAX_ACTOR_KINDS};
-use crate::content::{AssetsContent, Content, PeerShared, validate_entry_key, validate_file_name, within};
+use crate::content::{AssetsContent, Content, SharedFile, validate_entry_key, validate_file_name, within};
 
 impl std::fmt::Display for KindModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -47,7 +47,7 @@ impl ActorsContent {
 
 impl Content for ActorsContent {
     const FILE: &'static str = "actors.json";
-    type Scope = PeerShared;
+    type Kind = SharedFile;
 
     fn validate(&self) -> Result<(), String> {
         within("kinds", self.kinds.len(), MAX_ACTOR_KINDS)?;
