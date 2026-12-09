@@ -8,12 +8,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, RIG_REVISION, RoleMap};
+use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, PitchShare, RIG_REVISION, RoleMap};
 use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
-use mork_core::content::{ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel};
+use mork_core::content::{
+    ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel, PitchSharesContent,
+};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -299,19 +301,37 @@ fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn(
 fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
     let files = files();
     let base = fixtures::player_doll();
-    let shares = load_with(&files, &base, |doll| {
-        doll.pitch.iter().map(|share| (doll.rig.body.names[share.bone].to_owned(), share.share)).collect::<Vec<_>>()
-    })
-    .expect("the base doll loads");
-    let expected = base.pitch.share_percent.iter().map(|(bone, &percent)| (bone.clone(), f64::from(percent) / 100.0));
-    assert_eq!(shares, expected.collect::<Vec<_>>());
-    let with = |bone: &str| {
+    fn named(doll: &Doll<'_>, shares: &[PitchShare]) -> Vec<(String, f64)> {
+        shares.iter().map(|share| (doll.rig.body.names[share.bone].to_owned(), share.share)).collect()
+    }
+    let (up, down) = load_with(&files, &base, |doll| (named(&doll, doll.pitch.up), named(&doll, doll.pitch.down)))
+        .expect("the base doll loads");
+    let expected = |content: &PitchSharesContent| {
+        content
+            .share_percent
+            .iter()
+            .map(|(bone, &percent)| (bone.clone(), f64::from(percent) / 100.0))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((up, down), (expected(&base.pitch.up), expected(&base.pitch.down)));
+    let with = |direction: &str, bone: &str| {
         let mut doll_content = base.clone();
-        doll_content.pitch.share_percent = [(bone.to_owned(), 100)].into();
+        let shares = if direction == "up" { &mut doll_content.pitch.up } else { &mut doll_content.pitch.down };
+        shares.share_percent = [(bone.to_owned(), 100)].into();
         load_with(&files, &doll_content, |_| ()).expect_err("refused")
     };
-    assert_names(&with("tail"), &files.rig, "pitch.share_percent.tail: no bone of the rig");
-    assert_names(&with("forearm.L"), &files.rig, "pitch.share_percent.forearm.L: twists last");
+    for direction in ["up", "down"] {
+        assert_names(
+            &with(direction, "tail"),
+            &files.rig,
+            &format!("pitch.{direction}.share_percent.tail: no bone of the rig"),
+        );
+        assert_names(
+            &with(direction, "forearm.L"),
+            &files.rig,
+            &format!("pitch.{direction}.share_percent.forearm.L: twists last"),
+        );
+    }
 }
 
 #[test]

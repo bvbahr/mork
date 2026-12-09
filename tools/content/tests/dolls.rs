@@ -14,7 +14,8 @@ fn selection(kind: &str, placing: &str) -> String {
             breaking: 'doll_melee/unarmed_strike_jab', placing: '{placing}',
         }}, airborne: {{ fade_ms: 150 }},
         lower_body: {{ counter_bone: 'spine', yaw_limit_degrees: 60, turn_rate_degrees_per_second: 360 }},
-        pitch: {{ share_percent: {{ spine: 30, neck: 30, head: 40 }} }} }}) }} }} }}"
+        pitch: {{ up: {{ share_percent: {{ spine: 20, neck: 40, head: 40 }} }},
+                 down: {{ share_percent: {{ spine: 30, neck: 30, head: 40 }} }} }} }}) }} }} }}"
     )
 }
 

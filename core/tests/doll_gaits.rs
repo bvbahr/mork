@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::{CommonInput, DollInput, Scratch};
-use mork_core::actors::doll::Doll;
+use mork_core::actors::doll::{Doll, PitchShare};
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{IDENTITY, Mat3, mul_mm, mul_mv, rot_y, transpose};
 use mork_core::actors::motion::Support;
@@ -184,30 +184,50 @@ fn the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints()
         // The legs are no pitch bone's, so they stand as they were.
         let foot = body.bone_index("foot.L").expect("a foot");
         assert_eq!((up[foot].r, up[foot].t), (level[foot].r, level[foot].t));
-        for share in doll.pitch {
-            assert_ne!(up[share.bone].r, level[share.bone].r, "bone {} bends", body.names[share.bone]);
-        }
-        // Straight up asks the head, the largest share, for more than its joint bends back, so it stops at its
-        // limit while the neck, whose share is still within its own, bends on. Both rest on content's shares and
-        // the rig's limits, which are checked first.
-        let (neck, head) = (body.bone_index("neck").expect("a neck"), body.head);
-        let steepest = FRAC_PI_2 - 0.05;
-        let asked = |bone: usize, pitch: f64| {
-            let share = doll.pitch.iter().find(|share| share.bone == bone).expect("a pitch bone").share;
-            (share * pitch).to_degrees()
-        };
-        let back = |bone: usize| -body.bones[bone].joint.as_ref().expect("a framed joint").flex[0];
-        assert!(asked(head, steepest) > back(head), "the head's share of {steepest} rad passes its back limit");
-        assert!(asked(neck, FRAC_PI_2) < back(neck), "the neck's share of straight up stays within its back limit");
         let local = |pose: &[BoneXform], bone: usize| -> Mat3 {
             let parent = body.bones[bone].parent.expect("a pitch bone has a parent");
             mul_mm(&transpose(&pose[parent].r), &pose[bone].r)
         };
-        let (steep, straight_up) = (pitched(steepest), pitched(FRAC_PI_2));
-        for (a, b) in local(&steep, head).iter().zip(&local(&straight_up, head)) {
-            assert!((a - b).abs() < 1e-9, "the head is held at its limit: {a} versus {b}");
+        // Within the joints' limits each bone bends its own direction's share of the pitch, up's looking up and
+        // down's looking down, so the head turns by the whole of it.
+        let bent = |pose: &[BoneXform], bone: usize| {
+            let turn = mul_mm(&transpose(&local(&level, bone)), &local(pose, bone));
+            ((turn[0] + turn[4] + turn[8] - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
+        };
+        for (pose, shares) in [(&up, doll.pitch.up), (&down, doll.pitch.down)] {
+            for share in shares {
+                let name = &body.names[share.bone];
+                assert!((bent(pose, share.bone) - 0.3 * share.share).abs() < 1e-9, "bone {name} bends its share");
+            }
         }
-        assert_ne!(local(&steep, neck), local(&straight_up, neck), "the neck bends on");
+        assert_ne!(doll.pitch.up, doll.pitch.down, "the base doll looks up and down by different shares");
+        // Near straight up asks some bones for more than their joints bend back, so they stop at their limits
+        // while the others, whose shares are still within their own, bend on. Both rest on content's shares and
+        // the rig's limits, which are checked first.
+        let steepest = FRAC_PI_2 - 0.05;
+        let back = |bone: usize| -body.bones[bone].joint.as_ref().expect("a framed joint").flex[0];
+        let (held, bending): (Vec<&PitchShare>, Vec<_>) =
+            doll.pitch.up.iter().partition(|share| (share.share * steepest).to_degrees() > back(share.bone));
+        assert!(!held.is_empty() && !bending.is_empty(), "some up shares pass their back limits near straight up");
+        let (steep, straight_up) = (pitched(steepest), pitched(FRAC_PI_2));
+        for share in held {
+            for (a, b) in local(&steep, share.bone).iter().zip(&local(&straight_up, share.bone)) {
+                assert!((a - b).abs() < 1e-9, "{} is held at its limit: {a} versus {b}", body.names[share.bone]);
+            }
+        }
+        for share in bending {
+            assert!(
+                (share.share * FRAC_PI_2).to_degrees() < back(share.bone),
+                "{} stays within",
+                body.names[share.bone]
+            );
+            assert_ne!(
+                local(&steep, share.bone),
+                local(&straight_up, share.bone),
+                "{} bends on",
+                body.names[share.bone]
+            );
+        }
         // Past what every pitch bone's joint bends back, a steeper pitch bends no further.
         same_bones(&pitched(2.8), &pitched(3.1));
     });

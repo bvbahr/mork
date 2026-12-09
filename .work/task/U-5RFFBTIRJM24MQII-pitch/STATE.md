@@ -24,7 +24,8 @@ either way; decode refuses past it), carried in Input and in each actor of Actor
 pilot keeps it as it keeps yaw; capi `mork_core_send_input` takes it and refuses past `MORK_MAX_PITCH`; the C walk
 sends its pitch, held within `WALK_PITCH_LIMIT_TURNS` (`walk_pitch`, the keys `WALK_PITCH_UP`/`DOWN`).
 `Motion::pitch` and `DollInput::pitch` carry it to the doll's pose; `layers::apply_bend` bends each pitch bone its
-content share (dolls.json `pitch.share_percent`, which make 100) and holds it to the rig's joint limits, the clamp
+content share of looking up or down (dolls.json `pitch.up.share_percent` and `pitch.down.share_percent`, each
+direction's making 100; the owner's split-up-down, 2026-12-09) and holds it to the rig's joint limits, the clamp
 factored out of `apply_head_yaw`. Doll loading holds each pitch bone to be a framed joint that does
 not twist last. Shot: content/sets/pitch.jsonnet and scripts/pitch.sh, with three headless players pitched by the
 headless client's new `--pitch TURNS` (the window client refuses it), on level ground; the script shoots through
@@ -47,8 +48,8 @@ not kept across sessions); easing the pitch between snapshots (the doll takes ea
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The shot from level ground is on CI (48186034952); the lead puts the bend's size (0.2 turn reads as a backbend
-looking up) to the owner with it.
+The owner's split-up-down is in (up 20/40/40, down 30/30/40); CI's shots show whether looking up now reads as a
+person looking up. Then the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -62,10 +63,22 @@ looking up) to the owner with it.
   MORK_API_VERSION 22 (main's 21 plus one at the merge of 1625f73, after task/naming-calls).
 - 2, the layer within content's limits: core/tests/doll_gaits.rs
   `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
-  lowers it, the legs stay, every share bone bends, the head held at its limit straight up while the neck bends on,
-  and past every joint's limit a steeper pitch bends no further);
-  core/tests/doll.rs `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares`; core/src/content/dolls.rs
-  `the_pitch_shares_are_each_some_and_make_the_whole`.
+  lowers it, the legs stay, each bone bends exactly its own direction's share of 0.3 rad up and down, the base doll's
+  up and down shares differ, near straight up the bones whose up share passes their back limit are held there while
+  the rest bend on, and past every joint's limit a steeper pitch bends no further);
+  core/tests/doll.rs `the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares` (each direction loaded as
+  content has it, and a bad bone named under `pitch.up.` or `pitch.down.`); core/src/content/dolls.rs
+  `each_direction_s_pitch_shares_are_each_some_and_make_the_whole` (each direction's faults, a missing direction,
+  and the old flat `pitch.share_percent` refused as unknown). Targeted locally (content::dolls, the doll and
+  doll_gaits pitch tests, mork-content's dolls): pass.
+- The owner's split-up-down (drive-calls/2026-12-09-pitch-bend): up 20/40/40 (spine/neck/head), down 30/30/40. The
+  rig bends spine, neck and head 30 degrees each back, and each bone is clamped on its own, so the head points along
+  the look only while every share stays within its limit: a direction is exact up to 30 / (largest share) degrees.
+  Neck and head have the same back limit, so equal shares reach it together; spine 20 then keeps the head on the
+  look to 75 degrees up, as far as today's 30/30/40 did (and as down's does), with a third less spine. The owner's
+  example 10/40/50 would cut the spine further but leave the head short past 60 degrees (10/45/45: 66.7); the walk
+  looks up to 86.4 (`WALK_PITCH_LIMIT_TURNS` 0.24), where any spine share under 31 leaves the head short, 20/40/40
+  by 9 degrees. Down keeps 30/30/40, the spine's lean that brings the legs into view (DESIGN.md section 4).
 - 3, two replicas: capi/src/remotes/tests.rs `separate_replicas_keep_the_same_presentation_through_a_snapshot_stream`
   now streams a changing pitch (0, 4000, MAX_PITCH, 2000, -6000, -MAX_PITCH, -1, 9000, 0) and compares DollInput,
   placements and palettes every frame.
@@ -87,8 +100,10 @@ looking up) to the owner with it.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a pitch bends the doll by content shares over named joints, each held to its rig limits; past the
-  limits a steeper pitch bends no further (refs core/src/actors/layers.rs#apply_bend, core/src/actors/doll.rs#read_pitch)
+- [ ] decision: a pitch bends the doll by content shares over named joints, looking up and looking down each by its
+  own shares that make the whole (the owner's split-up-down, 2026-12-09), each bend held to its rig limits; past the
+  limits a steeper pitch bends no further (refs core/src/actors/layers.rs#apply_bend, core/src/actors/doll.rs#read_pitch,
+  core/src/actors/doll.rs#Pitch, core/src/content/dolls.rs#PitchContent)
 - [ ] backlog: a player spawns on its own column's surface height, though its collider is wider than a voxel, so
   one spawned on a slope or beside a rise stands on a higher neighbour (refs server/src/actors.rs#spawn_state); the
   pitch set's first seats stood on uneven ground for it
@@ -110,3 +125,5 @@ looking up) to the owner with it.
 - 2026-12-09 Fable review fixes: the byte budget corrected; "pitch" for the datum, not "look"; one --pitch bound;
   pitch.sh through frames_shoot and stop_on_exit; the seats on level ground; the bend's clamp and the foot's place
   tested
+- 2026-12-09 merged main at 58300c2 (keys-stop); the owner's call split-up-down (drive-calls/2026-12-09-pitch-bend):
+  `pitch.share_percent` became `pitch.up.share_percent` and `pitch.down.share_percent`, up 20/40/40, down 30/30/40

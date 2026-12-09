@@ -214,7 +214,7 @@ impl Doll<'_> {
     /// The doll's pose: its idle and speed-authored gaits sampled at one normalised phase, the lowest gait's
     /// authored speed being where its blend from the idle completes; faded toward the airborne pose by
     /// `doll.airborne`; its lower body turned by `doll.lower_body_turn`; its upper body bent by `doll.pitch`, each
-    /// pitch bone its share and no further than its joint allows. A mob's attack, flinch and head yaw do not reach
+    /// pitch bone its share of looking up or down and no further than its joint allows. A mob's attack, flinch and head yaw do not reach
     /// the doll; its own action layer follows separately.
     ///
     /// # Panics
@@ -248,7 +248,7 @@ impl Doll<'_> {
         if doll.lower_body_turn != 0.0 {
             self.turn_lower_body(&mut pose, doll.lower_body_turn);
         }
-        for share in self.pitch {
+        for share in self.pitch.shares(doll.pitch) {
             apply_bend(&self.rig.body, &mut pose, share.bone, doll.pitch * share.share);
         }
         *root = pose.root;

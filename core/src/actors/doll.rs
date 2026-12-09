@@ -15,7 +15,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub use crate::content::{
-    Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT, PitchContent, RoleMap,
+    Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap,
 };
 
 use super::arena::Arena;
@@ -165,11 +165,25 @@ pub struct LowerBody {
     pub turn_rate: f64,
 }
 
-/// A bone's part of the pitch (`PitchContent`): a framed joint that its limits hold.
+/// How the upper body bends to the pitch (`PitchContent`): looking up and looking down each by their own shares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pitch<'a> {
+    pub up: &'a [PitchShare],
+    pub down: &'a [PitchShare],
+}
+
+impl<'a> Pitch<'a> {
+    /// The shares that bend `pitch` radians: up's above level, down's below. Level bends nothing either way.
+    pub fn shares(&self, pitch: f64) -> &'a [PitchShare] {
+        if pitch >= 0.0 { self.up } else { self.down }
+    }
+}
+
+/// A bone's part of one direction's pitch (`PitchSharesContent`): a framed joint that its limits hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PitchShare {
     pub bone: usize,
-    /// The fraction of the pitch it bends, 0 to 1; a doll's shares make 1.
+    /// The fraction of the pitch it bends, 0 to 1; a direction's shares make 1.
     pub share: f64,
 }
 
@@ -184,7 +198,7 @@ pub struct Doll<'a> {
     pub airborne_fade: AirborneFade,
     pub lower_body: LowerBody,
     /// How the upper body bends to the pitch.
-    pub pitch: &'a [PitchShare],
+    pub pitch: Pitch<'a>,
 }
 
 impl<'a> Doll<'a> {
@@ -357,17 +371,33 @@ fn read_lower_body(files: &DollFiles, body: &Body<'_>, content: &LowerBodyConten
     })
 }
 
-/// The pitch's bones found in the rig: each a framed joint whose limits hold it, so not one that twists last
-/// (`DollRig::pronates`), which the limits' flex, twist, abduct order does not keep.
+/// The pitch's bones found in the rig, up's and down's: each a framed joint whose limits hold it, so not one that
+/// twists last (`DollRig::pronates`), which the limits' flex, twist, abduct order does not keep.
 fn read_pitch<'a>(
     arena: &Arena<'a>,
     files: &DollFiles,
     rig: &DollRig<'_>,
     content: &PitchContent,
+) -> Result<Pitch<'a>, LoadError> {
+    Ok(Pitch {
+        up: read_pitch_shares(arena, files, rig, "up", &content.up)?,
+        down: read_pitch_shares(arena, files, rig, "down", &content.down)?,
+    })
+}
+
+/// One direction's pitch bones found in the rig, as `read_pitch` holds them.
+fn read_pitch_shares<'a>(
+    arena: &Arena<'a>,
+    files: &DollFiles,
+    rig: &DollRig<'_>,
+    direction: &str,
+    content: &PitchSharesContent,
 ) -> Result<&'a [PitchShare], LoadError> {
     let body = &rig.body;
     arena.collect(content.share_percent.iter(), |(name, &percent)| {
-        let fault = |why: &str| at(&files.rig, format_args!("doll {}: pitch.share_percent.{name}: {why}", files.name));
+        let fault = |why: &str| {
+            at(&files.rig, format_args!("doll {}: pitch.{direction}.share_percent.{name}: {why}", files.name))
+        };
         let Some(bone) = body.bone_index(name) else {
             return Err(fault("no bone of the rig"));
         };
