@@ -46,10 +46,23 @@ A mismatched client and library must fail closed (PILLARS, D-MCHY5XMDLE43RFHO), 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI (ci.yml) on the branch; then review and integrate.
+Review and integrate; the owner's call on the gate (Harvest).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Digest compared first, through a number: `mork_core_check_digest(uint32_t)` (capi/src/ffi.rs) over
+  `state::check_digest`, `MORK_NODISCARD` in the generated header; `core_agrees` (client/src/launch.c) is
+  the first statement of `headless_main.c#main` and `window_main.c#sokol_main`, before `settings_load`;
+  ui-test's `main` checks it first too. Rust: `c_api.rs#the_digest_check_takes_only_this_cores_digest`.
+- Mismatch stops startup before anything is written: `client-other-digest` (scripts/build.sh), the headless
+  client compiled against a header copy whose digest is one more, linked with the same core; client-test.sh
+  requires exit 1, its only words the mismatch line (a missing content folder would otherwise have been
+  reported by `settings_load`) and no player's folder. CI run 48209558996 (commit a3ef596): "ok: another
+  digest stops the client first" in both `client linux` and `client asan`.
+- Generated comment: header.sh now writes "A client whose header carries a different digest gets
+  MorkResult_DigestMismatch from mork_core_check_digest, which it calls first."; regenerated through
+  scripts/header.sh (run locally, and by every build in CI).
+- CI run 48209558996 on a3ef596: linux (check, test, pinned assets, scenarios) and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

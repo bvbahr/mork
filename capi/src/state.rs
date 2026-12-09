@@ -46,8 +46,8 @@ use crate::timings::{MorkTiming, Timings};
 
 /// The digest of what crosses the C API: the checksum of the header the build generated beside this
 /// library (`capi/build.rs`), so that a client whose header carries a different digest gets an
-/// error (`check_digest`). 0 when the build was not stamped. Not a literal, so cbindgen leaves it out and
-/// `scripts/header.sh` writes the header's own `MORK_API_DIGEST`.
+/// error (`check_digest`). 0 when the build was not stamped. Not a literal, so cbindgen leaves it
+/// out and `scripts/header.sh` writes the header's own `MORK_API_DIGEST`.
 pub const MORK_API_DIGEST: u32 = stamped(env!("MORK_API_DIGEST"));
 
 /// The stamped digest, a decimal `u32`; anything else fails the build.
