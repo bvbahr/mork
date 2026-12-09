@@ -301,7 +301,7 @@ static void listen_step(Visit *visit, const MorkView *view)
     const MorkWorldStats *world = &view->world;
     if (!visit->near_meshed && world->near_chunks > 0 && world->near_meshed >= world->near_chunks) {
         visit->near_meshed = true;
-        report_mark("connect-to-near-view", visit->connect_ns);
+        report_mark("connect-to-near-meshed", visit->connect_ns);
     }
     /* Playable until slice 6 says more: every chunk within the view distance is in. */
     if (!visit->playable && world->view_distance_chunks > 0

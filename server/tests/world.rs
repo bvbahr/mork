@@ -1072,7 +1072,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     client.look_from(start, view_distance);
     client.take_input_latency();
     let near = client
-        .stand_until("the near view", |view| {
+        .stand_until("the near part of the view distance", |view| {
             view.world.near_chunks > 0 && view.world.near_meshed == view.world.near_chunks
         })
         .as_secs_f64();
