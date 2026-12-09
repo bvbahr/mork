@@ -16,7 +16,7 @@ refs:
 The chunk-light spike drew a streamed 16³ world with sky and block light on an RTX 3080 Ti, turd1's Iris Xe and rob1's Radeon HD 8890M, all headless.
 
 ## Decision
-- Chunk meshes live in fixed-size pages of one shared GPU buffer; the visible pages are drawn in one draw call, two with the flashlight's shadow pass.
+- Chunk meshes live in fixed-size pages of one shared GPU buffer; the visible pages are drawn in one draw call (of each, the runs that may face the eye, D-ZNEPML7YU2PGJMU4), two with the flashlight's shadow pass.
 - Vertices are relative to the camera's chunk, so precision holds far from the origin (D-NSOU4ADVCOQXUYOB).
 - One flashlight casts shadows; other lights do not, until a measured need.
 

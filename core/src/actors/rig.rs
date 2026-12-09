@@ -34,7 +34,11 @@ pub fn positive(what: impl std::fmt::Display, value: f64) -> Result<f64, LoadErr
     if value.is_finite() && value > 0.0 { Ok(value) } else { fail(format!("{what} is {value}, not above 0")) }
 }
 
-/// A bone's joint, for a bone that states both its frame and its limits.
+/// A bone's joint, for a bone that states both its frame and its limits. Its turns compose in its own order, each
+/// about the axis the earlier ones carried (skelly-assets' site/kinematics.mjs, `localRotation`): a ball joint
+/// abducts, twists, then flexes, innermost; one that `pronates` flexes, abducts, then twists, innermost, so its twist
+/// rolls the posed bone about its own length, as a forearm turns the hand. The limits hold the turns read in that order
+/// (`layers::joint_angles`).
 #[derive(Clone, Copy)]
 pub struct Joint {
     /// The frame's axes as columns.
@@ -42,6 +46,8 @@ pub struct Joint {
     pub flex: [f64; 2],
     pub twist: [f64; 2],
     pub abduct: [f64; 2],
+    /// Whether the joint twists last. Only a doll's rig says so of a bone; a mob's joints are all ball joints.
+    pub pronates: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -304,6 +310,8 @@ fn resolve_body<'a>(arena: &Arena<'a>, raw: &raw::Body) -> Result<Body<'a>, Load
             bone.parent.as_deref(),
             bone.head,
             bone.frame.as_ref().zip(bone.limits.as_ref()),
+            // Mobgen's bones are all ball joints: none twists last.
+            false,
         )
     })?;
     let look = match &raw.look_at {
@@ -322,7 +330,7 @@ fn resolve_body<'a>(arena: &Arena<'a>, raw: &raw::Body) -> Result<Body<'a>, Load
 }
 
 /// The bone `id` at `index` of a rig whose bones are `names`, parents first: its parent placed before it, and its joint
-/// where it states both a frame and limits.
+/// where it states both a frame and limits, twisting last where it `pronates`.
 pub(super) fn resolve_bone(
     names: &[&str],
     index: usize,
@@ -330,6 +338,7 @@ pub(super) fn resolve_bone(
     parent: Option<&str>,
     head: Vec3,
     joint: Option<(&raw::JointFrame, &raw::Limits)>,
+    pronates: bool,
 ) -> Result<Bone, LoadError> {
     let parent = match parent {
         None => None,
@@ -344,6 +353,7 @@ pub(super) fn resolve_bone(
         flex: l.flex,
         twist: l.twist,
         abduct: l.abduct,
+        pronates,
     });
     Ok(Bone { parent, head, joint })
 }

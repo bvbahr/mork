@@ -318,18 +318,23 @@ fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
         let mut doll_content = base.clone();
         let shares = if direction == "up" { &mut doll_content.pitch.up } else { &mut doll_content.pitch.down };
         shares.share_percent = [(bone.to_owned(), 100)].into();
-        load_with(&files, &doll_content, |_| ()).expect_err("refused")
+        load_with(&files, &doll_content, |doll| {
+            let shares = if direction == "up" { doll.pitch.up } else { doll.pitch.down };
+            let joint = doll.rig.body.bones[shares[0].bone].joint.expect("a pitch bone is a framed joint");
+            (named(&doll, shares), joint.pronates)
+        })
     };
     for direction in ["up", "down"] {
         assert_names(
-            &with(direction, "tail"),
+            &with(direction, "tail").expect_err("refused"),
             &files.rig,
             &format!("pitch.{direction}.share_percent.tail: no bone of the rig"),
         );
-        assert_names(
-            &with(direction, "forearm.L"),
-            &files.rig,
-            &format!("pitch.{direction}.share_percent.forearm.L: twists last"),
+        // A bone that twists last bends in its own order (core/tests/doll_gaits.rs), so it is a pitch bone as any
+        // other joint is.
+        assert_eq!(
+            with(direction, "forearm.L").expect("a pronating bone is taken"),
+            (vec![("forearm.L".to_owned(), 1.0)], true)
         );
     }
 }

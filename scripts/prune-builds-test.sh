@@ -1,0 +1,119 @@
+#!/bin/sh
+# Proves that prune-builds.sh judges each output in a throwaway MORK_BUILD by its own record: one whose
+# recorded checkout is gone is dead, listed and removed; one without a record, whose record names
+# another folder's path, or whose recorded path is there but no checkout is unknown, listed and kept;
+# one whose checkout is there is live and not listed; and neither a folder not named by a checkout key,
+# a symbolic link, nor a dead one a process uses is touched. A dry run removes nothing. That a checkout
+# records itself in its own folder, again when the record names another path, and never in a folder it
+# was pointed at. And that mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key does.
+set -eu
+. "$(dirname "$0")/env.sh"
+prune=$here/scripts/prune-builds.sh
+work=$run_dir/prune-builds-test
+rm -rf "$work"
+mkdir -p "$work"
+
+failed=0
+fail() { echo "prune-builds-test: $*" >&2; failed=1; }
+
+# The one key rule: mise.toml's is the one env.sh's checkout_key states.
+if [ -z "${MORK_OUT:-}" ]; then
+    fail "MORK_OUT is not set: run it under mise, whose MORK_OUT it checks"
+elif [ "$MORK_OUT" != "$build_root/$(checkout_key "$here")" ]; then
+    fail "mise.toml names this checkout's folder $MORK_OUT, env.sh's checkout_key $build_root/$(checkout_key "$here")"
+fi
+
+# A checkout records itself in its own folder once that is there, and not in one it was pointed at: a
+# copy of env.sh in a made-up checkout, sourced by a script of its own.
+recording=$work/recording
+mkdir -p "$recording/scripts" "$work/recorded"
+cp "$here/scripts/env.sh" "$recording/scripts/env.sh"
+# shellcheck disable=SC2016 # the script expands it
+printf '#!/bin/sh\n. "$(dirname "$0")/env.sh"\n' > "$recording/scripts/run.sh"
+chmod +x "$recording/scripts/run.sh"
+recorded=$work/recorded/$(checkout_key "$recording")
+env -u MORK_OUT MORK_BUILD="$work/recorded" "$recording/scripts/run.sh"
+[ ! -e "$recorded" ] || fail "a script made its checkout's folder only to record it"
+mkdir "$recorded" "$work/recorded/other"
+env MORK_OUT="$work/recorded/other" MORK_BUILD="$work/recorded" "$recording/scripts/run.sh"
+[ ! -e "$work/recorded/other/checkout" ] || fail "a run recorded its checkout in a folder it was pointed at"
+env -u MORK_OUT MORK_BUILD="$work/recorded" "$recording/scripts/run.sh"
+[ "$(cat "$recorded/checkout" 2> /dev/null)" = "$recording" ] || fail "a run did not record its checkout in its folder"
+# A record naming another path, as in a folder copied whole, is written again.
+echo "$work/elsewhere" > "$recorded/checkout"
+env -u MORK_OUT MORK_BUILD="$work/recorded" "$recording/scripts/run.sh"
+[ "$(cat "$recorded/checkout" 2> /dev/null)" = "$recording" ] || fail "a run left a record naming another checkout"
+
+build=$work/build
+mkdir -p "$build"
+# output <checkout path> [recorded path]: the folder the checkout builds into, with a file in it, and
+# the record of its checkout when one is named.
+output() {
+    output_folder=$build/$(checkout_key "$1")
+    mkdir -p "$output_folder/cargo"
+    echo built > "$output_folder/cargo/file"
+    [ -z "${2-}" ] || printf '%s\n' "$2" > "$output_folder/checkout"
+    echo "$output_folder"
+}
+# checkout <path>: a made-up checkout, which has scripts/env.sh.
+checkout() { mkdir -p "$1/scripts" && : > "$1/scripts/env.sh"; }
+
+checkout "$work/live"
+live=$(output "$work/live" "$work/live")
+gone=$(output "$work/gone" "$work/gone")
+unrecorded=$(output "$work/unrecorded")
+mismatched=$(output "$work/mismatched" "$work/other-gone")
+mkdir -p "$work/no-checkout"
+no_checkout=$(output "$work/no-checkout" "$work/no-checkout")
+# A dead output that a process still works in.
+busy=$(output "$work/busy" "$work/busy")
+(cd "$busy/cargo" && exec sleep 60) &
+stop_on_exit $!
+# Folders that are not a checkout's: names that are not checkout keys, and a key-named link.
+mkdir -p "$build/third-party/deps" "$build/reference" "$build/cargo" "$build/U-HHY4JEQIQJ7DFSUV" \
+    "$build/$(checkout_key "$work/gone" | cut -c1-11)" "$work/linked"
+ln -s "$work/linked" "$build/$(checkout_key "$work/linked-away")"
+# The process must be in its folder before the prune looks.
+for _ in $(seq 50); do
+    [ "$(find /proc/[0-9]*/cwd -maxdepth 0 -lname "$busy/cargo" 2> /dev/null | head -n 1)" = "" ] || break
+    sleep 0.1
+done
+
+everything=$(cd "$build" && find . | sort)
+keys() { for folder in "$@"; do basename "$folder"; done | sort; }
+
+# listed <what> <output>: the run must name the dead, the unknown and the busy folder as such, and
+# nothing else.
+listed() {
+    named=$(awk '$1 == "dead" { print $2 }' "$2" | sort)
+    [ "$named" = "$(keys "$gone")" ] || { fail "$1 named dead: $named"; cat "$2" >&2; }
+    named=$(awk '$1 == "unknown" { print $2 }' "$2" | sort)
+    [ "$named" = "$(keys "$unrecorded" "$mismatched" "$no_checkout")" ] || { fail "$1 named unknown: $named"; cat "$2" >&2; }
+    grep -q "^in use $(basename "$busy"), kept: $work/busy$" "$2" || { fail "$1 did not keep the folder in use"; cat "$2" >&2; }
+    grep -q "^dead $(basename "$gone") .* $work/gone$" "$2" || { fail "$1 did not name the dead folder's checkout"; cat "$2" >&2; }
+    [ "$(grep -c '' "$2")" -eq 6 ] || { fail "$1 printed other lines"; cat "$2" >&2; }
+    grep -q "^.*1 dead folders, .*; 3 unknown, .*, kept" "$2" || { fail "$1's summary is wrong"; cat "$2" >&2; }
+}
+
+status=0
+MORK_BUILD=$build "$prune" > "$work/dry.out" 2>&1 || status=$?
+[ "$status" -eq 0 ] || { fail "a dry run exited $status"; cat "$work/dry.out" >&2; }
+listed "a dry run" "$work/dry.out"
+[ "$(cd "$build" && find . | sort)" = "$everything" ] || fail "a dry run changed MORK_BUILD"
+
+status=0
+MORK_BUILD=$build "$prune" --remove > "$work/remove.out" 2>&1 || status=$?
+[ "$status" -eq 0 ] || { fail "a removing run exited $status"; cat "$work/remove.out" >&2; }
+listed "a removing run" "$work/remove.out"
+[ ! -e "$gone" ] || fail "a removing run left the dead $gone"
+for folder in "$live" "$unrecorded" "$mismatched" "$no_checkout" "$busy/cargo/file" "$build/third-party/deps" \
+    "$build/reference" "$build/cargo" "$build/U-HHY4JEQIQJ7DFSUV" "$build/$(checkout_key "$work/gone" | cut -c1-11)" \
+    "$build/$(checkout_key "$work/linked-away")" "$work/linked"; do
+    [ -e "$folder" ] || fail "a removing run removed $folder"
+done
+
+status=0
+MORK_BUILD=$build "$prune" --remove-all > "$work/usage.out" 2>&1 || status=$?
+[ "$status" -eq 2 ] || fail "an unknown flag exited $status, not 2"
+
+exit "$failed"

@@ -10,7 +10,7 @@
 //   low.json             layer 1: clip sampling, oscillators, overlays, ground fit, blends, head yaw
 //   orchestrated.json    layer 2: whole humanoid poses from game inputs
 //   dolls.json           the dolls the kinds are drawn as, from the release's files: the rig at rest, each stance
-//                        sampled, and the eye (dolls.mjs)
+//                        sampled, the eye, and every bone's joint in its own order (dolls.mjs)
 //
 // Everything expected comes from skelly-assets' JavaScript (reference.mjs, dolls.mjs). The orchestrated cases are
 // also composed by skelly's own `posedActor`, and the generator fails if the two disagree.
