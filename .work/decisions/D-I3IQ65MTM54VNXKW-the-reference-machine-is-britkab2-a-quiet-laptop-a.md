@@ -26,7 +26,7 @@ rob1 (i7-6820HQ, Radeon HD 8890M, 32 GB), the reference machine since D-RT4GMB2M
 - Draws on agent1's own Plasma X11 session on :0 with the compositor off; deploy passes it as `MORK_DISPLAY=:0`.
 - Power: the platform profile balanced, on AC, the powersave governor; each recorded on every run's stamp, and a change during a run refuses the stamp.
 - Which GPU and memory D-CBCY4M2MH23FPM7A's GPU and memory budgets are for is deferred (the owner's call): a first drawn run on the UHD 620 is a data point, then the owner chooses on numbers. Until then those budgets stand as set for rob1's Radeon and judge nothing new.
-- turd1 stays a second data point, measured when the owner runs it. D-MGVB3Y5TZOICNH6Y stands.
+- turd1 stays a second data point, measured when the owner runs it. D-MGVB3Y5TZOICNH6Y stands for rob1's historical numbers.
 
 ## Why
 Quiet (others' share 0.0 to 0.9 % over every counted run there), the owner's own, and reachable without the owner. Balanced is the conservative side: a budget met there holds at performance, and a player's laptop runs balanced; balanced repeated within 1 % on the bench. A display of agent1's own exposes nothing of the owner's session, and an uncomposited X11 one is the measurement path D-NBONQOCRU2UWE2FN asks for.

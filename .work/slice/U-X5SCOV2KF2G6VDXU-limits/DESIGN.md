@@ -114,8 +114,8 @@ its value and its budget) or **host-bound** (players only, above). The trial's o
 
 A percentile is judged on its bucket's upper bound, as `Distribution::percentile` does, so a limit is never
 flattered (B-QOFKQFYNQF2MXYAF). No new budget is set here. On the reference machine the GPU and memory figures
-are judged against D-CBCY's numbers as written, labelled as such, pending the reference-machine unit's
-gpu-memory call: a limit is "where these numbers break on this machine", which stays true whichever GPU the
+are judged against D-CBCY's numbers as written, labelled as such, pending the owner's deferred call
+(D-I3IQ65MTM54VNXKW): a limit is "where these numbers break on this machine", which stays true whichever GPU the
 budgets end up for.
 
 ### One home per number
@@ -354,7 +354,7 @@ Other open work:
 - **The reference machine's 7.6 GB.** The view trial's top rungs and 64 in-process players may meet the memory
   cap before a budget; that is `capped-memory`, reported as such, not as a limit.
 - **`breaks-at-floor` on the UHD 620** is likely for the GPU budget, which would leave the actors and view
-  trials naming no GPU limit there until the gpu-memory call; their CPU and memory figures still stand.
+  trials naming no GPU limit there until the owner's deferred call (D-I3IQ65MTM54VNXKW); their CPU and memory figures still stand.
 - **Thermal.** Trial runs last minutes, past the turbo window of a 15 W CPU (the reference-machine unit saw runs
   of 13 to 160 s); the stamp records nothing thermal. Confirm's alternation spreads it over both rungs; a
   sustained-throttle figure is a later stamp part if the spread shows it.

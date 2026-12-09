@@ -18,7 +18,7 @@ Owner, 2026-12-09: fixtures that test mork's limits, run on the reference machin
 
 ## Scope
 In: the actors, view and players trials, each stepping one dimension until a D-CBCY4M2MH23FPM7A budget breaks; the steady window, p95 and the `window:` line in the client and core; the void verdict in every frame run and in world.sh (B-AHDLGENGYCIIONZC); one report (JSON and a Markdown table, side by side by `compare`); packaging as bundle-run entries for deploy and as an archive the owner runs by hand on Linux; the display detected into the render path (DESIGN.md).
-Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the reference-machine unit's gpu-memory call); the standing frame scenario's own window.
+Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the owner's deferred call (D-I3IQ65MTM54VNXKW)); the standing frame scenario's own window.
 
 ## Context & constraints
 - Builds on task/reference-machine (deploy's locks, the `power` stamp part); merges main after that lands. The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
