@@ -40,7 +40,7 @@ D-P47MGYQK4IQPVQZO has no shape for a count that must be some and has no upper b
 
 
 ## Next
-The review's fixes are pushed with origin/main merged; ci.yml is running on them. When it is green the lead harvests and finalizes.
+CI is green on run 48265895738 after the review's fixes. The lead harvests and finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,7 +50,7 @@ The review's fixes are pushed with origin/main merged; ci.yml is running on them
 - criterion 4: rg 'names no|is empty|at least one' core/src/content finds ui.rs:68 and :141 and worldgen/world.rs:41, comments, no refusal; assets/validate.rs:11 `release is empty`, the length of a text (the release tag), not a count of entries, kept as is (the lead's call)
 - criterion 5: `between(.., 1, ..)` became `within` at server.rs (world.sim_reach.horizontal_m, .vertical_m, world.load_ticks), view.rs (camera.viewpoints), client.rs (blend_per_s, carry_ms, world.spare_slots), actors/validate.rs (kinds), worldgen/validate.rs (roles.walls), ui.rs (script_keeps_kib) and world/worldgen.rs (overhang, cave_skin, subsoil_depth, door_height, wall_kinds); their messages do not change (`within` words as `between` from 1); rg 'between\([^;]*, 1,' core finds none
 - criterion 6: dolls::tests::a_doll_plays_some_gaits_each_once (one gait accepted; `[]` refused as `doll kind test:player: clips.gaits 0 is outside 1..`; a duplicate as `doll kind test:player: clips.gaits names motion/walk twice`); each_direction_s_pitch_shares_are_each_some_and_make_the_whole asserts `doll kind test:player: pitch.<direction>.share_percent 0 is outside 1..` exactly; core/tests/doll.rs takes `clips.gaits 0 is outside 1..` and `clips.gaits names doll_locomotion/walk twice`. Local: `cargo test -p mork-core --lib content::dolls` 6 passed; `--test doll` 22 passed; `--lib content` 38 passed and 3 failed on the shared build folder's stale base content (built before door_height), not this change; CI builds it fresh
-- criterion 7: ci.yml run 48263721620 on 518c2dcb green (linux: check, test, pinned assets, scenarios; windows), before the review's fixes
+- criterion 7: ci.yml run 48263721620 on 518c2dcb green (linux: check, test, pinned assets, scenarios; windows), before the review's fixes; ci.yml run 48265895738 on 22e23443, after the fixes and the merge of origin/main, green (linux, windows)
 - criterion 8, before and after:
   - gaits empty, in dolls.json: `doll kind test:player: the role map names no gait` → `doll kind test:player: clips.gaits 0 is outside 1..`
   - gaits empty, at doll load: `doll <name>: the role map names no gait` → `doll <name>: clips.gaits 0 is outside 1..`
