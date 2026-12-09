@@ -47,8 +47,8 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
 Owner answered standing-close = changes; diagnosed (Evidence, standing-close): the doll is as designed for
 D-IBHNQ4KHH6FS5FEP's 0.5 m voxel and stands on its floor in play; the close-up floated it. The owner kept the 0.5 m
 block and raised the doors (B-VWSFZWE4EIOCVC45). The stale actor placements behind side.png are fixed on
-task/doll-proportions, merged with origin/main; CI green on the merge with both side.png shots right (Evidence);
-Fable re-check, then merge.
+task/doll-proportions, merged with origin/main b249ba19; the Fable review's fixes are in and CI is green on the
+merged tip (Evidence). Next: the lead's merge; the owner may judge the grounded shots by eye (Evidence's shelf).
 Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 
 ## Evidence
@@ -126,15 +126,14 @@ Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 - scripts/ui-screen.sh starts its server through server_start (same log, guard, set `skewed`, one session, data
   folder from server_data, its EXIT trap through stop_on_exit): equivalent by reading only; ui-screen is in neither
   the suite nor CI's Scenarios, so its first run is the next deploy of ui-screen.
-- CI green at 5a9d052 (origin/main 1ce1e1f merged): https://github.com/bvbahr/mork/actions/runs/48255628790 (linux:
-  check, test, pinned assets, scenarios; windows). Every frames_run there passed frames_held, so each viewpoint was
-  shot with its session held. Shots fetched with scripts/ci-shots.sh into
-  /tmp/claude-1001/s/201058435993/scratchpad/U-2PXDSVTF7DRXZ6MB-shots/shots-linux/: doll-grounded-viewpoints/corner.png
-  and side.png both draw the doll where it stands, its soles on the pad's grass, its crown well over the one- and
-  two-voxel terraces behind it; side.png no longer draws it 2.8 m off. doll-close-viewpoints/side.png now draws the
-  doll (it drew none before); pitch-viewpoints show the three pitched dolls as on main.
-
-## Harvest
+- CI green at dc7defe (origin/main b249ba19 merged, with the review's fixes):
+  https://github.com/bvbahr/mork/actions/runs/48258859386 (linux: check, test, pinned assets, scenarios; windows);
+  before it, 48255628790 at 5a9d052. Every frames_run there passed frames_held, so each viewpoint was shot with its
+  session held. Its doll shots are shelved at /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/doll-mesh/
+  (dert http://192.168.9.73:8765/_/s/5es4d6oip7): doll-grounded-viewpoints/corner.png and side.png both draw the
+  doll where it stands, its soles on the pad's grass, its crown well over the one- and two-voxel terraces behind it;
+  side.png no longer draws it 2.8 m off. doll-close-viewpoints/side.png draws the doll (it drew none before);
+  pitch-viewpoints show the three pitched dolls as on main.
 - [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
 - [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
 - [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
@@ -175,3 +174,4 @@ Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 - 2026-12-08 review (Fable): side.png was the client drawing actors from a session it had left; the windowed client keeps the session until its path is flown; one frames_set; one EXIT trap owner (stop_on_exit)
 - 2026-12-08 owner, drive-calls/2026-12-09-doll-scale: block-scale = keep-half-metre (D-IBHNQ4KHH6FS5FEP stands; the close-up misled), door-height = raise-doors (B-VWSFZWE4EIOCVC45)
 - 2026-12-09 merged origin/main 1ce1e1f; stays_for_path beside play's stays, frames_held a gate of every frames_run, one player_join; CI green at 5a9d052, side.png shots right
+- 2026-12-09 review (Fable, fix then merge): the hold only for viewpoint shots (play.sh's shot unchanged), stamp-test proves frames_held, Harvest reworded; merged origin/main b249ba19; CI green at dc7defe, shots shelved under doll-mesh/
