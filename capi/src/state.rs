@@ -240,7 +240,7 @@ impl From<MorkResult> for CallError {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MorkDecline {
     None = 0,
-    ProtocolVersion = 1,
+    ProtocolDigest = 1,
     WorldgenVersion = 2,
     StructuralContent = 3,
     FullContent = 4,
@@ -250,7 +250,7 @@ pub enum MorkDecline {
 impl MorkDecline {
     const fn from_decline(reason: Decline) -> Self {
         match reason {
-            Decline::ProtocolVersion => Self::ProtocolVersion,
+            Decline::ProtocolDigest => Self::ProtocolDigest,
             Decline::WorldgenVersion => Self::WorldgenVersion,
             Decline::StructuralContent => Self::StructuralContent,
             Decline::FullContent => Self::FullContent,

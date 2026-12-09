@@ -443,7 +443,7 @@ impl std::fmt::Display for ServerStats {
         writeln!(
             f,
             "declined by reason: protocol {} worldgen {} structural {} content {} server full {}",
-            by(Decline::ProtocolVersion),
+            by(Decline::ProtocolDigest),
             by(Decline::WorldgenVersion),
             by(Decline::StructuralContent),
             by(Decline::FullContent),
