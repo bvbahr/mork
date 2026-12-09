@@ -1,20 +1,20 @@
 ---
 phase: execute
-parent: U-BG2G5L2AFA3Y5FQD
+parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-09
 success_criteria:
-  - DESIGN.md holds the friction's evidence from this repo's history (git log, records, CI runs), its root cause, 2-4 options with their cost and what each removes, and one recommendation
-  - a Fable review of DESIGN.md's findings and recommendation is answered in it
-  - the owner's call is on a dert sheet and recorded; follow-up work is backlog items or units
+  - A window run for play (no --shot, no --ticks) starts in the player's eyes; the content's fly-through runs only in scenario or shot runs, behind a flag that a test exercises
+  - CI green on the branch, with the drawn scenarios' shots unchanged
+  - The owner confirms in play
 ---
 
-# task/api-version-bumps
+# task/play-in-eyes
 
 ## Purpose
-Stack retrospective, friction 1: the C/Rust boundary is versioned by hand. MORK_API_VERSION is a counter bumped by hand, and parallel branches take the same number (2026-12-08/09: three branches took 22). Find whether the version can be derived, checked or assigned so parallel branches stop colliding, without weakening what the version guards.
+TODO: why this unit exists, in one or two sentences.
 
 ## Scope
 In: TODO
@@ -22,6 +22,16 @@ Out: TODO
 
 ## Context & constraints
 TODO: what is already true, what must stay true, resources available.
+
+### Origin
+Promoted from backlog: B-KXSFEIW642UCFZTV Play starts in the player's eyes, not on the camera path
+
+### Why
+The owner, in the LAN demo: a join starts in the camera fly-through until a walk key is pressed.
+
+### Notes
+- Open-ended play is on main (task/keys-stop: client/src/visit.c, client/src/window_main.c#for_play). Left: start play in the player's eyes, and keep the fly-through behind a scenario or shot flag.
+- B-POK4PYL5G3AJ7QF2 (free-fly camera) is related.
 
 
 ## Next
