@@ -526,11 +526,20 @@ static void test_screen_text_backing(void)
     int before = vertices->Size;
     ScreenText text = screen_text_begin(&base.look);
     screen_text_line(&text, "%s", "ab");
-    /* An unrounded rectangle is 4 vertices, and so is each glyph. */
-    check(vertices->Size - before == 4 + 2 * 4, "a line of 2 glyphs is 4 vertices of backing and 8 of text, not %d",
-          vertices->Size - before);
+    /* An unrounded rectangle is 4 vertices, laid down first; the glyphs' follow, in the text's
+       colour. */
     ImU32 backed = igColorConvertFloat4ToU32((ImVec4){ line[0], line[1], line[2], line[3] });
-    check(vertices->Size > before && vertices->Data[before].col == backed, "a line's backing is the look's line backing");
+    ImU32 white = igColorConvertFloat4ToU32((ImVec4){ 1.0f, 1.0f, 1.0f, 1.0f });
+    int backing = 0;
+    int glyphs = 0;
+    for (int i = before; i < vertices->Size; i++) {
+        ImU32 colour = vertices->Data[i].col;
+        backing += colour == backed && i < before + 4;
+        glyphs += colour == white && i >= before + 4;
+    }
+    check(backing == 4, "a line's backing is 4 vertices in the look's line backing, laid down first, not %d", backing);
+    check(glyphs > 0 && glyphs == vertices->Size - before - 4, "a line's glyphs follow its backing, %d of %d in white",
+          glyphs, vertices->Size - before - 4);
     igRender();
     imgui_take_textures();
 }
