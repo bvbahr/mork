@@ -4,10 +4,11 @@
 # than a habit. The suite's time is judged only on a measured run, which waits for a quiet host
 # before it takes the measurement lock and starts (budget_wait_quiet); one whose conditions make its
 # time or its failure mean nothing is void instead (budget_judge). The runs that measure apart from
-# the suite (budget_run_measures) wait and are judged void by the same rules (budget_run_verdict):
-# world.sh sources it, the frame runs through frames.sh, and bundle-run.sh waits for every
-# measurement under deploy; the bundle ships it for them. deploy.sh sources it for its lock, and
-# stamp-test.sh, through frames.sh, to prove each judgement.
+# the suite (budget_run_measures) wait and are judged void by the same rules, through one gate
+# (budget_run_wait, budget_run_verdict): world.sh, bench.sh and play.sh source it, the frame runs
+# through frames.sh, and bundle-run.sh waits for every measurement under deploy; the bundle ships it
+# for them. deploy.sh sources it for its lock and to hold a run's logs to its stamp
+# (budget_logs_hold), and stamp-test.sh, through frames.sh, to prove each judgement.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -102,7 +103,7 @@ budget_lock_shared() {
 
 # budget_lock_exclusive <who> <lock file>: takes the lock exclusively on descriptor 9 with no wait
 # for a quiet host and no judgement, for a run that measures nothing and must still not share the
-# machine with a measured run (bundle-run.sh); it says on stderr, under <who>, that it waits. Such
+# machine with a measured run (budget_run_wait); it says on stderr, under <who>, that it waits. Such
 # a run is never void, so its wait is not bounded as budget_wait_lock's is (L-FXIA5XY2XRURSIEF).
 budget_lock_exclusive() {
     exec 9>> "$2"
@@ -266,19 +267,19 @@ budget_why_void() {
 }
 
 # The runs that measure apart from the suite (budget_run_measures) are held to the same rules
-# (B-AHDLGENGYCIIONZC) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
+# (D-I3IQ65MTM54VNXKW) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
 # TEST_QUIET_WAIT_SECONDS, which a bundle carries in its measure.env; such a run is measured when it
 # holds MORK_MEASURE_LOCK exclusively, as a deploy's measurement does: bundle-run.sh takes the
 # target's lock for it once the target is quiet (budget_run_wait, given the lock), before the run's
 # script starts.
 
 # budget_run_measures <run>: whether the run of that name measures, the one answer that decides
-# whether it waits for a quiet host and is judged void: it is one of the measurements bundle-run.sh
-# names and, when it draws (bundle-run.sh's drawn), is not drawn in software, as
-# MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's display_needed), which measures nothing
-# of the GPU. A run that does not measure, evidence such as doll-close among them, is neither waited
-# for nor judged: its failure is its own, and it is never void. A name that is not one of
-# bundle-run.sh's runs ends the caller (exit 2).
+# whether it waits for a quiet host, is judged void, and has its stamp held by deploy.sh (the gate
+# below): it is one of the measurements bundle-run.sh names and, when it draws (bundle-run.sh's
+# drawn), is not drawn in software, as MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's
+# display_needed), which measures nothing of the GPU. A run that does not measure, evidence such as
+# doll-close among them, is neither waited for nor judged: its failure is its own, and it is never
+# void. A name that is not one of bundle-run.sh's runs ends the caller (exit 2).
 budget_run_measures() {
     "${here:?budget_run_measures needs env.sh}/scripts/bundle-run.sh" --list | grep -qxF -- "$1" \
         || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
@@ -287,30 +288,96 @@ budget_run_measures() {
     ! "$here/scripts/bundle-run.sh" --drawn | grep -qxF -- "$1"
 }
 
-# budget_run_wait <what> [<lock file>]: waits for a quiet host before a run (budget_wait_quiet). Given
-# the lock, it takes it, measured, as bundle-run.sh does for a deploy's measurement. Without it,
-# before such a run's stamp begins: a run that holds MORK_MEASURE_LOCK exclusively holds it as
-# bundle-run.sh gave it, after its wait, and goes on at once; any other waits without a lock, and is
-# not measured.
+# The gate, the one way a run of bundle-run.sh's waits and is judged, which the frame runs (frames.sh),
+# ui-screen.sh, world.sh, bench.sh and play.sh's shot go through: budget_run_wait before its stamp
+# begins, budget_run_verdict once its stamp has ended (budget_stamp_end) and its numbers are out,
+# which also checks what a drawn run's client drew with (env.sh's renderer_needed). Each asks
+# budget_run_measures by the run's name, so a run moved in or out of bundle-run.sh's lists moves its
+# wait, its lock and its verdict together; and bundle-run.sh writes the same answer into the run's
+# logs (budget_run_tell), by which deploy.sh holds them (budget_logs_hold). The runs that keep no
+# stamp, pitch.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their
+# answer told, the lock taken without the wait. Each stamped script ends its server (env.sh's
+# server_end) and its stamp whatever its client did, and is judged before its client's or its
+# server's failure fails it, so that a measurement that did not hold reads as void.
+
+# budget_run_wait <run> [<lock file>]: before the run's stamp begins. A run that measures
+# (budget_run_measures) waits for a quiet host (budget_wait_quiet): given the lock, it takes it,
+# measured, as bundle-run.sh does for a deploy's run; without it, a run that holds MORK_MEASURE_LOCK
+# exclusively holds it as bundle-run.sh gave it, after its wait, and goes on at once, and any other
+# waits without a lock, and is not measured. A run that measures nothing does not wait: given the
+# lock, it takes it exclusively at once (budget_lock_exclusive), so that no measured run shares the
+# machine with it, and it is never void.
 budget_run_wait() {
+    if ! budget_run_measures "$1"; then
+        [ -z "${2:-}" ] || budget_lock_exclusive "$1" "$2"
+        return 0
+    fi
     if [ -z "${2:-}" ] && budget_measured "${MORK_MEASURE_LOCK:-}"; then return 0; fi
     budget_wait_quiet "$1" "${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml, and in a bundle}" \
         "${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml, and in a bundle}" ${2:+"$2"}
 }
 
-# budget_run_verdict <what> <stamp> <why>: once such a run's stamp has ended, ends it void
-# (budget_void_exit) for any reason budget_why_void finds, the governor's only on a measured run, or
-# for <why>, the run's own reason, empty for none. Returns when the run counts.
+# budget_run_verdict <run> <stamp> <why> [<render path>]: once the run's stamp has ended and its
+# numbers are out, before anything else fails it. A run that drew (a render path given) is refused
+# first (exit 2) when its client drew on a real display with a software renderer, as the gpu line its
+# stamp keeps says (env.sh's renderer_needed), measurement or evidence alike: such a run measures
+# nothing, and running it again would not change that. A run that measures (budget_run_measures)
+# ends void (budget_void_exit) for any reason budget_why_void finds, the governor's only on a
+# measured run (MORK_MEASURE_LOCK held exclusively), for <why>, the run's own reason, empty for none,
+# or, on a measured run that drew, for a compositor between its frames and the screen that its
+# render path names (D-I3IQ65MTM54VNXKW); otherwise it returns, and counts. A run that measures
+# nothing is not judged, and says any such reason it has.
 budget_run_verdict() {
+    if [ -n "${4:-}" ]; then
+        budget_run_gpu=$("${here:?budget_run_verdict needs env.sh}/scripts/stamp.sh" part "$2" gpu)
+        renderer_needed "$1" "$budget_run_gpu"
+    fi
+    budget_run_why=$3
     budget_run_measured=unmeasured
     if budget_measured "${MORK_MEASURE_LOCK:-}"; then
         budget_run_measured=measured
-        echo "the run held $MORK_MEASURE_LOCK exclusively"
+        case "${4:-}" in
+            *"compositor on"*) budget_run_why="${budget_run_why:+$budget_run_why; }a compositor ran on the measured display" ;;
+        esac
     fi
+    if ! budget_run_measures "$1"; then
+        [ -z "$budget_run_why" ] || echo "$1 is not judged, as it measures nothing: $budget_run_why"
+        return 0
+    fi
+    [ "$budget_run_measured" = unmeasured ] || echo "the run held $MORK_MEASURE_LOCK exclusively"
     budget_why_void "$2" "${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml, and in a bundle}" \
         "$budget_run_measured"
-    [ -z "$3" ] || budget_void_why="$budget_void_why; $3"
+    [ -z "$budget_run_why" ] || budget_void_why="$budget_void_why; $budget_run_why"
     [ -z "$budget_void_why" ] || budget_void_exit "$1" "${budget_void_why#; }"
+}
+
+# The file in a run's logs that holds budget_run_measures' answer for it, as the machine that ran it
+# gave it: `<run> measures`, or `<run> measures nothing`.
+budget_answer_file=measures
+
+# budget_run_tell <run> <logs folder>: writes the answer into the run's logs (budget_answer_file), as
+# bundle-run.sh does before the run waits, so that deploy.sh, on another machine, whose environment is
+# not the run's (MORK_DEPLOY_ENV), reads the target's answer rather than work out its own.
+budget_run_tell() {
+    if budget_run_measures "$1"; then
+        echo "$1 measures"
+    else
+        echo "$1 measures nothing"
+    fi > "$2/$budget_answer_file"
+}
+
+# budget_logs_hold <logs folder> <run>: whether the run's logs, brought back from where it ran, hold
+# what its answer asks of them: they hold only when every stamp under the folder verifies and there
+# is one (stamp.sh verify-folder), unless the answer, exactly, is that this run measures nothing.
+# Logs with no answer, or another's, are held to the stamp: a run that did not say it measures
+# nothing is not let off it.
+budget_logs_hold() {
+    case $(cat "$1/$budget_answer_file" 2> /dev/null) in
+        "$2 measures nothing") return 0 ;;
+        "$2 measures") ;;
+        *) echo "the logs in $1 do not say whether $2 measures, so they are held to a measurement's stamp" >&2 ;;
+    esac
+    "${here:?budget_logs_hold needs env.sh}/scripts/stamp.sh" verify-folder "$1"
 }
 
 # budget_judge <what> <limit in seconds> <stamp> <others' limit in percent> <lock file> <status>: the

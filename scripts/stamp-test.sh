@@ -10,12 +10,15 @@
 # rules, the governor's on a measured run only (budget_run_verdict), and a frame run before its
 # client's failure or its frames' gates (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
-# drawing measurement with no display must ask for by name (display_needed); and that a run waits
-# for a quiet host (budget_wait_quiet), and is void when none comes within its longest wait or,
+# drawing measurement with no display must ask for by name (display_needed), while a drawn run on a
+# named display whose GL is a software renderer is refused before its verdict (renderer_needed); and
+# that a run waits for a quiet host (budget_wait_quiet), and is void when none comes within its longest wait or,
 # measured, its governor is not powersave, that a measured run takes the lock itself, waits without it
 # and judges the load again under it, and that a run that measures does not wait again once it holds
-# the lock (budget_run_wait), while one that measures nothing takes it without the wait
-# (budget_lock_exclusive).
+# the lock (budget_run_wait), while one that measures nothing takes it without the wait; that the
+# gate asks bundle-run.sh's lists each time, so a run taken out of its measurements changes both its
+# wait for the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer
+# the run wrote into them (budget_run_tell, budget_logs_hold), a software shot's not.
 set -eu
 . "$(dirname "$0")/env.sh"
 # frames.sh sources budget.sh, and gives the lines a frame run reports.
@@ -47,14 +50,27 @@ without() { grep -v -e "$2" "$1" || true; }
 radeon='gpu vendor AMD | renderer VERDE (radeonsi, , ACO, DRM 2.50, 6.12.111+deb13-amd64) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1'
 
 # One real headless stamp, from which every other case is made. Each begin and end samples the
-# machine's load for a second, so there are only these two. The stamp is copied between them for
-# the cases of a run that draws, which need a begun stamp, not a finished one.
+# machine's load from top(1), over half a second of its frames, so only these two read the
+# machine's own. The stamp is copied between them for the cases of a run that draws, which need a
+# begun stamp, not a finished one.
 good=$work/good.stamp
 begun=$work/begun.stamp
 "$stamp" begin "$good" release $$
 cp "$good" "$begun"
 "$stamp" end "$good" $$ headless
 passes "a complete headless stamp" "$stamp" verify "$good"
+# Every other end below samples the load too, for what it proves about the rest of the end, so from
+# here a stand-in for top prints, at once, one frame of quiet processes in top's layout, which the
+# stamp reads as it reads top's. A case that needs the machine's own load goes above this.
+mkdir -p "$work/bin"
+cat > "$work/bin/top" << 'EOF'
+#!/bin/sh
+echo "top - 00:00:00 up 1 day,  1 user,  load average: 0.00, 0.00, 0.00"
+echo "    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND"
+echo "      1 root      20   0       0      0      0 S   0.0   0.0   0:00.00 init"
+EOF
+chmod +x "$work/bin/top"
+PATH=$work/bin:$PATH
 
 # An incomplete stamp: every part, taken out in turn, must be missed.
 parts=$(cut -d' ' -f1 "$good" | sort -u)
@@ -424,43 +440,97 @@ awk '$1 == "ticks-before" { $5 = 1 } { print }' "$begun" > "$work/other-script-b
 ended refused "a failed run whose stamp another script began" 100 "$work/other-script-begun.stamp" -
 
 # A run that measures is judged once its stamp ends by the suite's rules, but the governor's only when
-# it is measured; its own reason, when it gives one, voids it too.
-# run_judged <counts|void> <what> <stamp> <exclusive|none> <the run's own reason>
+# it is measured; its own reason, when it gives one, voids it too (budget_run_verdict). A run that
+# measures nothing is not judged on the same stamp: a software shot whose power changed passes, where
+# a shot on a display is void. A compositor its render path names voids a measured run that measures,
+# saying so, but not an unmeasured one, and a run that measures nothing only says it. A run that drew
+# on a named display whose GL is a software renderer is refused (exit 2) before any of that, saying so
+# (renderer_needed).
+# run_judged <counts|void|refused> <what> <run> <stamp> <exclusive|none> <the run's own reason>
+# [<MORK_DISPLAY> <MORK_SOFTWARE_RENDER> [<render path>]]
 run_judged() {
-    verdict=$1 what=$2
+    verdict=$1 what=$2 run_judged_run=$3
     case $verdict in
         counts) want=0 ;;
         void) want=$budget_void ;;
+        refused) want=2 ;;
     esac
-    case $4 in
-        exclusive) set -- "$@" flock -x "$lock" ;;
+    run_stamp=$4 run_why=$6 run_display=${7-} run_software=${8-} run_render=${9-}
+    case $5 in
+        exclusive) set -- flock -x "$lock" ;;
+        *) set -- ;;
     esac
-    run_stamp=$3 run_why=$5
-    shift 5
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    "$@" env TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK="$lock" \
-        sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "the run" "$2" "$3"' \
-        run_judged "$here" "$run_stamp" "$run_why" > "$work/out" 2>&1 || status=$?
+    "$@" env TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK="$lock" MORK_DISPLAY="$run_display" MORK_SOFTWARE_RENDER="$run_software" \
+        sh -euc '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; budget_run_verdict "$2" "$3" "$4" "$5"' \
+        "$here/scripts/run-judged" "$here" "$run_judged_run" "$run_stamp" "$run_why" "$run_render" > "$work/out" 2>&1 \
+        || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    lines=$(grep -c "^the run is void, neither pass nor fail: " "$work/out" || true)
+    lines=$(grep -c "^$run_judged_run is void, neither pass nor fail: " "$work/out" || true)
     [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
         || { echo "stamp-test: $what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
+    lines=$(grep -c "^$run_judged_run drew with a software renderer on X display " "$work/out" || true)
+    [ "$lines" -eq "$([ "$verdict" = refused ] && echo 1 || echo 0)" ] \
+        || { echo "stamp-test: $what said it drew in software $lines times:" >&2; cat "$work/out" >&2; failed=1; }
 }
-run_judged counts "a measured run that measures and counts" "$work/counts.stamp" exclusive ""
-run_judged void "a measured run that measures off powersave" "$work/performance.stamp" exclusive ""
-run_judged counts "an unmeasured run that measures off powersave" "$work/performance.stamp" none ""
-run_judged void "an unmeasured run that measures beside busy other processes" "$work/busy.stamp" none ""
-run_judged void "an unmeasured run that measures whose stamp does not hold" "$work/unknown-power.stamp" none ""
-run_judged void "a run that measures and gives its own reason" "$work/counts.stamp" none "its window was short"
+run_judged counts "a measured run that measures and counts" world "$work/counts.stamp" exclusive ""
+run_judged void "a measured run that measures off powersave" world "$work/performance.stamp" exclusive ""
+run_judged counts "an unmeasured run that measures off powersave" world "$work/performance.stamp" none ""
+run_judged void "an unmeasured run that measures beside busy other processes" world "$work/busy.stamp" none ""
+run_judged void "an unmeasured run that measures whose stamp does not hold" world "$work/unknown-power.stamp" none ""
+run_judged void "a run that measures and gives its own reason" world "$work/counts.stamp" none "its window was short"
+run_judged void "a bench beside busy other processes" bench "$work/busy.stamp" none ""
+run_judged void "a shot on a display whose stamp does not hold" shot "$work/unknown-power.stamp" none "" :0 ""
+run_judged counts "a software shot whose stamp does not hold" shot "$work/unknown-power.stamp" none "" "" 1
+run_judged counts "a measured software shot beside busy other processes" shot "$work/busy.stamp" exclusive "" "" 1
+composited="window on X display :0, mode 1920x1080 60.00; display: x11, compositor on, window manager kwin, window 1280x720"
+uncomposited="window on X display :0, mode 1920x1080 60.00; display: x11, compositor off, window manager kwin, window 1280x720"
+run_judged void "a measured shot on a composited display" shot "$work/counts.stamp" exclusive "" :0 "" "$composited"
+grep -q "^shot is void, neither pass nor fail: a compositor ran on the measured display; run it again" "$work/out" \
+    || { echo "stamp-test: a measured shot on a composited display did not say why it is void:" >&2; cat "$work/out" >&2; failed=1; }
+run_judged counts "an unmeasured shot on a composited display" shot "$work/counts.stamp" none "" :0 "" "$composited"
+run_judged counts "a measured shot on an uncomposited display" shot "$work/counts.stamp" exclusive "" :0 "" "$uncomposited"
+run_judged counts "a measured software shot that names a compositor" shot "$work/counts.stamp" exclusive "" "" 1 "$composited"
+grep -q "^shot is not judged, as it measures nothing: a compositor ran on the measured display" "$work/out" \
+    || { echo "stamp-test: a measured software shot that names a compositor did not say it is not judged:" >&2; cat "$work/out" >&2; failed=1; }
+# What drew, as the stamp of a run that drew keeps the client's gpu line: the shot and ui-screen on a
+# named display whose GL is llvmpipe are refused, a measured one on a loaded host too, before its
+# verdict; the same runs on the Radeon pass that check (the control); a software run asked for by
+# name, which llvmpipe draws under a virtual X server, stays as it is, not judged.
+llvmpipe='gpu vendor Mesa | renderer llvmpipe (LLVM 19.1.7, 256 bits) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1'
+{ without "$work/counts.stamp" '^gpu '; echo "$llvmpipe"; } > "$work/llvmpipe.stamp"
+{ without "$work/busy.stamp" '^gpu '; echo "$llvmpipe"; } > "$work/llvmpipe-busy.stamp"
+{ without "$work/counts.stamp" '^gpu '; echo "$radeon"; } > "$work/radeon-counts.stamp"
+software="$xvfb_render_path; display: x11, compositor off, window manager none, window 1280x720"
+for drawn in shot ui-screen; do
+    run_judged refused "a $drawn on a named display whose GL is llvmpipe" "$drawn" "$work/llvmpipe.stamp" none "" :0 "" \
+        "$uncomposited"
+    run_judged refused "a measured $drawn on a named display whose GL is llvmpipe, beside busy other processes" "$drawn" \
+        "$work/llvmpipe-busy.stamp" exclusive "" :0 "" "$uncomposited"
+    run_judged counts "a $drawn on a named display whose GL is the Radeon's" "$drawn" "$work/radeon-counts.stamp" none "" \
+        :0 "" "$uncomposited"
+    run_judged counts "a software $drawn asked for by name, drawn by llvmpipe" "$drawn" "$work/llvmpipe.stamp" none "" "" 1 \
+        "$software"
+    [ ! -s "$work/out" ] || { echo "stamp-test: a software $drawn asked for by name was judged:" >&2; cat "$work/out" >&2; failed=1; }
+done
+# Every software renderer of the list is refused, not llvmpipe alone.
+{ without "$work/counts.stamp" '^gpu '; echo 'gpu vendor Mesa | renderer softpipe | version 3.3 (Core Profile) Mesa 25.0.7-2+deb13u1'; } \
+    > "$work/softpipe.stamp"
+run_judged refused "a shot on a named display whose GL is softpipe" shot "$work/softpipe.stamp" none "" :0 "" "$uncomposited"
+# Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs,
+# ui-screen and the shot.
+for script in frames.sh ui-screen.sh play.sh; do
+    grep -Eq '^ *budget_run_verdict .* "\$\{?render_path' "$here/scripts/$script" \
+        || { echo "stamp-test: $script does not hand budget_run_verdict its render path" >&2; failed=1; }
+done
 
 # A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
 # frames fail a gate, while one that holds fails by that gate. Each case is a window run whose GPU
-# left half its frames untimed. How a stamp ends is proven above, and each end costs a sample of the
-# machine's load, so here a stand-in for stamp.sh ends a stamp that has ended already: it verifies it,
-# as the real end does last, refusing one whose power is unknown, as it refuses one whose power
-# changed.
+# left half its frames untimed. How a stamp ends is proven above, so here a stand-in for stamp.sh
+# ends a stamp that has ended already: it verifies it, as the real end does last, refusing one whose
+# power is unknown, as it refuses one whose power changed.
 frames_fake=$work/frames-fake
 mkdir -p "$frames_fake/scripts"
 cat > "$frames_fake/scripts/stamp.sh" << EOF
@@ -474,12 +544,13 @@ EOF
 chmod +x "$frames_fake/scripts/stamp.sh"
 { without "$work/counts.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
     > "$work/frames-power-changed.stamp"
-# frames_log <window line>: a window run's client log, every line it reports there.
+# frames_log <window line> [<untimed>]: a window run's client log, every line it reports there, the GPU
+# leaving <untimed> of its 100 frames untimed, 50 unless given.
 frames_log() {
     printf '%s\n' "$radeon" "$1"
     printf '%s\n' "$frames_reported" | without - '^timing gpu \[\|^untimed gpu frames:'
     echo "timing gpu [gpu timer]: p50 1..2 us, 10 counted"
-    echo "untimed gpu frames: 50 of 100"
+    echo "untimed gpu frames: ${2:-50} of 100"
 }
 frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
 frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
@@ -491,19 +562,19 @@ EOF
 chmod +x "$frames_fake/scripts/bundle-run.sh"
 : > "$work/frame-server.log"
 : > "$work/doll-close-server.log"
-# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run>]:
-# the run is frame, a measurement, unless named; others' limit is 7 %, which counts.stamp keeps to
-# and busy.stamp passes.
+# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run> [<display>]]:
+# the run is frame, a measurement, unless named, on X display :0 unless one is given, empty for none;
+# others' limit is 7 %, which counts.stamp keeps to and busy.stamp passes.
 frames_judged() {
-    want=$1 what=$2 log=$4 ran=$5 said=$6 frames_judged_run=${7:-frame}
+    want=$1 what=$2 log=$4 ran=$5 said=$6 frames_judged_run=${7:-frame} frames_judged_display=${8-:0}
     cp "$3" "$work/frames.stamp"
     status=0
     # It exits with its verdict, so it runs in a shell of its own, unmeasured, on the stand-in.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=:0 TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
-        'here=$1; . "$here/scripts/frames.sh"; here=$2 run_dir=$3 frames_client_log=$4 frames_ticks=window
+    MORK_DISPLAY=$frames_judged_display TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
+        '. "$1/scripts/env.sh"; . "$here/scripts/frames.sh"; here=$2 run_dir=$3 frames_client_log=$4 frames_ticks=window
         frames_sync=unsynced render_path="window on X display :0"; frames_judge "$7" "$5" "$6"' \
-        frames_judged "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" "$frames_judged_run" \
+        "$here/scripts/frames-judged" "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" "$frames_judged_run" \
         > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     grep -q "^$said" "$work/out" || { echo "stamp-test: $what did not say '$said':" >&2; cat "$work/out" >&2; failed=1; }
@@ -526,6 +597,10 @@ frames_judged "$budget_void" "a frame run whose window closed short, whose clien
     "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
 frames_judged 124 "a frame run that holds, whose client failed" "$work/counts.stamp" "$work/frames-whole.log" 124 \
     "other processes used "
+# A frame run on a named display whose GL is llvmpipe is refused before its verdict and its client's
+# failure: on a loaded host, its client failed, it is neither void nor failed as its client did.
+frames_judged 2 "a frame run drawn by llvmpipe on a named display, loaded, whose client failed" \
+    "$work/llvmpipe-busy.stamp" "$work/frames-whole.log" 124 "frame drew with a software renderer on X display :0"
 # On a host past the load limit, a measurement is void, while evidence (doll-close), which measures
 # nothing, is not judged: it fails as its frames or its client did, and is never void.
 frames_judged "$budget_void" "a measured frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
@@ -538,6 +613,27 @@ frames_judged 124 "an evidence frame run on a loaded host, whose client failed" 
 frames_judged 1 "an evidence frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
     "$work/frames-short.log" 0 "doll-close is not judged, as it measures nothing: its measured window closed short" \
     doll-close
+
+# A frame run fails, as its last gate, unless it shot a viewpoint and shot each with its session held
+# (frames_held). Each case is an evidence run off any display whose GPU timed all but 2 of its frames,
+# so that every gate before passes; the run whose shots were held is the control: the same log passes.
+frames_log "window: 1200 frames over 20000 ms, 60 fps" 2 > "$work/frames-unshot.log"
+{ cat "$work/frames-unshot.log"; echo "shot: viewpoint near, 10 runs of 64 quads drawn, session held"; } \
+    > "$work/frames-held.log"
+{ cat "$work/frames-held.log"; echo "shot: viewpoint far, 10 runs of 64 quads drawn, session ended"; } \
+    > "$work/frames-ended.log"
+frames_judged 0 "a frame run whose every viewpoint was shot with its session held" "$work/counts.stamp" \
+    "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
+frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
+    "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-close ""
+frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \
+    "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-close ""
+# Evidence drawn by llvmpipe is refused on a named display as a measurement is, and is not off one,
+# where a software renderer is what was asked for.
+frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$work/llvmpipe.stamp" \
+    "$work/frames-held.log" 0 "doll-close drew with a software renderer on X display :0" doll-close
+frames_judged 0 "an evidence frame run drawn by llvmpipe off any display" "$work/llvmpipe.stamp" \
+    "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked
@@ -601,7 +697,8 @@ if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out
 fi
 
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
-# its governor. Over short samples: a limit no share exceeds lets it start at once, and one every
+# its governor. Over samples of a twentieth of a second, a few of the kernel's clock ticks on each
+# core, which no limit below comes near: a limit no share exceeds lets it start at once, and one every
 # share exceeds, waited for not at all, leaves it void; a governor other than powersave leaves a
 # measured run void at once, and an unmeasured one starts, under a lock its caller holds too. A run
 # given the lock takes it, measured, and starts holding it exclusively on a descriptor of its own,
@@ -625,7 +722,7 @@ waited() {
     [ "$waited_lock_word" != lock ] || waited_lock=$lock
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$waited_sys "$@" sh -euc \
-        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
+        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.05; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
         echo "held $(budget_lock_held "$3")"' \
         waited "$here" "$waited_limit" "$lock" "$waited_lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -665,7 +762,7 @@ run_waited() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
-        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait "the run"' \
+        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.05; budget_run_wait world' \
         run_waited "$here" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $run_waited_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -673,41 +770,105 @@ run_waited() {
 run_waited start "a run that measures under the lock it took" exclusive
 run_waited void "a run that measures without the lock, on a limit every share exceeds" none
 
-# A frame run waits for a quiet host only when it measures (frames_wait, budget_run_measures): on a
-# limit every share exceeds, waited for not at all and with no lock held, a measurement on a real
-# display is void, while evidence on it, and a measurement drawn in software, start.
-# frames_waited <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
-frames_waited() {
+# A run waits for a quiet host only when it measures (budget_run_wait asks budget_run_measures): on a
+# governor other than powersave and a limit every share exceeds, waited for not at all and with no
+# lock held, a measurement is void, a frame run or a shot on a real display among them, while evidence
+# on it, and a measurement drawn in software, start. Given the lock, as bundle-run.sh gives it, a run
+# that measures nothing takes it exclusively without the wait and is never void, while a measurement
+# is void.
+# gated_wait <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER> [lock|-] [<checkout>]: the
+# checkout is the one whose scripts the gate asks, this one unless named.
+gated_wait() {
     case $1 in
         start) want=0 ;;
         void) want=$budget_void ;;
     esac
+    gated_lock=""
+    [ "${6-}" != lock ] || gated_lock=$lock
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
+    MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
         MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 \
-        sh -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.2; frames_wait "$2"' \
-        frames_waited "$here" "$3" > "$work/out" 2>&1 || status=$?
+        sh -euc 'here=$1; . "$here/scripts/budget.sh"; here=$4; budget_quiet_sample=0.05; budget_run_wait "$2" ${3:+"$3"}
+        echo "held $(budget_lock_held "$5")"' \
+        gated_wait "$here" "$3" "$gated_lock" "${7:-$here}" "$lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    [ "$1:$gated_lock" != "start:$lock" ] || grep -qx "held exclusive" "$work/out" \
+        || { echo "stamp-test: $2 started without holding the lock exclusively:" >&2; cat "$work/out" >&2; failed=1; }
 }
-frames_waited start "an evidence frame run on a real display, on a limit every share exceeds" doll-close :0 ""
-frames_waited void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
-frames_waited start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
+gated_wait start "an evidence frame run on a real display, on a limit every share exceeds" doll-close :0 ""
+gated_wait void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
+gated_wait start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
+gated_wait void "a bench, on a limit every share exceeds" bench "" ""
+gated_wait void "a shot on a real display, on a limit every share exceeds" shot :0 ""
+gated_wait start "a software shot, on a limit every share exceeds" shot "" 1
+gated_wait start "an evidence run given the lock, off powersave and on a limit every share exceeds" doll-close :0 "" lock
+gated_wait void "a measurement given the lock, off powersave" world "" "" lock
 
-# A deploy's run that measures nothing takes the lock exclusively without a wait for quiet and is
-# never void (budget_lock_exclusive): on a governor other than powersave and a limit every share
-# exceeds, it starts, holding the lock exclusively.
+# Which runs measure is bundle-run.sh's lists' to say, and the gate asks them each time: with world
+# taken out of a stand-in's measurements, the same wait given the lock takes it at once rather than
+# void the run, and the same loaded stamp is not judged rather than void.
+reclassed=$work/reclassed
+mkdir -p "$reclassed/scripts"
+cat > "$reclassed/scripts/bundle-run.sh" << EOF
+#!/bin/sh
+set -eu
+case \$1 in
+    --measurements) '$here/scripts/bundle-run.sh' --measurements | grep -vx world ;;
+    *) exec '$here/scripts/bundle-run.sh' "\$@" ;;
+esac
+EOF
+cat > "$reclassed/scripts/stamp.sh" << EOF
+#!/bin/sh
+exec '$here/scripts/stamp.sh' "\$@"
+EOF
+chmod +x "$reclassed/scripts/bundle-run.sh" "$reclassed/scripts/stamp.sh"
+gated_wait start "world taken out of the measurements, given the lock, off powersave" world "" "" lock "$reclassed"
 status=0
 # shellcheck disable=SC2016 # that shell expands the arguments
-MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 sh -euc \
-    'here=$1; . "$here/scripts/budget.sh"; budget_lock_exclusive "the run" "$2"
-    echo "held $(budget_lock_held "$2")"' \
-    unmeasured "$here" "$lock" > "$work/out" 2>&1 || status=$?
-if ! { [ "$status" -eq 0 ] && grep -qx "held exclusive" "$work/out"; }; then
-    echo "stamp-test: a run that measures nothing did not start holding the lock exclusively (exit $status):" >&2
+TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
+    'here=$1; . "$here/scripts/budget.sh"; here=$2; budget_run_verdict world "$3" ""' \
+    reclassed "$here" "$reclassed" "$work/busy.stamp" > "$work/out" 2>&1 || status=$?
+if ! { [ "$status" -eq 0 ] && ! grep -q " is void, " "$work/out"; }; then
+    echo "stamp-test: world taken out of the measurements was judged on a loaded stamp (exit $status):" >&2
     cat "$work/out" >&2
     failed=1
 fi
+
+# Deploy holds a run's logs by the answer the target wrote into them (budget_run_tell,
+# budget_logs_hold): the same stamp, refused for a power line that changed, fails a measurement's logs
+# and not a software shot's, which measures nothing; a measurement's whose stamp holds pass; logs that
+# do not say whether the run measures, or hold another run's answer, are held as a measurement's; and
+# with no stamp at all, a run that measures nothing (client-test) holds, while a measurement (a void
+# at the wait) fails.
+# logs_held <hold|fail> <what> <run> <the run whose answer the logs hold, or - for none> <stamp, or -
+# for none> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+logs_held=0
+logs_held() {
+    case $1 in
+        hold) want=0 ;;
+        fail) want=1 ;;
+    esac
+    logs_held=$((logs_held + 1))
+    logs_folder=$work/logs-$logs_held
+    mkdir -p "$logs_folder"
+    [ "$5" = - ] || cp "$5" "$logs_folder/run.stamp"
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_DISPLAY=$6 MORK_SOFTWARE_RENDER=$7 sh -euc \
+        'here=$1; . "$here/scripts/budget.sh"; [ "$3" = - ] || budget_run_tell "$3" "$4"; budget_logs_hold "$4" "$2"' \
+        logs_held "$here" "$3" "$4" "$logs_folder" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+}
+logs_held fail "a measurement's logs whose stamp was refused" bench bench "$work/unknown-power.stamp" "" ""
+logs_held fail "a shot's logs on a display whose stamp was refused" shot shot "$work/unknown-power.stamp" :0 ""
+logs_held hold "a software shot's logs whose stamp was refused" shot shot "$work/unknown-power.stamp" "" 1
+logs_held hold "a measurement's logs whose stamp holds" bench bench "$work/counts.stamp" "" ""
+logs_held fail "logs that do not say whether the run measures, whose stamp was refused" bench - "$work/unknown-power.stamp" "" ""
+logs_held fail "a measurement's logs that hold another run's answer, whose stamp was refused" bench client-test \
+    "$work/unknown-power.stamp" "" ""
+logs_held hold "the logs of a run that measures nothing, with no stamp" client-test client-test - "" ""
+logs_held fail "a measurement's logs with no stamp" bench bench - "" ""
 
 # A run that takes the lock waits for quiet without it, and judges the load again under it: load
 # that came back by then has it let go of the lock and wait again. A stand-in for stamp.sh gives the

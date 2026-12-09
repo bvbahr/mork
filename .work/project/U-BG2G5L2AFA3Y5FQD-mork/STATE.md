@@ -208,3 +208,17 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 17 (a5cc703..330e7cac) done: D-HH3N fixed, B-YJRF deleted as done, B-BHQ6 and B-TT4P recorded, one finding dropped; nothing for the owner; report review-overarching-2026-12-09l.md. The count restarts here.
 - 2026-12-09 drive: shot-display (batch35, CI 48256057147) merged, harvested and closed; merge 1 of 3 since the review at ffb7155
 - 2026-12-09 drive: structural-split (batch36, CI 48256588433) merged, harvested and closed (B-7IJO done); merge 2 of 3 since the review at ffb7155
+- 2026-12-09 drive: prune-unknown (batch37, CI 48260818802) merged, harvested and closed (B-COWK done); merge 3 of 3 since the review at ffb7155: overarching review 18 due
+- 2026-12-09 drive: doll-mesh (batch38, CI 48260931457) merged, harvested and closed; the owner's eye on the grounded doll's height asked on drive-calls/2026-12-09-doll-height.ask.json (unblocks slice/avatar, holds nothing); merge 1 of 3 since the review at bd5ead2 (review 18 runs over ffb7155..bd5ead2)
+- 2026-12-09 drive: overarching review 18 (ffb7155..bd5ead20) done: all seven findings hold; L-VZFR and B-Y4FB fixed, B-OEN3, B-LUZW, B-O3PM and B-WDAL recorded; nothing for the owner; report review-overarching-2026-12-09m.md. The count restarts after doll-mesh: merge 1 of 3 since this review.
+- 2026-12-09 drive: place-validated (batch39, CI 48264089132) merged, harvested and closed (B-BHQ6 and B-TT4P done); merge 2 of 3 since review 18
+- 2026-12-09 drive: generation-cpu (batch40, CI 48265197965) merged, harvested and closed; merge 3 of 3 since review 18, overarching review 19 due
+- 2026-12-09 drive: overarching review 19 at 0ba61095 (report review-overarching-2026-12-09n.md): avatar PLAN and STATE, the world.rs generation comment and D-4YGM fixed; B-H7KK recorded; D-6APL's rank added to the open rerank-route question; merge count restarts
+- 2026-12-09 drive: count-least (batch41, CI 48268016549) merged, harvested and closed (B-DRAF done); merge 1 of 3 since review 19 at dab24ae6
+- 2026-12-09 drive: measure-gate (batch42, CI 48268659065) merged, harvested and closed (B-G6JA done); merge 2 of 3 since review 19; B-LUZW, B-O3PM and B-WDAL now pickable
+- 2026-12-09 drive: prune-proof (batch43, CI 48271141945) merged, harvested and closed (B-OEN3 done); merge 3 of 3 since review 19, overarching review 20 due
+- 2026-12-09 drive: overarching review 20 at de54ae44 (report review-overarching-2026-12-09o.md): D-KMHX, prune-builds' header and B-OVJL fixed; B-R4W7 (p2), B-QCG4 and B-M7PG recorded; merge count restarts
+- 2026-12-09 drive: fixtures-content (batch44, CI 48274590300) merged, harvested and closed (B-6LPX done); merge 1 of 3 since review 20 at a7b3c678
+- 2026-12-09 drive: ci-headroom (batch45, CI 48277787824) merged, harvested and closed (B-5LOS done); merge 2 of 3 since review 20
+- 2026-12-09 drive: renderer-check (batch46, CI 48277823297) merged, harvested and closed (B-LUZW done); merge 3 of 3 since review 20, overarching review 21 due
+- 2026-12-09 drive: loader-counts (batch47, CI 48280589748) merged, harvested and closed; merge 1 of 3 since review 21

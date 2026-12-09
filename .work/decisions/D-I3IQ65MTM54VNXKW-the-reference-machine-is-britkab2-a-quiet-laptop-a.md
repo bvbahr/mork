@@ -7,6 +7,9 @@ read_if:
   - a criterion names a machine to measure on
   - you deploy a run to the reference machine
 refs:
+  - scripts/env.sh#renderer_needed
+  - scripts/budget.sh#budget_logs_hold
+  - scripts/budget.sh#budget_run_verdict
   - scripts/env.sh#display_needed
   - scripts/deploy.sh
   - scripts/stamp.sh
@@ -35,5 +38,5 @@ Quiet (others' share 0.0 to 0.9 % over every counted run there), the owner's own
 
 ## Consequences
 - The budgets set on rob1's numbers are re-judged on the reference machine, the GPU and memory ones after the deferred call.
-- Frame runs that measure (budget.sh#budget_run_measures: one of bundle-run.sh's measurements and, when it draws, not drawn in software), ui-screen among them (judged as a frame run is, frames_verdict), and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh), while evidence runs (doll-close, pitch) and software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged; bench and a shot on a display wait for a quiet target and are void when it is not quiet in time or not on powersave before they start (bundle-run.sh), but are not judged on the load during the run, and the starting power profile and supply are not judged (B-AHDLGENGYCIIONZC).
+- Runs that measure (budget.sh#budget_run_measures: one of bundle-run.sh's measurements and, when it draws, not drawn in software) go through one gate (budget.sh's budget_run_wait and budget_run_verdict): the frame runs, ui-screen, world, bench and a shot on a display wait for a quiet host and are void, before their client's or server's failure is judged, on load during the run, an unverified stamp and, when measured, a governor other than powersave or, when they drew, a compositor on the display; evidence runs (doll-close, doll-grounded, pitch) and software-drawn runs (the frame runs and the shot alike, asked for by MORK_SOFTWARE_RENDER=1, env.sh's display_needed) are neither waited for nor judged; a drawn run on MORK_DISPLAY whose client drew with a software renderer is refused (exit 2) at the verdict, before it is judged void (env.sh's renderer_needed, D-NBONQOCRU2UWE2FN). Deploy holds a run's logs to a complete stamp unless the target's answer in them says it measures nothing; logs with no answer are held (budget.sh#budget_logs_hold). The starting power profile and supply are not judged (B-AHDLGENGYCIIONZC).
 - rob1's lock no longer gates measurements, only builds and the suite's timing.

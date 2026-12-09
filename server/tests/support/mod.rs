@@ -20,6 +20,7 @@ use mork_capi::state::{
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
+use mork_core::actors::table::MORK_FLOATS_PER_BONE;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
 use mork_core::content::{ActorsContent, ClientContent, Content, MorkHabitus, ServerContent, WorldContent};
@@ -350,6 +351,45 @@ impl ScriptedClient {
         placements.iter().map(|placement| placement.offset).collect()
     }
 
+    /// How each other player's figure is drawn after a frame of the actors, as `others` steps it: the lowest
+    /// and highest point of its posed mesh, in metres above the player's own position, each vertex placed as
+    /// the actor shader places it (`client/src/actors_render.c`), by its bone's palette transform and the row's
+    /// placement. A yaw turns about the vertical, so it moves neither.
+    pub fn others_heights(&mut self) -> Vec<[f32; 2]> {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
+        let actors = &*self.core().actors().expect("the core runs");
+        let view = actors.view().expect("a session holds actors");
+        let (rows, row_floats) = (view.rows as usize, view.row_floats as usize);
+        // SAFETY: the view is valid until the next actors call, and this reads it at once; its kind ranges
+        // and its rows' placements and palette rows are as long as it says.
+        let (kinds, placements, palette) = unsafe {
+            (
+                std::slice::from_raw_parts(view.kinds, view.kind_count as usize),
+                std::slice::from_raw_parts(view.placements, rows),
+                std::slice::from_raw_parts(view.palette, rows * row_floats),
+            )
+        };
+        let mut heights = vec![[0.0; 2]; rows];
+        for (kind, range) in kinds.iter().enumerate() {
+            let mesh = actors.mesh(u32::try_from(kind).expect("a kind number fits")).expect("a loaded kind");
+            // SAFETY: the mesh is valid while the content is held, which it is until the session ends.
+            let vertices = unsafe { std::slice::from_raw_parts(mesh.vertices, mesh.vertex_count as usize) };
+            for row in range.first_row as usize..(range.first_row + range.rows) as usize {
+                let bones = &palette[row * row_floats..(row + 1) * row_floats];
+                let lift = placements[row].offset[1];
+                let [low, high] = vertices.iter().fold([f32::MAX, f32::MIN], |[low, high], vertex| {
+                    let r1 = &bones[vertex.bone as usize * MORK_FLOATS_PER_BONE as usize + 4..][..4];
+                    let [x, y, z] = vertex.position;
+                    let up = r1[0] * x + r1[1] * y + r1[2] * z + r1[3] + lift;
+                    [low.min(up), high.max(up)]
+                });
+                heights[row] = [low, high];
+            }
+        }
+        heights
+    }
+
     /// What each other player's figure is composed from after a frame of the actors, as `others` steps it.
     pub fn others_inputs(&mut self) -> Vec<ActorInput> {
         let at = self.player().position;
@@ -659,6 +699,11 @@ pub fn tick_busy(stats: &ServerStats) -> String {
     format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
 }
 
+/// The generation threads' jobs as a report gives them: each one's CPU, of how many built.
+pub fn generation_work(stats: &ServerStats) -> String {
+    format!("generation work [{}] jobs {} {}", thread_cpu::CLOCK, stats.generation_jobs, stats.generation_work)
+}
+
 /// Holds the ticks of a server ticking at `tick_hz` to the budget (D-CBCY4M2MH23FPM7A) on the sim
 /// thread's CPU, which must have been read on every tick, as an instrument that went quiet fails the
 /// run (D-NBONQOCRU2UWE2FN).
@@ -673,9 +718,10 @@ pub fn tick_busy(stats: &ServerStats) -> String {
 ///
 /// No load overrun is the bound for every scenario, the walkers and the join storms too, as the
 /// threads keep ahead of the loads: the content's loads a tick across its generation threads,
-/// each a chunk's generation (held to `WORLD_WORK_P99_LIMIT` in the world scenarios), well inside
-/// the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every answer (`Queue::push`),
-/// though it may wait for an answer a thread is already building. Both counters are wall-time
+/// each a chunk's generation (its thread's CPU held to `GENERATION_WORK_P99_LIMIT` in the world
+/// scenarios), well inside the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every
+/// answer (`Queue::push`), though it may wait for an answer a thread is already building. Both
+/// counters are wall-time
 /// bounds, the load's deadline running on threads that share the cores with the scenario's own
 /// clients (B-LCRKFUSRH743OFQ5).
 ///

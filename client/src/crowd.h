@@ -43,7 +43,7 @@ typedef struct Crowd {
     float side;
 } Crowd;
 
-/* Makes room for a crowd of `count`, all of `kind` or of mixed kinds (MorkSettings::actor_kind), at
+/* Makes room for a crowd of `count`, none too, all of `kind` or of mixed kinds (MorkSettings::actor_kind), at
    load, so that nothing allocates once play starts. False, after saying why on stderr, when there
    is no memory for it. */
 bool crowd_alloc(Crowd *crowd, uint32_t count, uint32_t kind);

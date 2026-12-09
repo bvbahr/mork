@@ -7,6 +7,7 @@ use std::fmt;
 use super::arena::{Arena, Full};
 use super::math::{IDENTITY_Q, Mat3, Quat, Vec3, quat_to_mat};
 use super::raw;
+use crate::content::at_least;
 
 #[derive(Debug)]
 pub struct LoadError(pub String);
@@ -410,9 +411,7 @@ pub(super) fn resolve_pose_clip<'a>(
     name: &str,
 ) -> Result<PoseClip<'a>, LoadError> {
     let count = clip.frames.len();
-    if count == 0 {
-        return fail(format!("clip {name} has no frames"));
-    }
+    at_least("frames", count, 1).map_err(|why| LoadError(format!("clip {name}: {why}")))?;
     if clip.cursor.as_deref().is_some_and(|cursor| cursor == "progress") {
         return fail(format!("clip {name}: progress cursors are not ported"));
     }
@@ -471,9 +470,7 @@ fn resolve_overlay<'a>(
     clip: &raw::OverlayClip,
     name: &str,
 ) -> Result<OverlayClip<'a>, LoadError> {
-    if clip.frames.is_empty() {
-        return fail(format!("clip {name} has no frames"));
-    }
+    at_least("frames", clip.frames.len(), 1).map_err(|why| LoadError(format!("clip {name}: {why}")))?;
     let bones = body.bones.len();
     let walk_blend = arena.slice(bones, false)?;
     for id in &clip.walk_blend_bones {
@@ -509,6 +506,23 @@ fn resolve_overlay<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actors::arena::OwnedBlock;
+
+    #[test]
+    fn a_clip_of_no_frames_is_refused_as_a_count() {
+        let mut block = OwnedBlock::new(0);
+        let arena = block.arena();
+        let body = Body { names: &[], bones: &[], extents: &[], head: 0, look: Look::default() };
+        let pose: raw::PoseClip = serde_json::from_str(r#"{"loop": true, "frames": []}"#).expect("a pose clip");
+        let error = resolve_pose_clip(&arena, &body, &pose, "motion/idle").err().expect("refused");
+        assert_eq!(error.0, "clip motion/idle: frames 0 is outside 1..");
+        let overlay: raw::OverlayClip = serde_json::from_str(
+            r#"{"durationSimSeconds": 0.5, "sideScalesZ": false, "walkBlendBones": [], "frames": []}"#,
+        )
+        .expect("an overlay clip");
+        let error = resolve_overlay(&arena, &body, &overlay, "attack").err().expect("refused");
+        assert_eq!(error.0, "clip attack: frames 0 is outside 1..");
+    }
 
     #[test]
     fn a_value_divided_by_must_be_finite_and_above_zero() {

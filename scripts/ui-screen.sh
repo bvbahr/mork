@@ -5,7 +5,11 @@
 # budget is judged on (D-CBCY4M2MH23FPM7A). The server's asset packs differ from the client's, so
 # it declines every join (D-4YGMDV6C6WHJW46H); the client presses quit once the screen has been up
 # for the frames asked. The player is new to the server, so the screen that asks whether to trust
-# its key is up as long before it.
+# its key is up as long before it. When it measures, as budget.sh's budget_run_measures says by its
+# name, it waits for a quiet host first and is void (exit 3) by the void rule's limits (budget.sh's
+# gate, budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW), as a frame run is. Like one, it
+# needs a real display (display_needed), and is refused when that display's GL is a software renderer
+# (renderer_needed, in the gate's verdict).
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
@@ -15,22 +19,15 @@ display_needed ui-screen
 assets_needed ui-screen
 mkdir -p "$run_dir"
 cd "$here"
-frames_wait ui-screen
+budget_run_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
-skewed=$(content_dir skewed)
 server_log=$run_dir/ui-screen-server.log
-server_log_fresh "$server_log"
 # Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
 # start's slack.
 guard=$((frames_guard_base_seconds + 2 * frames / 30))
-server_key=$(server_data "$server_log")
-timeout "$guard" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$skewed" \
-    --data "$server_key" > "$server_log" 2>&1 &
-server_pid=$!
-trap 'kill "$server_pid" 2> /dev/null || true' EXIT
-address=$(server_log_address "$server_log") || { echo "the server did not start:" >&2; cat "$server_log" >&2; exit 1; }
+server_start "$server_log" "$guard" skewed
 
 log=$run_dir/ui-screen-client.log
 fail() {
@@ -40,7 +37,7 @@ fail() {
 }
 status=0
 window_client "$log" "$guard" --ui-clicks trust,quit --ui-hold "$frames" "$address" || status=$?
-frames_server_end "$status"
+server_end "$status"
 reported='memory ui frozen:
 timing frame [
 timing ui [
@@ -49,15 +46,15 @@ timing ui-script ['
 # The numbers are reported under the stamp, and the run is judged void before anything fails it, as
 # a frame run is (frames_judge): a measurement that did not hold is void whatever the run did.
 run_status=$status
-[ "$frames_server_status" -eq 0 ] || run_status=1
+[ "$server_status" -eq 0 ] || run_status=1
 budget_stamp_end "$stamp" $$ "$run_status" "$log" "$render_path"
 cat "$stamp"
 grep -E '^display: ' "$log" || true
 grep -F -- "$reported" "$log" || true
-frames_verdict ui-screen "$stamp" ""
+budget_run_verdict ui-screen "$stamp" "" "$render_path"
 
 [ "$status" -eq 0 ] || fail "the client ended with status $status"
-[ "$frames_server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+[ "$server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
 grep -q '^declined: ' "$log" || fail "the server did not decline the join"
 grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
 old_ifs=$IFS

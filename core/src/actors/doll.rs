@@ -29,6 +29,7 @@ use super::rig::{
     Body, Extent, LoadError, Look, PoseClip, PoseRef, Stance, positive, resolve_bone, resolve_pose_clip, resolve_stance,
 };
 use super::rigs::MAX_BONES;
+use crate::content::within;
 
 /// The revision of skelly-assets' doll rig format this reader is written for. Another revision may move or
 /// rename what is read here, so it is an error at load, not a guess.
@@ -268,9 +269,7 @@ fn resolve_rig<'a>(
     if rig.revision != RIG_REVISION {
         return Err(at(path, format_args!("rig revision {}, where this reader reads {RIG_REVISION}", rig.revision)));
     }
-    if rig.bones.is_empty() || rig.bones.len() > MAX_BONES {
-        return Err(at(path, format_args!("{} bones, not 1 to {MAX_BONES}", rig.bones.len())));
-    }
+    within("bones", rig.bones.len(), MAX_BONES).map_err(|why| at(path, why))?;
     let names = arena.collect(rig.bones.iter(), |bone| arena.str(&bone.id))?;
     let bones = arena.collect(rig.bones.iter().enumerate(), |(index, bone)| {
         let joint = Some((&bone.frame, &bone.limits));
@@ -465,7 +464,7 @@ fn read_clips<'a>(
     body: &Body<'_>,
     roles: &RoleMap,
 ) -> Result<DollClips<'a>, LoadError> {
-    roles.validate().map_err(|why| at(&files.rig, format_args!("doll {}: {why}", files.name)))?;
+    roles.validate().map_err(|why| at(&files.rig, format_args!("doll {}: clips.{why}", files.name)))?;
     let motions = read_motions(files, rig, roles)?;
     // The clip `role` names, its file, and the kind it names.
     let clip = |role: &str, name: &ClipName| -> Result<(&Path, &str, Option<String>), LoadError> {

@@ -1,13 +1,22 @@
-# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, ui-screen.sh), sourced
-# after env.sh: one visit in the windowed client against a local server, judged under D-NBONQOCRU2UWE2FN's gates
-# and reported under the run's stamp. pitch.sh, which judges no frames, shoots its visit with the same frames_shoot,
-# and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
+# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh,
+# ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
+# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh, which judges no frames, shoots its
+# visit with the same frames_shoot, and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for
+# each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
 # The server and the client both run on the content set. A run of <ticks> listens to that many server
 # ticks and reads its figures over the whole visit; a `window` run reads them over the measured window
 # of a set whose last viewpoint carries `measure` (client/src/measure.h), whose close ends the visit.
+#
+# frames_watched=1, set before the call, has a headless player join first, idle where the server spawns
+# it, so that the windowed client draws it as another player. That player has no orderly stop: it is
+# stopped once the windowed client is done, and the server waits for its session to be counted lost
+# after the set's idle_timeout_ms.
+#
+# Every viewpoint is shot while the session is held (frames_held): the windowed client keeps it while
+# its camera flies the path and it draws actors.
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
@@ -17,11 +26,11 @@
 # A run on a real display needs MORK_DISPLAY; a run without one falls back to a software renderer,
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it
 # (env.sh's display_needed), and its stamp says so. A software renderer on a real display is refused
-# too.
+# too, once the client has named it (env.sh's renderer_needed, in budget.sh's gate), before the verdict.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
-# bundle-run.sh names, not drawn in software. The void rule holds such a run (budget.sh,
-# B-AHDLGENGYCIIONZC): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
+# bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
+# budget_run_verdict). The void rule holds such a run (budget.sh, D-I3IQ65MTM54VNXKW): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
 # does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
 # opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
 # a compositor ran. That verdict comes before anything fails the run, its client's failure and its
@@ -50,8 +59,6 @@ frames_interval_tenths_limit=15
 # in at most this much of one: a wait on the refresh would hold them to a whole one.
 frames_unsynced_work_tenths=8
 frames_unsynced_interval_tenths=9
-# The renderers that draw on the CPU, as Mesa names them in the `gpu ` line.
-frames_software_renderers='llvmpipe|softpipe|swrast'
 
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
 # instrument that went quiet. The timings among them are taken on every frame.
@@ -115,6 +122,9 @@ frames_shoot() {
         --viewpoint-shots "$frames_viewpoints" "$@"
 }
 
+# Ticks the watched player asks for: more than any run lasts, as it is stopped, not ended.
+frames_watched_ticks=1000000
+
 # frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
 # each while its session was held: the actors are placed by the session's pump, which a shot after the
 # session ended would not show.
@@ -139,11 +149,17 @@ frames_run() {
     esac
     mkdir -p "$run_dir"
     cd "$here"
-    frames_wait "$frames_name"
+    budget_run_wait "$frames_name"
     frames_stamp=$run_dir/$frames_name.stamp
     "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
-    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set"
+    frames_sessions=1
+    [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
+    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$frames_sessions"
+    if [ "${frames_watched:-0}" = 1 ]; then
+        player_join "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content" --ticks "$frames_watched_ticks"
+        frames_watched_pid=$player_pid
+    fi
 
     case "$frames_sync" in
         synced) unset vblank_mode ;;
@@ -160,32 +176,21 @@ frames_run() {
     elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
-    frames_server_end "$frames_status"
-    if [ "$frames_server_status" -ne 0 ]; then
-        echo "the server ended with status $frames_server_status" >&2
-        frames_status=$frames_server_status
+    if [ "${frames_watched:-0}" = 1 ]; then
+        kill "$frames_watched_pid" 2> /dev/null || true
+        wait "$frames_watched_pid" 2> /dev/null || true
+    fi
+    server_end "$frames_status"
+    if [ "$server_status" -ne 0 ]; then
+        echo "the server ended with status $server_status" >&2
+        frames_status=$server_status
     fi
     frames_judge "$frames_name" "$frames_stamp" "$frames_status"
 }
 
-# frames_server_end <client status>: ends the run's server (server_pid) before its stamp does, as its
-# CPU time counts in the run's own only once it has ended, and sets frames_server_status. After a
-# client that passed, it waits for the server, and frames_server_status is the server's; a client
-# that failed leaves it waiting on its session, so it is stopped, and frames_server_status is 0, the
-# client's failure being the run's.
-frames_server_end() {
-    frames_server_status=0
-    if [ "$1" -eq 0 ]; then
-        wait "$server_pid" || frames_server_status=$?
-    else
-        kill "$server_pid" 2> /dev/null || true
-        wait "$server_pid" || true
-    fi
-}
-
 # frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,
 # <status> being the one the run would exit with. Its stamp is ended (budget_stamp_end) and its
-# numbers reported under it, and the run is judged void (frames_verdict) before anything fails it:
+# numbers reported under it, and the run is judged void (budget_run_verdict) before anything fails it:
 # a run whose measurement did not hold is void whatever its client or its frames did. A run that
 # counts then fails as its client or server did, or by the gates on its frames (frames_gates); so
 # does a run that is not judged. A stamp the run itself left unable to end, an instrument failure,
@@ -221,14 +226,15 @@ frames_judge() {
 $frames_reported_on_work" "$frames_client_log" || true
     echo "server:"
     grep -v '^listening ' "$run_dir/$1-server.log" || true
-    frames_verdict "$1" "$2" "$frames_void_why"
+    budget_run_verdict "$1" "$2" "$frames_void_why" "$render_path"
     [ "$3" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$3"; }
     frames_gates
 }
 
 # frames_gates: the gates frames_run's frames must pass once its verdict has not voided it; each that
 # does not fails the run (frames_fail): every line the run reports is there, the GPU timed its frames,
-# and on a real display the frames came as their sync says.
+# on a real display the frames came as their sync says, and every viewpoint was shot while the session
+# was held (frames_held).
 frames_gates() {
     [ "$frames_ticks" != window ] || [ -n "$frames_window" ] || frames_fail "the client reported no window"
     frames_wanted_all=$frames_reported
@@ -254,8 +260,6 @@ $frames_reported_on_work"
         || frames_fail "the GPU left $frames_untimed of $frames_count frames untimed, past $frames_untimed_percent_limit%"
 
     if [ -n "${MORK_DISPLAY:-}" ]; then
-        ! grep -m1 '^gpu ' "$frames_client_log" | grep -Eq "$frames_software_renderers" \
-            || frames_fail "X display $MORK_DISPLAY draws with a software renderer"
         frames_refresh_hz=$(display_refresh_hz)
         [ -n "$frames_refresh_hz" ] || frames_fail "xrandr does not say the refresh rate of X display $MORK_DISPLAY"
         if [ "$frames_sync" = synced ]; then
@@ -284,29 +288,5 @@ $frames_reported_on_work"
             fi
         fi
     fi
-}
-
-# frames_wait <name>: before a drawing run's stamp begins. A run that measures (budget_run_measures)
-# waits for a quiet host (budget_run_wait); one that measures nothing does not.
-frames_wait() {
-    ! budget_run_measures "$1" || budget_run_wait "$1"
-}
-
-# frames_verdict <name> <stamp> <why>: once a drawing run's stamp has ended and its numbers are out.
-# A run that measures (budget_run_measures) is void (exit 3) by budget_run_verdict's rules, or for
-# <why>, the run's own reason, empty for none, or, on a measured run, for a compositor between its
-# frames and the screen (C2); otherwise it counts. A run that measures nothing is not judged, and
-# says any such reason it has.
-frames_verdict() {
-    frames_why=$3
-    if budget_measured "${MORK_MEASURE_LOCK:-}"; then
-        case "$render_path" in
-            *"compositor on"*) frames_why="${frames_why:+$frames_why; }a compositor ran on the measured display" ;;
-        esac
-    fi
-    if budget_run_measures "$1"; then
-        budget_run_verdict "$1" "$2" "$frames_why"
-    elif [ -n "$frames_why" ]; then
-        echo "$1 is not judged, as it measures nothing: $frames_why"
-    fi
+    frames_held
 }

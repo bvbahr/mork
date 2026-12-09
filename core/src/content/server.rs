@@ -296,8 +296,8 @@ impl Content for ServerContent {
         between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
         // The sim reaches at least a metre each way, where an extent may reach none.
-        between("world.sim_reach.horizontal_m", world.sim_reach.horizontal_m, 1, WORLD_HEIGHT_METRES)?;
-        between("world.sim_reach.vertical_m", world.sim_reach.vertical_m, 1, WORLD_HEIGHT_METRES)?;
+        within("world.sim_reach.horizontal_m", world.sim_reach.horizontal_m, WORLD_HEIGHT_METRES)?;
+        within("world.sim_reach.vertical_m", world.sim_reach.vertical_m, WORLD_HEIGHT_METRES)?;
         world.sim_reach.validate().map_err(|why| format!("world.sim_reach.{why}"))?;
         let (_, vertical_reach) = world.sim_reach_chunks();
         if vertical_reach <= STEP_REACH_CHUNKS {
@@ -314,7 +314,7 @@ impl Content for ServerContent {
             MAX_RESIDENT_CHUNKS,
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
-        between("world.load_ticks", world.load_ticks, 1, MAX_LOAD_TICKS)?;
+        within("world.load_ticks", world.load_ticks, MAX_LOAD_TICKS)?;
         world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
@@ -328,12 +328,8 @@ impl Content for ServerContent {
             ("spawn_x of the last seat", last_x),
             ("spawn_z", players.spawn_z.into()),
         ];
-        for (name, voxel) in columns {
-            if voxel.abs() > i64::from(MAX_SPAWN_VOXELS) {
-                return Err(format!("players.{name} {voxel} is past {MAX_SPAWN_VOXELS} voxels from the origin"));
-            }
-        }
-        Ok(())
+        let most = i64::from(MAX_SPAWN_VOXELS);
+        columns.into_iter().try_for_each(|(name, voxel)| between(&format!("players.{name}"), voxel, -most, most))
     }
 }
 
@@ -523,10 +519,13 @@ mod tests {
                 r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
-            ServerContent::parse(&json).is_ok()
+            ServerContent::parse(&json).map(drop)
         };
         // Two seats: the second is one spacing from the first.
-        assert!(spawning(0) && spawning(MAX_SPAWN_VOXELS) && spawning(-MAX_SPAWN_VOXELS));
-        assert!(!spawning(MAX_SPAWN_VOXELS + 1), "the second seat would stand past the span");
+        assert!(spawning(0).is_ok() && spawning(MAX_SPAWN_VOXELS).is_ok() && spawning(-MAX_SPAWN_VOXELS).is_ok());
+        let past = i64::from(MAX_SPAWN_VOXELS) + 1;
+        let refusal =
+            format!("players.spawn_x of the last seat {past} is outside -{MAX_SPAWN_VOXELS}..={MAX_SPAWN_VOXELS}");
+        assert_eq!(spawning(MAX_SPAWN_VOXELS + 1), Err(refusal), "the second seat would stand past the span");
     }
 }

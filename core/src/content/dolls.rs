@@ -6,7 +6,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, between, validate_entry_key, within};
+use super::{ActorsContent, Content, Local, MAX_ACTOR_KINDS, at_least, between, validate_entry_key, within};
 
 /// `dolls.json`: for each actor kind drawn as a doll, the clips its roles play and how its layers are tuned.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -85,9 +85,7 @@ impl PitchContent {
 
 impl PitchSharesContent {
     fn validate(&self) -> Result<(), String> {
-        if self.share_percent.is_empty() {
-            return Err("share_percent names no bone".to_owned());
-        }
+        at_least("share_percent", self.share_percent.len(), 1)?;
         for (bone, &share) in &self.share_percent {
             within(&format!("share_percent.{bone}"), share, PITCH_SHARES_PERCENT)?;
         }
@@ -101,7 +99,7 @@ impl PitchSharesContent {
 
 impl DollContent {
     fn validate(&self) -> Result<(), String> {
-        self.clips.validate()?;
+        self.clips.validate().map_err(|why| format!("clips.{why}"))?;
         within("airborne.fade_ms", self.airborne.fade_ms, MAX_FADE_MS)?;
         within("lower_body.yaw_limit_degrees", self.lower_body.yaw_limit_degrees, MAX_LOWER_BODY_YAW_LIMIT_DEGREES)?;
         within(
@@ -221,13 +219,11 @@ pub struct RoleMap {
 
 impl RoleMap {
     pub fn validate(&self) -> Result<(), String> {
-        if self.gaits.is_empty() {
-            return Err("the role map names no gait".to_owned());
-        }
+        at_least("gaits", self.gaits.len(), 1)?;
         let mut names = BTreeSet::new();
         for gait in &self.gaits {
             if !names.insert(gait) {
-                return Err(format!("duplicate gait {gait}"));
+                return Err(format!("gaits names {gait} twice"));
             }
         }
         Ok(())
@@ -275,6 +271,21 @@ mod tests {
     }
 
     #[test]
+    fn a_doll_plays_some_gaits_each_once() {
+        let with_gaits = |gaits: serde_json::Value| {
+            let mut value = dolls();
+            value["kinds"]["test:player"]["clips"]["gaits"] = gaits;
+            DollsContent::parse(&value.to_string()).map(|_| ())
+        };
+        assert!(with_gaits(json!(["motion/walk"])).is_ok(), "one gait is enough");
+        assert_eq!(with_gaits(json!([])), Err("doll kind test:player: clips.gaits 0 is outside 1..".to_owned()));
+        assert_eq!(
+            with_gaits(json!(["motion/walk", "motion/walk"])),
+            Err("doll kind test:player: clips.gaits names motion/walk twice".to_owned())
+        );
+    }
+
+    #[test]
     fn the_doll_kinds_are_counted_to_the_actor_kinds() {
         let counted = |count: usize| {
             let doll = dolls()["kinds"]["test:player"].clone();
@@ -308,7 +319,7 @@ mod tests {
     fn each_direction_s_pitch_shares_are_each_some_and_make_the_whole() {
         for direction in ["up", "down"] {
             for (shares, key) in [
-                (json!({}), "names no bone"),
+                (json!({}), "share_percent 0 is outside 1.."),
                 (json!({"spine": 0, "neck": 60, "head": 40}), "share_percent.spine"),
                 (json!({"spine": 101}), "share_percent.spine"),
                 (json!({"spine": 30, "neck": 30, "head": 30}), "adds up to 90"),
@@ -319,6 +330,19 @@ mod tests {
                 let error = DollsContent::parse(&value.to_string()).expect_err("not shares of the whole");
                 assert!(error.contains(&format!("pitch.{direction}.")) && error.contains(key), "{error}");
             }
+            let shared = |shares: serde_json::Value| {
+                let mut value = dolls();
+                value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = shares;
+                DollsContent::parse(&value.to_string()).map(|_| ())
+            };
+            let refused = |why: &str| Err(format!("doll kind test:player: pitch.{direction}.{why}"));
+            assert_eq!(shared(json!({})), refused("share_percent 0 is outside 1.."));
+            // The total bounds the bones: each takes at least 1 of the 100, so a 101st takes more than the whole.
+            let many: serde_json::Map<_, _> = (0..=PITCH_SHARES_PERCENT).map(|n| (format!("b{n}"), json!(1))).collect();
+            assert_eq!(
+                shared(json!(many)),
+                refused(&format!("share_percent adds up to {}, not 100", PITCH_SHARES_PERCENT + 1))
+            );
             let mut value = dolls();
             value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = json!({"head": 100});
             assert!(DollsContent::parse(&value.to_string()).is_ok());

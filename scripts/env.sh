@@ -38,7 +38,8 @@ cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 run_dir=$out/run
 # The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
-# The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
+# The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content
+# holds $content_root.lock across a run, as mork-assets holds $assets_dir.lock across an unpack.
 content_root=$out/content
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
@@ -98,6 +99,22 @@ dep_dir() {
 }
 
 variant_dir() { echo "$out/$1"; }
+
+# Two builds of one checkout never run at once: its variants share the cargo tree, the header and the
+# server's and world-test's identities, and each build clears its variant's folder and identities as
+# it starts. build.sh holds build_lock exclusively across a build, and bundle.sh across its read of
+# what the build made, so a second waits for the first. A run that reads a build (the suite, play,
+# the measured runs) holds nothing: a build of the same checkout under it clears what it reads, and
+# a build between deploy's build and its bundle is refused by stamp.sh's `built`, not waited for.
+# Builds of other checkouts share only the third-party store, which needs no lock (store_put).
+# build_lock_take <who>: takes it on descriptor 8, saying on stderr under <who> that it waits; it is
+# let go when the script and what it started end.
+build_lock=$out/build.lock
+build_lock_take() {
+    mkdir -p "$out"
+    exec 8>> "$build_lock"
+    flock -x -n 8 || { echo "$1: waiting for another build of this checkout to finish" >&2; flock -x 8; }
+}
 
 # The one way a Windows binary runs on Linux: under wine, as a command line that timeout can run.
 # WINEDEBUG=-all keeps wine to the binary's own words: no diagnostics of its own ("0024:fixme:…"),
@@ -178,11 +195,54 @@ server_start() {
     exit 1
 }
 
+# server_end <client status>: ends the server server_start started (server_pid) before the run's
+# stamp ends, as its CPU time counts in the run's own only once it has ended, and sets server_status.
+# After a client that passed, it waits for the server, and server_status is the server's; a client
+# that failed leaves it waiting on its session, so it is stopped, and server_status is 0, the client's
+# failure being the run's.
+server_end() {
+    server_status=0
+    if [ "$1" -eq 0 ]; then
+        wait "$server_pid" || server_status=$?
+    else
+        kill "$server_pid" 2> /dev/null || true
+        wait "$server_pid" || true
+    fi
+}
+
 # server_data <log>: the folder the server logging to <log> keeps its key in, beside the log, so that
 # a run writes nothing outside its own folder. A client folder named by player_folder likewise. Every
 # folder a run keeps keys in ends in -data or -player, which deploy.sh leaves on the machine.
 server_data() { echo "${1%.log}-data"; }
 player_folder() { echo "${1%.log}-player"; }
+
+# How long a headless player has to join, in seconds.
+player_join_seconds=30
+
+# player_join <log> <guard seconds> <content> [client arguments...]: starts a headless player on content folder
+# <content> against the server at $address, logging to <log>, its folder emptied first, ended within
+# <guard seconds>; returns once it has joined, so that it takes the next seat, and sets player_pid. It is stopped
+# when the script exits; a player that does not join within player_join_seconds fails the script.
+player_join() {
+    player_join_log=$1
+    player_join_folder=$(player_folder "$1")
+    player_join_guard=$2
+    player_join_content=$3
+    shift 3
+    rm -rf -- "$player_join_folder"
+    timeout "$player_join_guard" "$(client_binary linux)" --content "$player_join_content" \
+        --player "$player_join_folder" "$@" "$address" > "$player_join_log" 2>&1 &
+    player_pid=$!
+    stop_on_exit "$player_pid"
+    for _ in $(seq "$((player_join_seconds * 10))"); do
+        ! grep -q '^joined: ' "$player_join_log" || return 0
+        kill -0 "$player_pid" 2> /dev/null || break
+        sleep 0.1
+    done
+    echo "the player logging to $player_join_log did not join within $player_join_seconds s:" >&2
+    cat "$player_join_log" >&2
+    exit 1
+}
 
 # server_log_fresh <log>: empties the log a server is about to be started on. The background server
 # truncates it only once it runs, so until then a log left by an earlier run would name that run's
@@ -243,6 +303,22 @@ xvfb_render_path="window under Xvfb"
 display_needed() {
     [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ] || return 0
     echo "$1 draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
+    exit 2
+}
+
+# The renderers that draw on the CPU, as Mesa names them in the client's `gpu` line.
+software_renderers='llvmpipe|softpipe|swrast'
+
+# renderer_needed <who> <gpu line>: display_needed's check, made again once the client has named what
+# drew, its `gpu` line (client/src/gpu.c), as a stamp keeps it: refuses (exit 2) a drawn run on the
+# real display MORK_DISPLAY names whose GL is a software renderer, which measures nothing of the GPU
+# (D-NBONQOCRU2UWE2FN). A run with no display is a software run asked for by name (display_needed),
+# and is not judged here. budget.sh's gate makes it for every drawn run (budget_run_verdict), before
+# anything else judges the run.
+renderer_needed() {
+    [ -n "${MORK_DISPLAY:-}" ] || return 0
+    printf '%s\n' "$2" | grep -Eq "$software_renderers" || return 0
+    echo "$1 drew with a software renderer on X display $MORK_DISPLAY ($2): give it a display whose GL is the GPU's, or MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY for a software run" >&2
     exit 2
 }
 

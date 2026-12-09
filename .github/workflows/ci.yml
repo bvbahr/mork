@@ -56,7 +56,7 @@ jobs:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       # Making the actor fixtures fetches and prepares skelly and skelly-assets, about four minutes on a
       # runner, so a set is cached under the key scripts/fixtures.sh keeps one on, which reads the
-      # content it compiles and the release pin, not the unpacked assets the test step makes first.
+      # content it compiles and the release pin, not the unpacked assets, which the test step makes.
       - name: Key the actor fixtures
         run: |
           key=$(mise exec -- scripts/fixtures.sh --key)
@@ -91,18 +91,19 @@ jobs:
       - name: Pinned assets
         run: mise run assets -- --remote
       # The scenarios the suite leaves out, drawn for their shots on what the suite built and
-      # unpacked: the doll close up, the actors trial's crowd at 30 actors, enough for a shot (its
-      # rungs run on the reference machine; under the software renderer its measured window may close
-      # short, which a software run reports and does not judge), and three players' dolls looking up,
-      # level and down. A failed draw fails the job. The step is the named run outside the suite
-      # and its 120 s (D-4DCUEZRCVRYPM5K4): the drawn scenarios do not fit the suite's budget, so
-      # they stay here; B-ZMJ5UBTQ43G7MLIE adds the frame scenario. Under the
-      # software renderer frames.sh judges no refresh, but its check that the GPU timed all but 5%
-      # of the frames holds: the doll, the tighter case, had 4 of 167 untimed (2.4%) in run
-      # 48162525368.
+      # unpacked: the doll close up, the doll standing as another player beside blocks of known
+      # size, the actors trial's crowd at 30 actors, enough for a shot (its rungs run on the reference
+      # machine; under the software renderer its measured window may close short, which a software run
+      # reports and does not judge), and three players' dolls looking up, level and down. A failed draw
+      # fails the job. The step is the named run outside the suite and its 120 s (D-4DCUEZRCVRYPM5K4):
+      # the drawn scenarios do not fit the suite's budget, so they stay here; B-ZMJ5UBTQ43G7MLIE adds
+      # the frame scenario. Under the software renderer frames.sh judges no refresh, but its check
+      # that the GPU timed all but 5% of the frames holds: the doll, the tighter case, had 4 of 167
+      # untimed (2.4%) in run 48162525368.
       - name: Scenarios
         run: |
           mise exec -- scripts/doll-close.sh
+          mise exec -- scripts/doll-grounded.sh
           mise exec -- scripts/crowd.sh 30
           mise exec -- scripts/pitch.sh
         env:
