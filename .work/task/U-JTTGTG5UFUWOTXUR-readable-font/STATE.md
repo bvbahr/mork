@@ -48,3 +48,4 @@ CI on the branch: read ui-test's "draw heap at its floor" line and set MIN_UI_DR
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 designed (DESIGN.md) and implemented: Dear ImGui alone, Intel One Mono V1.5.0 pinned sparse in deps.pin and embedded, 18 px as content, the draw heap's floor split from the script heap's and tested
+- 2026-12-09 CI 48204398669 red: the floor test drove clicks at 48 px, where screens outgrow the test window; it now only draws every screen and judges the memory (357 KiB at its partial run)

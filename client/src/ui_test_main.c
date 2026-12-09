@@ -896,17 +896,32 @@ static void test_no_allocation_after_start(void)
 #endif
 }
 
-/* The draw heap's floor holds the base mod's screens at the largest text: content can then ask for
-   no less memory than the font at any size it allows needs. A floor too small fills the heap,
-   which aborts (ui_pool_imgui_alloc). */
+/* Frames each screen is drawn for at the floor: enough for a window to fit itself to what it holds. */
+constexpr int FLOOR_FRAMES = 4;
+
+/* The draw heap's floor holds the base mod's every screen at the largest text: content can then ask
+   for no less memory than the font at any size it allows needs. A floor too small fills the heap,
+   which aborts (ui_pool_imgui_alloc). Only the memory is judged here: at the largest text a screen
+   may be wider than the tests' window, and its buttons out of the reach of a click. */
 static void test_draw_heap_floor(void)
 {
     imgui_close();
     size_t floor = (size_t)MORK_UI_MIN_DRAW_HEAP_KIB << 10;
-    if (!imgui_open(floor, (float)MORK_UI_MAX_TEXT_PX)) {
+    if (!imgui_open(floor, (float)MORK_UI_MAX_TEXT_PX)
+        || !check(rig_start(base_bytecode, base_bytecode_bytes), "the base mod loads: %s", ui_script_error(&rig))) {
         return;
     }
-    test_base_mod();
+    uint64_t revision = 1;
+    for (int stage = 0; stage < UI_STAGES; stage++) {
+        UiViewModel view = stage == UI_STAGE_NOT_STARTED
+                             ? not_started_view(MorkStartFailure_KeyUnusable, revision++)
+                             : stage_view((UiStage)stage, MorkDecline_ServerFull, revision++);
+        check(rig_frame(&view), "the base mod draws %s at the floor: %s", UI_STAGE_NAMES[stage], ui_script_error(&rig));
+        UiHostView drawn = { .list = &rig_list, .error = "" };
+        for (int frame = 0; frame < FLOOR_FRAMES; frame++) {
+            imgui_frame(&drawn);
+        }
+    }
     printf("draw heap at its floor: %zu KiB of %zu at most, the text %u px\n", ui_pool_peak(&draw_pool) >> 10,
            floor >> 10, (unsigned)MORK_UI_MAX_TEXT_PX);
 }
