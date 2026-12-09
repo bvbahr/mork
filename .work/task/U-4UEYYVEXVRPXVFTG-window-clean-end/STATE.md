@@ -45,6 +45,7 @@ Done in execute: evidence below; awaiting the lead's review and merge.
 - Criterion 1 (closes by the window's close, server counts it clean): commit 504e9e6b. window-play.sh's client_end runs env.sh's window_close, which sends WM_DELETE_WINDOW to the window titled mork through `window-close` (client/src/window_close_main.c, built by build.sh on linux); the client must then exit 0, and the server, waited on, must print `sessions: started 2 clean 2 declined 0 lost 0`. CI run 48234921166: `ok: ... the played one stayed in the world, in the player's eyes, playable after 101.787 ms, held 2 s, and ended clean at its window's close` (window play: 4 s).
 - Criterion 2 (fails without the goodbye on close): checked once on a scratch branch, scratch/window-clean-end-no-goodbye (504e9e6b plus one commit, since deleted), which removed the `self.disconnect()` in capi/src/state.rs's shutdown, the goodbye mork_core_shutdown says, and ran window play first in test.sh. CI run 48234924958 failed in window play: `FAIL: the server did not count both sessions clean:` with `sessions: started 2 clean 1 declined 0 lost 1` (the scenario's session, which leaves by its visit's own goodbye, stayed clean; the closed window's went lost).
 - Criterion 3 (CI green): run 48234921166 on 504e9e6b, linux and windows jobs green. The commit after it changes this STATE.md only.
+- After the review's changes and a merge of origin/main: CI run 48236959954 on 8754014f green; window play again `...ended clean at its window's close` (4 s).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -60,4 +61,5 @@ Done in execute: evidence below; awaiting the lead's review and merge.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 review (M1, S1, S2, N1-N5) addressed after merging origin/main; CI 48236959954 green
 - 2026-12-09 window-play ends both clients by the window's close; CI 48234921166 green; negative check failed as it should (48234924958)
