@@ -5,6 +5,7 @@ read_if:
   - you change the edit desk or what an edit costs the tick
 refs:
   - core/src/content/server.rs#ServerWorldContent
+  - server/src/desk.rs#serve
 ---
 
 # D-6SOY4R5SXJMLFWWL The desk takes a content-set number of requests a tick, sized to the costliest edit
@@ -13,11 +14,11 @@ refs:
 The desk let one tick take every waiting edit, and roof ticks reached 160 ms on rob1. An edit that first touches a chunk generates it on the sim thread, about 190 µs on rob1, the costliest edit there is.
 
 ## Decision
-The desk takes at most `desk_requests_per_tick` requests a tick, a content value, first in first out; the rest wait for the next tick. The base set's cap is 24, sized so a tick of edits that each generate a fresh chunk stays under the 8 ms tick p99.
+The desk takes at most `desk_requests_per_tick` requests a tick, a content value, first in first out; the rest wait for the next tick. The sim serves the desk under one try-lock a tick, replying under that hold, so a tick takes at most the cap of the requests made before it began, a caller is answered at most once a tick (its next request goes to the next tick), and the sim never waits on the desk. The base set's cap is 24, sized so a tick of edits that each generate a fresh chunk stays under the 8 ms tick p99.
 
 ## Why
 The tick budget holds whatever players do; a cap moves only where tick boundaries fall, so edit order, fairness and determinism are unchanged.
 
 ## Consequences
-- Laying 4096 voxels takes 6.7 s on rob1 rather than 4.6 s at 32.
-- The worst case is thin: 7.3 of 8 ms on rob1 when the cap was set, and up to 8.1 ms since on a loaded host (B-5MJ655G37MPYXPNP), so a slower host or costlier generation wants a lower cap. The cap is set again from a re-measurement on a quiet reference machine under the CPU tick clock (owner, 2026-12-08), not from a loaded host's number.
+- Laying 4096 voxels takes 5.7 s on rob1 (171 ticks at 30 Hz) rather than 4.3 s at 32.
+- The 7.3 of 8 ms read on rob1 when the cap was set, and the up to 8.1 ms since on a loaded host, were read while the desk split a tick's requests over about three ticks, so they are not the cost of a tick the cap fills (B-5MJ655G37MPYXPNP). The cap is set from a measurement on a quiet reference machine under the CPU tick clock (owner, 2026-12-08), not from a loaded host's number: it was measured and held, 24 fresh chunks a tick reading tick busy [thread cpu] p50 4.35-4.42 ms, p99 4.86-4.88 ms, max 4.88 ms, mean 3.80 ms (wall p99 5.18-5.23 ms), 12 ticks, none missed, on the powersave governor (U-ADI4DBX237KTDC6O). A slower host or costlier generation wants a lower cap.
