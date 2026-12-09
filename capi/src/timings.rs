@@ -327,11 +327,8 @@ mod tests {
             assert!(names.insert(name), "{timing:?}'s name {name:?} names another timing too");
             assert!(clocks.contains(&timing.clock()), "{timing:?} is read on no clock the core names");
         }
-        for label in clocks {
-            assert!(!label.is_empty(), "a clock has no name");
-        }
-        for label in MorkTiming::ALL.iter().map(|timing| timing.name()).chain(clocks) {
-            assert!(label.len() < MORK_TEXT_BYTES, "{label:?} and its NUL fit a text");
+        for label in MorkTiming::ALL.into_iter().map(MorkTiming::name).chain(clocks) {
+            assert!(!label.is_empty() && label.len() < MORK_TEXT_BYTES, "{label:?} is a text with its NUL");
         }
     }
 
