@@ -3,12 +3,13 @@
 # With a path the client saves a screenshot of the finished visit there and quits. A shot is a
 # drawing measurement of the renderer, so it carries a stamp naming its render path and draws on the
 # X display MORK_DISPLAY names; with none it is refused unless MORK_SOFTWARE_RENDER=1 asks for a
-# software run, under a virtual X server, which measures nothing of the GPU (display_needed). The shot
-# is bundle-run.sh's run of that name: when it measures, as budget.sh's budget_run_measures says, it
-# waits for a quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate,
-# budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW), while a software shot, which measures
-# nothing, is not judged. Without a path it opens a window on the current display, in which the
-# player plays until they quit.
+# software run, under a virtual X server, which measures nothing of the GPU (display_needed), and on a
+# display whose GL is a software renderer it is refused once its client names it (renderer_needed, in
+# the gate's verdict). The shot is bundle-run.sh's run of that name: when it measures, as budget.sh's
+# budget_run_measures says, it waits for a quiet host first and is void (exit 3) by the void rule's
+# limits (budget.sh's gate, budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW), while a
+# software shot, which measures nothing, is not judged. Without a path it opens a window on the
+# current display, in which the player plays until they quit.
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"

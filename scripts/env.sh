@@ -306,6 +306,22 @@ display_needed() {
     exit 2
 }
 
+# The renderers that draw on the CPU, as Mesa names them in the client's `gpu` line.
+software_renderers='llvmpipe|softpipe|swrast'
+
+# renderer_needed <who> <gpu line>: display_needed's check, made again once the client has named what
+# drew, its `gpu` line (client/src/gpu.c), as a stamp keeps it: refuses (exit 2) a drawn run on the
+# real display MORK_DISPLAY names whose GL is a software renderer, which measures nothing of the GPU
+# (D-NBONQOCRU2UWE2FN). A run with no display is a software run asked for by name (display_needed),
+# and is not judged here. budget.sh's gate makes it for every drawn run (budget_run_verdict), before
+# anything else judges the run.
+renderer_needed() {
+    [ -n "${MORK_DISPLAY:-}" ] || return 0
+    printf '%s\n' "$2" | grep -Eq "$software_renderers" || return 0
+    echo "$1 drew with a software renderer on X display $MORK_DISPLAY ($2): give it a display whose GL is the GPU's, or MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY for a software run" >&2
+    exit 2
+}
+
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
