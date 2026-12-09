@@ -24,7 +24,7 @@ A doll's rig, from skelly-assets, names joints whose twist is the innermost turn
 - Limits hold the turns read in that order (`layers::held`), and a bend turns the joint's flex in it, keeping twist and abduct (`layers::apply_bend`), so a twist-last bone is held and bent as any other.
 
 ## Why
-TODO: why this option beat the alternatives, naming the alternatives.
+The doll's angles are authored against skelly-assets' kinematics, so reading them in any other order gives a different pose than the one the content was made for. Rejected: refusing twist-last bones where they matter (task/pitch's load-time refusal), which kept content from bending a forearm; and a separate runtime layer that re-reads pronating joints, which would split one joint's meaning across two places. One flag on the joint keeps every layer reading the same turns.
 
 ## Consequences
 - Content may name a twist-last bone as a pitch bone (D-T4XN34WA533CVCBK); the load-time refusal of task/pitch is lifted.
