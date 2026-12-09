@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -58,10 +58,11 @@ The Fable review's fixes (list lengths through between, the server's keyed tick 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-P47MGYQK4IQPVQZO gains: a count of entries is a number: between, named by its list's field.
-- [ ] perf: no performance surface: validation runs once per content load and in the build; the bounds are the same comparisons, now through between; text() gains one tuple and no allocation.
-- [ ] decision: D-P47MGYQK4IQPVQZO: a table of player texts names a field by the field itself (`named_text!`), not by a hand-kept list or the Rust variant; add `core/src/content/actors.rs#validate_against_tick` to its refs as the keyed form.
+- [x] decision: D-P47MGYQK4IQPVQZO gains: a count of entries is a number: between, named by its list's field.
+- [x] perf: no performance surface: validation runs once per content load and in the build; the bounds are the same comparisons, now through between; text() gains one tuple and no allocation.
+- [x] decision: D-P47MGYQK4IQPVQZO: a table of player texts names a field by the field itself (`named_text!`), not by a hand-kept list or the Rust variant; add `core/src/content/actors.rs#validate_against_tick` to its refs as the keyed form.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 phase execute → finalize

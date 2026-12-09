@@ -9,6 +9,8 @@ refs:
   - core/src/content/mod.rs#between
   - core/src/content/mod.rs#validate_entry_key
   - core/src/content/habitus.rs#validate_against_tick
+  - core/src/content/actors.rs#validate_against_tick
+  - core/src/content/player_text.rs
 ---
 
 # D-P47MGYQK4IQPVQZO A content value says it is invalid in one shape: validate, validate_against, or a free validate_<noun>
@@ -19,7 +21,8 @@ Content values said they were invalid in several shapes: `validate()` returning 
 ## Decision
 - A content struct checks itself with `validate(&self)` returning `Result<(), String>`. Its message names only its own fields, and the caller adds the prefix.
 - A check that needs another value is `validate_against_<that>`.
-- A bare value (a key, a file name, a text, bytes) has a free `validate_<noun>` that returns the whole message; numbers use `between` or `within`.
+- A bare value (a key, a file name, a text, bytes) has a free `validate_<noun>` that returns the whole message; numbers use `between` or `within`, and a count of entries is a number, named by its list's field.
+- A table of player texts names a field by the field itself (`named_text!`), not by a hand-kept list or the variant that selects it.
 - A typed bare value validates on construction through `serde(try_from)` and has no validate of its own.
 - "check" is the pump's word and names no validation.
 - Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`).
