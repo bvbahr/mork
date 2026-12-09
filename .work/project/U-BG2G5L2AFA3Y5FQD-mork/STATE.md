@@ -151,3 +151,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: owner (2026-12-09) gives britkab2.lan as the reference machine; opened task/reference-machine (U-TSDTZCY6GIJCNULY), project-meta, next free slot
 - 2026-12-09 drive: owner answered drive-calls/2026-12-09-api-version: fix now; the build stamps the header's checksum (E); rename to digest (MORK_API_DIGEST), 'mork owes no-one backwards compat'. task/api-version-bumps implements it after pitch and validate-one-way land.
 - 2026-12-09 drive: merged task/keys-stop; drive: merge 2 of 3 since the review at 36b5990
+- 2026-12-09 drive: merged task/validate-one-way (API 22); drive: merge 3 of 3 since the review at 36b5990, overarching review 7 is due
