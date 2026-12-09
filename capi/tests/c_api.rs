@@ -934,14 +934,15 @@ fn content_with(
     (CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path"), key)
 }
 
-/// Why the client's content measure refuses `content` with the test's assets, and whether that declines a join.
+/// Why the client's content measure and load refuse `content` with the test's assets, and whether that declines a
+/// join.
 fn refused(content: &CString) -> (MorkDecline, String) {
     refused_with(content, assets_dir().as_ptr())
 }
 
 /// Why the client's content measure refuses `content` with the asset packs unpacked into `assets`, or with no
 /// asset folder for null, and whether that declines a join.
-fn refused_with(content: &CString, assets: *const c_char) -> (MorkDecline, String) {
+fn refused_at_measure(content: &CString, assets: *const c_char) -> (MorkDecline, String) {
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let mut why = [b'?'.cast_signed(); 1024];
     let mut decline = MorkDecline::ServerFull;
@@ -958,6 +959,44 @@ fn refused_with(content: &CString, assets: *const c_char) -> (MorkDecline, Strin
     };
     assert_eq!(result, MorkResult::BadContent);
     (decline, text_of(&why))
+}
+
+/// Why the client's content measure refuses `content` with the asset packs unpacked into `assets`, or with no
+/// asset folder for null, and whether that declines a join; its load, into a block with room for the test's
+/// content and kinds twice over, must say the same.
+fn refused_with(content: &CString, assets: *const c_char) -> (MorkDecline, String) {
+    let at_measure = refused_at_measure(content, assets);
+    let (content_dir, assets_dir) = (content_dir(), assets_dir());
+    let mut room = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
+    let sized = unsafe {
+        mork_core_content_footprint(content_dir.as_ptr(), assets_dir.as_ptr(), &raw mut room, null_mut(), null_mut(), 0)
+    };
+    assert_eq!(sized, MorkResult::Ok);
+    let block = Block::of(&MorkFootprint { bytes: 2 * room.bytes, alignment: room.alignment });
+    let process_block = Block::new();
+    let (started, core) = process_block.init();
+    assert_eq!(started, MorkResult::Ok);
+    let mut why = [b'?'.cast_signed(); 1024];
+    let mut decline = MorkDecline::ServerFull;
+    // SAFETY: the handle is live; the block is valid for its whole size; the strings are NUL-terminated or null,
+    // the out-params valid for writes.
+    let result = unsafe {
+        mork_core_content_load(
+            core,
+            block.0.cast(),
+            block.1.size(),
+            content.as_ptr(),
+            assets,
+            &raw mut decline,
+            why.as_mut_ptr(),
+            why.len(),
+        )
+    };
+    assert_eq!(result, MorkResult::BadContent);
+    assert_eq!((decline, text_of(&why)), at_measure, "the load says what the measure did");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    at_measure
 }
 
 /// An asset folder that lacks a wanted asset pack, holds one at another digest or another manifest fails the
@@ -1009,7 +1048,7 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
         let assets = CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
         let why = why(&scratch.path().display().to_string());
         assert_eq!(
-            refused_with(&content, assets.as_ptr()),
+            refused_at_measure(&content, assets.as_ptr()),
             (MorkDecline::AssetPackMissing, why.clone()),
             "the measure"
         );
@@ -1103,7 +1142,8 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
     let doll = dolls["kinds"].as_object().expect("kinds").values().next().expect("a doll entry");
     std::fs::write(scratch.path().join("dolls.json"), serde_json::json!({"kinds": {&key: doll}}).to_string())
         .expect("writes the test dolls");
-    let (_, why) = refused(&content);
+    let (decline, why) = refused(&content);
+    assert_eq!(decline, MorkDecline::ContentUnusable, "an eye the doll cannot have is the content's to answer for");
     assert!(
         why.starts_with(&format!("actor kind {key}: its eye_height 1.6000 m is 0.1079 m from doll player's")),
         "{why}"
@@ -1126,12 +1166,14 @@ fn doll_clip_content_is_validated_through_the_content_footprint() {
     let mut missing = original.clone();
     missing["kinds"][player]["clips"].as_object_mut().expect("clips").remove("rising");
     std::fs::write(scratch.path().join("dolls.json"), missing.to_string()).expect("dolls");
-    let (_, why) = refused(&content);
+    let (decline, why) = refused(&content);
+    assert_eq!(decline, MorkDecline::None, "content that breaks its own rules is not to be run, nor a server's doing");
     assert!(why.contains("dolls.json") && why.contains("rising"), "{why}");
     let mut unknown = original;
     unknown["kinds"][player]["clips"]["placing"] = serde_json::json!("doll_melee/no_such_clip");
     std::fs::write(scratch.path().join("dolls.json"), unknown.to_string()).expect("dolls");
-    let (_, why) = refused(&content);
+    let (decline, why) = refused(&content);
+    assert_eq!(decline, MorkDecline::ContentUnusable, "a clip the assets have not is the content's to answer for");
     assert!(why.contains("placing") && why.contains("no_such_clip") && why.contains("no such clip"), "{why}");
 }
 

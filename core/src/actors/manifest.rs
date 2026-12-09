@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 
 use super::files;
+use super::rig::LoadError;
 use crate::content::{Content, DollContent, DollsContent, KindModel, SharedContent};
 
 /// The manifest's file name, in the release and beside the asset packs the asset tool unpacks.
@@ -235,13 +236,16 @@ impl Manifest {
     }
 
     /// What each kind of `shared` is loaded from inside the unpacked `assets`, in the order the kinds are
-    /// numbered: a mob's files, or a doll's with its role map and its kind's eye height.
-    pub fn kind_files(&self, assets: &Path, shared: &SharedContent) -> Result<Vec<KindFiles>, String> {
+    /// numbered: a mob's files, or a doll's with its role map and its kind's eye height. A kind the
+    /// release does not draw as `shared` says is the shared content's fault (`LoadError::Unusable`); an
+    /// entry of the manifest that does not say where its files are, the manifest's (`Broken`).
+    pub fn kind_files(&self, assets: &Path, shared: &SharedContent) -> Result<Vec<KindFiles>, LoadError> {
+        let drawn = self.kinds(shared).map_err(LoadError::Unusable)?;
         shared
             .actors()
             .kinds
             .iter()
-            .zip(self.kinds(shared)?)
+            .zip(drawn)
             .map(|((key, kind), drawn)| match drawn {
                 Drawn::Mob(mob) => self.mob_files(assets, mob).map(KindFiles::Mob),
                 Drawn::Doll(doll) => Ok(KindFiles::Doll {
@@ -251,7 +255,8 @@ impl Manifest {
                     eye_height: f64::from(kind.habitus.eye_height),
                 }),
             })
-            .collect()
+            .collect::<Result<_, String>>()
+            .map_err(LoadError::Broken)
     }
 
     /// A mob's files inside the unpacked `assets`.

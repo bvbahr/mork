@@ -120,6 +120,17 @@ impl ContentFailure {
     }
 }
 
+/// A kind's files that did not load: broken when the files are at fault, unusable when the shared
+/// content asks for what they do not hold.
+impl From<LoadError> for ContentFailure {
+    fn from(error: LoadError) -> Self {
+        match error {
+            LoadError::Broken(why) => Self::broken(&why),
+            LoadError::Unusable(why) => Self::unusable(why),
+        }
+    }
+}
+
 /// The content as read for placing: the shared content, the client's references in it, the most
 /// its block may take, and the kinds' files when an asset folder is given.
 struct ContentFiles {
@@ -172,14 +183,14 @@ fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles
         .validate_against_assets(shared.assets())
         .map_err(|why| missing(format!("{}: {why}", assets_dir.display())))?;
     let manifest = Manifest::load(assets_dir).map_err(|why| ContentFailure::broken(&why))?;
-    manifest.kind_files(assets_dir, shared).map_err(ContentFailure::unusable)
+    Ok(manifest.kind_files(assets_dir, shared)?)
 }
 
 /// The bytes the content block must have for the content and assets as they are now; with no
 /// asset folder, for the content without its kinds.
 pub fn content_footprint(content_dir: &Path, assets_dir: Option<&Path>) -> Result<usize, ContentFailure> {
     let files = ContentFiles::read(content_dir, assets_dir)?;
-    let bytes = Arena::measure(|arena| files.place(arena).map(drop)).map_err(|why| ContentFailure::broken(&why))?;
+    let bytes = Arena::measure(|arena| files.place(arena).map(drop))?;
     files.hold_to_budget(bytes)?;
     Ok(bytes)
 }
@@ -246,7 +257,7 @@ impl Actors {
         let arena = unsafe { Arena::fill(block, len) }.ok_or_else(|| {
             ContentFailure::of(MorkResult::BadBlock, MorkDecline::None, "the block is null or misaligned")
         })?;
-        let held = files.place(&arena).map_err(|why| ContentFailure::broken(&why))?;
+        let held = files.place(&arena)?;
         files.hold_to_budget(arena.used())?;
         self.content = Some(held);
         Ok(())

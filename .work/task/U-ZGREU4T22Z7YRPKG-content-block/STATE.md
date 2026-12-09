@@ -104,6 +104,17 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   default folder, and a missing `--assets` folder fails its start (`client/src/actors_scene.c`,
   `actors_scene_assets`). The no-net-heap test runs through the C API's Rust calls
   (`server/tests/allocation.rs`, `a_content_footprint_load_and_release_leave_no_net_heap`).
+- [ ] process: the slice's DESIGN.md part 3, the table under "The core sets:", made concrete by whose fault a
+  failure is (`LoadError::Broken` and `::Unusable`, `core/src/actors/rig.rs`); its rows become:
+  ```
+  | Failure | `MorkDecline` |
+  |---|---|
+  | a wanted asset pack missing or at another digest, or another manifest, in the given asset folder | `AssetPackMissing` |
+  | the client's local content does not fit the shared content: its build block or crowd kind not in it | `ContentUnusable` |
+  | the shared content asks of the asset packs it pins what they do not hold: a model not in the release or in another asset pack, a doll's motions file or clip they have not, a clip of another kind than its role plays, gaits out of speed order, an eye height off the doll's standing eye (`LoadError::Unusable`) | `ContentUnusable` |
+  | the footprint over `content_block_budget_kib` | `ContentUnusable` |
+  | the client's own folder unreadable or malformed, shared content that breaks its own rules, the asset folder's manifest or files unreadable or malformed (`LoadError::Broken`), the cache entry gone or no longer its key, an argument wrong | `None` |
+  ```
 - [ ] process: the slice's PLAN step 3 perf line can read "content block 2658880 → 2662976 bytes (+4096, the
   held record), process block 905152 → 904896 (−256), on the reference machine's `frame` run".
 - [ ] backlog: `client.json` is read from the `--content` folder by both the settings and the content load until
@@ -125,3 +136,6 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   command, and release is `BadState` while the view shows `Connecting` or `Closing`
 - 2026-12-09 a given `--assets` that is not there fails the start, so the window scripts stand a client without
   assets through `window_no_assets` (`scripts/env.sh`); CI 48362183191 green; measured and shot
+- 2026-12-09 review (pi): the kinds' load says whose fault a failure is (`LoadError::Broken`, `::Unusable`), so a
+  broken install declines nothing and shared content asking for what its asset packs lack is `ContentUnusable`; the
+  measure and the load of each refused content are held to one decline and one reason (`c_api.rs`, `refused_with`)
