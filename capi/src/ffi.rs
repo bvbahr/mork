@@ -118,6 +118,18 @@ unsafe fn enter(core: *mut MorkCore, call: impl FnOnce(&mut CoreApi) -> MorkResu
     unsafe { live_core(core) }.map_or_else(|error| error, |core| call(unsafe { CoreApi::of(core) }))
 }
 
+/// Whether this core was built beside a header that carries `api_digest`, which a client passes
+/// its own `MORK_API_DIGEST` as: `MorkResult_Ok` when it does, `MorkResult_DigestMismatch` for a
+/// client whose header carries a different digest. A call that takes or fills a struct the header
+/// lays out is sound only when the two digests agree, so a client asks this before any other; it
+/// takes a number, which crosses the same whatever either header says.
+#[must_use = "an error means the client and the core may lay out what crosses the API differently"]
+#[unsafe(no_mangle)]
+pub extern "C" fn mork_core_check_digest(api_digest: u32) -> MorkResult {
+    panic_hook::install();
+    state::check_digest(api_digest).map_or_else(|error| error, |()| MorkResult::Ok)
+}
+
 /// Reads the client's content from `content_dir` into `out`, which is written only on
 /// `MorkResult_Ok`. `why` (when not null) is written on every return, as a NUL-terminated string
 /// cut short to `why_len` bytes at a character boundary: the reason on `MorkResult_BadContent`,
@@ -230,7 +242,8 @@ unsafe fn explain(why: *mut c_char, why_len: usize, text: &str) {
 }
 
 /// What the process block must be like for `config`, stored in `out` on `MorkResult_Ok`. A client
-/// built against another header gets `MorkResult_DigestMismatch`.
+/// whose header carries a different digest gets `MorkResult_DigestMismatch`, as from
+/// `mork_core_check_digest`, which it should have asked first.
 ///
 /// # Safety
 /// `config` must be null or point to a valid `MorkConfig`; `out` null or valid for a write.

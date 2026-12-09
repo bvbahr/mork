@@ -1,5 +1,6 @@
 /* The UI host's tests, headless, in every build:
      ui-test <content dir> <Luau's Compiler/src/Builtins.cpp> <case.luau>...
+   - first, that the core carries this test's C API digest;
    - the parts on their own: the pool, the triple buffer, the tree's lowering;
    - the script's environment: no global but `require`, and every built-in the compiler has a fast
      call for refused;
@@ -15,6 +16,7 @@
 #include <string.h>
 
 #include "cimgui.h"
+#include "core_digest.h"
 #include "mork_core.h"
 #include "platform.h"
 #include "triple_buffer.h"
@@ -864,6 +866,9 @@ static void test_no_allocation_after_start(void)
 
 int main(int argc, char **argv)
 {
+    if (!core_agrees()) {
+        return 1;
+    }
     if (!utf8_arguments(&argc, &argv)) {
         fprintf(stderr, "the arguments are not text\n");
         return 2;
