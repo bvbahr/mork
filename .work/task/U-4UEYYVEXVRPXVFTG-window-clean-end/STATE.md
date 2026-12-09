@@ -23,7 +23,7 @@ Out: an in-game quit; Windows' close (WM_CLOSE), which no suite step drives.
 ## Context & constraints
 - CI's runner has Xvfb and libx11-dev but no window manager and no xdotool or wmctrl; Ubuntu 24.04's xdotool has no WM_DELETE_WINDOW command, and wmctrl's close needs a window manager. So the close is a dozen lines of Xlib, built by build.sh, held to lint-c like the client's own C.
 - sokol's X11 loop takes WM_DELETE_WINDOW (listed in the window's WM_PROTOCOLS) as quit_requested; the client does not cancel it, so cleanup runs host_close and mork_core_shutdown says goodbye.
-- L-YRNJK3TXR3K7JSKU, L-YWYPHZCRLS5MYCWW (a client that exits on its own flushes every line), L-DWIWCXT426VUQH5J.
+- L-YRNJK3TXR3K7JSKU, L-YWYPHZCRLS5MYCWW (a line a script waits for while the client still runs must be flushed where it is printed; lines read after the client's own exit are safe unflushed), L-DWIWCXT426VUQH5J.
 
 ### Origin
 Promoted from backlog: B-VUU7HO4NMVDLHYDB A played window ends clean only by closing it, and no test holds that clean end
@@ -53,8 +53,9 @@ Done in execute: evidence below; awaiting the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: Any X client closes a window as a window manager does, by a WM_DELETE_WINDOW ClientMessage sent to the window (no window manager needed under Xvfb); Ubuntu 24.04's xdotool (3.20160805) has no command that sends it (windowkill and windowclose destroy), and wmctrl -c asks a window manager, which Xvfb runs none of. refs: client/src/window_close_main.c, scripts/env.sh#window_close
-- [ ] learning (amend L-YWYPHZCRLS5MYCWW and L-YRNJK3TXR3K7JSKU): window-play.sh no longer signals its clients; it ends them by the window's close (window_close), and a played run ends clean that way, which the suite now holds.
+- [ ] learning: Any X client closes a window as a window manager does, by a WM_DELETE_WINDOW ClientMessage sent to the window (no window manager needed under Xvfb); Ubuntu 24.04's xdotool (3.20160805) has no command that sends it (windowclose destroys the window and windowkill kills its client's connection), and wmctrl -c asks a window manager, which Xvfb runs none of. refs: client/src/window_close_main.c, scripts/env.sh#window_close
+- [ ] learning: amend L-YWYPHZCRLS5MYCWW: no script signals the windowed client any more (window-play.sh closes its window, env.sh#window_close). The rule stands for its real cause: a line a script waits for while the client still runs must be flushed where it is printed; only lines read after the client's own exit are safe unflushed. Add ref scripts/env.sh#window_close.
+- [ ] learning: amend L-YRNJK3TXR3K7JSKU: its last sentence becomes 'one that means to play, as window-play.sh does, is ended by the script closing its window (env.sh's window_close) once it has checked it, and the suite holds that this end is clean'. Add ref client/src/window_close_main.c.
 
 ## Log
 - 2026-12-09 initialized

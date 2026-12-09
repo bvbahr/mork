@@ -52,7 +52,11 @@ case "$variant" in
             window_cflags="$window_cflags -idirafter ${include#-I}"
         done
         window_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11 xi xcursor gl)
-        # window-close needs X alone.
+        # window-close needs X alone, its headers searched last as above.
+        x11_cflags=""
+        for include in $(PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --cflags-only-I x11); do
+            x11_cflags="$x11_cflags -idirafter ${include#-I}"
+        done
         x11_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11)
         exe_suffix=""
         ;;
@@ -219,7 +223,7 @@ fi
 # its player does: X's, so Linux's alone.
 if [ "$variant" = linux ]; then
     # shellcheck disable=SC2086
-    compile "$here/client/src/window_close_main.c" window_close_main $window_cflags
+    compile "$here/client/src/window_close_main.c" window_close_main $x11_cflags
     # shellcheck disable=SC2086
     $cc $cflags -o "$dir/window-close" "$dir/obj/window_close_main.o" $x11_ldflags
     built="$built, $dir/window-close"

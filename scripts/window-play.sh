@@ -49,7 +49,7 @@ fail() {
 # closing its window. It must then end well; window_client then stops its virtual X server. The pid
 # is the subshell's that runs window_client, which the trap above ends a failed run's client through.
 client_end() {
-    window_close "$log" || fail "the client's window could not be closed"
+    MORK_DISPLAY="" window_close "$log" || fail "the client's window could not be closed"
     status=0
     wait "$client_pid" || status=$?
     client_pid=""

@@ -242,8 +242,8 @@ window_client() {
 
 # window_close <log>: closes the window of the client window_client runs logging to <log> as its
 # player would, by the close a window manager sends (window-close) to the window the client titles
-# mork (window_main.c), on the display window_client gave it. Fails when the window cannot be
-# closed so.
+# mork (window_main.c), on the display window_client gave it: call it under the same MORK_DISPLAY as
+# that window_client. Fails when the window cannot be closed so.
 window_close() {
     if [ -n "${MORK_DISPLAY:-}" ]; then
         window_close_display=$MORK_DISPLAY

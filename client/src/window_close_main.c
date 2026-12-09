@@ -1,7 +1,9 @@
 /* window-close TITLE: closes the one window named TITLE on the X display that DISPLAY names, as a
    window manager does when its player closes a window: by the ICCCM's WM_DELETE_WINDOW message,
    which the window must list among its WM_PROTOCOLS. A script ends a played windowed client with
-   it the way its player would (window-play.sh), rather than by a signal.
+   it the way its player would (window-play.sh), rather than by a signal. On a busy real display a
+   window destroyed while the tree is walked raises BadWindow, which ends it; under Xvfb, where the
+   client's is the only window, that cannot happen.
    It exits 0 once the message is sent, 1 when the display cannot be opened, when not exactly one
    window has that name, or when that window does not take the message, and 2 on a command line it
    cannot read. */
@@ -14,7 +16,7 @@
 /* named: counts the windows named `title` at and under `window` into *count, the last into *match.
    Under a window manager the window is its frame's child, not the root's, so the whole tree is
    searched. */
-static void named(Display *display, Window window, const char *title, unsigned *count, Window *match)
+static void named(Display *display, Window window, const char *title, unsigned int *count, Window *match)
 {
     char *name = nullptr;
     if (XFetchName(display, window, &name) != 0 && name != nullptr) {
@@ -69,7 +71,7 @@ int main(int argc, char *argv[])
         fprintf(stderr, "window-close: cannot open the X display\n");
         return 1;
     }
-    unsigned count = 0;
+    unsigned int count = 0;
     Window window = None;
     named(display, DefaultRootWindow(display), title, &count, &window);
     if (count != 1) {
