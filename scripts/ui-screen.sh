@@ -43,14 +43,26 @@ fail() {
 }
 status=0
 window_client "$log" "$guard" --ui-clicks trust,quit --ui-hold "$frames" "$address" || status=$?
-[ "$status" -eq 0 ] || fail "the client ended with status $status"
-grep -q '^declined: ' "$log" || fail "the server did not decline the join"
-grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
-wait "$server_pid" || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+frames_server_end "$status"
 reported='memory ui frozen:
 timing frame [
 timing ui [
 timing ui-script ['
+
+# The numbers are reported under the stamp, and the run is judged void before anything fails it, as
+# a frame run is (frames_judge): a measurement that did not hold is void whatever the run did.
+run_status=$status
+[ "$frames_server_status" -eq 0 ] || run_status=1
+budget_stamp_end "$stamp" $$ "$run_status" "$log" "$render_path"
+cat "$stamp"
+grep -E '^display: ' "$log" || true
+grep -F -- "$reported" "$log" || true
+frames_verdict ui-screen "$stamp" ""
+
+[ "$status" -eq 0 ] || fail "the client ended with status $status"
+[ "$frames_server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+grep -q '^declined: ' "$log" || fail "the server did not decline the join"
+grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
 old_ifs=$IFS
 IFS='
 '
@@ -58,10 +70,3 @@ for wanted in $reported; do
     grep -qF -- "$wanted" "$log" || fail "the client did not report '$wanted'"
 done
 IFS=$old_ifs
-
-# The numbers are reported only under a complete stamp.
-"$here/scripts/stamp.sh" end "$stamp" $$ draws "$log" "$render_path"
-cat "$stamp"
-grep -E '^display: ' "$log" || true
-grep -F -- "$reported" "$log"
-frames_verdict ui-screen "$stamp" ""

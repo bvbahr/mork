@@ -3,9 +3,10 @@
 # run when its counted steps overran the time budget, so a slow suite is a failure to fix rather
 # than a habit. The suite's time is judged only on a measured run, which waits for a quiet host
 # before it takes the measurement lock and starts (budget_wait_quiet); one whose conditions make its
-# time or its failure mean nothing is void instead (budget_judge). stamp-test.sh sources it to prove
-# that judgement. The runs that measure, every frame run on a real display (frames.sh) and world.sh,
-# wait and are judged void by the same rules (budget_run_verdict); the bundle ships it for them.
+# time or its failure mean nothing is void instead (budget_judge). The runs that measure, every frame
+# run on a real display and world.sh, source it too, the frame runs through frames.sh, and wait and
+# are judged void by the same rules (budget_run_verdict); the bundle ships it for them. deploy.sh
+# sources it for its lock, and stamp-test.sh, through frames.sh, to prove each judgement.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -207,14 +208,17 @@ budget_wait_lock() {
     fi
 }
 
-# budget_stamp_end <stamp> <pid> <status> <client log> <render path>: ends a run's stamp for its
-# judgement, <status> being the one the run would exit with. A run that drew names the GPU its
-# client logged and the render path; a run that failed before its client named a GPU drew nothing
-# it can name, and is stamped as headless. A stamp refused for an unknown CPU governor or power line
-# is the machine's doing, which budget_judge weighs; any other failure to end it is the run's own,
-# and fails this.
+# budget_stamp_end <stamp> <pid> <status> [<client log> <render path>]: ends a run's stamp for its
+# verdict, when it has one, before anything else judges the run, <status> being the one the run would exit with. A
+# run that drew names the GPU its client logged and the render path; a run that failed before its
+# client named a GPU drew nothing it can name, and is stamped as headless, as is a run that names no
+# client log. A stamp refused for an unknown CPU governor or power line, one that changed during the
+# run among them, is the machine's doing, which the verdict weighs (budget_why_void), so the stamp
+# still ends. Any other failure to end it is the run's own, an instrument failure, and ends the run:
+# with <status> when the run failed already, and with 1 when it did not.
 budget_stamp_end() {
-    if [ "$3" -eq 0 ] || grep -qs '^gpu ' "$4"; then
+    budget_stamp_status=$3
+    if [ "$#" -ge 4 ] && { [ "$budget_stamp_status" -eq 0 ] || grep -qs '^gpu ' "$4"; }; then
         set -- "$1" "$2" draws "$4" "$5"
     else
         set -- "$1" "$2" headless
@@ -226,7 +230,8 @@ budget_stamp_end() {
         esac
     done
     echo "the run could not end its stamp" >&2
-    return 1
+    [ "$budget_stamp_status" -ne 0 ] || budget_stamp_status=1
+    exit "$budget_stamp_status"
 }
 
 # budget_why_void <stamp> <others' limit in percent> <measured|unmeasured>: why a run whose stamp has
