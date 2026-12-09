@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements, whose
-# stamp deploy verifies (stamp.sh). The two lists below are where the runs are named.
+# stamp deploy verifies (stamp.sh), `--drawn` for the measurements that draw. The lists below are where
+# the runs are named.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them.
 # Given a lock as MORK_MEASURE_LOCK, as deploy gives the target's, a measurement waits for a quiet
 # machine without the lock, then takes it exclusively itself (budget.sh's budget_run_wait), and its
@@ -16,10 +17,13 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 runs="bench frame frame-unsynced crowd doll-close pitch dig ui-screen shot client-test world"
 # doll-close and pitch are evidence of the doll's assembly, gait and pitch, not measurements.
 measurements="bench frame frame-unsynced crowd dig ui-screen shot world"
+# The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software (frames.sh).
+drawn="frame frame-unsynced crowd dig ui-screen"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
     --measurements) printf '%s\n' $measurements; exit 0 ;;
+    --drawn) printf '%s\n' $drawn; exit 0 ;;
 esac
 
 # The bundle runs its own binaries and writes under itself, whatever the caller's environment says.

@@ -9,7 +9,7 @@
 # judgement as the run got (budget_stamp_end); that a run that measures is judged void by the same
 # rules, the governor's on a measured run only (budget_run_verdict), and a frame run before its
 # client's failure or its frames' gates (frames_judge), while evidence, which measures nothing
-# (budget_run_measures), is never judged void; and that a run waits for a quiet
+# (budget_run_measures), is neither waited for nor judged void; and that a run waits for a quiet
 # host (budget_wait_quiet), and is void when none comes within its longest wait or, measured, its
 # governor is not powersave, that a measured run takes the lock itself, waits without it and judges
 # the load again under it, and that a run that measures does not wait again once it holds the lock
@@ -537,17 +537,22 @@ frames_judged 1 "an evidence frame run whose window closed short, whose frames f
     "$work/frames-short.log" 0 "doll-close is not judged, as it measures nothing: its measured window closed short" \
     doll-close
 
-# Whether a run measures (budget_run_measures): a measurement on a real display, or one that draws
-# nothing and is not asked to draw in software, does; evidence does not, nor a measurement drawn in
-# software.
-# measures <yes|no> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+# Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
+# software; evidence does not; a measurement that draws nothing measures even with software asked
+# for, and a name bundle-run.sh does not know ends the run (exit 2).
+# measures <yes|no|unknown> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
 measures() {
+    case $1 in
+        yes) want=0 ;;
+        no) want=1 ;;
+        unknown) want=2 ;;
+    esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_measures "$2"' \
         measures "$here" "$2" > "$work/out" 2>&1 || status=$?
-    [ "$status" -eq "$([ "$1" = yes ] && echo 0 || echo 1)" ] \
-        || { echo "stamp-test: $2 (display '$3', software '$4') measures: exit $status, not $1" >&2; failed=1; }
+    [ "$status" -eq "$want" ] \
+        || { echo "stamp-test: $2 (display '$3', software '$4') measures: exit $status, not $want ($1)" >&2; failed=1; }
 }
 measures yes frame :0 ""
 measures yes crowd :0 1
@@ -556,7 +561,11 @@ measures no pitch :0 ""
 measures no frame "" 1
 measures no doll-close "" 1
 measures yes bench "" ""
+measures yes bench "" 1
+measures yes world "" 1
+measures yes shot "" 1
 measures no client-test "" ""
+measures unknown frames :0 ""
 
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
 # its governor. Over short samples: a limit no share exceeds lets it start at once, and one every
@@ -630,6 +639,27 @@ run_waited() {
 }
 run_waited start "a run that measures under the lock it took" exclusive
 run_waited void "a run that measures without the lock, on a limit every share exceeds" none
+
+# A frame run waits for a quiet host only when it measures (frames_wait, budget_run_measures): on a
+# limit every share exceeds, waited for not at all and with no lock held, a measurement on a real
+# display is void, while evidence on it, and a measurement drawn in software, start.
+# frames_waited <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+frames_waited() {
+    case $1 in
+        start) want=0 ;;
+        void) want=$budget_void ;;
+    esac
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
+        MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 \
+        sh -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.2; frames_wait "$2"' \
+        frames_waited "$here" "$3" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+}
+frames_waited start "an evidence frame run on a real display, on a limit every share exceeds" doll-close :0 ""
+frames_waited void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
+frames_waited start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
 
 # A deploy's run that measures nothing takes the lock exclusively without a wait for quiet and is
 # never void (budget_lock_exclusive): on a governor other than powersave and a limit every share

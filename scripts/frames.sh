@@ -19,7 +19,7 @@
 # its stamp says so. A software renderer on a real display is refused too.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
-# bundle-run.sh names, drawn on a real display. The void rule holds such a run (budget.sh,
+# bundle-run.sh names, not drawn in software. The void rule holds such a run (budget.sh,
 # B-AHDLGENGYCIIONZC): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
 # does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
 # opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
