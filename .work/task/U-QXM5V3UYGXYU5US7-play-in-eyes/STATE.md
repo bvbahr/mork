@@ -14,14 +14,19 @@ success_criteria:
 # task/play-in-eyes
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A player who joins sees from their own eyes at once, not from the content's camera fly-through until a walk key is pressed.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the windowed client's camera rule (client/src/window_main.c#place_camera, client/src/launch.c#options_for_play), the checks of window-play.sh and window-smoke.sh.
+Out: a free-fly camera (B-POK4PYL5G3AJ7QF2); any change to the camera path or the content's viewpoints.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Open-ended play is on main (task/keys-stop): a run given neither --shot nor --ticks is for play, and its visit stays.
+- The drawn scenarios (frames.sh and the scenarios on it, window-smoke.sh, window-ui.sh, play.sh with a shot) all pass --shot or --ticks, so they fly the path as before; ui-screen.sh passes neither, but its join is declined, so its player is never in the world and its camera holds the first viewpoint as before.
+- task/doll-proportions also edits window_main.c and frames.sh: the change stays small and local.
+
+### Rule
+One rule, options_for_play (client/src/launch.c): a run given neither --shot nor --ticks is for play. Its camera is the player's eyes once the player is in the world (holding the first viewpoint, whose lens it keeps, until then), its mouse digs, its crosshair shows, and its visit stays. Any other run is a scenario's: its camera flies the content's path and never goes to the eyes, whatever keys are pressed. The walk keys no longer switch the camera. --viewpoint-shots in a run for play is refused at the command line (exit 2), as such a run flies no viewpoints.
 
 ### Origin
 Promoted from backlog: B-KXSFEIW642UCFZTV Play starts in the player's eyes, not on the camera path
@@ -37,9 +42,12 @@ The owner, in the LAN demo: a join starts in the camera fly-through until a walk
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The owner's play: a join starts in the player's eyes, with no key pressed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 23242c2: CI run 48196452451 green, linux and windows. window-play.sh: "ok: the played window client stayed in the world, in the player's eyes, playable after 131.989 ms, held 2 s" (the client says "camera: the player's eyes" with no key pressed, and refuses --viewpoint-shots without --shot or --ticks, exit 2); window-smoke.sh: "ok: window client without assets, its viewpoints culled after the session" with no line of the eyes.
+- Shots against main's run 48195987680 (717ba89), fetched with scripts/ci-shots.sh: every terrain-only shot is pixel-identical (window-smoke's four viewpoints, crowd's cave, the UI's not-started); the others differ by text (ports, timings) and walking actors, as much as main differs from task/near-view-rename's run 48196147214, which leaves the drawing alone (crowd far: 55099 px branch-vs-main, 54722 branch-vs-rename, same camera and terrain side by side). ui-screen.sh (rob1 only, not in CI) is a run for play whose join is declined, so its player is never in the world and its camera holds the first viewpoint, as before.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,7 +56,10 @@ The owner, in the LAN demo: a join starts in the camera fly-through until a walk
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: amend L-YRNJK3TXR3K7JSKU: a run for play also sees from the player's eyes and flies no viewpoints, and --viewpoint-shots needs --shot or --ticks
+- perf: none: the camera picks one of two placements it already had, once a frame; no measured surface changes (the scenarios fly the same path).
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 a run for play sees from the player's eyes (options_for_play); CI green, shots unchanged

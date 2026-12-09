@@ -154,6 +154,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                 argv[0]);
         return false;
     }
+    if (options->viewpoint_shots_dir != nullptr && options_for_play(options)) {
+        fprintf(stderr, "--viewpoint-shots needs --shot or --ticks: a run for play sees from the player's eyes and "
+                        "flies no viewpoints\n");
+        return false;
+    }
     if (options->player_dir == nullptr) {
         if (!player_folder(options->default_player_dir, sizeof options->default_player_dir)) {
             fprintf(stderr, "the system names no folder for the player's key: give one with --player\n");
@@ -175,6 +180,11 @@ bool settings_load(const Options *options, MorkSettings *settings)
         settings->session.actors = options->actors;
     }
     return true;
+}
+
+bool options_for_play(const Options *options)
+{
+    return options->shot_path == nullptr && options->ticks == 0;
 }
 
 uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
