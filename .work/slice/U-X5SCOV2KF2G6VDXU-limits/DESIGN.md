@@ -71,9 +71,10 @@ Per trial, what is held steady and what the limit is:
   and bones drawn at it, so the number converts to another game's meshes.
 - **view.** One viewpoint at the content's centre, looking along the horizon. The window opens only once the
   view distance is whole: `view_distance_resident == view_distance_chunks` and `view_distance_meshed` equal to
-  it (L-CXZSX7O7KT4JLZLZ), both counts reported at the window's open and close beside pages drawn. Judged: the
-  frame's budgets as above, resident memory (2 GiB), GPU memory (1 GiB) where read, and join to playable (5 s).
-  Reports the limit and which budget bounded it (often join time first, on a slow CPU).
+  it (L-CXZSX7O7KT4JLZLZ), both counts reported at the window's open and close beside the live pages and the
+  runs drawn (the terrain renderer's own count, the load it drew). Judged: the frame's budgets as above,
+  resident memory (2 GiB), GPU memory (1 GiB) where read, and join to playable (5 s). Reports the limit and
+  which budget bounded it (often join time first, on a slow CPU).
 - **players.** One release world-test process a rung, so a rung inherits nothing from the last and Narrow and
   Confirm can run rungs in any order. The scenario seats the rung's players, waits for `residency_settled`,
   then holds the window: all but the last walk one shared 24 m circle, jumping, so each sees all the others;
@@ -150,8 +151,12 @@ short. A window that reaches `longest_ms` short of `least_frames` closes there a
 which `frames_run` turns into a void rung run (exit 3): too few frames for a p99. At close the client prints
 
 ```
-window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes; gpu memory <bytes> bytes|unknown; view <resident>/<meshed>/<chunks> chunks, <pages> pages
+window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes; gpu memory <bytes> bytes|unknown; view <resident>/<meshed>/<chunks> chunks at open, <resident>/<meshed>/<chunks> at close, <pages> live pages, <runs> runs drawn[; not whole at close][; short of <n> frames]
 ```
+
+(client/src/measure.h holds the line's contract.) The live pages are every mesh page the core holds, seen or
+not; the runs drawn are those the renderer drew in the window's last frame, so two views with one page count
+still report the terrain each drew.
 
 and then its timings as today. GPU memory is the client's own `/proc/self/fdinfo` DRM usage keys
 (`drm-total-*`) for its render node, read at close. Any driver without DRM fdinfo memory keys reads `unknown`,
@@ -181,7 +186,7 @@ existing stamp, one per rung run.
 | GPU memory | `window:` (new), from the client's own fdinfo | |
 | bandwidth | server: steady kbit/s to the busiest player (players); client: `link` lines | |
 | join time | `mark connect-to-playable`, with first-chunk and near-meshed; players: the last joiner's | wall |
-| the load drawn | `actors:` (count, and triangles and bones drawn, new), view counts and pages from `window:` | |
+| the load drawn | `actors:` (count, and triangles and bones drawn, new), view counts, live pages and runs drawn from `window:` | |
 
 p95 is new: `MorkSummary` gains `p95_low_us` and `p95_high_us` (core/src/metrics.rs, then the C header by
 cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95` between p50 and p99.
