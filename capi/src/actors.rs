@@ -18,6 +18,7 @@ use mork_core::actors::manifest::Manifest;
 use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::{Kind, Rigs};
+use mork_core::actors::stamp::Stamp;
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::SharedContent;
@@ -42,8 +43,9 @@ const _: () = assert!(MORK_MAX_ACTOR_KINDS as usize == mork_core::content::MAX_A
 const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
 
 /// The kinds' files under the unpacked assets, each kind of `shared` looked up in the release's manifest
-/// beside them.
+/// beside them, once the folder's stamp says it holds the asset packs and the manifest `shared` wants.
 fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
+    Stamp::check(assets_dir, shared.assets())?;
     Manifest::load(assets_dir)?.kind_files(assets_dir, shared)
 }
 

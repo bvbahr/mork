@@ -33,7 +33,7 @@ impl ActorsContent {
     pub fn validate_against_assets(&self, assets: &AssetsContent) -> Result<(), String> {
         self.kinds.iter().try_for_each(|(key, kind)| {
             let KindModel { asset_pack, .. } = &kind.model;
-            if assets.asset_packs.contains(asset_pack) {
+            if assets.asset_packs.contains_key(asset_pack) {
                 Ok(())
             } else {
                 Err(format!(

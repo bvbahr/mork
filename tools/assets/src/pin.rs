@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use mork_core::content::{AssetsContent, validate_file_name, validate_release};
+use mork_core::content::{AssetsContent, validate_file_name, validate_release, validate_sha256};
 
 /// A file of the release and the digest it must have.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -45,8 +45,10 @@ impl fmt::Display for PinError {
 
 impl std::error::Error for PinError {}
 
-fn is_lower_hex(text: &str, length: usize) -> bool {
-    text.len() == length && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+/// Whether `commit` is a git commit as the pin names it: 40 lowercase hex digits. The pin's own, as no
+/// content value names a commit; its digests are held to content's rule (`validate_sha256`).
+fn is_commit(commit: &str) -> bool {
+    commit.len() == 40 && commit.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl Pin {
@@ -63,20 +65,17 @@ impl Pin {
     }
 
     fn validate(&self) -> Result<(), PinError> {
-        if !is_lower_hex(&self.commit, 40) {
+        if !is_commit(&self.commit) {
             return Err(PinError::Invalid(format!("commit {:?} is not 40 lowercase hex digits", self.commit)));
         }
         // The tag and each file's name become URL segments, and a name a path too, so each must stay
         // one plain component.
         validate_release(&self.tag).map_err(PinError::Invalid)?;
         for (name, file) in self.files() {
-            validate_file_name("file", &file.file).map_err(|why| PinError::Invalid(format!("{name}: {why}")))?;
-            if !is_lower_hex(&file.sha256, 64) {
-                return Err(PinError::Invalid(format!(
-                    "{name}: sha256 {:?} is not 64 lowercase hex digits",
-                    file.sha256
-                )));
-            }
+            let invalid = |why| PinError::Invalid(format!("{name}: {why}"));
+            validate_file_name("file", &file.file).map_err(invalid)?;
+            // Content's own rule, as content holds the same digests (`assets.json`).
+            validate_sha256("sha256", &file.sha256).map_err(invalid)?;
         }
         Ok(())
     }
@@ -93,7 +92,8 @@ impl Pin {
         format!("https://github.com/{}/releases/download/{}/{}", self.repository, self.tag, file.file)
     }
 
-    /// Fails unless the pin is for the release `content` names and holds exactly the asset packs it wants.
+    /// Fails unless the pin is for the release `content` names, with the manifest at the digest it names, and
+    /// holds exactly the asset packs it wants, each at the digest it names.
     pub fn agrees_with(&self, content: &AssetsContent) -> Result<(), PinError> {
         if self.tag != content.release {
             return Err(PinError::Disagree(format!(
@@ -101,10 +101,16 @@ impl Pin {
                 content.release, self.tag
             )));
         }
-        let pinned: Vec<&str> = self.asset_packs.keys().map(String::as_str).collect();
-        let mut wanted: Vec<&str> = content.asset_packs.iter().map(String::as_str).collect();
-        wanted.sort_unstable();
-        wanted.dedup();
+        if self.manifest.sha256 != content.manifest {
+            return Err(PinError::Disagree(format!(
+                "content names manifest {} but the pin holds {}",
+                content.manifest, self.manifest.sha256
+            )));
+        }
+        let pinned: BTreeMap<&str, &str> =
+            self.asset_packs.iter().map(|(name, file)| (name.as_str(), file.sha256.as_str())).collect();
+        let wanted: BTreeMap<&str, &str> =
+            content.asset_packs.iter().map(|(name, digest)| (name.as_str(), digest.as_str())).collect();
         if pinned != wanted {
             return Err(PinError::Disagree(format!(
                 "content wants asset packs {wanted:?} but the pin holds {pinned:?}"
@@ -116,6 +122,8 @@ impl Pin {
 
 #[cfg(test)]
 mod tests {
+    use mork_core::content::Content;
+
     use super::*;
 
     const HEX64: &str = "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b";
@@ -129,10 +137,12 @@ mod tests {
         )
     }
 
-    fn content(release: &str, asset_packs: &[&str]) -> AssetsContent {
+    /// Content of `release` wanting the manifest at `HEX64` and `asset_packs`, each at its digest.
+    fn content(release: &str, asset_packs: &[(&str, &str)]) -> AssetsContent {
         AssetsContent {
             release: release.into(),
-            asset_packs: asset_packs.iter().map(|asset_pack| (*asset_pack).to_owned()).collect(),
+            manifest: HEX64.to_owned(),
+            asset_packs: asset_packs.iter().map(|&(name, digest)| (name.to_owned(), digest.to_owned())).collect(),
         }
     }
 
@@ -172,12 +182,40 @@ mod tests {
         assert_eq!(Pin::parse(&pin_text("abc", HEX64)), Err(commit));
     }
 
+    /// The pin and content hold a digest to one rule, `validate_sha256`: what one refuses the other refuses, in
+    /// the same words.
     #[test]
-    fn content_and_pin_must_name_the_same_release_and_asset_packs() {
+    fn the_pin_and_content_refuse_the_same_digests() {
+        for digest in
+            [HEX64.to_owned(), "abc".to_owned(), HEX64.to_uppercase(), HEX64.replace('b', "g"), HEX64[1..].to_owned()]
+        {
+            let by_pin = Pin::parse(&pin_text(HEX40, &digest)).err();
+            let by_content = content("v1", &[("a", &digest)]).validate().err();
+            match (by_pin, by_content) {
+                (None, None) => assert_eq!(digest, HEX64),
+                (Some(PinError::Invalid(pinned)), Some(contained)) => {
+                    let rule = format!("{digest:?} is not 64 lowercase hex digits");
+                    assert!(pinned.ends_with(&rule) && contained.ends_with(&rule), "{pinned} / {contained}");
+                }
+                (pinned, contained) => panic!("{digest:?}: the pin {pinned:?}, content {contained:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn content_and_pin_must_name_the_same_release_manifest_and_asset_packs_at_the_same_digests() {
         let pin = Pin::parse(&pin_text(HEX40, HEX64)).expect("parses");
-        assert_eq!(pin.agrees_with(&content("v1", &["a"])), Ok(()));
-        assert!(pin.agrees_with(&content("v2", &["a"])).is_err());
-        assert!(pin.agrees_with(&content("v1", &["a", "b"])).is_err());
+        assert_eq!(pin.agrees_with(&content("v1", &[("a", HEX64)])), Ok(()));
+        assert!(pin.agrees_with(&content("v2", &[("a", HEX64)])).is_err());
+        assert!(pin.agrees_with(&content("v1", &[("a", HEX64), ("b", HEX64)])).is_err());
         assert!(pin.agrees_with(&content("v1", &[])).is_err());
+        let other = "0".repeat(64);
+        let moved = pin.agrees_with(&content("v1", &[("a", &other)])).expect_err("another digest");
+        assert!(moved.to_string().contains(&other), "{moved}");
+        let manifest = AssetsContent { manifest: other.clone(), ..content("v1", &[("a", HEX64)]) };
+        assert_eq!(
+            pin.agrees_with(&manifest),
+            Err(PinError::Disagree(format!("content names manifest {other} but the pin holds {HEX64}")))
+        );
     }
 }

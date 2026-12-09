@@ -153,8 +153,9 @@ set -e
 grep -q '^declined: .*asset packs differ' "$run_dir/client-declined.log" \
     || { echo "FAIL: the client was not told why it was declined:" >&2; cat "$run_dir/client-declined.log" >&2; exit 1; }
 stop_server 1 0 1 0
-grep -q '^declined by reason: .* structural 1 ' "$server_log" \
-    || { echo "FAIL: the server did not count the structural decline:" >&2; cat "$server_log" >&2; exit 1; }
+# Asset packs are tuning (D-2SMYAVH65PNJUJ37), so the full digests differ and the structural ones agree.
+grep -q '^declined by reason: .* structural 0 content 1 ' "$server_log" \
+    || { echo "FAIL: the server did not count the content decline:" >&2; cat "$server_log" >&2; exit 1; }
 grep -q '^server: build .*, asset packs .*skelly.skewed' "$run_dir/client-declined.log" \
     || { echo "FAIL: the client did not say which server declined it:" >&2; exit 1; }
 echo "ok: declined join"

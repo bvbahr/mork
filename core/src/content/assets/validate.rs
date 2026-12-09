@@ -1,6 +1,6 @@
 use super::AssetsContent;
 use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS};
-use crate::content::{Content, SharedFile, between, is_plain};
+use crate::content::{Content, SharedFile, between, is_plain, validate_sha256};
 
 impl Content for AssetsContent {
     const FILE: &'static str = "assets.json";
@@ -8,9 +8,13 @@ impl Content for AssetsContent {
 
     fn validate(&self) -> Result<(), String> {
         validate_release(&self.release)?;
+        validate_sha256("manifest", &self.manifest)?;
         // No more than an announcement carries.
         between("asset_packs", self.asset_packs.len(), 0, MORK_MAX_ASSET_PACKS)?;
-        self.asset_packs.iter().map(String::as_str).try_for_each(validate_asset_pack_name)
+        self.asset_packs.iter().try_for_each(|(name, digest)| {
+            validate_asset_pack_name(name)?;
+            validate_sha256(&format!("asset pack {name}"), digest)
+        })
     }
 }
 

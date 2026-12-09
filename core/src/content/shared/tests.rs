@@ -1,5 +1,7 @@
 use super::*;
+use crate::announcement::MorkAnnouncement;
 use crate::content::tests_support::{base_shared, test_shared};
+use crate::identity::MorkContentIdentity;
 
 /// The test set's shared files, in the payload's order.
 fn texts() -> Vec<String> {
@@ -30,6 +32,34 @@ fn a_payload_loads_again_as_the_content_it_was_loaded_from() {
         assert_eq!(&again, shared);
     }
     assert_eq!(test_shared().payload(), payload_of(&texts()), "each file's text after its length, in order");
+}
+
+/// The asset packs are a set keyed by name (D-KXNRJ3JUHPPXMNEZ): two `assets.json` texts that list them in
+/// other orders are one content, with one identity and one announcement, the names in sorted order.
+#[test]
+fn asset_packs_written_in_another_order_are_the_same_content() {
+    let assets = test_shared().assets();
+    let packs: Vec<(&String, &String)> = assets.asset_packs.iter().collect();
+    assert!(packs.len() > 1, "the test set wants more than one asset pack");
+    let written = |packs: &[(&String, &String)]| {
+        let packs: Vec<String> = packs.iter().map(|(name, digest)| format!("{name:?}: {digest:?}")).collect();
+        let (release, manifest) = (&assets.release, &assets.manifest);
+        format!(r#"{{"release": {release:?}, "manifest": {manifest:?}, "asset_packs": {{{}}}}}"#, packs.join(", "))
+    };
+    let reversed: Vec<_> = packs.iter().rev().copied().collect();
+    let (sorted, unsorted) = (written(&packs), written(&reversed));
+    assert_ne!(sorted, unsorted);
+    let loaded = |text: String| {
+        let mut texts = texts();
+        texts[FILES.iter().position(|file| *file == AssetsContent::FILE).expect("a shared file")] = text;
+        SharedContent::from_payload(&payload_of(&texts)).expect("loads")
+    };
+    let (sorted, unsorted) = (loaded(sorted), loaded(unsorted));
+    assert_eq!(MorkContentIdentity::of(&sorted), MorkContentIdentity::of(&unsorted));
+    let (sorted, unsorted) = (MorkAnnouncement::of_this_build(&sorted), MorkAnnouncement::of_this_build(&unsorted));
+    assert_eq!(sorted, unsorted);
+    let names: Vec<&str> = sorted.asset_pack_names().collect();
+    assert!(names.is_sorted() && names.len() == packs.len(), "{names:?}");
 }
 
 #[test]

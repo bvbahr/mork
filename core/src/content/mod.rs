@@ -242,6 +242,17 @@ pub fn validate_file_name(what: &str, name: &str) -> Result<(), String> {
     if is_plain(name) { Ok(()) } else { Err(format!("{what} {name:?} is not a plain file name")) }
 }
 
+/// Fails with the reason when `digest`, the value `what`, is not a SHA-256 as content and the asset
+/// pin write it: 64 lowercase hex digits, so one file's digest is one text everywhere it is compared.
+pub fn validate_sha256(what: &str, digest: &str) -> Result<(), String> {
+    let hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    if digest.len() == 64 && digest.bytes().all(hex) {
+        Ok(())
+    } else {
+        Err(format!("{what} {digest:?} is not 64 lowercase hex digits"))
+    }
+}
+
 /// The longest key of a content entry, its content pack and its name together.
 pub const MAX_KEY_BYTES: usize = 64;
 
@@ -332,5 +343,17 @@ mod tests {
         assert!(MorkHabitus { reach: 6.0, ..habitus }.validate().is_ok());
         assert!(MorkHabitus { reach: 7.0, ..habitus }.validate().is_err(), "past the chunks held around it");
         assert!(MorkHabitus { reach: 0.0, ..habitus }.validate().is_err());
+    }
+
+    #[test]
+    fn a_sha256_is_64_lowercase_hex_digits() {
+        let digest = "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b";
+        assert_eq!(validate_sha256("manifest", digest), Ok(()));
+        for refused in
+            ["", "abc", &digest[1..], &format!("{digest}0"), &digest.to_uppercase(), &digest.replace('b', "g")]
+        {
+            let why = format!("manifest {refused:?} is not 64 lowercase hex digits");
+            assert_eq!(validate_sha256("manifest", refused), Err(why), "{refused:?}");
+        }
     }
 }
