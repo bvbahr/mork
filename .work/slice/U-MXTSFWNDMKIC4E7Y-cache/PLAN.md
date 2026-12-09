@@ -6,12 +6,12 @@ load, 4 needs 3's block and 5 needs 4's cache. DESIGN.md's part for each says wh
 changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
 ## Steps
-- [ ] The owner answers DESIGN.md's calls 1 to 4; a review of DESIGN.md after the answers are folded in
+- [ ] The owner answers DESIGN.md's calls asset-source and content-reach (sheet `drive-calls/2026-12-09-cache.ask.json`); a review of DESIGN.md after the answers are folded in
 - [ ] 1. one-load
-- [ ] 2. asset-packs (call 2 for the feed)
+- [ ] 2. asset-packs
 - [ ] 3. content-block
-- [ ] 4. content-cache (call 3 for the key, call 4 for the layout)
-- [ ] 5. content-fetch (call 1 for the missing asset pack)
+- [ ] 4. content-cache (content-reach for the layout)
+- [ ] 5. content-fetch (asset-source for the missing asset pack)
 - [ ] Slice close: evidence per criterion, the perf lines, the amendments harvested
 
 ## Children
@@ -50,7 +50,7 @@ server's start, before and after, on the reference machine.
 ### 2. asset-packs: a sorted set of digests (DESIGN part 2)
 Changes:
 - `core/src/content/assets.rs`: `asset_packs: BTreeMap<String, String>`, name to digest, and `manifest`; the feeds
-  per call 2 (recommended: full only, `Identified` not `Structural`, `assets.rs` out of `STRUCTURAL_SOURCES`);
+  full only (asset packs count as tuning: `Identified` not `Structural`, `assets.rs` out of `STRUCTURAL_SOURCES`);
   `content::validate_sha256`.
 - `content/shared/assets.libsonnet` imports `assets/skelly-release.json` for the tag and the digests.
 - `tools/assets/src/pin.rs`: `validate_sha256` in place of `is_lower_hex(…, 64)`; `agrees_with` compares digests.
@@ -89,13 +89,16 @@ that a null asset folder holds no kinds, and that each failure sets its `MorkDec
 shots; CI green on both jobs.
 Perf: the content block's and the process block's bytes, before and after, on the reference machine.
 
-### 4. content-cache: the cache, filled from the client's own folder (DESIGN part 4a)
+### 4. content-cache: the cache, filled from the client's own folder (DESIGN part 4, the cache)
 Changes:
 - `core/src/folders.rs#cache_folder`: `%LOCALAPPDATA%\mork` on Windows, with its test.
-- New `core/src/content/cache.rs`: the entry's name and owner level (per call 4), placing by one rename, loading by
+- New `core/src/content/cache.rs`: the entry's name and owner level (per content-reach), placing by one rename, loading by
   identity (verified; a mismatch removes the entry), the bound by modification time and the partial-file rule.
 - `capi`: `MorkConfig::cache_dir`; `mork_core_cache_folder`; `mork_core_content_cache_folder`; content footprint
   and load by identity, reading the shared content from the entry.
+- `core/src/identity.rs`'s doc: `structural` keys saves and is what a world's data caches are checked against; the
+  content cache is keyed by `full`; the content identity is a check between honest peers, not proof against a
+  hostile one.
 - `client.json`: `content_cache_entries`. The C client: `--cache`, failing to start without a cache folder; it seeds
   the cache from its `--content` folder at start and loads by identity; the crowd and doll close-up scenes too.
 Holds: a client still plays only its own content, now through the cache. `MORK_API_DIGEST` moves.
@@ -105,7 +108,7 @@ key, of the closed fetch's half (an entry holds only `SharedContent`'s files; lo
 folder), and of the Windows cache folder; CI green on both jobs.
 Perf: start time with the seeding placing; the parses at start (seed, footprint, load) in the client's marks.
 
-### 5. content-fetch: the join's content stage (DESIGN part 4b and part 5)
+### 5. content-fetch: the join's content stage (DESIGN part 4, the fetch, and part 5)
 Changes:
 - `core/src/protocol.rs`: `ContentWant`, the `SharedContent` message (`trailing_len` bounded by
   `MAX_SHARED_CONTENT_BYTES`, read in place); `Decline` retires `StructuralContent` and `FullContent`, appends
@@ -119,7 +122,7 @@ Changes:
 - `capi`: `mork_core_join`, `mork_core_decline_join`, the `AwaitingContent` connection state.
 - The C client: connect, wait for `AwaitingContent`, release and load by identity, join or decline with the load's
   `MorkDecline`.
-- The missing asset pack's path per call 1 (recommended: decline with `AssetPackMissing`).
+- The missing asset pack's path per asset-source (recommended own-install: decline with `AssetPackMissing`).
 Shown by: the scenario tests of DESIGN part 5 (fetch, refetch, another server's content, seeded, refusal, unusable,
 missing asset pack, no asset folder, closed fetch, a client that never joins, a second `ContentWant`, a payload past
 the bound, a full server while another fetches, two clients placing one entry, allocation on both ends); C API tests
@@ -137,5 +140,5 @@ fetched entry (verification, footprint, load); measured on the reference machine
 - Criterion 4 (doll coverage at one stage, a role map validated once): task 1's `Manifest::kinds` and `RoleMap`
   tests; a grep for `.validate()` on a role map or dolls outside parse finds none.
 - Criterion 5 (sorted set, digests in the identity, reorder): task 2's tests.
-- Criterion 6 (the missing asset pack): the owner's answer to call 1 in Log, and task 5's scenario test.
+- Criterion 6 (the missing asset pack): the owner's answer to asset-source in Log, and task 5's scenario test.
 - Perf: each child's line above, gathered at slice close.

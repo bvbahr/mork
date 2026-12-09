@@ -1,5 +1,6 @@
 ---
 phase: initialize
+awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -10,7 +11,7 @@ success_criteria:
   - Every peer-shared file lives in the content block - the palette and its colours, worldgen, every kind's habitus and the kinds' models - and MorkConfig carries none of it; a content load through the C API leaves no net heap
   - One core function loads and validates a whole folder and makes the identities from what it loaded; tools/content, the server and the client call it for the parts they read, no hand list of Content types or of identity feeds is left, and a peer-shared type that is not identified or not in the one load does not compile or fails a test
   - Doll coverage is judged at one stage, by one function, and a role map is validated once, by its type
-  - The asset packs are a sorted set keyed by name, each with its digest; the digests feed the identity (which one is call 2) and the names leave the structural one, and reordering the asset packs changes no identity (a test)
+  - The asset packs are a sorted set keyed by name, each with its digest; the digests feed the full identity only and the names leave the structural one, and reordering the asset packs changes no identity (a test)
   - Where a missing asset pack comes from is the owner's call, recorded before task 5 starts, and a scenario test covers that case
 ---
 
@@ -20,8 +21,8 @@ success_criteria:
 A client plays the content of the server it joins: it keeps that content in a cache keyed by digest, fetches it when it lacks it, and declines, with the true reason, when what it got is not what was announced or not what it can run. Shared content is loaded, validated and identified by construction, through one load, into the content block.
 
 ## Scope
-In: the tasks of PLAN.md, one after another: 1 one-load, 2 asset-packs, 3 content-block, 4 content-cache, 5 content-fetch. The owner's calls of DESIGN.md come first: task 2 waits on call 2, task 4 on calls 3 and 4, task 5 on call 1.
-Out: third-party content and asset packs, mod stacks (moddable); fetching asset packs over the network unless the owner calls for it (call 1); a cryptographic content identity unless the owner takes call 4b; the save, which slice 11 keys by the structural identity; dressing and doll posing on the server.
+In: the tasks of PLAN.md, one after another: 1 one-load, 2 asset-packs, 3 content-block, 4 content-cache, 5 content-fetch. The owner's calls of DESIGN.md come first: task 4 waits on content-reach, task 5 on asset-source.
+Out: third-party content and asset packs, mod stacks (moddable); fetching asset packs over the network unless the owner calls for it (asset-source); a cryptographic content identity unless the owner takes content-reach's shared-crypto; the save, which slice 11 keys by the structural identity; dressing and doll posing on the server.
 
 ## Context & constraints
 - On main: the content block holds the actor kinds only (`capi/src/actors.rs#Actors::load_content`, `mork_core_content_footprint`, `_content_load`, `_content_release` in `capi/src/ffi.rs`). The palette, worldgen and the player's habitus reach the core through `MorkConfig` into the process block (`capi/src/state.rs#MorkConfig`), block colours through `MorkViewSettings`, and the client's content identity is `MorkConfig::local`, fixed at init.
@@ -47,7 +48,7 @@ B-H7WQF7SAJOMQ55JR: D-VJ4AJBXXRDPTBKNA has everything loaded content becomes liv
 - Checked against the code at the design (2026-12-09; DESIGN.md "The backlog's claims"): every claim holds but two. The two model-pack checks no longer differ in their message, and "validate runs once, at parse" is the review's remedy, not today's code. A load leaving no net heap is settled in DESIGN.md, part 1.
 
 ## Next
-The owner answers calls 1 to 4 in DESIGN.md's "Calls for the owner"; then a review of DESIGN.md with the answers folded in, and task 1 (one-load) starts. Task 1 needs no call; task 2 waits on call 2, task 4 on calls 3 and 4, task 5 on call 1.
+Awaiting the owner: the calls asset-source and content-reach (DESIGN.md's "Calls for the owner"), on the sheet /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork/drive-calls/2026-12-09-cache.ask.json. Then a review of DESIGN.md with the answers folded in, and task 1 (one-load) starts. Tasks 1 to 3 wait on no call; task 4 waits on content-reach, task 5 on asset-source.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -61,10 +62,10 @@ The owner answers calls 1 to 4 in DESIGN.md's "Calls for the owner"; then a revi
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the content cache: the client keeps peer-shared content as one payload file per entry, keyed by its full digest and owned by the server that filled it or the install, seeded from its own folder, filled from the server it joins, and holding only what the one load verified (tasks 4 and 5; amends D-2SMYAVH65PNJUJ37's "the content cache is keyed by the structural identity")
+- [ ] decision: the content cache: the client keeps peer-shared content as one payload file per entry, keyed by its full digest and owned by the server that filled it or the install, seeded from its own folder, filled from the server it joins, and holding only what the one load verified; the content identity is a check between honest peers, not proof against a hostile one, and nothing may treat a digest as proof across origins until a cryptographic one replaces it (tasks 4 and 5; D-2SMYAVH65PNJUJ37's cache sentence reworded: world-data caches checked against the structural identity, the content cache keyed by the full digest)
 - [ ] decision: peer-shared content is loaded, validated and identified only through the one load (`SharedContent`, one payload for folder, wire and cache); local files load one by one; the shared files' schema is a protocol source (task 1; refs on D-2SMYAVH65PNJUJ37, D-SVTMN53MHEW7BS6X and D-HH3NYQT5LVTDT3SP)
-- [ ] decision: amendments of DESIGN.md's "Proposed amendments" to D-2SMYAVH65PNJUJ37, D-SVTMN53MHEW7BS6X, D-BRIC4XEFD4VCJ7SO, D-KRHM3ETE3FE6CWUA, D-KXNRJ3JUHPPXMNEZ, D-VJ4AJBXXRDPTBKNA, D-6APLHSJFZUOZ2F3A, D-HH3NYQT5LVTDT3SP, D-NQZOY45L24TQMRQ7 and D-WBK5FRXWG7ZVCJJW, each as its task lands; the milestone PLAN 5c's title and hashing line once call 1 is answered
-- [ ] backlog: a cryptographic content identity, only if the owner takes call 4a (a shared cache); under 4c none is needed
+- [ ] decision: amendments of DESIGN.md's "Proposed amendments" to D-2SMYAVH65PNJUJ37, D-SVTMN53MHEW7BS6X, D-BRIC4XEFD4VCJ7SO, D-KRHM3ETE3FE6CWUA, D-KXNRJ3JUHPPXMNEZ, D-VJ4AJBXXRDPTBKNA, D-6APLHSJFZUOZ2F3A, D-HH3NYQT5LVTDT3SP, D-NQZOY45L24TQMRQ7 and D-WBK5FRXWG7ZVCJJW, each as its task lands; the milestone PLAN 5c's hashing line (into the full digest), and its title once asset-source is answered; D-2SMYAVH65PNJUJ37's pack-names sentence as a record fix (asset packs are tuning)
+- [ ] backlog: a cryptographic content identity, only if the owner takes content-reach's shared-checksum; under per-server none is needed
 - [ ] backlog: footprint and load share one parse of a fetched entry, if task 5's measurement shows the three parses in join time
 - [ ] perf: a line per child (PLAN.md), the last at task 5 (join time cached and fetched, bytes per fetch, server block growth)
 
@@ -72,3 +73,4 @@ The owner answers calls 1 to 4 in DESIGN.md's "Calls for the owner"; then a revi
 - 2026-12-09 initialized
 - 2026-12-09 B-H7WQF7SAJOMQ55JR folded in, its file deleted; design pass: DESIGN.md and PLAN.md
 - 2026-12-09 merged main (keys-stop, readable-font and play-in-eyes closed there); revised after the Fable design review: one payload for wire and cache (placing task dropped), the cache task split in two, calls 5 and 6 decided, call 4 rewritten
+- 2026-12-09 after the Fable review of the calls: calls 2 (asset packs count as tuning) and 3 (cache keyed by the full digest) decided in the design; asset-source and content-reach to the owner on drive-calls/2026-12-09-cache.ask.json; awaiting owner

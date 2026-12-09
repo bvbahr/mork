@@ -52,10 +52,10 @@ its `PeerShared` and `Local` markers go; in their place:
   `Structural` fields' structure.
 
 So being peer-shared is being `Identified`, and being a structural source is being `Structural`. A file with
-nothing structural (`assets.json` under call 2's recommendation, `dolls.json`) is no structural source, so an edit
+nothing structural (`assets.json` and `dolls.json`, both decided below) is no structural source, so an edit
 to its schema refuses no save. D-SVTMN53MHEW7BS6X's source test keys on `impl Structural for` instead of the name
-`feed_structural`. Today's types: blocks, worldgen and actors are `Structural`; assets (call 2a) and dolls are
-`Identified` only.
+`feed_structural`. Today's types: blocks, worldgen and actors are `Structural`; assets and dolls are `Identified`
+only.
 
 **The one load, `SharedContent`** (`core/src/content/shared.rs`): a struct with one field per `Identified` file:
 blocks, worldgen, actors, assets and dolls. `dolls.json` becomes peer-shared tunable content here (decided below,
@@ -153,8 +153,8 @@ digest:
   shape). D-P47MGYQK4IQPVQZO, as amended by release-text, says a tool calls content's check rather than copy its
   rule: `tools/assets/src/pin.rs` calls it for the pin's digests in place of `is_lower_hex(…, 64)`. The pin's
   commit check, which no content value shares, keeps the pin's own.
-- The digests and the names feed the full identity only, nothing of the art structural (call 2's recommendation);
-  `assets.rs` leaves `STRUCTURAL_SOURCES`.
+- The digests and the names feed the full identity only, nothing of the art structural (decided below, "Asset
+  packs count as tuning"); `assets.rs` leaves `STRUCTURAL_SOURCES`.
 - `content/shared/assets.libsonnet` imports the pin (`assets/skelly-release.json`) and takes the release's tag, the
   manifest's digest and each wanted asset pack's digest from it (decided below), so each is written once.
   `Pin::agrees_with` compares digests as well as names, as the check of a compiled set against the pin.
@@ -170,8 +170,13 @@ content: a wanted pack that is missing, or unpacked at another digest, or anothe
 `AssetPackMissing` (part 4), and the load's `why` names the pack and its digest. The C client passes null when the
 default `assets` folder does not exist and prints today's "actors: left out" line; a folder given with `--assets`
 that does not exist fails the start. So a bundled client with no `assets` folder plays without actors, as today,
-and one with half of the art is told which pack to install. Drawing a server's kinds with half of their art is not
-possible; drawing none is a stated choice.
+and one with half of the art is told which asset pack is missing or different.
+
+Both are broken installs, and they are treated apart on purpose. A client with no asset folder keeps today's
+behaviour (D-6APLHSJFZUOZ2F3A's last Consequence): it is also what the headless client and a backend without actor
+shaders are, and the core cannot tell those from a bundle that lost its folder, so declining it would decline them.
+A client with a folder has said it draws actors, and it cannot draw the server's kinds with part of their art, so
+it is told which asset pack it lacks instead of joining to draw them wrong or fail mid-session.
 
 ### 3. The content block's remainder
 
@@ -223,17 +228,21 @@ server against the held identity, which keeps task 3 shippable alone.
 
 ### 4. The client's content cache and the join's content stage
 
-Two tasks: 4a the cache (task 4, content-cache), 4b the fetch (task 5, content-fetch). After 4a a client still plays
-only its own content, now loaded through the cache; 4b lets it take a server's.
+Two tasks: the cache (task 4, content-cache) and the fetch (task 5, content-fetch). After the first a client still
+plays only its own content, now loaded through the cache; the second lets it take a server's.
 
-#### 4a. The cache
+#### The cache
 
 **What and where.** An entry is one file, the payload of part 1, named by the content's full digest and the
 protocol digest it is laid out for: `<cache>/content/<owner>/<full digest hex>.<protocol digest hex>`. The owner is
-the server's key fingerprint (`net::trust::Fingerprint::text`) for content a server sent, and `install` for the
-client's own (call 4's recommendation; under 4a or 4b the owner level goes). The protocol digest in the name keeps
-two builds on one cache from reading each other's layout; an old build's entries age out under the bound. It sits
-beside mork-assets' `<cache>/<sha256>/<file>` under the same root, which no 64-digit name collides with.
+the server's key fingerprint for content a server sent, and `install` for the client's own (content-reach's
+per-server option; under either shared option the owner level goes). The fingerprint is written as its 32 bytes in
+64 lowercase hex digits with no separator, as a digest is everywhere else in a cache path: `Fingerprint::text` is
+the form for reading, eight groups with spaces, and spaces stay out of paths. A fingerprint comes from a TLS
+handshake in which the server proved its key (D-PGXHPDFUMPM7NPDX), so no server can claim another's folder. The
+protocol digest in the name keeps two builds on one cache from reading each other's layout; an old build's entries
+age out under the bound. It sits beside mork-assets' `<cache>/<sha256>/<file>` under the same root, whose names are
+all 64 hex digits, so `content` collides with none.
 
 **The cache folder.** `MorkConfig` gains `cache_dir`, read once at init, which the client fills from `--cache` or
 from `mork_core_cache_folder`, as it fills `player_dir` (D-GFA2WEPZTFD5MWA7). `core/src/folders.rs#cache_folder`
@@ -243,7 +252,7 @@ only `XDG_CACHE_HOME` and `HOME`, which a Windows client usually lacks. A client
 
 **Keyed by the full digest.** The cache holds content to run, and the handshake requires the full digest to match,
 so the full digest is the key. The structural identity still keys what a world's stored data depends on: the save
-(slice 11). This amends D-2SMYAVH65PNJUJ37 (call 3).
+(slice 11), and a client's cache of a world's data is checked against it (decided below).
 
 **Placed by one rename, verified at every load.** An entry is written beside its name as
 `<name>.partial-<process id>`, and renamed onto its name. A rename of one file is atomic on Linux and on Windows
@@ -276,7 +285,7 @@ only, which are JSON read with `deny_unknown_fields`. Every local file, the UI s
 names) among them, is read from the client's own folder, whatever a server sent. A server-sent model is two plain
 file names (`KindModel`), so content cannot point the client outside its asset folder. A test holds this.
 
-#### 4b. The fetch and the content stage
+#### The fetch and the content stage
 
 **The join gains a content stage** (D-HH3NYQT5LVTDT3SP amended). After Announce, the client judges the protocol
 digest and the worldgen version as today. Content is then not judged equal or not: the client gets the server's.
@@ -344,7 +353,7 @@ In `server/tests/scenarios/` (a new `cache.rs` beside `handshake.rs`), each agai
   full digest) is declined with `ContentMismatch`, and the cache gains no entry.
 - **Unusable:** a payload that does not load in the client's build (a scripted server sending a value past a bound)
   is declined with `ContentUnusable`, and the cache gains no entry.
-- **Missing asset pack:** under call 1's recommendation, a client whose given asset folder lacks a wanted pack
+- **Missing asset pack:** under asset-source's own-install, a client whose given asset folder lacks a wanted pack
   declines with `AssetPackMissing`; the test reads the decline code and the load's `why`, which names the pack.
 - **No asset folder:** a client loading with a null `assets_dir` joins and holds no kinds.
 - **Closed fetch (D-KLDRXVXUNT5YLWRL):** a server whose folder has another `ui.json`, UI script and `client.json`
@@ -373,7 +382,8 @@ Core and C API tests, in their tasks:
 
 PLAN.md: 1 one-load, 2 asset-packs, 3 content-block, 4 content-cache, 5 content-fetch, in that order. 2 runs before
 3, as both rewrite `capi/src/actors.rs`'s load (the stamp check; the whole held record). Each is shippable alone and
-leaves main a game two players can play. 2 waits on call 2; 5 on calls 1, 3 and 4; 4's layout on call 4.
+leaves main a game two players can play. 4 waits on content-reach (its layout), 5 on asset-source; 1 to 3 wait on
+no call.
 
 ## Alternatives considered
 
@@ -398,7 +408,11 @@ leaves main a game two players can play. 2 waits on call 2; 5 on calls 1, 3 and 
 
 ## Risks & open questions
 
-- **The identity is a 64-bit FNV-1a fold, not collision resistant** (D-SVTMN53MHEW7BS6X). Call 4.
+- **The identity is a 64-bit FNV-1a fold, not collision resistant** (D-SVTMN53MHEW7BS6X): a server can forge a
+  chosen digest in at most about 2^32 work. Call content-reach. Under per-server the content identity stays a check
+  between honest peers, not proof against a hostile one: anything that later treats a digest as proof across
+  origins (third-party packs, a shared cache, a mod listing) must first replace it. The cache's decision record and
+  `core/src/identity.rs`'s doc say so.
 - **`client.json` names the block the player places** by key. A server whose content lacks it makes the client's
   content unusable there (`ContentUnusable`) until the spawn kit (slice 10) gives the build block to the server.
 - **The C client's start moves**: content is loaded after the announcement, not before connecting
@@ -414,7 +428,8 @@ leaves main a game two players can play. 2 waits on call 2; 5 on calls 1, 3 and 
 
 ## Decided in the design
 
-The review found two of the first draft's calls settled by records the owner already made; they are decided here.
+The reviews found four of the first draft's calls settled by records the owner already made, or by plain
+engineering; they are decided here. The owner may still overrule any of them.
 
 - **`dolls.json` is peer-shared tunable content**: loaded by the one load, covered by the full digest, sent with
   the kinds. A client's own file cannot cover kinds a server names. D-BRIC4XEFD4VCJ7SO already rules the direction
@@ -425,56 +440,62 @@ The review found two of the first draft's calls settled by records the owner alr
   `assets/skelly-release.json` and takes the release's tag, the manifest's digest and each asset pack's digest
   from it, so each is written once (PILLARS, zero drift). `Pin::agrees_with` stays, comparing digests too, as the
   check of a compiled set against the pin (a mod's set, a stale folder).
+- **Asset packs count as tuning**: a new art release never refuses a saved world, and a client still needs the same
+  art as its server's content names to draw characters there. This follows the owner's rule that only what a
+  world's stored data or generation depends on is structural (D-2SMYAVH65PNJUJ37): the server holds no asset
+  packs, so nothing it stores or generates can depend on them, and a creature's model is already tuning
+  (D-X2RP3UPR2HQ62XAI). D-2SMYAVH65PNJUJ37's sentence that "the pack names stand in for them in the structural
+  identity" was a recorder's interim note from the handshake slice, not the owner's ruling, and is corrected as a
+  record fix. `assets.rs` is `Identified`, not `Structural`.
+- **The content cache is keyed by the full digest**, as the milestone's plan ("keyed by digest") has it. A cache of
+  content to run is addressed by what the join asks for, and the join asks for the full digest. D-2SMYAVH65PNJUJ37's
+  "caches" are caches of a world's data (D-X64KZJS6PXJEYSZI's client chunk cache), which stay checked against the
+  structural identity; the record is reworded to say so.
 
 ## Calls for the owner
 
-1. **Where a missing asset pack comes from.** (The milestone's plan leaves this to you at the slice's start.)
-   - **a. From the player's own install (recommended).** The game ships with the base art, as it does today. If a
-     server's content wants art the player's install lacks, the client refuses to join and says which art pack to
-     install. A client with no art folder at all (a headless one, or one whose graphics cannot draw characters)
-     still joins and simply draws no characters. A server never chooses what a client downloads.
-   - b. The client downloads it from the release named in the content (GitHub), checked by its digest. The game
-     would need its own downloader or would shell out to curl, and play would depend on GitHub being up.
-   - c. The server sends it. Art packs are megabytes per join, and every server must carry them.
+The owner's sheet: `drive-calls/2026-12-09-cache.ask.json` on the dert shelf. Each call is named by its id there.
 
-   Why a: this milestone has only the base game's art, so a missing pack means a broken install, and a download
-   path would be built for nobody. The question comes back with third-party art in the moddable milestone. Under
-   a, the milestone plan's "asset-pack fetch" becomes "asset packs come with the install".
-2. **Whether new art makes old worlds unloadable.**
-   - **a. No: art is tuning (recommended).** The art packs' digests go into the full content check only, so two
-     players still need the same art to play together, but a new art release never refuses a saved world.
-   - b. Yes: the art goes into the structural identity, as your decision D-2SMYAVH65PNJUJ37 says today ("the pack
-     names stand in for them in the structural identity"). Every art release then refuses every save.
+**asset-source: Where does a missing asset pack come from?** (The milestone's plan leaves this for the start of
+this slice.) An asset pack is a bundle of the game's art. A server's content names the asset packs it needs.
 
-   Why a: nothing a world stores depends on what a creature looks like, which is how D-X2RP3UPR2HQ62XAI already
-   treats a kind's model. The art file then stops counting as a structural source, so editing it refuses no save
-   either.
-3. **Confirm: the content cache is keyed by the full digest.** D-2SMYAVH65PNJUJ37's "saves and the content cache
-   are keyed by [the structural identity]" becomes "saves are keyed by the structural identity; the content cache
-   by the full digest", as the milestone plan (PLAN 5c, "keyed by digest") already has it. A cache holds content
-   to run, and a join requires the full digest to match, so an entry keyed by structure alone would either be the
-   announced content or useless.
-4. **How far content from one server reaches.** A pin means "the same server as before", not "a server that means
-   well": every server a player joins is pinned. The content identity is a 64-bit FNV-1a fold, which a server can
-   forge in about 2^32 work. Content is data, validated by the one load, and never script (D-KLDRXVXUNT5YLWRL), so
-   the question is only whose data a client runs where.
-   - **c. An entry belongs to who filled it (recommended):** `<cache>/content/<server's key fingerprint>/<digest>`,
-     plus the install's own, filled from the client's folder and used for any server that announces its digest. A
-     server can then affect only what the client runs on that server, which it already decides as the authority
-     (D-B55FU43Y54ZJ5EEM). No wire change and no backlog item. The cost is one small fetch per server whose
-     content is not the install's.
-   - a. One cache for all servers, with today's identity. Any server the player has joined can leave forged content
-     under another server's digest, or the base set's. The player then runs wrong values there until the entry is
-     evicted, and nobody is told. Nothing to build.
-   - b. A cryptographic full digest now (SHA-256 by `ring`, which the core already links for key fingerprints, cut
-     to 128 bits). The cache stays shared and is sound. `MorkContentIdentity`, the announcement, the C header and
-     the hasher change in this slice; the ALPN does not move.
+- **own-install (recommended): from the player's own install.** The game ships with the base art, as today. If a
+  server needs an asset pack the install lacks, or has in another version, the client does not join and says which
+  one. A client with no art folder at all still joins and draws no characters, as today (the headless client, and
+  graphics that cannot draw characters yet). A server never makes a client download anything.
+- download: the client downloads it from the game's release page on GitHub and checks it. The game needs a
+  downloader of its own, and a first join that lacks a pack fails when GitHub is down.
+- server-sends: the server sends it. Megabytes on a first join, every server must hold the art, and it widens the
+  owner's rule that a server sends only JSON and CEL (D-KLDRXVXUNT5YLWRL): clients would read art files a server
+  chose.
 
-   Why c: in plain terms, a server can only ever change what you see on that same server, which it controls anyway.
-   a leaves a known hole: a server you visited once could quietly change the numbers you play by on another server.
-   b closes the hole with cryptography but costs more work now, and stays possible later without touching the
-   cache. c removes the shared thing instead of defending it, and since the install's own content seeds the cache,
-   only servers running other content cost a download, once each.
+Why own-install: this milestone has only the base art, so a missing pack means a broken install, and a download path
+would be built for nobody. The question returns with third-party art in the moddable milestone. Under own-install,
+the plan's "asset-pack fetch" becomes "asset packs come with the install".
+
+**content-reach: How far does content sent by one server reach?** A client keeps the content a server sends so it
+need not fetch it again. Content is only data, never script (D-KLDRXVXUNT5YLWRL). But the number that names a set of
+content is a simple checksum: fine between honest machines, cheap for a hostile server to fake. A server you joined
+once could send altered content under the name of content another server uses.
+
+- **per-server (recommended): keep each server's content apart.** What a server sends is used only on that server.
+  The install's own content is kept too and used wherever a server runs the same. A server can then change only what
+  you see on that server, which it controls anyway. Cost: servers that run the same non-base content each send it
+  once (expected small; task 5 measures it). The checksum stays a check between honest machines, and the record
+  will say it must not be used as proof.
+- shared-crypto: one shared store, with a cryptographic digest in place of the checksum. Sound, and servers with the
+  same content share one copy. More work in this slice: the identity, the announcement and the C header change.
+- shared-checksum: one shared store with today's checksum. Nothing to build now. A hostile server can quietly change
+  the numbers you play by on another server until the copy ages out, and nobody is told. A cryptographic digest
+  would go on the backlog.
+
+Why per-server: it removes the shared thing instead of defending it, as the owner's rule on scripts does.
+shared-crypto stays possible later without redoing the cache.
+
+For the engineer, not the sheet: the identity is a 64-bit FNV-1a fold (D-SVTMN53MHEW7BS6X), which a server can
+forge to a chosen digest in at most about 2^32 work, as FNV-1a is invertible step by step. Under shared-crypto the
+digest would be SHA-256 by `ring`, which the core already links for key fingerprints, kept whole as `Fingerprint`
+keeps it, and the ALPN would not move.
 
 ## Proposed amendments
 
@@ -482,12 +503,14 @@ Each is made by the lead on main as its task lands.
 
 - **D-2SMYAVH65PNJUJ37** (task 1, then 2 and 4): whether a file is shared is the `Identified` or `Local` trait, and
   whether it is structural the `Structural` trait; shared files are loaded and identified only through the one
-  load; its ref `core/src/identity.rs#Identified` moves to `core/src/content/mod.rs#Identified`. "The content
-  cache" is keyed by the full digest, the save by the structural identity (call 3, task 4); the stand-in sentence
-  on pack names is replaced by call 2's answer (task 2).
+  load; its ref `core/src/identity.rs#Identified` moves to `core/src/content/mod.rs#Identified`. The cache
+  sentence becomes (task 4): "Saves are keyed by the structural identity, and a client's cache of a world's data
+  (D-X64KZJS6PXJEYSZI's chunk cache) is checked against it. The content cache holds content to run and is keyed by
+  the full digest." As a record fix, not an amendment of the owner's ruling (task 2): "the pack names stand in for
+  them in the structural identity" becomes "asset packs are tuning: their digests feed the full digest only".
 - **D-SVTMN53MHEW7BS6X** (tasks 1 and 2): its source test keys on `impl Structural for`; its listed sources change:
-  `identity.rs` feeds `SharedContent` whole, `dolls.rs` never enters (it is not `Structural`), and `assets.rs` leaves
-  under call 2a.
+  `identity.rs` feeds `SharedContent` whole, `dolls.rs` never enters (it is not `Structural`), and `assets.rs`
+  leaves (asset packs count as tuning).
 - **D-BRIC4XEFD4VCJ7SO** (task 1): `dolls.json` is peer-shared tunable content (decided above); "Doll selection may
   be Local only while it is client-only presentation" ends; its ref `core/src/content/mod.rs#Local` becomes
   `core/src/content/shared.rs#SharedContent`.
@@ -511,13 +534,17 @@ Each is made by the lead on main as its task lands.
 - **D-NQZOY45L24TQMRQ7** (task 5): the server's block holds its shared content's payload, sent from there.
 - **D-WBK5FRXWG7ZVCJJW** (tasks 4 and 5): the new words: the content cache, a cache entry, the payload, the content
   stage; a join is declined, while a cache entry that does not verify is refused (malformed input).
-- **The milestone's PLAN 5c** (when the calls are answered): its title "content cache and asset-pack fetch" and
-  "their contents are hashed" are restated under call 1a: asset packs come with the install, and their contents are
-  identified by the archives' digests.
+- **The milestone's PLAN 5c**: "hashed into the identity in place of their names" becomes "into the full digest"
+  (asset packs count as tuning); and when asset-source is answered own-install, its title "content cache and
+  asset-pack fetch" and "their contents are hashed" are restated: asset packs come with the install, and their
+  contents are identified by the archives' digests.
+- **The cache's decision record** (harvested, task 4) and `core/src/identity.rs`'s doc: the content identity is a
+  check between honest peers, not proof against a hostile one; nothing may treat a digest as proof across origins
+  until it is replaced by a cryptographic one.
 
 No amendment: D-4YGMDV6C6WHJW46H and D-6APLHSJFZUOZ2F3A's placing (the build tools keep `placing`, and the payload is
 the one artefact a server sends); D-GFA2WEPZTFD5MWA7 (the cache folder is a core fact already, gaining Windows'
-place); D-KLDRXVXUNT5YLWRL (held, with part 4a's stated rule and its test).
+place); D-KLDRXVXUNT5YLWRL (held, with part 4's stated rule on what a server can send, and its test).
 
 ## The backlog's claims, checked against the code (2026-12-09, abdbdbc3; again at 75503925)
 
