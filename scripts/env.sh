@@ -38,7 +38,8 @@ cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 run_dir=$out/run
 # The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
-# The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
+# The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content
+# holds $content_root.lock across a run, as mork-assets holds $assets_dir.lock across an unpack.
 content_root=$out/content
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
@@ -98,6 +99,22 @@ dep_dir() {
 }
 
 variant_dir() { echo "$out/$1"; }
+
+# Two builds of one checkout never run at once: its variants share the cargo tree, the header and the
+# server's and world-test's identities, and each build clears its variant's folder and identities as
+# it starts. build.sh holds build_lock exclusively across a build, and bundle.sh across its read of
+# what the build made, so a second waits for the first. A run that reads a build (the suite, play,
+# the measured runs) holds nothing: a build of the same checkout under it clears what it reads, and
+# a build between deploy's build and its bundle is refused by stamp.sh's `built`, not waited for.
+# Builds of other checkouts share only the third-party store, which needs no lock (store_put).
+# build_lock_take <who>: takes it on descriptor 8, saying on stderr under <who> that it waits; it is
+# let go when the script and what it started end.
+build_lock=$out/build.lock
+build_lock_take() {
+    mkdir -p "$out"
+    exec 8>> "$build_lock"
+    flock -x -n 8 || { echo "$1: waiting for another build of this checkout to finish" >&2; flock -x 8; }
+}
 
 # The one way a Windows binary runs on Linux: under wine, as a command line that timeout can run.
 # WINEDEBUG=-all keeps wine to the binary's own words: no diagnostics of its own ("0024:fixme:…"),

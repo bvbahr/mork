@@ -211,3 +211,5 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: prune-unknown (batch37, CI 48260818802) merged, harvested and closed (B-COWK done); merge 3 of 3 since the review at ffb7155: overarching review 18 due
 - 2026-12-09 drive: doll-mesh (batch38, CI 48260931457) merged, harvested and closed; the owner's eye on the grounded doll's height asked on drive-calls/2026-12-09-doll-height.ask.json (unblocks slice/avatar, holds nothing); merge 1 of 3 since the review at bd5ead2 (review 18 runs over ffb7155..bd5ead2)
 - 2026-12-09 drive: overarching review 18 (ffb7155..bd5ead20) done: all seven findings hold; L-VZFR and B-Y4FB fixed, B-OEN3, B-LUZW, B-O3PM and B-WDAL recorded; nothing for the owner; report review-overarching-2026-12-09m.md. The count restarts after doll-mesh: merge 1 of 3 since this review.
+- 2026-12-09 drive: place-validated (batch39, CI 48264089132) merged, harvested and closed (B-BHQ6 and B-TT4P done); merge 2 of 3 since review 18
+- 2026-12-09 drive: generation-cpu (batch40, CI 48265197965) merged, harvested and closed; merge 3 of 3 since review 18, overarching review 19 due

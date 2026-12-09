@@ -2,8 +2,10 @@
 status: accepted
 date: 2026-12-09
 read_if:
+  - you add a script that builds a checkout, or reads what a build made while another may run
   - you add a run to bundle-run.sh, or change what a bundle ships
 refs:
+  - scripts/env.sh#build_lock_take
   - scripts/bundle.sh
   - scripts/bundle-run.sh
   - scripts/build.sh
@@ -18,7 +20,7 @@ A deploy ships a bundle to the reference machine, and each run bundle-run.sh off
 ## Decision
 - A bundle ships what a built checkout holds, by rule: every script under scripts/ and every file the linux build made, never a list kept per run.
 - A run bundle-run.sh offers finds what its script finds in a checkout, where the suite runs it; its proof on the target is its deploy.
-- The build clears its own output folder's files when it starts, so nothing from an earlier build ships under this build's identity, and every program it ships is held to the glibc floor. The content root, which a bundle also ships whole, is held to the same rule by mork-content: a run leaves it holding the sets it compiled (D-4YGMDV6C6WHJW46H); a folder there without its marker is not its own and ships as it is.
+- The build clears its own output folder's files when it starts, so nothing from an earlier build ships under this build's identity, and every program it ships is held to the glibc floor. The content root, which a bundle also ships whole, is held to the same rule by mork-content: a run leaves it holding the sets it compiled (D-4YGMDV6C6WHJW46H); a folder there without its marker is not its own and ships as it is. Two builds of one checkout never run at once, since each clears what the other reads: build.sh holds build_lock (env.sh) across a build and bundle.sh across its read of what the build made, so a second waits. A run that reads a build (the suite, play, the measured runs) holds nothing: a build of the same checkout under it clears what it reads, and a build between deploy's build and its bundle is refused by stamp.sh's `built`, not waited for. A set is put in the content root only once validated, so a set that fails ships no folder.
 
 ## Why
 A list of what each run needs is a second statement of what the scripts already say, and it drifts. Rejected: a check reading each run's needs from the script text (it missed sets passed as arguments, the unpacked assets and measure.env while its own test passed), and a table of needs per run.

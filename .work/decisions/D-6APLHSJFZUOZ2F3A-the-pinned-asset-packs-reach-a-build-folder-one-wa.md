@@ -2,9 +2,11 @@
 status: accepted
 date: 2026-12-09
 read_if:
+  - you make a build tool put a folder in place
   - you add a build, deploy or run step that needs the unpacked asset packs
   - you change how mork-assets unpacks
 refs:
+  - tools/support/src/placing.rs
   - scripts/env.sh
   - tools/assets/src/unpack.rs#unpack
 ---
@@ -16,7 +18,7 @@ The pinned asset packs reached a build folder in several ways: some steps unpack
 
 ## Decision
 - The pinned asset packs reach a build folder one way: env.sh's assets_unpack (mork-assets unpack), called by every build or deploy step that needs them (bundle.sh, fixtures.sh, test.sh's unpack step, the build and assets mise tasks). It skips a folder unpacked from the current pin.
-- mork-assets unpack holds an exclusive lock on <dir>.lock from its check to its rename, so a second unpack waits, then finds the folder made.
+- mork-assets unpack holds an exclusive lock on <dir>.lock from its check to its rename, so a second unpack waits, then finds the folder made. It does so through mork_tool_support::placing, the build tools' one way of putting a folder in place, which names the lock and the half-made folder by the folder's whole name (<dir>.lock, <dir>.partial; never Path::with_extension, which replaces an extension) and removes a half-made folder its maker drops; mork-content holds <content_root>.lock across a run the same way.
 - A run that must not unpack (a bundle's, which has no toolchain; a measured one, which builds nothing) refuses with assets_needed, naming one command, `mise run assets`.
 
 ## Why
