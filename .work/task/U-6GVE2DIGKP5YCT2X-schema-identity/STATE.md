@@ -43,10 +43,15 @@ STRUCTURAL_SCHEMA is still a hand counter with no pin beside it, so two branches
 - The ALPN (B-WVOK6WUD2TFPMURT): `source_digest` can fold any file set, but the ALPN names only the layout of Hello, Declined and the start of Announce, which live in protocol.rs with every other message; a digest of that file would move the ALPN with every protocol change, which is what the ALPN must not do. It serves that item only if those layouts move to a file of their own.
 
 ## Next
-CI on the branch; then the lead's review and merge.
+The lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: 62833b62 removes STRUCTURAL_SCHEMA; `rg 'STRUCTURAL_SCHEMA\b' core server client capi tools scripts content` finds nothing. Its replacement, `STRUCTURAL_SCHEMA_DIGEST = source_digest(&STRUCTURAL_SOURCES)` (core/src/identity.rs), is a compile-time constant over six listed files.
+- Criterion 2: `identity::tests::a_changed_structural_declaration_changes_the_schema_digest`. Removing blocks' structural `opaque` feed moves the digest, and the same sources with CR LF keep it. It passed locally (`cargo test -p mork-core --lib`, 13 targeted tests ok) and in CI.
+- Criterion 3: `identity::tests::every_identified_content_type_is_in_the_structural_sources` scans core/src for `impl Identified for` and requires each file's bytes to be one of STRUCTURAL_SOURCES. It passed locally and in CI.
+- Criterion 4: `world::hash::source_digest` is the only fold. protocol.rs and identity.rs both import it. `MorkContentIdentity::of` composes both identities, and `MorkAnnouncement::of_this_build` calls it.
+- Criterion 5: `cargo test -p mork-content --test identity` passed locally (2 ok). CI run 48245320260 on 62833b62 is green: windows in 2m28s, and linux green through Check, Test, Pinned assets and Scenarios.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,6 +60,13 @@ CI on the branch; then the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: The structural identity's schema is a digest of its source, not a hand counter. STRUCTURAL_SCHEMA_DIGEST (core/src/identity.rs) is the FNV-1a source digest of identity.rs, world/hash.rs and content/{actors,assets,blocks,worldgen}.rs, folded by the compiler with world::hash::source_digest, the same fold PROTOCOL_DIGEST uses. It is fed first into the structural identity. Every byte counts, comments and tests included. A test requires every file with an `impl Identified for` to be a listed source. Why: a derived value cannot collide by merge order (L-QX5IJODVWULNBLJC), it needs no step at merge, and it keeps one way across mork's identities (D-MCHY5XMDLE43RFHO, D-4Y4EBIKXBMFBDA77). A pin of a fixture's identity would keep a counter that re-pinning alone passes. Consequence: any edit to those six files moves the structural identity and, once saves exist, refuses worlds that edit could have kept. That is the safe side of D-D6P6OYIFXHKOTV7Z.
+- [ ] learning: amend L-QX5IJODVWULNBLJC's Why: "STRUCTURAL_SCHEMA has given way to STRUCTURAL_SCHEMA_DIGEST (task/schema-identity); WORLDGEN_VERSION is the last hand counter of an identity, kept safe by its golden pin."
+- [ ] decision: amend D-MCHY5XMDLE43RFHO's Consequences and Decision: "Version" names only WORLDGEN_VERSION. STRUCTURAL_SCHEMA is derived now (STRUCTURAL_SCHEMA_DIGEST), so drop "STRUCTURAL_SCHEMA's is not (backlog)".
+- [ ] decision: amend D-2SMYAVH65PNJUJ37's refs: add core/src/identity.rs#MorkContentIdentity (the identities are composed there now, no longer in announcement.rs#of_this_build).
+- [ ] backlog: note on B-TGJ3WLXDKC3CF33B: since task/schema-identity, two builds whose content type files differ in any byte (a comment, a validator) are declined StructuralContent with identical packs. A schema-only disagreement is now common between builds, not rare, so the decline text that blames the packs misleads more often.
+- [ ] backlog: (owner) Should the structural identity move with every edit to a content type's file? Today it does, which refuses worlds over edits that change nothing stored. A narrower input, such as moving each type's `impl Identified` and nothing else into files of their own, would bend D-2SMYAVH65PNJUJ37's "declared where its schema is defined". This matters once saves exist.
+- [ ] perf: No run-time surface. STRUCTURAL_SCHEMA_DIGEST is a compile-time constant, and the identity is still hashed once per content load, with 4 more bytes (a u64 where a u32 was). The compile cost is the const fold over 41 KB of source, which is negligible. Nothing is left undone and no gaps remain.
 
 ## Log
 - 2026-12-09 initialized
