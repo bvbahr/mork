@@ -4,20 +4,20 @@ date: 2026-12-05
 read_if:
   - you change input queueing, the lead window or the late count
 refs:
-  - server/src/pilot.rs#hold
+  - server/src/pilot.rs#Pilot::stall
   - server/src/sim.rs#input_room
 ---
 
 # D-WOOMKLKSYA4SIZUH Overdue inputs fold into one, and lateness is counted on arrival
 
 ## Context
-A held player cannot apply inputs, so its queue filled and refused a client that stamped within the lead window. Lateness judged when an input applied made every hold look like network lateness.
+A stalled player cannot apply inputs, so its queue filled and refused a client that stamped within the lead window. Lateness judged when an input applied made every stall look like network lateness.
 
 ## Decision
 Inputs apply in the order made, at their stamped tick. Overdue inputs fold into the newest overdue one, so they take one place, and the queue holds the lead window plus two. Lateness is counted when an input arrives.
 
 ## Why
-A hold of any length must refuse nothing from a client that stamps within the lead, and the late count must measure the network, not the server's holds.
+A stall of any length must refuse nothing from a client that stamps within the lead, and the late count must measure the network, not the server's stalls.
 
 ## Consequences
 - A folded input never takes effect and is never acknowledged.
