@@ -917,20 +917,7 @@ fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
         player.enter(server.local_addr());
         player.begin_world(&spec);
     }
-    let started = Instant::now();
-    for player in &mut players {
-        player.look_from(start, view_distance);
-    }
-    let mut opened = vec![false; PLAYERS];
-    while opened.contains(&false) {
-        assert!(started.elapsed() < STEP_LIMIT, "the view distances did not open");
-        for (player, opened) in players.iter_mut().zip(&mut opened) {
-            let world = player.view().world;
-            *opened |= world.view_distance_chunks > 0 && is_drawn(&world);
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let took = started.elapsed();
+    let took = open_together(&mut players, start, view_distance);
     let view_distance_chunks = players[0].view().world.view_distance_chunks;
     let stats = server.stop();
     println!(
@@ -940,6 +927,25 @@ fn eight_players_opening_their_view_distances_at_once_keep_the_tick_rate() {
         stats.answers_dropped
     );
     assert_tick_budget(&stats, TICK_HZ);
+}
+
+/// Opens the players' view distances at once, each from `start`, and pumps them all until every one
+/// is drawn: says how long that took.
+fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_distance: MorkViewDistance) -> Duration {
+    let started = Instant::now();
+    for player in &mut *players {
+        player.look_from(start, view_distance);
+    }
+    let mut opened = vec![false; players.len()];
+    while opened.contains(&false) {
+        assert!(started.elapsed() < STEP_LIMIT, "the view distances did not open");
+        for (player, opened) in players.iter_mut().zip(&mut opened) {
+            let world = player.view().world;
+            *opened |= world.view_distance_chunks > 0 && is_drawn(&world);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    started.elapsed()
 }
 
 /// Enters the server at `address` as `joining`, opens the client's view distance and pumps it, and
@@ -965,15 +971,14 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 
 /// A player who joins a server where seven players are seated, their view distances open and drawn,
 /// opens the client's view distance with no tick missed, its ticks within the budget. How long that
-/// takes is reported beside a lone join's, for a run to compare: the answers a tick may start are
-/// shared among the clients that want them, not among those that have a seat, so the two should be
-/// alike. They are not held to a ratio, since the seven still mesh and pump in this process.
+/// takes is reported, for a run to compare with a lone client's, which the view distance walked
+/// reports as drawn after it was asked for (the join's handshake, a few ticks, aside): the answers a
+/// tick may start are shared among the clients that want them, not among those that have a seat
+/// (D-GMUQHCL2EVCVVUDV), so the two should be alike. They are not held to a ratio, since the seven
+/// still mesh and pump in this process, and the lone figure is not measured again here, as a
+/// second view distance drawn would double the test's time.
 #[test]
 fn a_join_among_seven_idle_players_misses_no_tick() {
-    let server = start_server(TICK_HZ, None);
-    let alone = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut []);
-    server.stop();
-
     let server = start_server(TICK_HZ, None);
     let (spec, start, view_distance) = support::client_view_distance_with(|client| {
         (client.world.view_distance.horizontal_m, client.world.view_distance.vertical_m) = (40, 24);
@@ -982,15 +987,14 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
     for player in &mut idle {
         player.enter(server.local_addr());
         player.begin_world(&spec);
-        player.look_from(start, view_distance);
-        player.pump_until("its view distance", |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world));
     }
+    open_together(&mut idle, start, view_distance);
     let ticks_before = server.stats().ticks;
     let among = join_and_open(server.local_addr(), &mut ScriptedClient::start(None), &mut idle);
     let stats = server.stop();
     println!(
-        "join among idle: the view distance drawn {alone:.2?} after a lone join began, {among:.2?} after one among \
-         seven idle players began, over {} ticks; {}",
+        "join among idle: the view distance drawn {among:.2?} after a join among seven idle players began, over {} \
+         ticks; {}",
         stats.ticks - ticks_before,
         tick_busy(&stats)
     );
