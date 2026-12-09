@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
@@ -25,8 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Awaiting the owner's calls on the design (task/limits a487ddd, Fable-reviewed): sheet limits/limits.ask.json on the shelf.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
