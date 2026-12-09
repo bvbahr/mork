@@ -68,7 +68,8 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
     (`refused_with`).
   Run locally under nextest: c_api 24/24, capi lib 13/13, core content 53/53, server content/doll 11/11. The
   window scripts `window-smoke.sh` and `window-play.sh` were also run locally, against both asset folder cases.
-- CI: run 48362183191 green on linux and windows (at 14202b4f).
+- CI: run 48362183191 green on linux and windows (at 14202b4f); after the review, run 48370147393 green (at
+  2e2c8ecd).
 - Shots (CI 48362183191 against main's 48343774286): the terrain, sky and fog are pixel-identical. The 4
   window-smoke viewpoints and `not-started` are 0% different. Every other difference is run-varying text (ports,
   keys, ticks, build hash) and the actors' positions.
@@ -76,6 +77,16 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   - process block 905152 → 904896 bytes (−256: the config's content copies gone);
   - content block 2658880 → 2662976 bytes (+4096: the held record);
   - content-footprint 13.462 → 13.885 ms; content-load 10.351 → 10.698 ms.
+  Re-measured after the review, two interleaved runs a side, main 9e68bb34 against 2e2c8ecd (the review's A/B; logs
+  main http://192.168.9.73:8765/_/s/6rquphxwhm and http://192.168.9.73:8765/_/s/oczuilnsbt, tip
+  http://192.168.9.73:8765/_/s/lp3lc3mtmi and http://192.168.9.73:8765/_/s/vcyi44o37e), means main → tip:
+  - blocks as above, identical in every run;
+  - content-load 10.99 → 10.85 ms; frame thread CPU mean 1490.5 → 1486.5 us; connect-to-playable 3358.7 →
+    3358.2 ms; launch-to-first-frame 250.0 → 236.6 ms: no regression these runs can show;
+  - content-footprint 14.81 → 19.11 ms (+4.3): each tip run is above each main run, so the runs show a
+    start-up cost of a few ms in the footprint; two runs a side cannot say how much of it is the code and how
+    much the tip's colder build folder.
+  Shots: main http://192.168.9.73:8765/_/s/n3h3lm5t23, branch http://192.168.9.73:8765/_/s/nyvdrpehh2.
   At a7c600aa the process block was 906944 bytes, because the identity was copied into `Command::Connect`: the
   slots grew by 8 bytes × 256 = 2048 bytes, a net 1792 over 69893a24's, which undid it.
 
@@ -120,8 +131,13 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   | the footprint over `content_block_budget_kib` | `ContentUnusable` |
   | the client's own folder unreadable or malformed, shared content that breaks its own rules, the asset folder's manifest or files unreadable or malformed (`LoadError::Broken`), the cache entry gone or no longer its key, an argument wrong | `None` |
   ```
-- [ ] process: the slice's PLAN step 3 perf line can read "content block 2658880 → 2662976 bytes (+4096, the
-  held record), process block 905152 → 904896 (−256), on the reference machine's `frame` run".
+- [ ] process: perf: the slice's PLAN step 3 perf line can read "measured on the reference machine, `frame`, two
+  interleaved runs a side, main 9e68bb34 against 2e2c8ecd: content block 2658880 → 2662976 bytes (+4096, the held
+  record), process block 905152 → 904896 (−256), both the same in every run; content-load 10.99 → 10.85 ms,
+  frame thread CPU 1490.5 → 1486.5 us, connect-to-playable 3358.7 → 3358.2 ms (means); content-footprint
+  14.81 → 19.11 ms, higher in each tip run (18.8, 19.4, and 35.1 in an earlier pair) than in each of main's (16.2,
+  13.4, 13.1): a start-up cost of a few ms these runs show but do not explain. Unmeasured: a footprint with a
+  cold page cache on both sides, and the cost inside the footprint by part."
 - [ ] process: handoff to the slice's task 4 (the cache), a line under its PLAN step: "`client.json` is read from the
   `--content` folder by both `mork_core_settings` and the content load, as task 3 left it; parting the cache from
   the client's own content, task 4 says which folder each reads."
@@ -159,3 +175,5 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
 - 2026-12-09 review: the release's lifetime rule is stated in `mork_core_content_release`'s doc and tested through
   the connection's states; the budget is judged with `within`; Harvest gains the decline table, the release
   contract, D-P47MGYQK4IQPVQZO's stale caller and task 4's `client.json` handoff
+- 2026-12-09 review: CI 48370147393 green; A/B on the reference machine, two interleaved `frame` runs a side
+  against main 9e68bb34: blocks as before, no regression shown in load, frame or connect; the footprint +4.3 ms
