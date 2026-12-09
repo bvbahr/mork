@@ -55,6 +55,19 @@ begun=$work/begun.stamp
 cp "$good" "$begun"
 "$stamp" end "$good" $$ headless
 passes "a complete headless stamp" "$stamp" verify "$good"
+# Those two read the machine's own load from top(1), over half a second of its frames. Every other
+# end below samples the load too, for what it proves about the rest of the end, so from here a
+# stand-in for top prints, at once, one frame of quiet processes in top's layout, which the stamp
+# reads as it reads top's.
+mkdir -p "$work/bin"
+cat > "$work/bin/top" << 'EOF'
+#!/bin/sh
+echo "top - 00:00:00 up 1 day,  1 user,  load average: 0.00, 0.00, 0.00"
+echo "    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND"
+echo "      1 root      20   0       0      0      0 S   0.0   0.0   0:00.00 init"
+EOF
+chmod +x "$work/bin/top"
+PATH=$work/bin:$PATH
 
 # An incomplete stamp: every part, taken out in turn, must be missed.
 parts=$(cut -d' ' -f1 "$good" | sort -u)
@@ -457,10 +470,9 @@ run_judged void "a run that measures and gives its own reason" "$work/counts.sta
 # A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
 # frames fail a gate, while one that holds fails by that gate. Each case is a window run whose GPU
-# left half its frames untimed. How a stamp ends is proven above, and each end costs a sample of the
-# machine's load, so here a stand-in for stamp.sh ends a stamp that has ended already: it verifies it,
-# as the real end does last, refusing one whose power is unknown, as it refuses one whose power
-# changed.
+# left half its frames untimed. How a stamp ends is proven above, so here a stand-in for stamp.sh
+# ends a stamp that has ended already: it verifies it, as the real end does last, refusing one whose
+# power is unknown, as it refuses one whose power changed.
 frames_fake=$work/frames-fake
 mkdir -p "$frames_fake/scripts"
 cat > "$frames_fake/scripts/stamp.sh" << EOF

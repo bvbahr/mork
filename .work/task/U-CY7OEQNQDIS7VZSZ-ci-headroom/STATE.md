@@ -51,3 +51,4 @@ Find which counted steps grew across main's CI runs since the budget was set, th
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 stamp-test: a stand-in for top after the two real stamps; the other seven ends sampled the load for a second each
