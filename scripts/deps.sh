@@ -9,7 +9,8 @@ set -eu
 . "$(dirname "$0")/env.sh"
 # Each dependency is a repository of its own. Run from a git hook, these would inherit the hook's
 # GIT_DIR and init, fetch into and check out mork's own repository instead.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
+# shellcheck disable=SC2046 # the variables' names are words
+unset $(git rev-parse --local-env-vars)
 
 made=""
 trap '[ -z "$made" ] || rm -rf -- "$made"' EXIT
