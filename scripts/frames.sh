@@ -21,8 +21,7 @@
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
 # bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
-# budget_run_verdict). The void rule holds such a run (budget.sh,
-# B-AHDLGENGYCIIONZC): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
+# budget_run_verdict). The void rule holds such a run (budget.sh, D-I3IQ65MTM54VNXKW): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
 # does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
 # opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
 # a compositor ran. That verdict comes before anything fails the run, its client's failure and its
@@ -161,27 +160,12 @@ frames_run() {
     elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
-    frames_server_end "$frames_status"
-    if [ "$frames_server_status" -ne 0 ]; then
-        echo "the server ended with status $frames_server_status" >&2
-        frames_status=$frames_server_status
+    server_end "$frames_status"
+    if [ "$server_status" -ne 0 ]; then
+        echo "the server ended with status $server_status" >&2
+        frames_status=$server_status
     fi
     frames_judge "$frames_name" "$frames_stamp" "$frames_status"
-}
-
-# frames_server_end <client status>: ends the run's server (server_pid) before its stamp does, as its
-# CPU time counts in the run's own only once it has ended, and sets frames_server_status. After a
-# client that passed, it waits for the server, and frames_server_status is the server's; a client
-# that failed leaves it waiting on its session, so it is stopped, and frames_server_status is 0, the
-# client's failure being the run's.
-frames_server_end() {
-    frames_server_status=0
-    if [ "$1" -eq 0 ]; then
-        wait "$server_pid" || frames_server_status=$?
-    else
-        kill "$server_pid" 2> /dev/null || true
-        wait "$server_pid" || true
-    fi
 }
 
 # frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,

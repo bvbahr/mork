@@ -267,7 +267,7 @@ budget_why_void() {
 }
 
 # The runs that measure apart from the suite (budget_run_measures) are held to the same rules
-# (B-AHDLGENGYCIIONZC) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
+# (D-I3IQ65MTM54VNXKW) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
 # TEST_QUIET_WAIT_SECONDS, which a bundle carries in its measure.env; such a run is measured when it
 # holds MORK_MEASURE_LOCK exclusively, as a deploy's measurement does: bundle-run.sh takes the
 # target's lock for it once the target is quiet (budget_run_wait, given the lock), before the run's
@@ -275,12 +275,11 @@ budget_why_void() {
 
 # budget_run_measures <run>: whether the run of that name measures, the one answer that decides
 # whether it waits for a quiet host, is judged void, and has its stamp held by deploy.sh (the gate
-# below): it is one of the measurements bundle-run.sh
-# names and, when it draws (bundle-run.sh's drawn), is not drawn in software, as
-# MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's display_needed), which measures nothing
-# of the GPU. A run that does not measure, evidence such as doll-close among them, is neither waited
-# for nor judged: its failure is its own, and it is never void. A name that is not one of
-# bundle-run.sh's runs ends the caller (exit 2).
+# below): it is one of the measurements bundle-run.sh names and, when it draws (bundle-run.sh's
+# drawn), is not drawn in software, as MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's
+# display_needed), which measures nothing of the GPU. A run that does not measure, evidence such as
+# doll-close among them, is neither waited for nor judged: its failure is its own, and it is never
+# void. A name that is not one of bundle-run.sh's runs ends the caller (exit 2).
 budget_run_measures() {
     "${here:?budget_run_measures needs env.sh}/scripts/bundle-run.sh" --list | grep -qxF -- "$1" \
         || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
@@ -294,7 +293,9 @@ budget_run_measures() {
 # begins, budget_run_verdict once its stamp has ended (budget_stamp_end) and its numbers are out. Each
 # asks budget_run_measures by the run's name, so a run moved in or out of bundle-run.sh's lists moves
 # its wait, its lock and its verdict together; and bundle-run.sh writes the same answer into the
-# run's logs (budget_run_tell), by which deploy.sh holds them (budget_logs_hold).
+# run's logs (budget_run_tell), by which deploy.sh holds them (budget_logs_hold). Each script ends its
+# server (env.sh's server_end) and its stamp whatever its client did, and is judged before its
+# client's or its server's failure fails it, so that a measurement that did not hold reads as void.
 
 # budget_run_wait <run> [<lock file>]: before the run's stamp begins. A run that measures
 # (budget_run_measures) waits for a quiet host (budget_wait_quiet): given the lock, it takes it,
@@ -342,9 +343,9 @@ budget_run_verdict() {
 
 # The file in a run's logs that holds budget_run_measures' answer for it, as the machine that ran it
 # gave it: `<run> measures`, or `<run> measures nothing`.
-budget_run_told=measures
+budget_answer_file=measures
 
-# budget_run_tell <run> <logs folder>: writes the answer into the run's logs (budget_run_told), as
+# budget_run_tell <run> <logs folder>: writes the answer into the run's logs (budget_answer_file), as
 # bundle-run.sh does before the run waits, so that deploy.sh, on another machine, whose environment is
 # not the run's (MORK_DEPLOY_ENV), reads the target's answer rather than work out its own.
 budget_run_tell() {
@@ -352,19 +353,19 @@ budget_run_tell() {
         echo "$1 measures"
     else
         echo "$1 measures nothing"
-    fi > "$2/$budget_run_told"
+    fi > "$2/$budget_answer_file"
 }
 
-# budget_logs_hold <logs folder>: whether a run's logs, brought back from where it ran, hold what its
-# answer asks of them: a run that measures nothing holds whatever its stamps say, one that measures
-# holds only when every stamp under the folder verifies and there is one (stamp.sh verify-folder). Logs
-# that say neither are taken as a measurement's: a run that did not say it measures nothing is not
-# let off its stamp.
+# budget_logs_hold <logs folder> <run>: whether the run's logs, brought back from where it ran, hold
+# what its answer asks of them: they hold only when every stamp under the folder verifies and there
+# is one (stamp.sh verify-folder), unless the answer, exactly, is that this run measures nothing.
+# Logs with no answer, or another's, are held to the stamp: a run that did not say it measures
+# nothing is not let off it.
 budget_logs_hold() {
-    case $(cat "$1/$budget_run_told" 2> /dev/null) in
-        *" measures nothing") return 0 ;;
-        *" measures") ;;
-        *) echo "the logs in $1 do not say whether the run measures, so they are held to a measurement's stamp" >&2 ;;
+    case $(cat "$1/$budget_answer_file" 2> /dev/null) in
+        "$2 measures nothing") return 0 ;;
+        "$2 measures") ;;
+        *) echo "the logs in $1 do not say whether $2 measures, so they are held to a measurement's stamp" >&2 ;;
     esac
     "${here:?budget_logs_hold needs env.sh}/scripts/stamp.sh" verify-folder "$1"
 }

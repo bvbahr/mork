@@ -3,7 +3,7 @@
 # `bench.sh [ticks]`. It reports, under the run's stamp; the budgets that would judge the numbers are
 # not set yet. When it measures, as budget.sh's budget_run_measures says by its name, it waits for a
 # quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait
-# and budget_run_verdict; B-AHDLGENGYCIIONZC).
+# and budget_run_verdict; D-I3IQ65MTM54VNXKW).
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"
@@ -19,13 +19,20 @@ server_start "$log" 120
 
 client_log=$run_dir/bench-client.log
 player=$(player_folder "$client_log")
-"$(client_binary linux)" --content "$(content_dir base)" --player "$player" --ticks "$ticks" "$address" > "$client_log" || { cat "$client_log" >&2; exit 1; }
-wait "$server_pid"
+status=0
+"$(client_binary linux)" --content "$(content_dir base)" --player "$player" --ticks "$ticks" "$address" > "$client_log" || status=$?
+server_end "$status"
+run_status=$status
+[ "$server_status" -eq 0 ] || run_status=$server_status
 # The numbers are reported only under a stamp, which is ended for the verdict whatever the machine
-# did meanwhile: a governor or power line that changed voids the run, rather than failing it.
-budget_stamp_end "$stamp" $$ 0
+# did meanwhile, and the run is judged void before anything fails it, as a frame run is
+# (frames_judge): a governor or power line that changed, or a loaded host, voids the run whatever its
+# client or server did.
+budget_stamp_end "$stamp" $$ "$run_status"
 cat "$stamp"
-grep -E '^(heard|link)' "$client_log"
+grep -E '^(heard|link)' "$client_log" || true
 echo "server:"
-grep -v '^listening ' "$log"
+grep -v '^listening ' "$log" || true
 budget_run_verdict bench "$stamp" ""
+[ "$status" -eq 0 ] || { cat "$client_log" >&2; exit "$status"; }
+[ "$server_status" -eq 0 ] || { echo "the server ended with status $server_status" >&2; exit "$server_status"; }

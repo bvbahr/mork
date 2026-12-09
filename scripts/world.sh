@@ -7,7 +7,7 @@
 # whose count MORK_TRIAL_PLAYERS gives. The scenarios print the figures they judge, which are reported
 # under the run's stamp. When it measures, as budget.sh's budget_run_measures says by its name, it
 # waits for a quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate,
-# budget_run_wait and budget_run_verdict; B-AHDLGENGYCIIONZC).
+# budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW).
 # The binary runs as one process, so a panic, which aborts it, ends the scenarios after it too: the
 # log names the first failure only, and a run after its fix may find the next.
 set -eu

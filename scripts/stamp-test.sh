@@ -428,16 +428,17 @@ ended refused "a failed run whose stamp another script began" 100 "$work/other-s
 # A run that measures is judged once its stamp ends by the suite's rules, but the governor's only when
 # it is measured; its own reason, when it gives one, voids it too (budget_run_verdict). A run that
 # measures nothing is not judged on the same stamp: a software shot whose power changed passes, where
-# a shot on a display is void.
+# a shot on a display is void. A compositor its render path names voids a measured run that measures,
+# saying so, but not an unmeasured one, and a run that measures nothing only says it.
 # run_judged <counts|void> <what> <run> <stamp> <exclusive|none> <the run's own reason> [<MORK_DISPLAY>
-# <MORK_SOFTWARE_RENDER>]
+# <MORK_SOFTWARE_RENDER> [<render path>]]
 run_judged() {
     verdict=$1 what=$2 run_judged_run=$3
     case $verdict in
         counts) want=0 ;;
         void) want=$budget_void ;;
     esac
-    run_stamp=$4 run_why=$6 run_display=${7-} run_software=${8-}
+    run_stamp=$4 run_why=$6 run_display=${7-} run_software=${8-} run_render=${9-}
     case $5 in
         exclusive) set -- flock -x "$lock" ;;
         *) set -- ;;
@@ -445,8 +446,8 @@ run_judged() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     "$@" env TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK="$lock" MORK_DISPLAY="$run_display" MORK_SOFTWARE_RENDER="$run_software" \
-        sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "$2" "$3" "$4"' \
-        run_judged "$here" "$run_judged_run" "$run_stamp" "$run_why" > "$work/out" 2>&1 || status=$?
+        sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "$2" "$3" "$4" "$5"' \
+        run_judged "$here" "$run_judged_run" "$run_stamp" "$run_why" "$run_render" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     lines=$(grep -c "^$run_judged_run is void, neither pass nor fail: " "$work/out" || true)
     [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
@@ -462,6 +463,16 @@ run_judged void "a bench beside busy other processes" bench "$work/busy.stamp" n
 run_judged void "a shot on a display whose stamp does not hold" shot "$work/unknown-power.stamp" none "" :0 ""
 run_judged counts "a software shot whose stamp does not hold" shot "$work/unknown-power.stamp" none "" "" 1
 run_judged counts "a measured software shot beside busy other processes" shot "$work/busy.stamp" exclusive "" "" 1
+composited="window on X display :0, mode 1920x1080 60.00; display: x11, compositor on, window manager kwin, window 1280x720"
+uncomposited="window on X display :0, mode 1920x1080 60.00; display: x11, compositor off, window manager kwin, window 1280x720"
+run_judged void "a measured shot on a composited display" shot "$work/counts.stamp" exclusive "" :0 "" "$composited"
+grep -q "^shot is void, neither pass nor fail: a compositor ran on the measured display; run it again" "$work/out" \
+    || { echo "stamp-test: a measured shot on a composited display did not say why it is void:" >&2; cat "$work/out" >&2; failed=1; }
+run_judged counts "an unmeasured shot on a composited display" shot "$work/counts.stamp" none "" :0 "" "$composited"
+run_judged counts "a measured shot on an uncomposited display" shot "$work/counts.stamp" exclusive "" :0 "" "$uncomposited"
+run_judged counts "a measured software shot that names a compositor" shot "$work/counts.stamp" exclusive "" "" 1 "$composited"
+grep -q "^shot is not judged, as it measures nothing: a compositor ran on the measured display" "$work/out" \
+    || { echo "stamp-test: a measured software shot that names a compositor did not say it is not judged:" >&2; cat "$work/out" >&2; failed=1; }
 
 # A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
@@ -749,9 +760,12 @@ fi
 
 # Deploy holds a run's logs by the answer the target wrote into them (budget_run_tell,
 # budget_logs_hold): the same stamp, refused for a power line that changed, fails a measurement's logs
-# and not a software shot's, which measures nothing; a measurement's whose stamp holds pass, and logs
-# that do not say whether the run measures are held as a measurement's.
-# logs_held <hold|fail> <what> <run, or - for no answer> <stamp> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+# and not a software shot's, which measures nothing; a measurement's whose stamp holds pass; logs that
+# do not say whether the run measures, or hold another run's answer, are held as a measurement's; and
+# with no stamp at all, a run that measures nothing (client-test) holds, while a measurement (a void
+# at the wait) fails.
+# logs_held <hold|fail> <what> <run> <the run whose answer the logs hold, or - for none> <stamp, or -
+# for none> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
 logs_held=0
 logs_held() {
     case $1 in
@@ -761,19 +775,23 @@ logs_held() {
     logs_held=$((logs_held + 1))
     logs_folder=$work/logs-$logs_held
     mkdir -p "$logs_folder"
-    cp "$4" "$logs_folder/run.stamp"
+    [ "$5" = - ] || cp "$5" "$logs_folder/run.stamp"
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=$5 MORK_SOFTWARE_RENDER=$6 sh -euc \
-        'here=$1; . "$here/scripts/budget.sh"; [ "$2" = - ] || budget_run_tell "$2" "$3"; budget_logs_hold "$3"' \
-        logs_held "$here" "$3" "$logs_folder" > "$work/out" 2>&1 || status=$?
+    MORK_DISPLAY=$6 MORK_SOFTWARE_RENDER=$7 sh -euc \
+        'here=$1; . "$here/scripts/budget.sh"; [ "$3" = - ] || budget_run_tell "$3" "$4"; budget_logs_hold "$4" "$2"' \
+        logs_held "$here" "$3" "$4" "$logs_folder" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
 }
-logs_held fail "a measurement's logs whose stamp was refused" bench "$work/unknown-power.stamp" "" ""
-logs_held fail "a shot's logs on a display whose stamp was refused" shot "$work/unknown-power.stamp" :0 ""
-logs_held hold "a software shot's logs whose stamp was refused" shot "$work/unknown-power.stamp" "" 1
-logs_held hold "a measurement's logs whose stamp holds" bench "$work/counts.stamp" "" ""
-logs_held fail "logs that do not say whether the run measures, whose stamp was refused" - "$work/unknown-power.stamp" "" ""
+logs_held fail "a measurement's logs whose stamp was refused" bench bench "$work/unknown-power.stamp" "" ""
+logs_held fail "a shot's logs on a display whose stamp was refused" shot shot "$work/unknown-power.stamp" :0 ""
+logs_held hold "a software shot's logs whose stamp was refused" shot shot "$work/unknown-power.stamp" "" 1
+logs_held hold "a measurement's logs whose stamp holds" bench bench "$work/counts.stamp" "" ""
+logs_held fail "logs that do not say whether the run measures, whose stamp was refused" bench - "$work/unknown-power.stamp" "" ""
+logs_held fail "a measurement's logs that hold another run's answer, whose stamp was refused" bench client-test \
+    "$work/unknown-power.stamp" "" ""
+logs_held hold "the logs of a run that measures nothing, with no stamp" client-test client-test - "" ""
+logs_held fail "a measurement's logs with no stamp" bench bench - "" ""
 
 # A run that takes the lock waits for quiet without it, and judges the load again under it: load
 # that came back by then has it let go of the lock and wait again. A stand-in for stamp.sh gives the
