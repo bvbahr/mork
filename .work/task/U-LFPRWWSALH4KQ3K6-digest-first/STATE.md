@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -77,14 +77,14 @@ Review and integrate; the owner's call on the gate (Harvest).
 - [x] decision: D-MCHY5XMDLE43RFHO amended in this branch: clients call `mork_core_check_digest` first,
   `MorkConfig::api_digest` is the second check; refs `capi/src/ffi.rs#mork_core_check_digest` and
   `client/src/core_digest.c#core_agrees`.
-- [ ] backlog (owner's call): a digest gate. The core remembers in one process-wide atomic that the digest
+- [x] backlog (owner's call): a digest gate. The core remembers in one process-wide atomic that the digest
   was agreed and refuses every call that takes or fills a header struct until it was; MorkConfig loses
   api_digest. Why: the second check covers only footprint and init, so a client that skips the first
   call still fails open at load_settings, load_ui, content_footprint and mork_position_*. How: the gate
   lives in ffi.rs, so Rust tests that call state:: directly are unaffected; the c_api.rs helpers call the
   check once; the refusal test goes in a test binary of its own (it needs a process where nothing agreed
   yet). Cost: the atomic, and rewording D-MCHY5XMDLE43RFHO and D-WAITJHUJJGGWCIPM.
-- [ ] perf: no performance surface: one integer comparison per process start, and a second headless
+- [x] perf: no performance surface: one integer comparison per process start, and a second headless
   client compiled per variant (seven small C files, outside the test budget, which counts no builds).
 
 ## Log
@@ -107,3 +107,4 @@ Review and integrate; the owner's call on the gate (Harvest).
   stops before init in any order, so it proved nothing); PILLARS.md and client-test.sh rewrapped;
   windows evidence says built, not run; D-MCHY5XMDLE43RFHO amended here; `core_agrees` moved to
   `client/src/core_digest.c`, which both clients and ui-test link, so ui-test no longer has its own copy.
+- 2026-12-09 phase execute → finalize

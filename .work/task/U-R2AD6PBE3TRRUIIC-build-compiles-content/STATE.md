@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -55,8 +55,9 @@ CI green; the lead reviews and harvests.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-4YGMDV6C6WHJW46H: add `mise-tasks/build` and `scripts/fixtures.sh` to its refs, and in Consequences replace "Something compiles content before the tests run." with: "scripts/content.sh is the one place content is compiled, and whatever reads a compiled set in a checkout runs it first: the suite, the build task (and with it run, frame, shot and bench), the bundle, the assets task and `fixtures.sh --key`. build.sh does not, so that the suite and a deploy, which call it, compile content once."
+- [x] decision: amend D-4YGMDV6C6WHJW46H: add `mise-tasks/build` and `scripts/fixtures.sh` to its refs, and in Consequences replace "Something compiles content before the tests run." with: "scripts/content.sh is the one place content is compiled, and whatever reads a compiled set in a checkout runs it first: the suite, the build task (and with it run, frame, shot and bench), the bundle, the assets task and `fixtures.sh --key`. build.sh does not, so that the suite and a deploy, which call it, compile content once."
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 phase execute → finalize

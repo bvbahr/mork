@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -56,3 +56,4 @@ Core and client done. Now: the scripts' void verdict, the bundle and deploy, the
 - 2026-12-09 deploy: players rung 1 on the reference machine holds (tick p99 84 us, 79 kbit/s, 0 missed, others 0.0 %, powersave). A worktree's build folder needs unpacked assets before deploy bundles (mise run test, or mork-assets unpack, does it)
 - 2026-12-09 review (Fable) fixes: window runs require only the timings taken every frame (mesh-job and ui-script only outside a window, frames_reported_on_work); an unopened window is its own stage (MEASURE_UNOPENED), so the run's end prints the whole run's figures and the void verdict is reached; the opening frame's interval, from outside the window, is left out; the `window:` line gives the view's counts at open and close and `; not whole at close`, which voids the run; MAX_MEASURE_MS bounds warm-up plus twice longest_ms (the wait for the view and the window); the window manager's check window read under a temporary X error handler and checked to name itself; players_limit opens its window at residency_settled, asserts the farthest player over the whole window, and allows the one-tick race between a snapshot's tick count and its histograms; deploy says waiting only when the lock is taken (flock -E 75) and says why rung variables are kept apart from MORK_DEPLOY_ENV; one xrandr parser. Left as is: the budget_judge comments (the function exists); frame-unsynced on an unmeasured set fails with "no window", which says why. For the driver unit: a rung under 20 fps cannot reach 1200 frames in the 60 s longest, so it reads void, not breaks; it needs a rule for that
 - 2026-12-09 871b182: CI 48219260580 (roobie/mork) green, linux and windows; crowd.sh 30 under the software renderer opened its window and closed it whole, 1200 frames over 52 s. Players rungs on the reference machine, all holding, 0 missed, 0 loads waited for: 2 players tick p99 109 us, 87 kbit/s; 4 players 272 us, 102 kbit/s. The walkers reach the circle but trail their moving places past 6 m, so "at their places" counts mostly the viewer; the farthest stayed 25 m from the centre, inside half the 64 m interest. The local 4-player stall at join was rob1's load (reference: view drawn 5.1 s after the join began)
+- 2026-12-09 phase execute → finalize

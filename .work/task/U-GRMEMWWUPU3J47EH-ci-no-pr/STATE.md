@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -53,3 +53,4 @@ From the second overarching review of 2026-12-08 (part 1, code against record). 
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 dropped the pull_request trigger; the concurrency group keys on github.ref
+- 2026-12-09 phase execute → finalize

@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -55,3 +55,4 @@ From the overarching review of 2026-12-08 (part 4). Size the bound for the worst
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 MAX_QUADS sized to VOLUME * 6, with the checkerboard test
+- 2026-12-09 phase execute → finalize
