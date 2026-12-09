@@ -19,7 +19,6 @@ use std::sync::{Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::clock;
 use crate::content::MAX_SLOTS;
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
@@ -33,6 +32,7 @@ use crate::world::light::{ColumnTops, LightVolume};
 use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
 use crate::world::sky::{Heights, SEEDED};
 use crate::world::worldgen::Generator;
+use crate::{clock, thread_cpu};
 
 /// The most tasks a session has at once: one per chunk slot, mesh slot and column record, each of
 /// which is at most `MAX_SLOTS`.
@@ -83,12 +83,14 @@ pub struct Pool {
     /// The session the queued jobs belong to; null between sessions.
     session: AtomicPtr<Session>,
     counters: Counters,
-    /// How long jobs ran, and how long they took from request to done.
+    /// The worker thread's CPU on each job, and each job's wall time from its request to its
+    /// completion.
     service: Histogram,
     latency: Histogram,
-    /// How long mesh jobs ran: what a chunk costs to light and mesh.
+    /// The worker thread's CPU on each mesh job: what a chunk costs to light and mesh.
     meshing: Histogram,
-    /// How long column jobs ran: what finding a column's tops costs, as an edit's relight begins.
+    /// The worker thread's CPU on each column job: what finding a column's tops costs, as an edit's
+    /// relight begins.
     topping: Histogram,
 }
 
@@ -171,7 +173,8 @@ impl Pool {
         }
     }
 
-    /// How long jobs ran, and how long each took from its request to its completion.
+    /// The worker threads' CPU on each job, and each job's wall time from its request to its
+    /// completion.
     pub fn timings(&self) -> (Distribution, Distribution) {
         (self.service.snapshot(), self.latency.snapshot())
     }
@@ -181,12 +184,12 @@ impl Pool {
         (self.service.summary(), self.latency.summary())
     }
 
-    /// How long mesh jobs ran, summed up in place.
+    /// The worker threads' CPU on each mesh job, summed up in place.
     pub fn meshing(&self) -> MorkSummary {
         self.meshing.summary()
     }
 
-    /// How long column jobs ran, summed up in place.
+    /// The worker threads' CPU on each column job, summed up in place.
     pub fn topping(&self) -> MorkSummary {
         self.topping.summary()
     }
@@ -247,7 +250,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
         let session = unsafe { &*pool.session.load(Acquire) };
         // SAFETY: this worker holds the task's job, and the side lives only for it.
         let side = unsafe { session.worker_side() };
-        let started = clock::now_ns();
+        let started = thread_cpu::used();
         side.mark_writing(task);
         let (work, outcome) = if side.is_cancelled(task) {
             (None, Outcome::Cancelled)
@@ -261,13 +264,17 @@ fn work(pool: &Pool, inbox: &Inbox) {
                 Task::Column(column) => (Some(Work::Column), find_tops(&side, session, column, &mut scratch)),
             }
         };
+        // The job's own work on this thread's CPU; a job whose CPU the system will not tell is left
+        // out of the job timings (`thread_cpu::since`), while its latency is counted all the same.
+        let took = thread_cpu::since(started);
         let finished = clock::now_ns();
-        let took = Duration::from_nanos(finished - started);
-        pool.service.record(took);
-        match work {
-            Some(Work::Mesh) => pool.meshing.record(took),
-            Some(Work::Column) => pool.topping.record(took),
-            Some(Work::Chunk(_)) | None => {}
+        if let Some(took) = took {
+            pool.service.record(took);
+            match work {
+                Some(Work::Mesh) => pool.meshing.record(took),
+                Some(Work::Column) => pool.topping.record(took),
+                Some(Work::Chunk(_)) | None => {}
+            }
         }
         pool.latency.record(Duration::from_nanos(finished.saturating_sub(session.requested_ns(task))));
         // Counted first, so a client that sees the completion also sees it in the stats.

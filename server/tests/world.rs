@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_capi::timings::MorkTiming;
 use mork_core::build::{Build, Look};
 use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
@@ -198,7 +199,11 @@ impl Scenario {
             assert_eq!((workers.mismatched, workers.failed), (0, 0), "{workers:?}");
         }
         let (service, latency) = self.clients[0].worker_timings();
-        println!("workers: job {service}; request to done {latency}");
+        println!(
+            "workers: job [{}] {service}; request to done [{}] {latency}",
+            MorkTiming::WorkerJob.clock(),
+            MorkTiming::WorkerLatency.clock()
+        );
         Measured { edits, applied, refetches, differing, steady, streamed_in }
     }
 }
@@ -770,8 +775,10 @@ mod roof {
         );
         println!(
             "roof: one edit made {columns_made} column jobs and {meshes_made} mesh jobs, about {} us of work; over the \
-             run a column job took {columns_after} and a mesh job {meshes_after}",
+             run a column job took [{}] {columns_after} and a mesh job [{}] {meshes_after}",
             columns_made * columns_after.mean_us + meshes_made * meshes_after.mean_us,
+            MorkTiming::ColumnJob.clock(),
+            MorkTiming::MeshJob.clock(),
         );
 
         let world = client.view().world;
@@ -1297,7 +1304,8 @@ mod drawn {
             client.mesh_version(CENTRE).is_some_and(|version| version >= edit.version)
         });
         println!(
-            "drawn: the edit was drawn {frames} frames after it arrived, held to {REMESH_FRAMES_LIMIT:?}; mesh jobs {}",
+            "drawn: the edit was drawn {frames} frames after it arrived, held to {REMESH_FRAMES_LIMIT:?}; mesh jobs [{}] {}",
+            MorkTiming::MeshJob.clock(),
             client.mesh_timing()
         );
     }
@@ -1310,8 +1318,9 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// less of the stream and the workers than this does.
 const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
-/// No system of the main thread takes longer in a frame (D-CBCY4M2MH23FPM7A), which the pump is
-/// held to here whole; a debug build is held to a frame.
+/// No system of the main thread takes more of its CPU in a frame (D-CBCY4M2MH23FPM7A), which the
+/// pump, timed on that CPU (`MorkTiming::Pump`), is held to here whole; a debug build is held to a
+/// frame.
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 
@@ -1383,13 +1392,15 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let (pump, mesh, column) = (client.pump_timing(), client.mesh_timing(), client.column_timing());
     let walking = Latency::of(client.take_input_latency());
     let stats = server.stop();
+    let (pump_clock, mesh_clock, column_clock) =
+        (MorkTiming::Pump.clock(), MorkTiming::MeshJob.clock(), MorkTiming::ColumnJob.clock());
     println!(
         "walk: a view distance of {} chunks ({} bytes of session, {} of them the replica's tables, for {spec:?}) drawn {filled:.2} s after it was asked for, \
-         its {} near chunks {near:.2} s after (pump {}; {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at \
+         its {} near chunks {near:.2} s after (pump [{pump_clock}] {}; {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at \
          {FRAMES_PER_CHUNK} frames each: chunks of the view distance not drawn when each step ended {missing_at_step:?}, all drawn \
          {frames_behind} frames after the last; {} chunks let go, {} wanted and {} columns held at the end; {} mesh pages \
          live when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
-         {slowest_look:?} at most; pump {pump}; mesh jobs {mesh}; column jobs {column}; inputs applied after {walking}; \
+         {slowest_look:?} at most; pump [{pump_clock}] {pump}; mesh jobs [{mesh_clock}] {mesh}; column jobs [{column_clock}] {column}; inputs applied after {walking}; \
          peak {peak_kbit} kbit/s; {}; off-tick work {}; answers dropped {}; inputs late {}, refused {}",
         first.view_distance_chunks,
         client.session_bytes(),

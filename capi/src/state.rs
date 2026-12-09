@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
-use mork_core::clock;
 use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, MorkRemoteEasing, within};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -38,6 +37,7 @@ use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_core::{clock, thread_cpu};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
@@ -785,14 +785,17 @@ impl CoreApi {
         Ok(&mut self.actors)
     }
 
-    /// Advances and composes the actors relative to `camera`, timed as the actors' pump.
+    /// Advances and composes the actors relative to `camera`, timed as the actors' pump on this
+    /// thread's CPU; uncounted when the system will not tell it (`thread_cpu::since`).
     pub fn pump_actors(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
-        let started = Instant::now();
+        let started = thread_cpu::used();
         let pumped = match self.actors() {
             Ok(actors) => actors.pump(dt, camera),
             Err(error) => return error,
         };
-        self.timings.record_actors_pump(started.elapsed());
+        if let Some(took) = thread_cpu::since(started) {
+            self.timings.record_actors_pump(took);
+        }
         pumped
     }
 
@@ -1087,11 +1090,14 @@ impl CoreApi {
         Ok(self.timings.summary(timing, self.pool))
     }
 
-    /// Advances the core: merges what the runtime has produced. Bounded, never blocks.
+    /// Advances the core: merges what the runtime has produced. Bounded, never blocks. Timed as the
+    /// pump on this thread's CPU; uncounted when the system will not tell it (`thread_cpu::since`).
     pub fn pump(&mut self) {
-        let started = Instant::now();
+        let started = thread_cpu::used();
         self.pump_untimed();
-        self.timings.record_pump(started.elapsed());
+        if let Some(took) = thread_cpu::since(started) {
+            self.timings.record_pump(took);
+        }
     }
 
     fn pump_untimed(&mut self) {

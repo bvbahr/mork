@@ -55,6 +55,13 @@ pub fn used() -> Option<Duration> {
     Some(Duration::from_nanos((units(kernel) + units(user)).saturating_mul(UNIT_NANOS)))
 }
 
+/// The CPU the calling thread has used since `started`, its own earlier reading of `used`: the one
+/// way a span of a thread's work is timed. `None` when either reading is missing or the clock read
+/// back; a scope timed so is then not counted, rather than counted on another clock.
+pub fn since(started: Option<Duration>) -> Option<Duration> {
+    used()?.checked_sub(started?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,5 +85,11 @@ mod tests {
         // Windows counts a thread's CPU at each scheduler tick, about 15.6 ms, so a sleep may read as one.
         assert!(slept < Duration::from_millis(17), "a 20 ms sleep used {slept:?} of CPU");
         assert!(worked > Duration::ZERO, "40 ms of spinning used no CPU");
+    }
+
+    #[test]
+    fn a_span_needs_its_start() {
+        assert!(since(used()).is_some(), "a span from this thread's own reading");
+        assert_eq!(since(None), None, "a start the system would not tell");
     }
 }

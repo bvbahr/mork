@@ -41,7 +41,7 @@ The client's pump and actors' pump are timed on wall time, while D-NBONQOCRU2UWE
 
 
 ## Next
-Move the pumps and the workers' jobs to thread CPU, then push and run CI.
+CI on task/pump-cpu; then the evidence.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,7 +53,11 @@ Move the pumps and the workers' jobs to thread CPU, then push and run CI.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-NBONQOCRU2UWE2FN's Consequences, replacing "B-3NCM2M2I7ER7NRNT changes which scopes use the clock." with "The core's own work is timed the same way: the pump and the actors' pump on the API thread's CPU, and the workers' jobs (worker-job, mesh-job, column-job) on the worker thread's, each span read by `thread_cpu::since`, as the tick is; a span whose CPU the system will not tell is left uncounted, never counted on another clock (task/pump-cpu)." and add the refs `core/src/thread_cpu.rs#since`, `capi/src/state.rs#pump` and `core/src/workers.rs#work`.
+- [ ] decision: D-CBCY4M2MH23FPM7A's "the main thread's CPU per frame and per named system" now holds of the core's pump and actors' pump too; no text changes, add the ref `capi/src/state.rs#pump`.
+- [ ] perf: performance work done: the pump, actors' pump, worker-job, mesh-job and column-job now read their thread's CPU, so a figure on a loaded or throttled host reads the code. Not done: no budget was re-set; PUMP_P99_LIMIT keeps its 3 ms (release) and one frame (debug), now on the pump's CPU, which can only read at or below the wall figure it held before. Gap: every earlier pump, actors-pump and job figure (evidence, learnings, the founding remesh spikes) was wall and is not comparable with the new ones; B-34HS's re-judge on the reference machine reads them anew. Windows' readings are tick-coarse (about 15.6 ms), so a sub-millisecond pump there reads 0 or a tick, as D-NBONQOCRU2UWE2FN accepts.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 criteria written; execute
+- 2026-12-09 pump, actors' pump and worker jobs on thread CPU through `thread_cpu::since`; the tick reads its span the same way

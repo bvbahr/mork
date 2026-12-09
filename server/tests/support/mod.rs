@@ -448,17 +448,17 @@ impl ScriptedClient {
         self.session_block.as_ref().map_or(0, |lent| lent.layout.size())
     }
 
-    /// How long the client's pumps took on the thread that calls them.
+    /// The CPU the client's pumps used on the thread that calls them.
     pub fn pump_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::Pump as u32).expect("a timing the core keeps")
     }
 
-    /// How long the workers' mesh jobs took.
+    /// The CPU the workers' mesh jobs used on their threads.
     pub fn mesh_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::MeshJob as u32).expect("a timing the core keeps")
     }
 
-    /// How long the workers' column jobs took.
+    /// The CPU the workers' column jobs used on their threads.
     pub fn column_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::ColumnJob as u32).expect("a timing the core keeps")
     }
