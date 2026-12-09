@@ -46,6 +46,7 @@ From overarching review 6 (F1), 2026-12-09. Confirmed in a scratch repository: a
 - never from an empty index: scripts/stamp.sh identity copies the real index or dies ("the index … cannot be copied"); the empty-index fallback is gone, so there is one way of computing the identity. A missing index fails the same way (cp has nothing to copy). begin's `now=$(identity)` is the last command of its and-or list, so set -e stops begin on it too.
 - stamp-test: the throwaway repository tracks a file its .gitignore matches (force-added); an edit to it must change the identity, and with the index moved away the identity must fail with "cannot be copied". Local run: exit 0. Negative control: stamp-test against origin/main's stamp.sh exits 1, the old fallback giving that checkout an identity (`changes 37b55b7d…`).
 - comment: the block above the copy now says the real index is the list of tracked files, why no other start is taken, and that a missing or uncopyable index fails the stamp; the "slower and as right" claim is gone.
+- CI green: run 48227563255 on ceba5ba0, linux (10m6s) and windows (4m1s) both passed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
