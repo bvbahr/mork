@@ -35,13 +35,13 @@ const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
-/// A generation thread's job, on its CPU (`world_work`): a chunk generated and hashed for an answer
-/// or loaded for the sim, or an edited chunk encoded for an answer. It runs beside the tick, so only
-/// its sum with the tick's work has to fit the period; the value, set on wall time, holds for the CPU,
-/// which is never more and leaves out the waits the scenario's own clients cause
+/// A generation thread's job, on its CPU (`generation_work`): a chunk generated and hashed for an
+/// answer or loaded for the sim, or an edited chunk encoded for an answer. It runs beside the tick,
+/// so only its sum with the tick's work has to fit the period; the value, set on wall time, holds
+/// for the CPU, which is never more and leaves out the waits the scenario's own clients cause
 /// (L-2F3F3OPZ7SQ2PKS6). Judged on Linux; Windows counts this clock per scheduler tick
 /// (D-NBONQOCRU2UWE2FN).
-const WORLD_WORK_P99_LIMIT: Duration =
+const GENERATION_WORK_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_millis(100) } else { Duration::from_millis(8) };
 /// A player's steady downstream budget.
 const STEADY_KBIT_LIMIT: u64 = 256;
@@ -225,7 +225,7 @@ struct Measured {
 impl Scenario {
     fn finish(self, measured: &Measured) {
         let stats = self.server.stop();
-        let work_p99 = stats.world_work.percentile(0.99);
+        let work_p99 = stats.generation_work.percentile(0.99);
         println!(
             "world: {} chunks x {CLIENTS} clients streamed in {:?}; peak {} kbit/s, steady {} kbit/s; \
              {}; {}; edits {} applied by clients {}, refetches {}, digests differing {}",
@@ -242,12 +242,16 @@ impl Scenario {
         );
         assert_tick_budget(&stats, TICK_HZ);
         assert_eq!(
-            stats.world_work.count(),
-            stats.world_jobs,
+            stats.generation_work.count(),
+            stats.generation_jobs,
             "a generation thread's CPU went unread on some jobs: {}",
             generation_work(&stats)
         );
-        assert!(work_p99 <= WORLD_WORK_P99_LIMIT, "generation work p99 is {work_p99:?}: {}", generation_work(&stats));
+        assert!(
+            work_p99 <= GENERATION_WORK_P99_LIMIT,
+            "generation work p99 is {work_p99:?}: {}",
+            generation_work(&stats)
+        );
         assert!(self.peak_kbit <= BURST_KBIT_LIMIT, "streamed at {} kbit/s", self.peak_kbit);
         assert!(measured.steady <= STEADY_KBIT_LIMIT, "steady state costs {} kbit/s", measured.steady);
     }

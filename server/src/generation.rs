@@ -131,10 +131,10 @@ impl Workshop {
 }
 
 /// A generation thread's whole life. Each job it builds is timed on its CPU (`thread_cpu::since`,
-/// D-NBONQOCRU2UWE2FN), which leaves out its waits for a CPU and for the locks of the slot and the
-/// buffer it builds into, and is left uncounted when the system will not tell it. No wall reading is kept
-/// beside it: the one deadline a job has, a load's, is held where it falls due, by the sim counting
-/// the loads it had to wait for (`load_overruns`).
+/// D-NBONQOCRU2UWE2FN), which leaves out its waits for a CPU and for the locks of the slot and
+/// the buffer it builds into, and is left uncounted when the system will not tell it. No wall
+/// reading is kept beside it: the one deadline a job has, a load's, is held where it falls due,
+/// by the sim counting the loads it had to wait for (`load_overruns`).
 pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
     let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
     while let Some(job) = shared.jobs.next(shared) {

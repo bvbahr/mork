@@ -51,10 +51,10 @@ pub struct ServerStats {
     /// chunk load not yet done or the desk's lock; the host's health beside `busy_cpu`.
     pub busy_wall: Distribution,
     /// Jobs the generation threads built: answers for clients and chunks loaded for the sim.
-    pub world_jobs: u64,
+    pub generation_jobs: u64,
     /// A generation thread's CPU on each job it built (`thread_cpu::CLOCK`). A job whose CPU the
-    /// system would not tell is not counted, so this may count fewer than `world_jobs`.
-    pub world_work: Distribution,
+    /// system would not tell is not counted, so this may count fewer than `generation_jobs`.
+    pub generation_work: Distribution,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
@@ -245,7 +245,7 @@ impl Default for Counters {
 
 impl Counters {
     /// Counts a tick: `busy_cpu` is `None` when the system would not tell the sim thread's CPU, or
-    /// its clock read back.
+    /// its clock ran back.
     pub(crate) fn record_tick(&self, lateness: Duration, busy_cpu: Option<Duration>, busy_wall: Duration, missed: u64) {
         self.ticks.fetch_add(1, Relaxed);
         self.missed_ticks.fetch_add(missed, Relaxed);
@@ -257,7 +257,7 @@ impl Counters {
     }
 
     /// Counts a job a generation thread built: `work` is `None` when the system would not tell the
-    /// thread's CPU, or its clock read back.
+    /// thread's CPU, or its clock ran back.
     pub(crate) fn record_work(&self, work: Option<Duration>) {
         self.jobs.fetch_add(1, Relaxed);
         if let Some(work) = work {
@@ -383,8 +383,8 @@ impl Counters {
             lateness: self.lateness.snapshot(),
             busy_cpu: self.busy_cpu.snapshot(),
             busy_wall: self.busy_wall.snapshot(),
-            world_jobs: self.jobs.load(Relaxed),
-            world_work: self.work.snapshot(),
+            generation_jobs: self.jobs.load(Relaxed),
+            generation_work: self.work.snapshot(),
             want_pushbacks: self.want_pushbacks.load(Relaxed),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
             inputs_late: self.inputs_late.load(Relaxed),
@@ -432,7 +432,7 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick lateness [{}]: {}", clock::WALL, self.lateness)?;
         writeln!(f, "tick busy [{}]: {}", thread_cpu::CLOCK, self.busy_cpu)?;
         writeln!(f, "tick busy [{}]: {}", clock::WALL, self.busy_wall)?;
-        writeln!(f, "generation work [{}]: jobs {} {}", thread_cpu::CLOCK, self.world_jobs, self.world_work)?;
+        writeln!(f, "generation work [{}]: jobs {} {}", thread_cpu::CLOCK, self.generation_jobs, self.generation_work)?;
         writeln!(
             f,
             "pressure: want pushbacks {} input pushbacks {} datagrams dropped {}",
