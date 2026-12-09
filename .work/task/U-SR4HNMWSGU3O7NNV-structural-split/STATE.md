@@ -1,14 +1,14 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - agent (drive coder)
 created: 2026-12-09
 success_criteria:
-  - 'The six STRUCTURAL_SOURCES files (identity.rs, world/hash.rs, content/{actors,assets,blocks,worldgen}.rs) hold only schema (the types content declares and the numbering that says what a stored number means), declaration and hashing; every validator, helper, loader and test of them lives in a child module file (`<file>/validate.rs`, `<file>/tests.rs`, and one named for what it gives the code)'
+  - The six STRUCTURAL_SOURCES files (identity.rs, world/hash.rs, content/{actors,assets,blocks,worldgen}.rs) hold only schema (the types content declares and the numbering that says what a stored number means), declaration and hashing; every validator, helper, loader and test of them lives in a child module file (`<file>/validate.rs`, `<file>/tests.rs`, and one named for what it gives the code)
   - 'Each item kept or moved is judged by one question, written per file in Evidence: does a change to it change what is stored or how a world is generated'
   - 'Pure moves: no behaviour, name or public path changes (`content::HabitusTable`, `identity::BUILD_ID` and the rest resolve as before); the only non-move edits are imports, a visibility widened to reach a moved test, the identity docs that describe the sources, and the feed test skipping its own file'
-  - 'STRUCTURAL_SOURCES is still the six files, and `every_structural_feed_is_in_the_structural_sources` passes'
+  - STRUCTURAL_SOURCES is still the six files, and `every_structural_feed_is_in_the_structural_sources` passes
   - '`cargo test -p mork-core content identity` passes locally, and ci.yml passes on the branch tip'
 ---
 
@@ -90,14 +90,16 @@ Review of the Shoulds; integrate.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-SVTMN53MHEW7BS6X. Decision, bullet 2, to: "Every byte but carriage returns counts, comments included." Decision, bullet 3, to begin: "A test requires every file that names `feed_structural`, but the test's own, to be a listed source." Consequences, first bullet, to: "Any edit to the listed files moves the structural identity and, once saves exist, refuses worlds that edit could have kept: the safe side of D-D6P6OYIFXHKOTV7Z. The files therefore hold only schema (the types content declares and the numbering that says what a stored number means), declaration and hashing; validation, helpers, loaders and tests are in their child modules (`<file>/validate.rs`, `<file>/tests.rs`, and one named for what it gives the code), which are not sources (task/structural-split). A change in a listed file asks whether it changes what content declares, how it is hashed, or what a stored number means; if not, it belongs in a child." Consequences, a new bullet: "Derivations of content (the palette, role resolution) and the wire's chunk hash are not in the sources: a change of their meaning changes the values fed or generated, which the worldgen and wire pins guard, not the hashing."
-- [ ] decision: fix D-P47MGYQK4IQPVQZO's ref `core/src/content/actors.rs#validate_against_tick` to `core/src/content/actors/validate.rs#validate_against_tick` (dev-proc check flags it).
-- [ ] decision: fix D-X2RP3UPR2HQ62XAI's ref `core/src/content/actors.rs#HabitusTable` to `core/src/content/actors/kinds.rs#HabitusTable` (dev-proc check flags it).
-- [ ] decision: fix D-SD7M4DRPYS7VCG7N's ref core/src/identity.rs to core/src/identity/build_id.rs#BUILD_ID
-- [ ] backlog: B-BCBM5NPZW5TPH7GH's note places WorldContent::names in content/blocks.rs, worldgen.rs; it is now content/worldgen/world.rs
-- [ ] perf: no performance surface: moves of source between modules, no code path changed; the digests stay compile-time constants. No gaps.
+- [x] decision: amend D-SVTMN53MHEW7BS6X. Decision, bullet 2, to: "Every byte but carriage returns counts, comments included." Decision, bullet 3, to begin: "A test requires every file that names `feed_structural`, but the test's own, to be a listed source." Consequences, first bullet, to: "Any edit to the listed files moves the structural identity and, once saves exist, refuses worlds that edit could have kept: the safe side of D-D6P6OYIFXHKOTV7Z. The files therefore hold only schema (the types content declares and the numbering that says what a stored number means), declaration and hashing; validation, helpers, loaders and tests are in their child modules (`<file>/validate.rs`, `<file>/tests.rs`, and one named for what it gives the code), which are not sources (task/structural-split). A change in a listed file asks whether it changes what content declares, how it is hashed, or what a stored number means; if not, it belongs in a child." Consequences, a new bullet: "Derivations of content (the palette, role resolution) and the wire's chunk hash are not in the sources: a change of their meaning changes the values fed or generated, which the worldgen and wire pins guard, not the hashing."
+- [x] decision: fix D-P47MGYQK4IQPVQZO's ref `core/src/content/actors.rs#validate_against_tick` to `core/src/content/actors/validate.rs#validate_against_tick` (dev-proc check flags it).
+- [x] decision: fix D-X2RP3UPR2HQ62XAI's ref `core/src/content/actors.rs#HabitusTable` to `core/src/content/actors/kinds.rs#HabitusTable` (dev-proc check flags it).
+- [x] decision: fix D-SD7M4DRPYS7VCG7N's ref core/src/identity.rs to core/src/identity/build_id.rs#BUILD_ID
+- [x] backlog: B-BCBM5NPZW5TPH7GH's note places WorldContent::names in content/blocks.rs, worldgen.rs; it is now content/worldgen/world.rs
+- [x] perf: no performance surface: moves of source between modules, no code path changed; the digests stay compile-time constants. No gaps.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 execute: from origin/merge/batch31 with origin/main merged in (batch31's tip lacked main's last two commits, which hold B-7IJO56HRZUVOY2Q3)
 - 2026-12-09 review (Fable): merged origin/main; resolve to worldgen/world.rs, chunk_hash to world/codec.rs
+- 2026-12-09 harvested: D-SVTM amended (bullets 2 and 3, Consequences); refs fixed in D-P47M, D-X2RP and D-SD7M; B-BCBM note. perf: no performance surface; moves of source between modules
+- 2026-12-09 phase execute → finalize
