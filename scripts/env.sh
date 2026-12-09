@@ -234,7 +234,8 @@ server_log_address() {
     return 1
 }
 
-# content_dir <set>: prints the compiled folder of content/sets/<set>.jsonnet.
+# content_dir <set>: prints the compiled folder of content/sets/<set>.jsonnet, and refuses a set that
+# is not there, a deleted one included, since content.sh removes its folder.
 content_dir() {
     [ -d "$content_root/$1" ] || { echo "no content set $1 in $content_root: content.sh compiles it" >&2; return 1; }
     echo "$content_root/$1"
@@ -260,6 +261,18 @@ assets_needed() {
 
 # How the frames of a window under a virtual X server reach a screen, as a stamp names it.
 xvfb_render_path="window under Xvfb"
+
+# display_needed <who>: refuses a drawn run (a drawing measurement, or the evidence a frame run draws)
+# (exit 2) that has no real display to draw on, MORK_DISPLAY, unless MORK_SOFTWARE_RENDER=1 asks for a
+# software run by name (D-NBONQOCRU2UWE2FN): without one, window_client draws under a virtual X
+# server, whose software renderer measures nothing of the GPU. Such a run measures nothing (budget.sh's
+# budget_run_measures) and its stamp names the render path. The one check every drawn run (a drawing
+# measurement, or the evidence a frame run draws) makes before it stamps or starts anything.
+display_needed() {
+    [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ] || return 0
+    echo "$1 draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
+    exit 2
+}
 
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose

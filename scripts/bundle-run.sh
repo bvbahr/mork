@@ -18,8 +18,9 @@ runs="bench frame frame-unsynced crowd doll-close doll-grounded pitch dig ui-scr
 # doll-close, doll-grounded and pitch are evidence of the doll (its assembly, gait and pitch; its size against the
 # world), not measurements.
 measurements="bench frame frame-unsynced crowd dig ui-screen shot world"
-# The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software (frames.sh).
-drawn="frame frame-unsynced crowd dig ui-screen"
+# The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software, and
+# without either they are refused (env.sh's display_needed).
+drawn="frame frame-unsynced crowd dig ui-screen shot"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
