@@ -45,7 +45,7 @@ content stage on the wire (task 5). No C API change.
   by the identity and protocol source tests.
 
 ## Next
-CI on the branch; then report to the lead (perf measurement is the lead's, on the reference machine).
+Report to the lead; the perf measurement is the lead's, on the reference machine (Harvest).
 
 ## Evidence
 - Local, targeted (rob1, under the rob1 lock): `scripts/content.sh` compiled and validated all 15 sets through
@@ -56,6 +56,8 @@ CI on the branch; then report to the lead (perf measurement is the lead's, on th
   `dolls.rs` (a clip selection keeps the structural identity, moves the full digest); `core/tests/{doll,
   doll_gaits,manifest}`; `cargo nextest run -p mork-capi --test c_api` 21 passed; clippy `-D warnings` clean.
   The fixture-backed tests (actor_conformance, actor_table) need `scripts/fixtures.sh`: CI runs them.
+- CI at f672ac58: run 48295765714 (workflow_dispatch on task/one-load) green: linux 7m38s (check + full suite),
+  windows 4m0s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -92,3 +94,4 @@ CI on the branch; then report to the lead (perf measurement is the lead's, on th
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 one load in place: SharedContent, ServerLocal/ClientLocal/validate_folder, every caller moved; local
   targeted tests and clippy green
+- 2026-12-09 CI run 48295765714 green on linux and windows
