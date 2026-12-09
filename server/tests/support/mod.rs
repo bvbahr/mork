@@ -30,13 +30,13 @@ use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
-use mork_core::thread_cpu;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_core::{clock, thread_cpu};
 use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
 use mork_test_support::Scratch;
@@ -649,7 +649,7 @@ pub fn tick_p99_limit(tick_hz: u32) -> Duration {
 /// The ticks' work as a report gives it: the sim thread's CPU, which the budget is judged on, and
 /// the wall clock beside it.
 pub fn tick_busy(stats: &ServerStats) -> String {
-    format!("tick busy [{}] {}, [wall] {}", thread_cpu::CLOCK, stats.busy_cpu, stats.busy_wall)
+    format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
 }
 
 /// Holds the ticks of a server ticking at `tick_hz` to the budget (D-CBCY4M2MH23FPM7A) on the sim

@@ -8,7 +8,8 @@ refs:
   - scripts/frame.sh
   - scripts/stamp.sh
   - client/src/gpu.c#gpu_report
-  - capi/src/timings.rs
+  - capi/src/timings.rs#MorkTiming::clock
+  - capi/src/ffi.rs#mork_core_timing_info
   - core/src/thread_cpu.rs
 ---
 
@@ -27,4 +28,4 @@ The instruments task's first rob1 runs measured nothing true. With rob1's screen
 A number taken on a sleeping screen, a software renderer or a wall clock that includes vsync looks like a measurement and is not one. Judging the frame interval catches every kind of throttle, where asking X catches only one. Thread CPU measures the code; wall time inside a frame measures the screen.
 
 ## Consequences
-Windows thread CPU moves only at each scheduler tick and is labelled coarse; budgets are judged on the reference machine's Linux. D-CBCY4M2MH23FPM7A's instruments are these. The server's tick is timed on the same thread CPU clocks, read by the core (core/src/thread_cpu.rs); the C client keeps its own reading (client/src/platform.c), as it also reads other threads' CPU by handle, which the core has no call for. Rust and C each read the thread CPU clock through their own platform layer: the reading is a forced copy, the label is not (D-GFA2WEPZTFD5MWA7). B-P4VGVR7UAOKN7D52 moves the label to the core; B-3NCM2M2I7ER7NRNT changes which scopes use the clock.
+Windows thread CPU moves only at each scheduler tick and is labelled coarse; budgets are judged on the reference machine's Linux. D-CBCY4M2MH23FPM7A's instruments are these. The server's tick is timed on the same thread CPU clocks, read by the core (core/src/thread_cpu.rs); the C client keeps its own reading (client/src/platform.c), as it also reads other threads' CPU by handle, which the core has no call for. Rust and C each read the thread CPU clock through their own platform layer: the reading is a forced copy, the label is not (D-GFA2WEPZTFD5MWA7). The label is the core's: the C client asks for each timing's name and clock (`mork_core_timing_info`, from `MorkTiming::clock`); B-3NCM2M2I7ER7NRNT changes which scopes use the clock.

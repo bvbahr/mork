@@ -1069,11 +1069,12 @@ fn players_limit() {
     println!(
         "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
          the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance drawn \
-         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [wall] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
+         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
          busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
          {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
          threads",
         mork_core::thread_cpu::CLOCK,
+        mork_core::clock::WALL,
         after.lateness.since(&before.lateness),
         after.inputs_late - before.inputs_late,
         after.inputs_refused - before.inputs_refused,
@@ -1387,7 +1388,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
          its {} near chunks {near:.2} s after (pump {}; {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at \
          {FRAMES_PER_CHUNK} frames each: chunks of the view distance not drawn when each step ended {missing_at_step:?}, all drawn \
          {frames_behind} frames after the last; {} chunks let go, {} wanted and {} columns held at the end; {} mesh pages \
-         drawn when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
+         live when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
          {slowest_look:?} at most; pump {pump}; mesh jobs {mesh}; column jobs {column}; inputs applied after {walking}; \
          peak {peak_kbit} kbit/s; {}; off-tick work {}; answers dropped {}; inputs late {}, refused {}",
         first.view_distance_chunks,
