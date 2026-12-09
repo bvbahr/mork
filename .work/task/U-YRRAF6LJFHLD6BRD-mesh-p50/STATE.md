@@ -1,12 +1,12 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-08
 success_criteria:
-  - On a quiet reference machine at the powersave governor, measured runs of mesh_job::bench from main and from main with the block table as it was before slice/content's merge (71682af: 2 bytes a block, opaque a bool, nothing before the blocks) give its p50s and job counts side by side, with their stamps
+  - 'On a quiet reference machine at the powersave governor, measured runs of mesh_job::bench from main and from main with the block table as it was before slice/content''s merge (71682af: 2 bytes a block, opaque a bool, nothing before the blocks) give its p50s and job counts side by side, with their stamps'
   - The difference is explained (job mix, the light table's stride, MorkBlock's size or other) by an A/B that isolates it, or shown to be within run-to-run spread
   - A real regression is fixed with CI green, or accepted by a decision that says why; the perf line says which
 ---
@@ -66,17 +66,17 @@ Done: the bench on the thread's CPU and the three-side A/B on the reference mach
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: A frame run's mesh jobs are not a fixed set, so a question about the mesh job's code is asked of mesh_job::bench
+- [x] learning: A frame run's mesh jobs are not a fixed set, so a question about the mesh job's code is asked of mesh_job::bench
   - read_if: you compare mesh-job timings between two builds; you suspect a change made meshing or lighting a chunk slower
   - refs: server/tests/world.rs#mesh_job, scripts/world.sh
   - Observation: One build, run twice as a frame run at a 16-chunk view, counted 43845 and 39493 mesh jobs: remeshes follow the order chunks arrive in, which load moves. The world scenario mesh_job::bench meshes the same 1014 neighbourhoods on every run, generation outside the clock, and repeated within 0.1 % over 5 runs a side on the reference machine (p50 963-964 us).
   - Why it matters: A frame run's mesh-job p50 compares only beside its counted, and not across builds as a cost of the code. An A/B of the mesh job's code is two builds of the bench, interleaved, through `mise run deploy <unit> world --ignored --exact mesh_job::bench`; a difference of 1 % is visible there. The p50s that raised the question were wall-clock ones on a loaded host (L-KJ3JEKDUXOPNVGSC, L-2F3F3OPZ7SQ2PKS6).
-- [ ] learning: A commit from before deploy took the reference machine's lock cannot be measured there, so a before/after A/B is made of variants of the current code
+- [x] learning: A commit from before deploy took the reference machine's lock cannot be measured there, so a before/after A/B is made of variants of the current code
   - read_if: you want to measure an old commit on the reference machine; you plan a before/after measurement across a merge
   - refs: scripts/deploy.sh, scripts/bundle-run.sh
   - Observation: Deploy builds and ships the checkout it runs in. A checkout of a commit before 1d6fee58 (task/deploy-lock, 2026-12-09) carries a deploy that takes no measurement lock on the target and a stamp without the power part, so its run there would be neither exclusive nor judged (D-I3IQ65MTM54VNXKW).
   - Why it matters: The before side of an A/B there is the current code with the one change undone, built as an uncommitted variant in a worktree of its own (the bundle's provenance names the change's hash). It also isolates the change, which two commits a slice apart do not.
-- [ ] perf: done: the mesh job's fixed-workload bench on the thread's CPU, shipped in the world scenarios; on the reference machine, the block table as it was before slice/content against main (7.8 % slower than main), and padded to 4 bytes (10.8 % slower; 1.9 % at b29b67a9 on the wall clock): the table's layout does not explain the 10 % seen on a loaded rob1, which was within that host's spread on a wall clock; not done: frame runs of the commit before slice/content, which cannot run on the reference machine and would not compare (job counts move, and the two commits time the job on different clocks); gaps: none
+- [x] perf: done: the mesh job's fixed-workload bench on the thread's CPU, shipped in the world scenarios; on the reference machine, the block table as it was before slice/content against main (7.8 % slower than main), and padded to 4 bytes (10.8 % slower; 1.9 % at b29b67a9 on the wall clock): the table's layout does not explain the 10 % seen on a loaded rob1, which was within that host's spread on a wall clock; not done: frame runs of the commit before slice/content, which cannot run on the reference machine and would not compare (job counts move, and the two commits time the job on different clocks); gaps: none
 
 ## Log
 - 2026-12-08 initialized
@@ -86,3 +86,4 @@ Done: the bench on the thread's CPU and the three-side A/B on the reference mach
 - 2026-12-09 criterion 1 amended by the lead: the before side is main with the block table of 71682af, on mesh_job::bench, since 71682af cannot be deployed to the reference machine and a frame run's job set is not fixed (Evidence); Scope follows
 - 2026-12-09 the frame series dropped by the lead, with no backlog item: its before side cannot run on the reference machine, its figure is not a fixed workload, and main's mesh-job p50 there is B-34HS2RYG4D2XUCKU's to read when the budgets are re-judged
 - 2026-12-09 the Fable review's fixes: the bench on the thread's CPU, one percentile in the tests' support; the three-side A/B on the reference machine, main fastest
+- 2026-12-09 phase execute → finalize
