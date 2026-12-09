@@ -18,10 +18,9 @@ fn a_text_is_told_from_its_neighbours() {
 fn a_changed_structural_declaration_changes_the_schema_digest() {
     let mut texts = STRUCTURAL_SOURCES;
     let blocks = std::str::from_utf8(texts[4]).expect("the source is text");
-    // Whether a block stops light, fed as structural before this test's own quotation of it.
+    // Whether a block stops light, fed as structural; the blocks' tests are in a file of their own.
     let opaque = "into.u32(u32::from(*opaque));";
-    let these_tests = blocks.find("mod tests").expect("the blocks' tests");
-    assert!(blocks.find(opaque).is_some_and(|at| at < these_tests), "the blocks' structural feed");
+    assert!(blocks.contains(opaque), "the blocks' structural feed");
     let changed = blocks.replacen(opaque, "", 1);
     texts[4] = changed.as_bytes();
     assert_ne!(source_digest(&texts), STRUCTURAL_SCHEMA_DIGEST);
@@ -45,10 +44,14 @@ fn every_structural_feed_is_in_the_structural_sources() {
             }
         }
     }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut sources = Vec::new();
-    files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
+    files(&src, &mut sources);
+    // This file names the feed it looks for, and feeds nothing.
+    let this_file = src.join("identity").join("tests.rs");
     let feeding: Vec<_> = sources
         .iter()
+        .filter(|path| **path != this_file)
         .filter(|path| std::fs::read_to_string(path).expect("a source reads").contains("feed_structural"))
         .collect();
     // Every source but the FNV-1a feeds or composes the structural identity.

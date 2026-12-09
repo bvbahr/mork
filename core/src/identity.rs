@@ -13,14 +13,17 @@ pub use build_id::*;
 /// structural and how it is hashed, derived by the compiler as `protocol::PROTOCOL_DIGEST` is
 /// (D-4Y4EBIKXBMFBDA77), so that nobody assigns it, no two branches can pick the same one, and a
 /// build that hashes differently never claims the structural identity of one that hashed the old
-/// way. Every byte of these files but carriage returns counts, comments and tests too: a field is declared structural or
+/// way. Every byte of these files but carriage returns counts, comments too: a field is declared structural or
 /// tunable where its content type is defined (D-2SMYAVH65PNJUJ37), so a content type's file goes in
 /// whole, and a change to it that tunes nothing still moves the identity, which refuses rather than
-/// misreads.
+/// misreads. So that it moves on a change of schema and seldom otherwise, these files hold only
+/// schema, declaration and hashing; what is not (validation, helpers, loaders, tests) is in their
+/// child modules, which are not sources.
 const STRUCTURAL_SCHEMA_DIGEST: u64 = source_digest(&STRUCTURAL_SOURCES);
 
 /// The source that defines the structural identity: this file, which hashes and composes it, the
-/// FNV-1a it is built from, and each content type that is `Identified`.
+/// FNV-1a it is built from, and each content type that is `Identified`, with the numbering that says
+/// what a stored number means.
 const STRUCTURAL_SOURCES: [&[u8]; 6] = [
     include_bytes!("identity.rs"),
     include_bytes!("world/hash.rs"),

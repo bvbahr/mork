@@ -42,10 +42,44 @@ Any byte of the six structural source files moves STRUCTURAL_SCHEMA_DIGEST, and 
 - Required before the save slice.
 
 ## Next
-Split the six files, one move commit, then the fix-ups; targeted test; CI.
+CI on the branch tip; then review.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1 (only schema, declaration, hashing). Lines before -> after: identity.rs 218 -> 133, world/hash.rs 59 -> 43,
+  content/actors.rs 287 -> 73, assets.rs 78 -> 33, blocks.rs 180 -> 68, worldgen.rs 159 -> 84 (981 -> 434). The rest
+  is in child modules that are not sources: identity/{build_id,tests}.rs, world/hash/tests.rs,
+  content/actors/{kinds,validate,tests}.rs, assets/{validate,tests}.rs, blocks/{table,validate,tests}.rs,
+  worldgen/{world,validate,tests}.rs.
+- Criterion 2 (the judgement, per file):
+  - identity.rs keeps STRUCTURAL_SCHEMA_DIGEST, STRUCTURAL_SOURCES, MorkContentIdentity::of (composition),
+    IdentityHasher, Identified: the identity machinery. The build id (MORK_BUILD_ID_BYTES, BUILD_ID, padded) names the
+    code, not content, and its change keys nothing stored: to identity/build_id.rs, re-exported.
+  - world/hash.rs keeps all of its code: fnv1a_step, OFFSET_BASIS, PRIME, source_digest, chunk_hash are each hashing,
+    and the file is a PROTOCOL_SOURCES file too (chunk_hash is the wire's, not the structural identity's: kept, as
+    moving it would take it out of the protocol digest). Its tests move.
+  - actors.rs keeps the three types (fields, serde attributes, the `try_from` that types KindModel), kind_number (the
+    rank that says what a stored kind number means, D-KXNRJ3JUHPPXMNEZ) and impl Identified. impl Content, the
+    validate_against_* pair, KindModel's text form (TryFrom, which validates, and Display) and validate_file_name go to
+    actors/validate.rs; MAX_ACTOR_KINDS, HabitusTable and models/player_kind/player_habitus/habitus_table (what the
+    code runs on, no stored meaning) to actors/kinds.rs.
+  - assets.rs keeps AssetsContent and impl Identified; impl Content and validate_asset_pack_name to assets/validate.rs.
+  - blocks.rs keeps both types, in_id_order and id (the id numbering a chunk stores) and impl Identified; impl Content
+    to blocks/validate.rs; the palette (table, From<&BlockContent> for MorkBlock: what the running world holds, light
+    and solidity, never stored) to blocks/table.rs.
+  - worldgen.rs keeps both types, RolesContent::single (fed and resolved), resolve (which block fills each role: a
+    change to it changes what is generated) and impl Identified; impl Content to worldgen/validate.rs; WorldContent and
+    its loader to worldgen/world.rs.
+  - What still moves the digest: a change to a type that content declares (a field, its type, a serde attribute), to
+    what is fed structural or tunable, to the numbering of blocks or kinds, to role resolution, to the hasher or the
+    FNV-1a, to chunk_hash, and to the comments of those six files. A validator, bound, helper, loader or test does not.
+- Criterion 3 (pure moves): commit de44e512 moves only, with imports following; public paths kept by `pub use`
+  (identity::BUILD_ID, content::HabitusTable, content::MAX_ACTOR_KINDS, content::WorldContent), no crate outside core
+  touched. Fix-ups in the next commit: validate_asset_pack_name is pub(super) for assets/tests.rs, the identity docs
+  say what the sources hold, and the feed test skips its own file (it names `feed_structural`).
+- Criterion 4: STRUCTURAL_SOURCES unchanged (six files); every_structural_feed_is_in_the_structural_sources passes.
+- Criterion 5: `cargo test -p mork-core --lib -- content identity world::hash` 46 passed, `-- protocol` 23 passed
+  (the wire pin holds although hash.rs moved PROTOCOL_DIGEST once), `cargo fmt --check` clean, locally under the
+  shared lock. CI: pending.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,6 +88,10 @@ Split the six files, one move commit, then the fix-ups; targeted test; CI.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-SVTMN53MHEW7BS6X's Consequences, first bullet, to: "Any edit to the listed files moves the structural identity and, once saves exist, refuses worlds that edit could have kept: the safe side of D-D6P6OYIFXHKOTV7Z. The files therefore hold only schema (the types content declares and the numbering that says what a stored number means), declaration and hashing; validation, helpers, loaders and tests are in their child modules (`<file>/validate.rs`, `<file>/tests.rs`, and one named for what it gives the code), which are not sources (task/structural-split). A change in a listed file asks whether it changes what is stored or how a world is generated; if not, it belongs in a child."
+- [ ] decision: fix D-P47MGYQK4IQPVQZO's ref `core/src/content/actors.rs#validate_against_tick` to `core/src/content/actors/validate.rs#validate_against_tick` (dev-proc check flags it).
+- [ ] decision: fix D-X2RP3UPR2HQ62XAI's ref `core/src/content/actors.rs#HabitusTable` to `core/src/content/actors/kinds.rs#HabitusTable` (dev-proc check flags it).
+- [ ] perf: no performance surface: moves of source between modules, no code path changed; the digests stay compile-time constants. No gaps.
 
 ## Log
 - 2026-12-09 initialized
