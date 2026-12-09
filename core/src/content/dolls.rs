@@ -282,7 +282,7 @@ mod tests {
             DollsContent::parse(&json!({"kinds": kinds}).to_string()).map(|_| ())
         };
         assert!(counted(0).is_ok(), "no actor kind need be drawn as a doll");
-        assert!(counted(MAX_ACTOR_KINDS).is_ok());
+        assert!(counted(MAX_ACTOR_KINDS).is_ok(), "every actor kind may be drawn as a doll");
         let past = MAX_ACTOR_KINDS + 1;
         assert_eq!(counted(past), Err(format!("kinds {past} is outside 0..={MAX_ACTOR_KINDS}")));
     }

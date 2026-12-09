@@ -157,9 +157,9 @@ mod tests {
                 }
             })
         };
-        assert!(counted(0).is_ok(), "a world may be all air");
-        assert!(counted(MORK_BLOCK_KINDS - 1).is_ok(), "air takes the one id left");
         let most = MORK_BLOCK_KINDS - 1;
+        assert!(counted(0).is_ok(), "a world may be all air");
+        assert!(counted(most).is_ok(), "air takes the one id left");
         assert_eq!(
             counted(MORK_BLOCK_KINDS).map(|_| ()),
             Err(format!("blocks {MORK_BLOCK_KINDS} is outside 0..={most}"))

@@ -7,7 +7,7 @@ owner:
 created: 2026-12-09
 success_criteria:
   - dolls.json's entry count is checked by `between("kinds", self.kinds.len(), 0, MAX_ACTOR_KINDS)` and blocks.json's by `between("blocks", self.blocks.len(), 0, MORK_BLOCK_KINDS - 1)`, with a comment that air takes the one id left; no hand-written count message is left in dolls.rs or blocks.rs
-  - the field named on refusal is the key a modder writes (`kinds` in dolls.json, `blocks` in blocks.json), checked against the Jsonnet in content/
+  - the field named on refusal is the key a modder writes (`kinds` in dolls.json, `blocks`, the pack's key that becomes blocks.json), checked against the Jsonnet in content/
   - a test per table holds both ends of its range (0 and the most accepted, one past refused) and the exact refusal naming the field, in the style of the actors and asset packs tests
   - 'what is accepted does not change: no golden pin, digest or identity test changes, and ci.yml''s linux and windows jobs pass on the branch'
   - the report lists every other hand-checked entry count in core/src/content and server/src, fixing only those of the same shape and small
@@ -41,7 +41,7 @@ CI is green on run 48246721398. The lead harvests the unit and finalizes it.
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - criterion 1: dolls.rs DollsContent::validate and blocks.rs BlocksContent::validate call between with those bounds; blocks carries the comment that air takes the one id left; rg 'more than' core/src/content/{dolls,blocks}.rs finds nothing
-- criterion 2: dolls.json's list is kinds (content/packs/mork.deadvox.libsonnet:17, mork.test.libsonnet:25, sets/test-doll.jsonnet:18); blocks.json's is blocks (content/packs/mork.natural-world.libsonnet:2 and the other block packs)
+- criterion 2: dolls.json's list is kinds (content/packs/mork.deadvox.libsonnet:17, mork.test.libsonnet:25, sets/test-doll.jsonnet:18); `blocks`, the pack's key that becomes blocks.json (content/packs/mork.natural-world.libsonnet:2 and the other block packs; BlocksContent is serde(transparent))
 - criterion 3: tests dolls::the_doll_kinds_are_counted_to_the_actor_kinds (0 and 64 accepted, 65 refused as 'kinds 65 is outside 0..=64') and blocks::the_blocks_are_counted_to_the_palette_less_air (0 and 63 accepted, 64 refused as 'blocks 64 is outside 0..=63'); local cargo test -p mork-core --lib content::blocks content::dolls content::actors content::assets: 12 passed
 - criterion 4: the diff touches only dolls.rs and blocks.rs and the unit's STATE; no pin, fixture or identity code changes; local identity/golden filter: 2 passed
 - criterion 5: rg of len() comparisons and is_empty() in core/src/content and server/src: the only other entry counts are dolls.rs RoleMap gaits.is_empty() ('the role map names no gait') and PitchSharesContent share_percent.is_empty() ('share_percent names no bone'), lower bounds with no upper one, so not this shape; the rest (ui.rs script bytes, assets.rs and player_text.rs name bytes, mod.rs key bytes) are a bare value's length, which D-P47MGYQK4IQPVQZO gives its validate_<noun>; server/src/characters.rs:93 is a runtime capacity check, no content
@@ -54,8 +54,8 @@ CI is green on run 48246721398. The lead harvests the unit and finalizes it.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: dolls.rs's gaits and share_percent refuse an empty list in words of their own ('the role map names no gait', 'share_percent names no bone'); D-P47MGYQK4IQPVQZO would have them counted through between, which needs an upper bound each (a most gaits a doll plays, a most bones a pitch bends) that the code does not name today
-- [ ] process: perf: no runtime change (validation runs once at content load; two comparisons became one between call each); nothing measured
+- [ ] backlog: D-P47MGYQK4IQPVQZO has no shape for a count that must be some and has no upper bound: dolls.rs's gaits ('the role map names no gait'; RoleMap deliberately sets no gait-count limit) and share_percent ('share_percent names no bone'; already bounded by PITCH_SHARES_PERCENT, since each share is at least 1 and they total 100) refuse an empty list in words of their own. Settle the shape on the decision (a consequence allowing a worded emptiness refusal, or a least-only helper), then apply it; share_percent alone could be counted 1..=PITCH_SHARES_PERCENT without changing what is accepted
+- [ ] perf: no runtime change (validation runs once at content load; two comparisons became one between call each); nothing measured
 
 ## Log
 - 2026-12-09 initialized
