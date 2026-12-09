@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{BlocksContent, Content, ContentError, PeerShared, validate_entry_key};
+use super::{BlocksContent, Content, ContentError, PeerShared, between, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MorkBlockTable};
 use crate::world::worldgen::{MORK_MAX_WALLS, MorkShape, MorkWorldgen};
@@ -71,12 +71,7 @@ impl Content for WorldgenContent {
         for (role, name) in self.roles.single() {
             validate_entry_key(&format!("worldgen role {role}'s block"), name)?;
         }
-        if !(1..=MORK_MAX_WALLS).contains(&self.roles.walls.len()) {
-            return Err(format!(
-                "worldgen role walls lists {} blocks, not 1..={MORK_MAX_WALLS}",
-                self.roles.walls.len()
-            ));
-        }
+        between("roles.walls", self.roles.walls.len(), 1, MORK_MAX_WALLS)?;
         self.roles.walls.iter().try_for_each(|name| validate_entry_key("worldgen role walls' block", name))?;
         self.shape.validate().map_err(|why| format!("shape.{why}"))
     }
@@ -141,15 +136,24 @@ mod tests {
         unqualified.roles.rock = "stone".to_owned();
         assert!(unqualified.validate().is_err());
         for walls in [vec![], vec![base.roles.slab.clone(); MORK_MAX_WALLS + 1]] {
+            let count = walls.len();
             let roles = RolesContent { walls, ..base.roles.clone() };
-            assert!(WorldgenContent { roles, ..base.clone() }.validate().is_err());
+            let outside = format!("roles.walls {count} is outside 1..={MORK_MAX_WALLS}");
+            assert_eq!(WorldgenContent { roles, ..base.clone() }.validate(), Err(outside));
         }
         let low = WorldgenContent { shape: MorkShape { storey: 6, ..base.shape }, ..base.clone() };
-        assert!(low.validate().is_err(), "a storey too low for its windows and lamp");
-        let through =
-            WorldgenContent { shape: MorkShape { door_height: base.shape.storey, ..base.shape }, ..base.clone() };
-        assert!(through.validate().is_err(), "a door through the ground floor's ceiling");
-        let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..base.shape }, ..base };
-        assert!(open.validate().is_err());
+        assert_eq!(
+            low.validate(),
+            Err("shape.storey 6 is outside 7..=32".to_owned()),
+            "too low for its windows and lamp"
+        );
+        let storey = base.shape.storey;
+        let through = WorldgenContent { shape: MorkShape { door_height: storey, ..base.shape }, ..base.clone() };
+        let ceiling = format!("shape.door_height {storey} is outside 1..={}", storey - 1);
+        assert_eq!(through.validate(), Err(ceiling), "a door through the ground floor's ceiling");
+        let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..base.shape }, ..base.clone() };
+        assert!(open.validate().is_err_and(|why| why.starts_with("shape.cave_skin -1 ")));
+        let walled = |wall_kinds| MorkWorldgen { wall_kinds, ..resolved }.validate_against_blocks(&blocks.table());
+        assert_eq!(walled(0), Err(format!("wall_kinds 0 is outside 1..={MORK_MAX_WALLS}")));
     }
 }

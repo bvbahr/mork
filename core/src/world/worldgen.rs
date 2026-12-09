@@ -13,6 +13,7 @@ use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
 use super::light::{ColumnTops, NO_TOP};
+use crate::content::between;
 
 /// Which terrain this code makes from a seed. A server and a client that differ here disagree on
 /// every untouched chunk, so the handshake declines them, and a save is to record it
@@ -79,21 +80,16 @@ impl MorkShape {
     /// arithmetic holds.
     pub fn validate(&self) -> Result<(), String> {
         let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height } = *self;
-        [
-            ("overhang", overhang, 1..=64),
-            ("cave_skin", cave_skin, 1..=64),
-            ("subsoil_depth", subsoil_depth, 1..=16),
-            // The widest building, 39 voxels, fits a plot inside its margins.
-            ("plot_margin", plot_margin, 0..=32),
-            // A storey holds windows on its fourth to sixth voxels, slab first, and a lamp above them.
-            ("storey", storey, 7..=32),
-            ("foundation", foundation, 0..=32),
-            // The door stays under the ground floor's ceiling, the next storey's slab.
-            ("door_height", door_height, 1..=storey - 1),
-        ]
-        .into_iter()
-        .find(|(_, value, bounds)| !bounds.contains(value))
-        .map_or(Ok(()), |(name, value, bounds)| Err(format!("{name} {value} is outside {bounds:?}")))
+        between("overhang", overhang, 1, 64)?;
+        between("cave_skin", cave_skin, 1, 64)?;
+        between("subsoil_depth", subsoil_depth, 1, 16)?;
+        // The widest building, 39 voxels, fits a plot inside its margins.
+        between("plot_margin", plot_margin, 0, 32)?;
+        // A storey holds windows on its fourth to sixth voxels, slab first, and a lamp above them.
+        between("storey", storey, 7, 32)?;
+        between("foundation", foundation, 0, 32)?;
+        // The door stays under the ground floor's ceiling, the next storey's slab.
+        between("door_height", door_height, 1, storey - 1)
     }
 }
 
@@ -104,9 +100,7 @@ impl MorkWorldgen {
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
         let Self { surface, subsoil, rock, slab, window, lamp, walls, wall_kinds, shape } = *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
-        if !(1..=MORK_MAX_WALLS).contains(&wall_kinds) {
-            return Err(format!("{wall_kinds} kinds of wall are outside 1..={MORK_MAX_WALLS}"));
-        }
+        between("wall_kinds", wall_kinds, 1, MORK_MAX_WALLS)?;
         let mut placed =
             [surface, subsoil, rock, slab, window, lamp].into_iter().chain(walls[..wall_kinds].iter().copied());
         if let Some(id) = placed.find(|&id| !table.knows(id)) {

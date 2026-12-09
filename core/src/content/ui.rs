@@ -80,12 +80,12 @@ pub struct UiLookContent {
 
 impl UiLookContent {
     fn validate(&self) -> Result<(), String> {
-        between("look.text_px", self.text_px, MIN_UI_TEXT_PX, MAX_UI_TEXT_PX)?;
-        between("look.first_window_px", self.first_window_px, 0, MAX_UI_LOOK_PX)?;
-        between("look.window_cascade_px", self.window_cascade_px, 0, MAX_UI_LOOK_PX)?;
-        between("look.error_margin_px", self.error_margin_px, 0, MAX_UI_LOOK_PX)?;
-        within("look.error_wrap_px", self.error_wrap_px, MAX_UI_LOOK_PX)?;
-        between("look.space_px", self.space_px, 0, MAX_UI_LOOK_PX)
+        between("text_px", self.text_px, MIN_UI_TEXT_PX, MAX_UI_TEXT_PX)?;
+        between("first_window_px", self.first_window_px, 0, MAX_UI_LOOK_PX)?;
+        between("window_cascade_px", self.window_cascade_px, 0, MAX_UI_LOOK_PX)?;
+        between("error_margin_px", self.error_margin_px, 0, MAX_UI_LOOK_PX)?;
+        within("error_wrap_px", self.error_wrap_px, MAX_UI_LOOK_PX)?;
+        between("space_px", self.space_px, 0, MAX_UI_LOOK_PX)
     }
 }
 
@@ -113,20 +113,27 @@ fn validate_script_source(source: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Fails with the reason when `script` is not a path the client can name a UI script by: a `.luau`
+/// file inside the content folder, for a mod names its own files, never another's or the
+/// machine's, in a name of under `MORK_UI_SCRIPT_NAME_BYTES` bytes without control characters.
+fn validate_script_path(script: &str) -> Result<(), String> {
+    let path = Path::new(script);
+    let inside = path.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+    if !inside || path.extension().is_none_or(|extension| extension != "luau") {
+        return Err(format!("script {script:?} is not a .luau file inside the content folder"));
+    }
+    if script.len() >= MORK_UI_SCRIPT_NAME_BYTES || script.chars().any(char::is_control) {
+        return Err(format!("script {script:?} is not a name of under {MORK_UI_SCRIPT_NAME_BYTES} bytes"));
+    }
+    Ok(())
+}
+
 impl Content for UiContent {
     const FILE: &'static str = "ui.json";
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
-        // Inside the content folder: a mod names its own files, never another's or the machine's.
-        let script = Path::new(&self.script);
-        let inside = script.components().all(|part| matches!(part, std::path::Component::Normal(_)));
-        if !inside || script.extension().is_none_or(|extension| extension != "luau") {
-            return Err(format!("script {:?} is not a .luau file inside the content folder", self.script));
-        }
-        if self.script.len() >= MORK_UI_SCRIPT_NAME_BYTES || self.script.chars().any(char::is_control) {
-            return Err(format!("script {:?} is not a name of under {MORK_UI_SCRIPT_NAME_BYTES} bytes", self.script));
-        }
+        validate_script_path(&self.script)?;
         between("script_heap_kib", self.script_heap_kib, MIN_UI_SCRIPT_HEAP_KIB, MAX_UI_HEAP_KIB)?;
         between("script_keeps_kib", self.script_keeps_kib, 1, self.script_heap_kib - 1)?;
         between("draw_heap_kib", self.draw_heap_kib, MIN_UI_DRAW_HEAP_KIB, MAX_UI_HEAP_KIB)?;
@@ -135,7 +142,7 @@ impl Content for UiContent {
         between("window_frames", self.window_frames, 2, MAX_UI_WINDOW_FRAMES)?;
         within("load_budget_ms", self.load_budget_ms, MAX_UI_BUDGET_MS)?;
         within("grace_ms", self.grace_ms, MAX_UI_BUDGET_MS)?;
-        self.look.validate()
+        self.look.validate().map_err(|why| format!("look.{why}"))
     }
 }
 
@@ -153,10 +160,13 @@ mod tests {
             UiContent::parse(&values.to_string())
         };
         assert!(naming("ui/base.luau").is_ok());
-        assert!(naming("../ui/base.luau").is_err());
+        let outside = "script \"../ui/base.luau\" is not a .luau file inside the content folder";
+        assert_eq!(naming("../ui/base.luau"), Err(outside.to_owned()));
         assert!(naming("/etc/base.luau").is_err());
         assert!(naming("ui/./base.luau").is_ok(), "a `.` is dropped, not a step outside");
         assert!(naming("ui/base.lua").is_err());
+        let long = format!("ui/{}.luau", "a".repeat(MORK_UI_SCRIPT_NAME_BYTES));
+        assert!(validate_script_path(&long).is_err_and(|why| why.contains("is not a name of under")));
     }
 
     #[test]
@@ -170,7 +180,8 @@ mod tests {
         assert!(sized(MIN_UI_TEXT_PX).is_ok());
         assert!(sized(MAX_UI_TEXT_PX).is_ok());
         assert!(sized(MIN_UI_TEXT_PX - 1).is_err());
-        assert!(sized(MAX_UI_TEXT_PX + 1).is_err());
+        let past = MAX_UI_TEXT_PX + 1;
+        assert_eq!(sized(past), Err(format!("look.text_px {past} is outside {MIN_UI_TEXT_PX}..={MAX_UI_TEXT_PX}")));
     }
 
     #[test]

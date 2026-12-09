@@ -9,5 +9,11 @@ fn a_model_of_an_asset_pack_the_assets_do_not_name_is_refused() {
     let scratch = Scratch::new("model-asset-pack");
     let changes = "{ 'actors.json': { kinds: { 'mork.test:player': { model: 'skelly.other/shambler' } } } }";
     let refused = support::overlaid(scratch.path(), "other", changes).expect_err("the assets name no such asset pack");
-    assert!(refused.contains("skelly.other/shambler"), "{refused}");
+    assert!(
+        refused.ends_with(
+            "actor kind mork.test:player: model skelly.other/shambler is in asset pack skelly.other, which the assets \
+             do not list"
+        ),
+        "{refused}"
+    );
 }
