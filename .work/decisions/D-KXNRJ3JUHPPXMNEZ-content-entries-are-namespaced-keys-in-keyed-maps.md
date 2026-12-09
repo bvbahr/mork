@@ -8,7 +8,7 @@ read_if:
 refs:
   - core/src/world/block.rs
   - core/src/content/blocks.rs#BlocksContent
-  - core/src/content/mod.rs#entry_key
+  - core/src/content/mod.rs#validate_entry_key
   - core/src/content/assets.rs#AssetsContent
   - content
 ---

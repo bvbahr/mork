@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Content, MorkHabitus, PeerShared, entry_key};
+use super::{Content, MorkHabitus, PeerShared, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
@@ -51,8 +51,8 @@ impl TryFrom<String> for KindModel {
     fn try_from(model: String) -> Result<Self, String> {
         let (asset_pack, name) =
             model.split_once('/').ok_or_else(|| format!("model {model:?} is not <asset pack>/<name>"))?;
-        file_name("model asset pack", asset_pack)?;
-        file_name("model", name)?;
+        validate_file_name("model asset pack", asset_pack)?;
+        validate_file_name("model", name)?;
         Ok(Self { asset_pack: asset_pack.to_owned(), name: name.to_owned() })
     }
 }
@@ -83,11 +83,11 @@ impl HabitusTable {
         &self.habitus[usize::from(self.player)]
     }
 
-    /// Whether every kind's actors can be held to the chunks around them at `tick_hz`
-    /// (`MorkHabitus::check_for_tick`); the first that cannot is named by its number.
-    pub fn check_for_tick(&self, tick_hz: u32) -> Result<(), String> {
+    /// Fails with the reason when a kind's actors cannot be held to the chunks around them at
+    /// `tick_hz` (`MorkHabitus::validate_against_tick`); the first that cannot is named by its number.
+    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         self.habitus[..self.kinds].iter().enumerate().try_for_each(|(kind, habitus)| {
-            habitus.check_for_tick(tick_hz).map_err(|why| format!("actor kind {kind}: {why}"))
+            habitus.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {kind}: {why}"))
         })
     }
 }
@@ -124,8 +124,9 @@ impl ActorsContent {
     }
 }
 
-/// A name that is one path component: a content value never reaches outside the asset folder.
-fn file_name(what: &str, name: &str) -> Result<(), String> {
+/// Fails with the reason when `name` is not one path component: a content value never reaches
+/// outside the asset folder.
+fn validate_file_name(what: &str, name: &str) -> Result<(), String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
     if !name.is_empty() && name.chars().all(plain) && !name.starts_with('.') {
         Ok(())
@@ -143,7 +144,7 @@ impl Content for ActorsContent {
             return Err(format!("{} kinds is outside 1..={MAX_ACTOR_KINDS}", self.kinds.len()));
         }
         for (key, kind) in &self.kinds {
-            entry_key("actor kind", key)?;
+            validate_entry_key("actor kind", key)?;
             kind.habitus.validate().map_err(|why| format!("actor kind {key}: {why}"))?;
         }
         if self.kinds.contains_key(&self.player) {

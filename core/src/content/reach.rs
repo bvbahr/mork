@@ -21,11 +21,10 @@ pub struct ExtentContent {
 }
 
 impl ExtentContent {
-    /// Whether each way is at least `least` metres and at most the world's height, `name` being
-    /// where the content states the extent.
-    pub(super) fn check(self, name: &str, least: u32) -> Result<(), String> {
-        between(&format!("{name}.horizontal_m"), self.horizontal_m, least, WORLD_HEIGHT_METRES)?;
-        between(&format!("{name}.vertical_m"), self.vertical_m, least, WORLD_HEIGHT_METRES)
+    /// Fails with the reason when a way reaches past the world's height.
+    pub fn validate(&self) -> Result<(), String> {
+        between("horizontal_m", self.horizontal_m, 0, WORLD_HEIGHT_METRES)?;
+        between("vertical_m", self.vertical_m, 0, WORLD_HEIGHT_METRES)
     }
 
     /// How many whole chunks cover the box around a chunk, that chunk included: a count for the view
