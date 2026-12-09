@@ -1,8 +1,10 @@
 #!/bin/sh
-#MISE description="Compile the content sets, then build the core, its header, the server and both clients for Linux (zig cc)"
+#MISE description="Compile the content sets, unpack the pinned assets, then build the core, its header, the server and both clients for Linux (zig cc)"
 set -eu
-# The runs that build first (run, frame, shot, bench) read a compiled set, so the build task compiles
-# the checkout's own. build.sh does not: the suite and a deploy, which call it, compile content once
-# around their builds (content.sh).
-scripts/content.sh
-exec scripts/build.sh linux
+. "$(dirname "$0")/../scripts/env.sh"
+# The runs that build first (run, frame, shot, bench) read a compiled set and draw the actors from
+# the unpacked assets, so the build task makes both for the checkout. build.sh does not: the suite
+# and a deploy, which call it, compile content and unpack the assets once around their builds.
+"$here/scripts/content.sh"
+assets_unpack
+exec "$here/scripts/build.sh" linux

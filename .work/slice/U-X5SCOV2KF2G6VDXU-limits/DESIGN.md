@@ -12,16 +12,20 @@ against (D-CBCY4M2MH23FPM7A) are fixed points; nothing finds the actor count, th
 count at which a budget breaks on a given machine. That is the number a platform needs (D-3POLEMZNRYHNLS6C): a
 second game asks "how many skinned actors, how far, how many players", in the engine's units, not deadvox's.
 
-Four gaps stand between the existing runs and a limit:
+Four gaps stood between the existing runs and a limit when the slice opened. The trial instruments (unit 1,
+Ordering) have closed the first three; the fourth is the driver's (unit 2).
 
-1. **No steady window.** Every client timing counts from the first frame, so a run's p99 holds the join, the
+1. **No steady window.** Every client timing counted from the first frame, so a run's p99 held the join, the
    GPU's wake and the view distance still filling (L-CXZSX7O7KT4JLZLZ). A limit must be read on a held load.
-2. **No p95, no fps, no process figures.** `MorkSummary` carries p50 and p99 only; fps is nowhere; memory is
-   read only at each block's freeze; the client's whole-process CPU and its GPU memory are not read at all.
-3. **No void verdict outside the suite.** `frames_run` and `world.sh` never exit 3: a run taken on a loaded
-   host passes as evidence (B-AHDLGENGYCIIONZC). budget.sh is not in the bundle, and the 7 % limit
-   (`TEST_OTHERS_PERCENT`) lives in mise.toml, which no bundle carries.
-4. **No ramp, no verdict against budgets, no report, and no way to run it by hand elsewhere.**
+   Closed: a `window` run reads its figures over the measured window; a run of ticks still reads the whole visit.
+2. **No p95, no fps, no process figures.** `MorkSummary` carried p50 and p99 only; fps was nowhere; memory was
+   read only at each block's freeze; the client's whole-process CPU and its GPU memory were not read at all.
+   Closed: `MorkSummary` carries p95, and the `window:` line fps, process CPU, resident and GPU memory.
+3. **No void verdict outside the suite.** `frames_run` and `world.sh` never exited 3: a run taken on a loaded
+   host passed as evidence (B-AHDLGENGYCIIONZC). budget.sh was not in the bundle, and the 7 % limit
+   (`TEST_OTHERS_PERCENT`) lived in mise.toml, which no bundle carried. Closed for every frame run that measures
+   (budget_run_measures) and for world.sh; the bundle carries budget.sh and the limits in `measure.env`.
+4. **No ramp, no verdict against budgets, no report, and no way to run it by hand elsewhere.** Open.
 
 ## Terms
 
