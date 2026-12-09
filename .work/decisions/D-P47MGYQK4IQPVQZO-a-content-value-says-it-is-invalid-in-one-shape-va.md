@@ -2,9 +2,16 @@
 status: accepted
 date: 2026-12-09
 read_if:
+  - you add or change a count check in a loader outside content
   - you add or change a content type or a check on a content value
   - you name a function that judges whether a value is valid
 refs:
+  - core/src/actors/rig.rs#resolve_pose_clip
+  - core/src/actors/rig.rs#positive
+  - core/src/actors/doll.rs#resolve_rig
+  - core/src/actors/rigs.rs#load_mob
+  - core/src/world/block.rs#MorkBlockTable
+  - server/src/server.rs#start
   - core/src/content/mod.rs#at_least
   - core/src/content/mod.rs#Content
   - core/src/content/mod.rs#between
@@ -26,7 +33,7 @@ Content values said they were invalid in several shapes: `validate()` returning 
 - A table of player texts names a field by the field itself (`named_text!`), not by a hand-kept list or the variant that selects it.
 - A typed bare value validates on construction through `serde(try_from)` and has no validate of its own.
 - "check" is the pump's word and names no validation.
-- Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`).
+- Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`) and judge counts through the same helpers, `within` and `at_least`, mapping the reason into their error behind the clip's, the file's or the kind's prefix (`clip <name>: frames 0 is outside 1..`, `<rig path>: bones 65 is outside 1..=64`, `<name>: bones 65 is outside 1..=64`). A value a pose divides by keeps the loaders' `positive`, which returns the value: it refuses 0 and the infinities, an open lower end and finiteness that no helper states. A content value whose check lives outside core/src/content (`MorkBlockTable::validate`, `MorkBlock::validate`, `MorkShape::validate`) uses the helpers too, and its caller adds the prefix (`MorkConfig::validate`, `Server::start`).
 - A config the C caller supplies that fails validation is `MorkResult::BadArgument`; an entry point that loads invalid content from disk returns `MorkResult::BadContent` and writes the reason to `why` (overarching review 7).
 - A size check on a session block (`capi/src/actors.rs#check_session`) judges no content value and is outside the rule.
 

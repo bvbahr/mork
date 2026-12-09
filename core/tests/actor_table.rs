@@ -14,7 +14,7 @@ use mork_core::actors::motion::{Motion, Support};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
-use mork_core::actors::rigs::{Figure, Rigs};
+use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::table::{ActorError, MorkActorHandle, Table};
 use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent};
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
@@ -493,4 +493,26 @@ fn a_pump_and_the_calls_between_pumps_allocate_nothing() {
         }
     });
     assert_eq!(allocations, 0, "the actor calls allocated");
+}
+
+#[test]
+fn a_mob_of_more_bones_than_a_pose_holds_is_refused() {
+    let manifest = fixtures::read("manifest.json");
+    let name = manifest["mobs"][0].as_str().expect("a fixture mob");
+    let scratch = mork_test_support::Scratch::new("mob-bones");
+    let (from, files) = (MobFiles::flat(&fixtures::mobs(), name), MobFiles::flat(scratch.path(), name));
+    for (from, to) in [(&from.clips, &files.clips), (&from.mesh, &files.mesh)] {
+        std::fs::copy(from, to).expect("the fixture's copy");
+    }
+    let mut body: serde_json::Value = serde_json::from_str(&fixtures::mob_text(name, "body")).expect("JSON");
+    let bones = body["bones"].as_array_mut().expect("bones");
+    let leaf = bones.last().expect("a bone").clone();
+    for extra in bones.len()..=MAX_BONES {
+        let mut bone = leaf.clone();
+        bone["id"] = serde_json::json!(format!("extra{extra}"));
+        bones.push(bone);
+    }
+    std::fs::write(&files.body, body.to_string()).expect("the body's copy");
+    let refused = Rigs::footprint(&[KindFiles::Mob(files)]).expect_err("the mob is refused").to_string();
+    assert_eq!(refused, format!("{name}: bones {} is outside 1..={MAX_BONES}", MAX_BONES + 1));
 }
