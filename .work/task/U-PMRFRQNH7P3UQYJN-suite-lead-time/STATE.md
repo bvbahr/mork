@@ -9,8 +9,8 @@ success_criteria:
   - DESIGN.md holds the friction's evidence from this repo's history (git log, records, CI runs), its root cause, 2-4 options with their cost and what each removes, and one recommendation
   - a Fable review of DESIGN.md's findings and recommendation is answered in it
   - the owner's call is on a dert sheet and recorded; follow-up work is backlog items or units
-  - O1 is in, as DESIGN.md has it: the tools build in the dev profile, build.sh is the only release cargo caller, and world-test is built only for a deploy's bundle; CI's job and step timings show its saving against main's
-  - O2 is in, as DESIGN.md has it: pinned third-party outputs come from an immutable store under MORK_BUILD, keyed by stamps that name the compiler, cached on CI; CI's timings show its saving against O1's
+  - "O1 is in, as DESIGN.md has it: the tools build in the dev profile, build.sh is the only release cargo caller, and world-test is built only for a deploy's bundle; CI's job and step timings show its saving against main's"
+  - "O2 is in, as DESIGN.md has it: pinned third-party outputs come from an immutable store under MORK_BUILD, keyed by stamps that name the compiler, cached on CI; CI's timings show its saving against O1's"
 ---
 
 # task/suite-lead-time
