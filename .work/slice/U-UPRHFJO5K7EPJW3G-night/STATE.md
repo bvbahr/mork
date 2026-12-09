@@ -1,9 +1,10 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
+awaiting: owner
 created: 2026-12-10
 success_criteria:
   - 'server time drives day and night from content values (D-ACRGUUGY43XFEXGW): the server''s tick-derived time of day reaches every client, and the sky''s light follows it'
@@ -34,8 +35,7 @@ criteria's "held item" and "held light" are written "in hand" and "carried light
 
 
 ## Next
-A review of the revised DESIGN.md; the owner's sheet for its calls; then task 1 (day), the tracer's first, merging
-once day-length and unlit-black are answered.
+Awaiting the owner's night sheet (drive-calls/2026-12-10-night.ask.json): day-length and unlit-black gate task 1's merge, cone-shadows gates task 6, criteria-wording gates no code. Then task 1 (day) as the tracer's first step.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -54,3 +54,4 @@ once day-length and unlit-black are answered.
 - 2026-12-10 DESIGN.md and PLAN.md revised for pi's design review (revise first: M1-M8, S1-S4, N1-N3)
 - 2026-12-10 revised again for pi's verify: the clock over Tick and Actors datagrams, the GPU check on settled frames, the beam's pose and the cone job's inputs
 - 2026-12-10 design reviewed by pi (review, two verifies): ready for the owner's sheet and task 1; the cone-shadows wording fixed as the last verify asked
+- 2026-12-10 phase initialize → execute
