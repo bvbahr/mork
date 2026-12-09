@@ -10,7 +10,7 @@ success_criteria:
   - 'rigs.rs''s mob bone bound is `within("bones", n, MAX_BONES)` behind the kind''s name, as `<name>: bones 65 is outside 1..=64`'
   - 'every other hit of `rg ''is_empty\(\)|== 0|u32::MAX|usize::MAX''` in core/src/actors and outside core/src/content is judged: moved onto the helpers where it bounds a loaded or supplied number with a reason, or named here with why it is not one'
   - 'tests: one test per moved check pins the exact refusal; the tests that read the old wording take the new; targeted local tests pass'
-  - '`Server::start` prefixes the palette's and the worldgen's refusals with `blocks: ` and `worldgen: `, as `MorkConfig::validate` does, and its test pins both'
+  - '`Server::start` prefixes the palette''s and the worldgen''s refusals with `blocks: ` and `worldgen: `, as `MorkConfig::validate` does, and its test pins both'
   - '`ServerContent::validate`''s spawn-column bound is `between`, and `positive` is judged against the helpers'
   - ci.yml's linux and windows jobs pass on task/loader-counts with origin/main merged in
   - the report shows each refusal before and after, and Harvest carries the D-P47MGYQK4IQPVQZO amendment as exact record text
@@ -41,7 +41,7 @@ One way per thing: content checks every count through between, within or at_leas
 
 
 ## Next
-The review's changes are in with origin/main merged; ci.yml runs on them. When green the lead harvests and finalizes.
+CI is green on run 48278661924 with the review applied and origin/main merged. The lead harvests and finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -62,6 +62,7 @@ The review's changes are in with origin/main merged; ci.yml runs on them. When g
 - criterion 7: core/src/content/server.rs `ServerContent::validate`'s spawn columns go through `between(players.<name>, voxel, -MAX_SPAWN_VOXELS, MAX_SPAWN_VOXELS)`. Before: `players.spawn_x of the last seat 1048577 is past 1048576 voxels from the origin`; after: `players.spawn_x of the last seat 1048577 is outside -1048576..=1048576`. `positive` (rig.rs, used by rig.rs, rigs.rs and doll.rs) stays: it refuses 0 and the infinities, an open lower end and finiteness that none of the helpers states (`at_least(MIN_POSITIVE)` would pass +inf, and `between` up to `f64::MAX` names the type's maximum, which D-P47M forbids), and it returns the value it judged; the amendment below names it
 - criterion 8: ci.yml run 48276196395 on c4fcf7b9, linux and windows jobs green, before the review; the run with origin/main merged in and the review applied is recorded below
 - criterion 9: the before and after of each refusal is in criteria 1-3, 6 and 7 above; the D-P47M amendment is the decision line in Harvest
+- criterion 8 (after the review): ci.yml run 48278661924 on 2f0d54a9, origin/main merged in (e03fec4b), linux and windows jobs green
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
