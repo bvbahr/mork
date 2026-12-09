@@ -1793,8 +1793,8 @@ mod mesh_job {
     #[test]
     #[ignore = "a measurement, run by name through scripts/world.sh"]
     fn bench() {
-        let world = support::world();
-        let (table, worldgen) = (world.table(), world.worldgen);
+        let world = support::shared();
+        let (table, worldgen) = (world.table(), world.worldgen());
         // Chunks are laid from slots at the width the palette gives them, as a session holds them.
         let width = VoxelWidth::for_kinds(table.kinds).expect("the palette fits a width");
         let mut generator = Generator::new();

@@ -128,9 +128,10 @@ fn validate_script_path(script: &str) -> Result<(), String> {
     Ok(())
 }
 
+impl Local for UiContent {}
+
 impl Content for UiContent {
     const FILE: &'static str = "ui.json";
-    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         validate_script_path(&self.script)?;

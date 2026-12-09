@@ -1838,7 +1838,7 @@ mod tests {
     /// never edited.
     fn generated_at_origin() -> Box<Blocks> {
         let mut blocks = crate::world::chunk::air();
-        let worldgen = crate::content::tests_support::test_world().worldgen;
+        let worldgen = crate::content::tests_support::test_shared().worldgen();
         crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, ORIGIN, &mut blocks);
         blocks
     }
@@ -1846,7 +1846,7 @@ mod tests {
     // The session lives in a block the test allocates, as the client lends it one.
     #[allow(unsafe_code)]
     fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
-        let world = crate::content::tests_support::test_world();
+        let world = crate::content::tests_support::test_shared();
         let table = world.table();
         let announcement = MorkAnnouncement { block_kinds: table.kinds, ..MorkAnnouncement::default() };
         let size = footprint(spec, &announcement).expect("accepted");
@@ -1854,7 +1854,7 @@ mod tests {
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and never freed.
-        let session = unsafe { Session::init(block, size, spec, &announcement, &table, &world.worldgen) };
+        let session = unsafe { Session::init(block, size, spec, &announcement, &table, &world.worldgen()) };
         let session = session.expect("fits");
         // SAFETY: the one handle, and the block outlives it.
         let api = unsafe { ApiSide::new(session) };

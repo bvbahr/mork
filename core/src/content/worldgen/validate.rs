@@ -1,10 +1,9 @@
 use super::WorldgenContent;
-use crate::content::{Content, PeerShared, validate_entry_key, within};
+use crate::content::{Content, validate_entry_key, within};
 use crate::world::worldgen::MORK_MAX_WALLS;
 
 impl Content for WorldgenContent {
     const FILE: &'static str = "worldgen.json";
-    type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
         for (role, name) in self.roles.single() {

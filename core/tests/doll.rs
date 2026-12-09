@@ -8,14 +8,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, PitchShare, RIG_REVISION, RoleMap};
+use mork_core::actors::doll::{
+    Airborne, ClipName, Doll, EYE_SLACK_METRES, PitchShare, RIG_REVISION, RoleMap, RoleMapFields,
+};
 use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
-use mork_core::content::{
-    ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel, PitchSharesContent,
-};
+use mork_core::content::{DollContent, KindModel, PitchSharesContent, SharedContent};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -23,7 +23,7 @@ fn files() -> DollFiles {
     let assets = mork_test_support::assets::unpacked();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let model = KindModel::try_from("skelly.body/player".to_owned()).expect("<asset pack>/<name>");
-    let Ok(Drawn::Doll(doll)) = manifest.resolve(&model, &["skelly.body".to_owned()]) else {
+    let Ok(Drawn::Doll(doll)) = manifest.resolve(&model) else {
         panic!("the player is a doll of skelly.body");
     };
     manifest.doll_files(&assets, doll).expect("its files")
@@ -33,8 +33,8 @@ fn clip(name: &str) -> ClipName {
     ClipName::try_from(name).expect("motions/clip")
 }
 
-fn roles() -> RoleMap {
-    RoleMap {
+fn fields() -> RoleMapFields {
+    RoleMapFields {
         idle: clip("doll_locomotion/idle"),
         gaits: ["crouch_walk", "sneak", "walk", "run"].map(|gait| clip(&format!("doll_locomotion/{gait}"))).to_vec(),
         rising: Airborne::Hold,
@@ -43,6 +43,15 @@ fn roles() -> RoleMap {
         breaking: clip("doll_melee/unarmed_strike_jab"),
         placing: clip("doll_melee/unarmed_strike_hook"),
     }
+}
+
+/// The role map of `fields`, which validates.
+fn role_map(fields: RoleMapFields) -> RoleMap {
+    RoleMap::try_from(fields).expect("the role map validates")
+}
+
+fn roles() -> RoleMap {
+    role_map(fields())
 }
 
 /// The base set's player doll entry with `roles`.
@@ -211,9 +220,9 @@ fn a_motions_file_of_another_rig_is_refused() {
 fn a_role_naming_a_clip_the_motions_lack_is_refused() {
     let files = files();
     let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
-    let roles = RoleMap { gaits: vec![clip("doll_locomotion/hop")], ..roles() };
+    let roles = role_map(RoleMapFields { gaits: vec![clip("doll_locomotion/hop")], ..fields() });
     assert_names(&refused(&files, &roles), locomotion, "role gait's clip hop: no such clip");
-    let roles = RoleMap { placing: clip("doll_dance/twirl"), ..self::roles() };
+    let roles = role_map(RoleMapFields { placing: clip("doll_dance/twirl"), ..fields() });
     let error = refused(&files, &roles);
     assert!(error.contains("role placing's clip doll_dance/twirl names motions doll_dance"), "{error}");
 }
@@ -222,9 +231,9 @@ fn a_role_naming_a_clip_the_motions_lack_is_refused() {
 fn a_role_naming_a_clip_of_another_kind_is_refused() {
     let files = files();
     let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
-    let roles = RoleMap { idle: clip("doll_locomotion/stand"), ..roles() };
+    let roles = role_map(RoleMapFields { idle: clip("doll_locomotion/stand"), ..fields() });
     assert_names(&refused(&files, &roles), locomotion, "role idle's clip stand: a pose clip, not a stance");
-    let roles = RoleMap { breaking: clip("doll_locomotion/idle"), ..self::roles() };
+    let roles = role_map(RoleMapFields { breaking: clip("doll_locomotion/idle"), ..fields() });
     assert_names(&refused(&files, &roles), locomotion, "role breaking's clip idle: not a pose clip");
 }
 
@@ -234,8 +243,9 @@ fn a_role_with_no_clip_is_refused() {
     assert!(ClipName::try_from("").is_err());
     assert!(Airborne::try_from("").is_err());
     assert_eq!(Airborne::try_from("hold"), Ok(Airborne::Hold));
-    let roles = RoleMap { gaits: Vec::new(), ..roles() };
-    assert!(refused(&files(), &roles).contains("clips.gaits 0 is outside 1.."));
+    // A role map validates as it is made, before any doll reads it.
+    let refused = RoleMap::try_from(RoleMapFields { gaits: Vec::new(), ..fields() }).expect_err("no gait");
+    assert!(refused.starts_with("gaits 0 is outside 1.."), "{refused}");
 }
 
 #[test]
@@ -252,7 +262,7 @@ fn a_gait_without_its_speed_stride_or_cycles_is_refused() {
     // A clip that is not a loop is no gait either.
     let files = files();
     let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
-    let roles = RoleMap { gaits: vec![clip("doll_locomotion/crouch")], ..roles() };
+    let roles = role_map(RoleMapFields { gaits: vec![clip("doll_locomotion/crouch")], ..fields() });
     assert_names(&refused(&files, &roles), locomotion, "role gait's clip crouch: no gait");
 }
 
@@ -273,9 +283,9 @@ fn a_gait_of_more_than_one_cycle_is_refused() {
 fn an_airborne_role_plays_a_clip_once_and_a_looping_one_is_refused() {
     let files = files();
     let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
-    let looping = RoleMap { rising: Airborne::Clip(clip("doll_locomotion/walk")), ..roles() };
+    let looping = role_map(RoleMapFields { rising: Airborne::Clip(clip("doll_locomotion/walk")), ..fields() });
     assert_names(&refused(&files, &looping), locomotion, "role rising's clip walk: a looping clip");
-    let once = RoleMap { landing: Airborne::Clip(clip("doll_melee/unarmed_strike_jab")), ..roles() };
+    let once = role_map(RoleMapFields { landing: Airborne::Clip(clip("doll_melee/unarmed_strike_jab")), ..fields() });
     let span = load(&files, &once, |doll| doll.clips.landing.map(|clip| (clip.looping, clip.span))).expect("loads");
     assert!(span.is_some_and(|(looping, span)| !looping && span > 0.0), "{span:?}");
 }
@@ -343,9 +353,10 @@ fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
 #[test]
 fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
     let files = files();
-    let duplicate = RoleMap { gaits: vec![clip("doll_locomotion/walk"); 2], ..roles() };
-    assert!(refused(&files, &duplicate).contains("clips.gaits names doll_locomotion/walk twice"));
-    let reversed = RoleMap { gaits: vec![clip("doll_locomotion/run"), clip("doll_locomotion/walk")], ..roles() };
+    let duplicate = RoleMap::try_from(RoleMapFields { gaits: vec![clip("doll_locomotion/walk"); 2], ..fields() });
+    assert_eq!(duplicate, Err("gaits names doll_locomotion/walk twice".to_owned()));
+    let reversed =
+        role_map(RoleMapFields { gaits: vec![clip("doll_locomotion/run"), clip("doll_locomotion/walk")], ..fields() });
     assert!(refused(&files, &reversed).contains("strictly increasing"));
     let scratch = Scratch::new("doll-equal-gaits");
     let mut files = files;
@@ -353,7 +364,8 @@ fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
     *locomotion = changed(&scratch, locomotion, |motions| {
         motions["clips"]["run"]["speedMetresPerSecond"] = json!(1.5);
     });
-    let selected = RoleMap { gaits: vec![clip("doll_locomotion/walk"), clip("doll_locomotion/run")], ..roles() };
+    let selected =
+        role_map(RoleMapFields { gaits: vec![clip("doll_locomotion/walk"), clip("doll_locomotion/run")], ..fields() });
     assert!(refused(&files, &selected).contains("strictly increasing"));
 }
 
@@ -607,12 +619,10 @@ fn a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault() {
 #[test]
 fn the_base_set_loads() {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the base actors content loads");
-    let assets_content = AssetsContent::load(&content).expect("the base assets content loads");
+    let shared = SharedContent::load(&content).expect("the base shared content loads");
+    let actors = shared.actors();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let dolls = DollsContent::load(&content).expect("base dolls");
-    let files =
-        manifest.kind_files(&assets, &actors, &assets_content, &dolls).expect("every base kind is in the release");
+    let files = manifest.kind_files(&assets, &shared).expect("every base kind is in the release");
     let started = Instant::now();
     let bytes = Rigs::footprint(&files).expect("the base kinds load");
     println!("the base kinds measured in {:?}: {bytes} bytes", started.elapsed());

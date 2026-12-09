@@ -30,11 +30,11 @@ pub fn read(path: &str) -> Value {
 
 /// The base set's player doll entry, its roles and tuning; no production fallback is used by fixtures.
 pub fn player_doll() -> mork_core::content::DollContent {
-    use mork_core::content::{ActorsContent, Content, DollsContent};
+    use mork_core::content::SharedContent;
     let folder = mork_test_support::content::compiled("base");
-    let actors = ActorsContent::load(&folder).expect("base actors");
-    let mut dolls = DollsContent::load(&folder).expect("base dolls");
-    dolls.kinds.remove(&actors.player).expect("player doll")
+    let shared = SharedContent::load(&folder).expect("the base shared content loads");
+    let mut dolls = shared.dolls().clone();
+    dolls.kinds.remove(&shared.actors().player).expect("player doll")
 }
 
 /// A mob's body or clips file.

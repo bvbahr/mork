@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::MorkHabitus;
-use crate::identity::{Identified, IdentityHasher};
+use crate::content::{Identified, Structural};
+use crate::identity::IdentityHasher;
 
 mod kinds;
 mod validate;
@@ -49,14 +50,16 @@ impl ActorsContent {
     }
 }
 
-impl Identified for ActorsContent {
+impl Structural for ActorsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { kinds, player: _ } = self;
         // A kind is told by its number, which its key gives. What it is drawn as is its model,
         // which is tuning (D-X2RP3UPR2HQ62XAI), as its habitus is.
         into.texts(kinds.keys().map(String::as_str));
     }
+}
 
+impl Identified for ActorsContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
         let Self { kinds, player } = self;
         into.text(player);

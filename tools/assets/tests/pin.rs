@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use mork_assets::Pin;
-use mork_core::content::{AssetsContent, Content};
+use mork_core::content::SharedContent;
 
 fn repository_file(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(relative)
@@ -13,8 +13,8 @@ fn repository_file(relative: &str) -> PathBuf {
 #[test]
 fn the_pin_equals_what_content_names() {
     let pin = Pin::load(&repository_file("assets/skelly-release.json")).expect("the pin loads");
-    let content = AssetsContent::load(&mork_test_support::content::compiled("base")).expect("the content loads");
-    pin.agrees_with(&content).expect("pin and content agree");
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the content loads");
+    pin.agrees_with(shared.assets()).expect("pin and content agree");
 }
 
 /// The actor fixtures hold the composer to the mobs of the release the client draws.

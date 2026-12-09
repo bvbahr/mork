@@ -35,9 +35,10 @@ impl DeclineContent {
     }
 }
 
+impl Local for DeclineContent {}
+
 impl Content for DeclineContent {
     const FILE: &'static str = "declines.json";
-    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         Decline::all().into_iter().try_for_each(|decline| {

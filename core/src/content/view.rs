@@ -154,9 +154,10 @@ pub struct MeasureContent {
     pub longest_ms: u32,
 }
 
+impl Local for ViewContent {}
+
 impl Content for ViewContent {
     const FILE: &'static str = "view.json";
-    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         within("render.width", self.render.width, MAX_WINDOW_EDGE)?;

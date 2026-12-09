@@ -238,14 +238,14 @@ impl SkyStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{test_block, test_world};
+    use crate::content::tests_support::{test_block, test_shared};
     use crate::world::block::AIR;
     use crate::world::worldgen::{Generator, surface_height};
 
     const SEED: u64 = 9;
 
     fn worldgen() -> MorkWorldgen {
-        test_world().worldgen
+        test_shared().worldgen()
     }
 
     fn heights(tops: &[(usize, i32)]) -> Heights {
@@ -301,7 +301,7 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            let table = test_world().table();
+            let table = test_shared().table();
             Self {
                 world: ChunkStore::new(SEED, worldgen(), table.kinds, 16),
                 sky: SkyStore::new(SEED, worldgen(), table, 16),

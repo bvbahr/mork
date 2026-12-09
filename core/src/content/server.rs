@@ -263,9 +263,10 @@ pub struct ServerContent {
     pub players: ServerPlayersContent,
 }
 
+impl Local for ServerContent {}
+
 impl Content for ServerContent {
     const FILE: &'static str = "server.json";
-    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;

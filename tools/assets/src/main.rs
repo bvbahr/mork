@@ -1,6 +1,7 @@
 //! `mork-assets fetch <content> [--remote]`: makes sure the cache holds every file the pin names,
 //! with the pinned digests, that the compiled content folder `<content>` and the pin agree, and that
-//! every actor kind's model is a mob or a doll of the release in an asset pack the content lists.
+//! every actor kind's model is a mob or a doll of the release in an asset pack the content lists, each
+//! doll with its entry in `dolls.json` and no mob with one.
 //! `--remote` also checks, with `git ls-remote`, that the release's tag still points at the pinned
 //! commit.
 //! `mork-assets unpack <content> <dir>`: fetches, then unpacks the asset packs into `<dir>` for the client
@@ -13,7 +14,7 @@ use std::process::ExitCode;
 
 use mork_assets::{Cache, CacheError, Pin, PinnedFile, download, unpack, verify_tag};
 use mork_core::actors::manifest::Manifest;
-use mork_core::content::{ActorsContent, AssetsContent, Content};
+use mork_core::content::SharedContent;
 
 const PIN: &str = "assets/skelly-release.json";
 
@@ -34,8 +35,8 @@ fn unpack_into(content: &str, dir: &str) -> Result<(), Box<dyn Error>> {
 
 fn fetch(content: &str, remote: bool) -> Result<(), Box<dyn Error>> {
     let pin = Pin::load(Path::new(PIN))?;
-    let (assets, actors) = (AssetsContent::load(Path::new(content))?, ActorsContent::load(Path::new(content))?);
-    pin.agrees_with(&assets)?;
+    let shared = SharedContent::load(Path::new(content))?;
+    pin.agrees_with(shared.assets())?;
 
     let cache = cache()?;
     let get = |name: &str, file: &PinnedFile| -> Result<Vec<u8>, CacheError> {
@@ -47,7 +48,7 @@ fn fetch(content: &str, remote: bool) -> Result<(), Box<dyn Error>> {
     for (name, file) in &pin.asset_packs {
         get(name, file)?;
     }
-    Manifest::parse(&String::from_utf8(manifest)?)?.kinds(&actors, &assets)?;
+    Manifest::parse(&String::from_utf8(manifest)?)?.kinds(&shared)?;
     if remote {
         verify_tag(&pin)?;
         println!("tag {} points at {}", pin.tag, pin.commit);

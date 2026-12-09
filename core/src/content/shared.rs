@@ -1,0 +1,143 @@
+//! The one load of the content peers share (D-2SMYAVH65PNJUJ37): every `Identified` file, each read,
+//! validated and then held to the others, from one payload, whether it came from a content folder
+//! or, later, from a server or a cache; the identities are made from what it loaded
+//! (`MorkContentIdentity::of`). A shared file is read nowhere else, so no reader can skip a rule
+//! between two of them, or leave one out of the identities.
+//!
+//! The payload is each shared file's compiled text, in `SharedContent`'s field order, each after its
+//! length as a little-endian `u32`: the build fixes which files there are and their order, so no
+//! name or count is written. Its layout is the protocol's (`protocol::PROTOCOL_SOURCES`).
+
+use std::path::Path;
+
+use super::{ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, WorldgenContent};
+use crate::world::block::MorkBlockTable;
+use crate::world::worldgen::MorkWorldgen;
+
+/// The most bytes a payload holds: a bound of the mechanism, the base set's few kilobytes with room
+/// for content that names every block and actor kind it may (`MORK_BLOCK_KINDS`, `MAX_ACTOR_KINDS`),
+/// each kind a doll. A test holds the base set under a quarter of it.
+pub const MAX_SHARED_CONTENT_BYTES: usize = 256 * 1024;
+
+/// The width of a shared file's length, before its text.
+const LENGTH_BYTES: usize = size_of::<u32>();
+
+/// The shared files, in the payload's order.
+const FILES: [&str; 5] =
+    [BlocksContent::FILE, WorldgenContent::FILE, ActorsContent::FILE, AssetsContent::FILE, DollsContent::FILE];
+
+/// The content a server and its clients share, one field per `Identified` file, every rule between
+/// them held. Made only by the one load, so whatever holds one holds content that was judged whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedContent {
+    pub(crate) blocks: BlocksContent,
+    pub(crate) worldgen: WorldgenContent,
+    pub(crate) actors: ActorsContent,
+    pub(crate) assets: AssetsContent,
+    pub(crate) dolls: DollsContent,
+    /// The bytes it was loaded from, which a server sends and a cache keeps as they are.
+    pub(crate) payload: Vec<u8>,
+}
+
+/// The next shared file of the payload's `rest`, parsed and validated, its errors named by its file.
+fn next<T: Content>(rest: &mut &[u8]) -> Result<T, ContentError> {
+    let invalid = |why: String| ContentError::Invalid(format!("{}: {why}", T::FILE));
+    let (length, after) =
+        rest.split_first_chunk::<LENGTH_BYTES>().ok_or_else(|| invalid("the payload ends before its length".into()))?;
+    let length = usize::try_from(u32::from_le_bytes(*length)).expect("a u32 is a usize");
+    let Some((text, after)) = after.split_at_checked(length) else {
+        return Err(invalid(format!("the payload ends {} bytes into its {length}", after.len())));
+    };
+    *rest = after;
+    let text = std::str::from_utf8(text).map_err(|error| invalid(error.to_string()))?;
+    T::parse(text).map_err(invalid)
+}
+
+impl SharedContent {
+    /// Parses and validates each shared file of `payload`, then holds them to each other: worldgen's
+    /// roles name blocks, every kind's model is in an asset pack the assets list, and every doll
+    /// entry names a kind.
+    pub fn from_payload(payload: &[u8]) -> Result<Self, ContentError> {
+        if payload.len() > MAX_SHARED_CONTENT_BYTES {
+            return Err(ContentError::Invalid(format!(
+                "shared content of {} bytes is past the {MAX_SHARED_CONTENT_BYTES} a payload holds",
+                payload.len()
+            )));
+        }
+        let mut rest = payload;
+        let blocks: BlocksContent = next(&mut rest)?;
+        let worldgen: WorldgenContent = next(&mut rest)?;
+        let actors: ActorsContent = next(&mut rest)?;
+        let assets: AssetsContent = next(&mut rest)?;
+        let dolls: DollsContent = next(&mut rest)?;
+        if !rest.is_empty() {
+            return Err(ContentError::Invalid(format!("{} bytes follow the shared files", rest.len())));
+        }
+        let rule =
+            |file: &str, held: Result<(), String>| held.map_err(|why| ContentError::Invalid(format!("{file}: {why}")));
+        rule(WorldgenContent::FILE, worldgen.resolve(&blocks).map(|_| ()))?;
+        rule(ActorsContent::FILE, actors.validate_against_assets(&assets))?;
+        rule(DollsContent::FILE, dolls.validate_against_actors(&actors))?;
+        Ok(Self { blocks, worldgen, actors, assets, dolls, payload: payload.to_vec() })
+    }
+
+    /// Reads the shared files of the content folder `folder` into a payload, and loads that
+    /// (`from_payload`).
+    pub fn load(folder: &Path) -> Result<Self, ContentError> {
+        let mut payload = Vec::new();
+        for file in FILES {
+            let path = folder.join(file);
+            let text = std::fs::read(&path)
+                .map_err(|error| ContentError::Unreadable(format!("{}: {error}", path.display())))?;
+            if payload.len() + LENGTH_BYTES + text.len() > MAX_SHARED_CONTENT_BYTES {
+                return Err(ContentError::Invalid(format!(
+                    "{}: the shared files are past the {MAX_SHARED_CONTENT_BYTES} bytes a payload holds",
+                    folder.display()
+                )));
+            }
+            let length = u32::try_from(text.len()).expect("the payload's bound is a u32");
+            payload.extend_from_slice(&length.to_le_bytes());
+            payload.extend_from_slice(&text);
+        }
+        Self::from_payload(&payload).map_err(|error| ContentError::Invalid(format!("{}: {error}", folder.display())))
+    }
+
+    /// The bytes it was loaded from, which `from_payload` loads again as this.
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    pub fn blocks(&self) -> &BlocksContent {
+        &self.blocks
+    }
+
+    pub fn actors(&self) -> &ActorsContent {
+        &self.actors
+    }
+
+    pub fn assets(&self) -> &AssetsContent {
+        &self.assets
+    }
+
+    pub fn dolls(&self) -> &DollsContent {
+        &self.dolls
+    }
+
+    /// The palette by id.
+    pub fn table(&self) -> MorkBlockTable {
+        self.blocks.table()
+    }
+
+    /// Worldgen's roles as block ids, and its shape: what generating is handed.
+    pub fn worldgen(&self) -> MorkWorldgen {
+        self.worldgen.resolve(&self.blocks).expect("the one load resolved worldgen's roles")
+    }
+
+    /// Every block's name by id, air's first.
+    pub fn names(&self) -> Vec<&str> {
+        std::iter::once("air").chain(self.blocks.in_id_order().map(|(name, _)| name)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

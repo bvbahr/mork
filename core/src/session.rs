@@ -1004,7 +1004,7 @@ mod tests {
 
     /// A session of `SPEC` in a block of its own, and the block's layout to free it with.
     fn session() -> (ApiSide, *mut u8, AllocLayout) {
-        let world = crate::content::tests_support::test_world();
+        let world = crate::content::tests_support::test_shared();
         let table = world.table();
         let announcement = palette(table.kinds);
         let size = footprint(&SPEC, &announcement).expect("accepted");
@@ -1012,7 +1012,7 @@ mod tests {
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and freed only by the test that made it.
-        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &table, &world.worldgen) };
+        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &table, &world.worldgen()) };
         // SAFETY: the one handle, and the block outlives it.
         (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
     }

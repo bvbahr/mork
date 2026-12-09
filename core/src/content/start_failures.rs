@@ -55,9 +55,10 @@ impl StartFailureContent {
     }
 }
 
+impl Local for StartFailureContent {}
+
 impl Content for StartFailureContent {
     const FILE: &'static str = "start_failures.json";
-    type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
         StartFailure::all().into_iter().try_for_each(|failure| {
