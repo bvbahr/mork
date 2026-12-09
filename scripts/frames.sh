@@ -105,8 +105,7 @@ frames_shoot() {
     frames_shoot_seconds=$2
     frames_shoot_last=$run_dir/$1.png
     shift 2
-    [ -f "$assets_dir/.unpacked" ] \
-        || { echo "no unpacked assets in $assets_dir; mise run test unpacks them" >&2; exit 1; }
+    assets_needed "$1"
     rm -rf -- "$frames_viewpoints"
     mkdir -p "$frames_viewpoints"
     window_client "$frames_client_log" "$frames_shoot_seconds" --ui-clicks trust --shot "$frames_shoot_last" \

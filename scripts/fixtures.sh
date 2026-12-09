@@ -4,7 +4,8 @@
 # made from the pinned commits is kept. `fixtures.sh --key` prints only the key a set is kept on, so a
 # cache of the set (ci.yml) is keyed on exactly what decides whether it is kept. The key is asked
 # outside the suite, so it compiles the content it reads (content.sh) first; a set is made in the
-# suite, which compiles the content and unpacks the assets beside it before.
+# suite, which compiles the content before, and unpacks the assets it reads when they are not there
+# (assets_unpack).
 # The reference checkouts are SKELLY_ASSETS and SKELLY when set, which must be at the pin, clean and
 # prepared; otherwise the pipeline fetches and prepares its own, once per pinned commit, under
 # MORK_BUILD, where every checkout on the host shares them. Every check runs before node does, so an
@@ -53,7 +54,7 @@ if grep -qs "\"commit\":\"$assets_commit\"" "$manifest" && grep -qs "\"commit\":
 fi
 
 die() { echo "fixtures: $*" >&2; exit 1; }
-[ -f "$assets_dir/.unpacked" ] || die "no unpacked assets in $assets_dir; mise run test unpacks them first"
+assets_unpack
 
 # fetch <repository> <commit> <dir> <prepare>: a checkout of the commit alone in <dir>, prepared by the
 # function <prepare>, which runs inside it. It is made beside <dir> and moved there only once prepared,

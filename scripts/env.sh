@@ -36,7 +36,7 @@ fi
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 run_dir=$out/run
-# The pinned asset packs of skelly-assets, unpacked for the client to load (`mork-assets unpack`).
+# The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
 # The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
 content_root=$out/content
@@ -195,6 +195,23 @@ server_log_address() {
 content_dir() {
     [ -d "$content_root/$1" ] || { echo "no content set $1 in $content_root: content.sh compiles it" >&2; return 1; }
     echo "$content_root/$1"
+}
+
+# assets_unpack: the one way the pinned asset packs reach assets_dir. `mork-assets unpack` fetches what
+# the pin names into the shared cache, keeps a folder already unpacked from this pin and unpacks any
+# other, so a build or deploy step that needs them calls this and makes its own input. It reads the
+# compiled base set: content.sh first. The tool locks the folder (assets_dir.lock) across its check
+# and its unpack, so two callers at once in one checkout do not race.
+assets_unpack() {
+    assets_content=$(content_dir base) || return 1
+    (cd "$here" && cargo run --quiet -p mork-assets -- unpack "$assets_content" "$assets_dir")
+}
+
+# assets_needed <who>: refuses a run that must not unpack, as a bundle's run, which has no toolchain,
+# or a measured one, which builds nothing, when assets_dir holds no unpacked packs, naming the one
+# command that unpacks them.
+assets_needed() {
+    [ -f "$assets_dir/.unpacked" ] || { echo "$1: no unpacked assets in $assets_dir; mise run assets unpacks them" >&2; exit 1; }
 }
 
 # How the frames of a window under a virtual X server reach a screen, as a stamp names it.
