@@ -36,7 +36,7 @@ Settle it on a quiet reference machine at one governor: compare the runs' meshed
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The bench A/B on the reference machine, 5 interleaved rounds of `mise run deploy U-YRRAF6LJFHLD6BRD world --ignored --exact mesh_job::bench`: main as it is, and main with MorkBlock padded to 4 bytes (a throwaway worktree). The commit before slice/content cannot run there (below).
+Held for the lead and the owner: criterion 1 (the commit before slice/content measured on the reference machine) cannot be met through deploy, as that commit's deploy takes no lock on the target (Evidence). The isolating A/B is done. To settle: accept the A/B with the job-mix evidence as the answer and amend criterion 1, or name another way to time 71682af there. Then the frame series is dropped or re-scoped likewise, and the unit finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -46,6 +46,13 @@ The bench A/B on the reference machine, 5 interleaved rounds of `mise run deploy
 - Measured runs that count: none yet. s1-before-1 void (13.1 %), s1-before-1-try2 void (26.0 %), s1-before-1-try3 stopped while waiting for a quiet host. Logs: /home/agent1/scratch/mork/U-YRRAF6LJFHLD6BRD/runs/.
 - Deterministic A/B prepared on rob1, never measured there: a throwaway `mesh_p50_bench` test (bench-body.rs, applied by bench-apply.sh to detached worktrees wt-bench-before and wt-bench-after, uncommitted) times begin + lay 27 + has_faces + flood + mesh at level 0 over the same 1014 chunk neighbourhoods around the surface of seed 5 with shipped content, every chunk generated before the clock. Both sides do identical work (sanity run, R=1: 54 jobs, 47 with faces, 16204 quads on each side), so the job mix is out of it. bench-run.sh runs one under its stamp and the same quiet rule.
 - The bench is now the world scenario `mesh_job::bench` (server/tests/world.rs), shipped in the bundle's world-test and run through `mise run deploy <unit> world --ignored --exact mesh_job::bench` (scripts/world.sh): the one run that ships an optimised test binary, which waits for a quiet target and voids by the rule, so no run was added to bundle-run.sh. It mirrors `workers::mesh_chunk`: chunks laid from slots at the palette's width; 1014 neighbourhoods (13 x 13 columns, 3 chunks below the surface's to 2 above, seed 5, the base set), one warm pass, then 4 timed. A local sanity run (rob1, loaded, not a measurement): 888 with faces, 314774 quads, 8.8 s.
+- Criterion 1, not met as worded: 71682af (and 758f269) carry a deploy.sh that takes no lock on the target and a stamp without the power line; only today's deploy (D-ZPKOLVF6FK4D3ZIK, D-I3IQ65MTM54VNXKW) may run there, and it builds the checkout it is in, so the commit before slice/content cannot be timed on the reference machine without porting its code onto today's scripts. Its rob1 numbers stay as above, all void.
+- Criterion 2, the isolating A/B on the reference machine (britkab2, i5-8250U, 8 threads), 5 interleaved rounds through `mise run deploy U-YRRAF6LJFHLD6BRD world --ignored --exact mesh_job::bench`, every run exit 0 and counted (none void): main = b29b67a9 (MorkBlock 3 bytes, the table read at stride 3), padded = the same with MorkBlock padded to 4 bytes (bundle b29b67a96c-4f70c519, uncommitted, in /home/agent1/scratch/mork/U-YRRAF6LJFHLD6BRD/wt-padded). Both sides 1014 jobs a pass, 888 with faces, 314774 quads.
+  - main all p50 963 / 964 / 963 / 963 / 964 us, p99 1283-1292, mean 887-888; with faces p50 987-988; empty p50 373.
+  - padded all p50 980 / 982 / 982 / 982 / 982 us, p99 1287-1291, mean 900-901; with faces p50 1005-1007; empty p50 397.
+  - Conditions on every stamp: governor powersave, power profile balanced, on AC, others 0.0-0.1 % during the run, the target's lock held exclusively. Logs: /home/agent1/scratch/mork/U-YRRAF6LJFHLD6BRD/bench-ref/r-<side>-<round>/ (series deploy-series.sh, log deploy-series-r.log); a trial round t-* read the same.
+  - Reading: run-to-run spread is about 1 us (0.1 %) on each side; padding to 4 bytes is 1.9 % slower overall and 6 % on the empty jobs, which are almost all lay. The 3-byte stride is not a cost, so the light table's stride, the one hot-path change the review found, does not explain a 10 % gap; the job mix and load do (the counts and p50s above: 43845 vs 39493 jobs for one build, p50 520 vs 608 us with load alone).
+- Criterion 3: no regression of the mesh job's code was found, so there is nothing to fix; the padded variant stays a throwaway. CI 48255977692 green on b29b67a9.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,9 +62,12 @@ The bench A/B on the reference machine, 5 interleaved rounds of `mise run deploy
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] learning: a frame run's mesh-job count is not fixed by the build and the content: remeshes follow the order chunks arrive in, which load moves (43845 vs 39493 jobs for one build), so a mesh-job p50 compares only beside its counted, and a code-cost question needs a fixed job set
-- [ ] process: a measured run that waits for a quiet host while holding `flock -x` queues every `flock -s` build behind it for up to the hour (scripts/test.sh does the same by design); on a host loaded by another project that wait never ends and blocks everyone. Waiting for quiet before taking the lock, then checking again under it, would let builds through
+- [ ] learning: a code-cost question about the mesh job is asked of `mesh_job::bench` (server/tests/world.rs) on the reference machine, not of a frame run's mesh-job p50: its fixed 1014 neighbourhoods repeat within 0.1 % from run to run there, where a frame run's job count and p50 move with load
+- [ ] learning: a commit older than today's deploy cannot be measured on the reference machine: its own deploy takes no lock there, and today's builds only the checkout it is in, so a before/after A/B there is made of variants of today's code
+- [ ] perf: done: the mesh job's fixed-workload bench, shipped in the world scenarios, and an A/B on the reference machine showing MorkBlock's 3-byte stride costs nothing (padding to 4 bytes is 1.9 % slower); not done: the commit before slice/content timed on the reference machine, and the frame series; gaps: none open in the mesh job's code, the frame run's mesh-job p50 stays a figure that load and job mix move (learning above)
 
 ## Log
 - 2026-12-08 initialized
 - 2026-12-08 phase initialize → execute
 - 2026-12-09 measured series stopped at the lead's request for outside load: another project's sessions held rob1 at load about 18, and run.sh had held `flock -x` over 40 minutes waiting for a quiet host, queueing others' builds; the lock is not taken again until the lead says rob1 is quiet
+- 2026-12-09 bench A/B on the reference machine: 5 rounds each side, all counted; criterion 1 held for the owner
