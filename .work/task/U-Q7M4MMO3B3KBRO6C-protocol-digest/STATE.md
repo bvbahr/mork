@@ -42,7 +42,7 @@ PROTOCOL_VERSION is bumped by hand. Its 3 collisions between branches all merged
 
 
 ## Next
-CI on the branch; then the lead's review and merge.
+the lead's review and merge; the Harvest lines are the lead's
 
 ## Evidence
 - **Two builds whose wire differs refuse each other, with no number to bump.** `PROTOCOL_DIGEST`
@@ -64,7 +64,8 @@ CI on the branch; then the lead's review and merge.
   (`Decline::ProtocolDigest`, `MorkDecline_ProtocolDigest`, content key `protocol_digest`, UI name
   `protocol-digest`). Records that name it are the lead's: Harvest. Closed units' docs (shared-world
   milestone, avatar slice) keep it as history.
-- **CI green:** pending.
+- **CI green:** run 48229192916 on 9a4d094 (linux check and test, windows), both jobs green. The
+  first run (48228526254, on 7591a8e) failed on three clippy findings, fixed in 9a4d094.
 
 ## Harvest
 - [ ] decision: The wire's identity is PROTOCOL_DIGEST, a u64 FNV-1a the compiler folds from the source that lays the messages out (core/src/protocol.rs, world/codec.rs, world/hash.rs, world/sky.rs; comments, tests, everything but carriage returns), backed by a golden pin of every message's encoding in protocol.rs, so a layout change made elsewhere is re-pinned there and moves it; nobody assigns it. Why: a counter is a guess about merge order (L-QX5IJODVWULNBLJC), and the wire has no generated artefact to checksum as the C API has (D-MCHY5XMDLE43RFHO); comparing build ids would reverse D-SD7M4DRPYS7VCG7N; a stamped value would be 0 in every plain-cargo build and fail open. Cost: builds whose four files differ in a comment refuse each other. refs: core/src/protocol.rs#PROTOCOL_DIGEST, core/src/protocol.rs#source_digest, core/src/announcement.rs#protocol_disagreement. (task/protocol-digest, U-Q7M4MMO3B3KBRO6C; DESIGN.md)
