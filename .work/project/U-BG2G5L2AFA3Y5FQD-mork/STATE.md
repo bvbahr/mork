@@ -186,3 +186,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 13 at 716cdd2 applied (report review-overarching-2026-12-09h.md); one owner call on drive-calls/2026-12-09-overarching-13.ask.json; the judged suite is now mise run test --measured, run bare, once quiet-before-lock lands
 - 2026-12-09 drive: quiet-before-lock merged and closed; merge 3 of 3 since review 13 (at 716cdd2), so review 14 is due. The judged suite is now mise run test --measured, run bare.
 - 2026-12-09 drive: player-folder merged and closed; merge 1 of 3 since review 14 (at 73f370a)
+- 2026-12-09 drive: xwayland-composited merged and closed; merge 2 of 3 since review 14. rob1's root filled (87G of stale build outputs); the lead removed those of deleted checkouts not listed by any clone (24G freed)
