@@ -11,11 +11,11 @@ use std::ffi::OsString;
 use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::placing::{self, Partial};
 use mork_core::content::{
     ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, DollsContent, ServerContent,
     StartFailureContent, UiContent, ViewContent, WorldContent,
 };
+use mork_core::placing::{self, Partial};
 
 /// Marks a folder as this tool's output, which is the only kind it replaces.
 const MARKER: &str = ".mork-content";
