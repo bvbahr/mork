@@ -64,7 +64,7 @@ Review and integrate; the owner's call on the gate (Harvest).
   MorkResult_DigestMismatch from mork_core_check_digest, which it calls first."; regenerated through
   scripts/header.sh (run locally, and by every build in CI).
 - CI: runs 48209558996 (a3ef596) and 48213529791 (52252a2) green before the review's fixes; the run on
-  the tip is below. linux: check, test, pinned assets, scenarios run. windows: built, not run (CI only
+  run 48216929329 on 00cbf14, after them, green too. linux: check, test, pinned assets, scenarios run. windows: built, not run (CI only
   cross-builds; client-test.sh windows runs only under MORK_WINE=1).
 
 ## Harvest
