@@ -18,51 +18,38 @@ static bool core_failed(MorkResult result, const char *what)
     return true;
 }
 
-bool actors_scene_possible(const Options *options)
+bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir)
 {
-    if (!actors_render_supported()) {
-        printf("actors: left out, as this graphics backend has no actor shaders yet\n");
+    *assets_dir = nullptr;
+    bool there = is_directory(options->assets_dir);
+    if (options->assets_given && !there) {
+        fprintf(stderr, "--assets %s is no folder of unpacked assets (mork-assets unpack makes one)\n",
+                options->assets_dir);
         return false;
     }
-    if (!is_directory(options->assets_dir)) {
+    if (!wanted) {
+        return true;
+    }
+    if (!world) {
+        printf("actors: left out, as they stand in the world, which this client does not draw\n");
+    } else if (!actors_render_supported()) {
+        printf("actors: left out, as this graphics backend has no actor shaders yet\n");
+    } else if (!there) {
         printf("actors: left out, as there are no unpacked assets at %s (mork-assets unpack makes them)\n",
                options->assets_dir);
-        return false;
+    } else {
+        *assets_dir = options->assets_dir;
     }
     return true;
 }
 
-bool actors_scene_load(ActorsScene *scene, MorkCore *core, const Options *options, uint32_t count,
-                       uint32_t kind, uint32_t remotes, const MorkViewSettings *view)
+bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
+                       const MorkViewSettings *view)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
     scene->capacity = count + remotes;
     scene->lit_as = view;
-    char why[REASON_CAPACITY] = "";
-    MorkFootprint footprint = {};
-    uint64_t sizing_ns = now_ns();
-    if (mork_core_content_footprint(options->content_dir, options->assets_dir, &footprint, why, sizeof why)
-        != MorkResult_Ok) {
-        fprintf(stderr, "actors: the content is unusable: %s\n", why);
-        return false;
-    }
-    report_mark("content-footprint", sizing_ns);
-    scene->content_block = block_alloc(footprint.bytes, footprint.alignment);
-    if (scene->content_block == nullptr) {
-        fprintf(stderr, "actors: no memory for the content block\n");
-        return false;
-    }
-    uint64_t loading_ns = now_ns();
-    if (mork_core_content_load(core, scene->content_block, footprint.bytes, options->content_dir,
-                               options->assets_dir, why, sizeof why)
-        != MorkResult_Ok) {
-        fprintf(stderr, "actors: the kinds did not load: %s\n", why);
-        return false;
-    }
-    report_mark("content-load", loading_ns);
-    scene->content_bytes = footprint.bytes;
-    report_block_frozen("content", scene->content_bytes);
     return crowd_alloc(&scene->crowd, count, kind);
 }
 
@@ -127,9 +114,5 @@ void actors_scene_release(ActorsScene *scene)
 {
     actors_render_shutdown(&scene->renderer);
     crowd_free(&scene->crowd);
-    if (scene->content_block != nullptr) {
-        block_free(scene->content_block);
-        report_block_freed(scene->content_bytes);
-    }
     memset(scene, 0, sizeof *scene);
 }

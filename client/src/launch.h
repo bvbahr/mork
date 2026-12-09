@@ -60,8 +60,10 @@ typedef struct Options {
        play a pitched player with it. Without `pitch_given` it tells the server nothing. */
     float pitch_turns;
     bool pitch_given;
-    /* The unpacked skelly-assets the actors are loaded from. */
+    /* The unpacked skelly-assets the actors are loaded from: --assets, which must then exist, else
+       the default beside the client, without which it plays with no actors (`assets_given`). */
     const char *assets_dir;
+    bool assets_given;
     /* Actors the session holds and the windowed client draws, when given, in place of the content's. */
     uint32_t actors;
     bool actors_given;
@@ -88,6 +90,11 @@ typedef struct Host {
     void *block;
     uint64_t block_bytes;
     MorkCore *core;
+    /* The content block, once host_load_content has filled it, and the content the core holds in
+       it (mork_core_content), borrowed until the core is shut down. */
+    void *content_block;
+    uint64_t content_bytes;
+    const MorkContent *content;
 } Host;
 
 /* Why host_open did not start the core, as data: the player's words for it are the content's
@@ -103,7 +110,12 @@ typedef struct HostFailure {
 /* Starts the core. False, after saying why on stderr, in the core's words when it gave any, and
    which failure it was in `failure`, when it did not start. */
 bool host_open(Host *host, const Options *options, const MorkSettings *settings, HostFailure *failure);
-/* Stops the core and frees its block. Safe on a host that did not open. False when the core did
+/* Loads the client's content from its --content folder into a content block of its own, with the
+   actor kinds from the unpacked assets in `assets_dir`, or none when it is nullptr, before the core
+   connects: the core judges a server, and holds a session's world, by it. False, after saying why
+   on stderr, when the content or the core gives an error. */
+bool host_load_content(Host *host, const Options *options, const char *assets_dir);
+/* Stops the core and frees its blocks. Safe on a host that did not open. False when the core did
    not stop: it may still run on every block it was given, so none of them may be freed. */
 bool host_close(Host *host);
 

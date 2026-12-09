@@ -204,7 +204,7 @@ static sg_buffer make_staging(size_t bytes, const char *label)
     });
 }
 
-static TerrainLight light_of(const MorkViewSettings *view)
+static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *content)
 {
     float max_light = (float)view->max_light;
     TerrainLight light = {
@@ -213,7 +213,7 @@ static TerrainLight light_of(const MorkViewSettings *view)
         .curve = { view->light_falloff, view->light_floor, view->light_occluded, max_light },
     };
     memcpy(light.faces, view->light_faces, sizeof view->light_faces);
-    memcpy(light.colours, view->block_colours, sizeof view->block_colours);
+    memcpy(light.colours, content->block_colours, sizeof content->block_colours);
     return light;
 }
 
@@ -222,11 +222,12 @@ bool terrain_supported(void)
     return sg_query_backend() == SG_BACKEND_GLCORE && sg_query_features().compute;
 }
 
-bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view)
+bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view,
+                  const MorkContent *content)
 {
     memset(renderer, 0, sizeof *renderer);
     renderer->page_count = page_count;
-    renderer->light = light_of(view);
+    renderer->light = light_of(view, content);
     size_t quad_bytes = (size_t)page_count * PAGE_BYTES;
     uint64_t limit = storage_block_limit();
     if (quad_bytes > limit) {

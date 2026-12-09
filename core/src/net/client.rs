@@ -41,9 +41,6 @@ const ANSWERS_AHEAD: usize = 4;
 pub struct Link {
     pub counters: Arc<LinkCounters>,
     pub conditions: Option<LinkConditions>,
-    /// What this client's content is, for the client to hold what the server announces against.
-    /// The versions it speaks are the core's own, not the caller's to say.
-    pub local: MorkContentIdentity,
     /// The player's key, which every server is shown.
     pub player: Arc<Credential>,
     /// The servers the player trusts.
@@ -55,7 +52,9 @@ pub struct Link {
 pub async fn drive(shared: &'static Shared, link: Link) {
     loop {
         let outcome = match shared.next_command().await {
-            Command::Connect(address) => session(shared, &link, address).await,
+            // Read once, here: the held content may be released once the view shows the command
+            // taken, so the session holds its own copy, not the borrow.
+            Command::Connect { address, local } => session(shared, &link, address, *local).await,
             Command::Forget(address) => forget(shared, &link, address).await,
             _ => continue,
         };
@@ -81,7 +80,6 @@ pub async fn hello_with_digest(address: SocketAddr, protocol_digest: u64) -> Res
         &Link {
             counters: Arc::default(),
             conditions: None,
-            local: MorkContentIdentity::default(),
             player: Arc::new(Credential::generate()),
             pins: Arc::new(Pins::at(std::path::PathBuf::new())),
         },
@@ -156,13 +154,20 @@ enum Joining {
     Unknown(Fingerprint),
 }
 
-async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
+/// A session with the server at `address`, from the join on, the server's announcement held
+/// against `local`.
+async fn session(
+    shared: &'static Shared,
+    link: &Link,
+    address: SocketAddr,
+    local: MorkContentIdentity,
+) -> Result<(), Failure> {
     let joined = loop {
         // A server may never answer a join; the client may give it up meanwhile, which drops the
         // join and its connection. No command but that one is taken while joining.
         let joining = select! {
             biased;
-            joining = join(shared, link, address) => joining?,
+            joining = join(shared, link, address, local) => joining?,
             () = disconnect_asked(shared) => {
                 shared.emit(Event::Closed).await;
                 return Ok(());
@@ -215,7 +220,12 @@ async fn trust_answered(shared: &Shared) -> Option<bool> {
 
 /// Connects, judges the key the server proved it holds against the player's pins, and only then
 /// says hello and joins.
-async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<Joining, Failure> {
+async fn join(
+    shared: &'static Shared,
+    link: &Link,
+    address: SocketAddr,
+    local: MorkContentIdentity,
+) -> Result<Joining, Failure> {
     let endpoint = open_endpoint(link, address)?;
     let connection = endpoint
         .connect(address, SERVER_NAME)
@@ -247,7 +257,7 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
     match Message::decode(&scratch) {
         Some(Message::Announce { announcement }) => {
             shared.announce(announcement);
-            if let Some(reason) = MorkAnnouncement::of_this_core(link.local).disagreement(&announcement) {
+            if let Some(reason) = MorkAnnouncement::of_this_core(local).disagreement(&announcement) {
                 leave(&connection, &mut send, &Message::Declined { reason }, &mut scratch).await;
                 shared.emit(Event::Declined(reason)).await;
                 return Ok(Joining::Over);
@@ -424,7 +434,7 @@ async fn serve(
                 Command::Input { seq, tick, input, build } => {
                     write_message(inputs, &Message::Input { seq, tick, input, build }, scratch).await?;
                 }
-                Command::Connect(_) | Command::Trust(_) | Command::Forget(_) => {}
+                Command::Connect { .. } | Command::Trust(_) | Command::Forget(_) => {}
             }
         }
     }

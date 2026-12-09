@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The windowed client's visit on the base set without unpacked assets, under a virtual X
 # server: `window-smoke.sh`. Content that asks for actors must not make the assets a requirement of
-# every client; one that has none leaves the actors out, says so, and visits as before. The camera
+# every client; one given no --assets, with no default folder, leaves the actors out, says so, and
+# visits as before, while one whose --assets names no folder does not start. The camera
 # flies content's viewpoints once the short session has ended, and each viewpoint's shot checks
 # that the terrain drawn was culled for that viewpoint's camera: culling must not stop with the
 # session. A scenario's camera flies them and never sees from the player's eyes, which only a run
@@ -25,10 +26,17 @@ log=$run_dir/window-smoke-client.log
 rm -rf -- "$run_dir/window-smoke-viewpoints"
 viewpoints=$run_dir/window-smoke-viewpoints
 mkdir -p "$viewpoints"
+# A folder given is held to: one that is not there fails the start, before any connect.
+given_log=$run_dir/window-smoke-given-client.log
 status=0
-# The later --assets is the one the client takes, over the unpacked asset packs window_client names.
-MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 --shot "$run_dir/window-smoke.png" --viewpoint-shots "$viewpoints" \
-    --content "$short_view_distance" --assets "$run_dir/no-assets" "$address" || status=$?
+MORK_DISPLAY="" window_client "$given_log" 60 --ticks 10 --assets "$run_dir/no-assets" "$address" || status=$?
+[ "$status" -ne 0 ] || { echo "FAIL: the window client started with --assets naming no folder:" >&2; cat "$given_log" >&2; exit 1; }
+grep -q -- '^--assets .* is no folder of unpacked assets' "$given_log" \
+    || { echo "FAIL: the window client did not say its --assets names no folder:" >&2; cat "$given_log" >&2; exit 1; }
+# None given, and no default folder.
+status=0
+window_no_assets=yes MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 --shot "$run_dir/window-smoke.png" \
+    --viewpoint-shots "$viewpoints" --content "$short_view_distance" "$address" || status=$?
 [ "$status" -eq 0 ] || { echo "FAIL: the window client without assets failed:" >&2; cat "$log" >&2; exit 1; }
 grep -q '^actors: left out, as there are no unpacked assets' "$log" \
     || { echo "FAIL: the window client did not say it left the actors out:" >&2; cat "$log" >&2; exit 1; }

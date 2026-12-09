@@ -10,7 +10,6 @@ use super::{
     ClientContent, ContentError, DeclineContent, Local, ServerContent, SharedContent, StartFailureContent, UiContent,
     ViewContent,
 };
-use crate::world::block::MorkBlockId;
 
 impl PeerLoad for ServerLocal {}
 
@@ -49,34 +48,25 @@ impl ServerLocal {
 }
 
 /// The client's local content but its UI: it holds the `ClientContent`, `ViewContent`,
-/// `DeclineContent` and `StartFailureContent` files, and the client's references resolved against
-/// the shared content.
+/// `DeclineContent` and `StartFailureContent` files. It needs no shared content, as the client
+/// reads its settings before it holds any: the shared content it runs with, which may be a
+/// server's, is held to it when that is loaded (`ClientContent::resolve`).
 #[derive(Debug)]
 pub struct ClientLocal {
     pub client: ClientContent,
     pub view: ViewContent,
     pub declines: DeclineContent,
     pub start_failures: StartFailureContent,
-    /// The block the player places (`ClientContent::place_block`).
-    pub place_block: MorkBlockId,
-    /// The kind the client's crowd is, `None` for a mix (`ClientContent::actor_kind`).
-    pub actor_kind: Option<u8>,
 }
 
 impl ClientLocal {
-    /// Loads the client's local files from `folder` and holds them to `shared`: the block the player
-    /// places is a placeable block of it, and the crowd's kind one of its kinds.
-    pub fn load(folder: &Path, shared: &SharedContent) -> Result<Self, ContentError> {
-        let client = ClientContent::load(folder)?;
-        let place_block = client.place_block(shared.blocks()).map_err(|why| broken(folder, &why))?;
-        let actor_kind = client.actor_kind(shared.actors()).map_err(|why| broken(folder, &why))?;
+    /// Loads the client's local files from `folder`.
+    pub fn load(folder: &Path) -> Result<Self, ContentError> {
         Ok(Self {
-            client,
+            client: ClientContent::load(folder)?,
             view: ViewContent::load(folder)?,
             declines: DeclineContent::load(folder)?,
             start_failures: StartFailureContent::load(folder)?,
-            place_block,
-            actor_kind,
         })
     }
 }
@@ -100,12 +90,14 @@ impl ClientUi {
 }
 
 /// Whether the compiled set in `folder` is content both peers can run: the shared content through
-/// the one load, each side's local files against it, and the one rule between two local files of
-/// one set, that a client keeps no more chunks than its server lets it follow.
+/// the one load, each side's local files against it (the client's references resolved in it), and
+/// the one rule between two local files of one set, that a client keeps no more chunks than its
+/// server lets it follow.
 pub fn validate_folder(folder: &Path) -> Result<(), ContentError> {
     let shared = SharedContent::load(folder)?;
     let server = ServerLocal::load(folder, &shared)?;
-    let client = ClientLocal::load(folder, &shared)?;
+    let client = ClientLocal::load(folder)?;
+    client.client.resolve(&shared).map_err(|why| broken(folder, &why))?;
     ClientUi::load(folder)?;
     client.client.world.validate_against_server(&server.server.world).map_err(|why| broken(folder, &why))
 }

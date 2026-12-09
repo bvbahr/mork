@@ -115,7 +115,7 @@ const UNSIGNED_SHORT: u32 = 5123;
 const UNSIGNED_INT: u32 = 5125;
 
 fn fail<T>(message: impl Into<String>) -> Result<T, LoadError> {
-    Err(LoadError(format!("glb: {}", message.into())))
+    Err(LoadError::Broken(format!("glb: {}", message.into())))
 }
 
 fn le_u32(bytes: &[u8], at: usize) -> Result<u32, LoadError> {
@@ -232,7 +232,7 @@ impl<'a> Mesh<'a> {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a whole, non-negative index below the bone count
     pub fn from_glb(arena: &Arena<'a>, bytes: &[u8]) -> Result<Self, LoadError> {
         let (json, bin) = chunks(bytes)?;
-        let gltf: Gltf = serde_json::from_slice(json).map_err(|e| LoadError(format!("glb json: {e}")))?;
+        let gltf: Gltf = serde_json::from_slice(json).map_err(|e| LoadError::Broken(format!("glb json: {e}")))?;
         let [mesh] = &gltf.meshes[..] else { return fail("needs exactly one mesh") };
         let [primitive] = &mesh.primitives[..] else { return fail("needs exactly one primitive") };
         if primitive.mode != TRIANGLES {
@@ -359,7 +359,7 @@ impl Thing {
     /// the one a bind seats.
     pub fn from_glb(bytes: &[u8]) -> Result<Self, LoadError> {
         let (json, bin) = chunks(bytes)?;
-        let gltf: ThingGltf = serde_json::from_slice(json).map_err(|e| LoadError(format!("glb json: {e}")))?;
+        let gltf: ThingGltf = serde_json::from_slice(json).map_err(|e| LoadError::Broken(format!("glb json: {e}")))?;
         let colors = gltf
             .materials
             .iter()
@@ -427,7 +427,8 @@ impl ThingNode {
         if let Some(at) = normals.iter().position(|n| n.iter().all(|c| *c == 0.0) || n.iter().any(|c| !c.is_finite())) {
             return fail(format!("node {name}'s normal {at} has no direction"));
         }
-        let first = u32::try_from(self.positions.len()).map_err(|_| LoadError("glb: too many vertices".into()))?;
+        let first =
+            u32::try_from(self.positions.len()).map_err(|_| LoadError::Broken("glb: too many vertices".into()))?;
         let indices = triangle_indices(store, bin, primitive.indices, positions.len())?;
         self.indices.extend(indices.into_iter().map(|index| first + index));
         self.colors.extend(std::iter::repeat_n(color, positions.len()));

@@ -17,7 +17,7 @@ use crate::world::block::MorkBlockTable;
 use crate::world::worldgen::MorkWorldgen;
 
 /// The most bytes a payload holds: a bound of the mechanism, the base set's few kilobytes with room
-/// for content that names every block and actor kind it may (`MORK_BLOCK_KINDS`, `MAX_ACTOR_KINDS`),
+/// for content that names every block and actor kind it may (`MORK_BLOCK_KINDS`, `MORK_MAX_ACTOR_KINDS`),
 /// each kind a doll. A test holds the base set under a quarter of it.
 pub const MAX_SHARED_CONTENT_BYTES: usize = 256 * 1024;
 

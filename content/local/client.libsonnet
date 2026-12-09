@@ -24,5 +24,7 @@ local ids = import '../packs.libsonnet';
     "held_checks": 4096,
     "mesh_checks": 512,
     "retries": 256
-  }
+  },
+  // Room past the base content's block for a server's content with more and larger kinds.
+  "content_block_budget_kib": 65536
 }

@@ -6,7 +6,7 @@ use super::rig::LoadError;
 
 /// An error about the file at `path`.
 pub fn at(path: &Path, why: impl std::fmt::Display) -> LoadError {
-    LoadError(format!("{}: {why}", path.display()))
+    LoadError::Broken(format!("{}: {why}", path.display()))
 }
 
 pub fn bytes(path: &Path) -> Result<Vec<u8>, LoadError> {

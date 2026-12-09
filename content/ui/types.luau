@@ -14,7 +14,7 @@
 -- judged while the player's known servers file cannot be read or written ("known-servers-unusable"),
 -- and no key forgotten. Before any of it, the game may not start ("not-started").
 export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "not-started" | "playing"
-export type Decline = "protocol-digest" | "worldgen-version" | "structural-content" | "full-content" | "server-full"
+export type Decline = "protocol-digest" | "worldgen-version" | "structural-content" | "full-content" | "server-full" | "asset-pack-missing" | "content-unusable"
 -- Why the game did not start: the player's key cannot be used, there was no memory for the game's
 -- engine, the engine gave an error for what the content asks of it, or it did not start for
 -- another reason.

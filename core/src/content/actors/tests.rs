@@ -39,10 +39,10 @@ fn actor_kinds_are_keyed_with_models_of_an_asset_pack_and_numbered_by_key() {
     }
     let bare = [("t:player", "p/shambler"), ("bogling", "p/bogling")];
     assert!(actors(&bare).is_err(), "a key names its content pack");
-    let keys: Vec<_> = (0..MAX_ACTOR_KINDS).map(|n| format!("t:k{n}")).collect();
+    let keys: Vec<_> = (0..MORK_MAX_ACTOR_KINDS).map(|n| format!("t:k{n}")).collect();
     let many: Vec<_> = keys.iter().map(|key| (key.as_str(), "p/x")).chain([("t:player", "p/x")]).collect();
-    let past = MAX_ACTOR_KINDS + 1;
-    assert_eq!(actors(&many), Err(format!("kinds {past} is outside 1..={MAX_ACTOR_KINDS}")));
+    let past = MORK_MAX_ACTOR_KINDS + 1;
+    assert_eq!(actors(&many), Err(format!("kinds {past} is outside 1..={MORK_MAX_ACTOR_KINDS}")));
 }
 
 #[test]
