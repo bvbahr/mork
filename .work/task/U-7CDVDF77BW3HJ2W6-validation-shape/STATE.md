@@ -41,7 +41,7 @@ D-P47MGYQK4IQPVQZO gives content validation one shape, and task/validate-one-way
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The Fable review's fixes (list lengths through between, the server's keyed tick check, named_text! pinned to the JSON keys, MIN_/MAX_ bounds in view.rs, the manifest's sentence for a missing asset pack) are in; wait on their CI run, then the lead merges.
+The Fable review's fixes (list lengths through between, the server's keyed tick check, named_text! pinned to the JSON keys, MIN_/MAX_ bounds in view.rs, the manifest's sentence for a missing asset pack) are in and CI is green; the lead merges.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,7 +49,7 @@ The Fable review's fixes (list lengths through between, the server's keyed tick 
 - Names: `ActorsContent::validate_against_tick` and `validate_against_assets` name the actor key (`actor kind <key>: …`); tools/content/src/lib.rs calls them in place of the habitus table and its own model check, and server/src/main.rs checks the tick by key once the actors load. A missing asset pack reads as the manifest's does (`… is in asset pack <p>, which the assets do not list`). `HabitusTable::validate_against_tick` stays for the options `Server::start` is handed, which hold no keys. Player texts: `DeclineContent::named_text` and `StartFailureContent::named_text` give each field's name through `named_text!`, which takes it from the field itself (`stringify!`, the structs take no serde rename), beside `text()`, so the error says `the text for server_full`.
 - Tests assert the returned message or its leading names: ui (`look.text_px`, script path), assets, view (`camera.near_m`, `fov_y_degrees`, `actor_light.*`, viewpoint name), worldgen (`shape.storey`, `shape.door_height`, `shape.cave_skin`, `wall_kinds`), actors (key on habitus, tick and assets), list lengths (one message per site), declines and start failures (field names, and a JSON object keyed by them parses, so each name is the file's key), tools/content's actors test (whole message with the key).
 - Locally, targeted: `cargo test -p mork-core --lib content::` 38 passed, `worldgen` 4 passed, `cargo test -p mork-content` all passed, server's `options_the_content_s_own_checks_refuse_start_nothing` passed.
-- CI green: run 48235048212 on f862a2e0 (linux check and test, windows).
+- CI green: run 48235048212 on f862a2e0 (linux check and test, windows); after the review's fixes and origin/main merged, run 48236878690 on 19b2f3f4 green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
