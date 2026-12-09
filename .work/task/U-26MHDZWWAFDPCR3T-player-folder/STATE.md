@@ -78,7 +78,7 @@ clients has the problem.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on task/player-folder, and client-test.sh's APPDATA scenario on wine (CI's windows job only cross-builds).
+The lead's review and merge (beside task/timing-names' C API call).
 
 ## Approach
 - `core/src/folders.rs` holds the rule: `player_folder` and `cache_folder`, over one `absolute` that is the XDG
@@ -91,6 +91,17 @@ CI on task/player-folder, and client-test.sh's APPDATA scenario on wine (CI's wi
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The core finds the folder, the client asks (545348f5): `core/src/folders.rs#player_folder`, answered by
+  `capi/src/ffi.rs#mork_core_player_folder`; `capi/tests/c_api.rs#the_player_folder_crosses_whole_or_not_at_all`
+  (null and short out are BadArgument and write nothing). platform.c has no getenv or GetEnvironmentVariableW left;
+  `client/src/launch.c#options_parse` asks the core.
+- One XDG rule: `core/src/folders.rs#absolute` serves `player_folder` and `cache_folder`, which
+  `tools/assets/src/cache.rs#default_root` uses; `folders::tests::a_relative_or_empty_folder_is_ignored` holds it
+  for both.
+- Wine: `client-test.sh windows` at 545348f5 on rob1, all eight scenarios ok, "ok: APPDATA named in more than ASCII"
+  among them (/tmp/claude-1001/s/201058435993/scratchpad/U-26MHDZWWAFDPCR3T-wine.log). Run with WINEDEBUG=-all:
+  this host's wine wrapper prints a wine32 hint otherwise, which fails the digest scenario's exact-output check.
+- CI run 48233198027 at 545348f5: linux (check and test) and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -105,6 +116,9 @@ CI on task/player-folder, and client-test.sh's APPDATA scenario on wine (CI's wi
   (mork_core_player_folder)".
 - [ ] decision: amend D-GFA2WEPZTFD5MWA7: refs gain core/src/folders.rs; its Consequences' "the player folder and
   the XDG rule move to the core (backlog)" is done for those two (the timing names remain task/timing-names').
+- [ ] learning: Debian's /usr/bin/wine prints a wine32 hint on stderr unless WINEDEBUG holds -all, which breaks
+  client-test.sh's check that another digest's client says one line only; run it with WINEDEBUG=-all on a host
+  without wine32.
 - [ ] perf: no performance surface: one environment read per launch, before the core starts.
 
 ## Log
