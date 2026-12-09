@@ -43,8 +43,7 @@ Each checkout builds into its own folder under MORK_BUILD, named by a hash of it
 
 
 ## Next
-CI on the branch; then the lead's review. Before the first `--remove` on rob1, the second clone (mork2) must have run a
-script with this change, or its main checkout's output (6a06bd3cec67) reads as dead (Evidence, dry run).
+Lead's review. Before the first --remove on rob1, mork2 must have run a script with this change, or its main checkout's output (6a06bd3cec67) reads as dead
 
 ## Evidence
 - Criterion 1 (lists, --remove removes exactly those): `scripts/prune-builds.sh`, `mise-tasks/prune-builds`;
@@ -61,13 +60,14 @@ script with this change, or its main checkout's output (6a06bd3cec67) reads as d
 - Criterion 5: local targeted run of prune-builds-test.sh passes in 1.4 s; negative controls, each mutation caught: no
   in-use check, prunable worktrees counted live, no symlinked-record match, no key-name filter, symbolic links followed,
   records ignored, removal on a dry run; in env.sh: record without the own-folder guard, record not put in place, an
-  11-digit key. CI: pending.
+  11-digit key. CI: below.
 - Criterion 6, dry run on rob1 (`mise run prune-builds`, 0.8 s): clone /home/agent1/devel/mork/.git, 21 worktrees; 14
   dead folders, 37G: 0380d116c6f9 753M, 08f5d263aaef 3.8G, 09e40fc5f7d5 1004M, 10c22c30a3a6 616K, 1976abacfb39 4.0G,
   37d96fe78e18 1.9G, 489aca8e6e07 4.7G, 6a06bd3cec67 2.9G, b9dd48c38e3f 3.5G, c5168826dc2c 6.4G, d805a1077c51 559M,
   db4833954864 4.8G, e4be0750d665 337M, ee1da845650c 2.6G, all without a record. Checked by hand against mork2's
   worktree metadata: 13 are worktrees whose folders are gone (prunable in mork2, so dead either way); 6a06bd3cec67 is
   mork2's main checkout, live, read as dead only because no mork2 checkout has recorded itself yet.
+- CI run 48240515435 on 65c479c1: green (linux check and test, windows)
 
 ## Harvest
 - [ ] backlog: B-TTBUOXWQ435L7A4S (Prune MORK_BUILD) overlaps this unit: its "folders of checkouts that are gone" part is done here; narrow it to the third-party store's unnamed keys, killed builds' `<key>.XXXXXX` folders and the folders O2 orphaned
