@@ -8,6 +8,7 @@ read_if:
 refs:
   - core/src/protocol.rs#PROTOCOL_DIGEST
   - core/src/protocol.rs#PROTOCOL_SOURCES
+  - core/src/world/hash.rs#source_digest
   - core/src/announcement.rs#protocol_disagreement
   - core/src/announcement.rs#is_well_formed
 ---
