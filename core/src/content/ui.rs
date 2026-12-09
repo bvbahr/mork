@@ -66,8 +66,9 @@ pub const OPAQUE_UI_BACKING_PERCENT: u32 = 100;
 
 /// How the client draws text, and what it draws around whatever the script draws, in pixels: the
 /// height of every text the client draws, the UI's and the window's alike, in its one font; the
-/// backing behind every text, the UI's windows and each line of the window's own text alike, its
-/// colour (sRGB) and how opaque it is; where a window the script did not place opens, and how far
+/// backing of the UI's windows and of each line of the window's own text, one colour (sRGB) at an
+/// opacity for each, as a window hides what is behind it and a line as little of the world as it
+/// can; where a window the script did not place opens, and how far
 /// each next one steps from it; the script's error, its margin from the screen's bottom left
 /// corner, the width it wraps at, and its colour (sRGB); and the height of a space node that names
 /// none.
@@ -76,7 +77,8 @@ pub const OPAQUE_UI_BACKING_PERCENT: u32 = 100;
 pub struct UiLookContent {
     pub text_px: u32,
     pub backing_colour: [u8; 3],
-    pub backing_opacity_percent: u32,
+    pub window_backing_opacity_percent: u32,
+    pub line_backing_opacity_percent: u32,
     pub first_window_px: u32,
     pub window_cascade_px: u32,
     pub error_margin_px: u32,
@@ -88,7 +90,8 @@ pub struct UiLookContent {
 impl UiLookContent {
     fn validate(&self) -> Result<(), String> {
         between("text_px", self.text_px, MIN_UI_TEXT_PX, MAX_UI_TEXT_PX)?;
-        between("backing_opacity_percent", self.backing_opacity_percent, 0, OPAQUE_UI_BACKING_PERCENT)?;
+        between("window_backing_opacity_percent", self.window_backing_opacity_percent, 0, OPAQUE_UI_BACKING_PERCENT)?;
+        between("line_backing_opacity_percent", self.line_backing_opacity_percent, 0, OPAQUE_UI_BACKING_PERCENT)?;
         between("first_window_px", self.first_window_px, 0, MAX_UI_LOOK_PX)?;
         between("window_cascade_px", self.window_cascade_px, 0, MAX_UI_LOOK_PX)?;
         between("error_margin_px", self.error_margin_px, 0, MAX_UI_LOOK_PX)?;
@@ -193,20 +196,19 @@ mod tests {
     }
 
     #[test]
-    fn the_backing_is_from_clear_to_opaque() {
+    fn a_backing_s_opacity_is_a_percentage() {
         let base = std::fs::read_to_string(base().join(UiContent::FILE)).expect("the base UI content");
-        let backed = |percent: u32| {
-            let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
-            values["look"]["backing_opacity_percent"] = percent.into();
-            UiContent::parse(&values.to_string())
-        };
-        assert!(backed(0).is_ok());
-        assert!(backed(OPAQUE_UI_BACKING_PERCENT).is_ok());
-        let past = OPAQUE_UI_BACKING_PERCENT + 1;
-        assert_eq!(
-            backed(past),
-            Err(format!("look.backing_opacity_percent {past} is outside 0..={OPAQUE_UI_BACKING_PERCENT}"))
-        );
+        for key in ["window_backing_opacity_percent", "line_backing_opacity_percent"] {
+            let backed = |percent: u32| {
+                let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
+                values["look"][key] = percent.into();
+                UiContent::parse(&values.to_string())
+            };
+            assert!(backed(0).is_ok());
+            assert!(backed(OPAQUE_UI_BACKING_PERCENT).is_ok());
+            let past = OPAQUE_UI_BACKING_PERCENT + 1;
+            assert_eq!(backed(past), Err(format!("look.{key} {past} is outside 0..={OPAQUE_UI_BACKING_PERCENT}")));
+        }
     }
 
     #[test]

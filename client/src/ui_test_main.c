@@ -18,6 +18,7 @@
 #include "core_digest.h"
 #include "mork_core.h"
 #include "platform.h"
+#include "screen_text.h"
 #include "test_check.h"
 #include "triple_buffer.h"
 #include "ui_host.h"
@@ -499,11 +500,37 @@ static UiRendered imgui_frame(const UiHostView *view)
     return rendered;
 }
 
-/* A frame of `text` alone, drawn as the window's text is. */
+/* A frame of `text` alone, as the window's own line of text. */
 static void imgui_text_frame(const char *text)
 {
     igNewFrame();
-    ImDrawList_AddText(igGetBackgroundDrawList(), (ImVec2){}, 0xffffffff, text);
+    ScreenText line = screen_text_begin(&base.look);
+    screen_text_line(&line, "%s", text);
+    igRender();
+    imgui_take_textures();
+}
+
+/* A line of the window's own text is drawn over the look's line backing, a rectangle laid down
+   before its glyphs, and the windows over the same colour at their own opacity. */
+static void test_screen_text_backing(void)
+{
+    const float *line = base.look.line_backing;
+    const float *window = base.look.window_backing;
+    ImVec4 window_bg = igGetStyle()->Colors[ImGuiCol_WindowBg];
+    check(window_bg.x == window[0] && window_bg.y == window[1] && window_bg.z == window[2] && window_bg.w == window[3],
+          "the windows' background is the look's window backing");
+    check(line[0] == window[0] && line[1] == window[1] && line[2] == window[2],
+          "a line's backing and a window's are one colour");
+    igNewFrame();
+    const ImVector_ImDrawVert *vertices = &igGetBackgroundDrawList()->VtxBuffer;
+    int before = vertices->Size;
+    ScreenText text = screen_text_begin(&base.look);
+    screen_text_line(&text, "%s", "ab");
+    /* An unrounded rectangle is 4 vertices, and so is each glyph. */
+    check(vertices->Size - before == 4 + 2 * 4, "a line of 2 glyphs is 4 vertices of backing and 8 of text, not %d",
+          vertices->Size - before);
+    ImU32 backed = igColorConvertFloat4ToU32((ImVec4){ line[0], line[1], line[2], line[3] });
+    check(vertices->Size > before && vertices->Data[before].col == backed, "a line's backing is the look's line backing");
     igRender();
     imgui_take_textures();
 }
@@ -966,6 +993,7 @@ int main(int argc, char **argv)
     for (int i = 3; i < argc; i++) {
         run_case(argv[i]);
     }
+    test_screen_text_backing();
     test_no_allocation_after_start();
     test_draw_heap_floor();
     char more[LINE_BYTES];

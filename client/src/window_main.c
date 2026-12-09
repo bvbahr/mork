@@ -172,7 +172,7 @@ static void draw_text(const MorkView *view)
 {
     static const float COMPLETE[3] = { 110 / 255.0f, 230 / 255.0f, 110 / 255.0f };
     static const float FAILED[3] = { 240 / 255.0f, 90 / 255.0f, 90 / 255.0f };
-    ScreenText text = screen_text_begin();
+    ScreenText text = screen_text_begin(&app.ui.look);
     screen_text_line(&text, "mork: C + sokol client, Rust core over QUIC");
     screen_text_gap(&text);
     screen_text_line(&text, "connection : %s", state_name(view->state));
