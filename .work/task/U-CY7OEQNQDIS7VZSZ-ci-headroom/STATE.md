@@ -55,12 +55,14 @@ Done on the branch, left in execute for the lead: review, merge, then finalize w
   What grew is stamp enforcement, 8-9 s to 11-13 s, as the void-rung, deploy-lock, evidence-runs and shot-display tasks added stamp ends and waits for quiet to it. The rust tests swing 67-77 s with the runner (446 tests then, 485 now) and the other counted steps hold at 13 s together, so the rust step's swing and stamp-test's growth together took the headroom.
 - stamp-test, traced locally (bash -x with timestamps): seven of its stamp ends besides the two real ones each ran top over half a second of its frames (`load`, stamp.sh), a little over half a second an end, and its waits for a quiet host took nine samples of 0.2 s each (eleven in main's form since measure-gate, counted by a stand-in for sleep). 317a7ead gives the seven a stand-in for top; ea6f0193 samples 0.05 s. Locally, on a host at load 7-20, 14.8 s became 9.1-9.5 s.
 - The rust tests, run locally at four threads (as CI's runner has) with per-test times: 89.6 s wall for about 350 s of test time, so the step is bound by the sum of its tests' times over four threads, not by one long test; the longest are the view distance walked (40 s), the two roof scenarios (31-33 s) and the eight-player scenarios (13-20 s), each paced by the server's ticks.
-- CI 48269860621 on ea6f0193 green: stamp enforcement 5 s, rust tests 71 s (485 run, 1 skipped), client linux 5, ui linux 1, client asan 4, ui asan 2; counted 88 s of 105, whole 135 s
-- CI 48271304006 on a4ba5a2d green, a slow runner: stamp enforcement 7 s, rust tests 78 s (485 run, 1 skipped; the slowest rust step of any run above), client linux 4, ui linux 1, client asan 5, ui asan 2, prune builds 1; counted 98 s of 105, whole 150 s.
+- After merging main (de54ae44: measure-gate and prune-proof, a larger stamp-test and one more Rust test), against main's 48271141945 (280b94c3, batch43): stamp enforcement 14 s, rust tests 76 s (486 run, 1 skipped), client linux 4, ui linux 1, client asan 5, ui asan 2; counted 102 s of 105, whole 142 s.
+- CI 48274027087 on 4ae2c0c5 (the merge) green, a slow runner: stamp enforcement 7 s, rust tests 77 s (486 run, 1 skipped), client linux 5, ui linux 1, client asan 5, ui asan 2; counted 97 s of 105, whole 142 s.
+- CI 48276196534 on 9721e7df green, a typical runner: stamp enforcement 5 s, rust tests 70 s (486 run, 1 skipped), client linux 4, ui linux 1, client asan 5, ui asan 2, prune builds 1; counted 88 s of 105, whole 130 s.
+- (Before the merge, 48269860621 on ea6f0193 read 88 s and 48271304006 on a4ba5a2d 98 s, rust 78 s.)
 - Against the criteria:
-  1. The table above: stamp enforcement grew (8 to 11-13 s); the rust tests swing with the runner; the rest held.
-  2. Both runs green; counted 88 s on a typical runner (rust 71 s, the table's median 71) and 98 s on the slowest rust step yet seen (78 s). Stamp enforcement went from 11-13 s to 5-7 s on CI. On a runner like the table's, the counted steps would read about 87-97 s, about 90 typically.
-  3. No test lost: 485 run and 1 skipped in both, as in 48265197965 on main; the same suite steps ran; stamp-test's cases are all still there, the seven ends reading a stand-in's frame of top where they read the machine's.
+  1. The table above: stamp enforcement grew (8 to 11-13 s, 14 s on main since measure-gate); the rust tests swing with the runner; the rest held.
+  2. Both runs green: 88 s on a typical runner (rust 70 s), 95 or under as re-scoped; 97 s on a slow one (rust 77 s), under the 105 s budget but over 95, as the pre-merge 98 s (rust 78 s) was. Stamp enforcement went from 14 s on main to 5-7 s: it gave back 7-9 s, the rust step's swing of 67-78 s takes the rest, and the Harvest's backlog line tracks it.
+  3. No test lost: 486 run and 1 skipped in both, as in main's 48271141945; the same suite steps ran; stamp-test's cases are all still there, the seven ends reading a stand-in's frame of top where they read the machine's.
   4. mise.toml is untouched: CI_TEST_BUDGET_SECONDS is 105.
 
 ## Harvest
@@ -70,9 +72,9 @@ Done on the branch, left in execute for the lead: review, merge, then finalize w
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: CI's rust tests step swings 67-78 s with the runner and is bound by the sum of its tests' times over the runner's four threads (about 350 s of tests, most paced by the server's ticks: the view distance walked 40 s, the two roof scenarios 31-33 s, the eight-player scenarios 13-20 s), so on the slowest runners the counted suite still reads about 98 s of 105 (task/ci-headroom, CI 48271304006); the next suite growth there needs cheaper tick-paced scenarios, or one that cannot fit moved to a named run as D-4DCUEZRCVRYPM5K4 allows.
+- [ ] backlog: CI's rust tests step swings 67-78 s with the runner and is bound by the sum of its tests' times over the runner's four threads (about 350 s of tests, most paced by the server's ticks: the view distance walked 40 s, the two roof scenarios 31-33 s, the eight-player scenarios 13-20 s), so on the slowest runners the counted suite still reads about 97-98 s of 105 (task/ci-headroom, CI 48274027087 and 48271304006); the next suite growth there needs cheaper tick-paced scenarios, or one that cannot fit moved to a named run as D-4DCUEZRCVRYPM5K4 allows.
 - [ ] learning: stamp.sh's `load` runs top over half a second of frames, a little over half a second a stamp begin or end (about 0.6 s each in stamp-test, locally and on CI), so a test of what a stamp end does reads a stand-in for top and keeps the machine's own load to the one real stamp it needs (scripts/stamp-test.sh, task/ci-headroom).
-- [ ] perf: CI's counted suite steps 96-103 s on main's recent runs to 88 s (48269860621) and 98 s on a slow runner (48271304006); stamp enforcement 11-13 s to 5-7 s.
+- [ ] perf: CI's counted suite steps from 102 s on main's 48271141945 to 88 s on a typical runner (48276196534) and 97 s on a slow one (48274027087); stamp enforcement 14 s to 5-7 s.
 
 ## Log
 - 2026-12-09 initialized
@@ -81,3 +83,4 @@ Done on the branch, left in execute for the lead: review, merge, then finalize w
 - 2026-12-09 stamp-test: the waits for a quiet host sample 0.05 s, not 0.2 s
 - 2026-12-09 merged origin/main (de54ae44): main's run_waited and gated_wait with the 0.05 s sample; stamp-test's two comments on the load sample made one
 - 2026-12-09 review fixes: criterion 2 re-scoped, the wait count, the learning's figure
+- 2026-12-09 evidence replaced with the post-merge runs 48274027087 and 48276196534 against main's 48271141945
