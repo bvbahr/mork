@@ -12,7 +12,7 @@ set -eu
 frames=${1:-$frames_standing_ticks}
 
 display_needed ui-screen
-[ -f "$assets_dir/.unpacked" ] || { echo "ui-screen: no unpacked assets in $assets_dir" >&2; exit 1; }
+assets_needed ui-screen
 mkdir -p "$run_dir"
 cd "$here"
 frames_wait ui-screen
