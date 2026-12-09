@@ -184,3 +184,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: timing-names merged and closed; merge 1 of 3 since review 13 (at 716cdd2)
 - 2026-12-09 drive: runs-drawn merged and closed; merge 2 of 3 since review 13
 - 2026-12-09 drive: overarching review 13 at 716cdd2 applied (report review-overarching-2026-12-09h.md); one owner call on drive-calls/2026-12-09-overarching-13.ask.json; the judged suite is now mise run test --measured, run bare, once quiet-before-lock lands
+- 2026-12-09 drive: quiet-before-lock merged and closed; merge 3 of 3 since review 13 (at 716cdd2), so review 14 is due. The judged suite is now mise run test --measured, run bare.
