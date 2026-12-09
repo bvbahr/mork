@@ -652,6 +652,11 @@ pub fn tick_busy(stats: &ServerStats) -> String {
     format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
 }
 
+/// The generation threads' jobs as a report gives them: each one's CPU, of how many built.
+pub fn generation_work(stats: &ServerStats) -> String {
+    format!("generation work [{}] jobs {} {}", thread_cpu::CLOCK, stats.world_jobs, stats.world_work)
+}
+
 /// Holds the ticks of a server ticking at `tick_hz` to the budget (D-CBCY4M2MH23FPM7A) on the sim
 /// thread's CPU, which must have been read on every tick, as an instrument that went quiet fails the
 /// run (D-NBONQOCRU2UWE2FN).
@@ -666,8 +671,8 @@ pub fn tick_busy(stats: &ServerStats) -> String {
 ///
 /// No load overrun is the bound for every scenario, the walkers and the join storms too, as the
 /// threads keep ahead of the loads: the content's loads a tick across its generation threads,
-/// each a chunk's generation (held to `WORLD_WORK_P99_LIMIT` in the world scenarios), well inside
-/// the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every answer (`Queue::push`),
+/// each a chunk's generation (its thread's CPU held to `WORLD_WORK_P99_LIMIT` in the world
+/// scenarios), well inside the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every answer (`Queue::push`),
 /// though it may wait for an answer a thread is already building. Both counters are wall-time
 /// bounds, the load's deadline running on threads that share the cores with the scenario's own
 /// clients (B-LCRKFUSRH743OFQ5).

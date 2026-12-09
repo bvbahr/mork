@@ -7,8 +7,8 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
 
+use mork_core::thread_cpu;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec;
 use mork_core::world::codec::chunk_hash;
@@ -130,11 +130,15 @@ impl Workshop {
     }
 }
 
-/// A generation thread's whole life.
+/// A generation thread's whole life. Each job it builds is timed on its CPU (`thread_cpu::since`,
+/// D-NBONQOCRU2UWE2FN), which leaves out its waits for a CPU and for the locks of the slot and the
+/// buffer it builds into, and is left uncounted when the system will not tell it. No wall reading is kept
+/// beside it: the one deadline a job has, a load's, is held where it falls due, by the sim counting
+/// the loads it had to wait for (`load_overruns`).
 pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
     let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
     while let Some(job) = shared.jobs.next(shared) {
-        let started = Instant::now();
+        let started = thread_cpu::used();
         match job {
             Job::Answer { lane, answer } => {
                 let lane = &shared.lanes[lane as usize];
@@ -142,7 +146,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
                 // One the client let go of while it waited is passed on unbuilt.
                 if !slot.is_dropped() {
                     build(&mut workshop, worldgen, seed, &mut slot.answer(), lane);
-                    shared.stats.record_work(started.elapsed());
+                    shared.stats.record_work(thread_cpu::since(started));
                 }
                 // On to the wire at once; the sim learns what it needs when the slot comes back to it.
                 slot.pass_to(Phase::Deliver);
@@ -150,7 +154,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
             }
             Job::Load { slot } => {
                 shared.loads.build(slot as usize, &mut workshop.generator, worldgen, seed);
-                shared.stats.record_work(started.elapsed());
+                shared.stats.record_work(thread_cpu::since(started));
             }
         }
     }

@@ -4,7 +4,8 @@
 //! bytes come with the time they were carried in. A tick's work is counted twice: by the sim
 //! thread's CPU, which the tick budget is judged on, and by the wall clock, which also counts the
 //! sim's waits, for a CPU and for its own (a chunk load not yet done, the desk's lock), and so tells
-//! how the host is keeping up (D-CBCY4M2MH23FPM7A).
+//! how the host is keeping up (D-CBCY4M2MH23FPM7A). A generation thread's job is counted by its CPU
+//! alone: the deadline a load has is held by the sim, as the loads it waited for (`load_overruns`).
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -49,8 +50,10 @@ pub struct ServerStats {
     /// Each tick's work by the wall clock: its CPU, its waits for one, and the sim's own waits for a
     /// chunk load not yet done or the desk's lock; the host's health beside `busy_cpu`.
     pub busy_wall: Distribution,
-    /// How long the generation threads took to build an answer or load a chunk for the sim, by the
-    /// wall clock.
+    /// Jobs the generation threads built: answers for clients and chunks loaded for the sim.
+    pub world_jobs: u64,
+    /// A generation thread's CPU on each job it built (`thread_cpu::CLOCK`). A job whose CPU the
+    /// system would not tell is not counted, so this may count fewer than `world_jobs`.
     pub world_work: Distribution,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
@@ -157,6 +160,7 @@ pub(crate) struct Counters {
     lateness: Histogram,
     busy_cpu: Histogram,
     busy_wall: Histogram,
+    jobs: AtomicU64,
     work: Histogram,
     want_pushbacks: AtomicU64,
     input_pushbacks: AtomicU64,
@@ -201,6 +205,7 @@ impl Default for Counters {
             lateness: Histogram::default(),
             busy_cpu: Histogram::default(),
             busy_wall: Histogram::default(),
+            jobs: AtomicU64::default(),
             work: Histogram::default(),
             want_pushbacks: AtomicU64::default(),
             input_pushbacks: AtomicU64::default(),
@@ -251,8 +256,13 @@ impl Counters {
         self.busy_wall.record(busy_wall);
     }
 
-    pub(crate) fn record_work(&self, duration: Duration) {
-        self.work.record(duration);
+    /// Counts a job a generation thread built: `work` is `None` when the system would not tell the
+    /// thread's CPU, or its clock read back.
+    pub(crate) fn record_work(&self, work: Option<Duration>) {
+        self.jobs.fetch_add(1, Relaxed);
+        if let Some(work) = work {
+            self.work.record(work);
+        }
     }
 
     pub(crate) fn want_pushed_back(&self) {
@@ -373,6 +383,7 @@ impl Counters {
             lateness: self.lateness.snapshot(),
             busy_cpu: self.busy_cpu.snapshot(),
             busy_wall: self.busy_wall.snapshot(),
+            world_jobs: self.jobs.load(Relaxed),
             world_work: self.work.snapshot(),
             want_pushbacks: self.want_pushbacks.load(Relaxed),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
@@ -421,7 +432,7 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick lateness [{}]: {}", clock::WALL, self.lateness)?;
         writeln!(f, "tick busy [{}]: {}", thread_cpu::CLOCK, self.busy_cpu)?;
         writeln!(f, "tick busy [{}]: {}", clock::WALL, self.busy_wall)?;
-        writeln!(f, "generation work [{}]: {}", clock::WALL, self.world_work)?;
+        writeln!(f, "generation work [{}]: jobs {} {}", thread_cpu::CLOCK, self.world_jobs, self.world_work)?;
         writeln!(
             f,
             "pressure: want pushbacks {} input pushbacks {} datagrams dropped {}",
