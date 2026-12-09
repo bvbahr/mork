@@ -69,8 +69,8 @@ budget_finish() { budget_hold "$1" "$budget_spent" "$2"; }
 
 # budget_lock_held <lock file>: how the run holds the lock: exclusive, shared or none. The run holds
 # it on a descriptor of this shell's or of one of its ancestors': the flock(1) whose command the run
-# is, as deploy's runs hold it, or the shell that took it on a descriptor of its own, as
-# `exec 9>> <file>; flock -x 9` does, the suite's measured run among them (budget_wait_quiet). Each
+# is, as a build under `flock -s` holds it, or the shell that took it on a descriptor of its own, as
+# `exec 9>> <file>; flock -x 9` does, every measured run among them (budget_wait_quiet). Each
 # descriptor's /proc fdinfo lists the locks held through it, and a waiting request holds nothing and
 # is not listed. fdinfo names the file by the device of its file system and its inode: the device
 # stat reports is that one on ext4, where the build host keeps the lock, but not on a btrfs
@@ -133,50 +133,48 @@ budget_quiet_sample=10
 # How often, in seconds, a measured run that waits says that it still does.
 budget_wait_said=300
 
-# budget_wait_quiet <what> <others' limit in percent> <longest wait in seconds> <lock file> [take]:
-# holds a run back until budget_quiet holds for other processes' share over the last
-# budget_quiet_sample seconds, and says that share (D-4DCUEZRCVRYPM5K4). Given take, the run is
-# measured and takes the lock itself: it waits without it, so that builds, which hold it shared, go
-# on meanwhile, then takes it exclusively on descriptor 9, which it keeps, and judges the load again
-# over a sample under it; load that came back by then lets go of the lock and waits again, within
-# the same longest wait. Without take, the run is measured when it already holds the lock
-# exclusively (budget_measured), and waits under it. On a measured run, a machine whose governor
-# fails budget_powersave would leave the run void whatever its load, so it is void at once, without
-# the wait; any other run records its governor and is not judged by it. Load that comes back once
-# the run has started is judged on its exit. A host not quiet, or a lock not free, within the
-# longest wait leaves the run void, as one that went unquiet during it would be: the run did not
-# count, and says so, rather than failing.
+# budget_wait_quiet <what> <others' limit in percent> <longest wait in seconds> [<lock file>]: holds
+# a run back until budget_quiet holds for other processes' share over the last budget_quiet_sample
+# seconds, and says that share (D-4DCUEZRCVRYPM5K4). Given the lock, the run is measured and takes
+# the lock itself, the one way a measured run waits: it waits without it, so that builds, which
+# hold it shared, go on meanwhile, then takes it exclusively on descriptor 9, which it keeps and
+# the processes it starts inherit, and judges the load again over a sample under it; load that
+# came back by then lets go of the lock and waits again, within the same longest wait. A machine
+# whose governor fails budget_powersave would leave a measured run void whatever its load, so it is
+# void at once, without the wait. Without the lock, the run is not measured, holds no lock however
+# its caller holds one, and is not judged by its governor. Load that comes back once the run has
+# started is judged on its exit. A host not quiet, or a lock not free, within the longest wait
+# leaves the run void, as one that went unquiet during it would be: the run did not count, and says
+# so, rather than failing.
 budget_wait_quiet() {
-    budget_wait_take=${5:-}
-    budget_wait_measured=no
-    if [ "$budget_wait_take" = take ] || budget_measured "$4"; then
-        budget_wait_measured=yes
+    budget_wait_lock_file=${4:-}
+    if [ -n "$budget_wait_lock_file" ]; then
+        budget_wait_governor=$("${here:?budget_wait_quiet needs env.sh}/scripts/stamp.sh" governor)
+        budget_powersave "${budget_wait_governor#governor }" \
+            || budget_void_exit "$1" "its CPU governor is not powersave, so it did not start: $budget_wait_governor"
     fi
-    budget_wait_governor=$("${here:?budget_wait_quiet needs env.sh}/scripts/stamp.sh" governor)
-    [ "$budget_wait_measured" = no ] || budget_powersave "${budget_wait_governor#governor }" \
-        || budget_void_exit "$1" "its CPU governor is not powersave, so it did not start: $budget_wait_governor"
     budget_wait_began=$(date +%s)
     budget_wait_last_said=""
     while :; do
         budget_waited=$(($(date +%s) - budget_wait_began))
-        budget_wait_share=$("$here/scripts/stamp.sh" share-over "$budget_quiet_sample")
+        budget_wait_share=$("${here:?budget_wait_quiet needs env.sh}/scripts/stamp.sh" share-over "$budget_quiet_sample")
         if budget_quiet "$budget_wait_share" "$2"; then
-            if [ "$budget_wait_take" != take ]; then
+            if [ -z "$budget_wait_lock_file" ]; then
                 budget_share_said "$budget_wait_share" "$2" \
                     "over the $budget_quiet_sample s before the run started, after it waited $budget_waited s for a quiet host"
                 return 0
             fi
-            budget_wait_lock "$1" $(($3 - $(date +%s) + budget_wait_began)) "$4"
+            budget_wait_lock "$1" $(($3 - $(date +%s) + budget_wait_began)) "$budget_wait_lock_file"
             budget_waited=$(($(date +%s) - budget_wait_began))
             budget_wait_share=$("$here/scripts/stamp.sh" share-over "$budget_quiet_sample")
             if budget_quiet "$budget_wait_share" "$2"; then
                 budget_share_said "$budget_wait_share" "$2" \
-                    "over the $budget_quiet_sample s under $4 before the run started, after it waited $budget_waited s for a quiet host"
+                    "over the $budget_quiet_sample s under $budget_wait_lock_file before the run started, after it waited $budget_waited s for a quiet host"
                 return 0
             fi
             exec 9>&-
             budget_share_said "$budget_wait_share" "$2" \
-                "over the $budget_quiet_sample s under $4; the run let go of it and waits again, $budget_waited s of up to $3 s"
+                "over the $budget_quiet_sample s under $budget_wait_lock_file; the run let go of it and waits again, $budget_waited s of up to $3 s"
             budget_wait_last_said=$budget_waited
         fi
         if [ -z "$budget_wait_last_said" ]; then
@@ -255,14 +253,17 @@ budget_why_void() {
 # The runs that measure apart from the suite, a frame run on a real display or world.sh, are held to the
 # same rules (B-AHDLGENGYCIIONZC) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
 # TEST_QUIET_WAIT_SECONDS, which a bundle carries in its measure.env; such a run is measured when it
-# holds MORK_MEASURE_LOCK exclusively, as deploy's runs do.
+# holds MORK_MEASURE_LOCK exclusively, as a deploy's run does: bundle-run.sh takes the target's lock
+# for it once the target is quiet (budget_run_wait, given the lock), before the run's script starts.
 
-# budget_run_wait <what>: before such a run's stamp begins, waits for a quiet host (budget_wait_quiet),
-# under the lock its caller holds when it is measured.
+# budget_run_wait <what> [<lock file>]: waits for a quiet host before a run (budget_wait_quiet). Given
+# the lock, it takes it, measured, as bundle-run.sh does for every deploy's run. Without it, before
+# such a run's stamp begins: a run that holds MORK_MEASURE_LOCK exclusively took it after its wait,
+# and goes on at once; any other waits without a lock, and is not measured.
 budget_run_wait() {
+    [ -n "${2:-}" ] || ! budget_measured "${MORK_MEASURE_LOCK:-}" || return 0
     budget_wait_quiet "$1" "${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml, and in a bundle}" \
-        "${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml, and in a bundle}" \
-        "${MORK_MEASURE_LOCK:-}"
+        "${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml, and in a bundle}" ${2:+"$2"}
 }
 
 # budget_run_verdict <what> <stamp> <why>: once such a run's stamp has ended, ends it void

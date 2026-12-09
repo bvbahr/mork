@@ -3,8 +3,14 @@
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements, whose
 # stamp deploy verifies (stamp.sh). The two lists below are where the runs are named.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them.
+# Given a lock as MORK_MEASURE_LOCK, as deploy gives the target's, the run is measured: before its
+# script starts it waits for a quiet machine without the lock, then takes it exclusively itself
+# (budget.sh's budget_run_wait), and the script holds it on the descriptor it inherits, so that the
+# script finds itself measured and does not wait again. Every run takes it, those that measure
+# nothing too, so that no other measured run shares the machine with any of them.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/scripts/budget.sh"
 
 runs="bench frame frame-unsynced crowd doll-close pitch dig ui-screen shot client-test world"
 # doll-close and pitch are evidence of the doll's assembly, gait and pitch, not measurements.
@@ -52,6 +58,8 @@ case "$run" in
     client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
     world) script=world.sh ;;
 esac
+
+[ -z "${MORK_MEASURE_LOCK:-}" ] || budget_run_wait "$run" "$MORK_MEASURE_LOCK"
 
 # kill_tree <pid>: the process and everything below it, children first. The scripts start their
 # servers under timeout, which moves them to a process group of their own that a hangup misses.

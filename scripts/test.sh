@@ -8,8 +8,9 @@
 #   measure, the lead runs `mise run test --measured` there, bare.
 #   MORK_MEASURE_LOCK names the file every measured run on the host holds exclusively, and every
 #   build shared; it comes from the host's own mise config, which `mise run` provides, so no repo
-#   file names it. A measured run takes that lock itself, as deploy does, so it is refused under a
-#   caller's flock(1) of it, where its own request would wait on the caller's for ever; a run
+#   file names it. A measured run takes that lock itself, as deploy's runs take the target's, so
+#   it is refused under a caller's flock(1) of it, where its own request would wait on the
+#   caller's for ever; a run
 #   without --measured under a caller's exclusive hold, which would be measured without the wait
 #   for a quiet host, is refused too.
 #   - A run without --measured is not measured: its tests decide its exit, and one that passed says
@@ -97,7 +98,7 @@ if [ "${MORK_CI:-0}" != 1 ]; then
     # their shared hold first.
     if [ "$measured" = yes ]; then
         exec 9>&-
-        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait" "$measure_lock" take
+        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait" "$measure_lock"
     fi
     rm -f "$suite_gpu_log"
     scripts/stamp.sh begin "$suite_stamp" suite $$
