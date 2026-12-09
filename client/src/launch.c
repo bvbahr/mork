@@ -86,16 +86,6 @@ static bool pitch_flag(int argc, char **argv, int *i, float *out)
     return true;
 }
 
-bool core_agrees(void)
-{
-    MorkResult agreed = mork_core_check_digest(MORK_API_DIGEST);
-    if (agreed != MorkResult_Ok) {
-        fprintf(stderr, "the core's header carries a different digest from this client's (result %u)\n", (unsigned)agreed);
-        return false;
-    }
-    return true;
-}
-
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log)
 {
     memset(options, 0, sizeof *options);

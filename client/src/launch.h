@@ -64,11 +64,6 @@ typedef struct Options {
     bool actors_given;
 } Options;
 
-/* Whether the core this client is linked with was built beside a header that carries the digest the
-   client's own carries. A call that passes a struct the header lays out is sound only then, so both
-   clients ask it before any other call. False, after saying why on stderr, when they differ. */
-bool core_agrees(void);
-
 /* Returns false, after saying why on stderr, when the command line is not usable. */
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log);
 

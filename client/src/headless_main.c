@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "core_digest.h"
 #include "crash_log.h"
 #include "launch.h"
 #include "mork_core.h"

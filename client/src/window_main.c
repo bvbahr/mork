@@ -14,6 +14,7 @@
 
 #include "actors_scene.h"
 #include "camera.h"
+#include "core_digest.h"
 #include "crash_log.h"
 #include "dig.h"
 #include "gpu.h"

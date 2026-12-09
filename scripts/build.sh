@@ -13,8 +13,8 @@ set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 
-headless_sources="platform crash_log launch visit report walk headless_main"
-window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
+headless_sources="platform core_digest crash_log launch visit report walk headless_main"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes
@@ -169,7 +169,7 @@ built="$built, $(other_digest_client_binary "$variant")"
 for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
 # Linked as C++, which Luau and Dear ImGui are written in.
 # shellcheck disable=SC2046,SC2086
-$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform $ui_sources) $vendor_objects \
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform core_digest $ui_sources) $vendor_objects \
     "$target_dir/libmork_capi.a" $ldflags
 built="$built, $dir/ui-test$exe_suffix"
 

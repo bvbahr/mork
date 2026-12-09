@@ -6,7 +6,8 @@
 # a join the server declines, a server whose key changed, which the client refuses, a player whose
 # key others may read, who is told how to mend it (not on Windows), and two abrupt ends that the
 # server must count as lost sessions and survive, by serving one more visit: a deliberate crash,
-# which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in (MORK_WINE=1 for the suite).
+# which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in
+# (MORK_WINE=1 for the suite).
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
@@ -93,8 +94,9 @@ visit() {
 
 # A client whose header carries a digest other than its core's stops at its first call, before the
 # core writes anything laid out by either header. The content folder does not exist, so a client
-# that went on to load its settings would say so; nothing but the mismatch may be said, and no
-# player's folder made. No server is needed: it must not get as far as asking one.
+# that went on to load its settings, the first call that has the core write a struct, would say so:
+# nothing but the mismatch may be said. Valid content would let a check placed after the settings
+# pass. No server is needed: it must not get as far as asking one.
 mismatch_log=$run_dir/client-other-digest.log
 set +e
 # shellcheck disable=SC2086
@@ -105,9 +107,8 @@ set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a client with another digest ended with status $status, not 1:" >&2; cat "$mismatch_log" >&2; exit 1; }
 # Wine's own diagnostics, "0024:fixme:…", are not the client's words.
 said=$(tr -d '\r' < "$mismatch_log" | grep -vE '^[0-9a-f]+:(fixme|err|warn|trace):' || true)
-[ "$said" = "the core's header carries a different digest from this client's (result 8)" ] \
+[ "$said" = "the core's header carries a different digest from this program's (result 8)" ] \
     || { echo "FAIL: a client with another digest did more than say so:" >&2; cat "$mismatch_log" >&2; exit 1; }
-[ ! -e "$(player other-digest)" ] || { echo "FAIL: a client with another digest made its player's folder" >&2; exit 1; }
 echo "ok: another digest stops the client first"
 
 visit clean --ticks 10

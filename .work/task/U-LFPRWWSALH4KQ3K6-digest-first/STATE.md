@@ -20,11 +20,12 @@ other laid out, so the digest is compared first, through a call that takes only 
 
 ## Scope
 In: `mork_core_check_digest` (capi/src/ffi.rs) over `state::check_digest`, the one comparison; both clients
-and ui-test call it first (`client/src/launch.c#core_agrees`); a headless client built against a header
+and ui-test call it first (`client/src/core_digest.c#core_agrees`); a headless client built against a header
 with another digest (`scripts/build.sh`, `client-other-digest`) driven by `scripts/client-test.sh`; the
 generated header's comment and the docs that said "another header" or "at init".
-Out: the gate alternative (the core refusing every struct-taking call until the digest is agreed), which
-is in Harvest for the owner; the digest decision's text, which the lead edits on main (Harvest).
+D-MCHY5XMDLE43RFHO amended in this branch (the lead allowed it), so the record lands with the code.
+Out: the gate alternative (the core refusing every struct-taking call until the digest is agreed), a
+backlog item in Harvest for the owner.
 
 ## Context & constraints
 D-MCHY5XMDLE43RFHO (the digest is the generated header's checksum), D-4SQBHPR4NLSROU5T (every fallible
@@ -51,18 +52,20 @@ Review and integrate; the owner's call on the gate (Harvest).
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Digest compared first, through a number: `mork_core_check_digest(uint32_t)` (capi/src/ffi.rs) over
-  `state::check_digest`, `MORK_NODISCARD` in the generated header; `core_agrees` (client/src/launch.c) is
-  the first statement of `headless_main.c#main` and `window_main.c#sokol_main`, before `settings_load`;
-  ui-test's `main` checks it first too. Rust: `c_api.rs#the_digest_check_takes_only_this_cores_digest`.
+  `state::check_digest`, `MORK_NODISCARD` in the generated header; `core_agrees` (client/src/core_digest.c) is
+  the first statement of `headless_main.c#main`, `window_main.c#sokol_main` (before `settings_load`) and
+  `ui_test_main.c#main`. Rust: `c_api.rs#the_digest_check_takes_only_this_cores_digest`.
 - Mismatch stops startup before anything is written: `client-other-digest` (scripts/build.sh), the headless
   client compiled against a header copy whose digest is one more, linked with the same core; client-test.sh
-  requires exit 1, its only words the mismatch line (a missing content folder would otherwise have been
-  reported by `settings_load`) and no player's folder. CI run 48209558996 (commit a3ef596): "ok: another
-  digest stops the client first" in both `client linux` and `client asan`.
+  requires exit 1 and the mismatch line as its only words: the content folder does not exist, so a client
+  that reached `settings_load`, the first call that has the core write a struct, would have said so.
+  CI: "ok: another digest stops the client first" in both `client linux` and `client asan`.
 - Generated comment: header.sh now writes "A client whose header carries a different digest gets
   MorkResult_DigestMismatch from mork_core_check_digest, which it calls first."; regenerated through
   scripts/header.sh (run locally, and by every build in CI).
-- CI run 48209558996 on a3ef596 and run 48213529791 on the tip 52252a2 (a doc comment rewrapped, the evidence above): linux (check, test, pinned assets, scenarios) and windows green.
+- CI: runs 48209558996 (a3ef596) and 48213529791 (52252a2) green before the review's fixes; the run on
+  the tip is below. linux: check, test, pinned assets, scenarios run. windows: built, not run (CI only
+  cross-builds; client-test.sh windows runs only under MORK_WINE=1).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -71,18 +74,16 @@ Review and integrate; the owner's call on the gate (Harvest).
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-MCHY5XMDLE43RFHO's Decision: "a client passes its MORK_API_DIGEST to
-  `mork_core_check_digest`, a call that takes only that number, before any call that passes a struct the
-  header lays out; a different digest is MorkResult::DigestMismatch. MorkConfig::api_digest, its first
-  field, carries it again at footprint and init, the guard for a client that skipped the first call."
-  Its refs gain `capi/src/ffi.rs#mork_core_check_digest` and `client/src/launch.c#core_agrees`.
-- [ ] decision (owner): whether the second guard becomes a gate: the core remembers that the digest was
-  agreed and refuses every call that takes or fills a header struct until it was (load_settings,
-  load_ui, footprint, content_footprint, init, position_moved, position_to), and MorkConfig loses
-  api_digest. One comparison, and a client that forgets fails closed before anything is written; the
-  cost is process state at the API and a call order every Rust test of those calls must follow
-  (only under nextest's process per test can a test show the refusal). Not done here: it changes the
-  API's protocol, which is the owner's call.
+- [x] decision: D-MCHY5XMDLE43RFHO amended in this branch: clients call `mork_core_check_digest` first,
+  `MorkConfig::api_digest` is the second check; refs `capi/src/ffi.rs#mork_core_check_digest` and
+  `client/src/core_digest.c#core_agrees`.
+- [ ] backlog (owner's call): a digest gate. The core remembers in one process-wide atomic that the digest
+  was agreed and refuses every call that takes or fills a header struct until it was; MorkConfig loses
+  api_digest. Why: the second check covers only footprint and init, so a client that skips the first
+  call still fails open at load_settings, load_ui, content_footprint and mork_position_*. How: the gate
+  lives in ffi.rs, so Rust tests that call state:: directly are unaffected; the c_api.rs helpers call the
+  check once; the refusal test goes in a test binary of its own (it needs a process where nothing agreed
+  yet). Cost: the atomic, and rewording D-MCHY5XMDLE43RFHO and D-WAITJHUJJGGWCIPM.
 - [ ] perf: no performance surface: one integer comparison per process start, and a second headless
   client compiled per variant (seven small C files, outside the test budget, which counts no builds).
 
@@ -100,5 +101,9 @@ Review and integrate; the owner's call on the gate (Harvest).
   client failing open; the stronger alternative, a gate, is in Harvest.
 - 2026-12-09 the test is a headless client compiled against a copy of the header whose digest is one
   more, linked with the same core: client-test.sh runs it with a content folder that does not exist and
-  requires that it exit 1 having said only the mismatch, and made no player's folder, so neither
-  `settings_load` nor init ran.
+  requires that it exit 1 having said only the mismatch, so `settings_load` did not run. The missing
+  folder is what makes it a proof: with valid content, a check placed after `settings_load` would pass.
+- 2026-12-09 review (Fable) fixes: the player's-folder assertion dropped (a failing `settings_load`
+  stops before init in any order, so it proved nothing); PILLARS.md and client-test.sh rewrapped;
+  windows evidence says built, not run; D-MCHY5XMDLE43RFHO amended here; `core_agrees` moved to
+  `client/src/core_digest.c`, which both clients and ui-test link, so ui-test no longer has its own copy.

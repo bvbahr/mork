@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "cimgui.h"
+#include "core_digest.h"
 #include "mork_core.h"
 #include "platform.h"
 #include "triple_buffer.h"
@@ -865,9 +866,7 @@ static void test_no_allocation_after_start(void)
 
 int main(int argc, char **argv)
 {
-    /* First, as in both clients (core_agrees): the calls after it pass structs the header lays out. */
-    if (mork_core_check_digest(MORK_API_DIGEST) != MorkResult_Ok) {
-        fprintf(stderr, "ui-test: the core's header carries a different digest from this test's\n");
+    if (!core_agrees()) {
         return 1;
     }
     if (!utf8_arguments(&argc, &argv)) {
