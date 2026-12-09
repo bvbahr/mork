@@ -8,6 +8,7 @@ read_if:
 refs:
   - core/src/identity.rs#Identified
   - core/src/announcement.rs#of_this_build
+  - core/src/identity.rs#MorkContentIdentity
 ---
 
 # D-2SMYAVH65PNJUJ37 Content has two identities: a structural one for saves and caches, a full digest for the handshake

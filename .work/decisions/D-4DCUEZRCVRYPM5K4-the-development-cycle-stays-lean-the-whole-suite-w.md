@@ -13,6 +13,7 @@ refs:
   - scripts/budget.sh#budget_wait_quiet
   - scripts/bundle-run.sh
   - scripts/budget.sh#budget_stamp_end
+  - scripts/budget.sh#budget_run_measures
   - scripts/frames.sh#frames_judge
   - mise.toml
   - .github/workflows/ci.yml

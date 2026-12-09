@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - coder agent (drive)
@@ -56,14 +56,16 @@ The lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-I3IQ65MTM54VNXKW Consequences, line 36: its opening clause, up to the first semicolon, "Frame runs on a real display, ui-screen among them (judged as a frame run is, frames_verdict), and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh)" becomes "Frame runs that measure (budget.sh#budget_run_measures: one of bundle-run.sh's measurements and, when it draws, not drawn in software), ui-screen among them (judged as a frame run is, frames_verdict), and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh), while evidence runs (doll-close, pitch) and software frame runs are neither waited for nor judged"; the rest of the bullet stays. Add scripts/budget.sh#budget_run_measures to its refs.
-- [ ] decision: D-4DCUEZRCVRYPM5K4 refs gain scripts/budget.sh#budget_run_measures, and its last Consequence then ends: a run there that measures nothing (budget_run_measures) takes the lock exclusively without the wait and is never void.
-- [ ] decision: the limits slice's DESIGN.md, Measurement validity, line 278: "**Void, in the rung run, for every frame run and for world.sh.**" becomes "**Void, in the rung run, for every frame run that measures (budget_run_measures) and for world.sh.**"; and line 341: "B-AHDLGENGYCIIONZC (every frame run and world.sh)" becomes "B-AHDLGENGYCIIONZC (every frame run that measures and world.sh)".
-- [ ] backlog: B-AHDLGENGYCIIONZC's Why opens "Frame runs on a real display and world.sh are now void on load"; it becomes "Frame runs that measure (scripts/budget.sh#budget_run_measures) and world.sh are now void on load", the rest unchanged.
-- [ ] backlog: shot without MORK_DISPLAY draws under a virtual X server (play.sh), a software rasteriser, yet counts as a measurement: budget_run_measures says yes, it waits for quiet, and deploy verifies its stamp. It is not in bundle-run.sh's drawn list, as it does not read MORK_SOFTWARE_RENDER; decide whether a shot with no display is refused or is not a measurement.
-- [ ] learning: A test stamp with the live machine's ticks judges the test host's load: stamp-test's frame cases ran the live stamp against a 100 % limit and went void when rob1's others reached 104 %; judged cases use stamps with fixed ticks (judged_stamp).
-- [ ] learning: perf: scripts/stamp-test.sh takes 29 s wall (5.4 s user) on rob1 under load, with the new cases; doll-close's deploy takes 30 s start to logs back on britkab2 once built and unpacked.
+- [x] decision: D-I3IQ65MTM54VNXKW Consequences, line 36: its opening clause, up to the first semicolon, "Frame runs on a real display, ui-screen among them (judged as a frame run is, frames_verdict), and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh)" becomes "Frame runs that measure (budget.sh#budget_run_measures: one of bundle-run.sh's measurements and, when it draws, not drawn in software), ui-screen among them (judged as a frame run is, frames_verdict), and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh), while evidence runs (doll-close, pitch) and software frame runs are neither waited for nor judged"; the rest of the bullet stays. Add scripts/budget.sh#budget_run_measures to its refs.
+- [x] decision: D-4DCUEZRCVRYPM5K4 refs gain scripts/budget.sh#budget_run_measures, and its last Consequence then ends: a run there that measures nothing (budget_run_measures) takes the lock exclusively without the wait and is never void.
+- [x] decision: the limits slice's DESIGN.md, Measurement validity, line 278: "**Void, in the rung run, for every frame run and for world.sh.**" becomes "**Void, in the rung run, for every frame run that measures (budget_run_measures) and for world.sh.**"; and line 341: "B-AHDLGENGYCIIONZC (every frame run and world.sh)" becomes "B-AHDLGENGYCIIONZC (every frame run that measures and world.sh)".
+- [x] backlog: B-AHDLGENGYCIIONZC's Why opens "Frame runs on a real display and world.sh are now void on load"; it becomes "Frame runs that measure (scripts/budget.sh#budget_run_measures) and world.sh are now void on load", the rest unchanged.
+- [x] backlog: shot without MORK_DISPLAY draws under a virtual X server (play.sh), a software rasteriser, yet counts as a measurement: budget_run_measures says yes, it waits for quiet, and deploy verifies its stamp. It is not in bundle-run.sh's drawn list, as it does not read MORK_SOFTWARE_RENDER; decide whether a shot with no display is refused or is not a measurement.
+- [x] learning: A test stamp with the live machine's ticks judges the test host's load: stamp-test's frame cases ran the live stamp against a 100 % limit and went void when rob1's others reached 104 %; judged cases use stamps with fixed ticks (judged_stamp).
+- [x] learning: perf: scripts/stamp-test.sh takes 29 s wall (5.4 s user) on rob1 under load, with the new cases; doll-close's deploy takes 30 s start to logs back on britkab2 once built and unpacked.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: D-I3IQ, D-4DCU, limits DESIGN, B-AHDL; learning L-EDMZOHMXVC3V3ADM; backlog B-U3GCQ3S5BU3KTJ2W (needs owner). perf: stamp-test.sh 29 s wall (5.4 s user) on rob1 under load; doll-close's deploy 30 s on britkab2 once built
+- 2026-12-09 phase execute → finalize
