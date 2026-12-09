@@ -41,6 +41,7 @@ core/src/content/blocks.rs's validate turns the block table's numeric ids back i
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: `MorkBlock::validate` returns "flags are …", "emission N is past 15" or "emission N would never leave it, as it is opaque"; `MorkBlockTable::validate` maps it to "block {id}: …" and `BlocksContent::validate` to "block {key}: …" over `in_id_order`, through `From<&BlockContent> for MorkBlock` (which `table()` uses too). The string replace is gone.
 - Criterion 2: `content::blocks::tests::every_block_is_keyed_and_given_light_it_can_carry` asserts "block t:added: " starts the message for the too-bright and the opaque-emitter faults; `world::block::tests::a_block_that_cannot_be_is_named_by_its_id` asserts "block 1: " for the flags, too-bright and opaque-emitter faults. Targeted local `cargo test -p mork-core --lib block`: 17 passed.
+- Criterion 3: CI run 48228556050 (ci.yml on task/block-key-reasons at b5829be9) succeeded, linux and windows.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
