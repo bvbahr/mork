@@ -24,7 +24,6 @@ clients has the problem.
 - --player and MorkConfig::player_dir stay: the client still names the folder at init, and only the default
   comes from the core.
 - scripts/client-test.sh's APPDATA scenario keeps proving it on wine.
-- It changes the C API, so it waits for task/api-version-bumps (the digest, owner-approved 2026-12-09) to land.
 - D-CSBQZ7QMHLKMANLS, when this lands:
   - client/src/platform.c#player_folder leaves its refs;
   - its Decision's "and every path and environment value is converted at the call that needs it" becomes "and

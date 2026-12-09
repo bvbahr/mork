@@ -156,3 +156,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: merged task/api-version-bumps (the build-stamped MORK_API_DIGEST; CI 48193309929 green on 602ccd8); drive: merge 1 of 3 since the review at 2d9d36a
 - 2026-12-09 drive: merged task/near-view-rename (B-3VBG done); started task/readable-font (owner: Intel One Mono); drive: merge 2 of 3 since the review at 2d9d36a
 - 2026-12-09 drive: merged task/play-in-eyes (CI 48196452451 green), awaiting the owner's play; drive: merge 3 of 3 since the review at 2d9d36a, overarching review 8 is due
+- 2026-12-09 drive: overarching review 8 at 84d34c2 (review-overarching-2026-12-09c.md): 6 findings, 4 record fixes applied, 2 backlog; drive: merge 0 of 3 since the review at 84d34c2. Started suite-lead-time O1+O2 (owner's sheet); demo server up at 84d34c2
