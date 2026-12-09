@@ -57,14 +57,12 @@ trimmed manifest beside the asset packs. `AssetsContent` is shared by the tools 
 This replaces the former layout-derived paths and duplicated assets type (B-PNP4AKH5PAA6JZVW, completed).
 The pin and shared assets content include `skelly.body`.
 
-**Presentation content.** What only drawing reads goes in a client-local content file, `dolls.json`, keyed by kind,
-`Local` scope (`core/src/content/mod.rs#Local`), so tuning it never moves the handshake: the gaits and their order, the
-pitch shares, cross-fade times, the action's bone subtree, the first-person hides and the role-to-clip map.
-A kind drawn as a doll without an entry, or an entry for an unknown kind or one that is not a doll, is an error
-at load. Local content is excluded from both identities: before ANY authoritative server posing consumes this
-selection (including perception, not only hits), it must move to peer-shared scope, covered by the full digest and
-identity tests. "Figure" is the code's word for a kind's
-poser (`Kind::figure`, `core/src/actors/rigs.rs`).
+**Presentation content.** `dolls.json`, keyed by actor kind, is peer-shared tunable content loaded through
+`SharedContent` (D-BRIC4XEFD4VCJ7SO): the gaits and their order, the pitch shares, cross-fade times, the action's bone
+subtree, the first-person hides and the role-to-clip map. Its values feed the full content digest, not the structural
+identity, so tuning moves the handshake without invalidating a stored world's structure. The one load checks that its
+entries name known kinds; resolving the manifest checks that every doll has an entry and no mob does.
+"Figure" is the code's word for a kind's poser (`Kind::figure`, `core/src/actors/rigs.rs`).
 
 ## 1. Clips: what exists, what is missing, and who chooses
 
@@ -97,7 +95,7 @@ positive stride and looping metadata come from the assets. Parsing and cross-fil
 
 D-BRIC retains reference role selection for mobs and permits validated per-kind content selection for dolls.
 Primitive doll fixtures remain; mob fixtures do not prove doll selection or playback orchestration, which need
-mork's own tests. The peer-sharing gate in Presentation content applies before any authoritative posing uses this.
+mork's own tests. Doll selection already meets the peer-sharing requirement for authoritative posing, through `SharedContent` and the full content digest.
 Independent motion mechanisms, tests, review/integration and evidence preparation do not wait on a source choice.
 
 ## 2. How animation state reaches clients

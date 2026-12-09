@@ -27,7 +27,7 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 - The API is called from the client's main thread only. The core runs its own fixed worker pool, and calls may be parallel inside. The client keeps its own threads only for what must be in C, such as the audio callback.
 - Boundary rules, from the spike review:
   - The core never forms a mutable borrow over memory a core worker can reach; shared state is split from API-thread state or uses interior mutability.
-  - The client frees or reuses a block it lent only after the core says so in its view, never as a side effect of a call that can fail.
+  - The client frees or reuses a lent block only after that block's own release contract returns ownership: the session through the view showing it released, the content through a successful content release, the process through a successful shutdown (D-VJ4AJBXXRDPTBKNA). A failed call never returns ownership.
   - Expected failures (bind, connect, a declined join, a full queue) are result codes, never panics, on any thread.
   - Network arrival order never reaches the sim; inputs are applied at tick boundaries in a defined order.
 - The misuse the API can detect (double init, calls after shutdown, null handles) is an error, a result code.
@@ -39,7 +39,7 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 - No callbacks means no re-entrancy and no unwinding across the boundary. A core whose state is broken cannot be trusted, so aborting is honest, and diagnostics make it useful.
 - sokol_gfx is single-threaded and the heavy CPU work is in the core, so a single-threaded API loses nothing. Recording graphics commands from several threads is not available through sokol and would not help on Iris Xe.
 - A mutable borrow over memory another thread reads is undefined behaviour even when nothing visibly breaks; it surfaces later as a heisenbug after a compiler upgrade or a new field.
-- A release that depends on a fallible call leaves the client freeing a block the core still writes to. One signal in the view gives the client a single rule it can read.
+- A client that frees a block the core still uses corrupts it, so each block has one explicit signal of completion. The session's release waits for workers, so its completion shows in the view; the content's release can return ownership at once, after checking that no reader remains.
 - A panic aborts the game, so a refused port or a full queue must not be one; these happen on healthy machines.
 - Arrival order is nondeterministic, so letting it reach the sim would break replays and determinism (D-276Z5EFVMZJ73CIW).
 - Misuse the core can detect is cheap to return an error for and expensive to debug once it corrupts a block.

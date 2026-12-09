@@ -234,3 +234,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: merged task/trial-driver (merge/batch51, CI 48368325497) and its Harvest; closed. merge 2 of 3 since the review at 6a3a2473. Queue variants (B-F5YAB3CRTBGGMUYX, p2) feed the owner's call on the queue
 - 2026-12-09 drive: task/queue-variants measured (no join gain from a bigger queue); its docs merged; gated on the owner's queue sheet
 - 2026-12-09 drive: merged task/content-block (merge/batch52, CI 48384502503) and its Harvest; closed. merge 3 of 3 since the review at 6a3a2473: overarching review 23 due
+- 2026-12-09 drive: overarching review 23 at aee37c17 (report beside milestone/shared-world, 2026-12-09r): three record/doc fixes applied, no owner calls; the merge count restarts at the review at aee37c17
