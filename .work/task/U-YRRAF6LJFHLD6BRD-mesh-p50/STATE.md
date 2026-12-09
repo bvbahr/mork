@@ -36,7 +36,7 @@ Settle it on a quiet reference machine at one governor: compare the runs' meshed
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Merged main (the reference machine, D-I3IQ65MTM54VNXKW). Next: the fixed-workload bench as a world scenario run through `mise run deploy`, 5 interleaved rounds.
+The bench A/B on the reference machine, 5 interleaved rounds of `mise run deploy U-YRRAF6LJFHLD6BRD world --ignored --exact mesh_job::bench`: main as it is, and main with MorkBlock padded to 4 bytes (a throwaway worktree). The commit before slice/content cannot run there (below).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,7 +44,8 @@ Merged main (the reference machine, D-I3IQ65MTM54VNXKW). Next: the fixed-workloa
 - The job mix is not fixed: slice/content's runs held a 6-chunk view (2240 chunks, about 5030 mesh jobs, both sides alike); today's content holds 16 each way and 6 up and down (15925 chunks), and two runs of the same before build counted 43845 and 39493 mesh jobs, since remeshes follow the order chunks arrive in, which load moves.
 - Load moves the p50 more than the question's gap: the same before build read p50 520 us at 13.1 % others and 608 us at 26.0 % others (both void). slice/content's own main runs spread 592-824 us under its load; its branch 688-768.
 - Measured runs that count: none yet. s1-before-1 void (13.1 %), s1-before-1-try2 void (26.0 %), s1-before-1-try3 stopped while waiting for a quiet host. Logs: /home/agent1/scratch/mork/U-YRRAF6LJFHLD6BRD/runs/.
-- Deterministic A/B prepared, not yet measured: a throwaway `mesh_p50_bench` test (bench-body.rs, applied by bench-apply.sh to detached worktrees wt-bench-before and wt-bench-after, uncommitted) times begin + lay 27 + has_faces + flood + mesh at level 0 over the same 1014 chunk neighbourhoods around the surface of seed 5 with shipped content, every chunk generated before the clock. Both sides do identical work (sanity run, R=1: 54 jobs, 47 with faces, 16204 quads on each side), so the job mix is out of it. bench-run.sh runs one under its stamp and the same quiet rule.
+- Deterministic A/B prepared on rob1, never measured there: a throwaway `mesh_p50_bench` test (bench-body.rs, applied by bench-apply.sh to detached worktrees wt-bench-before and wt-bench-after, uncommitted) times begin + lay 27 + has_faces + flood + mesh at level 0 over the same 1014 chunk neighbourhoods around the surface of seed 5 with shipped content, every chunk generated before the clock. Both sides do identical work (sanity run, R=1: 54 jobs, 47 with faces, 16204 quads on each side), so the job mix is out of it. bench-run.sh runs one under its stamp and the same quiet rule.
+- The bench is now the world scenario `mesh_job::bench` (server/tests/world.rs), shipped in the bundle's world-test and run through `mise run deploy <unit> world --ignored --exact mesh_job::bench` (scripts/world.sh): the one run that ships an optimised test binary, which waits for a quiet target and voids by the rule, so no run was added to bundle-run.sh. It mirrors `workers::mesh_chunk`: chunks laid from slots at the palette's width; 1014 neighbourhoods (13 x 13 columns, 3 chunks below the surface's to 2 above, seed 5, the base set), one warm pass, then 4 timed. A local sanity run (rob1, loaded, not a measurement): 888 with faces, 314774 quads, 8.8 s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

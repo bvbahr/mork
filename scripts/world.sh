@@ -3,8 +3,9 @@
 # machine: the budgets they assert are the release ones, measured where the run happens. In a
 # checkout, `build.sh linux --bundle` builds them.
 # `world.sh [world-test arguments...]`: the arguments go to the test binary after its own, so that a
-# run may name the scenarios it runs, and `--ignored players_limit` runs the players trial's rung,
-# whose count MORK_TRIAL_PLAYERS gives. The scenarios print the figures they judge, which are reported
+# run may name the scenarios it runs, `--ignored players_limit` runs the players trial's rung,
+# whose count MORK_TRIAL_PLAYERS gives, and `--ignored --exact mesh_job::bench` times the mesh job
+# alone over a fixed set of chunks. The scenarios print the figures they judge, which are reported
 # under the run's stamp. The run measures, so it waits for a quiet host first and is void (exit 3) by
 # the void rule's limits (budget.sh, B-AHDLGENGYCIIONZC).
 # The binary runs as one process, so a panic, which aborts it, ends the scenarios after it too: the
