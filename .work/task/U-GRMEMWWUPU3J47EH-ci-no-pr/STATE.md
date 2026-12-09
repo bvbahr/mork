@@ -38,6 +38,8 @@ From the second overarching review of 2026-12-08 (part 1, code against record). 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- ci.yml has no pull_request trigger and keys its concurrency group on github.ref: 68b89a5. `on:` holds push (main) and workflow_dispatch only; the group is `${{ github.workflow }}-${{ github.ref }}`. Nothing else in ci.yml reads `github.event` or `github.event_name`. An rg for pull request, PR and pull_request over the repo finds no other comment, doc or record that says CI runs on a pull request. The only hits left are D-SC4FSQVV67QKFLLA, which rules pull requests out; the reviews of 2026-12-08, which record what was true then; and this unit's own text.
+- a dispatched run on the branch is green: run 48219804125 on roobie/mork, dispatched on task/ci-no-pr at 68b89a5. linux passed in 9m27s (check, test, assets, scenarios) and windows in 2m29s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
