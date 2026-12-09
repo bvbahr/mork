@@ -191,6 +191,14 @@ impl Pool {
         self.topping.summary()
     }
 
+    /// Forgets how long jobs have run so far, so that a measured window counts its own
+    /// (`Histogram::clear`).
+    pub fn clear_timings(&self) {
+        for histogram in [&self.service, &self.latency, &self.meshing, &self.topping] {
+            histogram.clear();
+        }
+    }
+
     fn next_job(&self) -> Option<Task> {
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
         loop {

@@ -163,10 +163,11 @@ void report_timings(MorkCore *core)
         if (read != MorkResult_Ok) {
             fprintf(stderr, "the core gave an error for timing %s (result %u)\n", timing_name(timing), (unsigned)read);
         } else if (summary.count > 0) {
-            printf("timing %s [%s]: p50 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64 " max %" PRIu64
-                   " mean %" PRIu64 " us, %" PRIu64 " counted\n",
+            printf("timing %s [%s]: p50 %" PRIu64 "..%" PRIu64 " p95 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64
+                   " max %" PRIu64 " mean %" PRIu64 " us, %" PRIu64 " counted\n",
                    timing_name(timing), timing_clock(timing), summary.p50_low_us, summary.p50_high_us,
-                   summary.p99_low_us, summary.p99_high_us, summary.max_us, summary.mean_us, summary.count);
+                   summary.p95_low_us, summary.p95_high_us, summary.p99_low_us, summary.p99_high_us, summary.max_us,
+                   summary.mean_us, summary.count);
         }
     }
     if (untimed_scopes > 0) {

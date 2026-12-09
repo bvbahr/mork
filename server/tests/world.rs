@@ -987,6 +987,263 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
     assert_tick_budget(&stats, TICK_HZ);
 }
 
+/// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
+/// walking one shared circle, jumping, so that each sees all the others, which is the worst case
+/// for replication and what grows with the count. The terrain stops some walkers short of their
+/// places, where they go on jumping; the window fails the test unless every player stays within
+/// the others' interest all the same. The last joins among the others as a player opening the
+/// client's view distance (`join_and_open`), then stands at the circle's centre, its view held
+/// still, so that its stream adds nothing the count does not. The window opens once that view is
+/// drawn again and the ground around every player held, and is read as the difference of the
+/// server's counters around it and judged on what the world scenarios judge:
+/// the sim thread's CPU on a tick and the steady send rate to the busiest player. The wall-time
+/// counters, ticks missed and loads waited for, are what a loaded host breaks (B-LCRKFUSRH743OFQ5),
+/// so a rung that breaks on them alone is host-bound. The verdict is the run's to print, not the
+/// test's to fail: a rung that breaks is a figure, and the test fails only on what makes the
+/// figures wrong. One rung a process, run by name through `scripts/world.sh`.
+#[test]
+#[ignore = "a trial's rung, run by name with MORK_TRIAL_PLAYERS (scripts/world.sh)"]
+fn players_limit() {
+    /// The longest the players are given to walk to the circle from where they were seated.
+    const GATHER_LIMIT: Duration = Duration::from_secs(30);
+    /// The window, as long as a drawn trial's (content/sets/trial.libsonnet).
+    const WINDOW: Duration = Duration::from_secs(20);
+    let players: u32 = std::env::var("MORK_TRIAL_PLAYERS")
+        .expect("MORK_TRIAL_PLAYERS names the rung's players")
+        .parse()
+        .expect("MORK_TRIAL_PLAYERS is a count");
+    let (server, mut seated, mut viewer, joined) = players_trial::seat(players);
+    let circle = players_trial::Circle::around(&mut viewer, &mut seated);
+    let all = seated.len() + 1;
+    let mut gathered = 0;
+    while gathered < all && circle.started.elapsed() < GATHER_LIMIT {
+        (gathered, _) = circle.step(&mut seated, &mut viewer);
+    }
+    // The viewer's view distance, moved to the centre, drawn again, and the ground around every
+    // player held, before the window opens, so that no load the walk set off lands in it.
+    let drawing = Instant::now();
+    while !(is_drawn(&viewer.view().world) && server.stats().residency_settled) {
+        assert!(drawing.elapsed() < STEP_LIMIT, "the viewer's view distance was not drawn again at the centre");
+        circle.step(&mut seated, &mut viewer);
+    }
+
+    // Each sees all the others only while every one stands within the others' interest, which is
+    // checked on every step of the window.
+    let interest_m = support::server_content().world.interest.horizontal_m;
+    let (gathered, farthest_opened) = circle.step(&mut seated, &mut viewer);
+    let (before, cpu_before) = (server.stats(), players_trial::process_cpu());
+    let window = Instant::now();
+    let (mut fewest, mut farthest) = (gathered, farthest_opened);
+    while window.elapsed() < WINDOW {
+        let (there, apart) = circle.step(&mut seated, &mut viewer);
+        (fewest, farthest) = (fewest.min(there), farthest.max(apart));
+    }
+    let (after, cpu_after) = (server.stats(), players_trial::process_cpu());
+    server.stop();
+    assert!(
+        2.0 * f64::from(farthest) <= f64::from(interest_m),
+        "a player stood {farthest} m from the circle's centre, so some did not see one another within {interest_m} m"
+    );
+
+    let ticks = after.ticks - before.ticks;
+    let (busy_cpu, busy_wall) = (after.busy_cpu.since(&before.busy_cpu), after.busy_wall.since(&before.busy_wall));
+    // A snapshot reads the tick count and then the histograms, so a tick between the two reads, at
+    // either end of the window, puts them one apart.
+    assert!(
+        busy_cpu.count().abs_diff(ticks) <= 1,
+        "the sim thread's CPU went unread on some of the window's {ticks} ticks: {busy_cpu}"
+    );
+    assert_eq!(after.connections.len(), all, "a player left during the window");
+    let steady = before
+        .connections
+        .iter()
+        .zip(&after.connections)
+        .map(|(before, after)| after.sent_kbit_per_s_since(before))
+        .max()
+        .unwrap_or(0);
+    let (missed, overruns) = (after.missed_ticks - before.missed_ticks, after.load_overruns - before.load_overruns);
+    let cpu = match (cpu_before, cpu_after) {
+        (Some(before), Some(after)) => format!("{} ms", after.saturating_sub(before).as_millis()),
+        _ => "unknown".to_owned(),
+    };
+    println!(
+        "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
+         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance drawn \
+         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [wall] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
+         busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
+         {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
+         threads",
+        mork_core::thread_cpu::CLOCK,
+        after.lateness.since(&before.lateness),
+        after.inputs_late - before.inputs_late,
+        after.inputs_refused - before.inputs_refused,
+        busy_cpu.total().as_millis(),
+    );
+    println!("trial: {}", players_trial::verdict(busy_cpu.percentile(0.99), steady, missed, overruns));
+}
+
+/// What the players trial's rung is made of besides its steps.
+mod players_trial {
+    use super::*;
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::content::MAX_PLAYERS;
+
+    /// The circle's radius, well inside the server's interest, so every walker sees every other.
+    const RADIUS_M: f32 = 24.0;
+    /// How fast each walker's place goes round the circle, below the walk's speed so it keeps up.
+    const ROUND_M_PER_S: f32 = 3.0;
+    /// Near enough to its place on the circle, or to the centre, to count as there.
+    const THERE_M: f32 = 6.0;
+    /// Seated a metre apart, so that even the most a server seats stand within one another's
+    /// interest from the start, and the walk to the circle is short.
+    const SPAWN_SPACING_VOXELS: i32 = 2;
+
+    /// A server with seats for `players`, all but the last seated and landed, and the last joined
+    /// among them with the client's view distance open: the server, the seated, the last, and how
+    /// long its view distance took to be drawn from the start of its join.
+    pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, Duration) {
+        assert!(
+            (1..=MAX_PLAYERS).contains(&players),
+            "MORK_TRIAL_PLAYERS is {players}, outside the seats a server holds, 1..={MAX_PLAYERS}"
+        );
+        let server = start_server_with(TICK_HZ, None, |mut content| {
+            let more = players.saturating_sub(content.capacity.players);
+            content.capacity.players += more;
+            content.capacity.pending_joins = content.capacity.pending_joins.max(players);
+            content.capacity.actors += more;
+            content.capacity.characters = content.capacity.characters.max(players);
+            content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
+            content
+        });
+        let mut seated: Vec<ScriptedClient> = (1..players).map(|_| ScriptedClient::start(None)).collect();
+        for player in &mut seated {
+            player.enter(server.local_addr());
+        }
+        for player in &mut seated {
+            player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+        }
+        let mut viewer = ScriptedClient::start(None);
+        let joined = join_and_open(server.local_addr(), &mut viewer, &mut seated);
+        wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
+        (server, seated, viewer, joined)
+    }
+
+    /// The circle the seated walk, about the middle of where they were seated, which is reckoned
+    /// with every place from where the viewer stood when it was drawn.
+    pub struct Circle {
+        origin: MorkPosition,
+        centre: [f32; 2],
+        walkers: usize,
+        pub started: Instant,
+    }
+
+    impl Circle {
+        pub fn around(viewer: &mut ScriptedClient, seated: &mut [ScriptedClient]) -> Self {
+            let origin = viewer.player().position;
+            #[allow(clippy::cast_precision_loss)] // a few players
+            let all = (seated.len() + 1) as f32;
+            let mut circle = Self { origin, centre: [0.0; 2], walkers: seated.len(), started: Instant::now() };
+            // The viewer's own place is the origin, which adds nothing to the sum.
+            for player in seated {
+                let [x, z] = circle.offset(player);
+                circle.centre = [circle.centre[0] + x / all, circle.centre[1] + z / all];
+            }
+            circle
+        }
+
+        fn offset(&self, player: &mut ScriptedClient) -> [f32; 2] {
+            let [x, _, z] = self.origin.to(&player.player().position);
+            [x, z]
+        }
+
+        /// Where the `n`th walker's place on the circle is now: the walkers evenly round it, going
+        /// round it together.
+        fn place(&self, n: usize) -> [f32; 2] {
+            #[allow(clippy::cast_precision_loss)] // a few players
+            let turn = std::f32::consts::TAU * n as f32 / self.walkers.max(1) as f32
+                + ROUND_M_PER_S / RADIUS_M * self.started.elapsed().as_secs_f32();
+            [self.centre[0] + RADIUS_M * turn.sin(), self.centre[1] + RADIUS_M * turn.cos()]
+        }
+
+        /// One round of inputs: the walkers after their places, jumping so that the terrain's hills
+        /// stop fewer of them, the viewer to the centre and standing there. How many are at their
+        /// places, and how far from the centre the farthest player is, in metres.
+        pub fn step(&self, seated: &mut [ScriptedClient], viewer: &mut ScriptedClient) -> (usize, f32) {
+            let (mut there, mut farthest) = (0, 0.0_f32);
+            for (n, player) in seated.iter_mut().enumerate() {
+                let (at, to) = (self.offset(player), self.place(n));
+                there += usize::from(distance(at, to) <= THERE_M);
+                farthest = farthest.max(distance(at, self.centre));
+                player.walk_once_a_tick(toward(at, to, true));
+            }
+            let at = self.offset(viewer);
+            let standing = distance(at, self.centre) <= THERE_M / 2.0;
+            viewer.walk_once_a_tick(if standing { MoveInput::default() } else { toward(at, self.centre, false) });
+            std::thread::sleep(Duration::from_millis(2));
+            (there + usize::from(standing), farthest.max(distance(at, self.centre)))
+        }
+    }
+
+    fn distance(from: [f32; 2], to: [f32; 2]) -> f32 {
+        (to[0] - from[0]).hypot(to[1] - from[1])
+    }
+
+    /// The input that walks from `from` toward `to`, at full speed until near it: forward along a
+    /// yaw goes (sin, cos) on (x, z).
+    fn toward(from: [f32; 2], to: [f32; 2], jump: bool) -> MoveInput {
+        let (dx, dz) = (to[0] - from[0], to[1] - from[1]);
+        let heading = dx.atan2(dz).rem_euclid(std::f32::consts::TAU);
+        // A turn's fraction of 65536 steps, a whole turn wrapping to none.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let yaw = (heading / std::f32::consts::TAU * 65536.0) as u32 as u16;
+        #[allow(clippy::cast_possible_truncation)] // within 0..=127
+        let forward = (distance(from, to) * 64.0).min(127.0) as i8;
+        MoveInput { forward, strafe: 0, yaw, pitch: 0, jump }
+    }
+
+    /// The rung's verdict on the window's tick p99, its steady rate to the busiest player, and its
+    /// wall-time counters: what broke and by how much, else host-bound, else holds.
+    pub fn verdict(tick_p99: Duration, steady_kbit: u64, missed_ticks: u64, load_overruns: u64) -> String {
+        let limit = support::tick_p99_limit(TICK_HZ);
+        let mut broke = Vec::new();
+        if tick_p99 > limit {
+            broke.push(format!("tick.p99 {tick_p99:?} over {limit:?}"));
+        }
+        if steady_kbit > STEADY_KBIT_LIMIT {
+            broke.push(format!("steady {steady_kbit} kbit/s over {STEADY_KBIT_LIMIT}"));
+        }
+        if !broke.is_empty() {
+            format!("breaks {}", broke.join(", "))
+        } else if missed_ticks > 0 || load_overruns > 0 {
+            format!("host-bound missed_ticks {missed_ticks}, load_overruns {load_overruns}")
+        } else {
+            "holds".to_owned()
+        }
+    }
+
+    /// The CPU time this process has used, on Linux, where `/proc` tells it in the kernel's clock
+    /// ticks of a hundredth of a second; `None` elsewhere, or when it will not say.
+    pub fn process_cpu() -> Option<Duration> {
+        /// The kernel's `USER_HZ`, which Linux fixes at a hundred on every architecture.
+        const TICKS_PER_S: u64 = 100;
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        // The fields after the command, which is in parentheses and may hold spaces: utime and stime
+        // are the 14th and 15th of the line, the 12th and 13th after it.
+        let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+        let (user, system): (u64, u64) = (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
+        Some(Duration::from_millis((user + system) * 1000 / TICKS_PER_S))
+    }
+
+    #[test]
+    fn a_rung_breaks_on_its_budgets_and_is_host_bound_on_wall_time_alone() {
+        let over = support::tick_p99_limit(TICK_HZ) + Duration::from_millis(1);
+        assert_eq!(verdict(Duration::ZERO, 0, 0, 0), "holds");
+        assert!(verdict(over, 0, 3, 0).starts_with("breaks tick.p99"));
+        assert!(verdict(Duration::ZERO, STEADY_KBIT_LIMIT + 1, 0, 0).starts_with("breaks steady"));
+        assert_eq!(verdict(Duration::ZERO, 0, 2, 1), "host-bound missed_ticks 2, load_overruns 1");
+    }
+}
+
 /// An edit reaches the drawn terrain: the server edits a chunk a client holds and draws, and the
 /// client's workers light and mesh it again, counted in frames from the frame the edit arrives on,
 /// so the link's latency is not in it.

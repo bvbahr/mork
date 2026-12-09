@@ -1,7 +1,9 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
    actors. With neither --shot nor --ticks a player plays it: they see from their eyes once they are
    in the world, break and place the block they look at, and the visit stays until they quit. Any
-   other run is a scenario's, seen from the camera content scripts. One core pump per frame.
+   other run is a scenario's, seen from the camera content scripts, and so is any run of a content
+   whose last viewpoint is measured: its window's close ends the visit (measure.h). One core pump per
+   frame.
    With --shot PATH it saves a screenshot once the visit is done, then quits.
    It exits 2 on a command line it cannot read, and 1 when the game did not start, as the headless
    client does: at once when the client's content is unusable, else once the player quits the
@@ -16,8 +18,10 @@
 #include "camera.h"
 #include "crash_log.h"
 #include "dig.h"
+#include "display.h"
 #include "gpu.h"
 #include "launch.h"
+#include "measure.h"
 #include "mork_core.h"
 #include "platform.h"
 #include "report.h"
@@ -84,6 +88,7 @@ static struct {
     WorldTarget target;
     TerrainRenderer terrain;
     CameraPath path;
+    Measure measure;
     /* Whether the camera has been in the player's eyes, which is said once. */
     bool in_eyes;
     Camera camera;
@@ -113,6 +118,7 @@ static bool open_world(void)
     }
     const MorkViewSettings *view = &app.settings.view;
     camera_path_init(&app.path, view);
+    measure_init(&app.measure, view);
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
         && terrain_init(&app.terrain, app.settings.session.mesh_pages, view);
 }
@@ -124,6 +130,7 @@ static void init(void)
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
     gpu_report();
+    display_report();
     gpu_timer_init();
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options)) {
@@ -189,6 +196,20 @@ static void draw_text(const MorkView *view)
     }
 }
 
+/* Whether the run is for play: the command line asks for it (options_for_play), and the content
+   measures no viewpoint, which only a scenario's camera flies to. */
+static bool for_play(void)
+{
+    return options_for_play(&app.options) && !app.settings.view.measured;
+}
+
+/* Whether the camera holds the content's last viewpoint, where it stays. */
+static bool at_last_viewpoint(void)
+{
+    return app.world && app.path.started && !app.path.travelling
+        && app.path.at + 1 == app.settings.view.viewpoint_count;
+}
+
 /* Whether the player is in the world the session holds, to walk and to build in. */
 static bool playing(const MorkView *view)
 {
@@ -212,7 +233,7 @@ static void draw_crosshair(void)
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
-    if (options_for_play(&app.options) && view->player.tick > 0) {
+    if (for_play() && view->player.tick > 0) {
         if (!app.in_eyes) {
             app.in_eyes = true;
             printf("camera: the player's eyes\n");
@@ -221,7 +242,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
-    if (!options_for_play(&app.options) && app.visit.playable && !app.path.started) {
+    if (!for_play() && app.visit.playable && !app.path.started) {
         camera_path_start(&app.path, now);
     }
     return camera_path_step(&app.path, now, &app.camera, ended);
@@ -265,7 +286,7 @@ static void walk_event(const sapp_event *event)
 /* The mouse breaks and places at what the eyes aim at, in a run for play, which sees through them. */
 static void dig_event(const sapp_event *event)
 {
-    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !options_for_play(&app.options)) {
+    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !for_play()) {
         return;
     }
     if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
@@ -475,6 +496,18 @@ static void not_started_frame(void)
     sg_commit();
 }
 
+/* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
+   untimed frames, all over the same frames. The run's end prints none again, as the frames after
+   the window would blur them. The GPU timer still runs, so the window's last few frames, whose
+   results are not in yet, count as neither timed nor untimed. */
+static void report_window(MorkCore *core)
+{
+    actors_scene_report(&app.actors);
+    report_timings(core);
+    printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
+    fflush(stdout);
+}
+
 static void frame(void)
 {
     if (app.actors_failed || app.world_failed || app.ui_failed) {
@@ -488,8 +521,11 @@ static void frame(void)
        for the screen inside whichever call first needs the GPU, and that wait is no system's. */
     MorkCore *core = app.host.core;
     uint64_t start = now_ns();
+    /* A window opens before the frame counts anything, so that it holds whole frames, and leaves
+       out its first frame's interval, which runs from a frame outside it. */
+    bool opened = measure_frame_begin(&app.measure, core, start);
     CpuScope whole = cpu_scope_begin();
-    if (app.frames > 0) {
+    if (app.frames > 0 && !opened) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
     }
     if (app.frames == 1) {
@@ -508,7 +544,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = options_for_play(&app.options);
+    app.visit.stays = for_play() || measure_holds(&app.measure);
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
@@ -563,7 +599,7 @@ static void frame(void)
         world_target_blit(&app.target, sapp_width(), sapp_height());
     }
     draw_text(view);
-    if (options_for_play(&app.options) && playing(view)) {
+    if (for_play() && playing(view)) {
         draw_crosshair();
     }
     sdtx_draw();
@@ -576,6 +612,9 @@ static void frame(void)
     take_shots(viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
+    if (measure_frame_end(&app.measure, at_last_viewpoint(), view)) {
+        report_window(core);
+    }
 }
 
 static void cleanup(void)
@@ -583,11 +622,14 @@ static void cleanup(void)
     bool not_started = app.host.core == nullptr;
     bool failed = not_started || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
                || app.core_failed || app.actors_failed || app.world_failed || app.ui_failed;
-    /* Shut down first, so that the frames whose results were never read count as untimed. */
+    /* Shut down first, so that the frames whose results were never read count as untimed. A window
+       that closed printed the figures it covers (report_window); any other run prints the whole run's. */
     gpu_timer_shutdown();
-    if (app.host.core != nullptr) {
+    if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+    }
+    if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
     }
     /* Only once the core is down are the blocks it held the client's again. */
@@ -623,6 +665,11 @@ sapp_desc sokol_main(int argc, char *argv[])
     /* The window opens before init runs, so its size is read from the content here. */
     if (!settings_load(&app.options, &app.settings)) {
         exit(1);
+    }
+    /* A measured window ends the visit, so a visit's length cannot cut it short. */
+    if (app.settings.view.measured && app.options.ticks != 0) {
+        fprintf(stderr, "--ticks cannot be given with a measured viewpoint, whose window ends the visit\n");
+        exit(2);
     }
     return (sapp_desc){
         .init_cb = init,

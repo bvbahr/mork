@@ -15,6 +15,7 @@
 #include <psapi.h>
 #include <shellapi.h>
 #else
+#include <dirent.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -34,6 +35,12 @@ static uint64_t filetime_units(FILETIME time)
 constexpr int STAT_FIELDS_BEFORE_START = 22 - 3;
 /* Enough for /proc/self/stat whole: a command name of at most 16 bytes, and 52 numbers. */
 constexpr size_t STAT_CAPACITY = 1024;
+/* The DRM clients a process's descriptors may name that gpu_memory_bytes tells apart: a client has
+   one or two render contexts, so a few is plenty; one past them is counted again. */
+constexpr size_t DRM_CLIENTS = 16;
+/* A line of an fdinfo file, and a path in /proc/self/fdinfo. */
+constexpr size_t FDINFO_LINE = 256;
+constexpr size_t FDINFO_PATH = 64;
 #endif
 
 uint64_t ticks_to_ns(uint64_t ticks, uint64_t hertz)
@@ -347,5 +354,111 @@ bool resident_bytes(uint64_t *out)
     }
     *out = pages * (uint64_t)page_bytes;
     return true;
+#endif
+}
+
+bool process_cpu_ns(uint64_t *out)
+{
+#ifdef _WIN32
+    FILETIME created;
+    FILETIME exited;
+    FILETIME kernel;
+    FILETIME user;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        return false;
+    }
+    *out = ticks_to_ns(filetime_units(kernel) + filetime_units(user), FILETIME_HZ);
+    return true;
+#else
+    struct timespec used;
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used) != 0) {
+        return false;
+    }
+    *out = (uint64_t)used.tv_sec * NANOS_PER_SECOND + (uint64_t)used.tv_nsec;
+    return true;
+#endif
+}
+
+#ifndef _WIN32
+/* The bytes an fdinfo memory key's value gives: a number, then a unit of KiB or MiB, or none for
+   bytes (the kernel's drm-usage-stats). False for a value it cannot read. */
+static bool fdinfo_bytes(const char *value, uint64_t *out)
+{
+    uint64_t amount = 0;
+    char unit[4] = "";
+    int read = sscanf(value, "%" SCNu64 " %3s", &amount, unit);
+    if (read < 1) {
+        return false;
+    }
+    uint64_t scale = read == 1 ? 1 : strcmp(unit, "KiB") == 0 ? 1024 : strcmp(unit, "MiB") == 0 ? 1024 * 1024 : 0;
+    *out = amount * scale;
+    return scale != 0;
+}
+
+/* Adds the memory keys of one descriptor's fdinfo to `*total`, unless its DRM client is among the
+   `*seen` already counted, which it joins; whether it held any memory key. */
+static bool fdinfo_memory(FILE *info, uint64_t seen[DRM_CLIENTS], size_t *seen_count, uint64_t *total)
+{
+    static const char TOTAL[] = "drm-total-";
+    char line[FDINFO_LINE];
+    uint64_t client = 0;
+    bool has_client = false;
+    uint64_t bytes = 0;
+    bool has_memory = false;
+    while (fgets(line, sizeof line, info) != nullptr) {
+        uint64_t amount = 0;
+        const char *colon = strchr(line, ':');
+        if (sscanf(line, "drm-client-id: %" SCNu64, &client) == 1) {
+            has_client = true;
+        } else if (strncmp(line, TOTAL, sizeof TOTAL - 1) == 0 && colon != nullptr && fdinfo_bytes(colon + 1, &amount)) {
+            bytes += amount;
+            has_memory = true;
+        }
+    }
+    if (!has_memory || !has_client) {
+        return has_memory;
+    }
+    for (size_t i = 0; i < *seen_count; i++) {
+        if (seen[i] == client) {
+            return true;
+        }
+    }
+    if (*seen_count < DRM_CLIENTS) {
+        seen[(*seen_count)++] = client;
+    }
+    *total += bytes;
+    return true;
+}
+#endif
+
+bool gpu_memory_bytes(uint64_t *out)
+{
+#ifdef _WIN32
+    (void)out;
+    return false;
+#else
+    DIR *descriptors = opendir("/proc/self/fdinfo");
+    if (descriptors == nullptr) {
+        return false;
+    }
+    uint64_t seen[DRM_CLIENTS];
+    size_t seen_count = 0;
+    uint64_t total = 0;
+    bool any = false;
+    for (struct dirent *entry = readdir(descriptors); entry != nullptr; entry = readdir(descriptors)) {
+        char path[FDINFO_PATH];
+        int written = snprintf(path, sizeof path, "/proc/self/fdinfo/%s", entry->d_name);
+        if (entry->d_name[0] == '.' || written < 0 || (size_t)written >= sizeof path) {
+            continue;
+        }
+        FILE *info = fopen(path, "r");
+        if (info != nullptr) {
+            any = fdinfo_memory(info, seen, &seen_count, &total) || any;
+            fclose(info);
+        }
+    }
+    closedir(descriptors);
+    *out = total;
+    return any;
 #endif
 }

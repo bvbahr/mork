@@ -70,4 +70,14 @@ bool process_age_ns(uint64_t *out);
 /* The process's resident memory, in bytes, stored in `out`; false when the system will not say. */
 bool resident_bytes(uint64_t *out);
 
+/* Nanoseconds of CPU every thread of the process has used, the driver's among them, stored in `out`;
+   false when the system will not say. */
+bool process_cpu_ns(uint64_t *out);
+
+/* The GPU memory the process's own graphics contexts hold, in bytes, stored in `out`: on Linux the
+   sum of the `drm-total-*` keys its DRM file descriptors report in /proc/self/fdinfo, each client
+   once however many descriptors share it. False when the system will not say: on Windows, and with
+   a driver that reports no such keys. */
+bool gpu_memory_bytes(uint64_t *out);
+
 #endif

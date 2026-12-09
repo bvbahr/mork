@@ -1051,6 +1051,19 @@ pub unsafe extern "C" fn mork_core_timing_summary(
     unsafe { enter(core, |api| deliver(out, api.timing_summary(timing))) }
 }
 
+/// Forgets what every timing has counted, the workers' too, so that what the client measures from
+/// here on is counted on its own: a measured window's start. Each percentile and count read after
+/// it covers only what came after.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the timings were not cleared"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_timings_clear(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.clear_timings()) }
+}
+
 /// Stops the runtime and lets another core be initialised. The block is the client's to free
 /// afterwards; a call with the handle is an error from then on.
 ///
