@@ -91,3 +91,6 @@ reference machine, and the shots against main's.
   kinds, judged against `content_block_budget_kib`; `MorkConfig` and `MorkSettings` lose the content; the net task
   takes the held identity with `Connect`; the C client loads its block at start (`host_load_content`) and reads the
   colours, the habitus and the build block from it
+- 2026-12-09 `Command::Connect` borrows the held identity rather than copying it, so the command slots keep their size
+  (a 16-byte copy widened all 256 by 8 bytes, +1792 bytes of process block); the net task copies it as it takes the
+  command, and release is `BadState` while the view shows `Connecting` or `Closing`

@@ -667,7 +667,8 @@ pub unsafe extern "C" fn mork_core_content(core: *const MorkCore) -> *const Mork
 }
 
 /// Gives the content block back to the client; `MorkResult_BadState` while a session is open or
-/// ending, as its world reads the palette and worldgen from the block.
+/// ending, as its world reads the palette and worldgen from the block, and while the view shows a
+/// connection `Connecting` or `Closing`, as the join reads the content's identity from it.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

@@ -110,7 +110,7 @@ impl ContentFailure {
     }
 
     /// Content the client's own folder holds wrongly, or files that are not as measured.
-    fn broken(why: impl ToString) -> Self {
+    fn broken(why: &impl ToString) -> Self {
         Self::of(MorkResult::BadContent, MorkDecline::None, why.to_string())
     }
 
@@ -133,8 +133,8 @@ impl ContentFiles {
     /// Reads the content in `content_dir`, the client's own folder, which holds its `client.json`
     /// too, and the kinds' files under `assets_dir`, if one is given.
     fn read(content_dir: &Path, assets_dir: Option<&Path>) -> Result<Self, ContentFailure> {
-        let shared = SharedContent::load(content_dir).map_err(ContentFailure::broken)?;
-        let client = ClientContent::load(content_dir).map_err(ContentFailure::broken)?;
+        let shared = SharedContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
+        let client = ClientContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
         let references = client
             .resolve(&shared)
             .map_err(|why| ContentFailure::unusable(format!("{}: {why}", content_dir.display())))?;
@@ -171,7 +171,7 @@ fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles
         .map_err(missing)?
         .validate_against_assets(shared.assets())
         .map_err(|why| missing(format!("{}: {why}", assets_dir.display())))?;
-    let manifest = Manifest::load(assets_dir).map_err(ContentFailure::broken)?;
+    let manifest = Manifest::load(assets_dir).map_err(|why| ContentFailure::broken(&why))?;
     manifest.kind_files(assets_dir, shared).map_err(ContentFailure::unusable)
 }
 
@@ -179,7 +179,7 @@ fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles
 /// asset folder, for the content without its kinds.
 pub fn content_footprint(content_dir: &Path, assets_dir: Option<&Path>) -> Result<usize, ContentFailure> {
     let files = ContentFiles::read(content_dir, assets_dir)?;
-    let bytes = Arena::measure(|arena| files.place(arena).map(drop)).map_err(ContentFailure::broken)?;
+    let bytes = Arena::measure(|arena| files.place(arena).map(drop)).map_err(|why| ContentFailure::broken(&why))?;
     files.hold_to_budget(bytes)?;
     Ok(bytes)
 }
@@ -246,7 +246,7 @@ impl Actors {
         let arena = unsafe { Arena::fill(block, len) }.ok_or_else(|| {
             ContentFailure::of(MorkResult::BadBlock, MorkDecline::None, "the block is null or misaligned")
         })?;
-        let held = files.place(&arena).map_err(ContentFailure::broken)?;
+        let held = files.place(&arena).map_err(|why| ContentFailure::broken(&why))?;
         files.hold_to_budget(arena.used())?;
         self.content = Some(held);
         Ok(())

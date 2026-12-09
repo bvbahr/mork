@@ -765,9 +765,11 @@ impl CoreApi {
     }
 
     /// Gives the content block back; an error while any session is open or ending, as its world
-    /// reads the palette and worldgen from the block.
+    /// reads the palette and worldgen from the block, and while a connect the net task may not have
+    /// taken yet reads the identity from it (`Command::Connect`).
     pub fn release_content(&mut self) -> MorkResult {
-        if self.replica.is_some() || self.view.session != MorkSessionState::Absent {
+        let untaken = matches!(self.view.state, MorkConnState::Connecting | MorkConnState::Closing);
+        if self.replica.is_some() || self.view.session != MorkSessionState::Absent || untaken {
             return MorkResult::BadState;
         }
         self.actors.release_content();
@@ -1018,7 +1020,7 @@ impl CoreApi {
         };
         // Before the command, so a tick of the new session can never be wiped by it.
         self.shared.reset_ticks();
-        if !self.shared.send_command(Command::Connect { address, local: content.identity }) {
+        if !self.shared.send_command(Command::Connect { address, local: &content.identity }) {
             return MorkResult::QueueFull;
         }
         self.view = MorkView { state: MorkConnState::Connecting, ..MorkView::idle(self.view.pumps) };

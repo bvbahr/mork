@@ -27,11 +27,13 @@ use crate::world::{ChunkPos, ColumnPos};
 /// API thread to runtime.
 #[derive(Clone, Copy)]
 pub enum Command {
-    /// Join the server at `address`, holding what it announces against `local`: what the content
-    /// the client holds is. The versions it speaks are the core's own, not the caller's to say.
+    /// Join the server at `address`, holding what it announces against `local`: the identity in the
+    /// content the client holds, which the runtime reads as it takes the command. The API thread
+    /// keeps that content until the view shows the command taken (`CoreApi::release_content`). The
+    /// versions it speaks are the core's own, not the caller's to say.
     Connect {
         address: SocketAddr,
-        local: MorkContentIdentity,
+        local: &'static MorkContentIdentity,
     },
     Disconnect,
     /// The player's answer to `Event::Trust(Verdict::Asked)`: whether they trust the server's key.

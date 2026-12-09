@@ -52,7 +52,9 @@ pub struct Link {
 pub async fn drive(shared: &'static Shared, link: Link) {
     loop {
         let outcome = match shared.next_command().await {
-            Command::Connect { address, local } => session(shared, &link, address, local).await,
+            // Read once, here: the held content may be released once the view shows the command
+            // taken, so the session holds its own copy, not the borrow.
+            Command::Connect { address, local } => session(shared, &link, address, *local).await,
             Command::Forget(address) => forget(shared, &link, address).await,
             _ => continue,
         };

@@ -568,6 +568,9 @@ fn connect_leaves_the_session_to_the_client() {
     assert_eq!(connect(), MorkResult::BadState, "nor is an ending one connected over");
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
     assert_eq!(connect(), MorkResult::Ok, "connecting waits for the session to be gone, not for the world");
+    // SAFETY: the handle is live.
+    let released = unsafe { mork_core_content_release(core) };
+    assert_eq!(released, MorkResult::BadState, "the join reads the identity from the held content");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
