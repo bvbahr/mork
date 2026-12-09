@@ -8,6 +8,9 @@ read_if:
 refs:
   - capi/src/ffi.rs
   - core/src/thread_cpu.rs
+  - capi/src/timings.rs#MorkTiming
+  - capi/src/ffi.rs#mork_core_timing_info
+  - core/src/clock.rs#WALL
   - client/src/platform.c
   - client/src/threads.c
 ---
@@ -35,6 +38,8 @@ platform-facts-once (owner, 2026-12-09).
   has no C, and the C client reads its own threads by their handles, which the core cannot see
   (D-NBONQOCRU2UWE2FN).
 
+A clock's label sits beside the core's reader of it (`clock::WALL`, `thread_cpu::CLOCK`); a clock only the client reads is labelled beside the timing table in capi (`GPU_TIMER`), as the core knows no graphics (D-WAITJHUJJGGWCIPM).
+
 ## Why
 A fact written twice drifts, and a test per copied fact is a cost forever. That test would not exist for a
 client someone else writes. The core is the one place every client links, so a fact stated there is stated once
@@ -46,5 +51,5 @@ is what must agree.
 - Each binary's own needs stay its own: the monotonic clock, sleeps, priorities, exit statuses, the wide calls
   and argument handling, and the C client's memory and launch reports. Only durations cross the API, never
   timestamps, so the two monotonic clocks need not agree.
-- The timing names and clocks, the player folder and the XDG rule move to the core (backlog). Each C API call they add changes the API digest (task/api-version-bumps).
+- The timing names and clocks are the core's (task/timing-names: `MorkTiming`, `mork_core_timing_info`, `clock::WALL`); the player folder and the XDG rule move to the core (backlog). Each C API call they add changes the API digest (task/api-version-bumps).
 - Revisit if the C API ever has to stand without a core, which no client does today.

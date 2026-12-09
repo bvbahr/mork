@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -80,11 +80,12 @@ The lead's review and merge; Harvest lines for D-NBON and D-GFA.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-NBONQOCRU2UWE2FN's last sentence names `mork_core_timing_info` (capi/src/ffi.rs) and `MorkTiming::clock` (capi/src/timings.rs) in place of B-P4VGVR7UAOKN7D52, and both join its refs, as the item's notes ask.
-- [ ] decision: D-GFA2WEPZTFD5MWA7's consequence "the timing names and clocks … move to the core (backlog)" is done for the timings: say so, with refs capi/src/timings.rs#MorkTiming, capi/src/ffi.rs#mork_core_timing_info and core/src/clock.rs#WALL; the player folder and the XDG rule stay backlog.
-- [ ] decision: D-GFA2WEPZTFD5MWA7's Decision gains the sentence: "A clock's label sits beside the core's reader of it (`clock::WALL`, `thread_cpu::CLOCK`); a clock only the client reads is labelled beside the timing table in capi (`GPU_TIMER`), as the core knows no graphics (D-WAITJHUJJGGWCIPM)."
-- [ ] backlog: B-3NCM2M2I7ER7NRNT's third note (line 14) points at B-P4VGVR7UAOKN7D52, which this unit consumed; it becomes: "The clock's label is `MorkTiming::clock` (capi/src/timings.rs): a clock move changes that match and the variant's doc comment."
+- [x] decision: D-NBONQOCRU2UWE2FN's last sentence names `mork_core_timing_info` (capi/src/ffi.rs) and `MorkTiming::clock` (capi/src/timings.rs) in place of B-P4VGVR7UAOKN7D52, and both join its refs, as the item's notes ask.
+- [x] decision: D-GFA2WEPZTFD5MWA7's consequence "the timing names and clocks … move to the core (backlog)" is done for the timings: say so, with refs capi/src/timings.rs#MorkTiming, capi/src/ffi.rs#mork_core_timing_info and core/src/clock.rs#WALL; the player folder and the XDG rule stay backlog.
+- [x] decision: D-GFA2WEPZTFD5MWA7's Decision gains the sentence: "A clock's label sits beside the core's reader of it (`clock::WALL`, `thread_cpu::CLOCK`); a clock only the client reads is labelled beside the timing table in capi (`GPU_TIMER`), as the core knows no graphics (D-WAITJHUJJGGWCIPM)."
+- [x] backlog: B-3NCM2M2I7ER7NRNT's third note (line 14) points at B-P4VGVR7UAOKN7D52, which this unit consumed; it becomes: "The clock's label is `MorkTiming::clock` (capi/src/timings.rs): a clock move changes that match and the variant's doc comment."
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 phase execute → finalize
