@@ -187,18 +187,18 @@ player_folder() { echo "${1%.log}-player"; }
 # How long a headless player has to join, in seconds.
 player_join_seconds=30
 
-# player_join <log> <seconds> <content> [client arguments...]: starts a headless player on content folder
+# player_join <log> <guard seconds> <content> [client arguments...]: starts a headless player on content folder
 # <content> against the server at $address, logging to <log>, its folder emptied first, ended within
-# <seconds>; returns once it has joined, so that it takes the next seat, and sets player_pid. It is stopped
+# <guard seconds>; returns once it has joined, so that it takes the next seat, and sets player_pid. It is stopped
 # when the script exits; a player that does not join within player_join_seconds fails the script.
 player_join() {
     player_join_log=$1
     player_join_folder=$(player_folder "$1")
-    player_join_seconds_given=$2
+    player_join_guard=$2
     player_join_content=$3
     shift 3
     rm -rf -- "$player_join_folder"
-    timeout "$player_join_seconds_given" "$(client_binary linux)" --content "$player_join_content" \
+    timeout "$player_join_guard" "$(client_binary linux)" --content "$player_join_content" \
         --player "$player_join_folder" "$@" "$address" > "$player_join_log" 2>&1 &
     player_pid=$!
     stop_on_exit "$player_pid"

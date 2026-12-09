@@ -246,12 +246,14 @@ static bool place_camera(const MorkView *view, int32_t *ended)
     return camera_path_step(&app.path, now, &app.camera, ended);
 }
 
-/* Whether the visit keeps its session while the camera flies its path: the actors are placed from the
-   camera's eye by the session's pump, so a path flown on after the session ended would show every later
-   viewpoint the actors where the last pump placed them about the eye of that frame. */
+/* Whether the visit keeps its session while the camera flies its path to the viewpoint shots asked for, as
+   shown() waits for them: the actors are placed from the camera's eye by the session's pump, so a path flown
+   on after the session ended would show every later viewpoint the actors where the last pump placed them
+   about the eye of that frame. A run that asks for no viewpoint shots ends its visit as before. */
 static bool stays_for_path(void)
 {
-    return app.settings.session.actors > 0 && !camera_path_done(&app.path);
+    return app.options.viewpoint_shots_dir != nullptr && app.settings.session.actors > 0
+        && !camera_path_done(&app.path);
 }
 
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. */

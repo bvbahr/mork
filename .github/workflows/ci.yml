@@ -91,7 +91,7 @@ jobs:
       - name: Pinned assets
         run: mise run assets -- --remote
       # The scenarios the suite leaves out, drawn for their shots on what the suite built and
-      # unpacked: the doll close up, the doll as another player stands it beside blocks of known
+      # unpacked: the doll close up, the doll standing as another player beside blocks of known
       # size, the actors trial's crowd at 30 actors, enough for a shot (its rungs run on the reference
       # machine; under the software renderer its measured window may close short, which a software run
       # reports and does not judge), and three players' dolls looking up, level and down. A failed draw

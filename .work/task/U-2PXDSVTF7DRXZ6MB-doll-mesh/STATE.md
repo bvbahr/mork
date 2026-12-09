@@ -114,11 +114,16 @@ Eight-player animated proof remains slice task 7, not this 300-actor stress run.
   corner's eye to the side's). doll-close's side.png showed no doll for the same reason.
 - The fix, as merged with origin/main 1ce1e1f (whose played client brought the same `stays` to the visit,
   client/src/visit.h#Visit): the windowed client keeps the session while it draws actors and its camera flies the path,
-  beside play and a measured window (client/src/window_main.c#stays_for_path, `app.visit.stays`). Every frames_run
+  beside play and a measured window, when viewpoint shots are asked for, as shown() waits for them; a run without
+  them, play.sh's shot among them, ends its visit as before (client/src/window_main.c#stays_for_path,
+  `app.visit.stays`). Every frames_run
   fails on a viewpoint shot after the session ended, as pitch.sh already did, through frames_gates' last gate
   (scripts/frames.sh#frames_held); window-smoke, with no actors, still shoots its viewpoints after the session, so
   terrain culling without one stays tested. The watched player joins through the one headless-join helper pitch.sh's
   players now use too (scripts/env.sh#player_join).
+- scripts/ui-screen.sh starts its server through server_start (same log, guard, set `skewed`, one session, data
+  folder from server_data, its EXIT trap through stop_on_exit): equivalent by reading only; ui-screen is in neither
+  the suite nor CI's Scenarios, so its first run is the next deploy of ui-screen.
 - CI green at 5a9d052 (origin/main 1ce1e1f merged): https://github.com/bvbahr/mork/actions/runs/48255628790 (linux:
   check, test, pinned assets, scenarios; windows). Every frames_run there passed frames_held, so each viewpoint was
   shot with its session held. Shots fetched with scripts/ci-shots.sh into
@@ -132,16 +137,23 @@ Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 - [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
 - [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
 - [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
-- [ ] backlog: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; the owner raised them, B-VWSFZWE4EIOCVC45
+- [x] backlog: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; the owner raised them, B-VWSFZWE4EIOCVC45
   (already recorded; nothing new to add).
-- [ ] backlog: add to B-CIRWSNYZCCMJIJB7's Notes: "- task/doll-mesh's scripts/doll-grounded.sh gives the watcher half
-  through frames.sh's `frames_watched=1` (a headless player joins first, idle, for the windowed client to watch). Once
-  the scripted walker gives grounded gait evidence, scripts/doll-close.sh and its set retire: the crowd's floating doll
-  is assembly evidence only."
-- [ ] perf: the windowed client now holds its session until its camera has flown the path whenever it draws actors, so
-  frame.sh and dig.sh, whose figures cover the whole visit, may now cover a visit longer than the ticks asked, where
-  the path outlasts them; a window run (crowd.sh) reads only its window. No measurement was retaken: the next rob1
-  baseline of frame and dig says whether the longer visit moved them. The doll-grounded run measures nothing.
+- [ ] backlog: edit B-CIRWSNYZCCMJIJB7's third Notes bullet: replace "and task/doll-proportions' watched idle player
+  meet the watcher half of the second bullet once they merge" with "and task/doll-mesh's scripts/doll-grounded.sh
+  (frames.sh's `frames_watched=1`: a headless player joins first, idle) meet the watcher half of the second bullet",
+  and append "Once the scripted walker gives grounded gait evidence, scripts/doll-close.sh and its set retire: the
+  crowd's floating doll is assembly evidence only."
+- [x] perf: the windowed client holds its session until its path is flown only when it draws actors and viewpoint
+  shots are asked for (stays_for_path); play.sh's shot asks for none and is unchanged. The client of a frames run
+  always ran until the path was flown (shown(), as frames_shoot always asks for viewpoint shots), and a ticks run's
+  figures are printed at exit over every frame, so the figures cover the same frames as before; no measurement
+  window got longer. What changes is only the frames after the ticks were heard and before the path ends: they now
+  carry the session's work (terrain uploads, the actors' pump) where before they drew a world left behind. On the
+  defaults nothing changes: 600 ticks at 30 Hz are 20 s, the base path 13.5 s; it changes only when fewer ticks than
+  the path are asked. Window runs (crowd.sh, frame-unsynced on a trial set) read their measured window, which
+  measure_holds already held: unchanged. So measurement windows need no bound of their own: the window runs have one,
+  and a ticks run was never bounded by its ticks.
 - [x] backlog: layout-aware bundle preparation recorded as B-YJRF3UB7MTJKWC56. Localhost SSH authentication is a host prerequisite for further formal deploy measurements, not a code fallback to add.
 
 ## Log
