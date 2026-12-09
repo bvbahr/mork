@@ -9,6 +9,9 @@
   "grace_ms": 100,
   "look": {
     "text_px": 18,
+    "backing_colour": [15, 15, 15],
+    "window_backing_opacity_percent": 94,
+    "line_backing_opacity_percent": 75,
     "first_window_px": 20,
     "window_cascade_px": 40,
     "error_margin_px": 12,

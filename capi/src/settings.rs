@@ -6,8 +6,8 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    ClientLocal, ClientUi, ContentError, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing, StartFailure, UiLookContent,
-    ViewContent,
+    ClientLocal, ClientUi, ContentError, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing, OPAQUE_UI_BACKING_PERCENT,
+    StartFailure, UiLookContent, ViewContent,
 };
 use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewDistance;
@@ -337,12 +337,17 @@ pub struct MorkUiSettings {
 }
 
 /// How the client draws text, and what it draws around the script's drawing
-/// (`content::UiLookContent`), in pixels, its colour sRGB from 0 to 1.
+/// (`content::UiLookContent`): its lengths in pixels, its colours sRGB from 0 to 1, and a backing's
+/// opacity, from 0 to 1, after its colour.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkUiLook {
     /// The height of every text the client draws.
     pub text: f32,
+    /// The backing of the UI's windows, and of each line of the window's own text: one colour, at
+    /// the opacity of each.
+    pub window_backing: [f32; 4],
+    pub line_backing: [f32; 4],
     pub first_window: f32,
     pub window_cascade: f32,
     pub error_margin: f32,
@@ -352,11 +357,18 @@ pub struct MorkUiLook {
 }
 
 impl MorkUiLook {
-    #[expect(clippy::cast_precision_loss, reason = "the content bounds each length to an f32's exact range")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the content bounds each length and percentage to an f32's exact range"
+    )]
     fn from_content(content: &UiLookContent) -> Self {
         let px = |px: u32| px as f32;
+        let [r, g, b] = srgb(content.backing_colour);
+        let backing = |percent: u32| [r, g, b, percent as f32 / OPAQUE_UI_BACKING_PERCENT as f32];
         Self {
             text: px(content.text_px),
+            window_backing: backing(content.window_backing_opacity_percent),
+            line_backing: backing(content.line_backing_opacity_percent),
             first_window: px(content.first_window_px),
             window_cascade: px(content.window_cascade_px),
             error_margin: px(content.error_margin_px),
@@ -411,6 +423,22 @@ mod tests {
     fn base() -> MorkSettings {
         let folder = mork_test_support::content::compiled("base");
         MorkSettings::load(&folder).expect("the base client content loads")
+    }
+
+    #[test]
+    fn a_backing_is_its_colour_then_its_opacity_as_a_fraction() {
+        // Each value is the f32 nearest the fraction, so the bits compare exactly.
+        let bits = |backing: [f32; 4]| backing.map(f32::to_bits);
+        let folder = mork_test_support::content::compiled("base");
+        let mut content = ClientUi::load(&folder).expect("the base UI content loads").ui.look;
+        content.backing_colour = [255, 0, 51];
+        content.window_backing_opacity_percent = OPAQUE_UI_BACKING_PERCENT;
+        content.line_backing_opacity_percent = 0;
+        let look = MorkUiLook::from_content(&content);
+        assert_eq!(bits(look.window_backing), bits([1.0, 0.0, 0.2, 1.0]));
+        assert_eq!(bits(look.line_backing), bits([1.0, 0.0, 0.2, 0.0]));
+        content.line_backing_opacity_percent = 75;
+        assert_eq!(bits(MorkUiLook::from_content(&content).line_backing), bits([1.0, 0.0, 0.2, 0.75]));
     }
 
     #[test]
