@@ -12,6 +12,7 @@ use tokio::sync::Notify;
 
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
+use crate::identity::MorkContentIdentity;
 pub use crate::inbox::INBOX_BUFFERS;
 use crate::inbox::{Inbox, Parcel};
 use crate::movement::MoveInput;
@@ -26,7 +27,12 @@ use crate::world::{ChunkPos, ColumnPos};
 /// API thread to runtime.
 #[derive(Clone, Copy)]
 pub enum Command {
-    Connect(SocketAddr),
+    /// Join the server at `address`, holding what it announces against `local`: what the content
+    /// the client holds is. The versions it speaks are the core's own, not the caller's to say.
+    Connect {
+        address: SocketAddr,
+        local: MorkContentIdentity,
+    },
     Disconnect,
     /// The player's answer to `Event::Trust(Verdict::Asked)`: whether they trust the server's key.
     Trust(bool),

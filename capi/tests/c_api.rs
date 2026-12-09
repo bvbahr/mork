@@ -11,20 +11,21 @@ use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
+use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{
-    MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint,
-    MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
+    MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
+    MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
 use mork_capi::timings::{MORK_TIMINGS, MorkTiming, MorkTimingInfo};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_check_digest, mork_core_chunk,
-    mork_core_connect, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
-    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers,
-    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
-    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
+    mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init,
+    mork_core_known_servers, mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder,
+    mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
     mork_core_shutdown, mork_core_timing_info, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
     mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
@@ -32,7 +33,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ClientContent, Local, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, SharedContent};
+use mork_core::content::{ClientContent, Local, MAX_DRAWN_ACTORS, MorkRemoteEasing, SharedContent};
 use mork_core::folders;
 use mork_core::metrics::MorkSummary;
 use mork_core::net::MorkFailure;
@@ -98,14 +99,10 @@ fn config() -> MorkConfig {
         link_latency_ms: 0,
         link_loss_permille: 0,
         link_seed: 0,
-        local: announcement().content,
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
         remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250 },
-        blocks: shared().table(),
-        worldgen: shared().worldgen(),
         pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,
-        habitus: shared().actors().player_habitus(),
     }
 }
 
@@ -206,21 +203,43 @@ fn pump(core: *mut MorkCore) -> MorkResult {
     unsafe { mork_core_pump(core) }
 }
 
+/// Loads the test content, without its actor kinds, into a block of its own, which `core` holds
+/// until it releases it or is shut down: a core judges a server, and holds a session's world, by it.
+fn hold_content(core: *mut MorkCore) -> Block {
+    let content = content_dir();
+    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    // SAFETY: the string is NUL-terminated, a null asset folder is no folder, and the out-param is
+    // valid for a write.
+    let result =
+        unsafe { mork_core_content_footprint(content.as_ptr(), null(), &raw mut measured, null_mut(), null_mut(), 0) };
+    assert_eq!(result, MorkResult::Ok);
+    let block = Block::of(&measured);
+    // SAFETY: the handle is live, and the block valid for its whole size; it outlives the core's
+    // hold on it, as the core is shut down before it is freed.
+    let result = unsafe {
+        mork_core_content_load(
+            core,
+            block.0.cast(),
+            measured.bytes,
+            content.as_ptr(),
+            null(),
+            null_mut(),
+            null_mut(),
+            0,
+        )
+    };
+    assert_eq!(result, MorkResult::Ok);
+    block
+}
+
 #[test]
 fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time() {
     let (first, second) = (Block::new(), Block::new());
-    let mut not_a_flag = config();
-    not_a_flag.blocks.blocks[1].opaque = 2;
 
     for (what, (result, core), expected) in [
         ("no block", init(null_mut(), 0, &config()), MorkResult::BadBlock),
         ("a block too small", init(first.0, 8, &config()), MorkResult::BadBlock),
         ("no config", init(first.0, first.1.size(), null()), MorkResult::BadArgument),
-        (
-            "a block's flag neither 0 nor 1",
-            init(first.0, first.1.size(), &raw const not_a_flag),
-            MorkResult::BadArgument,
-        ),
         (
             "another API digest",
             init(first.0, first.1.size(), &MorkConfig { api_digest: MORK_API_DIGEST.wrapping_add(1), ..config() }),
@@ -345,6 +364,12 @@ fn the_session_footprint_writes_on_success_only() {
     let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
     let announcement = announcement();
+    assert_eq!(
+        session_footprint(core, Some(&SPEC), Some(&announcement)).err(),
+        Some(MorkResult::BadState),
+        "a session's world reads the palette and worldgen from content not yet held"
+    );
+    let _content = hold_content(core);
     let footprint = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("the spec is accepted");
     assert!(footprint.bytes > 0 && footprint.alignment.is_power_of_two());
     assert_eq!(session_footprint(core, None, Some(&announcement)).err(), Some(MorkResult::BadArgument));
@@ -369,7 +394,7 @@ fn the_session_footprint_writes_on_success_only() {
     assert_eq!(
         session_footprint(core, Some(&with_actors), Some(&announcement)).err(),
         Some(MorkResult::BadState),
-        "an actor table is sized for content not yet loaded"
+        "an actor table is sized for kinds not held"
     );
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
@@ -398,6 +423,7 @@ fn the_session_calls_give_an_error_for_a_null_handle_another_thread_and_the_wron
     let process_block = Block::new();
     let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let (block, len) = (session.0, session.1.size());
 
@@ -431,6 +457,7 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     server.join(core);
     let view = || {
@@ -463,6 +490,9 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::Ok);
     assert_eq!(view().session, MorkSessionState::Open);
     assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::BadState, "one session at a time");
+    // SAFETY: the handle is live.
+    let released = unsafe { mork_core_content_release(core) };
+    assert_eq!(released, MorkResult::BadState, "a session without actors reads its world's palette from the content");
 
     let want = |x, y, z| {
         // SAFETY: the handle is live.
@@ -505,6 +535,7 @@ fn connect_leaves_the_session_to_the_client() {
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let connect = || {
         // SAFETY: a live handle, and a NUL-terminated address.
@@ -560,6 +591,8 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
         unsafe { mork_core_connect(core, server.address.as_ptr()) }
     };
     assert_eq!(trust(1), MorkResult::BadState, "nothing is asked before a join");
+    assert_eq!(connect(), MorkResult::BadState, "a server is judged against the content held, and none is");
+    let _content = hold_content(core);
 
     assert_eq!(connect(), MorkResult::Ok);
     pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
@@ -650,6 +683,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
 
     let ahead = [0.0f32, 0.0, 1.0];
@@ -685,8 +719,8 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no player placed");
 
     let place = |block, place| MorkBuild { at: [1, 2, 3], block, place, look: [0, -1, 0] };
-    let client = ClientContent::load(&content_folder()).expect("the test content loads");
-    let placed = client.place_block(shared().blocks()).expect("the test client places a block of the world");
+    // SAFETY: the handle is live; the content is held until shutdown.
+    let placed = unsafe { &*mork_core_content(core) }.place_block;
     for (what, build) in [
         ("a block the world has not", place(u16::MAX, 1)),
         ("air placed", place(0, 1)),
@@ -775,6 +809,7 @@ fn a_join_no_server_answers_can_be_given_up() {
     let process_block = Block::new();
     let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
     // SAFETY: a live handle, and a NUL-terminated address.
     assert_eq!(unsafe { mork_core_connect(core, address.as_ptr()) }, MorkResult::Ok);
     pump_until(core, "the join to be under way", |view| view.state == MorkConnState::Connecting);
@@ -802,14 +837,6 @@ fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
         Some(MorkResult::DigestMismatch)
     );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
-    let reaching = |reach| MorkConfig { habitus: MorkHabitus { reach, ..config().habitus }, ..config() };
-    assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the habitus is checked");
-    assert_eq!(footprint(&reaching(1e6)).err(), Some(MorkResult::BadArgument), "past the chunks around a player");
-    let (mut not_opaque, mut not_solid) = (config(), config());
-    not_opaque.blocks.blocks[1].opaque = 2;
-    not_solid.blocks.blocks[1].solid = 2;
-    assert_eq!(footprint(&not_opaque).err(), Some(MorkResult::BadArgument), "opaque is 1 or 0");
-    assert_eq!(footprint(&not_solid).err(), Some(MorkResult::BadArgument), "solid is 1 or 0");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }
@@ -844,27 +871,42 @@ fn the_content_footprint_explains_an_error() {
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let mut why = [b'?'.cast_signed(); 256];
     why[255] = 0;
+    let mut decline = MorkDecline::ServerFull;
     // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
     let result = unsafe {
-        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
+        mork_core_content_footprint(
+            content.as_ptr(),
+            assets.as_ptr(),
+            &raw mut measured,
+            &raw mut decline,
+            why.as_mut_ptr(),
+            why.len(),
+        )
     };
     assert_eq!(result, MorkResult::Ok);
-    assert_eq!(text_of(&why), "", "a measure has nothing to explain, and says so");
+    assert_eq!((text_of(&why).as_str(), decline), ("", MorkDecline::None), "a measure has nothing to explain");
     assert!(measured.bytes > 0 && measured.bytes.is_multiple_of(measured.alignment));
     let before = (measured.bytes, measured.alignment);
     // SAFETY: as above, with a folder that holds no shared file.
     let missing = unsafe {
-        mork_core_content_footprint(assets.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
+        mork_core_content_footprint(
+            assets.as_ptr(),
+            assets.as_ptr(),
+            &raw mut measured,
+            &raw mut decline,
+            why.as_mut_ptr(),
+            why.len(),
+        )
     };
-    assert_eq!(missing, MorkResult::BadContent);
+    assert_eq!((missing, decline), (MorkResult::BadContent, MorkDecline::None), "the client's own folder is broken");
     assert_eq!((measured.bytes, measured.alignment), before, "an error writes nothing");
     // SAFETY: the explanation is NUL-terminated within the buffer.
     let reason = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned();
     assert!(reason.contains("blocks.json"), "the reason names the file: {reason}");
 }
 
-/// The test content's shared files with only `asset_packs` of its asset packs wanted and its actor kinds changed by
-/// `change`, in a folder of its own, and the key `change` returns.
+/// The test content's shared files and its `client.json` with only `asset_packs` of its asset packs wanted and its
+/// actor kinds changed by `change`, in a folder of its own, and the key `change` returns.
 fn content_with(
     scratch: &mork_test_support::Scratch,
     asset_packs: &[&str],
@@ -874,8 +916,8 @@ fn content_with(
     let read = |file: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
-    for file in ["blocks.json", "worldgen.json", "dolls.json"] {
-        std::fs::write(scratch.path().join(file), read(file).to_string()).expect("writes a shared file");
+    for file in ["blocks.json", "worldgen.json", "dolls.json", "client.json"] {
+        std::fs::write(scratch.path().join(file), read(file).to_string()).expect("writes a file");
     }
     let mut assets = read("assets.json");
     assets["asset_packs"]
@@ -889,21 +931,30 @@ fn content_with(
     (CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path"), key)
 }
 
-/// Why the client's content measure refuses `content` with the test's assets.
-fn refused(content: &CString) -> String {
-    refused_with(content, &assets_dir())
+/// Why the client's content measure refuses `content` with the test's assets, and whether that declines a join.
+fn refused(content: &CString) -> (MorkDecline, String) {
+    refused_with(content, assets_dir().as_ptr())
 }
 
-/// Why the client's content measure refuses `content` with the asset packs unpacked into `assets`.
-fn refused_with(content: &CString, assets: &CString) -> String {
+/// Why the client's content measure refuses `content` with the asset packs unpacked into `assets`, or with no
+/// asset folder for null, and whether that declines a join.
+fn refused_with(content: &CString, assets: *const c_char) -> (MorkDecline, String) {
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let mut why = [b'?'.cast_signed(); 1024];
-    // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
+    let mut decline = MorkDecline::ServerFull;
+    // SAFETY: the strings are NUL-terminated or null, the out-params valid for writes.
     let result = unsafe {
-        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
+        mork_core_content_footprint(
+            content.as_ptr(),
+            assets,
+            &raw mut measured,
+            &raw mut decline,
+            why.as_mut_ptr(),
+            why.len(),
+        )
     };
     assert_eq!(result, MorkResult::BadContent);
-    text_of(&why)
+    (decline, text_of(&why))
 }
 
 /// An asset folder that lacks a wanted asset pack, holds one at another digest or another manifest fails the
@@ -915,14 +966,16 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
     let (content, assets) = (content_dir(), assets_dir());
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
-    let result =
-        unsafe { mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), 0) };
+    let result = unsafe {
+        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), null_mut(), 0)
+    };
     assert_eq!(result, MorkResult::Ok);
     let (process_block, player, content_block) = (Block::new(), Player::new(), Block::of(&measured));
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let loaded_with = |assets: &CString| {
         let mut why = [b'?'.cast_signed(); 1024];
+        let mut decline = MorkDecline::ServerFull;
         // SAFETY: the handle is live; the block is valid for its whole size.
         let result = unsafe {
             mork_core_content_load(
@@ -931,6 +984,7 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
                 measured.bytes,
                 content.as_ptr(),
                 assets.as_ptr(),
+                &raw mut decline,
                 why.as_mut_ptr(),
                 why.len(),
             )
@@ -938,7 +992,7 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
         let mut kinds = 0;
         // SAFETY: the handle is live and `kinds` valid for a write.
         let held = unsafe { mork_core_actor_kinds(core, &raw mut kinds) };
-        (result, text_of(&why), held)
+        (result, decline, text_of(&why), held)
     };
 
     let wanted = shared().assets();
@@ -951,8 +1005,16 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
         std::fs::write(scratch.path().join(STAMP_FILE), stamp.text()).expect("writes the stamp");
         let assets = CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
         let why = why(&scratch.path().display().to_string());
-        assert_eq!(refused_with(&content, &assets), why, "the measure");
-        assert_eq!(loaded_with(&assets), (MorkResult::BadContent, why, MorkResult::BadState), "the load holds nothing");
+        assert_eq!(
+            refused_with(&content, assets.as_ptr()),
+            (MorkDecline::AssetPackMissing, why.clone()),
+            "the measure"
+        );
+        assert_eq!(
+            loaded_with(&assets),
+            (MorkResult::BadContent, MorkDecline::AssetPackMissing, why, MorkResult::BadState),
+            "the load holds nothing"
+        );
     };
     let (name, digest) = wanted.asset_packs.iter().next().expect("the test content wants an asset pack");
     let other = "0".repeat(64);
@@ -971,7 +1033,11 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
     refused_by(&|stamp| stamp.manifest.clone_from(&other), &|folder| {
         format!("{folder}: the manifest is unpacked at {other}, not at {}", wanted.manifest)
     });
-    assert_eq!(loaded_with(&assets), (MorkResult::Ok, String::new(), MorkResult::Ok), "the unpacked assets load");
+    assert_eq!(
+        loaded_with(&assets),
+        (MorkResult::Ok, MorkDecline::None, String::new(), MorkResult::Ok),
+        "the unpacked assets load"
+    );
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok);
     assert_eq!(shutdown(core), MorkResult::Ok);
@@ -986,21 +1052,28 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
             kind["model"] = serde_json::json!(model);
             key.clone()
         });
-        (key, refused(&content))
+        let (decline, why) = refused(&content);
+        (key, decline, why)
     };
     let reason = |model: &str| reason_with(model, &["skelly.bestiary", "skelly.body"]);
-    let (key, why) = reason("skelly.bestiary/nobody");
+    // Content naming what the release does not hold is content this client cannot run.
+    let (key, decline, why) = reason("skelly.bestiary/nobody");
     assert_eq!(
-        why,
-        format!("actor kind {key}: model skelly.bestiary/nobody is neither a mob nor a doll of the release")
+        (decline, why),
+        (
+            MorkDecline::ContentUnusable,
+            format!("actor kind {key}: model skelly.bestiary/nobody is neither a mob nor a doll of the release")
+        )
     );
-    let (key, why) = reason("skelly.body/bogling");
+    let (key, decline, why) = reason("skelly.body/bogling");
+    assert_eq!(decline, MorkDecline::ContentUnusable);
     assert!(
         why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in asset pack skelly.bestiary")),
         "{why}"
     );
     // A rule between shared files, which the one load holds, naming the file.
-    let (key, why) = reason_with("skelly.body/player", &["skelly.bestiary"]);
+    let (key, decline, why) = reason_with("skelly.body/player", &["skelly.bestiary"]);
+    assert_eq!(decline, MorkDecline::None, "content that breaks its own rules is not to be run, nor a server's doing");
     assert!(
         why.ends_with(&format!(
             "actors.json: actor kind {key}: model skelly.body/player is in asset pack skelly.body, which the assets do \
@@ -1027,7 +1100,7 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
     let doll = dolls["kinds"].as_object().expect("kinds").values().next().expect("a doll entry");
     std::fs::write(scratch.path().join("dolls.json"), serde_json::json!({"kinds": {&key: doll}}).to_string())
         .expect("writes the test dolls");
-    let why = refused(&content);
+    let (_, why) = refused(&content);
     assert!(
         why.starts_with(&format!("actor kind {key}: its eye_height 1.6000 m is 0.1079 m from doll player's")),
         "{why}"
@@ -1038,8 +1111,8 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
 fn doll_clip_content_is_validated_through_the_content_footprint() {
     let scratch = mork_test_support::Scratch::new("capi-doll-clips");
     let base = mork_test_support::content::compiled("base");
-    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json"] {
-        std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy shared content");
+    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json", "client.json"] {
+        std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy the content");
     }
     let actors: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(base.join("actors.json")).expect("actors")).expect("JSON");
@@ -1050,13 +1123,73 @@ fn doll_clip_content_is_validated_through_the_content_footprint() {
     let mut missing = original.clone();
     missing["kinds"][player]["clips"].as_object_mut().expect("clips").remove("rising");
     std::fs::write(scratch.path().join("dolls.json"), missing.to_string()).expect("dolls");
-    let why = refused(&content);
+    let (_, why) = refused(&content);
     assert!(why.contains("dolls.json") && why.contains("rising"), "{why}");
     let mut unknown = original;
     unknown["kinds"][player]["clips"]["placing"] = serde_json::json!("doll_melee/no_such_clip");
     std::fs::write(scratch.path().join("dolls.json"), unknown.to_string()).expect("dolls");
-    let why = refused(&content);
+    let (_, why) = refused(&content);
     assert!(why.contains("placing") && why.contains("no_such_clip") && why.contains("no such clip"), "{why}");
+}
+
+/// Content this client cannot run declines the join at hand: a block past the client's budget for it, or a
+/// reference of the client's own content it lacks.
+#[test]
+fn content_the_client_cannot_run_is_said_to_decline_a_join() {
+    let unusable = |change: &dyn Fn(&mut serde_json::Value)| {
+        let scratch = Scratch::new("capi-content-unusable");
+        let (content, _) = content_with(&scratch, &["skelly.bestiary", "skelly.body"], |_| String::new());
+        let path = scratch.path().join("client.json");
+        let mut client: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("reads client.json")).expect("JSON");
+        change(&mut client);
+        std::fs::write(&path, client.to_string()).expect("writes client.json");
+        refused_with(&content, null())
+    };
+    let (decline, why) = unusable(&|client| client["content_block_budget_kib"] = serde_json::json!(1));
+    assert_eq!(decline, MorkDecline::ContentUnusable);
+    assert!(why.contains("past the client's content_block_budget_kib of 1024 bytes"), "{why}");
+    let (decline, why) = unusable(&|client| client["controls"]["place_block"] = serde_json::json!("mork.test:gold"));
+    assert_eq!(decline, MorkDecline::ContentUnusable);
+    assert!(why.ends_with("controls.place_block mork.test:gold is no block a player can place"), "{why}");
+}
+
+/// A load with no asset folder holds the content C reads, and no kinds: a session may hold a world, not actors.
+#[test]
+fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
+    let announcement = announcement();
+    let process_block = Block::new();
+    let (result, core) = process_block.init();
+    assert_eq!(result, MorkResult::Ok);
+    // SAFETY: the handle is live.
+    assert!(unsafe { mork_core_content(core) }.is_null(), "nothing is held yet");
+    let content_block = hold_content(core);
+    // SAFETY: the handle is live; the content is held until it is released below.
+    let content = unsafe { &*mork_core_content(core) };
+    let shared = shared();
+    let client = ClientContent::load(&content_folder()).expect("the test content loads");
+    let references = client.resolve(shared).expect("the test client's references are the test content's");
+    assert_eq!(content.identity, announcement.content);
+    assert_eq!((content.blocks, content.worldgen), (shared.table(), shared.worldgen()));
+    assert_eq!(content.habitus, shared.actors().habitus_table());
+    assert_eq!(content.place_block, references.place_block);
+    assert_eq!(content.actor_kind, references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from));
+    let colour = shared.blocks().in_id_order().next().expect("a block").1.colour;
+    let [r, g, b] = colour.map(|channel| f32::from(channel) / 255.0);
+    assert_eq!(content.block_colours[1], [r, g, b, 1.0], "block 1's colour, opaque");
+
+    let mut kinds = 0;
+    // SAFETY: the handle is live and `kinds` valid for a write.
+    assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::BadState, "no kinds are held");
+    let with_actors = MorkSessionSpec { actors: 2, ..SPEC };
+    assert_eq!(session_footprint(core, Some(&with_actors), Some(&announcement)).err(), Some(MorkResult::BadState));
+    assert!(session_footprint(core, Some(&SPEC), Some(&announcement)).is_ok(), "a world needs no kinds");
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok);
+    // SAFETY: the handle is live.
+    assert!(unsafe { mork_core_content(core) }.is_null(), "nothing is held once released");
+    drop(content_block);
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 #[test]
@@ -1158,8 +1291,9 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let (content, assets) = (content_dir(), assets_dir());
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
-    let result =
-        unsafe { mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), 0) };
+    let result = unsafe {
+        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), null_mut(), 0)
+    };
     assert_eq!(result, MorkResult::Ok);
 
     let server = StubServer::start();
@@ -1180,6 +1314,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
                 len,
                 content.as_ptr(),
                 assets.as_ptr(),
+                null_mut(),
                 why.as_mut_ptr(),
                 why.len(),
             )
@@ -1232,7 +1367,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(begin(without.bytes), MorkResult::BadBlock, "a block with no room for the table");
     assert_eq!(begin(session.1.size()), MorkResult::Ok);
     // SAFETY: the handle is live.
-    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::BadState, "the table was sized for it");
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::BadState, "a session is open on it");
 
     let (result, first) = spawn(1);
     assert_eq!(result, MorkResult::Ok);

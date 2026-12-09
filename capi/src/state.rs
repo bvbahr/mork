@@ -17,8 +17,7 @@ use std::time::{Duration, Instant};
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, MorkRemoteEasing, within};
-use mork_core::identity::MorkContentIdentity;
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkPumpLimits, MorkRemoteEasing, within};
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
@@ -31,16 +30,15 @@ use mork_core::session::{
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
-use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
 use tokio::runtime::{Builder, Runtime};
 
-use crate::actors::{self, Actors};
+use crate::actors::{self, Actors, ContentFailure, MorkContent};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
@@ -86,9 +84,6 @@ pub struct MorkConfig {
     /// Chance, in thousandths, that the link conditioner discards a datagram the client sends.
     pub link_loss_permille: u32,
     pub link_seed: u64,
-    /// What the client's content makes of it, which it holds the server's announcement against.
-    /// From `MorkSettings::local`; the versions and the build are the core's own, not content.
-    pub local: MorkContentIdentity,
     /// Where a panic's report is appended besides stderr; null for nowhere. Read once, by init.
     pub crash_log_path: *const c_char,
     /// The player's folder: their key, made there by init when there is none, and the servers
@@ -97,17 +92,8 @@ pub struct MorkConfig {
     /// How quickly the other players' actors close on where the server has them, and how long a
     /// silent one is carried on at its last velocity; from `MorkSettings::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
-    /// What each block id is (whether it stops light and actors, the light it makes) and how many
-    /// ids the palette has, from `MorkSettings::blocks`; the content identity in `local` covers
-    /// it, so it is the table of every world this client joins.
-    pub blocks: MorkBlockTable,
-    /// What the world's generator places, from `MorkSettings::worldgen`; covered by `local` too.
-    pub worldgen: MorkWorldgen,
     /// How much of each kind of work a pump does; from `MorkSettings::pump`.
     pub pump: MorkPumpLimits,
-    /// How the player's habitus moves and where its eyes are, from `MorkSettings::habitus`; the content
-    /// identity covers it, as the server judges builds by the same.
-    pub habitus: MorkHabitus,
 }
 
 const _: () = assert!(core::mem::offset_of!(MorkConfig, api_digest) == 0);
@@ -119,10 +105,7 @@ impl MorkConfig {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
-        self.blocks.validate().map_err(|why| format!("blocks: {why}"))?;
-        self.worldgen.validate_against_blocks(&self.blocks).map_err(|why| format!("worldgen: {why}"))?;
-        self.pump.validate().map_err(|why| format!("pump.{why}"))?;
-        self.habitus.validate().map_err(|why| format!("habitus.{why}"))
+        self.pump.validate().map_err(|why| format!("pump.{why}"))
     }
 }
 
@@ -558,11 +541,7 @@ pub struct CoreApi {
     /// frame's own actor has come too.
     frame_tick: u64,
     timings: &'static Timings,
-    blocks: MorkBlockTable,
-    worldgen: MorkWorldgen,
     pump: MorkPumpLimits,
-    /// The player's habitus, which the player aims with.
-    habitus: MorkHabitus,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
 }
@@ -665,16 +644,13 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             input_seq: 0,
             frame_tick: 0,
             timings,
-            blocks: config.blocks,
-            worldgen: config.worldgen,
             pump: config.pump,
-            habitus: config.habitus,
             pins: Some(pins.clone()),
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
             shared,
-            Link { counters: link, conditions: Some(conditions), local: config.local, player: Arc::new(player), pins },
+            Link { counters: link, conditions: Some(conditions), player: Arc::new(player), pins },
         ));
     }
     Ok(core)
@@ -698,6 +674,15 @@ impl CoreApi {
     pub unsafe fn view_of<'a>(core: NonNull<MorkCore>) -> &'a MorkView {
         // SAFETY: the caller guarantees the core is live and unborrowed; nothing is written.
         unsafe { &*addr_of!((*core.as_ptr()).api.view) }
+    }
+
+    /// The held content of a core, borrowed until it is released; `None` while none is.
+    ///
+    /// # Safety
+    /// As `view_of`.
+    pub unsafe fn content_of(core: NonNull<MorkCore>) -> Option<&'static MorkContent> {
+        // SAFETY: the caller guarantees the core is live and unborrowed; nothing is written.
+        unsafe { &*addr_of!((*core.as_ptr()).api) }.content()
     }
 
     pub fn view(&self) -> &MorkView {
@@ -740,8 +725,9 @@ impl CoreApi {
         self.pins = None;
     }
 
-    /// What the block of a session of this size must be like. A spec with actors needs the content
-    /// loaded, as their table is sized for its kinds.
+    /// What the block of a session of this size must be like. A session needs the content held, as
+    /// its world reads the palette and worldgen from it, and a spec with actors its kinds, as their
+    /// table is sized for them.
     pub fn session_footprint(
         &self,
         spec: &MorkSessionSpec,
@@ -752,12 +738,13 @@ impl CoreApi {
     }
 
     /// What the content block must be like for the content in `content_dir` and the unpacked
-    /// assets in `assets_dir`, as they are now.
-    pub fn content_footprint(content_dir: &Path, assets_dir: &Path) -> Result<MorkFootprint, String> {
+    /// assets in `assets_dir`, if given, as they are now.
+    pub fn content_footprint(content_dir: &Path, assets_dir: Option<&Path>) -> Result<MorkFootprint, ContentFailure> {
         Ok(MorkFootprint { bytes: actors::content_footprint(content_dir, assets_dir)?, alignment: BLOCK_ALIGNMENT })
     }
 
-    /// Loads the content into `block`; the reason comes with an error.
+    /// Loads the content into `block`, with its kinds when `assets_dir` is given; the failure says
+    /// whether it is a reason to decline a join.
     ///
     /// # Safety
     /// `block` must be valid for `len` bytes and stay untouched by the client until
@@ -767,18 +754,29 @@ impl CoreApi {
         block: *mut u8,
         len: usize,
         content_dir: &Path,
-        assets_dir: &Path,
-    ) -> Result<(), (MorkResult, String)> {
+        assets_dir: Option<&Path>,
+    ) -> Result<(), ContentFailure> {
         if self.runtime.is_none() {
-            return Err((MorkResult::BadState, "the core is shut down".into()));
+            let why = "the core is shut down".into();
+            return Err(ContentFailure { result: MorkResult::BadState, decline: MorkDecline::None, why });
         }
         // SAFETY: from the caller.
         unsafe { self.actors.load_content(block, len, content_dir, assets_dir) }
     }
 
-    /// Gives the content block back; an error while a session with actors is open.
+    /// Gives the content block back; an error while any session is open or ending, as its world
+    /// reads the palette and worldgen from the block.
     pub fn release_content(&mut self) -> MorkResult {
-        self.actors.release_content()
+        if self.replica.is_some() || self.view.session != MorkSessionState::Absent {
+            return MorkResult::BadState;
+        }
+        self.actors.release_content();
+        MorkResult::Ok
+    }
+
+    /// The held content, borrowed until it is released; `None` while none is.
+    pub fn content(&self) -> Option<&'static MorkContent> {
+        self.actors.content()
     }
 
     /// The actors, while the core runs.
@@ -821,12 +819,14 @@ impl CoreApi {
         if fits != MorkResult::Ok {
             return fits;
         }
+        let content = self.actors.content().expect("`check_session` accepted the spec, which needs the content");
         // SAFETY: from the caller.
-        let session = match unsafe { Session::init(block, len, spec, &announcement, &self.blocks, &self.worldgen) } {
-            Ok(session) => session,
-            Err(InitError::BadSpec) => return MorkResult::BadArgument,
-            Err(InitError::BadBlock) => return MorkResult::BadBlock,
-        };
+        let session =
+            match unsafe { Session::init(block, len, spec, &announcement, &content.blocks, &content.worldgen) } {
+                Ok(session) => session,
+                Err(InitError::BadSpec) => return MorkResult::BadArgument,
+                Err(InitError::BadBlock) => return MorkResult::BadBlock,
+            };
         // SAFETY: the one handle for this session; the block outlives it by the caller's promise.
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
@@ -911,13 +911,13 @@ impl CoreApi {
     /// `build` is the block the player breaks or places as that tick begins, if it does; placing
     /// a block this world's players cannot place is a `BadArgument`.
     pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
+        // A placing is judged by the held palette, which connect needed and the client may since have let go.
+        let content = self.actors.content().filter(|_| self.view.state == MorkConnState::Connected);
+        let content = content.ok_or(MorkResult::BadState)?;
         if let Some(Build::Place { block, .. }) = build
-            && !self.blocks.placeable(block)
+            && !content.blocks.placeable(block)
         {
             return Err(MorkResult::BadArgument);
-        }
-        if self.view.state != MorkConnState::Connected {
-            return Err(MorkResult::BadState);
         }
         let seq = self.input_seq.wrapping_add(1).max(1);
         if !self.shared.send_command(Command::Input { seq, tick, input, build }) {
@@ -936,7 +936,10 @@ impl CoreApi {
         if self.view.player.tick == 0 {
             return Err(MorkResult::BadState);
         }
-        Ok(build::aim_from(&self.habitus, &self.blocks, &self.view.player.position, look, |at| replica.block(at)))
+        // A session's replica needs the content held, and the content cannot be released under it.
+        let content = self.actors.content().expect("a session holds its content");
+        let (habitus, blocks) = (content.habitus.player(), &content.blocks);
+        Ok(build::aim_from(habitus, blocks, &self.view.player.position, look, |at| replica.block(at)))
     }
 
     /// The mesh pages to copy and the live ones, until the next pump.
@@ -1007,13 +1010,15 @@ impl CoreApi {
             && self.view.session == MorkSessionState::Absent
     }
 
+    /// Joins the server at `address`, which is judged against the held content: an error while
+    /// none is held.
     pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
-        if !self.between_sessions() {
+        let Some(content) = self.actors.content().filter(|_| self.between_sessions()) else {
             return MorkResult::BadState;
-        }
+        };
         // Before the command, so a tick of the new session can never be wiped by it.
         self.shared.reset_ticks();
-        if !self.shared.send_command(Command::Connect(address)) {
+        if !self.shared.send_command(Command::Connect { address, local: content.identity }) {
             return MorkResult::QueueFull;
         }
         self.view = MorkView { state: MorkConnState::Connecting, ..MorkView::idle(self.view.pumps) };

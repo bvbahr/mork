@@ -41,6 +41,8 @@ records' amendments (Harvest, for the lead).
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on the branch (linux, windows); then the content and process blocks' bytes before (main) and after on the
+reference machine, and the shots against main's.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +54,31 @@ records' amendments (Harvest, for the lead).
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] process: PILLARS.md's Errors paragraph: "the one exception is `why`, the reason a call gives, which every
+  return writes." becomes "the exceptions are `why`, the reason a call gives, which every return writes, and the
+  content calls' `decline`, whether their failure declines the join at hand, which each of their returns writes."
+  (`mork_core_content_footprint` and `_content_load` write it on every return, as `capi/src/ffi.rs`'s checklist now
+  says.)
+- [ ] process: the slice's DESIGN.md (part 3, twice) and PLAN.md (step 3, twice): `content_block_budget_bytes`
+  becomes `content_block_budget_kib`, as the client's other budgets in `client.json` are named (`_kib`); DESIGN's
+  line reads "The footprint is judged against `client.json`'s `content_block_budget_kib`, set within
+  D-CBCY4M2MH23FPM7A's memory budget: …", and its table's row "the footprint over `content_block_budget_kib`".
+- [ ] process: the slice's PLAN.md step 5: "`Decline` retires `StructuralContent` and `FullContent`, appends
+  `ContentMismatch`, `AssetPackMissing`, `ContentUnusable`;" becomes "`Decline` retires `StructuralContent` and
+  `FullContent`, appends `ContentMismatch` (task 3 appended `AssetPackMissing` and `ContentUnusable`);", and
+  "`content/local/declines.libsonnet` words the three." becomes "`content/local/declines.libsonnet` words it.";
+  DESIGN's amendment of D-HH3NYQT5LVTDT3SP: "three declines appended" becomes "`ContentMismatch` appended (task 5;
+  `AssetPackMissing` and `ContentUnusable` by task 3)".
+- [ ] decision: D-VJ4AJBXXRDPTBKNA's and D-6APLHSJFZUOZ2F3A's task-3 amendments as the slice's DESIGN.md words them
+  (its list of the records' amendments) now hold in the code: the block holds the palette and its colours,
+  worldgen, every kind's habitus, the kinds, the identity and the resolved references (`capi/src/actors.rs`,
+  `MorkContent`); `MorkConfig` carries no content; release is `BadState` while a session is open; footprint and load
+  name the decline; a null asset folder holds no kinds, which the client passes when it has no unpacked assets at the
+  default folder, and a missing `--assets` folder fails its start (`client/src/actors_scene.c`,
+  `actors_scene_assets`). The no-net-heap test runs through the C API's Rust calls
+  (`server/tests/allocation.rs`, `a_content_footprint_load_and_release_leave_no_net_heap`).
+- [ ] backlog: `client.json` is read from the `--content` folder by both the settings and the content load until
+  task 4 parts the cache from the client's own content; task 4 should say which folder each reads.
 
 ## Log
 - 2026-12-09 initialized
@@ -60,3 +87,7 @@ records' amendments (Harvest, for the lead).
   `MORK_BLOCK_KINDS` is)
 - 2026-12-09 `Decline` appends `AssetPackMissing` and `ContentUnusable`, worded in `declines.json`, for the content
   load's out `MorkDecline` (DESIGN part 3's table); `ContentMismatch` stays task 5's, which no load names
+- 2026-12-09 the content block holds the content record (`MorkContent`, read through `mork_core_content`) beside the
+  kinds, judged against `content_block_budget_kib`; `MorkConfig` and `MorkSettings` lose the content; the net task
+  takes the held identity with `Connect`; the C client loads its block at start (`host_load_content`) and reads the
+  colours, the habitus and the build block from it

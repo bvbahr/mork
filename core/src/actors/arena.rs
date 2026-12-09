@@ -96,6 +96,11 @@ impl<'a> Arena<'a> {
         }
     }
 
+    /// One `value`.
+    pub fn place<T: Copy>(&self, value: T) -> Result<&'a T, Full> {
+        Ok(&self.slice(1, value)?[0])
+    }
+
     /// The pieces of `items`, one for each, in order.
     pub fn collect<T: Copy, I, E>(&self, items: I, mut piece: impl FnMut(I::Item) -> Result<T, E>) -> Result<&'a [T], E>
     where

@@ -64,9 +64,10 @@ typedef struct TerrainRenderer {
 /* Whether the graphics backend in use is one the terrain has shaders for. */
 bool terrain_supported(void);
 
-/* Makes room on the GPU for a session's `page_count` pages, drawn as `view` says. False, after
-   saying why on stderr, when the GPU cannot hold them or refuses. */
-bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view);
+/* Makes room on the GPU for a session's `page_count` pages, drawn as `view` says in the colours of
+   `content`'s blocks. False, after saying why on stderr, when the GPU cannot hold them or refuses. */
+bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view,
+                  const MorkContent *content);
 void terrain_shutdown(TerrainRenderer *renderer);
 
 /* Among the frame's uploads (gpu.h), outside any pass, while a session is held: copies the pages

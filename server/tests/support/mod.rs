@@ -209,21 +209,17 @@ impl ScriptedClient {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
             link_seed: link.map_or(0, |link| link.seed),
-            local: content_announcement().content,
             crash_log_path: std::ptr::null(),
             player_dir: folder.as_ptr(),
             remote_easing: client.world.remote_easing,
-            blocks: shared().table(),
-            worldgen: shared().worldgen(),
             pump: client.pump,
-            habitus: player_habitus(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says and outlives the core;
         // `Drop` shuts the core down before freeing it. The config's one string outlives the call.
         let core = unsafe { state::init(block.at.as_ptr(), block.layout.size(), &config) }.expect("the core starts");
-        Self {
+        let mut client = Self {
             player: player.clone(),
             core,
             block,
@@ -232,7 +228,23 @@ impl ScriptedClient {
             last_input_tick: 0,
             unapplied: VecDeque::new(),
             applied_after: Vec::new(),
-        }
+        };
+        // As the C client does, it holds its content, which it judges the server by, before it connects.
+        client.load_content(None);
+        client
+    }
+
+    /// Loads the content the scenarios run on into a content block, with its kinds from `assets`
+    /// when given.
+    fn load_content(&mut self, assets: Option<&Path>) {
+        let footprint = CoreApi::content_footprint(&content_folder(), assets).expect("the content is usable");
+        let lent = Lent::new(footprint.bytes, footprint.alignment);
+        // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
+        // the core has released it or is shut down.
+        let loaded =
+            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), assets) };
+        loaded.expect("the content loads");
+        self.content_block = Some(lent);
     }
 
     /// The player this client plays as, for another client of the same player.
@@ -252,19 +264,13 @@ impl ScriptedClient {
         self.session_block = Some(lent);
     }
 
-    /// Loads the actor kinds from the unpacked assets of the build folder, so that the session can
-    /// draw the other players; before any session that holds actors is begun.
+    /// Loads the content again with the actor kinds from the unpacked assets of the build folder,
+    /// so that the session can draw the other players; before any session is begun.
     pub fn load_actors(&mut self) {
         let assets = Path::new(&std::env::var("MORK_OUT").expect("MORK_OUT names the build folder: run through mise"))
             .join("assets");
-        let footprint = CoreApi::content_footprint(&content_folder(), &assets).expect("the content is usable");
-        let lent = Lent::new(footprint.bytes, footprint.alignment);
-        // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
-        // the core is shut down.
-        let loaded =
-            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), &assets) };
-        loaded.expect("the kinds load");
-        self.content_block = Some(lent);
+        assert_eq!(self.core().release_content(), MorkResult::Ok, "no session is open");
+        self.load_content(Some(&assets));
     }
 
     /// Tells the server what the player wants for the tick after the last one heard; its sequence number.
