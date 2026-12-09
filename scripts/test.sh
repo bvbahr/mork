@@ -56,10 +56,11 @@ elif [ -n "$measure_lock" ] && [ "$(budget_lock_held "$measure_lock")" = exclusi
     die "under $measure_lock held exclusively the run would be measured without its wait for a quiet host; for a measured run: mise run test --measured, bare"
 fi
 
-prepare "content" scripts/content.sh
+# The actor fixtures compile the content first (content.sh), the suite's one compile, which every
+# later step reads.
+prepare "content and actor fixtures" scripts/fixtures.sh
 # The fixtures' doll cases read the unpacked release.
 prepare "unpack assets" assets_unpack
-prepare "actor fixtures" scripts/fixtures.sh
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan
