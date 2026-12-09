@@ -200,3 +200,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: wine-quiet merged (batch28, CI 48246964840), harvested and closed; merge 5 since the review at 89b11b8, review 15 running
 - 2026-12-09 drive: overarching review 15 at e373e57 (89b11b8..0b2ced5): D-ZPKO, B-TTBU and a replica comment fixed; backlog B-COWK and B-EPGF; D-NBON's rank on drive-calls/2026-12-09-overarching-15. The merge count restarts here
 - 2026-12-09 drive: evidence-runs (batch29, CI 48249331891) and schema-identity (batch30, CI 48249672661) merged, harvested and closed; merges 1 and 2 of 3 since the review at e373e57
+- 2026-12-09 drive: count-between (batch31, CI 48250304117) merged, harvested and closed; merge 3 of 3 since the review at e373e57: overarching review 16 due
