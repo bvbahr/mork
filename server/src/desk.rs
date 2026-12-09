@@ -110,8 +110,8 @@ impl Desk {
     /// Sim side: takes the requests waiting, at most `most` of them, oldest first, and replies to
     /// each with what `answer` makes of it. The desk is held from the first to the last, so a tick
     /// takes the requests made before it began, and a caller its reply wakes queues its next for
-    /// the next tick. Unless a caller holds the desk this moment: they are then taken at the next
-    /// tick, since the sim does not wait.
+    /// the next tick. When a caller holds the desk at that moment the tick takes none, and they are
+    /// taken at the next, since the sim does not wait.
     pub(crate) fn serve(&self, most: usize, mut answer: impl FnMut(Request) -> Reply) {
         let Ok(mut guard) = self.inner.try_lock() else { return };
         let inner = &mut *guard;
@@ -137,6 +137,29 @@ mod tests {
         desk.lock().requests.len()
     }
 
+    fn wait_until_queued(desk: &Desk, requests: usize) {
+        while queued(desk) < requests {
+            std::thread::yield_now();
+        }
+    }
+
+    /// A tick of the sim's that serves at most `most` and counts the requests it answered. A tick
+    /// that finds a caller holding the desk takes none, and the callers the tick before woke may
+    /// hold it: such a tick is made again.
+    fn tick(desk: &Desk, most: usize) -> usize {
+        loop {
+            let mut answered = 0;
+            desk.serve(most, |_| {
+                answered += 1;
+                Reply::EditedState(None)
+            });
+            if answered > 0 {
+                return answered;
+            }
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn a_tick_answers_at_most_its_cap_of_the_requests_waiting_and_the_rest_wait_for_the_next() {
         let desk = Desk::new(8);
@@ -147,23 +170,31 @@ mod tests {
                     scope.spawn(move || desk.edited_state(ChunkPos::new(x, 0, 0)))
                 })
                 .collect();
-            while queued(&desk) < 5 {
-                std::thread::yield_now();
-            }
-            let mut answered = 0;
-            let mut tick = |desk: &Desk| {
-                desk.serve(3, |_| {
-                    answered += 1;
-                    Reply::EditedState(None)
-                });
-            };
-            tick(&desk);
-            assert_eq!(queued(&desk), 2, "the cap's worth answered, the rest still waiting");
-            tick(&desk);
-            assert_eq!((answered, queued(&desk)), (5, 0));
+            wait_until_queued(&desk, 5);
+            assert_eq!((tick(&desk, 3), queued(&desk)), (3, 2), "the cap's worth answered, the rest still waiting");
+            assert_eq!((tick(&desk, 3), queued(&desk)), (2, 0));
             for caller in callers {
                 assert_eq!(caller.join().expect("a caller does not panic"), None, "each caller has its reply");
             }
+        });
+    }
+
+    #[test]
+    fn a_callers_next_request_goes_to_the_next_tick() {
+        let desk = Desk::new(8);
+        std::thread::scope(|scope| {
+            for x in 0..2 {
+                let desk = &desk;
+                scope.spawn(move || {
+                    for z in 0..2 {
+                        assert_eq!(desk.edited_state(ChunkPos::new(x, 0, z)), None, "each call has its reply");
+                    }
+                });
+            }
+            wait_until_queued(&desk, 2);
+            assert_eq!(tick(&desk, 8), 2, "a tick answers each caller once, though its cap has room for more");
+            wait_until_queued(&desk, 2);
+            assert_eq!(tick(&desk, 8), 2);
         });
     }
 }
