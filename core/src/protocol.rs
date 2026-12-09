@@ -1387,7 +1387,8 @@ mod tests {
     #[test]
     fn a_decline_of_an_unknown_reason_is_refused() {
         let mut bytes = Message::Declined { reason: Decline::ProtocolDigest }.encode();
-        for unknown in [0, 6] {
+        let past_the_last = Decline::all().iter().map(|reason| *reason as u8).max().expect("some reasons") + 1;
+        for unknown in [0, past_the_last] {
             *bytes.last_mut().expect("not empty") = unknown;
             assert_eq!(Message::decode(&bytes), None);
         }
