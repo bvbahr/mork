@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -66,12 +66,14 @@ CI is green on run 48265895738 after the review's fixes. The lead harvests and f
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-P47MGYQK4IQPVQZO. In ## Decision, replace "numbers use `between` or `within`, and a count of entries is a number, named by its list's field." with "numbers use `between`, `within` (from 1, never `between` from 1) or `at_least` (no upper end, never the type's maximum as `most`), and a count of entries is a number, named by its list's field; a list that must not be empty is a count, never refused in words of its own. A text's length is no count: the text's own check words it." Add `core/src/content/mod.rs#at_least` to refs.
-- [ ] backlog: assets.json's release is checked inline as "release is empty", not through a validate_<noun> worded as the other texts are
-- [ ] process: the code commit 518c2dcb went in without its STATE.md evidence, which followed in a3a6645b
-- [ ] perf: no runtime change (validation runs once at content load; each check is still one or two comparisons, through at_least or within); nothing measured
+- [x] decision: amend D-P47MGYQK4IQPVQZO. In ## Decision, replace "numbers use `between` or `within`, and a count of entries is a number, named by its list's field." with "numbers use `between`, `within` (from 1, never `between` from 1) or `at_least` (no upper end, never the type's maximum as `most`), and a count of entries is a number, named by its list's field; a list that must not be empty is a count, never refused in words of its own. A text's length is no count: the text's own check words it." Add `core/src/content/mod.rs#at_least` to refs.
+- [x] backlog: assets.json's release is checked inline as "release is empty", not through a validate_<noun> worded as the other texts are
+- [x] process: the code commit 518c2dcb went in without its STATE.md evidence, which followed in a3a6645b
+- [x] perf: no runtime change (validation runs once at content load; each check is still one or two comparisons, through at_least or within); nothing measured
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 review: fix, then merge; fixes applied
+- 2026-12-09 harvested: D-P47M amended with ref; the release check backlogged; process: one code commit went without its STATE.md, a slip the rule already covers, nothing to change. perf: no runtime change, nothing measured
+- 2026-12-09 phase execute → finalize

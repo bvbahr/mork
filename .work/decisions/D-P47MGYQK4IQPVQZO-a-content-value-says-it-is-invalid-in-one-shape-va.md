@@ -5,6 +5,7 @@ read_if:
   - you add or change a content type or a check on a content value
   - you name a function that judges whether a value is valid
 refs:
+  - core/src/content/mod.rs#at_least
   - core/src/content/mod.rs#Content
   - core/src/content/mod.rs#between
   - core/src/content/mod.rs#validate_entry_key
@@ -21,7 +22,7 @@ Content values said they were invalid in several shapes: `validate()` returning 
 ## Decision
 - A content struct checks itself with `validate(&self)` returning `Result<(), String>`. Its message names only its own fields, and the caller adds the prefix.
 - A check that needs another value is `validate_against_<that>`.
-- A bare value (a key, a file name, a text, bytes) has a free `validate_<noun>` that returns the whole message; numbers use `between` or `within`, and a count of entries is a number, named by its list's field.
+- A bare value (a key, a file name, a text, bytes) has a free `validate_<noun>` that returns the whole message; numbers use `between`, `within` (from 1, never `between` from 1) or `at_least` (no upper end, never the type's maximum as `most`), and a count of entries is a number, named by its list's field; a list that must not be empty is a count, never refused in words of its own. A text's length is no count: the text's own check words it.
 - A table of player texts names a field by the field itself (`named_text!`), not by a hand-kept list or the variant that selects it.
 - A typed bare value validates on construction through `serde(try_from)` and has no validate of its own.
 - "check" is the pump's word and names no validation.
