@@ -625,13 +625,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
     let at_once = i32::try_from(support::desk_requests_per_tick()).expect("a small cap");
     let server = start_server(TICK_HZ, None);
     for round in 0..ROUNDS {
-        std::thread::scope(|scope| {
-            for n in 0..at_once {
-                let at = in_a_fresh_chunk(round * at_once + n);
-                let server = &server;
-                scope.spawn(move || server.edit(at, rock).expect("the edit is allowed"));
-            }
-        });
+        support::fill(&server, &(0..at_once).map(|n| in_a_fresh_chunk(round * at_once + n)).collect::<Vec<_>>(), rock);
     }
     let stats = server.stop();
     println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
@@ -970,13 +964,16 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 }
 
 /// A player who joins a server where seven players are seated, their view distances open and drawn,
-/// opens the client's view distance with no tick missed, its ticks within the budget. How long that
-/// takes is reported, for a run to compare with a lone client's, which the view distance walked
-/// reports as drawn after it was asked for (the join's handshake, a few ticks, aside): the answers a
-/// tick may start are shared among the clients that want them, not among those that have a seat
-/// (D-GMUQHCL2EVCVVUDV), so the two should be alike. They are not held to a ratio, since the seven
-/// still mesh and pump in this process, and the lone figure is not measured again here, as a
-/// second view distance drawn would double the test's time.
+/// opens the client's view distance with no tick missed, its ticks within the budget. The seven hold
+/// a smaller view, 40 m by 24 m, opened together; the joiner opens the client's default. How long
+/// the joiner takes is reported, for a run to compare with a lone client opening the same default,
+/// which the view distance walked reports as drawn after it was asked for (the join's handshake, a
+/// few ticks, aside): the answers a tick may start are shared among the clients that want them, not
+/// among those that have a seat (D-GMUQHCL2EVCVVUDV), so the two should be alike. They are not held
+/// to a ratio, since the seven still mesh and pump in this process, and the lone figure is not
+/// measured again here, as a second view distance drawn would double the test's time. The budget is
+/// judged over the whole run, the seven opening theirs included, which the eight opening at once
+/// hold on their own.
 #[test]
 fn a_join_among_seven_idle_players_misses_no_tick() {
     let server = start_server(TICK_HZ, None);
