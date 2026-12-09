@@ -76,3 +76,4 @@ B-H7WQF7SAJOMQ55JR: D-VJ4AJBXXRDPTBKNA has everything loaded content becomes liv
 - 2026-12-09 after the Fable review of the calls: calls 2 (asset packs count as tuning) and 3 (cache keyed by the full digest) decided in the design; asset-source and content-reach to the owner on drive-calls/2026-12-09-cache.ask.json; awaiting owner
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 task 2 (asset-packs) merged and harvested; DESIGN.md parts 1 and 2 say what it built
+- 2026-12-09 lead: the decline texts asset-packs merged with are the owner's call on drive-calls/2026-12-09-declines.ask.json; the answer lands as a lead commit to content/local/declines.libsonnet
