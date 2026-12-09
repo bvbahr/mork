@@ -1,6 +1,6 @@
 //! Takes the build's identity into the core, as `MORK_BUILD_ID`. The build scripts work it out
-//! (`scripts/stamp.sh name`: the commit, marked by the tree of the files as they are when they
-//! differ from it) and export it, so that the identity of a stamped build is never mistaken for its
+//! (the name in `scripts/stamp.sh identity`: the commit, marked by the tree of the files as they are
+//! when they differ from it) and export it, so that the identity of a stamped build is never mistaken for its
 //! commit. Plain cargo, clippy and test do not ask: any edit would change the identity and compile
 //! the core, and everything above it, again.
 

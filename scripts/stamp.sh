@@ -5,9 +5,11 @@
 # a script reports its numbers only after `end` succeeds, and deploy fails a measurement whose logs
 # hold no complete stamp.
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
-#   stamp.sh identity               the commit, the tree of the files as they are, a name
-#   stamp.sh name                   the name alone, which the core's build announces as its build id;
-#                                   nothing outside a checkout
+#   stamp.sh identity               the commit, the tree of the files as they are, a name, which the
+#                                   core's build announces as its build id; fails outside a checkout
+#   stamp.sh unmoved <identity>     fails unless the checkout's identity is still <identity>, the one a
+#                                   build recorded: what a build or a bundle takes from the checkout
+#                                   must be the code its identity names
 #   stamp.sh built <file>...        the identity the build wrote beside what it built; fails unless
 #                                   every file holds the same one, so that the client and the server agree
 #   stamp.sh begin <file> <test|release|asan|suite> <pid> [identity file]...
@@ -34,6 +36,9 @@
 #   stamp.sh governor               the line the machine's CPU governor gives a stamp now
 #   stamp.sh power                  the line the machine's power profile and supply give a stamp now
 set -eu
+# The checkout's own repository and index, whoever runs this: run from a git hook, or under a caller's
+# GIT_INDEX_FILE, git would read the caller's instead (deps.sh unsets them for the same reason).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
 # Physical, so that it compares with what git reports for a checkout's top level.
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 # One decimal separator and one column layout, whatever the host's locale.
@@ -56,8 +61,11 @@ in_checkout() { [ "$(git -C "$here" rev-parse --show-toplevel 2> /dev/null)" = "
 # The checkout's identity: the one place it is worked out. `changes` is the tree of the files as
 # they are, tracked and untracked, made in a throwaway index so that the result depends on their
 # content alone (not on what the real index has staged), and `clean` when that tree is the commit's own.
+# Outside a checkout there is none: a bundle's identity is the one its build recorded.
 identity() {
+    in_checkout || die "$here is not a checkout of its own, so it has no identity"
     commit=$(git -C "$here" rev-parse HEAD)
+    head_tree=$(git -C "$here" rev-parse 'HEAD^{tree}')
     name=$(printf %s "$commit" | cut -c1-10)
     index=$(mktemp -d)
     trap 'rm -f "$index/index"; rmdir "$index"' EXIT
@@ -68,7 +76,8 @@ identity() {
     # and the stamp fails. The copy also spares hashing the files git already knows: only the
     # changed ones are written to the repository. It keeps the index's modification time (-p): git
     # trusts a file whose cached stat matches its entry unless the file is no older than the index,
-    # so a fresh time would hide a same-size edit made in the second git recorded for the file.
+    # so a fresh time would hide a same-size edit made in the second git recorded for the file. An
+    # entry marked assume-unchanged or skip-worktree would hide an edit too; nothing here sets one.
     real_index=$(git -C "$here" rev-parse --path-format=absolute --git-path index)
     cp -p "$real_index" "$index/index" \
         || die "the index $real_index cannot be copied: without the list of tracked files it holds, no identity can be told"
@@ -77,13 +86,22 @@ identity() {
         git -C "$here" add -A && git -C "$here" write-tree
     )
     changes=clean
-    if [ "$tree" != "$(git -C "$here" rev-parse 'HEAD^{tree}')" ]; then
+    if [ "$tree" != "$head_tree" ]; then
         changes=$tree
         name=$name-$(printf %s "$changes" | cut -c1-8)
     fi
     echo "commit $commit"
     echo "changes $changes"
     echo "name $name"
+}
+
+# unmoved <identity>: the checkout must still be the code the identity names.
+unmoved() {
+    now=$(identity)
+    [ "$now" = "$1" ] && return 0
+    recorded_name=$(printf '%s\n' "$1" | awk '$1 == "name" { print $2 }')
+    now_name=$(printf '%s\n' "$now" | awk '$1 == "name" { print $2 }')
+    die "the checkout is ${now_name}, no longer ${recorded_name:-?}, the code the build recorded; build again"
 }
 
 built() {
@@ -358,7 +376,7 @@ command=${1:-}
 [ "$#" -gt 0 ] && shift
 case "$command" in
     identity) identity ;;
-    name) ! in_checkout || identity | awk '$1 == "name" { print $2 }' ;;
+    unmoved) [ "$#" -eq 1 ] || usage; unmoved "$@" ;;
     built) built "$@" ;;
     begin) [ "$#" -ge 3 ] || usage; begin "$@" ;;
     end) [ "$#" -ge 3 ] || usage; end "$@" ;;

@@ -47,9 +47,15 @@ scripts/build.sh samples the stamp's identity twice (once for the identity files
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1 (the build announces the identity it recorded): scripts/build.sh samples `stamp.sh identity` once into `built_from`, takes MORK_BUILD_ID from its `name` line (refusing an empty one, as it refuses an empty MORK_API_DIGEST), and checks at its end with `stamp.sh unmoved "$built_from"`. `stamp.sh name`, the awk pipe that turned a failed identity into an empty name and `dev`, is gone; core/build.rs's comment follows. Readers of the identity: `identity` now dies outside a checkout of its own (it read an enclosing repository's), samples `HEAD^{tree}` into a variable rather than inside an `if` test, where its failure was ignored; `begin` and `unmoved` take it through `$(identity)` under set -e.
+- Criterion 2 (the checkout's own index): stamp.sh unsets GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX, the list deps.sh unsets. assume-unchanged and skip-worktree get a one-line note in identity's comment.
+- Criterion 3 (a bundle refuses a moved checkout): scripts/bundle.sh runs `stamp.sh unmoved "$identity"` after `built` and before taking anything, and again after the content and run scripts are taken, before provenance is written; an EXIT trap (deps.sh's shape) removes a refused or unfinished bundle folder.
+- Criterion 4 (stamp-test.sh): new cases, all passing in a local targeted run of scripts/stamp-test.sh (exit 0, shellcheck -x clean): a failed identity (no index) through `begin` without and with identity files and through `unmoved`; `identity` and `unmoved` from a copy inside another repository; an inherited GIT_INDEX_FILE naming an empty index leaves the clean checkout clean; `unmoved` passes unmoved, fails on an edit and on a new file, passes once the edit is undone; the real bundle.sh, on identity files naming other code, refuses with the unmoved message and leaves no bundle folder. Negative controls run locally: without the unset, "the identity read the index a caller's GIT_INDEX_FILE named"; without bundle.sh's first check, the bundle went on to fail on missing binaries and the case reported it; without identity's checkout guard, both outside-a-checkout cases were accepted.
+- Criterion 5 (CI green): pending.
 
 ## Harvest
+- [ ] decision: D-APOFYGVUKEGASUON gains, in Decision: "A bundle is refused when the checkout it takes its run scripts and content from is not the code the build recorded, checked before and after it takes them: a bundle carries no checkout, so a moved one could be neither recorded nor told by its runs." Add scripts/bundle.sh to its refs.
+- [ ] decision: D-SD7M4DRPYS7VCG7N's "worked out in one place, the stamp" now reads: the build announces the name of the identity it records (build.sh takes it from `stamp.sh identity`; `stamp.sh name` is gone).
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -60,3 +66,4 @@ scripts/build.sh samples the stamp's identity twice (once for the identity files
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 build announces its recorded identity; stamp reads its own index; bundle refuses a moved checkout; stamp-test covers each
