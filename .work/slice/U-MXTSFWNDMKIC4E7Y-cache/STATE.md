@@ -6,10 +6,10 @@ owner:
   - claude
 created: 2026-12-09
 success_criteria:
-  - Scenario tests cover refetch and refusal - a client whose cache lacks the announced content, or holds a copy that no longer loads as its key, fetches it from the server and joins; a client sent content that is not what the server announced declines with its reason and caches nothing
+  - Scenario tests cover refetch and refusal - a client whose cache lacks the announced content, or holds a copy that no longer loads as its key, fetches it from the server and joins; a client sent content that is not what the server announced, or that its build cannot load, declines with the true reason and caches nothing
   - Every peer-shared file lives in the content block - the palette and its colours, worldgen, every kind's habitus and the kinds' models - and MorkConfig carries none of it; a content load through the C API leaves no net heap
   - One core function loads and validates a whole folder and makes the identities from what it loaded; tools/content, the server and the client call it for the parts they read, no hand list of Content types or of identity feeds is left, and a peer-shared type that is not identified or not in the one load does not compile or fails a test
-  - Doll coverage is checked at one stage, by one function, and a role map is validated once
+  - Doll coverage is judged at one stage, by one function, and a role map is validated once, by its type
   - The asset packs are a sorted set keyed by name, each with its digest; the digests feed the identity (which one is call 2) and the names leave the structural one, and reordering the asset packs changes no identity (a test)
   - Where a missing asset pack comes from is the owner's call, recorded before task 5 starts, and a scenario test covers that case
 ---
@@ -17,11 +17,11 @@ success_criteria:
 # slice/cache
 
 ## Purpose
-A client plays the content of the server it joins: it keeps that content in a cache keyed by digest, fetches it when it lacks it, and declines when what it got is not what was announced. Shared content is loaded, checked and identified by construction, through one load, into the content block.
+A client plays the content of the server it joins: it keeps that content in a cache keyed by digest, fetches it when it lacks it, and declines, with the true reason, when what it got is not what was announced or not what it can run. Shared content is loaded, validated and identified by construction, through one load, into the content block.
 
 ## Scope
-In: the tasks of PLAN.md, in order: 1 one-load, 2 asset-packs, 3 content-block, 4 placing, 5 cache. The owner's calls of DESIGN.md come first; task 5 waits on calls 1, 3 and 4.
-Out: third-party content and asset packs, mod stacks (moddable); fetching asset packs over the network unless the owner calls for it; a cryptographic content identity (call 4); the save, which slice 11 keys by the structural identity; dressing and doll posing on the server.
+In: the tasks of PLAN.md, one after another: 1 one-load, 2 asset-packs, 3 content-block, 4 content-cache, 5 content-fetch. The owner's calls of DESIGN.md come first: task 2 waits on call 2, task 4 on calls 3 and 4, task 5 on call 1.
+Out: third-party content and asset packs, mod stacks (moddable); fetching asset packs over the network unless the owner calls for it (call 1); a cryptographic content identity unless the owner takes call 4b; the save, which slice 11 keys by the structural identity; dressing and doll posing on the server.
 
 ## Context & constraints
 - On main: the content block holds the actor kinds only (`capi/src/actors.rs#Actors::load_content`, `mork_core_content_footprint`, `_content_load`, `_content_release` in `capi/src/ffi.rs`). The palette, worldgen and the player's habitus reach the core through `MorkConfig` into the process block (`capi/src/state.rs#MorkConfig`), block colours through `MorkViewSettings`, and the client's content identity is `MorkConfig::local`, fixed at init.
@@ -47,11 +47,12 @@ B-H7WQF7SAJOMQ55JR: D-VJ4AJBXXRDPTBKNA has everything loaded content becomes liv
 - Checked against the code at the design (2026-12-09; DESIGN.md "The backlog's claims"): every claim holds but two. The two model-pack checks no longer differ in their message, and "validate runs once, at parse" is the review's remedy, not today's code. A load leaving no net heap is settled in DESIGN.md, part 1.
 
 ## Next
-The owner answers the calls in DESIGN.md's "Calls for the owner"; then a review of DESIGN.md, and task 1 (one-load) starts. Tasks 1 to 4 need no call; task 5 waits on calls 1, 3 and 4, and task 2's identity feed on call 2.
+The owner answers calls 1 to 4 in DESIGN.md's "Calls for the owner"; then a review of DESIGN.md with the answers folded in, and task 1 (one-load) starts. Task 1 needs no call; task 2 waits on call 2, task 4 on calls 3 and 4, task 5 on call 1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Design pass (Opus, 2026-12-09): DESIGN.md and PLAN.md written from the code at abdbdbc3; five tasks, six calls for the owner, five proposed amendments.
+- Design review (Fable, 2026-12-09, against f61b9208): revise before the calls go out; six Musts, eleven Shoulds. Revision: all Musts and Shoulds taken; calls 5 and 6 decided in the design; four calls left, call 4 recommending a cache per server; eleven proposed amendments and the milestone plan's line.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -60,12 +61,14 @@ The owner answers the calls in DESIGN.md's "Calls for the owner"; then a review 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the content cache: the client keeps peer-shared content keyed by its full digest, fills it from the server it joins, and stores only what the one load verified (task 5; amends D-2SMYAVH65PNJUJ37's "the content cache is keyed by the structural identity")
-- [ ] decision: peer-shared content is loaded, checked and identified only through the one load (`content::Shared`, `SharedContent`); local files load one by one (task 1; refs on D-2SMYAVH65PNJUJ37 and D-SVTMN53MHEW7BS6X)
-- [ ] decision: amendments of DESIGN.md's "Proposed amendments" to D-VJ4AJBXXRDPTBKNA, D-KXNRJ3JUHPPXMNEZ, D-HH3NYQT5LVTDT3SP, D-6APLHSJFZUOZ2F3A and D-KRHM3ETE3FE6CWUA, each as its task lands
-- [ ] backlog: a cryptographic content identity before a client joins servers it has not pinned, if the owner takes call 4's recommendation
-- [ ] perf: open until task 5 (join time with and without a fetch, measured on the reference machine)
+- [ ] decision: the content cache: the client keeps peer-shared content as one payload file per entry, keyed by its full digest and owned by the server that filled it or the install, seeded from its own folder, filled from the server it joins, and holding only what the one load verified (tasks 4 and 5; amends D-2SMYAVH65PNJUJ37's "the content cache is keyed by the structural identity")
+- [ ] decision: peer-shared content is loaded, validated and identified only through the one load (`SharedContent`, one payload for folder, wire and cache); local files load one by one; the shared files' schema is a protocol source (task 1; refs on D-2SMYAVH65PNJUJ37, D-SVTMN53MHEW7BS6X and D-HH3NYQT5LVTDT3SP)
+- [ ] decision: amendments of DESIGN.md's "Proposed amendments" to D-2SMYAVH65PNJUJ37, D-SVTMN53MHEW7BS6X, D-BRIC4XEFD4VCJ7SO, D-KRHM3ETE3FE6CWUA, D-KXNRJ3JUHPPXMNEZ, D-VJ4AJBXXRDPTBKNA, D-6APLHSJFZUOZ2F3A, D-HH3NYQT5LVTDT3SP, D-NQZOY45L24TQMRQ7 and D-WBK5FRXWG7ZVCJJW, each as its task lands; the milestone PLAN 5c's title and hashing line once call 1 is answered
+- [ ] backlog: a cryptographic content identity, only if the owner takes call 4a (a shared cache); under 4c none is needed
+- [ ] backlog: footprint and load share one parse of a fetched entry, if task 5's measurement shows the three parses in join time
+- [ ] perf: a line per child (PLAN.md), the last at task 5 (join time cached and fetched, bytes per fetch, server block growth)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 B-H7WQF7SAJOMQ55JR folded in, its file deleted; design pass: DESIGN.md and PLAN.md
+- 2026-12-09 merged main (keys-stop, readable-font and play-in-eyes closed there); revised after the Fable design review: one payload for wire and cache (placing task dropped), the cache task split in two, calls 5 and 6 decided, call 4 rewritten
