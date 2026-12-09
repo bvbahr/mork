@@ -6,8 +6,7 @@
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
 # header) and `ui-test` in every variant, `display-test` except on Windows, `client-window` (sokol)
-# except under asan; beside them,
-# the licence of the font the client draws its text in. --bundle, with linux only, adds what only
+# except under asan; beside them, the licence of the font the client draws its text in. --bundle, with linux only, adds what only
 # the bundle ships: the server's optimised world scenarios, `world-test`, which the suite does not
 # run.
 # The build also records the code it was made from beside the client and the server, and
@@ -200,7 +199,7 @@ built="$built, $dir/ui-test$exe_suffix"
 # The `display:` line's tests, where the client draws on X: everywhere but Windows.
 if [ "$variant" != windows ]; then
     for name in display_line display_test_main; do compile "$here/client/src/$name.c" "$name"; done
-    # shellcheck disable=SC2046
+    # shellcheck disable=SC2046,SC2086
     $cc $cflags -o "$dir/display-test" $(objects display_test_main display_line) $ldflags
     built="$built, $dir/display-test"
 fi

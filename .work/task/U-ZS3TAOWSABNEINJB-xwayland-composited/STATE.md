@@ -56,3 +56,4 @@ CI on the branch; then review and merge by the lead.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 CI 48232315328 red at Check: shellcheck SC2086 on display-test's link line; given the disable the other links carry
