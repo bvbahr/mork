@@ -55,6 +55,7 @@ Done in execute: the lead merges and harvests.
 - Negative controls: main's prune-builds.sh under the new test exits 1: `dead a8bdffbaa910 … unlisted/gone` and `dead 0eb6fb885a29 … fifo/checkout`, both removed (main keeps the mode-400 case, by its -x gate). The new script without `--quoting-style=literal` exits 1: `dead 63b9a3d04162 … unsearched/live it`, removed.
 - shellcheck -x --source-path=SCRIPTDIR on both scripts: clean.
 - CI: ci.yml run 48265752171 on bc81abe6 green (linux: check with shellcheck, and test with its "prune builds" step; windows); the step printed no "left out" line, so the mode-000 and mode-100 cases both ran.
+- CI after the review round: ci.yml run 48268972422 on 0fb125db (origin/main merged) green, linux and windows; the prune builds step printed no "left out" line, so the mode-000, mode-100 and mode-400 cases all ran.
 - The named-but-unreadable branch is tested by the mode-400 case; an I/O error or a dead mount reaches the same branch.
 
 ## Harvest
