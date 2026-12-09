@@ -42,32 +42,31 @@ Five parts, each one or two tasks of PLAN.md. Part 1 changes no behaviour but tw
 
 ### 1. One load
 
-**Three traits where there is one marker.** `Content` keeps `FILE`, `validate` and `parse`. The `Scope` trait and
-its `PeerShared` and `Local` markers go; in their place:
+**Three traits where there is one marker.** `Content` declares `FILE`, `validate` and `Kind`. `LocalFile` and
+`SharedFile`, together with `InLoad`, hold each file to its load. Local files parse through `Local::parse`; shared
+files parse only inside `SharedContent`'s load. The `Scope` trait and its `PeerShared` and `Local` markers go; in
+their place:
 
 - `Local: Content` is a file of the machine or the process (`server.json`, `client.json`, `view.json`,
-  `declines.json`, `start_failures.json`, `ui.json`). It has `load(folder)`.
-- `Identified: Content` is a peer-shared file. It requires `feed_tunable` only, and has no load of its own: only the
-  one load reads it.
+  `declines.json`, `start_failures.json`, `ui.json`): a `LocalFile` and a field of a peer's load. It has
+  `parse` and `load(folder)`.
+- `Identified: Content` is a peer-shared file: a `SharedFile` and a field of `SharedContent`. It requires
+  `feed_tunable` only, and has no load of its own: only the one load reads it.
 - `Structural: Identified` adds `feed_structural`, for a shared file some of whose values a world's stored data or
   generation depends on (D-2SMYAVH65PNJUJ37). `MorkContentIdentity::of` feeds every field's tunables and the
   `Structural` fields' structure.
 
-So being peer-shared is being `Identified`, and being a structural source is being `Structural`. A file with
-nothing structural (`assets.json` and `dolls.json`, both decided below) is no structural source, so an edit
-to its schema refuses no save. D-SVTMN53MHEW7BS6X's source test keys on `impl Structural for` instead of the name
-`feed_structural`. Today's types: blocks, worldgen and actors are `Structural`; assets and dolls are `Identified`
-only.
+Being peer-shared is being `Identified`, and being a structural source is being `Structural`. After task 1, blocks,
+worldgen, actors and assets implement `Structural`; dolls implement `Identified` only. Task 2 removes assets from the
+structural identity and removes `assets.rs` from `STRUCTURAL_SOURCES`. A shared file with no structural values does
+not implement `Structural`, so its schema does not enter the structural identity. D-SVTMN53MHEW7BS6X's source test
+keys on `impl Structural for`.
 
-As built (task 1): the classification is the compiler's, not a test's. `Content::Kind` is `LocalFile` or
-`SharedFile` (sealed); `Local` requires `LocalFile` and `Identified` requires `SharedFile`, and both require the field
-witness `InLoad` (written by `in_load!` beside each load), whose load is `SharedContent` or a peer's load. So a file
-of no kind, of no load's field, or of both does not compile, and the text-search tests below for field membership
-and for `::parse(` calls are gone: a local file parses by `Local::parse`, a shared file only by the one load's
-private `parse`. `ServerLocal`, `ClientLocal`, `ClientUi` (ui.json and the script, read once by
-`MorkUiSettings::load`) and `validate_folder` are in `core/src/content/local.rs`, not `shared.rs`, as `shared.rs` is
-a protocol source and the local loads are not. The protocol and structural source tests read the core's files as
-Rust (`mork_test_support::sources::agree`).
+The classification is the compiler's, not a test's. The kinds are sealed, and `InLoad` is written by `in_load!`
+beside each load, so a file of no kind, of no load's field, or of both does not compile; no text search is needed to
+hold a file to its load or to keep a shared file's parsing in the one load (its private `parse`). `ServerLocal`,
+`ClientLocal`, `ClientUi` (ui.json and the script, read once by `MorkUiSettings::load`) and `validate_folder` are in
+`core/src/content/local.rs`, not `shared.rs`, as `shared.rs` is a protocol source and the local loads are not.
 
 **The one load, `SharedContent`** (`core/src/content/shared.rs`): a struct with one field per `Identified` file:
 blocks, worldgen, actors, assets and dolls. `dolls.json` becomes peer-shared tunable content here (decided below,
@@ -91,14 +90,11 @@ blocks, worldgen, actors, assets and dolls. `dolls.json` becomes peer-shared tun
 - What the peers run on is derived from it: the palette (`table()`), the resolved worldgen, the habitus table.
   `WorldContent`, this struct's partial ancestor, goes.
 
-**Source tests, beside D-SVTMN53MHEW7BS6X's** (`core/src/identity.rs`'s tests):
+**Source test, beside D-SVTMN53MHEW7BS6X's:**
 
-- Every `impl Identified for` type is a field of `SharedContent`, and every `impl Local for` type a field of
-  `ServerLocal` or `ClientLocal` (below): the one gap the compiler leaves, a shared file nobody reads.
-- No `::parse(` of an `Identified` type outside `core/src/content/shared.rs` and test code: `Content::parse` stays
-  public, so this is held by the test, not by the compiler.
-- Every file that holds an `impl Identified for` or `impl Structural for`, `shared.rs` and `identity.rs` is a
-  protocol source (below).
+- **Protocol-source coverage** (`core/src/protocol.rs`'s tests): every file that implements `Identified` or
+  `Structural`, together with `content/shared.rs` and `identity.rs`, is a protocol source.
+  `mork_test_support::sources::agree` checks the sources as Rust.
 
 **The shared files' schema is part of the protocol.** The shared files are now message payloads (part 4), so
 `PROTOCOL_SOURCES` (`core/src/protocol.rs`) gains `content/shared.rs`, `identity.rs` and the sources of every
