@@ -16,12 +16,6 @@ slow-timeout = { period = "10s", terminate-after = 12 }
 
 # The server's scenario binaries hold most of the run's test time: started first, they run beside
 # the short tests rather than after them, which would leave the run waiting on them alone at its end.
-# The roofs, the longest of them, start before the rest, as their binary's order puts them last. The
-# first override that matches a test sets its priority.
-[[profile.default.overrides]]
-filter = "binary(world) & test(/^roof::/)"
-priority = 20
-
 [[profile.default.overrides]]
 filter = "package(mork-server) & kind(test)"
 priority = 10
