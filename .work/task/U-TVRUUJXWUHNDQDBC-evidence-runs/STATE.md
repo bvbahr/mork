@@ -35,10 +35,15 @@ frames_run is told whether its run measures (the measurements list, or an argume
 
 
 ## Next
-CI on the branch, then the deploy of doll-close on the reference machine.
+The lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- criterion 1: budget.sh#budget_run_measures is the one answer; frames_wait, frames_verdict and bundle-run.sh's lock call it; rg finds no other MORK_DISPLAY test deciding wait or verdict (frames_gates' display test judges the refresh, not whether the run measures) (11cc3229)
+- criterion 2: scripts/stamp-test.sh exit 0 on rob1 under flock -s (29 s): doll-close on busy.stamp (7.04 % against 7 %) exits 1 by its gate and 124 by its client, never 3; frame on the same stamp exits 3. Negative control: frames_verdict reverted to [ -n MORK_DISPLAY ] fails the 3 evidence cases (exit 3, said void)
+- criterion 3: stamp-test's measures cases: frame and doll-close with MORK_SOFTWARE_RENDER=1 and no MORK_DISPLAY read as not measuring, so bundle-run.sh takes budget_lock_exclusive for them; frame on :0, crowd on :0 with the software ask, and bench read as measuring; doll-close, pitch and client-test do not
+- criterion 5: mise run deploy evidence-runs doll-close on britkab2, exit 0, 30 s start to logs back: no wait for quiet, no void and no judged lines (others 0.6 %, 4 of 603 GPU frames untimed); logs in /home/agent1/scratch/mork/build/eaff5c0b77d3/deploy/evidence-runs-11cc32297e/doll-close. The first attempt stopped at 'no unpacked assets'; mork-assets unpack under flock -s, then it ran
+- criterion 4: CI run 48245036653 (ci.yml on task/evidence-runs, 11cc3229) green, linux and windows; its Scenarios step drew doll-close and crowd 30 in software
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -47,6 +52,11 @@ CI on the branch, then the deploy of doll-close on the reference machine.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-I3IQ65MTM54VNXKW Consequences, the frame-run line reads: Frame runs that measure (budget.sh#budget_run_measures: one of bundle-run.sh's measurements, not drawn in software) and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh); evidence runs (doll-close, pitch) and software runs are neither waited for nor judged. Add scripts/budget.sh#budget_run_measures to its refs and to D-4DCUEZRCVRYPM5K4's, whose last Consequence then ends: a run there that measures nothing (budget_run_measures) takes the lock exclusively without the wait and is never void.
+- [ ] decision: the limits slice's DESIGN.md, Measurement validity, first words of the void bullet: Void, in the rung run, for every frame run that measures (budget_run_measures) and for world.sh.
+- [ ] learning: A test stamp with the live machine's ticks judges the test host's load: stamp-test's frame cases ran the live stamp against a 100 % limit and went void when rob1's others reached 104 %; judged cases use stamps with fixed ticks (judged_stamp).
+- [ ] backlog: MORK_SOFTWARE_RENDER=1 with no MORK_DISPLAY makes budget_run_measures say no for bench and world too, which draw nothing; name the drawing runs if that ask ever reaches a non-drawing run.
+- [ ] learning: perf: scripts/stamp-test.sh takes 29 s wall (5.4 s user) on rob1 under load, with the new cases; doll-close's deploy takes 30 s start to logs back on britkab2 once built and unpacked.
 
 ## Log
 - 2026-12-09 initialized
