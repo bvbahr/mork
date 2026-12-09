@@ -174,7 +174,7 @@ pitch.**
   number copied from it with nothing holding them is the drift PILLARS forbids. The test set's player
   (`content/packs/mork.test.libsonnet`) keeps 1.6: it is drawn as the shambler, and tuning the base set moves no
   pinned test (D-4YGMDV6C6WHJW46H). What follows from the change: the camera (`camera_on_player` with
-  `MorkSettings::habitus`), the reach measured from the eyes on both peers (`core/src/build.rs`), the full digest
+  the player's habitus from the held content, `mork_core_content`), the reach measured from the eyes on both peers (`core/src/build.rs`), the full digest
   (D-2A5WZM4ZFZPHHUAU); `MorkHabitus::validate` still holds (eye under `height` 1.8, reach 5 under 8 − 1.708).
 - **The check is at load, not only a test.** The first-person anchor below needs the camera near the posed eye, so
   the agreement is a limit of that mechanism: the doll load fails when a kind drawn as a doll has an `eye_height` more

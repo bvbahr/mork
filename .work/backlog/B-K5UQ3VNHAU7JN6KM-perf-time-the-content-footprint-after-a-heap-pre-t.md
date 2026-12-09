@@ -1,0 +1,15 @@
+---
+created: 2026-12-09
+priority: '3'
+---
+
+# B-K5UQ3VNHAU7JN6KM Perf: time the content footprint after a heap pre-touch against one without, on the reference machine
+
+## Why
+Performance work. Task 3 of slice/cache (U-ZGREU4T22Z7YRPKG) moved the content footprint before the world opens, and its A/B on the reference machine (`frame`, two interleaved runs a side, main 9e68bb34 against 2e2c8ecd) showed `content-footprint` 14.81 → 19.11 ms, higher in each tip run than in each of main's. The build host's phase timings say the cost was most likely moved, not added: the heap's first touch, which on main the world's opening paid before the footprint ran. The reference machine's runs do not break the footprint down, so the reading is unconfirmed where the budgets are judged.
+
+## Notes
+- Measure on the reference machine through `mise run deploy`: a `frame` run whose client times `mork_core_content_footprint` after touching the heap first (64 MiB, as the build host's phase timing did), against one without.
+- Build host, release build, base content and assets: the task's additions to the footprint (`client.json`, the references, the record and its identity) take under 0.1 ms; the rest is the kinds' measure (`Rigs::load` under `Arena::measure`), 13.6–13.8 ms on a process's first call, 8.4–9.1 ms on the next, and 8.6 ms on the first when 64 MiB of heap was touched before it.
+- If the split confirms the first touch, the +4.3 ms is no cost of the footprint and launch-to-first-frame (250.0 → 236.6 ms in the same runs) is the number to watch; if not, find what the footprint pays for.
+- Evidence and logs: the task's STATE.md Evidence (dig U-ZGREU4T22Z7YRPKG); the slice's PLAN step 3 perf line.

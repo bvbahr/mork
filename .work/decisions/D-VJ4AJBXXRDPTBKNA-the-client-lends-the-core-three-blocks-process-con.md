@@ -9,6 +9,9 @@ read_if:
   - you load content or mods
 refs:
   - capi/src/state.rs#footprint
+  - capi/src/actors.rs#MorkContent
+  - capi/src/ffi.rs#mork_core_content_release
+  - server/tests/allocation.rs#a_content_footprint_fill_and_release_each_leave_no_net_heap
 ---
 
 # D-VJ4AJBXXRDPTBKNA The client lends the core three blocks, process, content and session, each sized exactly by its own footprint and frozen when filled
@@ -22,6 +25,8 @@ The core works in three blocks the client lends, each with its own footprint cal
 The process block lives from init to shutdown, is sized from host configuration and the mechanism's own bounds, and holds what the network, the workers and the API thread share, each worker's scratch included.
 
 The content block lives for one content identity across any number of connections, is sized by the core measuring the validated packs (base and mods), and holds everything loaded content becomes: palette, rigs and clips, rules and tunables. A load may use transient heap only if all of it is freed before the load returns. Releasing a content block a session still uses is an error.
+
+As built (slice cache, task 3): the block holds the held content record (`MorkContent`, read through `mork_core_content`): the palette and its colours, worldgen, every kind's habitus, the content identity and the client's references resolved against them (the block it places, its crowd's kind), placed first, then the kinds. `MorkConfig` carries no content. The footprint and the load name the decline their failure is (an out `MorkDecline`, `MorkDecline_None` when it is no reason to decline the join at hand). A null asset folder holds everything but the kinds. The no-net-heap rule is held by a test of the whole load through the C API's Rust calls, footprint, fill and release each measured alone (`a_content_footprint_fill_and_release_each_leave_no_net_heap`). The release contract: `mork_core_content_release` is `MorkResult_BadState` while a session is open or ending, and while the view shows `Connecting` or `Closing`, as a connect the net task may not have taken yet reads the held identity (`Command::Connect` borrows it); `Trusting` and `Connected` without a session may release. The block is the core's until the release succeeds or the shutdown returns.
 
 The session block lives for one connection, is sized from the server's announcement (content identity and its per-client caps), the client's view distance within the announced cap, and the held content's counts, and holds the replica's tables, chunk slots, mesh output and live actor tables, with D-AHGQ7ATNXARUGNTS's worker slots unchanged.
 

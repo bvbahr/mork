@@ -177,7 +177,8 @@ As built (task 2): `AssetsContent` is `{ release, manifest, asset_packs: BTreeMa
 the pin, `impl Identified` only. The content footprint and load (`capi/src/actors.rs#kind_files`) read the stamp and
 hold the folder to `assets.json` by `Stamp::validate_against_assets` before the manifest is read; a wanted pack
 missing, one at another digest or another manifest fails them as `BadContent`, the `why` naming the pack and its
-digest. The decline those failures become (`AssetPackMissing`) and the null asset folder below are tasks 3 and 5's.
+digest. Task 3 named the decline those failures become (`AssetPackMissing`, the content calls' out `MorkDecline`)
+and built the null asset folder below; task 5 sends the decline.
 A server of other asset packs now differs in the full digest only, so it is a `FullContent` decline until task 5
 retires it.
 
@@ -205,12 +206,12 @@ The content block holds everything the client's loaded content becomes (D-VJ4AJB
 | the palette, `MorkBlockTable` | `blocks.json` | `MorkConfig::blocks`, `MorkSettings::blocks` |
 | block colours by id | `blocks.json` | `MorkViewSettings::block_colours` |
 | worldgen, `MorkWorldgen` | `worldgen.json` resolved against blocks | `MorkConfig::worldgen`, `MorkSettings::worldgen` |
-| every kind's habitus and the player's kind, `HabitusTable` | `actors.json` | `MorkConfig::habitus`, `MorkSettings::habitus` |
+| every kind's habitus and the player's kind, `MorkHabitusTable` | `actors.json` | `MorkConfig::habitus`, `MorkSettings::habitus` |
 | the kinds (rigs, clips, meshes), as now | assets and `dolls.json` | nothing |
 | the content identity | the one load | `MorkConfig::local`, `MorkSettings::local`, `link.local` |
 | the client's references resolved against it: the block it places, its crowd's kind | `client.json` names, resolved | `MorkSettings::place_block`, `MorkSettings::actor_kind` |
 
-- Every item but the kinds is fixed-size (`MORK_BLOCK_KINDS`, `MAX_ACTOR_KINDS`), so the footprint grows by a
+- Every item but the kinds is fixed-size (`MORK_BLOCK_KINDS`, `MORK_MAX_ACTOR_KINDS`), so the footprint grows by a
   constant before the measured kinds.
 - The client reads it through `mork_core_content(core)`, a borrowed `const MorkContent *` that is null while
   nothing is held and valid until the content is released, as `mork_core_view` is valid until the next pump.
@@ -218,12 +219,14 @@ The content block holds everything the client's loaded content becomes (D-VJ4AJB
 - A session needs held content of the identity its server announced, actors or none: its world reads the palette
   and worldgen from the block (`CoreApi::begin_session`), so `session_footprint` without held content is
   `BadState` and with other content `OtherContent`, as it is today with actors. Releasing the content block while
-  any session is open is `BadState`, no longer only one with actors. `mork_core_connect` with no content held is
+  any session is open or ending is `BadState`, no longer only one with actors, and so is releasing it while the view
+  shows `Connecting` or `Closing`, as a connect the net task may not have taken yet reads the held identity
+  (task 3, `mork_core_content_release`'s doc). `mork_core_connect` with no content held is
   `BadState`: the net task judges the announcement against the held identity, which the API thread sets.
 - A load with a null `assets_dir` holds everything but the kinds (part 2's rule), and a session spec with actors is
-  then `BadState`; the C client's `actors_scene_possible` branch (`client/src/actors_scene.c`) becomes the
-  argument it passes.
-- The footprint is judged against `client.json`'s `content_block_budget_bytes`, set within D-CBCY4M2MH23FPM7A's
+  then `BadState`; the C client chooses the argument it passes in `actors_scene_assets`
+  (`client/src/actors_scene.c`).
+- The footprint is judged against `client.json`'s `content_block_budget_kib`, set within D-CBCY4M2MH23FPM7A's
   memory budget: a server's content can name more and larger kinds than the client's own.
 - **The footprint and the load say whether to decline.** `mork_core_content_footprint` and `_content_load` gain an
   out `MorkDecline`, set when the failure is a reason to decline the join at hand and `MorkDecline_None`
@@ -234,8 +237,11 @@ The content block holds everything the client's loaded content becomes (D-VJ4AJB
   |---|---|
   | a wanted asset pack missing or at another digest, or another manifest, in the given asset folder | `AssetPackMissing` |
   | the client's local content does not fit the shared content: its build block or crowd kind not in it | `ContentUnusable` |
-  | the footprint over `content_block_budget_bytes` | `ContentUnusable` |
-  | the client's own folder unreadable or malformed, the cache entry gone or no longer its key, an argument wrong | `None` |
+  | the shared content asks of the asset packs it pins what they do not hold: a model not in the release or in another asset pack, a `dolls.json` that does not cover the release's dolls, a doll's motions file or clip they have not, a clip of another kind than its role plays, gaits out of speed order, an eye height off the doll's standing eye (`LoadError::Unusable`) | `ContentUnusable` |
+  | the footprint over `content_block_budget_kib` | `ContentUnusable` |
+  | the client's own folder unreadable or malformed, shared content that breaks its own rules, the asset folder's manifest or files unreadable or malformed, a model the manifest lists as both a mob and a doll (`LoadError::Broken`), the cache entry gone or no longer its key, an argument wrong | `None` |
+
+  The rows follow whose fault a failure is (`LoadError::Broken` and `::Unusable`, `core/src/actors/rig.rs`; task 3).
 
   `None` failures are not the server's doing; the client ends the connection with the load's failure text, and a
   retry fetches again.
@@ -345,8 +351,8 @@ admitted, declined or out of patience, and a waiting client sees its own connect
 
 **Declines.** `Decline::StructuralContent` and `Decline::FullContent` are retired: a client no longer declines
 content for differing, it takes the server's, and schema skew is now a `ProtocolDigest`. Their numbers stay unused,
-as codes are appended and never renumbered; `ContentMismatch`, `AssetPackMissing` and `ContentUnusable` are
-appended, each with its text in `declines.json`. With gaps in the codes, `Decline::index` (`self as usize - 1`)
+as codes are appended and never renumbered; `ContentMismatch` is appended, with its text in `declines.json`, as
+task 3 appended `AssetPackMissing` and `ContentUnusable` with theirs. With gaps in the codes, `Decline::index` (`self as usize - 1`)
 goes: `MORK_DECLINE_TEXTS` is sized by the highest code, a code indexes its own slot, retired codes keep empty
 slots, and a test holds that every live code has a text and every retired one none.
 
@@ -547,7 +553,8 @@ Each is made by the lead on main as its task lands.
 - **D-HH3NYQT5LVTDT3SP** (task 1, then 5): the protocol digest covers the shared files' schema, so schema skew is a
   `ProtocolDigest` decline (task 1); the content stage between Announce and Join (`ContentWant`, the
   `SharedContent` message, the `AwaitingContent` state, `mork_core_join`, `mork_core_decline_join`),
-  `content_patience_ms` and `max_joining`; `StructuralContent` and `FullContent` retired, three declines appended,
+  `content_patience_ms` and `max_joining`; `StructuralContent` and `FullContent` retired, `ContentMismatch` appended
+  (task 5; `AssetPackMissing` and `ContentUnusable` by task 3),
   the text table indexed by code; `asset_packs` and `block_kinds` leave the announcement (task 5).
 - **D-NQZOY45L24TQMRQ7** (task 5): the server's block holds its shared content's payload, sent from there.
 - **D-WBK5FRXWG7ZVCJJW** (tasks 4 and 5): the new words: the content cache, a cache entry, the payload, the content
