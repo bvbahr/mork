@@ -224,3 +224,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: loader-counts (batch47, CI 48280589748) merged, harvested and closed; merge 1 of 3 since review 21
 - 2026-12-09 drive: release-text (batch48, CI 48284499639) merged, harvested and closed (B-OVJL done); merge 2 of 3 since review 21
 - 2026-12-09 drive: the owner's play closed readable-font, keys-stop and play-in-eyes; backlog B-2XNDZRWNFVNZ43OJ (text background, p1) and B-BERSMNCMPEO32DWV (spawn on the ground); parallel set to 2 by the owner
+- 2026-12-09 drive: batch49 (CI 48286325013) merged mesh-p50 (closed) and harness-step1 (harvest in progress); merge 3 of 3 since review 21, whose pi run is being redone
