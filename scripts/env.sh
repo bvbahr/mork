@@ -199,7 +199,8 @@ content_dir() {
 
 # assets_unpack: the one way the pinned asset packs reach assets_dir. `mork-assets unpack` fetches what
 # the pin names into the shared cache, keeps a folder already unpacked from this pin and unpacks any
-# other, so a build or deploy step that needs them calls this and makes its own input. It reads the
+# other, so a build or deploy step that needs them calls this and makes its own input. It downloads only
+# what the shared cache lacks, and digests the cached packs on every call. It reads the
 # compiled base set: content.sh first. The tool locks the folder (assets_dir.lock) across its check
 # and its unpack, so two callers at once in one checkout do not race.
 assets_unpack() {

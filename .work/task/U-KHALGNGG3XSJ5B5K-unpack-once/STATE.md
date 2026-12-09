@@ -44,13 +44,14 @@ A deploy from a checkout whose build folder is new (removed by hand on 2026-12-0
 
 
 ## Next
-CI on the tip; then the lead's review and merge. Once merge/batch27 is on main, merge origin/main in.
+Review's changes; merge origin/main in; CI on the tip; merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - One way (f2228ea1): `rg -n "unpacks them|mork-assets.*unpack|\.unpacked" scripts mise-tasks test-support capi server` finds only env.sh's assets_unpack and assets_needed, the test support's assertion naming `mise run assets`, and a comment of fixtures.sh's; bundle.sh, fixtures.sh, test.sh and the build and assets tasks call assets_unpack; frames.sh's frames_shoot and ui-screen.sh call assets_needed. shellcheck as check.sh runs it: clean.
 - On rob1, this worktree's build folder new (cargo only): `MORK_SOFTWARE_RENDER=1 flock -s rob1.lock scripts/ui-screen.sh` exits 1 with "ui-screen: no unpacked assets in …/0bdeaf2fd2ec/assets; mise run assets unpacks them". After content.sh, `flock -s rob1.lock scripts/fixtures.sh` printed "unpacked v0.16.0 into …/assets" and made the fixtures (135 low-level, 220 orchestrated, 9 doll), exit 0, 6 s. `mise run assets` then, with the folder unpacked: 1.5 s, content.sh included, nothing unpacked.
 - Deploy: with assets/ moved aside, `mise run deploy unpack-once doll-close`, bare: bundle.sh printed "unpacked v0.16.0 into …/assets", the run passed on the reference machine (sessions clean 1, other processes 0.4 % of CPU, governor powersave), "deploy: doll-close took 140 s from start to logs back, exit 0"; logs in …/0bdeaf2fd2ec/deploy/unpack-once-f2228ea1be/doll-close.
+- Review's Must: frames_shoot checks before its shift. With assets/ moved aside, `MORK_SOFTWARE_RENDER=1 flock -s rob1.lock scripts/pitch.sh` exits 1 with "pitch: no unpacked assets in …/0bdeaf2fd2ec/assets; mise run assets unpacks them".
 - CI 48247456334 on f2228ea1: green (linux 12m43s, its check and the suite, the suite's "unpack assets" step now assets_unpack and the step count unchanged; windows 2m59s).
 - Race: `cargo test -p mork-assets two_unpacks_into_one_folder_at_once` (four threads into one folder) passes; with the lock line commented out it fails on the count of unpacks, so it proves the lock.
 
@@ -61,8 +62,8 @@ CI on the tip; then the lead's review and merge. Once merge/batch27 is on main, 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the pinned asset packs reach a build folder one way, env.sh's assets_unpack (mork-assets unpack, locked on <dir>.lock), called by every build or deploy step that needs them; a run that must not unpack (a bundle's, a measured one) refuses with assets_needed, naming `mise run assets`
-- [ ] learning: perf: on rob1, fixtures.sh from no unpacked assets, the unpack included, took 6 s, and the doll-close deploy that unpacked in bundle.sh 140 s start to logs; a folder already unpacked costs one `cargo run` start: `mise run assets` with content.sh took 1.5 s
+- [ ] decision: the pinned asset packs reach a build folder one way, env.sh's assets_unpack (mork-assets unpack, locked on <dir>.lock), called by every build or deploy step that needs them; a run that must not unpack (a bundle's, a measured one) refuses with assets_needed, naming `mise run assets` (refs: scripts/env.sh, tools/assets/src/unpack.rs#unpack)
+- [ ] perf: no runtime surface: the change is in build and deploy steps. Each assets_unpack costs one cargo run start and a digest of the cached packs: on rob1, mise run assets on an unpacked folder took 1.5 s, content.sh included; fixtures.sh from no unpacked assets took 6 s, the unpack included; the doll-close deploy that unpacked in bundle.sh took 140 s start to logs; a build folder with no cargo output first compiles mork-assets and mork-core in dev: 37 s from empty (load 8 to 11 on 8 cores), 11 s after content.sh's dev build of mork-core, which a deploy already makes (load 28). Not moved to release: content.sh already pays for mork-core in dev, and build.sh's release build is the only release cargo environment, so a second release caller would rebuild that tree. One run each, no baseline. No gap left.
 - [ ] backlog: fixtures.sh, run alone on a new build folder, still stops on the uncompiled base set ("content.sh compiles it"); with --key it compiles the set itself, so a make could too, by the same rule a build makes its own inputs
 
 ## Log

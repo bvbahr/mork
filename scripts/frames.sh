@@ -100,12 +100,12 @@ frames_p50() {
 # into <name>-viewpoints there, emptied first, logging to <name>-client.log (frames_client_log). The client
 # draws the actors from the unpacked asset packs, which must be there. Returns the client's status.
 frames_shoot() {
+    assets_needed "$1"
     frames_client_log=$run_dir/$1-client.log
     frames_viewpoints=$run_dir/$1-viewpoints
     frames_shoot_seconds=$2
     frames_shoot_last=$run_dir/$1.png
     shift 2
-    assets_needed "$1"
     rm -rf -- "$frames_viewpoints"
     mkdir -p "$frames_viewpoints"
     window_client "$frames_client_log" "$frames_shoot_seconds" --ui-clicks trust --shot "$frames_shoot_last" \

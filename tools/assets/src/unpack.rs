@@ -38,7 +38,12 @@ pub fn unpack(cache: &Cache, pin: &Pin, dir: &Path) -> Result<bool, CacheError> 
     if let Some(parent) = lock_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|error| io(parent, &error))?;
     }
-    let lock = std::fs::File::create(&lock_path).map_err(|error| io(&lock_path, &error))?;
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| io(&lock_path, &error))?;
     lock.lock().map_err(|error| io(&lock_path, &error))?;
     let stamp = stamp_of(pin);
     if std::fs::read_to_string(dir.join(STAMP)).is_ok_and(|held| held == stamp) {
