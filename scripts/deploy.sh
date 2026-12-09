@@ -138,7 +138,7 @@ began=$(date +%s)
 bundle=$("$here/scripts/bundle.sh")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
-version=$(awk '$1 == "name" { print $2 }' "$bundle/provenance")
+version=$("$here/scripts/stamp.sh" part "$bundle/provenance" name)
 
 folder=$(quote "$remote_root/$unit-$version-$run")
 remote "$(locked shared "rm -rf -- $folder && mkdir -p -- $folder")"

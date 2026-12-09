@@ -11,6 +11,10 @@
 # unprepared checkout is named with the steps that prepare it, not found deep inside the reference.
 set -eu
 . "$(dirname "$0")/env.sh"
+# Each reference is a repository of its own. Run from a git hook, these would inherit the hook's
+# GIT_DIR and init, fetch into and check out mork's own repository instead (as in deps.sh).
+# shellcheck disable=SC2046 # the variables' names are words
+unset $(git rev-parse --local-env-vars)
 case "$*" in
     "" | --key) ;;
     *) echo "usage: fixtures.sh [--key]" >&2; exit 2 ;;

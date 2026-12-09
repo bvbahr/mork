@@ -1,7 +1,9 @@
 #!/bin/sh
 # Proves that the stamp's enforcement bites: each way a stamp can be wrong must make stamp.sh fail,
 # and the line the client prints for its GPU must be one the stamp accepts, and each kind of
-# machine's governor and power must read as the stamp says. Then that the suite's
+# machine's governor and power must read as the stamp says; that the identity is the checkout's own,
+# that no command takes an identity that failed for one, and that a bundle refuses a checkout that
+# moved since its build. Then that the suite's
 # judgement of its own run (budget.sh's budget_judge) voids each measured run that does not count,
 # failed or not, and leaves an unmeasured one unjudged; that a run's stamp is ended for that
 # judgement as the run got (budget_stamp_end); that a run that measures is judged void by the same
@@ -213,10 +215,55 @@ if "$repo/scripts/stamp.sh" identity > "$work/out" 2>&1 || ! grep -q 'cannot be 
     cat "$work/out" >&2
     failed=1
 fi
+# The real checkout's identity, for the cases below.
+"$stamp" identity > "$work/identity-a"
+# No command that reads the identity turns its failure into success; an empty identity is what a
+# swallowed failure would compare equal to.
+fails "a run begun where no identity can be told" "$repo/scripts/stamp.sh" begin "$work/no-identity.stamp" test $$
+fails "a run begun on a build's identity where the checkout's cannot be told" \
+    "$repo/scripts/stamp.sh" begin "$work/no-identity.stamp" test $$ "$work/identity-a"
+fails "an unmoved checkout where no identity can be told" "$repo/scripts/stamp.sh" unmoved ""
 mv "$work/index" "$repo/.git/index"
+# Nor outside a checkout of its own, as in a bundle shipped inside another repository, whose identity
+# is not the bundle's.
+mkdir -p "$repo/loose/scripts"
+cp "$stamp" "$repo/loose/scripts/stamp.sh"
+fails "an identity outside a checkout" "$repo/loose/scripts/stamp.sh" identity
+fails "an unmoved checkout outside a checkout" "$repo/loose/scripts/stamp.sh" unmoved "$("$repo/scripts/stamp.sh" identity)"
+rm -r "$repo/loose"
+# The identity reads the checkout's own index, never one a caller's GIT_INDEX_FILE names: an empty
+# one would leave out the tracked, ignored file, and read the clean checkout as changed.
+echo one > "$repo/ignored"
+[ "$(changes)" = clean ] || { echo "stamp-test: putting the tracked, ignored file back does not read clean" >&2; failed=1; }
+GIT_INDEX_FILE=$work/foreign-index git -C "$repo" read-tree --empty
+[ "$(export GIT_INDEX_FILE="$work/foreign-index"; changes)" = clean ] \
+    || { echo "stamp-test: the identity read the index a caller's GIT_INDEX_FILE named" >&2; failed=1; }
+# What a build or a bundle takes from the checkout must be the code the build recorded: an edit to a
+# file, or a new one, between the two stops the bundle, and undoing it lets it go on.
+recorded=$("$repo/scripts/stamp.sh" identity)
+passes "an unmoved checkout" "$repo/scripts/stamp.sh" unmoved "$recorded"
+rewrite two
+fails "a checkout edited since the build" "$repo/scripts/stamp.sh" unmoved "$recorded"
+rewrite one
+passes "a checkout whose edit was undone" "$repo/scripts/stamp.sh" unmoved "$recorded"
+echo new > "$repo/new-script.sh"
+fails "a checkout with a file new since the build" "$repo/scripts/stamp.sh" unmoved "$recorded"
+rm "$repo/new-script.sh"
+# bundle.sh itself refuses before it takes anything, here on a build whose identity files name code
+# the checkout is not. Its output folder is the test's own, so no build's files are read.
+mkdir -p "$work/bundle-out/linux" "$work/bundle-out/cargo/release"
+{ without "$work/identity-a" '^name '; echo "name moved"; } > "$work/bundle-out/linux/identity"
+cp "$work/bundle-out/linux/identity" "$work/bundle-out/linux/world-test.identity"
+cp "$work/bundle-out/linux/identity" "$work/bundle-out/cargo/release/identity"
+if env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" "$here/scripts/bundle.sh" > "$work/out" 2>&1 \
+    || ! grep -q 'no longer moved, the code the build recorded' "$work/out" \
+    || [ -n "$(find "$work/bundle-out" -maxdepth 1 -name 'bundle.*')" ]; then
+    echo "stamp-test: a bundle of a checkout that moved since its build was made, or refused for another reason:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 # A client and a server built from different code, or by a build that did not finish, name nothing.
-"$stamp" identity > "$work/identity-a"
 { cat "$work/identity-a"; echo "name other"; } > "$work/identity-b"
 passes "one build's identity" "$stamp" built "$work/identity-a" "$work/identity-a"
 fails "two different builds" "$stamp" built "$work/identity-a" "$work/identity-b"

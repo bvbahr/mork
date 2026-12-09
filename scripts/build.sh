@@ -92,7 +92,9 @@ case "$variant" in
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;
 esac
 
-# What is built is what the stamps of its runs name: the checkout must not move while it builds.
+# What is built is what the stamps of its runs name: the checkout must not move while it builds. The
+# identity is sampled once, here: the build id the core announces and the identity files it leaves
+# are both this one.
 built_from=$("$here/scripts/stamp.sh" identity)
 # A build that fails part way leaves no identity to be mistaken for the one before it, and one
 # without --bundle leaves no world-test identity, so a world-test left from an earlier build fails
@@ -109,8 +111,8 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
 (
     cd "$here"
-    # The build announces the checkout's name as its build id (core/build.rs).
-    MORK_BUILD_ID=$("$here/scripts/stamp.sh" name)
+    # The build announces the name of the identity it records as its build id (core/build.rs).
+    MORK_BUILD_ID=$(printf '%s\n' "$built_from" | "$here/scripts/stamp.sh" part - name)
     export MORK_BUILD_ID
     # The library carries the digest of the header just generated beside it (capi/build.rs).
     MORK_API_DIGEST=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
@@ -226,8 +228,8 @@ if [ "$build_window" = yes ]; then
     built="$built and $dir/client-window$exe_suffix"
 fi
 
-[ "$("$here/scripts/stamp.sh" identity)" = "$built_from" ] \
-    || { echo "build: the checkout changed while it was built; build again" >&2; exit 1; }
+# The checkout must not have moved while it was built.
+"$here/scripts/stamp.sh" unmoved "$built_from"
 
 built="$built and $target_dir/mork-server$exe_suffix"
 if [ "$variant" = linux ]; then
