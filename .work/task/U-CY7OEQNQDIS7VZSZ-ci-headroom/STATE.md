@@ -1,0 +1,53 @@
+---
+phase: execute
+parent: U-BG2G5L2AFA3Y5FQD
+owner:
+  - agent (drive coder)
+created: 2026-12-09
+success_criteria:
+  - The per-step times of main's green CI runs since CI_TEST_BUDGET_SECONDS was set (ca0c3bd1) are tabulated here, about 5 runs including 48260931457 and 48265197965, naming the counted steps that grew
+  - Two CI runs of task/ci-headroom are green and their "the suite but its drawn steps took" line reads about 95 s or less
+  - 'No test is lost: the nextest count and every suite step of those runs match main''s, or a test moved to a named suite run is named here with why'
+  - CI_TEST_BUDGET_SECONDS stays 105 in mise.toml
+---
+
+# task/ci-headroom
+
+## Purpose
+Give CI's counted suite steps back about ten seconds of headroom under CI_TEST_BUDGET_SECONDS (105 s), which D-4DCUEZRCVRYPM5K4 sets about ten seconds over the slowest run, by making the suite cheaper rather than raising the figure.
+
+## Scope
+In: the counted steps of scripts/test.sh on CI (stamp enforcement, prune builds, rust tests, client/unit/ui linux and asan, ui analyze): find which grew, make them cheaper without losing coverage, or move a test that cannot fit to a named suite run on purpose.
+Out: the budget's figure; the drawn steps and the builds, which the budget does not count; the build host's whole-suite budget.
+
+## Context & constraints
+D-4DCUEZRCVRYPM5K4 (structural) holds CI's counted steps to 105 s and says a change that would break a budget makes tests cheaper or moves them. Coverage must stay as it is.
+
+### Origin
+Promoted from backlog: B-5LOS34HZJEYYLYY5 CI's counted suite has lost its headroom under the 105 s budget
+
+### Why
+D-4DCUEZRCVRYPM5K4 holds CI's counted steps to 105 s, "about ten seconds over the slowest" run it was set on. That margin is gone: main's batch38 run 48260931457 counted 103 s, and task/measure-gate after merging main counted 107 s on a slow runner (48264358569, its build 119 s against 90 s before), failing Test with every check green. Any slow runner can now fail main.
+
+### Notes
+- Per D-4DCU the fix is the suite, not the budget: find which counted steps grew since the budget was set (the per-step times CI prints, across the runs since), and make them cheaper or move a test that cannot fit to a named suite run on purpose. Raising CI_TEST_BUDGET_SECONDS is a change of D-4DCU's figure and only on purpose, with the evidence.
+- stamp-test took 12 to 15 s across these runs.
+
+
+## Next
+Find which counted steps grew across main's CI runs since the budget was set, then make them cheaper.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-09 initialized
+- 2026-12-09 phase initialize → execute
