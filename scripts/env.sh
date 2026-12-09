@@ -46,7 +46,9 @@ compiler_identity() {
     esac
 }
 # A dependency's commit, as client/deps.pin names it, and the folder its sources are in: named by the
-# commit, and by the paths the pin names when it fetches only those (deps.sh).
+# commit, and by the paths the pin names when it fetches only those (deps.sh). What is built from a
+# dependency's sources names them in its key by dep_identity, never by the commit alone: one commit
+# with other paths is other sources.
 dep_pin() {
     dep_commit=$(awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin")
     [ -n "$dep_commit" ] || { echo "deps: client/deps.pin names no $1" >&2; return 1; }
@@ -55,14 +57,19 @@ dep_pin() {
 # dep_paths <name>: the paths a pin names after its commit, one space apart, or nothing for a whole
 # repository; the one reading of them, for the folder's name and the sparse fetch alike.
 dep_paths() { awk -v name="$1" '$1 == name { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$here/client/deps.pin"; }
-dep_dir() {
+# dep_identity <name>: the name of the dependency's folder in the store, the same in every checkout.
+dep_identity() {
     dep_commit=$(dep_pin "$1") || return 1
     dep_named=$(dep_paths "$1")
     if [ -z "$dep_named" ]; then
-        echo "$third_party/deps/$1-$dep_commit"
+        echo "$1-$dep_commit"
     else
-        echo "$third_party/deps/$1-$dep_commit-$(printf '%s\n' "$dep_named" | store_key)"
+        echo "$1-$dep_commit-$(printf '%s\n' "$dep_named" | store_key)"
     fi
+}
+dep_dir() {
+    dep_folder=$(dep_identity "$1") || return 1
+    echo "$third_party/deps/$dep_folder"
 }
 
 variant_dir() { echo "$out/$1"; }

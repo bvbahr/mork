@@ -94,7 +94,7 @@ pub struct MorkWorldStats {
     pub wants_refused: u32,
     /// Held chunks with a mesh drawn.
     pub chunks_meshed: u32,
-    /// Mesh pages drawn.
+    /// Mesh pages live, whether or not a frame draws them: the client draws runs of those it sees.
     pub pages_live: u32,
     /// Chunk columns whose heights the client holds now as the server told them.
     pub columns_held: u32,
@@ -2399,7 +2399,7 @@ mod tests {
             advance_until(replica, "the orphaned job", |replica| replica.stats().jobs_orphaned == orphaned);
             advance_until(replica, "the records to come back", |replica| replica.dying_columns == 0);
             assert_eq!(free_of(replica), all_free);
-            assert_eq!(replica.stats().pages_live, 0, "no page of a chunk let go is drawn");
+            assert_eq!(replica.stats().pages_live, 0, "no page of a chunk let go is live");
             assert!(replica.tables.pins.iter().all(|&pins| pins == 0) && !replica.tables.retired.contains(&true));
             assert!(replica.tables.columns.iter().all(|column| column.life == Life::Free && column.pins == 0));
         };

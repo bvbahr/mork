@@ -50,8 +50,8 @@ Done when: scripted clients agree on every chunk hash after edits, also under lo
 The owner split slices 5, 6 and 11 so each part is judged and budgeted on its own (2026-12-04).
 
 ### 5a. handshake — identity and version before play [4] (parallel with 4)
-The server announces build id, protocol version, worldgen version, both content identities (D-2SMYAVH65PNJUJ37)
-and list of asset packs on join; a join with version skew is declined with a message. Decline reasons
+The server announces build id, protocol digest, worldgen version, both content identities (D-2SMYAVH65PNJUJ37)
+and list of asset packs on join; a join with skew is declined with a message. Decline reasons
 reach the player through the view. The announcement lands first, so the world drops its stub.
 Done when: scenario tests cover match, each skew and decline with reasons.
 
