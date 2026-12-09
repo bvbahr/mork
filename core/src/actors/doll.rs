@@ -70,12 +70,11 @@ pub struct Bind<'a> {
     pub extent: Extent,
 }
 
-/// The rig: its bones in the mob body's shape, and what a doll's bone adds, indexed alike.
+/// The rig: its bones in the mob body's shape, whose joints say which twist last (`rig::Joint::pronates`), and what a
+/// doll's bone adds, indexed alike.
 #[derive(Clone, Copy)]
 pub struct DollRig<'a> {
     pub body: Body<'a>,
-    /// Whether each bone's joint twists last, as a forearm turns the hand (site/kinematics.mjs, `pronates`).
-    pub pronates: &'a [bool],
     pub binds: &'a [Bind<'a>],
 }
 
@@ -211,7 +210,7 @@ impl<'a> Doll<'a> {
         let eye = read_eye(files, &rig, parts, &resolved)?;
         let clips = read_clips(arena, files, &rig, &resolved.body, &doll_content.clips)?;
         let lower_body = read_lower_body(files, &resolved.body, &doll_content.lower_body)?;
-        let pitch = read_pitch(arena, files, &resolved, &doll_content.pitch)?;
+        let pitch = read_pitch(arena, files, &resolved.body, &doll_content.pitch)?;
         Ok(Self {
             name: arena.str(&files.name)?,
             parts,
@@ -275,7 +274,8 @@ fn resolve_rig<'a>(
     let names = arena.collect(rig.bones.iter(), |bone| arena.str(&bone.id))?;
     let bones = arena.collect(rig.bones.iter().enumerate(), |(index, bone)| {
         let joint = Some((&bone.frame, &bone.limits));
-        resolve_bone(names, index, &bone.id, bone.parent.as_deref(), bone.head, joint).map_err(|error| at(path, error))
+        resolve_bone(names, index, &bone.id, bone.parent.as_deref(), bone.head, joint, bone.pronates)
+            .map_err(|error| at(path, error))
     })?;
     let binds = arena.collect(rig.bones.iter().enumerate(), |(index, bone)| {
         let bind = &bone.bind;
@@ -306,7 +306,6 @@ fn resolve_rig<'a>(
         // A doll's frames stand it on the ground, so it has no extents to fit; it bends to its pitch
         // (`Doll::pitch`), not by the mob's head yaw.
         body: Body { names, bones, extents: &[], head, look: Look::default() },
-        pronates: arena.collect(rig.bones.iter(), |bone| Ok::<_, LoadError>(bone.pronates))?,
         binds,
     })
 }
@@ -371,17 +370,16 @@ fn read_lower_body(files: &DollFiles, body: &Body<'_>, content: &LowerBodyConten
     })
 }
 
-/// The pitch's bones found in the rig, up's and down's: each a framed joint whose limits hold it, so not one that
-/// twists last (`DollRig::pronates`), which the limits' flex, twist, abduct order does not keep.
+/// The pitch's bones found in the rig, up's and down's: each a framed joint whose limits hold it.
 fn read_pitch<'a>(
     arena: &Arena<'a>,
     files: &DollFiles,
-    rig: &DollRig<'_>,
+    body: &Body<'_>,
     content: &PitchContent,
 ) -> Result<Pitch<'a>, LoadError> {
     Ok(Pitch {
-        up: read_pitch_shares(arena, files, rig, "up", &content.up)?,
-        down: read_pitch_shares(arena, files, rig, "down", &content.down)?,
+        up: read_pitch_shares(arena, files, body, "up", &content.up)?,
+        down: read_pitch_shares(arena, files, body, "down", &content.down)?,
     })
 }
 
@@ -389,11 +387,10 @@ fn read_pitch<'a>(
 fn read_pitch_shares<'a>(
     arena: &Arena<'a>,
     files: &DollFiles,
-    rig: &DollRig<'_>,
+    body: &Body<'_>,
     direction: &str,
     content: &PitchSharesContent,
 ) -> Result<&'a [PitchShare], LoadError> {
-    let body = &rig.body;
     arena.collect(content.share_percent.iter(), |(name, &percent)| {
         let fault = |why: &str| {
             at(&files.rig, format_args!("doll {}: pitch.{direction}.share_percent.{name}: {why}", files.name))
@@ -403,9 +400,6 @@ fn read_pitch_shares<'a>(
         };
         if body.bones[bone].joint.is_none() {
             return Err(fault("states no joint limits"));
-        }
-        if rig.pronates[bone] {
-            return Err(fault("twists last, which the bend's limits do not hold"));
         }
         Ok(PitchShare { bone, share: f64::from(percent) / f64::from(PITCH_SHARES_PERCENT) })
     })

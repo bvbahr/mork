@@ -7,6 +7,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::{CommonInput, DollInput, Scratch};
 use mork_core::actors::doll::{Doll, PitchShare};
+use mork_core::actors::layers::{apply_bend, joint_angles, joint_rotation};
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{IDENTITY, Mat3, mul_mm, mul_mv, rot_y, transpose};
 use mork_core::actors::motion::Support;
@@ -230,6 +231,33 @@ fn the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints()
         }
         // Past what every pitch bone's joint bends back, a steeper pitch bends no further.
         same_bones(&pitched(2.8), &pitched(3.1));
+    });
+}
+
+/// A bend turns a joint's flex in the joint's own order and keeps its twist and abduct, held to its limits: a twisted
+/// forearm, which twists last, bends at the elbow's hinge, as the spine, a ball joint, bends about its own.
+#[test]
+fn a_bend_turns_the_flex_of_a_joint_in_its_own_order() {
+    with_doll(|doll| {
+        let body = &doll.rig.body;
+        for (name, pronates, turns) in [("forearm.L", true, [60.0, 50.0, 0.0]), ("spine", false, [10.0, 30.0, 15.0])] {
+            let bone = body.bone_index(name).expect("a bone of the rig");
+            let joint = body.bones[bone].joint.expect("a framed joint");
+            assert_eq!(joint.pronates, pronates, "{name} twists last or not");
+            for radians in [0.3, -0.3, 2.5, -2.5] {
+                let mut rot = vec![IDENTITY; body.bones.len()];
+                rot[bone] = joint_rotation(&joint, turns);
+                let mut pose = Pose { root: [0.0; 3], rot: &mut rot };
+                apply_bend(body, &mut pose, bone, radians);
+                let [flex, twist, abduct] = joint_angles(&joint, &pose.rot[bone]);
+                let bent = (turns[0] - radians.to_degrees()).clamp(joint.flex[0], joint.flex[1]);
+                for (what, got, want) in
+                    [("flex", flex, bent), ("twist", twist, turns[1]), ("abduct", abduct, turns[2])]
+                {
+                    assert!((got - want).abs() < 1e-9, "{name} bent {radians}: {what} {got}, not {want}");
+                }
+            }
+        }
     });
 }
 

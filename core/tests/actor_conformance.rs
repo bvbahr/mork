@@ -2,7 +2,8 @@
 //! (tools/fixtures/gen.mjs): every output within 1e-11 of the JavaScript's, as matrix entries and
 //! metres (D-BRIC4XEFD4VCJ7SO). The port is f64 like the JavaScript, so observed differences are
 //! rounding noise, near 1e-15; 1e-11 still catches any logic error. The dolls are read from the
-//! unpacked release, as a kind draws them, and checked against the same JavaScript (tools/fixtures/dolls.mjs).
+//! unpacked release, as a kind draws them, and checked against the same JavaScript (tools/fixtures/dolls.mjs),
+//! their joints in each one's own order among them.
 
 // A pose's `root` and `rot` keep the composer's names.
 #![allow(clippy::similar_names)]
@@ -14,13 +15,16 @@ use std::collections::BTreeMap;
 use mork_core::actors::arena::{Arena, OwnedBlock};
 use mork_core::actors::compose::{CommonInput, MobInput, Scratch, flinch_side_for_id};
 use mork_core::actors::doll::{ClipName, Doll};
-use mork_core::actors::layers::{FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, phase_for};
+use mork_core::actors::layers::{
+    FitScratch, apply_head_yaw, apply_motion, apply_overlay, ground_offset, held, joint_angles, joint_rotation,
+    phase_for,
+};
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{Mat3, clamp};
 use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
 use mork_core::actors::rig::{Body, Humanoid, Pose, PoseClip, PoseRef};
 use mork_core::content::KindModel;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const TOLERANCE: f64 = 1e-11;
 
@@ -288,6 +292,8 @@ fn doll_cases_match() {
     let dolls = fixtures::read("dolls.json");
     let mut worst = Worst::default();
     let mut kinds = BTreeMap::<&str, usize>::new();
+    // The joints checked, by whether they twist last.
+    let mut orders = BTreeMap::<bool, usize>::new();
     for doll in dolls.as_array().expect("dolls") {
         let (asset_pack, name) =
             (doll["assetPack"].as_str().expect("an asset pack"), doll["doll"].as_str().expect("a doll"));
@@ -328,14 +334,49 @@ fn doll_cases_match() {
                             &expected["at"][1],
                         );
                     }
+                    "joints" => {
+                        for bone in case["bones"].as_array().expect("bones") {
+                            let name = bone["bone"].as_str().expect("a bone");
+                            let index = body.bone_index(name).unwrap_or_else(|| panic!("no bone {name}"));
+                            let joint = body.bones[index].joint.as_ref().unwrap_or_else(|| panic!("{name}: no joint"));
+                            assert_eq!(Some(joint.pronates), bone["pronates"].as_bool(), "{name} pronates");
+                            *orders.entry(joint.pronates).or_default() += 1;
+                            for sample in bone["samples"].as_array().expect("samples") {
+                                let shown = json!({ "bone": name, "sample": sample });
+                                let rotation = matrix(&sample["rotation"]);
+                                if !sample["angles"].is_null() {
+                                    let angles = numbers(&sample["angles"]);
+                                    let built = joint_rotation(joint, [angles[0], angles[1], angles[2]]);
+                                    worst.check("doll joint rotation", &shown, &built, &sample["rotation"]);
+                                }
+                                let expected = &sample["expected"];
+                                worst.check(
+                                    "doll joint angles",
+                                    &shown,
+                                    &joint_angles(joint, &rotation),
+                                    &expected["angles"],
+                                );
+                                worst.check("doll joint held", &shown, &held(joint, &rotation), &expected["held"]);
+                            }
+                        }
+                    }
                     other => panic!("unknown doll case kind {other}"),
                 }
             });
         }
     }
     worst.report();
-    // A guard on the fixtures themselves, as for the mobs': every kind of case is reached.
-    for kind in ["rest", "eye", "stance", "standingEye"] {
+    // A guard on the fixtures themselves, as for the mobs': every kind of case is reached, and the joints of both
+    // orders.
+    for kind in ["rest", "eye", "stance", "standingEye", "joints"] {
         assert!(kinds.contains_key(kind), "no doll case of kind {kind}");
     }
+    for pronates in [false, true] {
+        assert!(orders.contains_key(&pronates), "no doll joint whose pronates is {pronates}");
+    }
+}
+
+/// A row-major 3x3 matrix from the fixtures.
+fn matrix(value: &Value) -> Mat3 {
+    numbers(value).try_into().unwrap_or_else(|_| panic!("a 3x3 matrix: {value}"))
 }
