@@ -128,7 +128,7 @@ fn is_plain(name: &str) -> bool {
 }
 
 /// Fails with the reason when `name`, the value `what`, is not a plain file name (`is_plain`): a
-/// value never reaches outside the folder it names a file in.
+/// file a content value or a pin names never lies outside the folder it is looked for in.
 pub fn validate_file_name(what: &str, name: &str) -> Result<(), String> {
     if is_plain(name) { Ok(()) } else { Err(format!("{what} {name:?} is not a plain file name")) }
 }

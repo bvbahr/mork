@@ -17,11 +17,11 @@ impl Content for AssetsContent {
 /// Fails with the reason when `release` cannot name a skelly-assets release: its tag, which the pin
 /// must name too and the asset tool places in a download URL as one path component, so it is as
 /// plain as a file name (`is_plain`).
-pub(super) fn validate_release(release: &str) -> Result<(), String> {
+pub fn validate_release(release: &str) -> Result<(), String> {
     if is_plain(release) {
         Ok(())
     } else {
-        Err(format!("release {release:?} is not a tag of A-Z, a-z, 0-9, '_', '-' and '.' that does not start with '.'"))
+        Err(format!("release {release:?} is not a plain tag: A-Z, a-z, 0-9, '_', '-' and '.', the first not '.'"))
     }
 }
 
@@ -30,7 +30,7 @@ pub(super) fn validate_release(release: &str) -> Result<(), String> {
 pub(super) fn validate_asset_pack_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() >= MORK_ASSET_PACK_NAME_BYTES || !name.bytes().all(|byte| byte.is_ascii_graphic())
     {
-        return Err(format!("asset pack '{name}' is not 1..{MORK_ASSET_PACK_NAME_BYTES} printable ASCII characters"));
+        return Err(format!("asset pack {name:?} is not 1..{MORK_ASSET_PACK_NAME_BYTES} printable ASCII characters"));
     }
     Ok(())
 }
