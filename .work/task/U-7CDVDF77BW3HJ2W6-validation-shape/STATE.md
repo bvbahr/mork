@@ -49,6 +49,7 @@ Wait on CI for the branch; the lead reviews and merges.
 - Names: `ActorsContent::validate_against_tick` and `validate_against_assets` name the actor key (`actor kind <key>: …`); tools/content/src/lib.rs calls them in place of the habitus table and its own model check. `HabitusTable::validate_against_tick` stays for the server's options, which hold no keys. Player texts: `DeclineContent::named_text` and `StartFailureContent::named_text` give each field's name through `named_text!`, which takes it from the field itself (`stringify!`, the structs take no serde rename), beside `text()`, so the error says `the text for server_full`.
 - Tests assert the returned message or its leading names: ui (`look.text_px`, script path), assets, view (`camera.near_m`, `fov_y_degrees`, `actor_light.*`, viewpoint name), worldgen (`shape.storey`, `shape.door_height`, `shape.cave_skin`, `wall_kinds`), actors (key on habitus, tick and assets), declines and start failures (field names), tools/content's actors test (whole message with the key).
 - Locally, targeted: `cargo test -p mork-core --lib content::` 38 passed, `worldgen` 4 passed, `cargo test -p mork-content` all passed, server's `options_the_content_s_own_checks_refuse_start_nothing` passed.
+- CI green: run 48235048212 on f862a2e0 (linux check and test, windows).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
