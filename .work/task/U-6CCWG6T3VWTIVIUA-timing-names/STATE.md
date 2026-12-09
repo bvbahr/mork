@@ -55,9 +55,7 @@ the core's word for both.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on task/timing-names; then the lead's review and merge.
+The lead's review and merge; Harvest lines for D-NBON and D-GFA.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -73,6 +71,7 @@ CI on task/timing-names; then the lead's review and merge.
   capi/src/timings.rs#every_timing_has_a_name_of_its_own_and_a_clock fails a name that is empty, not lowercase-and-dash,
   or shared, a clock the core does not name, or a label too long for a MorkText; capi/tests/c_api.rs#every_timing_code_is_named_with_its_clock_and_no_other_code_is
   holds the call to the same. Both pass locally (targeted `cargo test -p mork-capi`).
+- Criterion 4: CI 48230925448 green on 9d9c8db3, task/timing-names' head (linux 7m7s, windows 2m40s); 48230354367 failed on clippy similar_names in the new C API test, fixed; 48230287334 was cancelled when superseded, before the owner's rule not to cancel in-flight runs reached me.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
