@@ -42,7 +42,7 @@ Any byte of the six structural source files moves STRUCTURAL_SCHEMA_DIGEST, and 
 - Required before the save slice.
 
 ## Next
-CI on the branch tip; then review.
+Review; then merge origin/main in once batch31 lands.
 
 ## Evidence
 - Criterion 1 (only schema, declaration, hashing). Lines before -> after: identity.rs 218 -> 133, world/hash.rs 59 -> 43,
@@ -79,7 +79,7 @@ CI on the branch tip; then review.
 - Criterion 4: STRUCTURAL_SOURCES unchanged (six files); every_structural_feed_is_in_the_structural_sources passes.
 - Criterion 5: `cargo test -p mork-core --lib -- content identity world::hash` 46 passed, `-- protocol` 23 passed
   (the wire pin holds although hash.rs moved PROTOCOL_DIGEST once), `cargo fmt --check` clean, locally under the
-  shared lock. CI: pending.
+  shared lock. CI 48252394118 green (linux check and test, windows) at 25ae4044.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
