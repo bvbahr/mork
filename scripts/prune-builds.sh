@@ -10,11 +10,12 @@
 #   that is no checkout, or the path cannot be looked up; it is listed with its size and kept,
 #   --remove too;
 # - live, and not listed: a checkout is at the path its record names.
-# A path is absent only when its nearest existing ancestor is a folder that can be searched, or a
-# file; behind a folder that cannot be searched, or a link that leads nowhere, the path is unknown,
-# not absent, and so is a path that is not absolute. A checkout on a filesystem that is not
-# mounted still reads as gone, as nothing tells it from a removed one: a stated limit, and the
-# build host mounts none.
+# A path is absent only when it is proved so: its nearest existing ancestor is a file, or a folder
+# that can be searched and whose listing can be read and does not name the path's next component.
+# Behind a folder that cannot be searched or listed, a link that leads nowhere, or a name a listing
+# has but no lookup finds, the path is unknown, not absent, and so is a path that is not absolute.
+# A checkout on a filesystem that is not mounted still reads as gone, as nothing tells it from a
+# removed one: a stated limit, and the build host mounts none.
 # Never listed nor removed: a folder whose name is not a checkout key (the third-party store, the
 # reference fixtures and anything else a caller named), a symbolic link, and a folder a running
 # process uses, as its working folder, executable, root, an open file or a mapped one.
@@ -49,11 +50,17 @@ size() { du -sk -- "$1" | cut -f1; }
 human() { numfmt --from-unit=1024 --to=iec "$1"; }
 
 # lookup <path>: "there" when something is at the path; "absent" when the nearest ancestor that is
-# there is a folder that can be searched, or a file; "unknown" otherwise: a folder that cannot be
-# searched hides what is in it, a link that leads nowhere proves nothing, a path that is not
-# absolute would be judged from the working folder, and a lookup that fails proves nothing. The one
-# judgement of a checkout's absence, made before the folder is listed and again before it is
-# removed; its callers take anything but "there" and "absent" as unknown.
+# there is a file, or a folder that can be searched whose listing does not name the next component
+# toward the path; "unknown" otherwise: a folder that cannot be searched or listed hides what is in
+# it, a name the listing has but no lookup finds is unreadable rather than absent, a link that
+# leads nowhere proves nothing, a path that is not absolute would be judged from the working
+# folder, and a lookup that fails proves nothing. The one judgement of a checkout's absence, made
+# before the folder is listed and again before it is removed; its callers take anything but "there"
+# and "absent" as unknown.
+# sh's -e, -L and -d are false on any error, so a name they miss is absent only when the listing
+# proves it. The listing is ls's, not a glob's: a glob that cannot read its folder matches nothing,
+# as in an empty one, where ls fails. ls prints one name to a line, as it is, whatever the
+# environment's quoting; -a lists "." and "..", which no listing could prove absent.
 lookup() {
     case $1 in
         /*) ;;
@@ -65,9 +72,18 @@ lookup() {
     fi
     lookup_at=$1
     while :; do
+        lookup_name=$(basename -- "$lookup_at") || { echo unknown; return; }
         lookup_at=$(dirname -- "$lookup_at") || { echo unknown; return; }
         if [ -d "$lookup_at" ]; then
-            if [ -x "$lookup_at" ]; then echo absent; else echo unknown; fi
+            if [ -x "$lookup_at" ] && lookup_names=$(ls -a1 --quoting-style=literal \
+                --show-control-chars -- "$lookup_at/" 2> /dev/null); then
+                case "$newline$lookup_names$newline" in
+                    *"$newline$lookup_name$newline"*) echo unknown ;;
+                    *) echo absent ;;
+                esac
+            else
+                echo unknown
+            fi
             return
         fi
         # A link to a file is a file in the way, which is proof; a link that resolves to nothing
