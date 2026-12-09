@@ -452,15 +452,11 @@ impl Sim {
 
     fn take_operator_requests(&mut self, shared: &Shared) {
         let most = shared.options.content.world.desk_requests_per_tick as usize;
-        for _ in 0..most {
-            let Some((id, request)) = shared.desk.take() else { break };
-            let reply = match request {
-                Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
-                Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
-                Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
-            };
-            shared.desk.reply(id, reply);
-        }
+        shared.desk.serve(most, |request| match request {
+            Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
+            Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
+            Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
+        });
     }
 
     /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
