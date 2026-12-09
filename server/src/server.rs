@@ -79,8 +79,8 @@ impl Server {
     /// palette, a worldgen or a habitus the code cannot run.
     pub fn start(options: ServerOptions, key: &Credential) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
-        options.blocks.validate().map_err(refused)?;
-        options.worldgen.validate_against_blocks(&options.blocks).map_err(refused)?;
+        options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
+        options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
         let Block { shared, sim, workshops } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
@@ -207,6 +207,9 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
 
 #[cfg(test)]
 mod tests {
+    use mork_core::world::block::MORK_BLOCK_KINDS;
+    use mork_core::world::worldgen::MORK_MAX_WALLS;
+
     use super::*;
     use crate::block::test_options;
 
@@ -221,10 +224,10 @@ mod tests {
     fn options_the_content_s_own_checks_refuse_start_nothing() {
         let mut palette = test_options(|_| {});
         palette.blocks.kinds = 0;
-        assert!(start_error(&palette).contains("kinds of block"));
+        assert_eq!(start_error(&palette), format!("blocks: kinds 0 is outside 1..={MORK_BLOCK_KINDS}"));
         let mut worldgen = test_options(|_| {});
         worldgen.worldgen.wall_kinds = 0;
-        assert!(start_error(&worldgen).contains("wall"));
+        assert_eq!(start_error(&worldgen), format!("worldgen: wall_kinds 0 is outside 1..={MORK_MAX_WALLS}"));
         let slow = test_options(|content| content.tick_hz = 1);
         assert!(start_error(&slow).contains("actor kind"));
     }

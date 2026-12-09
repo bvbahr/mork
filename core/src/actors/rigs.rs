@@ -12,6 +12,7 @@ use super::files;
 use super::glb::Mesh;
 use super::manifest::{KindFiles, MobFiles};
 use super::rig::{Body, Humanoid, LoadError, positive};
+use crate::content::within;
 
 /// The most bones a rig may have. A palette row holds as many transforms as the loaded rig with the
 /// most bones (`Rigs::max_bones`).
@@ -72,12 +73,10 @@ impl<'a> Kind<'a> {
         let name = &files.name;
         let humanoid = Humanoid::from_json(arena, &files::text(&files.body)?, &files::text(&files.clips)?)
             .map_err(|e| LoadError(format!("{name}: {e}")))?;
+        within("bones", humanoid.body.bones.len(), MAX_BONES).map_err(|why| LoadError(format!("{name}: {why}")))?;
         let mesh = Mesh::from_glb(arena, &files::bytes(&files.mesh)?).map_err(|e| LoadError(format!("{name}: {e}")))?;
         if mesh.bones != humanoid.body.names {
             return Err(LoadError(format!("{name}: the mesh's bones differ from the body's")));
-        }
-        if humanoid.body.bones.len() > MAX_BONES {
-            return Err(LoadError(format!("{name}: {} bones, more than {MAX_BONES}", humanoid.body.bones.len())));
         }
         let walk = &humanoid.walk;
         let (Some(stride_metres), Some(cycles), Some(_)) = (walk.stride_metres, walk.cycles, walk.idle_blend_speed)
