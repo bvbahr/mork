@@ -5,9 +5,10 @@
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
-# header) and `ui-test` in every variant, `client-window` (sokol) except under asan. --bundle, with
-# linux only, adds what only the bundle ships: the server's optimised world scenarios,
-# `world-test`, which the suite does not run.
+# header) and `ui-test` in every variant, `client-window` (sokol) except under asan; beside them,
+# the licence of the font the client draws its text in. --bundle, with linux only, adds what only
+# the bundle ships: the server's optimised world scenarios, `world-test`, which the suite does not
+# run.
 # The build also records the code it was made from beside the client and the server, and
 # beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
 # does not finish leaves none.
@@ -26,7 +27,7 @@ esac
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
 headless_sources="platform core_digest crash_log launch visit report walk headless_main"
-window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window screen_text"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes
@@ -132,8 +133,12 @@ luau_sources=$(ls "$luau"/Common/src/*.cpp "$luau"/Ast/src/*.cpp "$luau"/Bytecod
     "$luau"/Compiler/src/*.cpp "$luau"/VM/src/*.cpp)
 luau_includes="-I$luau/Common/include -I$luau/Ast/include -I$luau/Bytecode/include -I$luau/Compiler/include \
 -I$luau/VM/include -I$luau/VM/src"
-# The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets.
-imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS"
+# The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets; the
+# fonts Dear ImGui carries are left out, as the client draws its own alone.
+imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS -DIMGUI_DISABLE_DEFAULT_FONT"
+# The client's one font, which every binary that draws text carries: Dear ImGui reads it in place.
+font=$(dep_dir intel-one-mono)/fonts/intel-one-mono-ttf
+font_source=$("$here/scripts/embed.sh" "$font/IntelOneMono-Regular.ttf" ui_font_ttf)
 luau_config=$here/client/vendor/luau_config.h
 # shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
 vendor_objects="$("$here/scripts/vendor.sh" "$variant" luau "$(dep_pin luau) $(cksum < "$luau_config")" \
@@ -142,7 +147,10 @@ $("$here/scripts/vendor.sh" "$variant" imgui "$(dep_pin dcimgui)" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
     "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
     "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
-$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
+$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)
+$("$here/scripts/vendor.sh" "$variant" font "$(dep_pin intel-one-mono)" "$cc -std=c23 -w $opt" "$font_source")"
+# Its licence asks to travel with it: beside the binaries that carry it.
+cp "$font/OFL.txt" "$dir/IntelOneMono-OFL.txt"
 # Third-party headers are system headers to the strict warnings.
 ui_includes="-isystem $luau/VM/include -isystem $luau/Compiler/include -isystem $dcimgui/src -isystem $tlsf"
 

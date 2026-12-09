@@ -23,7 +23,8 @@ linux_target=x86_64-linux-gnu.$glibc_floor
 windows_target=x86_64-windows-gnu
 
 # Pinned third-party code and what is compiled from it, shared by every checkout on the host and
-# cached on CI: its sources (deps.sh), its objects (vendor.sh) and Luau's analyzer (ui-analyze.sh).
+# cached on CI: its sources (deps.sh), files written as C sources (embed.sh), its objects (vendor.sh)
+# and Luau's analyzer (ui-analyze.sh).
 # Each folder in it is named by a key of everything it was made from, is made whole beside its
 # place and renamed into it (store_put), and is never changed after: a different input is a new
 # key and a new folder, so one checkout's build never changes what another is using.
@@ -44,13 +45,25 @@ compiler_identity() {
         *) compiler_version=$("$1" --version) || return 1; printf '%s\n' "$compiler_version" | head -n 1 ;;
     esac
 }
-# A C dependency's commit, as client/deps.pin names it, and the folder its sources are in.
+# A dependency's commit, as client/deps.pin names it, and the folder its sources are in: named by the
+# commit, and by the paths the pin names when it fetches only those (deps.sh).
 dep_pin() {
     dep_commit=$(awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin")
     [ -n "$dep_commit" ] || { echo "deps: client/deps.pin names no $1" >&2; return 1; }
     echo "$dep_commit"
 }
-dep_dir() { dep_commit=$(dep_pin "$1") || return 1; echo "$third_party/deps/$1-$dep_commit"; }
+# dep_paths <name>: the paths a pin names after its commit, one space apart, or nothing for a whole
+# repository; the one reading of them, for the folder's name and the sparse fetch alike.
+dep_paths() { awk -v name="$1" '$1 == name { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$here/client/deps.pin"; }
+dep_dir() {
+    dep_commit=$(dep_pin "$1") || return 1
+    dep_named=$(dep_paths "$1")
+    if [ -z "$dep_named" ]; then
+        echo "$third_party/deps/$1-$dep_commit"
+    else
+        echo "$third_party/deps/$1-$dep_commit-$(printf '%s\n' "$dep_named" | store_key)"
+    fi
+}
 
 variant_dir() { echo "$out/$1"; }
 

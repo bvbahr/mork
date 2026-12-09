@@ -34,6 +34,7 @@ void ui_pool_reset(UiPool *pool)
     unsigned char *unowned = pool->region + tlsf_size();
     POISON(unowned, pool->bytes - tlsf_size());
     pool->live = 0;
+    pool->peak = 0;
 }
 
 void *ui_pool_alloc(UiPool *pool, size_t bytes)
@@ -46,6 +47,7 @@ void *ui_pool_alloc(UiPool *pool, size_t bytes)
     size_t usable = tlsf_block_size(allocation);
     UNPOISON(allocation, usable);
     pool->live += usable;
+    pool->peak = pool->live > pool->peak ? pool->live : pool->peak;
     return allocation;
 }
 
@@ -90,6 +92,11 @@ size_t ui_pool_live(const UiPool *pool)
     return pool->live;
 }
 
+size_t ui_pool_peak(const UiPool *pool)
+{
+    return pool->peak;
+}
+
 /* A failed allocation makes Luau raise its out-of-memory error and keep its state, so a script that fills
    its pool stops cleanly. */
 void *ui_pool_luau_alloc(void *pool, void *old, size_t old_bytes, size_t new_bytes)
@@ -102,8 +109,9 @@ void *ui_pool_luau_alloc(void *pool, void *old, size_t old_bytes, size_t new_byt
     return ui_pool_realloc(pool, old, new_bytes);
 }
 
-/* Dear ImGui has no answer to a failed allocation. What it holds is bounded by the draw list, however a
-   script behaves, so a draw heap it fills is one the content sized too small: said, and fatal. */
+/* Dear ImGui has no answer to a failed allocation. What it holds is bounded, however a script behaves:
+   by the draw list, and by the font, whose every glyph is baked before the first frame
+   (ui_render_configure). A draw heap it fills is one the content sized too small: said, and fatal. */
 void *ui_pool_imgui_alloc(size_t bytes, void *pool)
 {
     void *allocation = ui_pool_alloc(pool, bytes);

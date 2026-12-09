@@ -14,9 +14,20 @@ pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// screen.
 pub const MAX_UI_HEAP_KIB: u32 = 64 * 1024;
 
-/// The least: a Luau VM with the script loaded takes some hundred KiB, though it opens none of
-/// Luau's libraries, and the font atlas the UI is drawn with as much.
-pub const MIN_UI_HEAP_KIB: u32 = 512;
+/// The least a script may be lent: a Luau VM with the script loaded takes some hundred KiB, though
+/// it opens none of Luau's libraries.
+pub const MIN_UI_SCRIPT_HEAP_KIB: u32 = 512;
+
+/// The least the UI may be drawn in: the drawing library's context and its font atlas at
+/// `MAX_UI_TEXT_PX`, RGBA, with the client's every glyph baked before the first frame, and the base
+/// screens drawn. ui-test draws them in a draw heap of exactly this.
+pub const MIN_UI_DRAW_HEAP_KIB: u32 = 2048;
+
+/// The smallest text: Intel One Mono's own floor for text on a screen.
+pub const MIN_UI_TEXT_PX: u32 = 9;
+
+/// The largest text, which the draw heap's floor is sized for.
+pub const MAX_UI_TEXT_PX: u32 = 48;
 
 /// The most script frames whose CPU a frame's allowance looks back over; the host keeps each.
 pub const MAX_UI_WINDOW_FRAMES: u32 = 64;
@@ -50,13 +61,15 @@ pub struct UiContent {
 /// The longest any length of the UI's look may be: past it a margin or a gap is off the screen.
 pub const MAX_UI_LOOK_PX: u32 = 4096;
 
-/// What the client draws around whatever the script draws, in pixels: where a window the script
-/// did not place opens, and how far each next one steps from it; the script's error, its margin
-/// from the screen's bottom left corner, the width it wraps at, and its colour (sRGB); and the
-/// height of a space node that names none.
+/// How the client draws text, and what it draws around whatever the script draws, in pixels: the
+/// height of every text the client draws, the UI's and the window's alike, in its one font; where a
+/// window the script did not place opens, and how far each next one steps from it; the script's
+/// error, its margin from the screen's bottom left corner, the width it wraps at, and its colour
+/// (sRGB); and the height of a space node that names none.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct UiLookContent {
+    pub text_px: u32,
     pub first_window_px: u32,
     pub window_cascade_px: u32,
     pub error_margin_px: u32,
@@ -67,6 +80,7 @@ pub struct UiLookContent {
 
 impl UiLookContent {
     fn validate(&self) -> Result<(), String> {
+        between("look.text_px", self.text_px, MIN_UI_TEXT_PX, MAX_UI_TEXT_PX)?;
         between("look.first_window_px", self.first_window_px, 0, MAX_UI_LOOK_PX)?;
         between("look.window_cascade_px", self.window_cascade_px, 0, MAX_UI_LOOK_PX)?;
         between("look.error_margin_px", self.error_margin_px, 0, MAX_UI_LOOK_PX)?;
@@ -113,9 +127,9 @@ impl Content for UiContent {
         if self.script.len() >= MORK_UI_SCRIPT_NAME_BYTES || self.script.chars().any(char::is_control) {
             return Err(format!("script {:?} is not a name of under {MORK_UI_SCRIPT_NAME_BYTES} bytes", self.script));
         }
-        between("script_heap_kib", self.script_heap_kib, MIN_UI_HEAP_KIB, MAX_UI_HEAP_KIB)?;
+        between("script_heap_kib", self.script_heap_kib, MIN_UI_SCRIPT_HEAP_KIB, MAX_UI_HEAP_KIB)?;
         between("script_keeps_kib", self.script_keeps_kib, 1, self.script_heap_kib - 1)?;
-        between("draw_heap_kib", self.draw_heap_kib, MIN_UI_HEAP_KIB, MAX_UI_HEAP_KIB)?;
+        between("draw_heap_kib", self.draw_heap_kib, MIN_UI_DRAW_HEAP_KIB, MAX_UI_HEAP_KIB)?;
         within("frame_budget_us", self.frame_budget_us, MAX_UI_BUDGET_MS * 1000)?;
         // The window holds the current frame and at least one before it, which lends it time.
         between("window_frames", self.window_frames, 2, MAX_UI_WINDOW_FRAMES)?;
@@ -143,6 +157,20 @@ mod tests {
         assert!(naming("/etc/base.luau").is_err());
         assert!(naming("ui/./base.luau").is_ok(), "a `.` is dropped, not a step outside");
         assert!(naming("ui/base.lua").is_err());
+    }
+
+    #[test]
+    fn the_text_is_drawn_between_the_font_s_floor_and_the_draw_heap_s() {
+        let base = std::fs::read_to_string(base().join(UiContent::FILE)).expect("the base UI content");
+        let sized = |text_px: u32| {
+            let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
+            values["look"]["text_px"] = text_px.into();
+            UiContent::parse(&values.to_string())
+        };
+        assert!(sized(MIN_UI_TEXT_PX).is_ok());
+        assert!(sized(MAX_UI_TEXT_PX).is_ok());
+        assert!(sized(MIN_UI_TEXT_PX - 1).is_err());
+        assert!(sized(MAX_UI_TEXT_PX + 1).is_err());
     }
 
     #[test]
