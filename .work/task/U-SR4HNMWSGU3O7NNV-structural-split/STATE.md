@@ -81,7 +81,7 @@ Review of the Shoulds; integrate.
 - Criterion 4: STRUCTURAL_SOURCES unchanged (six files); every_structural_feed_is_in_the_structural_sources passes.
 - Criterion 5: after origin/main merged (batches 31-32), `cargo test -p mork-core --lib -- content identity world
   protocol replica workers` 148 passed, `cargo check -p mork-server --tests` clean, `cargo fmt --check` clean, locally
-  under the shared lock. CI 48252394118 green at 25ae4044; CI on the new tip: pending.
+  under the shared lock. CI 48252394118 green at 25ae4044; CI 48255057957 green (linux, windows) at the merged tip b3a92e16.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
