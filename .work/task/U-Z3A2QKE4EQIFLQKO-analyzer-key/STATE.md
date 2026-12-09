@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -57,8 +57,9 @@ CI on task/analyzer-key, then the lead's review.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: an output of the third-party store built from a pinned dependency names its sources in its key by `dep_identity` (the folder's name in the store: commit plus the paths' key), never by the commit alone; a key that misses an input passes on a warm host and fails on a cold one (refs scripts/env.sh#dep_identity, scripts/ui-analyze.sh, scripts/build.sh)
+- [x] learning: an output of the third-party store built from a pinned dependency names its sources in its key by `dep_identity` (the folder's name in the store: commit plus the paths' key), never by the commit alone; a key that misses an input passes on a warm host and fails on a cold one (refs scripts/env.sh#dep_identity, scripts/ui-analyze.sh, scripts/build.sh)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 phase execute → finalize
