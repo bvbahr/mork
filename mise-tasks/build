@@ -1,4 +1,8 @@
 #!/bin/sh
-#MISE description="Build the core, its header, the server and both clients for Linux (zig cc)"
+#MISE description="Compile the content sets, then build the core, its header, the server and both clients for Linux (zig cc)"
 set -eu
+# The runs that build first (run, frame, shot, bench) read a compiled set, so the build task compiles
+# the checkout's own. build.sh does not: the suite and a deploy, which call it, compile content once
+# around their builds (content.sh).
+scripts/content.sh
 exec scripts/build.sh linux

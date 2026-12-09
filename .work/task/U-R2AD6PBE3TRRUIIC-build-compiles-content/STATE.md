@@ -15,14 +15,14 @@ success_criteria:
 # task/build-compiles-content
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Every run that reads a compiled content set reads the set compiled from its own checkout, compiled by scripts/content.sh, with no caller compiling it twice in one run.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the build task compiles content; fixtures.sh --key compiles what it reads, so ci.yml's key step drops its own call; content.sh's comment and D-4YGMDV6C6WHJW46H's wording.
+Out: the unpacked assets the drawn runs also read (frames.sh says `mise run test` unpacks them); the Windows build task, whose binaries no mise run reads content with.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+build.sh is the one release cargo caller (D-RUITRHNFD63Y27BG); the suite calls it two or three times (linux, asan, windows under wine) and a deploy once before bundle.sh, which compiles content itself. The suite needs content before its unpack and fixture steps, which run before its builds. So content.sh in build.sh would compile content three or four times a suite run and twice a deploy (D-4DCUEZRCVRYPM5K4's lead time); the build task is the caller the runs go through, and the suite and the bundle keep their own single call.
 
 ### Origin
 Promoted from backlog: B-UZSGESRG7BYYRW2B scripts/build.sh compiles the content sets
@@ -38,6 +38,7 @@ From the second overarching review of 2026-12-08 (part 3 P6, part 4 A1). build.s
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on the branch; then the lead reviews and harvests.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,6 +50,7 @@ From the second overarching review of 2026-12-08 (part 3 P6, part 4 A1). build.s
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-4YGMDV6C6WHJW46H: add `mise-tasks/build` and `scripts/fixtures.sh` to its refs, and in Consequences replace "Something compiles content before the tests run." with: "scripts/content.sh is the one place content is compiled, and whatever reads a compiled set in a checkout runs it first: the suite, the build task (and with it run, frame, shot and bench), the bundle, the assets task and `fixtures.sh --key`. build.sh does not, so that the suite and a deploy, which call it, compile content once."
 
 ## Log
 - 2026-12-09 initialized
