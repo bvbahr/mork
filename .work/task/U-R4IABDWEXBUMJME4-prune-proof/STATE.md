@@ -46,6 +46,13 @@ D-KMHXC6H3SEWTS7QP keeps an output whenever the lookup itself fails, but `lookup
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Positive proof (bc81abe6): lookup walks up as before; at the nearest folder that passes -d it answers absent only when -x holds and `ls -a1 --quoting-style=literal --show-control-chars` lists it and the next component is not among the names; a failing ls, or a name that is listed, is unknown. Still the one function, called at listing and before rm.
+- Earlier cases: the local run (`mise x -- scripts/prune-builds-test.sh`, exit 0) keeps rel, dangling link (link/checkout) and mode-000 (locked/live) unknown and the file-in-the-way (file/checkout) dead.
+- Odd names, by an ad-hoc harness of the extracted lookup under `QUOTING_STYLE=shell-always`: `d/-n a b/x` absent, `d/-n a c/x` absent, `d/-n a b` there, `d/*` and `d/-n a*/x` absent (glob characters literal), `rel/x` unknown; with d at mode 100, `d/zz` unknown and `d/-n a b/x` absent (its own folder lists).
+- Mode 100: the local run's dry run lists `unknown a8bdffbaa910 … unlisted/gone cannot be looked up` and does not list unlisted/live; --remove keeps the folder. The trap is the earlier one, now opening both folders (reopen), also at the test's start.
+- Negative control: main's prune-builds.sh under the new test exits 1: `dead a8bdffbaa910 16K …/unlisted/gone`, and "a removing run removed …/build/a8bdffbaa910".
+- shellcheck -x --source-path=SCRIPTDIR on both scripts: clean.
+- The named-but-unreadable branch has no portable test: it needs lstat to fail on a listed name (EIO, ESTALE: a faulty device, a dead NFS mount, FUSE); a symlink loop or a /proc link fails -e but passes -L, which the dangling-link branch already answers.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,6 +61,8 @@ D-KMHXC6H3SEWTS7QP keeps an output whenever the lookup itself fails, but `lookup
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-KMHXC6H3SEWTS7QP's Decision, first bullet, to: "A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent is proved, never inferred from a test that failed: the nearest existing ancestor of the path is a file, or a folder that can be searched whose listing can be read and does not name the next component toward the path. Behind a folder that cannot be searched or listed or a link that leads nowhere, under a name a listing has but no lookup finds, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed."
+- [ ] perf: lookup now forks basename and ls besides dirname: 100 calls on a gone worktree's path took 0.34 to 0.38 s on rob1 (load about 10), against 0.13 s for main's; at most two calls per recorded folder, negligible beside du measuring each listed one.
 
 ## Log
 - 2026-12-09 initialized
