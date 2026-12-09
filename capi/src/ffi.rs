@@ -393,6 +393,23 @@ pub unsafe extern "C" fn mork_core_forget_server(core: *mut MorkCore, address: *
     unsafe { enter(core, |api| api.forget_server(address)) }
 }
 
+/// Writes `path` to `out` as a NUL-terminated string; `MorkResult_BadArgument`, with nothing
+/// written, when `out` is null or `capacity` leaves no room for it.
+///
+/// # Safety
+/// `out` must be null or valid for writes of `capacity` bytes.
+unsafe fn write_path(path: &str, out: *mut c_char, capacity: usize) -> MorkResult {
+    if out.is_null() || path.len() >= capacity {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller promises `capacity` writable bytes, and `path.len() + 1 <= capacity`.
+    unsafe {
+        out.cast::<u8>().copy_from_nonoverlapping(path.as_ptr(), path.len());
+        out.add(path.len()).write(0);
+    }
+    MorkResult::Ok
+}
+
 /// Writes the path of the player's known servers file to `out`, NUL-terminated: the file the player
 /// is to mend by hand when it is damaged (`MorkFailure_Pins`).
 /// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` too small;
@@ -433,32 +450,12 @@ pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_player_folder(out: *mut c_char, capacity: usize) -> MorkResult {
     panic_hook::install();
-    if out.is_null() {
-        return MorkResult::BadArgument;
-    }
     // A folder that is not text cannot cross the API, so the system has named none the client can use.
     let Some(folder) = folders::player_folder().and_then(|folder| folder.into_os_string().into_string().ok()) else {
         return MorkResult::NoPlayerFolder;
     };
     // SAFETY: from the caller.
     unsafe { write_path(&folder, out, capacity) }
-}
-
-/// Writes `path` to `out` as a NUL-terminated string; `MorkResult_BadArgument`, with nothing
-/// written, when `out` is null or `capacity` leaves no room for it.
-///
-/// # Safety
-/// `out` must be null or valid for writes of `capacity` bytes.
-unsafe fn write_path(path: &str, out: *mut c_char, capacity: usize) -> MorkResult {
-    if out.is_null() || path.len() >= capacity {
-        return MorkResult::BadArgument;
-    }
-    // SAFETY: the caller promises `capacity` writable bytes, and `path.len() + 1 <= capacity`.
-    unsafe {
-        out.cast::<u8>().copy_from_nonoverlapping(path.as_ptr(), path.len());
-        out.add(path.len()).write(0);
-    }
-    MorkResult::Ok
 }
 
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done. A

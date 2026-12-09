@@ -78,7 +78,7 @@ clients has the problem.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The lead's review and merge (beside task/timing-names' C API call).
+The lead's merge (beside task/timing-names' C API call), after CI on the review's fixes.
 
 ## Approach
 - `core/src/folders.rs` holds the rule: `player_folder` and `cache_folder`, over one `absolute` that is the XDG
@@ -115,12 +115,20 @@ The lead's review and merge (beside task/timing-names' C API call).
   call that needs it; the client reads no environment value, as the player's folder is the core's
   (mork_core_player_folder)".
 - [ ] decision: amend D-GFA2WEPZTFD5MWA7: refs gain core/src/folders.rs; its Consequences' "the player folder and
-  the XDG rule move to the core (backlog)" is done for those two (the timing names remain task/timing-names').
-- [ ] learning: Debian's /usr/bin/wine prints a wine32 hint on stderr unless WINEDEBUG holds -all, which breaks
-  client-test.sh's check that another digest's client says one line only; run it with WINEDEBUG=-all on a host
-  without wine32.
+  the XDG rule move to the core (backlog)" is done for those two (the timing names remain task/timing-names'); the
+  XDG rule (an empty or relative value is unset) is held to every variable a folder is found by, HOME and APPDATA
+  included (core/src/folders.rs#absolute).
+- [ ] decision: amend D-PGXHPDFUMPM7NPDX: ref client/src/platform.c#player_folder becomes
+  core/src/folders.rs#player_folder.
+- [ ] backlog: a note on B-62X67LUUJ2HQHUJN: core/src/folders.rs's cfg(windows) tests run nowhere until Windows
+  runs in CI.
+- [ ] backlog: client-test.sh windows passes on a host without wine32: put WINEDEBUG=-all in the runner
+  (scripts/client-test.sh:22, and ui-test.sh's), after which the fixme filter can go. Why: Debian's /usr/bin/wine
+  prints a wine32 hint on stderr unless WINEDEBUG holds -all, which fails client-test.sh's check that another
+  digest's client says one line only.
 - [ ] perf: no performance surface: one environment read per launch, before the core starts.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 the Fable review's fixes F1-F8 applied

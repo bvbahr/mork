@@ -745,8 +745,6 @@ fn an_unusable_player_folder_is_an_error_at_init() {
 #[test]
 fn the_player_folder_crosses_whole_or_not_at_all() {
     let mut named = [0 as c_char; 4096];
-    // SAFETY: a null `out` is refused before anything is written.
-    assert_eq!(unsafe { mork_core_player_folder(null_mut(), named.len()) }, MorkResult::BadArgument);
     let Some(folder) = folders::player_folder() else {
         // SAFETY: `named` holds its length.
         let result = unsafe { mork_core_player_folder(named.as_mut_ptr(), named.len()) };
@@ -755,6 +753,8 @@ fn the_player_folder_crosses_whole_or_not_at_all() {
     };
     let folder = folder.to_str().expect("the test's environment names its folders in text").to_owned();
     let whole = folder.len() + 1;
+    // SAFETY: a null `out` is refused before anything is written.
+    assert_eq!(unsafe { mork_core_player_folder(null_mut(), whole) }, MorkResult::BadArgument);
     // SAFETY: `named` holds at least `whole` bytes.
     assert_eq!(unsafe { mork_core_player_folder(named.as_mut_ptr(), whole - 1) }, MorkResult::BadArgument);
     assert_eq!(named[0], 0, "an error writes nothing");
