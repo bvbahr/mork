@@ -5,13 +5,15 @@
 # judgement of its own run (budget.sh's budget_judge) voids each measured run that does not count,
 # failed or not, and leaves an unmeasured one unjudged; that a run's stamp is ended for that
 # judgement as the run got (budget_stamp_end); that a run that measures is judged void by the same
-# rules, the governor's on a measured run only (budget_run_verdict); and that a run waits for a quiet
+# rules, the governor's on a measured run only (budget_run_verdict), and a frame run before its
+# client's failure or its frames' gates (frames_judge); and that a run waits for a quiet
 # host (budget_wait_quiet), and is void when none comes within its longest wait or, measured, its
 # governor is not powersave, and that one that takes the lock waits without it and judges the load
 # again under it.
 set -eu
 . "$(dirname "$0")/env.sh"
-. "$(dirname "$0")/budget.sh"
+# frames.sh sources budget.sh, and gives the lines a frame run reports.
+. "$(dirname "$0")/frames.sh"
 stamp=$here/scripts/stamp.sh
 work=$run_dir/stamp-test
 rm -rf "$work"
@@ -328,14 +330,23 @@ judged void "a measured run off powersave, whose tests failed" 60 100 "$work/per
 judged unjudged "a run that did not hold the lock, whose tests failed" 60 100 "$work/busy.stamp" none
 
 # How a run's stamp is ended for its judgement (budget_stamp_end), from copies of the begun stamp: a
-# failed run whose client named no GPU is stamped headless, and one whose client named it draws; one
-# whose governor changed is still ended, for the judgement to void; a passed run whose client named
-# no GPU is not ended.
-# ended <ends|refused> <what> <status> <begun stamp> <client log> [gpu wanted]
+# failed run whose client named no GPU is stamped headless, and one whose client named it draws, and a
+# run that names no client log is headless; one whose governor or power changed is still ended, for
+# the judgement to void; a passed run whose client named no GPU is not ended, and fails, as does a
+# failed one whose stamp another script began, with its own status: an instrument failure.
+# ended <ends|refused> <what> <status> <begun stamp> <client log, or - for none> [gpu wanted]
 ended() {
     verdict=$1 what=$2 ran=$3 log=$5 want=${6-}
     cp "$4" "$work/ended.stamp"
-    if budget_stamp_end "$work/ended.stamp" $$ "$ran" "$log" "window on X display :0" > "$work/out" 2>&1; then
+    if [ "$log" = - ]; then
+        set -- "$work/ended.stamp" $$ "$ran"
+    else
+        set -- "$work/ended.stamp" $$ "$ran" "$log" "window on X display :0"
+    fi
+    status=0
+    # It ends the run when it fails, so it runs in a subshell, where $$ is still this script.
+    (budget_stamp_end "$@") > "$work/out" 2>&1 || status=$?
+    if [ "$status" -eq 0 ]; then
         [ "$verdict" = ends ] || { echo "stamp-test: $what was ended:" >&2; cat "$work/out" >&2; failed=1; }
         gpu=$("$stamp" part "$work/ended.stamp" gpu)
         case $gpu in
@@ -344,6 +355,10 @@ ended() {
         esac
     else
         [ "$verdict" = refused ] || { echo "stamp-test: $what was not ended:" >&2; cat "$work/out" >&2; failed=1; }
+        refused_with=$ran
+        [ "$ran" -ne 0 ] || refused_with=1
+        [ "$status" -eq "$refused_with" ] \
+            || { echo "stamp-test: $what exited $status, not $refused_with:" >&2; cat "$work/out" >&2; failed=1; }
     fi
 }
 { without "$begun" '^governor '; echo "governor unlike any machine's"; } > "$work/governor-changed-begun.stamp"
@@ -352,7 +367,10 @@ ended ends "a failed run whose client named its GPU" 100 "$begun" "$work/radeon.
 ended ends "a failed run whose governor changed" 100 "$work/governor-changed-begun.stamp" "$work/absent.log" "none: "
 { without "$begun" '^power '; echo "power profile unlike any machine's"; } > "$work/power-changed-begun.stamp"
 ended ends "a failed run whose power changed" 100 "$work/power-changed-begun.stamp" "$work/absent.log" "none: "
+ended ends "a headless run whose power changed" 0 "$work/power-changed-begun.stamp" - "none: "
 ended refused "a passed run whose client named no GPU" 0 "$begun" "$work/no-gpu.log"
+awk '$1 == "ticks-before" { $5 = 1 } { print }' "$begun" > "$work/other-script-begun.stamp"
+ended refused "a failed run whose stamp another script began" 100 "$work/other-script-begun.stamp" -
 
 # A run that measures is judged once its stamp ends by the suite's rules, but the governor's only when
 # it is measured; its own reason, when it gives one, voids it too.
@@ -384,6 +402,64 @@ run_judged counts "an unmeasured run that measures off powersave" "$work/perform
 run_judged void "an unmeasured run that measures beside busy other processes" "$work/busy.stamp" none ""
 run_judged void "an unmeasured run that measures whose stamp does not hold" "$work/unknown-power.stamp" none ""
 run_judged void "a run that measures and gives its own reason" "$work/counts.stamp" none "its window was short"
+
+# A frame run on a real display is judged void before anything fails it (frames_judge): a power line
+# that changed during it, or a window that closed short, voids it even when its client failed or its
+# frames fail a gate, while one that holds fails by that gate. Each case is a window run whose GPU
+# left half its frames untimed. How a stamp ends is proven above, and each end costs a sample of the
+# machine's load, so here a stand-in for stamp.sh ends a stamp that has ended already: it verifies it,
+# as the real end does last, refusing one whose power is unknown, as it refuses one whose power
+# changed.
+frames_fake=$work/frames-fake
+mkdir -p "$frames_fake/scripts"
+cat > "$frames_fake/scripts/stamp.sh" << EOF
+#!/bin/sh
+set -eu
+case \$1 in
+    end) exec '$here/scripts/stamp.sh' verify "\$2" ;;
+    *) exec '$here/scripts/stamp.sh' "\$@" ;;
+esac
+EOF
+chmod +x "$frames_fake/scripts/stamp.sh"
+{ without "$work/radeon.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
+    > "$work/frames-power-changed.stamp"
+# frames_log <window line>: a window run's client log, every line it reports there.
+frames_log() {
+    printf '%s\n' "$radeon" "$1"
+    printf '%s\n' "$frames_reported" | without - '^timing gpu \[\|^untimed gpu frames:'
+    echo "timing gpu [gpu timer]: p50 1..2 us, 10 counted"
+    echo "untimed gpu frames: 50 of 100"
+}
+frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
+frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
+: > "$work/frames-server.log"
+# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted>
+frames_judged() {
+    want=$1 what=$2 log=$4 ran=$5 said=$6
+    cp "$3" "$work/frames.stamp"
+    status=0
+    # It exits with its verdict, so it runs in a shell of its own, unmeasured, on the stand-in.
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_DISPLAY=:0 TEST_OTHERS_PERCENT=100 MORK_MEASURE_LOCK='' sh -euc \
+        'here=$1; . "$here/scripts/frames.sh"; here=$2 run_dir=$3 frames_client_log=$4 frames_ticks=window
+        frames_sync=unsynced render_path="window on X display :0"; frames_judge frames "$5" "$6"' \
+        frames_judged "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    grep -q "^$said" "$work/out" || { echo "stamp-test: $what did not say '$said':" >&2; cat "$work/out" >&2; failed=1; }
+}
+frames_judged 1 "a frame run that holds, whose frames fail a gate" "$work/radeon.stamp" "$work/frames-whole.log" 0 \
+    "the GPU left 50 of 100 frames untimed"
+frames_judged "$budget_void" "a frame run whose power changed, whose frames fail a gate" \
+    "$work/frames-power-changed.stamp" "$work/frames-whole.log" 0 \
+    "frames is void, neither pass nor fail: its stamp does not hold; run it again"
+frames_judged "$budget_void" "a frame run whose window closed short, whose frames fail a gate" "$work/radeon.stamp" \
+    "$work/frames-short.log" 0 \
+    "frames is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
+frames_judged "$budget_void" "a frame run whose power changed, whose client failed" \
+    "$work/frames-power-changed.stamp" "$work/frames-whole.log" 124 \
+    "frames is void, neither pass nor fail: its stamp does not hold; run it again"
+frames_judged 124 "a frame run that holds, whose client failed" "$work/radeon.stamp" "$work/frames-whole.log" 124 \
+    "other processes used "
 
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
 # its governor. Over short samples: a limit no share exceeds lets it start at once, and one every

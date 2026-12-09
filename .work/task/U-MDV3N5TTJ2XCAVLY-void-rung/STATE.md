@@ -48,6 +48,9 @@ CI on the branch; then the lead's review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- criteria 1-3: world.sh, frames.sh (frames_judge) and ui-screen.sh end their stamp with budget_stamp_end, which tolerates the machine's unknown governor or power and exits on any other failure (the run's status, else 1); frames_judge judges void (frames_verdict) before the client's or server's status and before frames_gates
+- criterion 4: stamp-test.sh, run locally on rob1, exit 0 in 14 s under load ~11 (11.6 s before on main): new cases a headless run whose power changed (ends), a failed run whose stamp another script began (exits 100), and frames_judge on a frame run that holds and fails a gate (exit 1), whose power changed and fails a gate (3), whose window closed short and fails a gate (3), whose power changed and client failed (3), that holds and whose client failed (124)
+- the test bites: with frames_gates moved before frames_verdict in frames_judge, stamp-test.sh fails both void-over-gate cases (exited 1, not 3); shellcheck -x clean on every executable script
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,7 +59,9 @@ CI on the branch; then the lead's review.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: test.sh ends the rust tests' stamp with a bare stamp.sh end under set -e (test.sh, after the rust tests step), so a governor or power line that changes during an unmeasured suite run fails it with exit 1 though nothing failed; end it through budget_stamp_end, or record the change without failing, as the suite's own stamp is
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 budget_stamp_end gains a headless form and ends the run on an instrument failure; frames_run split into frames_judge and frames_gates; ui-screen.sh takes the same order

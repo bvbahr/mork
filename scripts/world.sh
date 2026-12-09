@@ -30,8 +30,9 @@ export MORK_CONTENT
 log=$run_dir/world.log
 status=0
 "$(variant_dir linux)/world-test" --nocapture --test-threads 1 "$@" > "$log" 2>&1 || status=$?
-# The numbers are reported only under a complete stamp.
-"$here/scripts/stamp.sh" end "$stamp" $$ headless
+# The numbers are reported under the stamp, which is ended for the verdict whatever the machine did
+# meanwhile: a governor or power line that changed voids the run, rather than failing it.
+budget_stamp_end "$stamp" $$ "$status"
 cat "$stamp"
 cat "$log"
 # A run that is void is void whatever its scenarios did: a failure on a busy host is not judged.

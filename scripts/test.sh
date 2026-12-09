@@ -77,15 +77,12 @@ suite_gpu_log=$run_dir/window-smoke-client.log
 # suite's stamp (budget_stamp_end) and judges the run (budget_judge), <status> being the one it
 # would exit with. Its windows were drawn by the software rasteriser under a virtual X server. A
 # failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
-# failure to end the stamp but the machine's fails the suite.
+# failure to end the stamp but the machine's fails the suite (budget_stamp_end).
 suite_judge() {
     trap - EXIT
     suite_status=$1
     [ "$suite_status" -eq 0 ] || [ "$measured" = yes ] || exit "$suite_status"
-    if ! budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"; then
-        [ "$suite_status" -ne 0 ] || suite_status=1
-        exit "$suite_status"
-    fi
+    budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"
     budget_judge "the suite" "$whole_budget" "$suite_stamp" "$others_percent" "$measure_lock" "$suite_status"
 }
 
