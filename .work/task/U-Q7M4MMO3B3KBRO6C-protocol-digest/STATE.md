@@ -15,14 +15,21 @@ success_criteria:
 # task/protocol-digest
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Replace the hand-bumped `PROTOCOL_VERSION` with a value derived from the wire's own definition, so
+that two builds whose messages differ refuse each other at the handshake without anyone assigning a
+number.
 
 ## Scope
-In: TODO
-Out: TODO
+In: `PROTOCOL_DIGEST` derived at compile time, the golden pin of every message's encoding, the
+handshake and the decline carrying the digest, the ALPN that follows the wider `Hello`, every name,
+doc and test that said "protocol version".
+Out: comparing build ids (a product call, D-SD7M4DRPYS7VCG7N); release-time compatibility
+(B-CIGVZOGUCJ4RVU6V); the session's meaning outside `protocol.rs` (DESIGN, Risks).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+D-MCHY5XMDLE43RFHO made the C API's identity the generated header's checksum; the wire has no
+generated artefact, so the digest is taken over the source that lays it out (DESIGN.md). The cornerstone
+D-B55FU43Y54ZJ5EEM is untouched: one protocol path for single player and multiplayer stays.
 
 ### Origin
 Promoted from backlog: B-JKYVRQPIMDVHRS44 PROTOCOL_VERSION collides between branches as the API counter did, with more at stake
@@ -35,8 +42,7 @@ PROTOCOL_VERSION is bumped by hand. Its 3 collisions between branches all merged
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+implement DESIGN.md: PROTOCOL_DIGEST, the golden pin, the handshake and names, then CI
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
