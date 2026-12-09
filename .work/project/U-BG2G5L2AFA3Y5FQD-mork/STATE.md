@@ -182,3 +182,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: protocol-digest merged and closed (the wire's identity is PROTOCOL_DIGEST, D-4Y4EBIKXBMFBDA77); merge 2 of 3 since review 12
 - 2026-12-09 drive: analyzer-key merged and closed; merge 3 of 3 since review 12 at 29d29bb: overarching review 13 due
 - 2026-12-09 drive: timing-names merged and closed; merge 1 of 3 since review 13 (at 716cdd2)
+- 2026-12-09 drive: runs-drawn merged and closed; merge 2 of 3 since review 13
