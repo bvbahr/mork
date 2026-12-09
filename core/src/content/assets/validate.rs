@@ -1,18 +1,27 @@
 use super::AssetsContent;
 use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS};
-use crate::content::{Content, PeerShared, between};
+use crate::content::{Content, PeerShared, between, is_plain};
 
 impl Content for AssetsContent {
     const FILE: &'static str = "assets.json";
     type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
-        if self.release.is_empty() {
-            return Err("release is empty".to_owned());
-        }
+        validate_release(&self.release)?;
         // No more than an announcement carries.
         between("asset_packs", self.asset_packs.len(), 0, MORK_MAX_ASSET_PACKS)?;
         self.asset_packs.iter().map(String::as_str).try_for_each(validate_asset_pack_name)
+    }
+}
+
+/// Fails with the reason when `release` cannot name a skelly-assets release: its tag, which the pin
+/// must name too and the asset tool places in a download URL as one path component, so it is as
+/// plain as a file name (`is_plain`).
+pub fn validate_release(release: &str) -> Result<(), String> {
+    if is_plain(release) {
+        Ok(())
+    } else {
+        Err(format!("release {release:?} is not a plain tag: A-Z, a-z, 0-9, '_', '-' and '.', the first not '.'"))
     }
 }
 
@@ -21,7 +30,7 @@ impl Content for AssetsContent {
 pub(super) fn validate_asset_pack_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() >= MORK_ASSET_PACK_NAME_BYTES || !name.bytes().all(|byte| byte.is_ascii_graphic())
     {
-        return Err(format!("asset pack '{name}' is not 1..{MORK_ASSET_PACK_NAME_BYTES} printable ASCII characters"));
+        return Err(format!("asset pack {name:?} is not 1..{MORK_ASSET_PACK_NAME_BYTES} printable ASCII characters"));
     }
     Ok(())
 }
