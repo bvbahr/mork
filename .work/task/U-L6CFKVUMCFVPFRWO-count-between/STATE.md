@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -55,9 +55,11 @@ CI is green on run 48249038844 after the review's fixes. The lead harvests the u
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: D-P47MGYQK4IQPVQZO has no shape for a count that must be some and has no upper bound: dolls.rs's gaits ('the role map names no gait'; RoleMap deliberately sets no gait-count limit) and share_percent ('share_percent names no bone'; already bounded by PITCH_SHARES_PERCENT, since each share is at least 1 and they total 100) refuse an empty list in words of their own. Settle the shape on the decision (a consequence allowing a worded emptiness refusal, or a least-only helper), then apply it; share_percent alone could be counted 1..=PITCH_SHARES_PERCENT without changing what is accepted
-- [ ] perf: no runtime change (validation runs once at content load; two comparisons became one between call each); nothing measured
+- [x] backlog: D-P47MGYQK4IQPVQZO has no shape for a count that must be some and has no upper bound: dolls.rs's gaits ('the role map names no gait'; RoleMap deliberately sets no gait-count limit) and share_percent ('share_percent names no bone'; already bounded by PITCH_SHARES_PERCENT, since each share is at least 1 and they total 100) refuse an empty list in words of their own. Settle the shape on the decision (a consequence allowing a worded emptiness refusal, or a least-only helper), then apply it; share_percent alone could be counted 1..=PITCH_SHARES_PERCENT without changing what is accepted
+- [x] perf: no runtime change (validation runs once at content load; two comparisons became one between call each); nothing measured
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: backlog B-DRAFZJBFBQTDWGMY. perf: no runtime change (validation runs once at content load; two comparisons became one between call each); nothing measured
+- 2026-12-09 phase execute → finalize
