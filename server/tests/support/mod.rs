@@ -20,6 +20,7 @@ use mork_capi::state::{
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::MORK_FLOATS_PER_BONE;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
@@ -40,7 +41,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
 use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
-use mork_test_support::Scratch;
+use mork_test_support::{Scratch, thread_live_bytes};
 
 /// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
 pub const STEP_LIMIT: Duration = Duration::from_secs(20);
@@ -192,6 +193,14 @@ impl ScriptedClient {
 
     /// The same, as `player`.
     pub fn start_as(player: &Player, link: Option<LinkConditions>) -> Self {
+        let mut client = Self::start_holding_nothing(player, link);
+        // As the C client does, it holds its content, which it judges the server by, before it connects.
+        client.load_content(None);
+        client
+    }
+
+    /// A client of `player` whose core holds no content yet: what `start_as` makes before its load.
+    pub fn start_holding_nothing(player: &Player, link: Option<LinkConditions>) -> Self {
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass. Under the suite each test has a
         // process of its own (.config/nextest.toml), so the abort ends only the test that panicked;
@@ -209,14 +218,10 @@ impl ScriptedClient {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             link_loss_permille: link.map_or(0, |link| (link.loss * 1000.0).round() as u32),
             link_seed: link.map_or(0, |link| link.seed),
-            local: content_announcement().content,
             crash_log_path: std::ptr::null(),
             player_dir: folder.as_ptr(),
             remote_easing: client.world.remote_easing,
-            blocks: shared().table(),
-            worldgen: shared().worldgen(),
             pump: client.pump,
-            habitus: player_habitus(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
@@ -233,6 +238,19 @@ impl ScriptedClient {
             unapplied: VecDeque::new(),
             applied_after: Vec::new(),
         }
+    }
+
+    /// Loads the content the scenarios run on into a content block, with its kinds from `assets`
+    /// when given.
+    fn load_content(&mut self, assets: Option<&Path>) {
+        let footprint = CoreApi::content_footprint(&content_folder(), assets).expect("the content is usable");
+        let lent = Lent::new(footprint.bytes, footprint.alignment);
+        // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
+        // the core has released it or is shut down.
+        let loaded =
+            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), assets) };
+        loaded.expect("the content loads");
+        self.content_block = Some(lent);
     }
 
     /// The player this client plays as, for another client of the same player.
@@ -252,19 +270,36 @@ impl ScriptedClient {
         self.session_block = Some(lent);
     }
 
-    /// Loads the actor kinds from the unpacked assets of the build folder, so that the session can
-    /// draw the other players; before any session that holds actors is begun.
+    /// Loads the content again with the actor kinds from the unpacked assets of the build folder,
+    /// so that the session can draw the other players; before any session is begun.
     pub fn load_actors(&mut self) {
-        let assets = Path::new(&std::env::var("MORK_OUT").expect("MORK_OUT names the build folder: run through mise"))
-            .join("assets");
-        let footprint = CoreApi::content_footprint(&content_folder(), &assets).expect("the content is usable");
+        assert_eq!(self.core().release_content(), MorkResult::Ok, "no session is open");
+        self.load_content(Some(&mork_test_support::assets::unpacked(STAMP_FILE)));
+    }
+
+    /// The bytes this thread's heap holds after each of the content calls, a footprint, a fill
+    /// and a release, less what it held before it, each measured alone: the block is lent before
+    /// the fill's measure and freed after the release's. The core must hold no content, and holds
+    /// none after.
+    pub fn content_calls_heap(&mut self, assets: Option<&Path>) -> [(&'static str, i64); 3] {
+        assert!(self.content_block.is_none(), "the core holds no content");
+        let before = thread_live_bytes();
+        let footprint = CoreApi::content_footprint(&content_folder(), assets).expect("the content is usable");
+        let measured = thread_live_bytes() - before;
         let lent = Lent::new(footprint.bytes, footprint.alignment);
+        let before = thread_live_bytes();
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
-        // the core is shut down.
+        // the core has released it.
         let loaded =
-            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), &assets) };
-        loaded.expect("the kinds load");
-        self.content_block = Some(lent);
+            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), assets) };
+        let filled = thread_live_bytes() - before;
+        loaded.expect("the content loads");
+        let before = thread_live_bytes();
+        let released = self.core().release_content();
+        let let_go = thread_live_bytes() - before;
+        assert_eq!(released, MorkResult::Ok, "no session is open");
+        drop(lent);
+        [("footprint", measured), ("fill", filled), ("release", let_go)]
     }
 
     /// Tells the server what the player wants for the tick after the last one heard; its sequence number.

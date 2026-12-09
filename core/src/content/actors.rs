@@ -46,7 +46,7 @@ impl ActorsContent {
     /// The number of the kind keyed `key`, its rank among the keys; `None` when no kind has it.
     pub fn kind_number(&self, key: &str) -> Option<u8> {
         let at = self.kinds.keys().position(|kind| kind == key)?;
-        Some(u8::try_from(at).expect("a kind number is below MAX_ACTOR_KINDS"))
+        Some(u8::try_from(at).expect("a kind number is below MORK_MAX_ACTOR_KINDS"))
     }
 }
 

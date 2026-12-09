@@ -344,10 +344,20 @@ window_client() {
     # would not be asked.
     window_player=$(player_folder "$window_log")
     rm -rf -- "$window_player"
-    # The actors it draws are loaded from the unpacked asset packs. A later --content or --assets in the
+    # The actors it draws are loaded from the unpacked asset packs. With window_no_assets=yes it is
+    # given no --assets and runs in a working directory of its own, empty, so that it finds no
+    # default folder there either and plays without actors. A later --content or --assets in the
     # arguments is the one the client takes.
     window_content=$(content_dir base) || return 1
-    set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"
+    window_cwd=$PWD
+    if [ "${window_no_assets:-no}" = yes ]; then
+        window_cwd=${window_log%.log}-no-assets
+        rm -rf -- "$window_cwd"
+        mkdir -p "$window_cwd"
+        set -- --content "$window_content" --player "$window_player" "$@"
+    else
+        set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"
+    fi
     if [ -n "${MORK_DISPLAY:-}" ]; then
         # A screen that has gone to sleep holds presentation to about once a second, so its frames
         # would measure the sleep: it is woken, and a run on one that stays asleep fails.
@@ -359,7 +369,8 @@ window_client() {
         fi
         render_path="window on X display $MORK_DISPLAY, mode $(display_mode)"
         window_status=0
-        DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1 || window_status=$?
+        (cd "$window_cwd" && DISPLAY=$MORK_DISPLAY exec timeout "$window_seconds" "$window_binary" "$@") > "$window_log" 2>&1 \
+            || window_status=$?
     else
         render_path=$xvfb_render_path
         # It writes the number of the display it took once it accepts connections.
@@ -382,7 +393,8 @@ window_client() {
             return 1
         fi
         window_status=0
-        DISPLAY=:$window_display timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1 || window_status=$?
+        (cd "$window_cwd" && DISPLAY=:$window_display exec timeout "$window_seconds" "$window_binary" "$@") > "$window_log" 2>&1 \
+            || window_status=$?
         kill "$window_xvfb_pid" 2> /dev/null || true
         wait "$window_xvfb_pid" 2> /dev/null || true
     fi

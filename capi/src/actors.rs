@@ -1,11 +1,11 @@
-//! The actors as the C API holds them: their kinds in a content block the client lends once, and
-//! their table in the session block, after the world's slots. Both blocks are the client's memory,
-//! measured before it allocates them, and nothing here allocates once they are filled.
-//!
-//! The content block stands in for slice 5's, which will hold all of the client's loaded content;
-//! for now it holds the actor kinds alone.
+//! The content and the actors as the C API holds them. The content block, which the client lends
+//! once, holds everything its loaded content becomes (D-VJ4AJBXXRDPTBKNA): the record C reads
+//! (`MorkContent`: identity, palette, block colours, worldgen, habitus table, the client's resolved
+//! references), then the actor kinds when an asset folder is given. The actors' table sits in the
+//! session block, after the world's slots. Both blocks are the client's memory, measured before it
+//! allocates them by the code that fills them, and nothing here allocates once they are filled.
 
-// The kinds and the table are placed in, and read back from, memory the client owns.
+// The content and the table are placed in, and read back from, memory the client owns.
 #![allow(unsafe_code)]
 
 use std::path::Path;
@@ -17,18 +17,22 @@ use mork_core::actors::manifest::KindFiles;
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
+use mork_core::actors::rig::LoadError;
 use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::stamp::Stamp;
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::SharedContent;
+use mork_core::content::{ClientContent, ClientReferences, Local, MorkHabitusTable, SharedContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
 use mork_core::protocol::ActorWire;
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
+use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::worldgen::MorkWorldgen;
 
 use crate::remotes::{Easing, Remotes};
-use crate::state::MorkResult;
+use crate::settings::{MORK_BLOCK_KINDS, srgb};
+use crate::state::{MorkDecline, MorkResult};
 
 /// A bone's floats in the palette: a row-major 3x4 transform, three RGBA texels. Restated here, as
 /// the header lists this crate's constants only.
@@ -36,25 +40,159 @@ pub const MORK_FLOATS_PER_BONE: u32 = 12;
 /// The longest wind-up an attack may be given, in seconds.
 pub const MORK_MAX_WINDUP_SECONDS: f32 = 10.0;
 /// The most actor kinds content may name, which a renderer sizes its per-kind state by.
-pub const MORK_MAX_ACTOR_KINDS: u32 = 64;
+pub const MORK_MAX_ACTOR_KINDS: usize = 64;
+/// `MorkContent::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
+/// `MORK_MAX_ACTOR_KINDS`; no assertion holds it there, as clippy refuses one that cannot fail.
+pub const MORK_ACTOR_KIND_MIXED: u32 = u32::MAX;
 const _: () = assert!(MORK_FLOATS_PER_BONE == mork_core::actors::table::MORK_FLOATS_PER_BONE);
-const _: () = assert!(MORK_MAX_ACTOR_KINDS as usize == mork_core::content::MAX_ACTOR_KINDS);
+const _: () = assert!(MORK_MAX_ACTOR_KINDS == mork_core::content::MORK_MAX_ACTOR_KINDS);
 #[allow(clippy::float_cmp)] // the same literal, restated
 const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
 
-/// The kinds' files under the unpacked assets, each kind of `shared` looked up in the release's manifest
-/// beside them, once the folder's stamp says it holds the asset packs and the manifest `shared` wants.
-fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles>, String> {
-    Stamp::load(assets_dir)?
-        .validate_against_assets(shared.assets())
-        .map_err(|why| format!("{}: {why}", assets_dir.display()))?;
-    Manifest::load(assets_dir)?.kind_files(assets_dir, shared)
+/// The content a client runs, as the content block holds it and C reads it
+/// (`mork_core_content`): what the shared content and the client's references in it become.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkContent {
+    /// What the content is, which a server's announcement is judged against.
+    pub identity: MorkContentIdentity,
+    /// What each block id is (whether it stops light and actors, the light it makes) and how many
+    /// ids the palette has.
+    pub blocks: MorkBlockTable,
+    /// Each block id's colour, sRGB from 0 to 1; air's and those past the palette are unused.
+    pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
+    /// What the world's generator places.
+    pub worldgen: MorkWorldgen,
+    /// Each kind's habitus, and the players' kind, whose habitus is how the player walks and where
+    /// its eyes are, which the camera looks out from and the core aims from. Its fields keep the
+    /// names of the habitus in `actors.json`, so their units are in their docs: `eye_height` and
+    /// `reach` are metres.
+    pub habitus: MorkHabitusTable,
+    /// The block the player places.
+    pub place_block: MorkBlockId,
+    /// The number of the kind every one of the client's own actors is, or `MORK_ACTOR_KIND_MIXED`.
+    pub actor_kind: u32,
 }
 
-/// The bytes the content block must have for the content and assets as they are now.
-pub fn content_footprint(content_dir: &Path, assets_dir: &Path) -> Result<usize, String> {
-    let shared = SharedContent::load(content_dir).map_err(|error| error.to_string())?;
-    Rigs::footprint(&kind_files(&shared, assets_dir)?).map_err(|error| error.to_string())
+impl MorkContent {
+    fn of(shared: &SharedContent, references: ClientReferences) -> Self {
+        let mut block_colours = [[0.0; 4]; MORK_BLOCK_KINDS];
+        // Air is id 0, so the blocks in id order fill from 1.
+        for (colour, (_, block)) in block_colours.iter_mut().skip(1).zip(shared.blocks().in_id_order()) {
+            let [r, g, b] = srgb(block.colour);
+            *colour = [r, g, b, 1.0];
+        }
+        Self {
+            identity: MorkContentIdentity::of(shared),
+            blocks: shared.table(),
+            block_colours,
+            worldgen: shared.worldgen(),
+            habitus: shared.actors().habitus_table(),
+            place_block: references.place_block,
+            actor_kind: references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from),
+        }
+    }
+}
+
+/// Why content could not be measured or loaded: the result, whether it is a reason to decline the
+/// join at hand (DESIGN part 3's table; `MorkDecline::None` when it is not the content's doing),
+/// and the reason in words.
+#[derive(Debug)]
+pub struct ContentFailure {
+    pub result: MorkResult,
+    pub decline: MorkDecline,
+    pub why: String,
+}
+
+impl ContentFailure {
+    fn of(result: MorkResult, decline: MorkDecline, why: impl Into<String>) -> Self {
+        Self { result, decline, why: why.into() }
+    }
+
+    /// Content the client's own folder holds wrongly, or files that are not as measured.
+    fn broken(why: &impl ToString) -> Self {
+        Self::of(MorkResult::BadContent, MorkDecline::None, why.to_string())
+    }
+
+    /// Content this client cannot run.
+    fn unusable(why: impl Into<String>) -> Self {
+        Self::of(MorkResult::BadContent, MorkDecline::ContentUnusable, why)
+    }
+}
+
+/// A kind's files that did not load: broken when the files are at fault, unusable when the shared
+/// content asks for what they do not hold.
+impl From<LoadError> for ContentFailure {
+    fn from(error: LoadError) -> Self {
+        match error {
+            LoadError::Broken(why) => Self::broken(&why),
+            LoadError::Unusable(why) => Self::unusable(why),
+        }
+    }
+}
+
+/// The content as read for placing: the shared content, the client's references in it, the most
+/// its block may take, and the kinds' files when an asset folder is given.
+struct ContentFiles {
+    shared: SharedContent,
+    references: ClientReferences,
+    budget_bytes: usize,
+    kinds: Option<Vec<KindFiles>>,
+}
+
+impl ContentFiles {
+    /// Reads the content in `content_dir`, the client's own folder, which holds its `client.json`
+    /// too, and the kinds' files under `assets_dir`, if one is given.
+    fn read(content_dir: &Path, assets_dir: Option<&Path>) -> Result<Self, ContentFailure> {
+        let shared = SharedContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
+        let client = ClientContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
+        let references = client
+            .resolve(&shared)
+            .map_err(|why| ContentFailure::unusable(format!("{}: {why}", content_dir.display())))?;
+        let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
+        let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
+        Ok(Self { shared, references, budget_bytes, kinds })
+    }
+
+    /// Places the content in `arena`, the record first, then the kinds.
+    fn place<'a>(&self, arena: &Arena<'a>) -> Result<Held<'a>, LoadError> {
+        let content = arena.place(MorkContent::of(&self.shared, self.references))?;
+        let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds)).transpose()?;
+        Ok(Held { content, rigs })
+    }
+
+    /// Fails unless a block of `bytes` is within the client's budget for it.
+    fn hold_to_budget(&self, bytes: usize) -> Result<(), ContentFailure> {
+        if bytes > self.budget_bytes {
+            return Err(ContentFailure::unusable(format!(
+                "the content takes {bytes} bytes, past the client's content_block_budget_kib of {} bytes",
+                self.budget_bytes
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The kinds' files under the unpacked assets, each kind of `shared` looked up in the release's
+/// manifest beside them, once the folder's stamp says it holds the asset packs and the manifest
+/// `shared` wants.
+fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles>, ContentFailure> {
+    let missing = |why| ContentFailure::of(MorkResult::BadContent, MorkDecline::AssetPackMissing, why);
+    Stamp::load(assets_dir)
+        .map_err(missing)?
+        .validate_against_assets(shared.assets())
+        .map_err(|why| missing(format!("{}: {why}", assets_dir.display())))?;
+    let manifest = Manifest::load(assets_dir).map_err(|why| ContentFailure::broken(&why))?;
+    Ok(manifest.kind_files(assets_dir, shared)?)
+}
+
+/// The bytes the content block must have for the content and assets as they are now; with no
+/// asset folder, for the content without its kinds.
+pub fn content_footprint(content_dir: &Path, assets_dir: Option<&Path>) -> Result<usize, ContentFailure> {
+    let files = ContentFiles::read(content_dir, assets_dir)?;
+    let bytes = Arena::measure(|arena| files.place(arena).map(drop))?;
+    files.hold_to_budget(bytes)?;
+    Ok(bytes)
 }
 
 impl From<ActorError> for MorkResult {
@@ -67,20 +205,20 @@ impl From<ActorError> for MorkResult {
     }
 }
 
-/// Loaded content: the kinds, and the identity of the content they were loaded from, which is the
-/// one a session's world must announce (D-VJ4AJBXXRDPTBKNA).
-struct Held {
-    identity: MorkContentIdentity,
-    rigs: Rigs<'static>,
+/// Loaded content, in the content block: the record, and the kinds when an asset folder was given.
+/// The record's identity is the one a session's world must announce (D-VJ4AJBXXRDPTBKNA).
+struct Held<'a> {
+    content: &'a MorkContent,
+    rigs: Option<Rigs<'a>>,
 }
 
-/// The actors of a core: the kinds once content is loaded, and the table while a session with
-/// actors is open. Both borrow the content and session blocks, which the client keeps until it is told it may
-/// have them back.
+/// The held content and the actors of a core: the content once loaded, and the table while a
+/// session with actors is open. Both borrow the content and session blocks, which the client keeps
+/// until it is told it may have them back.
 pub struct Actors {
     /// How the other players are drawn following the server, from the client's content.
     easing: Easing,
-    content: Option<Held>,
+    content: Option<Held<'static>>,
     table: Option<Table<'static>>,
     /// The other players the server tells of, drawn in the table.
     remotes: Option<Remotes>,
@@ -98,7 +236,7 @@ impl Actors {
         self.easing
     }
 
-    /// Loads the kinds into `block`; a second load before a release is an error.
+    /// Loads the content into `block`; a second load before a release is an error.
     ///
     /// # Safety
     /// `block` must be valid for writes of `len` bytes and stay untouched by the client until
@@ -108,38 +246,43 @@ impl Actors {
         block: *mut u8,
         len: usize,
         content_dir: &Path,
-        assets_dir: &Path,
-    ) -> Result<(), (MorkResult, String)> {
+        assets_dir: Option<&Path>,
+    ) -> Result<(), ContentFailure> {
         if self.content.is_some() {
-            return Err((MorkResult::BadState, "content is already loaded".into()));
+            return Err(ContentFailure::of(MorkResult::BadState, MorkDecline::None, "content is already loaded"));
         }
-        let shared = SharedContent::load(content_dir).map_err(|error| (MorkResult::BadContent, error.to_string()))?;
-        let identity = MorkContentIdentity::of(&shared);
-        let files = kind_files(&shared, assets_dir).map_err(|why| (MorkResult::BadContent, why))?;
-        // SAFETY: from the caller; the block outlives the rigs, which are dropped before it is given back.
-        let arena = unsafe { Arena::fill(block, len) }
-            .ok_or_else(|| (MorkResult::BadBlock, "the block is null or misaligned".into()))?;
-        let rigs = Rigs::load(&arena, &files).map_err(|error| (MorkResult::BadContent, error.to_string()))?;
-        self.content = Some(Held { identity, rigs });
+        let files = ContentFiles::read(content_dir, assets_dir)?;
+        // SAFETY: from the caller; the block outlives what is placed in it, which is dropped before
+        // it is given back.
+        let arena = unsafe { Arena::fill(block, len) }.ok_or_else(|| {
+            ContentFailure::of(MorkResult::BadBlock, MorkDecline::None, "the block is null or misaligned")
+        })?;
+        let held = files.place(&arena)?;
+        files.hold_to_budget(arena.used())?;
+        self.content = Some(held);
         Ok(())
     }
 
-    /// Lets the content block go; an error while a session's table was built for it.
-    pub fn release_content(&mut self) -> MorkResult {
-        if self.table.is_some() {
-            return MorkResult::BadState;
-        }
+    /// Lets the content block go; the caller has made sure no session is open.
+    pub fn release_content(&mut self) {
+        debug_assert!(self.table.is_none(), "a session's table is built for the content");
         self.content = None;
-        MorkResult::Ok
     }
 
+    /// The held content's record.
+    pub fn content(&self) -> Option<&'static MorkContent> {
+        self.content.as_ref().map(|held| held.content)
+    }
+
+    /// The held kinds: none while no content is held, or content was loaded without an asset folder.
     fn rigs(&self) -> Option<&Rigs<'static>> {
-        self.content.as_ref().map(|held| &held.rigs)
+        self.content.as_ref().and_then(|held| held.rigs.as_ref())
     }
 
-    /// Where the table starts in a session block, and the whole block's size. With held content of
-    /// another identity than the announced world's, any session is an error, actors or none: the
-    /// client is to release it and load the world's.
+    /// Where the table starts in a session block, and the whole block's size. A session needs held
+    /// content, actors or none, as its world reads the palette and worldgen from it; with content of
+    /// another identity than the announced world's any session is an error: the client is to
+    /// release it and load the world's.
     fn session_layout(
         &self,
         spec: &MorkSessionSpec,
@@ -147,7 +290,8 @@ impl Actors {
     ) -> Result<(usize, usize), MorkResult> {
         let world =
             session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
-        if self.content.as_ref().is_some_and(|held| held.identity != announcement.content) {
+        let content = self.content().ok_or(MorkResult::BadState)?;
+        if content.identity != announcement.content {
             return Err(MorkResult::OtherContent);
         }
         if spec.actors == 0 {
@@ -193,10 +337,10 @@ impl Actors {
         if spec.actors == 0 {
             return;
         }
-        let (Ok((offset, _)), Some(held)) = (self.session_layout(spec, announcement), self.content.as_ref()) else {
+        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
+        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, announcement), rigs) else {
             unreachable!("`check_session` accepted the spec, which needs the rigs");
         };
-        let rigs = &held.rigs;
         self.remotes = Some(Remotes::new(spec.actors as usize, self.easing));
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
@@ -216,13 +360,15 @@ impl Actors {
     }
 
     fn live(&mut self) -> Result<(&Rigs<'static>, &mut Table<'static>), MorkResult> {
-        match (&self.content, &mut self.table) {
-            (Some(held), Some(table)) => Ok((&held.rigs, table)),
+        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
+        match (rigs, &mut self.table) {
+            (Some(rigs), Some(table)) => Ok((rigs, table)),
             _ => Err(MorkResult::BadState),
         }
     }
 
-    /// The kinds loaded, and kind `kind`'s mesh, valid while the content is held.
+    /// The kinds held, and kind `kind`'s mesh, valid while the content is held; an error when the
+    /// content was loaded without its kinds.
     pub fn mesh(&self, kind: u32) -> Result<MorkActorMesh, MorkResult> {
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
         rigs.kinds.get(kind as usize).map(Kind::mesh_view).ok_or(MorkResult::BadArgument)
@@ -265,13 +411,13 @@ impl Actors {
     }
 
     pub fn pump(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
-        let remotes = &mut self.remotes;
-        match (&self.content, &mut self.table) {
-            (Some(held), Some(table)) => {
-                if let Some(remotes) = remotes.as_mut().filter(|_| dt.is_finite() && dt >= 0.0) {
+        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
+        match (rigs, &mut self.table) {
+            (Some(rigs), Some(table)) => {
+                if let Some(remotes) = self.remotes.as_mut().filter(|_| dt.is_finite() && dt >= 0.0) {
                     remotes.advance(table, dt);
                 }
-                table.pump(&held.rigs, dt, camera).map_or_else(MorkResult::from, |()| MorkResult::Ok)
+                table.pump(rigs, dt, camera).map_or_else(MorkResult::from, |()| MorkResult::Ok)
             }
             _ => MorkResult::BadState,
         }
@@ -286,8 +432,9 @@ impl Actors {
 
     /// An actor of the frame, `own` being the player's: the player's own state is returned.
     pub fn on_actor(&mut self, wire: &ActorWire, own: u16) -> Option<ActorState> {
-        match (&mut self.remotes, &mut self.table, &self.content) {
-            (Some(remotes), Some(table), Some(held)) => remotes.on_actor(&held.rigs, table, wire, own),
+        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
+        match (&mut self.remotes, &mut self.table, rigs) {
+            (Some(remotes), Some(table), Some(rigs)) => remotes.on_actor(rigs, table, wire, own),
             _ => (wire.id == own).then_some(wire.state),
         }
     }
@@ -300,9 +447,9 @@ impl Actors {
     /// scripted client watches a figure's state, which the C API does not carry.
     #[cfg(feature = "test-inputs")]
     pub fn input_at(&self, row: usize) -> Result<ActorInput, MorkResult> {
-        let (Some(held), Some(table)) = (&self.content, &self.table) else { return Err(MorkResult::BadState) };
+        let (Some(rigs), Some(table)) = (self.rigs(), &self.table) else { return Err(MorkResult::BadState) };
         let handle = *table.row_handles().get(row).ok_or(MorkResult::BadArgument)?;
-        table.input_of(&held.rigs, handle).map_err(MorkResult::from)
+        table.input_of(rigs, handle).map_err(MorkResult::from)
     }
 
     fn with_table(&mut self, call: impl FnOnce(&mut Table<'static>) -> Result<(), ActorError>) -> MorkResult {

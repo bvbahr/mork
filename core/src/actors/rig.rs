@@ -9,12 +9,39 @@ use super::math::{IDENTITY_Q, Mat3, Quat, Vec3, quat_to_mat};
 use super::raw;
 use crate::content::at_least;
 
+/// Why the actors' files did not load, by whose fault: the files', or the shared content's.
 #[derive(Debug)]
-pub struct LoadError(pub String);
+pub enum LoadError {
+    /// The files are unreadable, malformed, or changed since they were measured: the install's fault,
+    /// whatever content asks for them.
+    Broken(String),
+    /// The shared content asks for what the files, the ones its asset packs pin, do not hold: a model,
+    /// a motions file or a clip they have not, a clip of another kind than its role plays, an eye
+    /// height the doll cannot have.
+    Unusable(String),
+}
+
+impl LoadError {
+    /// The reason, whichever the fault.
+    pub fn why(&self) -> &str {
+        match self {
+            Self::Broken(why) | Self::Unusable(why) => why,
+        }
+    }
+
+    /// The same fault, its reason behind `prefix`: the kind, file or clip it is about.
+    #[must_use]
+    pub fn prefixed(self, prefix: impl fmt::Display) -> Self {
+        match self {
+            Self::Broken(why) => Self::Broken(format!("{prefix}: {why}")),
+            Self::Unusable(why) => Self::Unusable(format!("{prefix}: {why}")),
+        }
+    }
+}
 
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.why())
     }
 }
 
@@ -22,12 +49,12 @@ impl std::error::Error for LoadError {}
 
 impl From<Full> for LoadError {
     fn from(_: Full) -> Self {
-        Self("the content block is smaller than its content: the files changed since it was measured".into())
+        Self::Broken("the content block is smaller than its content: the files changed since it was measured".into())
     }
 }
 
 fn fail<T>(message: impl Into<String>) -> Result<T, LoadError> {
-    Err(LoadError(message.into()))
+    Err(LoadError::Broken(message.into()))
 }
 
 /// `value`, when it is finite and above 0: a value a pose divides by or wraps at.
@@ -229,7 +256,7 @@ const FLINCH_KEYS: &[&str] = &["flinch"];
 impl<'a> Humanoid<'a> {
     /// Parses a built body file and the clips file beside it into `arena`.
     pub fn from_json(arena: &Arena<'a>, body: &str, clips: &str) -> Result<Self, LoadError> {
-        let body: raw::Body = serde_json::from_str(body).map_err(|e| LoadError(format!("body: {e}")))?;
+        let body: raw::Body = serde_json::from_str(body).map_err(|e| LoadError::Broken(format!("body: {e}")))?;
         let set = standing_set(clips)?;
         let body = resolve_body(arena, &body)?;
         let mut clips = Vec::new();
@@ -266,7 +293,7 @@ impl<'a> Humanoid<'a> {
 }
 
 fn standing_set(clips: &str) -> Result<raw::ClipSet, LoadError> {
-    let clips: raw::Clips = serde_json::from_str(clips).map_err(|e| LoadError(format!("clips: {e}")))?;
+    let clips: raw::Clips = serde_json::from_str(clips).map_err(|e| LoadError::Broken(format!("clips: {e}")))?;
     clips.standing.map_or_else(|| fail("a humanoid needs standing clips"), Ok)
 }
 
@@ -291,14 +318,14 @@ fn role_clip<'c, 'r>(clips: &'c [ClipEntry<'r>], keys: &[&str]) -> Result<&'c Cl
         |key: &str, path: &str| path.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     keys.iter()
         .find_map(|key| clips.iter().find(|(path, _, _)| under(key, path)))
-        .ok_or_else(|| LoadError(format!("the standing set has no clip under {}", keys.join(" or "))))
+        .ok_or_else(|| LoadError::Broken(format!("the standing set has no clip under {}", keys.join(" or "))))
 }
 
 fn parse_clip<'r, T: serde::Deserialize<'r>>(
     path: &str,
     text: &'r serde_json::value::RawValue,
 ) -> Result<T, LoadError> {
-    serde_json::from_str(text.get()).map_err(|e| LoadError(format!("clip {path}: {e}")))
+    serde_json::from_str(text.get()).map_err(|e| LoadError::Broken(format!("clip {path}: {e}")))
 }
 
 fn resolve_body<'a>(arena: &Arena<'a>, raw: &raw::Body) -> Result<Body<'a>, LoadError> {
@@ -411,7 +438,7 @@ pub(super) fn resolve_pose_clip<'a>(
     name: &str,
 ) -> Result<PoseClip<'a>, LoadError> {
     let count = clip.frames.len();
-    at_least("frames", count, 1).map_err(|why| LoadError(format!("clip {name}: {why}")))?;
+    at_least("frames", count, 1).map_err(|why| LoadError::Broken(format!("clip {name}: {why}")))?;
     if clip.cursor.as_deref().is_some_and(|cursor| cursor == "progress") {
         return fail(format!("clip {name}: progress cursors are not ported"));
     }
@@ -470,7 +497,7 @@ fn resolve_overlay<'a>(
     clip: &raw::OverlayClip,
     name: &str,
 ) -> Result<OverlayClip<'a>, LoadError> {
-    at_least("frames", clip.frames.len(), 1).map_err(|why| LoadError(format!("clip {name}: {why}")))?;
+    at_least("frames", clip.frames.len(), 1).map_err(|why| LoadError::Broken(format!("clip {name}: {why}")))?;
     let bones = body.bones.len();
     let walk_blend = arena.slice(bones, false)?;
     for id in &clip.walk_blend_bones {
@@ -515,13 +542,13 @@ mod tests {
         let body = Body { names: &[], bones: &[], extents: &[], head: 0, look: Look::default() };
         let pose: raw::PoseClip = serde_json::from_str(r#"{"loop": true, "frames": []}"#).expect("a pose clip");
         let error = resolve_pose_clip(&arena, &body, &pose, "motion/idle").err().expect("refused");
-        assert_eq!(error.0, "clip motion/idle: frames 0 is outside 1..");
+        assert_eq!(error.why(), "clip motion/idle: frames 0 is outside 1..");
         let overlay: raw::OverlayClip = serde_json::from_str(
             r#"{"durationSimSeconds": 0.5, "sideScalesZ": false, "walkBlendBones": [], "frames": []}"#,
         )
         .expect("an overlay clip");
         let error = resolve_overlay(&arena, &body, &overlay, "attack").err().expect("refused");
-        assert_eq!(error.0, "clip attack: frames 0 is outside 1..");
+        assert_eq!(error.why(), "clip attack: frames 0 is outside 1..");
     }
 
     #[test]
@@ -529,7 +556,7 @@ mod tests {
         assert_eq!(positive("a period", 0.5).ok(), Some(0.5));
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             let error = positive("a period", bad).expect_err("refused");
-            assert!(error.0.starts_with("a period is"), "{}", error.0);
+            assert!(error.why().starts_with("a period is"), "{}", error.why());
         }
     }
 }

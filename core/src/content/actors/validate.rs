@@ -1,4 +1,4 @@
-use super::{ActorsContent, KindModel, MAX_ACTOR_KINDS};
+use super::{ActorsContent, KindModel, MORK_MAX_ACTOR_KINDS};
 use crate::content::{AssetsContent, Content, SharedFile, validate_entry_key, validate_file_name, within};
 
 impl std::fmt::Display for KindModel {
@@ -50,7 +50,7 @@ impl Content for ActorsContent {
     type Kind = SharedFile;
 
     fn validate(&self) -> Result<(), String> {
-        within("kinds", self.kinds.len(), MAX_ACTOR_KINDS)?;
+        within("kinds", self.kinds.len(), MORK_MAX_ACTOR_KINDS)?;
         for (key, kind) in &self.kinds {
             validate_entry_key("actor kind", key)?;
             kind.habitus.validate().map_err(|why| format!("actor kind {key}: {why}"))?;

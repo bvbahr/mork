@@ -105,6 +105,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->assets_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+            options->assets_given = true;
         } else if (strcmp(argv[i], "--actors") == 0) {
             if (!u32_flag(argc, argv, &i, &options->actors)) {
                 return false;
@@ -241,14 +242,10 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .link_latency_ms = options->latency_ms,
         .link_loss_permille = options->loss_permille,
         .link_seed = options->seed,
-        .local = settings->local,
         .crash_log_path = options->crash_log,
         .player_dir = options->player_dir,
         .remote_easing = settings->remote_easing,
-        .blocks = settings->blocks,
-        .worldgen = settings->worldgen,
         .pump = settings->pump,
-        .habitus = settings->habitus,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);
@@ -281,19 +278,54 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     return true;
 }
 
+bool host_load_content(Host *host, const Options *options, const char *assets_dir)
+{
+    char why[REASON_CAPACITY] = "";
+    MorkFootprint footprint = {};
+    uint64_t sizing_ns = now_ns();
+    /* Its own content is no join's, so whether a failure would decline one is not read. */
+    if (mork_core_content_footprint(options->content_dir, assets_dir, &footprint, nullptr, why, sizeof why)
+        != MorkResult_Ok) {
+        fprintf(stderr, "the content is unusable: %s\n", why);
+        return false;
+    }
+    report_mark("content-footprint", sizing_ns);
+    host->content_block = block_alloc(footprint.bytes, footprint.alignment);
+    if (host->content_block == nullptr) {
+        fprintf(stderr, "no memory for the content block\n");
+        return false;
+    }
+    uint64_t loading_ns = now_ns();
+    if (mork_core_content_load(host->core, host->content_block, footprint.bytes, options->content_dir, assets_dir,
+                               nullptr, why, sizeof why)
+        != MorkResult_Ok) {
+        fprintf(stderr, "the content did not load: %s\n", why);
+        return false;
+    }
+    report_mark("content-load", loading_ns);
+    host->content_bytes = footprint.bytes;
+    host->content = mork_core_content(host->core);
+    report_block_frozen("content", host->content_bytes);
+    return true;
+}
+
 bool host_close(Host *host)
 {
     if (host->core != nullptr) {
         MorkResult stopped = mork_core_shutdown(host->core);
         if (stopped != MorkResult_Ok) {
-            /* The core may still run on the block, so it is leaked rather than freed under it. */
-            fprintf(stderr, "the core did not shut down (result %u); its block is left allocated\n",
+            /* The core may still run on the blocks, so they are leaked rather than freed under it. */
+            fprintf(stderr, "the core did not shut down (result %u); its blocks are left allocated\n",
                     (unsigned)stopped);
             memset(host, 0, sizeof *host);
             return false;
         }
         report_block_freed(host->block_bytes);
+        if (host->content != nullptr) {
+            report_block_freed(host->content_bytes);
+        }
     }
+    block_free(host->content_block);
     block_free(host->block);
     memset(host, 0, sizeof *host);
     return true;

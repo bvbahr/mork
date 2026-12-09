@@ -6,7 +6,7 @@ use super::light::MAX_LIGHT;
 use crate::content::{between, within};
 
 /// A block as the world holds it: an index into the palette (`MorkBlockTable::blocks`) and the
-/// client's block colours (`MorkViewSettings::block_colours`), below the palette's `kinds`; 0 is
+/// client's block colours (`MorkContent::block_colours`), below the palette's `kinds`; 0 is
 /// air.
 pub type MorkBlockId = u16;
 

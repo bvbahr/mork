@@ -454,12 +454,15 @@ impl std::fmt::Display for ServerStats {
         let by = |reason: Decline| self.sessions_declined[reason.index()];
         writeln!(
             f,
-            "declined by reason: protocol {} worldgen {} structural {} content {} server full {}",
+            "declined by reason: protocol {} worldgen {} structural {} content {} server full {} asset pack missing {} \
+             content unusable {}",
             by(Decline::ProtocolDigest),
             by(Decline::WorldgenVersion),
             by(Decline::StructuralContent),
             by(Decline::FullContent),
-            by(Decline::ServerFull)
+            by(Decline::ServerFull),
+            by(Decline::AssetPackMissing),
+            by(Decline::ContentUnusable)
         )?;
         writeln!(
             f,

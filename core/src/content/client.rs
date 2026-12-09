@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, ServerWorldContent,
-    at_least, between, chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
+    SharedContent, at_least, between, chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
@@ -24,6 +24,10 @@ pub const MAX_WINDOW_EDGE: u32 = 16384;
 /// the bound costs nothing until content asks for it, and the workers' queues are sized apart from
 /// it (`workers::MAX_QUEUED_TASKS`).
 pub const MAX_SLOTS: u32 = 1 << 16;
+
+/// The most a client may budget its content block, in KiB: the client's whole memory on the reference
+/// machine (D-CBCY4M2MH23FPM7A), past which no block could be lent.
+pub const MAX_CONTENT_BLOCK_BUDGET_KIB: u32 = 2 * 1024 * 1024;
 
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
 /// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
@@ -286,6 +290,10 @@ pub struct ClientContent {
     pub world: ClientWorldContent,
     pub controls: ControlsContent,
     pub pump: MorkPumpLimits,
+    /// The most the content block may take, in KiB: content whose block is larger is content this
+    /// client cannot run. A server's content may name more and larger kinds than the client's own,
+    /// so it leaves room past the block of the client's own content.
+    pub content_block_budget_kib: u32,
 }
 
 impl Content for ClientContent {
@@ -295,6 +303,7 @@ impl Content for ClientContent {
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
+        within("content_block_budget_kib", self.content_block_budget_kib, MAX_CONTENT_BLOCK_BUDGET_KIB)?;
         let view_distance = self.world.view_distance;
         view_distance.extent().validate().map_err(|why| format!("world.view_distance.{why}"))?;
         if !view_distance.coarse_beyond_m.is_sorted() {
@@ -337,7 +346,26 @@ impl Content for ClientContent {
     }
 }
 
+/// The client's references resolved in the shared content it runs with: what `client.json` names by
+/// key, as the numbers that content gives the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClientReferences {
+    /// The block the player places (`ClientContent::place_block`).
+    pub place_block: MorkBlockId,
+    /// The kind the client's crowd is, `None` for a mix (`ClientContent::actor_kind`).
+    pub actor_kind: Option<u8>,
+}
+
 impl ClientContent {
+    /// The client's references in `shared`; fails naming one that `shared` lacks, which makes
+    /// `shared` content this client cannot run.
+    pub fn resolve(&self, shared: &SharedContent) -> Result<ClientReferences, String> {
+        Ok(ClientReferences {
+            place_block: self.place_block(shared.blocks())?,
+            actor_kind: self.actor_kind(shared.actors())?,
+        })
+    }
+
     /// The id of the block the player places among `blocks`, which the client's content is
     /// checked against when both are loaded: a block it names must be one a player can place.
     pub fn place_block(&self, blocks: &BlocksContent) -> Result<MorkBlockId, String> {
@@ -382,7 +410,8 @@ mod tests {
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
-                          "mesh_checks": 1, "retries": 1}}}}"#
+                          "mesh_checks": 1, "retries": 1}},
+                "content_block_budget_kib": 1024}}"#
         ))
     }
 

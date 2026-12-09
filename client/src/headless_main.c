@@ -41,6 +41,10 @@ int main(int argc, char **argv)
     if (!host_open(&host, &options, &settings, &failure)) {
         return 1;
     }
+    if (!host_load_content(&host, &options, nullptr)) {
+        host_close(&host);
+        return 1;
+    }
     Visit visit;
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
