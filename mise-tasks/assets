@@ -1,6 +1,8 @@
 #!/bin/sh
-#MISE description="Fetch the pinned skelly-assets into the cache and verify them; --remote also checks the tag"
+#MISE description="Fetch the pinned skelly-assets into the cache, verify them and unpack them into the build folder; --remote also checks the tag"
 set -eu
 . "$(dirname "$0")/../scripts/env.sh"
 "$here/scripts/content.sh"
-exec cargo run --quiet -p mork-assets -- fetch "$(content_dir base)" "$@"
+# The unpack fetches and verifies first; only the fetch alone checks the tag.
+[ "$#" -eq 0 ] || cargo run --quiet -p mork-assets -- fetch "$(content_dir base)" "$@"
+assets_unpack

@@ -37,8 +37,8 @@ cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/releas
 "$here/scripts/content.sh" >&2
 cp -R "$content_root" "$bundle/out/content"
 cp -R "$(content_dir base)" "$bundle/content"
-# Unpacked here, as the target has no toolchain to unpack them with.
-[ -f "$assets_dir/.unpacked" ] || { echo "bundle: no unpacked assets in $assets_dir; mise run test unpacks them" >&2; exit 1; }
+# Unpacked here, as the target has no toolchain to unpack them with; its report goes to stderr too.
+assets_unpack >&2
 cp -R "$assets_dir" "$bundle/out/assets"
 cp "$here"/scripts/*.sh "$bundle/scripts/"
 # The void rule's limits, whose one home is mise.toml, as this build has them: bundle-run.sh exports

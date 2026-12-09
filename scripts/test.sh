@@ -58,7 +58,7 @@ fi
 
 prepare "content" scripts/content.sh
 # The fixtures' doll cases read the unpacked release.
-prepare "unpack assets" cargo run --quiet -p mork-assets -- unpack "$(content_dir base)" "$assets_dir"
+prepare "unpack assets" assets_unpack
 prepare "actor fixtures" scripts/fixtures.sh
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux

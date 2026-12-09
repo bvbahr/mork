@@ -30,8 +30,21 @@ fn stamp_of(pin: &Pin) -> String {
 
 /// Unpacks every asset pack of `pin`, which must already be in `cache` with its manifest, into `dir`, and
 /// places the manifest beside them; false when `dir` already holds them. The folder is made beside
-/// `dir` and renamed into place, so a reader never sees half of it.
+/// `dir` and renamed into place, so a reader never sees half of it. An exclusive lock on `<dir>.lock`, held
+/// from the stamp's check to the rename, makes a second unpack into the same folder wait for the first and
+/// then find the folder stamped, so two never make the same half-made folder at once.
 pub fn unpack(cache: &Cache, pin: &Pin, dir: &Path) -> Result<bool, CacheError> {
+    let lock_path = dir.with_extension("lock");
+    if let Some(parent) = lock_path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|error| io(parent, &error))?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| io(&lock_path, &error))?;
+    lock.lock().map_err(|error| io(&lock_path, &error))?;
     let stamp = stamp_of(pin);
     if std::fs::read_to_string(dir.join(STAMP)).is_ok_and(|held| held == stamp) {
         return Ok(false);
@@ -131,5 +144,20 @@ mod tests {
         let (cache, pin) = pinned(root.path(), release_manifest("two").as_bytes());
         assert!(unpack(&cache, &pin, &dir).expect("unpacks again"), "another manifest is another folder");
         assert!(std::fs::read_to_string(dir.join(MANIFEST_FILE)).expect("placed").contains("\"two\""));
+    }
+
+    #[test]
+    fn two_unpacks_into_one_folder_at_once_unpack_it_once_and_leave_it_whole() {
+        let root = Scratch::new("unpack-race");
+        let dir = root.path().join("assets");
+        let (cache, pin) = pinned(root.path(), release_manifest("one").as_bytes());
+        let unpacked: Vec<bool> = std::thread::scope(|scope| {
+            let unpacks: Vec<_> = (0..4).map(|_| scope.spawn(|| unpack(&cache, &pin, &dir))).collect();
+            unpacks.into_iter().map(|unpack| unpack.join().expect("joins").expect("unpacks")).collect()
+        });
+        assert_eq!(unpacked.iter().filter(|&&made| made).count(), 1, "one unpacks, the others find it stamped");
+        assert_eq!(std::fs::read(dir.join("p/a.txt")).expect("the asset pack is whole"), b"a");
+        assert!(std::fs::read_to_string(dir.join(STAMP)).expect("stamped").contains(&pin.manifest.sha256));
+        assert!(!dir.with_extension("partial").exists(), "no half-made folder is left");
     }
 }
