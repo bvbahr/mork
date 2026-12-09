@@ -1,15 +1,17 @@
 //! Compiles content from Jsonnet into the folders the server and the client read
 //! (D-4YGMDV6C6WHJW46H). A set is a Jsonnet file whose fields are the files of one folder: a string
 //! is written as it is, anything else as JSON. Every folder is validated through the core's types
-//! before anything reads it, so a mistake is the build's error and never a peer's. A run compiles
-//! every set and leaves its output root holding those sets alone (`compile_sets`), as a build leaves
-//! its variant's folder holding that build's files alone.
+//! before it is put in place, so a mistake is the build's error and never a peer's (`place`). A run
+//! compiles every set and leaves its output root holding those sets alone (`compile_sets`), as a build
+//! leaves its variant's folder holding that build's files alone; two runs into one root wait for each
+//! other.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::placing::{self, Partial};
 use mork_core::content::{
     ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, DollsContent, ServerContent,
     StartFailureContent, UiContent, ViewContent, WorldContent,
@@ -54,11 +56,15 @@ pub fn compile(set: &Path, folders: &[&Path]) -> Result<Files, String> {
 }
 
 /// Compiles every set in the folder `sets` into `out/<set>`, the set's file name without its
-/// `.jsonnet`, validates each, and then removes every folder in `out` this wrote for a set that is not
-/// in `sets` any more, so `out` holds the sets of `sets` and nothing else of this tool's. A folder in
-/// `out` without the marker is left as it is. An import a set's own folder lacks is looked for in
-/// `folders`, as in `compile`. Answers how many sets it compiled.
+/// `.jsonnet`, and puts each in place once it is validated (`place`), and then removes every folder in
+/// `out` this wrote for a set that is not in `sets` any more, so `out` holds the sets of `sets` and
+/// nothing else of this tool's. A set that fails to compile or to validate fails the run and loses its
+/// folder, so no folder answers for it. A folder in `out` without the marker is left as it is. An
+/// import a set's own folder lacks is looked for in `folders`, as in `compile`. The run holds an
+/// exclusive lock on `<out>.lock` throughout, so a second run into the same `out` waits for it
+/// (`mork_core::placing`). Answers how many sets it compiled.
 pub fn compile_sets(sets: &Path, out: &Path, folders: &[&Path]) -> Result<usize, String> {
+    let _lock = placing::lock(out).map_err(|error| error.to_string())?;
     // An entry that cannot be read fails the run, as in `prune`: skipped, it would prune its set.
     let failed = |error: std::io::Error| format!("{}: {error}", sets.display());
     let mut paths = Vec::new();
@@ -73,12 +79,22 @@ pub fn compile_sets(sets: &Path, out: &Path, folders: &[&Path]) -> Result<usize,
     for set in &paths {
         let name = set.file_stem().ok_or_else(|| format!("{} has no name", set.display()))?;
         let folder = out.join(name);
-        write(&compile(set, folders)?, &folder)?;
-        validate(&folder)?;
+        if let Err(why) = compile(set, folders).and_then(|files| place(&files, &folder)) {
+            withdraw(&folder)?;
+            return Err(why);
+        }
         compiled.insert(name.to_os_string());
     }
     prune(out, &compiled)?;
     Ok(paths.len())
+}
+
+/// Removes `folder` when it is one this wrote, so a set that failed leaves none to answer for it.
+fn withdraw(folder: &Path) -> Result<(), String> {
+    if folder.join(MARKER).is_file() {
+        std::fs::remove_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    }
+    Ok(())
 }
 
 /// Removes every folder in `out` carrying the marker whose name is not in `compiled`.
@@ -91,30 +107,57 @@ fn prune(out: &Path, compiled: &BTreeSet<OsString>) -> Result<(), String> {
     };
     for entry in listed {
         let entry = entry.map_err(failed)?;
-        let folder = entry.path();
-        if !compiled.contains(&entry.file_name()) && folder.join(MARKER).is_file() {
-            // Another run under the same shared lock may have removed it first, which is as good.
-            match std::fs::remove_dir_all(&folder) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(format!("{}: {error}", folder.display()));
-                }
-                _ => {}
-            }
+        if !compiled.contains(&entry.file_name()) {
+            withdraw(&entry.path())?;
         }
     }
     Ok(())
 }
 
-/// Makes `folder` hold `files` and nothing else. A folder that is there must be one this wrote.
-pub fn write(files: &Files, folder: &Path) -> Result<(), String> {
-    let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
-    if folder.exists() {
-        if !folder.join(MARKER).is_file() {
-            return Err(format!("{} is not compiled content, so it is left as it is", folder.display()));
-        }
-        std::fs::remove_dir_all(folder).map_err(failed)?;
+/// Makes `folder` hold `files` and nothing else, once they are validated (`validate`). A folder that
+/// is there must be one this wrote. One that already holds exactly `files` is validated where it is and
+/// kept, so its readers on an unchanged checkout are left alone; otherwise the set is made beside it,
+/// validated there and renamed in (`mork_core::placing`), so a set that fails validation is never put
+/// in place. The caller is the folder's one maker: `compile_sets` holds its root's lock.
+pub fn place(files: &Files, folder: &Path) -> Result<(), String> {
+    if folder.exists() && !folder.join(MARKER).is_file() {
+        return Err(format!("{} is not compiled content, so it is left as it is", folder.display()));
     }
-    std::fs::create_dir_all(folder).map_err(failed)?;
+    if holds(folder, files) {
+        return validate(folder);
+    }
+    let partial = Partial::new(folder).map_err(|error| error.to_string())?;
+    write(files, partial.path())?;
+    validate(partial.path())?;
+    partial.place().map_err(|error| error.to_string())
+}
+
+/// Whether `folder` holds the marker and `files`, each as it is, and no other file.
+fn holds(folder: &Path, files: &Files) -> bool {
+    let mut held = Files::new();
+    let mut open = vec![folder.to_path_buf()];
+    while let Some(dir) = open.pop() {
+        let Ok(listed) = std::fs::read_dir(&dir) else { return false };
+        for entry in listed {
+            let Ok(path) = entry.map(|entry| entry.path()) else { return false };
+            if path.is_dir() {
+                open.push(path);
+                continue;
+            }
+            let (Ok(name), Ok(text)) = (path.strip_prefix(folder), std::fs::read_to_string(&path)) else {
+                return false;
+            };
+            // A set's file names are `/`-separated (`compile`), whatever the host's separator.
+            let name = name.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            held.insert(name, text);
+        }
+    }
+    held.remove(MARKER).is_some_and(|marker| marker.is_empty()) && held == *files
+}
+
+/// Writes `files` and the marker into the empty `folder`.
+fn write(files: &Files, folder: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
     std::fs::write(folder.join(MARKER), "").map_err(failed)?;
     for (name, text) in files {
         let path = folder.join(name);

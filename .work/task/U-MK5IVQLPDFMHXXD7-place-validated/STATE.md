@@ -50,10 +50,12 @@ tools/assets/src/unpack.rs derives the lock and the half-made folder with Path::
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Implement the placing helper, compile_sets on it, unpack on it, and the build lock.
+The build lock (env.sh, build.sh, bundle.sh), then CI on the branch.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Local, targeted (`cargo test -p mork-content -p mork-assets` under `flock -s` of rob1.lock): every test passes but mork-assets' `the_pin_equals_what_content_names`, which needs a compiled base set this worktree's MORK_OUT lacks (it panics "is not compiled: scripts/content.sh compiles it"); CI runs it after content.sh.
+- Negative controls, the new tests against the pristine code (origin/main's lib.rs and unpack.rs bodies): `a_set_that_fails_to_validate_or_to_compile_loses_its_folder_and_leaves_none_half_made` fails at its first `folders` check (the failed set's folder stays); `a_run_on_an_unchanged_set_keeps_its_folder_and_a_changed_one_replaces_it` fails (the folder is remade); `two_runs_at_once_both_succeed_and_leave_every_set_whole` fails 6 of 6 runs at eight runs at once (a run errs); `a_dotted_folder_is_locked_and_made_beside_by_its_whole_name` fails reading the sibling art.partial, which the pristine unpack removed. The content-sets prune test passes on both.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

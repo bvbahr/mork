@@ -38,7 +38,8 @@ cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 run_dir=$out/run
 # The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
-# The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
+# The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content
+# holds $content_root.lock across a run, as mork-assets holds $assets_dir.lock across an unpack.
 content_root=$out/content
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
