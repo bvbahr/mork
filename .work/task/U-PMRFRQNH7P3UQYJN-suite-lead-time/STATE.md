@@ -27,10 +27,7 @@ Out: code changes (the follow-up units do them); the suite's budget and what it 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md is filled in, with the evidence, the root causes R1-R4, the options and the recommendation (O1, then O2, then O3 only if the measurement shows idle cores). Next, the lead:
-1. Has DESIGN.md's findings and recommendation reviewed by Fable, and answers the review in DESIGN.md.
-2. Puts the owner's call on a dert sheet.
-3. Runs DESIGN.md's measurement on a quiet rob1 when one comes; it can confirm R1's mechanism before O1 lands or after.
+DESIGN.md has the Fable review answered: H1-H4 accepted (O1 reshaped to dev-profile tools, with world-test built only when deploy asks; O2 tightened), M1/M3/M4/M5 accepted, M2 and M6 amended, all Low items accepted. Next, the lead puts the owner's two calls (when O1 and O2 run; whether the release world-test leaves the suite) on a dert sheet and records the answers. The rob1 measurement in DESIGN.md runs when rob1 is quiet enough for M4.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,11 +42,14 @@ DESIGN.md is filled in, with the evidence, the root causes R1-R4, the options an
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: O1, one release cargo environment for build.sh, the suite's unpack and the assets task, and world-test built by the scripts that ship or run it (DESIGN.md)
-- [ ] backlog: O2, pinned third-party C/C++ outputs (deps, vendor objects, the Luau analyzer) cached by their pinned inputs: an actions/cache on CI, a folder shared across checkouts under MORK_BUILD on rob1 (DESIGN.md)
-- [ ] decision: one environment for mork's release Rust build (with O1; may amend D-25NNWIRHCCKJBMSL)
+- [ ] backlog: O1, the tools (mork-assets in test.sh's unpack and in mise-tasks/assets) built in the dev profile, so build.sh is the only release caller, and world-test built by build.sh only when deploy asks (DESIGN.md)
+- [ ] backlog: O2, pinned third-party outputs (deps, vendor objects for each variant, the analyzer binary) in an immutable store under MORK_BUILD, keyed by stamps that include the compiler, with an actions/cache of it on CI (DESIGN.md, H4)
+- [ ] backlog: fixtures.sh#fetch races between worktrees (a fixed .partial name, rm -rf, mv onto an existing folder); use mktemp -d beside the target and mv -T
+- [ ] backlog: nothing prunes MORK_BUILD (35 folders, 68 GB on rob1): remove store keys no pin names, and folders of checkouts that are gone
+- [ ] decision: tools build in the dev profile; shipped binaries come from build.sh, the one release caller (with O1; refines D-SD7M4DRPYS7VCG7N and D-25NNWIRHCCKJBMSL)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 designer: DESIGN.md filled in from CI logs, rob1 suite logs and the scripts: root causes R1-R4, options O1-O3 and the rejected options, the recommendation, and the measurement for a quiet rob1
+- 2026-12-09 Fable review of 9c7035d answered in DESIGN.md's Review section: O1 builds the tools in dev and world-test only on request; O2 gets a content-keyed immutable store; R1's mechanism comes from the logs; the measurement plan times the prepare commands directly
