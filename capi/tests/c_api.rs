@@ -25,8 +25,8 @@ use mork_capi::{
     mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers,
     mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
     mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
-    mork_core_shutdown, mork_core_timing_info, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
-    mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_shutdown, mork_core_timing_info, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
+    mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -35,6 +35,7 @@ use mork_core::content::{
     ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, WorldContent,
 };
 use mork_core::folders;
+use mork_core::metrics::MorkSummary;
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
@@ -1172,6 +1173,12 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     // SAFETY: written on Ok.
     let view = unsafe { view.assume_init() };
     assert_eq!((view.rows, view.kind_count, view.pumps), (2, kinds, 1));
+    let mut timed = MaybeUninit::<MorkSummary>::uninit();
+    // SAFETY: the handle is live and `timed` valid for a write.
+    let result = unsafe { mork_core_timing_summary(core, MorkTiming::ActorsPump as u32, timed.as_mut_ptr()) };
+    assert_eq!(result, MorkResult::Ok);
+    // SAFETY: written on Ok.
+    assert_eq!(unsafe { timed.assume_init() }.count, view.pumps, "the actors' pump done is the one timed");
     // SAFETY: the view's arrays hold `rows` entries until the next actor call.
     let placement = unsafe { *view.placements };
     assert!(placement.offset.iter().all(|metres| metres.abs() < 1.0), "placed at the camera: {placement:?}");

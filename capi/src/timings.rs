@@ -33,18 +33,20 @@ pub struct MorkTimingInfo {
 
 /// What a timing measures. The core measures some itself and the client records the rest, as
 /// `Timings::record_clients` says; `MorkTiming::clock` says which clock each is read on.
-/// The client's main-thread systems count that thread's CPU, not the wall clock: the graphics driver
-/// makes a frame wait for the screen inside whichever call first needs the GPU, and that wait
-/// belongs to no system. Codes are appended, never renumbered: the client compiles them in.
+/// A thread's work, the core's and the client's alike, counts that thread's CPU, not the wall clock
+/// (D-NBONQOCRU2UWE2FN): the graphics driver makes a frame wait for the screen inside whichever call
+/// first needs the GPU, and a loaded host makes any thread wait for a CPU, and neither wait belongs to
+/// the work. The frame interval and the latencies alone are wall. A span the system will not tell a
+/// thread's CPU for is not counted (`thread_cpu::since`). Codes are appended, never renumbered: the
+/// client compiles them in.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MorkTiming {
-    /// One pump: the runtime's events merged and the replica advanced, by the wall clock; it never
-    /// waits on the GPU.
+    /// The API thread's CPU on one pump: the runtime's events merged and the replica advanced.
     Pump = 0,
-    /// A worker's job, from its start to its end.
+    /// The worker thread's CPU on a job, from its start to its end.
     WorkerJob = 1,
-    /// A worker's job, from its request to its completion.
+    /// A worker's job, from its request to its completion, by the wall clock.
     WorkerLatency = 2,
     /// The main thread's CPU over a frame, from its start to its commit.
     Frame = 3,
@@ -57,8 +59,8 @@ pub enum MorkTiming {
     /// The GPU's time on a frame, from timer queries: all of its work, uploads included, which the
     /// frame's GPU budget is on.
     Gpu = 7,
-    /// One actors' pump, which composes every actor's pose, by the wall clock; the core measures it,
-    /// and it never waits on the GPU.
+    /// The API thread's CPU on one actors' pump, which composes every actor's pose; the core
+    /// measures it.
     ActorsPump = 8,
     /// The main thread's CPU telling the actors what to do: the client's systems that drive them.
     ActorsScript = 9,
@@ -68,7 +70,7 @@ pub enum MorkTiming {
     GpuUpload = 11,
     /// The GPU's time on a frame's terrain, from timer queries.
     GpuTerrain = 12,
-    /// A worker's mesh job, from its start to its end: one chunk lit and meshed.
+    /// The worker thread's CPU on a mesh job, from its start to its end: one chunk lit and meshed.
     MeshJob = 13,
     /// The main thread's CPU handing the GPU the frame's changed mesh pages.
     TerrainUpload = 14,
@@ -78,7 +80,8 @@ pub enum MorkTiming {
     /// The UI script thread's CPU on one script frame: the script's call, its tree's build and the
     /// collection after it. The main thread records it when the frame's list arrives.
     UiScript = 16,
-    /// A worker's column job, from its start to its end: one chunk column's tops found anew.
+    /// The worker thread's CPU on a column job, from its start to its end: one chunk column's tops
+    /// found anew.
     ColumnJob = 17,
     /// An edit of a held chunk, from its arrival in a pump to the pump that holds the chunk as
     /// edited, by the wall clock: how soon a build shows in what the player aims at.
@@ -143,21 +146,19 @@ impl MorkTiming {
     /// (D-NBONQOCRU2UWE2FN).
     pub const fn clock(self) -> &'static str {
         match self {
+            Self::WorkerLatency | Self::FrameInterval | Self::EditShown => clock::WALL,
             Self::Pump
             | Self::WorkerJob
-            | Self::WorkerLatency
-            | Self::FrameInterval
-            | Self::ActorsPump
-            | Self::MeshJob
-            | Self::ColumnJob
-            | Self::EditShown => clock::WALL,
-            Self::Frame
+            | Self::Frame
             | Self::Visit
             | Self::Draw
+            | Self::ActorsPump
             | Self::ActorsScript
+            | Self::MeshJob
             | Self::TerrainUpload
             | Self::Ui
-            | Self::UiScript => thread_cpu::CLOCK,
+            | Self::UiScript
+            | Self::ColumnJob => thread_cpu::CLOCK,
             Self::Gpu | Self::GpuActors | Self::GpuUpload | Self::GpuTerrain => GPU_TIMER,
         }
     }
@@ -201,12 +202,12 @@ impl Timings {
         unsafe { at.write_bytes(0, 1) };
     }
 
-    /// Counts the core's own pump.
+    /// Counts the core's own pump, on the API thread's CPU.
     pub fn record_pump(&self, duration: Duration) {
         self.pump.record(duration);
     }
 
-    /// Counts the core's own actors' pump.
+    /// Counts the core's own actors' pump, on the API thread's CPU.
     pub fn record_actors_pump(&self, duration: Duration) {
         self.actors_pump.record(duration);
     }
@@ -329,6 +330,16 @@ mod tests {
         }
         for label in MorkTiming::ALL.into_iter().map(MorkTiming::name).chain(clocks) {
             assert!(!label.is_empty() && label.len() < MORK_TEXT_BYTES, "{label:?} is a text with its NUL");
+        }
+    }
+
+    #[test]
+    fn only_the_frame_interval_and_the_latencies_are_wall() {
+        // D-NBONQOCRU2UWE2FN: what a thread does is timed on its CPU; what is seen to pass is wall.
+        let wall = [MorkTiming::FrameInterval, MorkTiming::WorkerLatency, MorkTiming::EditShown];
+        for timing in MorkTiming::ALL.into_iter().filter(|timing| timing.clock() != GPU_TIMER) {
+            let expected = if wall.contains(&timing) { clock::WALL } else { thread_cpu::CLOCK };
+            assert_eq!(timing.clock(), expected, "{timing:?}");
         }
     }
 
