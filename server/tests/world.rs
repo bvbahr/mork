@@ -990,10 +990,12 @@ fn a_join_among_seven_idle_players_misses_no_tick() {
 /// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
 /// walking one shared circle, jumping, so that each sees all the others, which is the worst case
 /// for replication and what grows with the count. The terrain stops some walkers short of their
-/// places, where they go on jumping; every player stays within the others' interest all the same. The last joins among the others as a player
-/// opening the client's view distance (`join_and_open`), then stands at the circle's centre, its
-/// view held still, so that its stream adds nothing the count does not. The window is read as the
-/// difference of the server's counters around it and judged on what the world scenarios judge:
+/// places, where they go on jumping; the window fails the test unless every player stays within
+/// the others' interest all the same. The last joins among the others as a player opening the
+/// client's view distance (`join_and_open`), then stands at the circle's centre, its view held
+/// still, so that its stream adds nothing the count does not. The window opens once that view is
+/// drawn again and the ground around every player held, and is read as the difference of the
+/// server's counters around it and judged on what the world scenarios judge:
 /// the sim thread's CPU on a tick and the steady send rate to the busiest player. The wall-time
 /// counters, ticks missed and loads waited for, are what a loaded host breaks (B-LCRKFUSRH743OFQ5),
 /// so a rung that breaks on them alone is host-bound. The verdict is the run's to print, not the
@@ -1017,32 +1019,40 @@ fn players_limit() {
     while gathered < all && circle.started.elapsed() < GATHER_LIMIT {
         (gathered, _) = circle.step(&mut seated, &mut viewer);
     }
-    // The viewer's view distance, moved to the centre, drawn again before the window opens.
+    // The viewer's view distance, moved to the centre, drawn again, and the ground around every
+    // player held, before the window opens, so that no load the walk set off lands in it.
     let drawing = Instant::now();
-    while !is_drawn(&viewer.view().world) {
+    while !(is_drawn(&viewer.view().world) && server.stats().residency_settled) {
         assert!(drawing.elapsed() < STEP_LIMIT, "the viewer's view distance was not drawn again at the centre");
         circle.step(&mut seated, &mut viewer);
     }
 
-    // Each sees all the others only while every one stands within the others' interest.
+    // Each sees all the others only while every one stands within the others' interest, which is
+    // checked on every step of the window.
     let interest_m = support::server_content().world.interest.horizontal_m;
     let (gathered, farthest_opened) = circle.step(&mut seated, &mut viewer);
-    assert!(
-        2.0 * f64::from(farthest_opened) <= f64::from(interest_m),
-        "a player stands {farthest_opened} m from the circle's centre, so some do not see one another within {interest_m} m"
-    );
     let (before, cpu_before) = (server.stats(), players_trial::process_cpu());
     let window = Instant::now();
-    let (mut there, mut farthest) = (gathered, farthest_opened);
+    let (mut fewest, mut farthest) = (gathered, farthest_opened);
     while window.elapsed() < WINDOW {
-        (there, farthest) = circle.step(&mut seated, &mut viewer);
+        let (there, apart) = circle.step(&mut seated, &mut viewer);
+        (fewest, farthest) = (fewest.min(there), farthest.max(apart));
     }
     let (after, cpu_after) = (server.stats(), players_trial::process_cpu());
     server.stop();
+    assert!(
+        2.0 * f64::from(farthest) <= f64::from(interest_m),
+        "a player stood {farthest} m from the circle's centre, so some did not see one another within {interest_m} m"
+    );
 
     let ticks = after.ticks - before.ticks;
     let (busy_cpu, busy_wall) = (after.busy_cpu.since(&before.busy_cpu), after.busy_wall.since(&before.busy_wall));
-    assert_eq!(busy_cpu.count(), ticks, "the sim thread's CPU went unread on some of the window's ticks: {busy_cpu}");
+    // A snapshot reads the tick count and then the histograms, so a tick between the two reads, at
+    // either end of the window, puts them one apart.
+    assert!(
+        busy_cpu.count().abs_diff(ticks) <= 1,
+        "the sim thread's CPU went unread on some of the window's {ticks} ticks: {busy_cpu}"
+    );
     assert_eq!(after.connections.len(), all, "a player left during the window");
     let steady = before
         .connections
@@ -1057,9 +1067,9 @@ fn players_limit() {
         _ => "unknown".to_owned(),
     };
     println!(
-        "players: {players} seated, {gathered} of {all} at their places when the window opened and {there} when it \
-         closed, the farthest {farthest_opened:.0} m and {farthest:.0} m from the centre; the last joiner's view distance drawn {joined:.2?} after its join began; window {WINDOW:?} of \
-         {ticks} ticks: tick busy [{}] {busy_cpu}, [wall] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
+        "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
+         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance drawn \
+         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [wall] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
          busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
          {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
          threads",

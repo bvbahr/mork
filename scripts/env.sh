@@ -181,17 +181,21 @@ window_client() {
     return "$window_status"
 }
 
-# display_mode: the mode in use on the first output of the X display MORK_DISPLAY names and its
-# refresh, as `<width>x<height> at <hz> Hz`; `unknown` when xrandr does not say.
+# display_in_use: the mode in use on the first output of the X display MORK_DISPLAY names, as xrandr
+# marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read.
+display_in_use() {
+    DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
+        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1, $i; exit } }'
+}
+
+# display_mode: that mode and its refresh as `<width>x<height> at <hz> Hz`; `unknown` when xrandr
+# does not say.
 display_mode() {
-    window_mode=$(DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
-        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1 " at " $i " Hz"; exit } }')
+    window_mode=$(display_in_use | awk '{ print $1 " at " $2 " Hz" }')
     echo "${window_mode:-unknown}"
 }
 
-# display_refresh_hz: the refresh rate of the mode in use on the first output of the X display
-# MORK_DISPLAY names, as xrandr marks it with a star; nothing when there is none to read.
+# display_refresh_hz: that mode's refresh rate; nothing when there is none to read.
 display_refresh_hz() {
-    DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
-        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $i; exit } }'
+    display_in_use | awk '{ print $2 }'
 }

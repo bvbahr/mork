@@ -30,8 +30,8 @@ frames_standing_ticks=600
 # A run is ended past this, plus a second a tick: the server ticks at least once a second, and the
 # client gives up on its own once its content's visit.timeout_ms has passed beyond its ticks.
 frames_guard_base_seconds=120
-# What a window run is given in place of its ticks: the longest a measured viewpoint's warm-up and
-# window may last together (core/src/content/view.rs, MAX_MEASURE_MS).
+# What a window run is given in place of its ticks: the longest a measured viewpoint may hold the
+# camera, waiting for the view, warming up and measuring (core/src/content/view.rs, MAX_MEASURE_MS).
 frames_window_guard_seconds=240
 # Frames the GPU may leave untimed, in percent: the first, and those whose results were still out
 # when the client shut down, are a handful of a run's hundreds.
@@ -47,7 +47,7 @@ frames_unsynced_interval_tenths=9
 frames_software_renderers='llvmpipe|softpipe|swrast'
 
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
-# instrument that went quiet.
+# instrument that went quiet. The timings among them are taken on every frame.
 frames_reported='mark launch-to-init:
 mark content-footprint:
 mark content-load:
@@ -64,7 +64,6 @@ timing gpu-upload [
 timing gpu-actors [
 timing gpu-terrain [
 timing terrain-upload [
-timing mesh-job [
 timing frame [
 timing frame-interval [
 timing draw [
@@ -73,8 +72,11 @@ timing pump [
 timing actors-pump [
 timing actors-script [
 timing ui [
-timing ui-script [
 untimed gpu frames:'
+# The timings taken only when there is work for them: a visit always has some, as the world is
+# meshed and the UI's script runs as it loads, but a measured window held on a still view may not.
+frames_reported_on_work='timing mesh-job [
+timing ui-script ['
 
 frames_fail() {
     echo "$1" >&2
@@ -150,17 +152,22 @@ frames_run() {
     # camera has flown content's viewpoints and shot each of them.
     frames_status=0
     frames_shoot "$frames_name" "$frames_guard" --content "$frames_content" "$@" "$address" || frames_status=$?
-    if [ "$frames_status" -eq 124 ]; then
+    if [ "$frames_status" -eq 124 ] && [ "$frames_ticks" = window ]; then
+        echo "the client outlived its guard of $frames_guard s; does content's measure outlast MAX_MEASURE_MS, or its visit.timeout_ms $frames_guard_base_seconds s?" >&2
+    elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
     [ "$frames_status" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$frames_status"; }
     wait "$server_pid"
 
+    frames_wanted_all=$frames_reported
+    [ "$frames_ticks" = window ] || frames_wanted_all="$frames_reported
+$frames_reported_on_work"
     frames_old_ifs=$IFS
     IFS='
 '
     set -f
-    for frames_wanted in $frames_reported; do
+    for frames_wanted in $frames_wanted_all; do
         grep -qF -- "$frames_wanted" "$frames_client_log" || frames_fail "the client did not report '$frames_wanted'"
     done
     set +f
@@ -207,14 +214,23 @@ frames_run() {
         fi
     fi
 
-    # A window run's own reason to be void: a window that never opened, or closed short of the frames a
-    # p99 needs.
+    # A window run's own reasons to be void: a window that never opened, or one whose view did not stay
+    # whole, or that closed short of the frames a p99 needs.
     frames_void_why=""
     if [ "$frames_ticks" = window ]; then
         frames_window=$(grep -m1 '^window: ' "$frames_client_log") || frames_fail "the client reported no window"
         case "$frames_window" in
             "window: none"*) frames_void_why="its measured window never opened: ${frames_window#window: none, }" ;;
-            *"; short of "*) frames_void_why="its measured window closed short of ${frames_window##*; short of }" ;;
+            *)
+                case "$frames_window" in
+                    *"; not whole at close"*) frames_void_why="the view was not whole as its measured window closed" ;;
+                esac
+                case "$frames_window" in
+                    *"; short of "*)
+                        frames_void_why="${frames_void_why:+$frames_void_why, and }its measured window closed short of ${frames_window##*; short of }"
+                        ;;
+                esac
+                ;;
         esac
     fi
 
@@ -222,7 +238,8 @@ frames_run() {
     "$here/scripts/stamp.sh" end "$frames_stamp" $$ draws "$frames_client_log" "$render_path"
     cat "$frames_stamp"
     grep -E '^(display|window|actors): ' "$frames_client_log" || true
-    grep -F -- "$frames_reported" "$frames_client_log"
+    grep -F -- "$frames_reported
+$frames_reported_on_work" "$frames_client_log"
     echo "server:"
     grep -v '^listening ' "$run_dir/$frames_name-server.log"
     frames_verdict "$frames_name" "$frames_stamp" "$frames_void_why"

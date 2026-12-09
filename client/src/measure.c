@@ -16,17 +16,17 @@ void measure_init(Measure *measure, const MorkViewSettings *view)
 
 bool measure_holds(const Measure *measure)
 {
-    return measure->stage != MEASURE_OFF && measure->stage != MEASURE_CLOSED;
+    return measure->stage != MEASURE_OFF && measure->stage != MEASURE_CLOSED && measure->stage != MEASURE_UNOPENED;
 }
 
-void measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns)
+bool measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns)
 {
     if (measure->stage == MEASURE_OPEN) {
         measure->frames++;
-        return;
+        return false;
     }
     if (measure->stage != MEASURE_OPENING) {
-        return;
+        return false;
     }
     if (mork_core_timings_clear(core) != MorkResult_Ok) {
         fprintf(stderr, "the core gave an error when asked to clear its timings\n");
@@ -37,6 +37,7 @@ void measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns)
     measure->since_ns = now_ns;
     measure->frames = 1;
     report_launch_mark("measure-open");
+    return true;
 }
 
 /* Whether every chunk within the view distance is held and meshed. */
@@ -72,8 +73,13 @@ static void print_window(const Measure *measure, uint64_t elapsed_ns, const Mork
     } else {
         printf("gpu memory unknown; ");
     }
-    printf("view %" PRIu32 "/%" PRIu32 "/%" PRIu32 " chunks, %" PRIu32 " pages", world->view_distance_resident,
+    printf("view %" PRIu32 "/%" PRIu32 "/%" PRIu32 " chunks at open, %" PRIu32 "/%" PRIu32 "/%" PRIu32
+           " at close, %" PRIu32 " pages",
+           measure->open_resident, measure->open_meshed, measure->open_chunks, world->view_distance_resident,
            world->view_distance_meshed, world->view_distance_chunks, world->pages_live);
+    if (!view_whole(world)) {
+        printf("; not whole at close");
+    }
     if (measure->frames < measure->limits.least_frames) {
         printf("; short of %" PRIu32 " frames", measure->limits.least_frames);
     }
@@ -83,7 +89,7 @@ static void print_window(const Measure *measure, uint64_t elapsed_ns, const Mork
 
 bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view)
 {
-    if (measure->stage == MEASURE_OFF || measure->stage == MEASURE_CLOSED || measure->stage == MEASURE_OPENING) {
+    if (!measure_holds(measure) || measure->stage == MEASURE_OPENING) {
         return false;
     }
     uint64_t now = now_ns();
@@ -115,8 +121,8 @@ bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view
                    measure->limits.longest_ms, world->view_distance_resident, world->view_distance_meshed,
                    world->view_distance_chunks);
             fflush(stdout);
-            measure->stage = MEASURE_CLOSED;
-            return true;
+            measure->stage = MEASURE_UNOPENED;
+            return false;
         }
         return false;
     }
@@ -126,6 +132,9 @@ bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view
     }
     if (now - measure->since_ns >= (uint64_t)measure->limits.warmup_ms * NANOS_PER_MILLI) {
         measure->stage = MEASURE_OPENING;
+        measure->open_resident = world->view_distance_resident;
+        measure->open_meshed = world->view_distance_meshed;
+        measure->open_chunks = world->view_distance_chunks;
     }
     return false;
 }

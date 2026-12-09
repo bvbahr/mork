@@ -20,9 +20,9 @@ const MAX_FOG_METRES: f32 = WORLD_HEIGHT_METRES as f32;
 /// The camera's near plane, in metres: past a quarter of a voxel an eye that stands against a wall
 /// sees through it, and below a centimetre the depth buffer loses what lies near the fog's end.
 const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;
-/// The longest a measured window may wait to warm up, and may last at most, together, in
-/// milliseconds: the scripts that run a measured visit end it past this (scripts/frames.sh,
-/// `frames_window_guard_seconds`).
+/// The longest a measured viewpoint may hold the camera, in milliseconds: `longest_ms` for the view
+/// to be whole, the warm-up, and `longest_ms` for the window. The scripts that run a measured visit
+/// end it past this (scripts/frames.sh, `frames_window_guard_seconds`).
 pub const MAX_MEASURE_MS: u32 = 240_000;
 /// The fewest frames a measured window may count: below a hundred, a p99 is the window's slowest frame.
 const LEAST_MEASURED_FRAMES: u32 = 100;
@@ -137,7 +137,8 @@ pub struct ViewpointContent {
 /// The window a measured viewpoint's figures are read over: it opens once the camera is at the
 /// viewpoint, every chunk within the view distance is held and meshed, and `warmup_ms` have passed
 /// since, and closes after `window_ms` and `least_frames` frames, whichever is later; a window that
-/// reaches `longest_ms` short of its frames closes there, short. Its close ends the visit.
+/// reaches `longest_ms` short of its frames closes there, short. A view not whole within `longest_ms`
+/// of the camera's arrival closes it unopened. Its close ends the visit.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct MeasureContent {
@@ -210,7 +211,8 @@ impl Content for ViewContent {
                 }
                 between("measure.least_frames", measure.least_frames, LEAST_MEASURED_FRAMES, u32::MAX)?;
                 within("measure.window_ms", measure.window_ms, measure.longest_ms)?;
-                within("measure.longest_ms", measure.warmup_ms.saturating_add(measure.longest_ms), MAX_MEASURE_MS)?;
+                let held = measure.warmup_ms.saturating_add(measure.longest_ms.saturating_mul(2));
+                within("measure.warmup_ms plus twice measure.longest_ms", held, MAX_MEASURE_MS)?;
                 // The hold and the warm-up both start on arrival, the warm-up no earlier, so the
                 // viewpoint's shot, drawn when its hold ends, is never drawn inside the window.
                 within("hold_ms of a measured viewpoint", viewpoint.hold_ms, measure.warmup_ms)?;
@@ -341,18 +343,21 @@ mod tests {
             last["measure"] = measure;
             viewpoints(serde_json::json!([viewpoint([10.0, 0.0, 0.0]), last]))
         };
-        let measure = |warmup_ms: u32, window_ms: u32, least_frames: u32, longest_ms: u32| {
-            serde_json::json!({ "warmup_ms": warmup_ms, "window_ms": window_ms, "least_frames": least_frames, "longest_ms": longest_ms })
-        };
+        let measure = |warmup_ms: u32, window_ms: u32, least_frames: u32, longest_ms: u32| serde_json::json!({ "warmup_ms": warmup_ms, "window_ms": window_ms, "least_frames": least_frames, "longest_ms": longest_ms });
         assert!(measured(measure(3000, 20_000, 1200, 60_000)).is_ok());
         assert!(measured(measure(3000, 20_000, 99, 60_000)).is_err(), "too few frames for a p99");
         assert!(measured(measure(3000, 70_000, 1200, 60_000)).is_err(), "a window longer than its longest");
         assert!(measured(measure(3000, 20_000, 1200, MAX_MEASURE_MS)).is_err(), "past the scripts' guard");
+        assert!(measured(measure(0, 20_000, 1200, 118_500)).is_err(), "a hold past the warm-up");
+        assert!(measured(measure(3000, 20_000, 1200, 118_500)).is_ok(), "the wait, warm-up and window at the guard");
+        assert!(
+            measured(measure(3000, 20_000, 1200, 120_000)).is_err(),
+            "the wait for the view and the window, each up to longest_ms, past the guard with the warm-up"
+        );
         assert!(measured(measure(0, 20_000, 1200, 60_000)).is_err(), "a hold, and its shot, past the warm-up");
         let mut first = viewpoint([10.0, 0.0, 0.0]);
         first["measure"] = measure(3000, 20_000, 1200, 60_000);
-        let measured_first =
-            viewpoints(serde_json::json!([first, viewpoint([10.0, 0.0, 10.0])]));
+        let measured_first = viewpoints(serde_json::json!([first, viewpoint([10.0, 0.0, 10.0])]));
         assert!(measured_first.is_err(), "only the last viewpoint, which the camera stays on, is measured");
     }
 }

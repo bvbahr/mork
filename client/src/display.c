@@ -49,8 +49,20 @@ static unsigned char *property(Display *display, Window window, const char *name
     return value;
 }
 
+/* Whether an X request failed since it was last cleared, while note_x_error handles X's errors. */
+static bool x_failed;
+
+static int note_x_error(Display *display, XErrorEvent *error)
+{
+    (void)display;
+    (void)error;
+    x_failed = true;
+    return 0;
+}
+
 /* The window manager's name, by the EWMH check window it says it runs, into `out`: "none" when no
-   window manager says so, "unnamed" when one does and gives no name. */
+   window manager says so, or when the check window is gone or does not name itself, as one left by
+   a window manager that died; "unnamed" when one does and gives no name. */
 static void window_manager(Display *display, Window root, char out[NAME_CAPACITY])
 {
     snprintf(out, NAME_CAPACITY, "none");
@@ -61,8 +73,26 @@ static void window_manager(Display *display, Window root, char out[NAME_CAPACITY
     }
     Window manager = *(Window *)check;
     XFree(check);
+    /* X answers a request on a window that is gone with an error, which by default ends the client:
+       caught here instead, with every error of these requests in before the handler is put back. */
+    XSync(display, False);
+    int (*previous)(Display *, XErrorEvent *) = XSetErrorHandler(note_x_error);
+    x_failed = false;
+    unsigned char *own = property(display, manager, "_NET_SUPPORTING_WM_CHECK", XA_WINDOW, &items);
+    bool live = own != nullptr && *(Window *)own == manager;
+    if (own != nullptr) {
+        XFree(own);
+    }
     Atom utf8 = XInternAtom(display, "UTF8_STRING", True);
-    unsigned char *name = utf8 == None ? nullptr : property(display, manager, "_NET_WM_NAME", utf8, &items);
+    unsigned char *name = !live || utf8 == None ? nullptr : property(display, manager, "_NET_WM_NAME", utf8, &items);
+    XSync(display, False);
+    XSetErrorHandler(previous);
+    if (!live || x_failed) {
+        if (name != nullptr) {
+            XFree(name);
+        }
+        return;
+    }
     if (name == nullptr) {
         snprintf(out, NAME_CAPACITY, "unnamed");
         return;

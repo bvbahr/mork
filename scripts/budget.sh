@@ -128,8 +128,9 @@ budget_wait_said=300
 # run back until budget_quiet holds for other processes' share over the last budget_quiet_sample
 # seconds, and says that share (D-4DCUEZRCVRYPM5K4). On a measured run (budget_measured), a machine
 # whose governor fails budget_powersave would leave the run void whatever its load, so it is void at
-# once, without the wait; any other run records its governor and is not judged by it. Load that comes back once the run has started is judged on its exit. A host not quiet within
-# the longest wait leaves the run void, as one that went unquiet during it would be: the run did
+# once, without the wait; any other run records its governor and is not judged by it. Load that
+# comes back once the run has started is judged on its exit. A host not quiet within the longest
+# wait leaves the run void, as one that went unquiet during it would be: the run did
 # not count, and says so, rather than failing. The run holds its lock through the wait, so the
 # longest wait is the longest it may hold that lock without measuring.
 budget_wait_quiet() {

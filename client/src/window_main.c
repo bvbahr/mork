@@ -498,7 +498,8 @@ static void not_started_frame(void)
 
 /* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
    untimed frames, all over the same frames. The run's end prints none again, as the frames after
-   the window would blur them. */
+   the window would blur them. The GPU timer still runs, so the window's last few frames, whose
+   results are not in yet, count as neither timed nor untimed. */
 static void report_window(MorkCore *core)
 {
     actors_scene_report(&app.actors);
@@ -520,10 +521,11 @@ static void frame(void)
        for the screen inside whichever call first needs the GPU, and that wait is no system's. */
     MorkCore *core = app.host.core;
     uint64_t start = now_ns();
-    /* A window opens before the frame counts anything, so that it holds whole frames. */
-    measure_frame_begin(&app.measure, core, start);
+    /* A window opens before the frame counts anything, so that it holds whole frames, and leaves
+       out its first frame's interval, which runs from a frame outside it. */
+    bool opened = measure_frame_begin(&app.measure, core, start);
     CpuScope whole = cpu_scope_begin();
-    if (app.frames > 0) {
+    if (app.frames > 0 && !opened) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
     }
     if (app.frames == 1) {
@@ -620,7 +622,8 @@ static void cleanup(void)
     bool not_started = app.host.core == nullptr;
     bool failed = not_started || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
                || app.core_failed || app.actors_failed || app.world_failed || app.ui_failed;
-    /* Shut down first, so that the frames whose results were never read count as untimed. */
+    /* Shut down first, so that the frames whose results were never read count as untimed. A window
+       that closed printed the figures it covers (report_window); any other run prints the whole run's. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);

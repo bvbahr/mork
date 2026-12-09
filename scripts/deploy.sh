@@ -85,7 +85,9 @@ locked() {
     bound=""
     [ -z "${3:-}" ] || bound=" -w $3"
     waiting=$(quote "deploy: waiting for a measured run on $host to let go of $remote_lock")
-    printf '%s' "{ flock $mode -n $lock true || echo $waiting >&2; } && flock $mode$bound $lock sh -c $(quote "$2")"
+    # The try says waiting only when the lock is taken (its exit 75); any other failure is the
+    # second flock's to report.
+    printf '%s' "{ flock $mode -n -E 75 $lock true || [ \$? -ne 75 ] || echo $waiting >&2; } && flock $mode$bound $lock sh -c $(quote "$2")"
 }
 
 # The lock as the run there names it, MORK_MEASURE_LOCK: absolute, as the run reads it from its own
@@ -95,7 +97,8 @@ case "$remote_lock" in
     *) run_lock="\"\$HOME\"/$lock" ;;
 esac
 # What deploy passes on from here to the run there, when it is set: a trial's rung, MORK_TRIAL_PLAYERS
-# for the players scenario (world.sh).
+# for the players scenario (world.sh). It is the caller's, and changes from one deploy to the next,
+# where MORK_DEPLOY_ENV is the host's standing config for the target, so the two are kept apart.
 forwarded=""
 [ -z "${MORK_TRIAL_PLAYERS:-}" ] || forwarded=" $(quote "MORK_TRIAL_PLAYERS=$MORK_TRIAL_PLAYERS")"
 
