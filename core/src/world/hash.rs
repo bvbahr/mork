@@ -1,5 +1,6 @@
-//! The chunk hash, written out so no digest depends on std or the platform (D-276Z5EFVMZJ73CIW):
-//! the server and every client must get the same value for the same blocks.
+//! FNV-1a, written out so no digest depends on std or the platform (D-276Z5EFVMZJ73CIW): the
+//! server and every client must get the same value for the same blocks, and every build the same
+//! digest for the same source.
 
 use super::block::MorkBlockId;
 
@@ -9,6 +10,28 @@ const PRIME: u64 = 0x0000_0100_0000_01b3;
 /// One byte of FNV-1a folded into `hash`; every digest the two ends compare is built from it.
 pub const fn fnv1a_step(hash: u64, byte: u8) -> u64 {
     (hash ^ byte as u64).wrapping_mul(PRIME)
+}
+
+/// The digest of the source that defines what an identity names, folded by the compiler, so that
+/// nobody assigns it and no two branches can pick the same one (L-QX5IJODVWULNBLJC): FNV-1a over
+/// `texts`, each followed by a NUL, without their carriage returns, so a checkout that ends its
+/// lines with CR LF builds the digest of one that ends them with LF.
+pub const fn source_digest(texts: &[&[u8]]) -> u64 {
+    let mut hash = OFFSET_BASIS;
+    let mut text = 0;
+    while text < texts.len() {
+        let bytes = texts[text];
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] != b'\r' {
+                hash = fnv1a_step(hash, bytes[at]);
+            }
+            at += 1;
+        }
+        hash = fnv1a_step(hash, 0);
+        text += 1;
+    }
+    hash
 }
 
 /// FNV-1a over the blocks as little-endian `u16`s, whatever width a store keeps them in.
