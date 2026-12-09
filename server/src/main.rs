@@ -67,6 +67,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
     let content = ServerContent::load(&folder).map_err(|error| error.to_string())?;
     let world = WorldContent::load(&folder).map_err(|error| error.to_string())?;
     let actors = ActorsContent::load(&folder).map_err(|error| error.to_string())?;
+    actors.validate_against_tick(content.tick_hz).map_err(|why| format!("{}: {why}", folder.display()))?;
     let announcement = MorkAnnouncement::of_this_build(&folder).map_err(|error| error.to_string())?;
     let listen = option(args, "--listen")?.unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], content.port)));
     let latency = Duration::from_millis(option(args, "--link-latency-ms")?.unwrap_or(0));

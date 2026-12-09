@@ -10,16 +10,22 @@ pub const MORK_MAX_VIEWPOINTS: usize = 8;
 /// The field a viewpoint's name sits in, its NUL included; the name also names the viewpoint's
 /// shot file.
 pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
-/// The vertical fields of view content may ask for, in degrees: past these a picture is a slit or
-/// a fisheye.
-const FOV_Y_DEGREES: std::ops::RangeInclusive<f32> = 20.0..=120.0;
+/// The narrowest vertical field of view content may ask for, in degrees: below it a picture is a
+/// slit.
+const MIN_FOV_Y_DEGREES: f32 = 20.0;
+/// The widest vertical field of view content may ask for, in degrees: past it a picture is a
+/// fisheye.
+const MAX_FOV_Y_DEGREES: f32 = 120.0;
 /// The farthest fog may reach, in metres: no view distance reaches farther, so a fog past it hides
 /// nothing.
 #[expect(clippy::cast_precision_loss, reason = "the view distance's metres are exact in an f32")]
 const MAX_FOG_METRES: f32 = WORLD_HEIGHT_METRES as f32;
-/// The camera's near plane, in metres: past a quarter of a voxel an eye that stands against a wall
-/// sees through it, and below a centimetre the depth buffer loses what lies near the fog's end.
-const NEAR_METRES: std::ops::RangeInclusive<f32> = 0.01..=0.125;
+/// The nearest the camera's near plane may be, in metres: below a centimetre the depth buffer loses
+/// what lies near the fog's end.
+const MIN_NEAR_METRES: f32 = 0.01;
+/// The farthest the camera's near plane may be, in metres: past a quarter of a voxel an eye that
+/// stands against a wall sees through it.
+const MAX_NEAR_METRES: f32 = 0.125;
 /// The longest a measured viewpoint may hold the camera, in milliseconds: `longest_ms` for the view
 /// to be whole, the warm-up, and `longest_ms` for the window. The scripts that run a measured visit
 /// end it past this (scripts/frames.sh, `frames_window_guard_seconds`).
@@ -155,7 +161,7 @@ impl Content for ViewContent {
     fn validate(&self) -> Result<(), String> {
         within("render.width", self.render.width, MAX_WINDOW_EDGE)?;
         within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
-        between("fov_y_degrees", self.fov_y_degrees, *FOV_Y_DEGREES.start(), *FOV_Y_DEGREES.end())?;
+        between("fov_y_degrees", self.fov_y_degrees, MIN_FOV_Y_DEGREES, MAX_FOV_Y_DEGREES)?;
         between("sky.level", u32::from(self.sky.level), 0, u32::from(MAX_LIGHT))?;
         let fog = self.fog;
         if !(0.0 <= fog.start_m && fog.start_m < fog.end_m && fog.end_m <= MAX_FOG_METRES) {
@@ -164,7 +170,7 @@ impl Content for ViewContent {
                 fog.start_m, fog.end_m
             ));
         }
-        between("camera.near_m", self.camera.near_m, *NEAR_METRES.start(), *NEAR_METRES.end())?;
+        between("camera.near_m", self.camera.near_m, MIN_NEAR_METRES, MAX_NEAR_METRES)?;
         if self.sky.sun_direction().is_none() {
             return Err(format!("sky.sun {:?} is not a direction", self.sky.sun));
         }
@@ -187,12 +193,7 @@ impl Content for ViewContent {
         between("actor_light.sky_below", actor.sky_below, 0.0, 1.0)?;
         between("actor_light.sky_above", actor.sky_above, 0.0, 1.0)?;
         let viewpoints = &self.camera.viewpoints;
-        if !(1..=MORK_MAX_VIEWPOINTS).contains(&viewpoints.len()) {
-            return Err(format!(
-                "camera.viewpoints holds {} viewpoints, outside 1..={MORK_MAX_VIEWPOINTS}",
-                viewpoints.len()
-            ));
-        }
+        between("camera.viewpoints", viewpoints.len(), 1, MORK_MAX_VIEWPOINTS)?;
         let mut aims = Vec::with_capacity(viewpoints.len());
         for (at, viewpoint) in viewpoints.iter().enumerate() {
             if let Some(measure) = viewpoint.measure {
@@ -302,6 +303,8 @@ mod tests {
             "nearly straight up"
         );
         assert!(viewpoints(serde_json::json!([viewpoint([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])])).is_err(), "no aim");
+        let none = format!("camera.viewpoints 0 is outside 1..={MORK_MAX_VIEWPOINTS}");
+        assert_eq!(viewpoints(serde_json::json!([])).map(|_| ()), Err(none));
         let level = |x: f64| viewpoint([0.0, 10.0, 0.0], [x, 0.0, 10.0]);
         assert!(viewpoints(serde_json::json!([level(-10.0), level(10.0)])).is_ok());
         let turning = viewpoints(serde_json::json!([

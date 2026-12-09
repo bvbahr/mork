@@ -92,5 +92,9 @@ mod tests {
         let empty =
             format!("the text for server_full is not 1..{MORK_TEXT_BYTES} bytes of text without control characters");
         assert_eq!(full.validate(), Err(empty));
+        let keyed: serde_json::Map<String, serde_json::Value> =
+            Decline::all().into_iter().map(|decline| (full.named_text(decline).0.to_owned(), "x".into())).collect();
+        let parsed = DeclineContent::parse(&serde_json::Value::Object(keyed).to_string());
+        assert!(parsed.is_ok(), "each name is its key in declines.json: {parsed:?}");
     }
 }

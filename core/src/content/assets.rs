@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, PeerShared};
+use super::{Content, PeerShared, between};
 use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS};
 use crate::identity::{Identified, IdentityHasher};
 
@@ -23,12 +23,8 @@ impl Content for AssetsContent {
         if self.release.is_empty() {
             return Err("release is empty".to_owned());
         }
-        if self.asset_packs.len() > MORK_MAX_ASSET_PACKS {
-            return Err(format!(
-                "{} asset packs are more than the {MORK_MAX_ASSET_PACKS} an announcement carries",
-                self.asset_packs.len()
-            ));
-        }
+        // No more than an announcement carries.
+        between("asset_packs", self.asset_packs.len(), 0, MORK_MAX_ASSET_PACKS)?;
         self.asset_packs.iter().map(String::as_str).try_for_each(validate_asset_pack_name)
     }
 }
@@ -75,5 +71,8 @@ mod tests {
         assert!(named(&[""]).is_err_and(|why| why.starts_with("asset pack ''")));
         let long = "a".repeat(MORK_ASSET_PACK_NAME_BYTES);
         assert!(named(&[&long]).is_err_and(|why| why.contains(&long)));
+        let many = vec!["p"; MORK_MAX_ASSET_PACKS + 1];
+        let past = MORK_MAX_ASSET_PACKS + 1;
+        assert_eq!(named(&many), Err(format!("asset_packs {past} is outside 0..={MORK_MAX_ASSET_PACKS}")));
     }
 }

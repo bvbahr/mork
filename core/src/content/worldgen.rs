@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{BlocksContent, Content, ContentError, PeerShared, validate_entry_key};
+use super::{BlocksContent, Content, ContentError, PeerShared, between, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MorkBlockTable};
 use crate::world::worldgen::{MORK_MAX_WALLS, MorkShape, MorkWorldgen};
@@ -71,12 +71,7 @@ impl Content for WorldgenContent {
         for (role, name) in self.roles.single() {
             validate_entry_key(&format!("worldgen role {role}'s block"), name)?;
         }
-        if !(1..=MORK_MAX_WALLS).contains(&self.roles.walls.len()) {
-            return Err(format!(
-                "worldgen role walls lists {} blocks, not 1..={MORK_MAX_WALLS}",
-                self.roles.walls.len()
-            ));
-        }
+        between("roles.walls", self.roles.walls.len(), 1, MORK_MAX_WALLS)?;
         self.roles.walls.iter().try_for_each(|name| validate_entry_key("worldgen role walls' block", name))?;
         self.shape.validate().map_err(|why| format!("shape.{why}"))
     }
@@ -141,8 +136,10 @@ mod tests {
         unqualified.roles.rock = "stone".to_owned();
         assert!(unqualified.validate().is_err());
         for walls in [vec![], vec![base.roles.slab.clone(); MORK_MAX_WALLS + 1]] {
+            let count = walls.len();
             let roles = RolesContent { walls, ..base.roles.clone() };
-            assert!(WorldgenContent { roles, ..base.clone() }.validate().is_err());
+            let outside = format!("roles.walls {count} is outside 1..={MORK_MAX_WALLS}");
+            assert_eq!(WorldgenContent { roles, ..base.clone() }.validate(), Err(outside));
         }
         let low = WorldgenContent { shape: MorkShape { storey: 6, ..base.shape }, ..base.clone() };
         assert_eq!(
