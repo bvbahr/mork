@@ -20,6 +20,8 @@
 #   MORK_DEPLOY_ENV     NAME=value words set for the run there, for what the target's own session
 #                       would provide: MORK_DISPLAY=:0 draws a shot on its X display, DRI_PRIME=1
 #                       picks its discrete GPU
+# The run there is told the lock it holds as MORK_MEASURE_LOCK, so that it knows itself measured
+# (budget.sh), and is given a trial's rung variables set here (forwarded, below).
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
@@ -59,13 +61,15 @@ quote() {
 }
 
 # locked <shared|exclusive> <command> [seconds]: the command line, for the target's shell, that runs
-# the command under the target's measurement lock, held on a descriptor that the command and
-# everything it starts inherit, so the lock is let go once nothing of it is left. The run holds it
+# the command under the target's measurement lock, by flock(1)'s command form: the flock stays the
+# command's parent while it runs, so the run finds the lock among its ancestors' (budget.sh's
+# budget_lock_held) and counts as measured, and the descriptor it holds the lock on is inherited by
+# everything the command starts, so the lock is let go once nothing of it is left. The run holds it
 # exclusively; what deploy does there besides, shipping the bundle, bringing the logs back and
 # removing them, holds it shared, as a build here does, so that it waits for another's measured run
 # rather than load the machine under it. Given seconds, it waits no longer than that and fails. The
 # path is taken from the target's home. Waiting is said on stderr, as the output of some of these
-# is a stream of files.
+# is a stream of files; the try that finds the lock taken takes nothing and holds nothing.
 lock=$(quote "$remote_lock")
 locked() {
     case $1 in
@@ -81,8 +85,19 @@ locked() {
     bound=""
     [ -z "${3:-}" ] || bound=" -w $3"
     waiting=$(quote "deploy: waiting for a measured run on $host to let go of $remote_lock")
-    printf '%s' "exec 9>> $lock && { flock $mode -n 9 || { echo $waiting >&2; flock $mode$bound 9; }; } && $2"
+    printf '%s' "{ flock $mode -n $lock true || echo $waiting >&2; } && flock $mode$bound $lock sh -c $(quote "$2")"
 }
+
+# The lock as the run there names it, MORK_MEASURE_LOCK: absolute, as the run reads it from its own
+# folder, and the target's home is the target shell's to say.
+case "$remote_lock" in
+    /*) run_lock=$lock ;;
+    *) run_lock="\"\$HOME\"/$lock" ;;
+esac
+# What deploy passes on from here to the run there, when it is set: a trial's rung, MORK_TRIAL_PLAYERS
+# for the players scenario (world.sh).
+forwarded=""
+[ -z "${MORK_TRIAL_PLAYERS:-}" ] || forwarded=" $(quote "MORK_TRIAL_PLAYERS=$MORK_TRIAL_PLAYERS")"
 
 # remote <command>: runs a command line, built here and quoted, in the target's shell. It never
 # asks for a password and reads nothing from here. The one that streams the bundle up is separate.
@@ -135,7 +150,7 @@ mkdir -p -- "$logs"
 # The pseudo-terminal adds carriage returns, and the pipe hides the run's own exit status.
 {
     code=0
-    remote_run "$(locked exclusive "cd $folder && env $run_env scripts/bundle-run.sh $(quote "$run" "$@")")" || code=$?
+    remote_run "$(locked exclusive "cd $folder && env $run_env$forwarded MORK_MEASURE_LOCK=$run_lock scripts/bundle-run.sh $(quote "$run" "$@")")" || code=$?
     echo "$code" > "$logs/status"
 } | tr -d '\r' | tee "$logs/console.log"
 status=$(cat "$logs/status")

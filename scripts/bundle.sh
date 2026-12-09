@@ -27,9 +27,15 @@ cp -R "$(content_dir base)" "$bundle/content"
 # Unpacked here, as the target has no toolchain to unpack them with.
 [ -f "$assets_dir/.unpacked" ] || { echo "bundle: no unpacked assets in $assets_dir; mise run test unpacks them" >&2; exit 1; }
 cp -R "$assets_dir" "$bundle/out/assets"
-for script in env.sh stamp.sh bench.sh frames.sh frame.sh frame-unsynced.sh play.sh crowd.sh doll-close.sh pitch.sh dig.sh ui-screen.sh client-test.sh world.sh bundle-run.sh; do
+for script in env.sh stamp.sh budget.sh bench.sh frames.sh frame.sh frame-unsynced.sh play.sh crowd.sh doll-close.sh pitch.sh dig.sh ui-screen.sh client-test.sh world.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
+# The void rule's limits, whose one home is mise.toml, as this build has them: bundle-run.sh exports
+# them, so a run on a machine without mise judges by the same (budget.sh).
+{
+    echo "TEST_OTHERS_PERCENT=${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml}"
+    echo "TEST_QUIET_WAIT_SECONDS=${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml}"
+} > "$bundle/measure.env"
 
 {
     echo "$identity"

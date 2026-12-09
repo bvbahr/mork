@@ -19,6 +19,12 @@ esac
 MORK_OUT=$here/out
 export MORK_OUT
 unset CARGO_TARGET_DIR
+# The void rule's limits as the bundle was built with them (bundle.sh writes them from mise.toml), so
+# that a run here judges by them as a checkout's run does (budget.sh).
+set -a
+# shellcheck source=/dev/null # written by bundle.sh
+. "$here/measure.env"
+set +a
 # The crash scenario must not leave a core file on the machine.
 # shellcheck disable=SC3045 # every sh that has run it, dash included, knows -c
 ulimit -c 0
@@ -44,7 +50,7 @@ case "$run" in
     ui-screen) script=ui-screen.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
     client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
-    world) no_arguments "$@"; script=world.sh ;;
+    world) script=world.sh ;;
 esac
 
 # kill_tree <pid>: the process and everything below it, children first. The scripts start their
