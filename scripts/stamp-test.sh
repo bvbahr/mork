@@ -9,7 +9,8 @@
 # judgement as the run got (budget_stamp_end); that a run that measures is judged void by the same
 # rules, the governor's on a measured run only (budget_run_verdict), and a frame run before its
 # client's failure or its frames' gates (frames_judge), while evidence, which measures nothing
-# (budget_run_measures), is neither waited for nor judged void; and that a run waits for a quiet
+# (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
+# drawing measurement with no display must ask for by name (display_needed); and that a run waits for a quiet
 # host (budget_wait_quiet), and is void when none comes within its longest wait or, measured, its
 # governor is not powersave, that a measured run takes the lock itself, waits without it and judges
 # the load again under it, and that a run that measures does not wait again once it holds the lock
@@ -563,9 +564,39 @@ measures no doll-close "" 1
 measures yes bench "" ""
 measures yes bench "" 1
 measures yes world "" 1
-measures yes shot "" 1
+measures yes shot :0 ""
+measures no shot "" 1
 measures no client-test "" ""
 measures unknown frames :0 ""
+
+# A drawing measurement with no display and no software run asked for is refused (display_needed),
+# exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.
+# needs_display <refused|drawn> <what> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+needs_display() {
+    case $1 in
+        refused) want=2 ;;
+        drawn) want=0 ;;
+    esac
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 sh -euc '. "$1/scripts/env.sh"; display_needed "$2"' \
+        "$here/scripts/needs-display" "$here" "$2" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] \
+        || { echo "stamp-test: $2 (display '$3', software '$4') exited $status, not $want ($1)" >&2; failed=1; }
+    [ "$1" = drawn ] || grep -qxF "$2 measures the GPU: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" "$work/out" \
+        || { echo "stamp-test: $2 was refused without saying how to run it:" >&2; cat "$work/out" >&2; failed=1; }
+}
+needs_display refused frame "" ""
+needs_display drawn frame :0 ""
+needs_display drawn frame "" 1
+status=0
+MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_OUT=$work/play-out "$here/scripts/play.sh" "$work/play-out/shot.png" \
+    > "$work/out" 2>&1 || status=$?
+if ! { [ "$status" -eq 2 ] && grep -q "^shot measures the GPU" "$work/out" && [ ! -e "$work/play-out" ]; }; then
+    echo "stamp-test: a shot with no display was not refused before it began (exit $status):" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
 # its governor. Over short samples: a limit no share exceeds lets it start at once, and one every

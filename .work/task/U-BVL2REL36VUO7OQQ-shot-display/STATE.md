@@ -37,7 +37,7 @@ shot without MORK_DISPLAY draws under a virtual X server (play.sh), a software r
 
 
 ## Next
-Add the shared display check to env.sh, call it from frames.sh, ui-screen.sh and play.sh, put shot in the drawn list, add the stamp-test cases, then CI.
+CI on the branch; then the lead's review
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,3 +53,4 @@ Add the shared display check to env.sh, call it from frames.sh, ui-screen.sh and
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 display_needed in env.sh: frames.sh, ui-screen.sh and play.sh's shot refuse through it; shot in bundle-run.sh's drawn list; stamp-test cases (local run green; reverting the drawn entry or play.sh's refusal fails them)

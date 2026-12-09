@@ -11,10 +11,7 @@ set -eu
 . "$(dirname "$0")/frames.sh"
 frames=${1:-$frames_standing_ticks}
 
-if [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ]; then
-    echo "ui-screen measures a drawing client: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
-    exit 2
-fi
+display_needed ui-screen
 [ -f "$assets_dir/.unpacked" ] || { echo "ui-screen: no unpacked assets in $assets_dir" >&2; exit 1; }
 mkdir -p "$run_dir"
 cd "$here"

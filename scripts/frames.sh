@@ -15,8 +15,9 @@
 # would leave far behind.
 #
 # A run on a real display needs MORK_DISPLAY; a run without one falls back to a software renderer,
-# which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it, and
-# its stamp says so. A software renderer on a real display is refused too.
+# which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it
+# (env.sh's display_needed), and its stamp says so. A software renderer on a real display is refused
+# too.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
 # bundle-run.sh names, not drawn in software. The void rule holds such a run (budget.sh,
@@ -127,10 +128,7 @@ frames_held() {
 frames_run() {
     frames_name=$1 frames_set=$2 frames_ticks=$3 frames_sync=$4
     shift 4
-    if [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ]; then
-        echo "$frames_name measures the GPU: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
-        exit 2
-    fi
+    display_needed "$frames_name"
     frames_content=$(content_dir "$frames_set") || exit 1
     case "$frames_ticks" in
         window) frames_guard=$((frames_guard_base_seconds + frames_window_guard_seconds)) ;;
