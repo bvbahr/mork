@@ -5,7 +5,9 @@
 # the session under the player, whose keys would then move no one. It sees from the player's eyes
 # once the player is in the world, with no key pressed, not from the content's camera path, which
 # scenarios fly (window-smoke.sh). Nobody quits here: once the client is playable it is held past
-# the time its ticks take, checked, and ended.
+# the time its ticks take, checked, and ended. Whether a run is for play is whether --ticks was
+# given, not its value: a run given --ticks 0, which leaves the count to the content, is a
+# scenario's, and is checked first.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
@@ -31,8 +33,9 @@ if [ "$status" -ne 2 ] || ! grep -q '^--viewpoint-shots needs --shot or --ticks'
     exit 1
 fi
 
-server_start "$run_dir/window-play-server.log" 60
-log=$run_dir/window-play-client.log
+# Two sessions: the scenario given --ticks 0, then the played client.
+server_start "$run_dir/window-play-server.log" 150 base 2
+log=""
 client_pid=""
 trap 'kill "$server_pid" 2> /dev/null || true; [ -z "$client_pid" ] || pkill -P "$client_pid" 2> /dev/null || true' EXIT
 fail() {
@@ -40,8 +43,44 @@ fail() {
     cat "$log" >&2
     exit 1
 }
+# client_end: ends the client started last, which does not quit by itself. The pid is the subshell's
+# that runs window_client: the signal goes to the timeout running the client, which passes it on,
+# and window_client then stops its virtual X server.
+client_end() {
+    pkill -TERM -x -P "$client_pid" timeout
+    wait "$client_pid" 2> /dev/null || true
+    client_pid=""
+}
+
+# --ticks 0 with viewpoint shots and no --shot: accepted, it hears the content's ticks, leaves, and
+# flies the viewpoints without the player's eyes. Given no --shot it stays open after, and is ended.
+log=$run_dir/window-play-ticks-0-client.log
+viewpoints=$run_dir/window-play-ticks-0-viewpoints
+rm -rf -- "$viewpoints"
+mkdir -p "$viewpoints"
 : > "$log"
 # The later --assets is the one the client takes, over the unpacked packs window_client names.
+MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 0 --viewpoint-shots "$viewpoints" \
+    --content "$short_view_distance" --assets "$run_dir/no-assets" "$address" &
+client_pid=$!
+for _ in $(seq 600); do
+    grep -q '^shot: viewpoint .*, session ended$' "$log" && break
+    kill -0 "$client_pid" 2> /dev/null || break
+    sleep 0.1
+done
+grep -q '^shot: viewpoint .*, session ended$' "$log" || fail "the client given --ticks 0 shot no viewpoint after its session"
+heard=$(sed -n 's/^heard \([0-9]*\) ticks, up to server tick .*/\1/p' "$log")
+[ -n "$heard" ] && [ "$heard" -ge "$ticks" ] || fail "the client given --ticks 0 did not hear the content's $ticks ticks"
+if grep -q "^camera: the player's eyes" "$log"; then
+    fail "the camera of the client given --ticks 0 went to the player's eyes"
+fi
+if grep -q '^FAIL: ' "$log"; then
+    fail "the visit of the client given --ticks 0 failed"
+fi
+client_end
+
+log=$run_dir/window-play-client.log
+: > "$log"
 MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --content "$short_view_distance" \
     --assets "$run_dir/no-assets" "$address" &
 client_pid=$!
@@ -61,9 +100,5 @@ if grep -q '^FAIL: ' "$log"; then
     fail "the played client's visit failed"
 fi
 grep -q "^camera: the player's eyes" "$log" || fail "the played client's camera did not go to the player's eyes"
-# The pid is the subshell's that runs window_client: the signal goes to the timeout running the
-# client, which passes it on, and window_client then stops its virtual X server.
-pkill -TERM -x -P "$client_pid" timeout
-wait "$client_pid" 2> /dev/null || true
-client_pid=""
-echo "ok: the played window client stayed in the world, in the player's eyes, playable after $playable, held $hold_seconds s"
+client_end
+echo "ok: the window client given --ticks 0 flew the viewpoints; the played one stayed in the world, in the player's eyes, playable after $playable, held $hold_seconds s"
