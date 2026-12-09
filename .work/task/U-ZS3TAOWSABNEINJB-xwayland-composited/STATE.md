@@ -45,6 +45,7 @@ CI on the branch; then review and merge by the lead.
 - Test: the display subject of the client's one `unit-test` binary (client/src/unit_test_main.c, unit_test.h; the checks in client/src/display_line_test.c), built in every variant by scripts/build.sh (unit_sources, with display_line_sources compiled once and linked into both client-window and unit-test) and run by scripts/unit-test.sh as steps "unit linux", "unit asan" and, under MORK_WINE, "unit windows". It checks the line for a bare X server, a compositing manager, and Xwayland with and without a selection owner. Locally (gcc, ASan+UBSan, -fanalyzer): `unit-test: 4 checks, 0 failed`; with the old rule (selection alone) the Xwayland-without-owner case fails: `display: xwayland, compositor off, …`.
 - slice/limits DESIGN.md's "What is recorded about the display" paragraph now says what the code does: the `display:` line from display.c, Xwayland by its extension and not the environment, Xwayland always composited, the screen's `_NET_WM_CM_S<n>` otherwise. It also no longer names `XDG_SESSION_TYPE`/`WAYLAND_DISPLAY` or window_main.c as the detector, which the code never did.
 - CI green on the first test shape (a separate display-test): run 48232896130 on f02b45ee; superseded by the unit-test shape after review.
+- CI green on the unit-test shape: run 48234711606 on 435696d7 (linux 10m3s, windows 2m40s, which builds unit-test.exe); 'unit linux' and 'unit asan' each 'unit-test: 4 checks, 0 failed'
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
