@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MXTSFWNDMKIC4E7Y
 owner:
   - BR
@@ -103,18 +103,18 @@ Report the review's changes to the lead (CI green); integration is the lead's.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-2SMYAVH65PNJUJ37 per DESIGN "Proposed amendments" (task 1 part): "Whether a file is shared
+- [x] decision: amend D-2SMYAVH65PNJUJ37 per DESIGN "Proposed amendments" (task 1 part): "Whether a file is shared
   is its `Content::Kind`, `SharedFile` (`Identified`) or `LocalFile` (`Local`), exactly one, which the compiler
   holds: either kind is only of a type that is a field of that kind's load (`InLoad`), `SharedContent` or a
   peer's load. Whether a shared file is structural is the `Structural` trait. Shared files are parsed, loaded
   and identified only through the one load (`SharedContent`)." Ref `core/src/identity.rs#Identified` →
   `core/src/content/mod.rs#Identified`; add `core/src/content/mod.rs#Content`.
-- [ ] decision: amend D-SVTMN53MHEW7BS6X (task 1 part): "Its source test
+- [x] decision: amend D-SVTMN53MHEW7BS6X (task 1 part): "Its source test
   (`the_structural_sources_are_this_file_the_hash_and_every_structural_feed`) reads the core's files as Rust
   (`mork_test_support::sources::agree`) and requires `STRUCTURAL_SOURCES` to be exactly `identity.rs`,
   `world/hash.rs` and every file with an `impl Structural` in compiled code. `identity.rs` feeds
   `SharedContent` whole; `dolls.rs` is not a structural source (not `Structural`)."
-- [ ] decision: amend D-4Y4EBIKXBMFBDA77: in Decision, "the files listed once in PROTOCOL_SOURCES
+- [x] decision: amend D-4Y4EBIKXBMFBDA77: in Decision, "the files listed once in PROTOCOL_SOURCES
   (core/src/protocol.rs, world/codec.rs, world/hash.rs, world/sky.rs)" becomes "the files listed once in
   PROTOCOL_SOURCES: the layout's (core/src/protocol.rs, world/codec.rs, world/hash.rs, world/sky.rs), the one
   load of the shared content (content/shared.rs) and its identity (identity.rs), and every shared file's schema
@@ -125,28 +125,28 @@ Report the review's changes to the lead (CI green); integration is the lead's.
   "judged outside the protocol sources". Add a Consequence: "A change to a shared content type's file, even one
   that tunes nothing, moves the digest, so two builds that would read the shared payload otherwise decline each
   other at the hello (D-HH3NYQT5LVTDT3SP)." Add ref `core/src/content/shared.rs#SharedContent`.
-- [ ] process: for the lead on integration: refresh slice/cache's STATE.md present-tense account: Scope line 28
+- [x] process: for the lead on integration: refresh slice/cache's STATE.md present-tense account: Scope line 28
   ("Peer-shared files are `blocks.json`, `worldgen.json`, `actors.json` and `assets.json` (`type Scope =
   PeerShared`) ...") and the Problem paragraph's "a new PeerShared file compiles without Identified" now read:
   shared files are the five `SharedFile`s (dolls.json included), loaded and identified through
   `SharedContent`; `MorkContentIdentity::of(&SharedContent)` and `MorkAnnouncement::of_this_build(&SharedContent)`
   take the one load; `tools/content`'s validate is `validate_folder`.
-- [ ] decision: amend D-BRIC4XEFD4VCJ7SO: `dolls.json` is peer-shared tunable content; "Doll selection may be Local
+- [x] decision: amend D-BRIC4XEFD4VCJ7SO: `dolls.json` is peer-shared tunable content; "Doll selection may be Local
   only while it is client-only presentation" ends; ref `core/src/content/mod.rs#Local` →
   `core/src/content/shared.rs#SharedContent`.
-- [ ] decision: amend D-KRHM3ETE3FE6CWUA: fetch and load resolve through `Manifest::kinds(&SharedContent)`, which
+- [x] decision: amend D-KRHM3ETE3FE6CWUA: fetch and load resolve through `Manifest::kinds(&SharedContent)`, which
   judges doll coverage for both; `Manifest::resolve` no longer checks the listed packs (the one load's
   `ActorsContent::validate_against_assets` does).
-- [ ] decision: amend D-HH3NYQT5LVTDT3SP (task 1 part): the protocol digest covers the shared files' schema
+- [x] decision: amend D-HH3NYQT5LVTDT3SP (task 1 part): the protocol digest covers the shared files' schema
   (`PROTOCOL_SOURCES` gains `content/shared.rs`, `identity.rs` and `content/{actors,assets,blocks,dolls,worldgen}.rs`),
   so schema skew is a `ProtocolDigest` decline.
-- [ ] process: PLAN step 1 placed `ServerLocal`, `ClientLocal` and `validate_folder` in `shared.rs`; they are in
+- [x] process: PLAN step 1 placed `ServerLocal`, `ClientLocal` and `validate_folder` in `shared.rs`; they are in
   `core/src/content/local.rs`, as `shared.rs` is a protocol source and the local loads are not protocol (Context).
-- [ ] learning: perf (task/one-load, measured): reading the shared content through one payload left the client's
+- [x] learning: perf (task/one-load, measured): reading the shared content through one payload left the client's
   start-up content marks unchanged within spread on the reference machine (content-footprint 13.2-14.6 ms before,
   13.1-13.7 ms after; content-load 10.2-10.4 ms before, 10.3-10.5 ms after; two interleaved frame runs a side).
   The server's start was not measured: the frame run prints no mark for it.
-- [ ] process: the suite gains a "rust doc tests" step (`cargo test --doc --workspace`), since nextest runs no doc
+- [x] process: the suite gains a "rust doc tests" step (`cargo test --doc --workspace`), since nextest runs no doc
   tests; its only cases are `Content`'s three `compile_fail` fixtures.
 
 ## Log
@@ -162,3 +162,5 @@ Report the review's changes to the lead (CI green); integration is the lead's.
   sources check takes `Identified` and `Structural` with a split-feed fixture, the both-kinds fixture isolated,
   no error-code claim
 - 2026-12-09 CI run 48327879886 at 182f88ea green: linux 7m28s, windows 4m7s
+- 2026-12-09 harvest: six decisions amended (D-2SMYAVH65PNJUJ37, D-SVTMN53MHEW7BS6X, D-4Y4EBIKXBMFBDA77, D-BRIC4XEFD4VCJ7SO, D-KRHM3ETE3FE6CWUA, D-HH3NYQT5LVTDT3SP); the doc-test step recorded in D-LBWFFPODJ6TRMWGB (AGENTS.md's Drive test line lists no suite parts); L-VBYPOHYOLHBIRE2H; slice/cache's STATE.md and DESIGN.md in the code's terms, its DESIGN part 1 noting the placement of the local loads in local.rs (PLAN step 1 said shared.rs)
+- 2026-12-09 phase execute → finalize

@@ -13,7 +13,9 @@ Four things on main fall short of what the decisions say.
    `type Scope = PeerShared` file compiles without `Identified`, and nothing makes anyone feed it. Each reader loads
    the files again on its own: the server loads `WorldContent`, `ActorsContent` and then `of_this_build`, which
    loads blocks and actors a second time (`server/src/main.rs#options`); the client does the same in
-   `MorkSettings::load` and again in `Actors::load_content`.
+   `MorkSettings::load` and again in `Actors::load_content`. Settled by task 1 (one-load): the five shared files are
+   `SharedFile`s, loaded and identified only through `SharedContent`, and each local file a `LocalFile` of a peer's
+   load.
 2. **Cross-file rules live where the compiler sees them, and doll coverage at three stages.** The rule that a
    kind's model is in a listed asset pack is in `ActorsContent::validate_against_assets` (called by tools/content)
    and again in `Manifest::resolve`; the rule that a client keeps no more chunks than its server lets it follow
@@ -56,6 +58,16 @@ nothing structural (`assets.json` and `dolls.json`, both decided below) is no st
 to its schema refuses no save. D-SVTMN53MHEW7BS6X's source test keys on `impl Structural for` instead of the name
 `feed_structural`. Today's types: blocks, worldgen and actors are `Structural`; assets and dolls are `Identified`
 only.
+
+As built (task 1): the classification is the compiler's, not a test's. `Content::Kind` is `LocalFile` or
+`SharedFile` (sealed); `Local` requires `LocalFile` and `Identified` requires `SharedFile`, and both require the field
+witness `InLoad` (written by `in_load!` beside each load), whose load is `SharedContent` or a peer's load. So a file
+of no kind, of no load's field, or of both does not compile, and the text-search tests below for field membership
+and for `::parse(` calls are gone: a local file parses by `Local::parse`, a shared file only by the one load's
+private `parse`. `ServerLocal`, `ClientLocal`, `ClientUi` (ui.json and the script, read once by
+`MorkUiSettings::load`) and `validate_folder` are in `core/src/content/local.rs`, not `shared.rs`, as `shared.rs` is
+a protocol source and the local loads are not. The protocol and structural source tests read the core's files as
+Rust (`mork_test_support::sources::agree`).
 
 **The one load, `SharedContent`** (`core/src/content/shared.rs`): a struct with one field per `Identified` file:
 blocks, worldgen, actors, assets and dolls. `dolls.json` becomes peer-shared tunable content here (decided below,
