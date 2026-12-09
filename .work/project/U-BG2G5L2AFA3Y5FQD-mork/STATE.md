@@ -195,3 +195,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: deploy-lock merged and closed (B-TEIZ done); 5 merges since review 14's window closed, review 15 overdue
 - 2026-12-09 drive: overarching review 14 at 953efd3, covering review 15's range (716cdd2..de826c8; its first pi run stalled and was stopped): four record and doc fixes applied, backlog B-HKCI, owner calls on drive-calls/2026-12-09-overarching-14. The merge count restarts here
 - 2026-12-09 drive: twist-order merged (batch24, CI 48243784557), harvested into D-GNKQZ3VRTUWMPDFC and closed; merge 1 of 3 since the review at 89b11b8
+- 2026-12-09 drive: prune-builds merged (batch25, CI 48244283427), harvested and closed; its unattended --remove on drive-calls/2026-12-09-prune-builds; merge 2 of 3 since the review at 89b11b8
