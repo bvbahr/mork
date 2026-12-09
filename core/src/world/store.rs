@@ -8,8 +8,8 @@ use std::cell::RefCell;
 
 use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
+use super::codec::chunk_hash;
 use super::coords::{ChunkPos, VOLUME, VoxelPos};
-use super::hash::chunk_hash;
 use super::table::PosTable;
 use super::worldgen::{Generator, MorkWorldgen, block_at};
 

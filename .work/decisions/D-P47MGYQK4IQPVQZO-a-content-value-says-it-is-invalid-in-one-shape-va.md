@@ -9,7 +9,7 @@ refs:
   - core/src/content/mod.rs#between
   - core/src/content/mod.rs#validate_entry_key
   - core/src/content/habitus.rs#validate_against_tick
-  - core/src/content/actors.rs#validate_against_tick
+  - core/src/content/actors/validate.rs#validate_against_tick
   - core/src/content/player_text.rs
 ---
 
