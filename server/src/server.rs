@@ -79,10 +79,9 @@ impl Server {
     /// palette, a worldgen or a habitus the code cannot run.
     pub fn start(options: ServerOptions, key: &Credential) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
-        if let Some(why) = options.blocks.fault().or_else(|| options.worldgen.fault(&options.blocks)) {
-            return Err(refused(why));
-        }
-        options.habitus_table.check_for_tick(options.content.tick_hz).map_err(refused)?;
+        options.blocks.validate().map_err(refused)?;
+        options.worldgen.validate_against_blocks(&options.blocks).map_err(refused)?;
+        options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
         let Block { shared, sim, workshops } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)

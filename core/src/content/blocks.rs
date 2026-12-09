@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Content, PeerShared, entry_key};
+use super::{Content, PeerShared, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MORK_BLOCK_KINDS, MorkBlock, MorkBlockId, MorkBlockTable};
 
@@ -57,16 +57,15 @@ impl Content for BlocksContent {
     type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
-        self.blocks.keys().try_for_each(|name| entry_key("block", name))?;
+        self.blocks.keys().try_for_each(|name| validate_entry_key("block", name))?;
         if self.blocks.len() >= MORK_BLOCK_KINDS {
             return Err(format!("{} blocks and air are more than {MORK_BLOCK_KINDS}", self.blocks.len()));
         }
         // The table names a block by its id; content was written with its name.
-        self.table().fault().map_or(Ok(()), |fault| {
-            let named = self.in_id_order().enumerate().fold(fault, |fault, (rank, (name, _))| {
-                fault.replace(&format!("block {} ", rank + 1), &format!("block {name} "))
-            });
-            Err(named)
+        self.table().validate().map_err(|why| {
+            self.in_id_order().enumerate().fold(why, |why, (rank, (name, _))| {
+                why.replace(&format!("block {} ", rank + 1), &format!("block {name} "))
+            })
         })
     }
 }

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{BlocksContent, Content, ContentError, PeerShared, entry_key};
+use super::{BlocksContent, Content, ContentError, PeerShared, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MorkBlockTable};
 use crate::world::worldgen::{MORK_MAX_WALLS, MorkShape, MorkWorldgen};
@@ -69,7 +69,7 @@ impl Content for WorldgenContent {
 
     fn validate(&self) -> Result<(), String> {
         for (role, name) in self.roles.single() {
-            entry_key(&format!("worldgen role {role}'s block"), name)?;
+            validate_entry_key(&format!("worldgen role {role}'s block"), name)?;
         }
         if !(1..=MORK_MAX_WALLS).contains(&self.roles.walls.len()) {
             return Err(format!(
@@ -77,8 +77,8 @@ impl Content for WorldgenContent {
                 self.roles.walls.len()
             ));
         }
-        self.roles.walls.iter().try_for_each(|name| entry_key("worldgen role walls' block", name))?;
-        self.shape.fault().map_or(Ok(()), Err)
+        self.roles.walls.iter().try_for_each(|name| validate_entry_key("worldgen role walls' block", name))?;
+        self.shape.validate().map_err(|why| format!("shape.{why}"))
     }
 }
 
@@ -133,7 +133,7 @@ mod tests {
         let blocks = BlocksContent::load(&base()).expect("the base blocks load");
         let base = WorldgenContent::load(&base()).expect("the base worldgen loads");
         let resolved = base.resolve(&blocks).expect("the base roles name blocks");
-        assert_eq!(resolved.fault(&blocks.table()), None);
+        assert_eq!(resolved.validate_against_blocks(&blocks.table()), Ok(()));
         let mut unknown = base.clone();
         unknown.roles.window = "mork.test:nothing".to_owned();
         assert!(unknown.validate().is_ok() && unknown.resolve(&blocks).is_err(), "a well-formed name of no block");
