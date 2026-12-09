@@ -7,7 +7,9 @@
 # for the frames asked. The player is new to the server, so the screen that asks whether to trust
 # its key is up as long before it. When it measures, as budget.sh's budget_run_measures says by its
 # name, it waits for a quiet host first and is void (exit 3) by the void rule's limits (budget.sh's
-# gate, budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW), as a frame run is.
+# gate, budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW), as a frame run is. Like one, it
+# needs a real display (display_needed), and is refused when that display's GL is a software renderer
+# (renderer_needed, in the gate's verdict).
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
