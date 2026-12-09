@@ -49,14 +49,27 @@ without() { grep -v -e "$2" "$1" || true; }
 radeon='gpu vendor AMD | renderer VERDE (radeonsi, , ACO, DRM 2.50, 6.12.111+deb13-amd64) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1'
 
 # One real headless stamp, from which every other case is made. Each begin and end samples the
-# machine's load for a second, so there are only these two. The stamp is copied between them for
-# the cases of a run that draws, which need a begun stamp, not a finished one.
+# machine's load from top(1), over half a second of its frames, so only these two read the
+# machine's own. The stamp is copied between them for the cases of a run that draws, which need a
+# begun stamp, not a finished one.
 good=$work/good.stamp
 begun=$work/begun.stamp
 "$stamp" begin "$good" release $$
 cp "$good" "$begun"
 "$stamp" end "$good" $$ headless
 passes "a complete headless stamp" "$stamp" verify "$good"
+# Every other end below samples the load too, for what it proves about the rest of the end, so from
+# here a stand-in for top prints, at once, one frame of quiet processes in top's layout, which the
+# stamp reads as it reads top's. A case that needs the machine's own load goes above this.
+mkdir -p "$work/bin"
+cat > "$work/bin/top" << 'EOF'
+#!/bin/sh
+echo "top - 00:00:00 up 1 day,  1 user,  load average: 0.00, 0.00, 0.00"
+echo "    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND"
+echo "      1 root      20   0       0      0      0 S   0.0   0.0   0:00.00 init"
+EOF
+chmod +x "$work/bin/top"
+PATH=$work/bin:$PATH
 
 # An incomplete stamp: every part, taken out in turn, must be missed.
 parts=$(cut -d' ' -f1 "$good" | sort -u)
@@ -477,10 +490,9 @@ grep -q "^shot is not judged, as it measures nothing: a compositor ran on the me
 # A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
 # frames fail a gate, while one that holds fails by that gate. Each case is a window run whose GPU
-# left half its frames untimed. How a stamp ends is proven above, and each end costs a sample of the
-# machine's load, so here a stand-in for stamp.sh ends a stamp that has ended already: it verifies it,
-# as the real end does last, refusing one whose power is unknown, as it refuses one whose power
-# changed.
+# left half its frames untimed. How a stamp ends is proven above, so here a stand-in for stamp.sh
+# ends a stamp that has ended already: it verifies it, as the real end does last, refusing one whose
+# power is unknown, as it refuses one whose power changed.
 frames_fake=$work/frames-fake
 mkdir -p "$frames_fake/scripts"
 cat > "$frames_fake/scripts/stamp.sh" << EOF
@@ -637,7 +649,8 @@ if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out
 fi
 
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
-# its governor. Over short samples: a limit no share exceeds lets it start at once, and one every
+# its governor. Over samples of a twentieth of a second, a few of the kernel's clock ticks on each
+# core, which no limit below comes near: a limit no share exceeds lets it start at once, and one every
 # share exceeds, waited for not at all, leaves it void; a governor other than powersave leaves a
 # measured run void at once, and an unmeasured one starts, under a lock its caller holds too. A run
 # given the lock takes it, measured, and starts holding it exclusively on a descriptor of its own,
@@ -661,7 +674,7 @@ waited() {
     [ "$waited_lock_word" != lock ] || waited_lock=$lock
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$waited_sys "$@" sh -euc \
-        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
+        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.05; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
         echo "held $(budget_lock_held "$3")"' \
         waited "$here" "$waited_limit" "$lock" "$waited_lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -701,7 +714,7 @@ run_waited() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
-        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait world' \
+        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.05; budget_run_wait world' \
         run_waited "$here" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $run_waited_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -728,7 +741,7 @@ gated_wait() {
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
         MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 \
-        sh -euc 'here=$1; . "$here/scripts/budget.sh"; here=$4; budget_quiet_sample=0.2; budget_run_wait "$2" ${3:+"$3"}
+        sh -euc 'here=$1; . "$here/scripts/budget.sh"; here=$4; budget_quiet_sample=0.05; budget_run_wait "$2" ${3:+"$3"}
         echo "held $(budget_lock_held "$5")"' \
         gated_wait "$here" "$3" "$gated_lock" "${7:-$here}" "$lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
