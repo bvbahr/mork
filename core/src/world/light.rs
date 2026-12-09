@@ -284,10 +284,10 @@ impl LightVolume {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{test_block, test_world};
+    use crate::content::tests_support::{test_block, test_shared};
 
     fn table() -> MorkBlockTable {
-        test_world().table()
+        test_shared().table()
     }
 
     /// The light at `v` by its definition: the brightest of every source less the shortest open

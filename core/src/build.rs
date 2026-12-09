@@ -280,10 +280,10 @@ pub fn aim(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{test_actors, test_block, test_habitus, test_world};
+    use crate::content::tests_support::{test_block, test_habitus, test_shared};
 
     fn table() -> MorkBlockTable {
-        test_world().table()
+        test_shared().table()
     }
 
     fn brick() -> MorkBlockId {
@@ -297,7 +297,7 @@ mod tests {
 
     /// The test content pack's crawler, shorter than the player.
     fn crawler() -> MorkHabitus {
-        test_actors().kinds["mork.test:crawler"].habitus
+        test_shared().actors.kinds["mork.test:crawler"].habitus
     }
 
     /// An actor standing on the low corner of the voxel `feet`.

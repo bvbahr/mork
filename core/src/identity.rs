@@ -1,9 +1,10 @@
 //! What a build and its content are called, so a server and a client can tell whether they agree.
 //! The build id says which code runs. Content has two identities (D-2SMYAVH65PNJUJ37): the
 //! structural one covers what a world's stored data or generation depends on, the full digest
-//! covers every value. This is the one place that defines how either is made.
+//! covers every value. This is the one place that defines how either is made, from the one load of
+//! the shared content (`content::SharedContent`).
 
-use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, PeerShared, WorldgenContent};
+use crate::content::{Identified, SharedContent, Structural};
 use crate::world::hash::{OFFSET_BASIS, fnv1a_step, source_digest};
 
 mod build_id;
@@ -22,7 +23,7 @@ pub use build_id::*;
 const STRUCTURAL_SCHEMA_DIGEST: u64 = source_digest(&STRUCTURAL_SOURCES);
 
 /// The source that defines the structural identity: this file, which hashes and composes it, the
-/// FNV-1a it is built from, and each content type that is `Identified`, with the numbering that says
+/// FNV-1a it is built from, and each content type that is `Structural`, with the numbering that says
 /// what a stored number means.
 const STRUCTURAL_SOURCES: [&[u8]; 6] = [
     include_bytes!("identity.rs"),
@@ -45,25 +46,24 @@ pub struct MorkContentIdentity {
 }
 
 impl MorkContentIdentity {
-    /// The identities of the content a world is made of.
-    pub fn of(
-        blocks: &BlocksContent,
-        worldgen: &WorldgenContent,
-        assets: &AssetsContent,
-        actors: &ActorsContent,
-    ) -> Self {
+    /// The identities of the content a world is made of. Every shared file is a field of `shared`,
+    /// destructured without `..`, so one added to it does not compile until it is fed here.
+    pub fn of(shared: &SharedContent) -> Self {
+        // The payload is the files' text, which are identified by their values.
+        let SharedContent { blocks, worldgen, actors, assets, dolls, payload: _ } = shared;
         let mut structural = IdentityHasher::new();
         structural.u64(STRUCTURAL_SCHEMA_DIGEST);
         blocks.feed_structural(&mut structural);
         worldgen.feed_structural(&mut structural);
-        assets.feed_structural(&mut structural);
         actors.feed_structural(&mut structural);
+        assets.feed_structural(&mut structural);
         // The full digest continues from the structural one, so it covers everything it does.
         let mut full = structural;
         blocks.feed_tunable(&mut full);
         worldgen.feed_tunable(&mut full);
-        assets.feed_tunable(&mut full);
         actors.feed_tunable(&mut full);
+        assets.feed_tunable(&mut full);
+        dolls.feed_tunable(&mut full);
         Self { structural: structural.finish(), full: full.finish() }
     }
 }
@@ -116,17 +116,6 @@ impl Default for IdentityHasher {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Content that takes part in the identities. Each side destructures the type without `..`, so a
-/// field added to it does not compile until it is declared structural or tunable (or, by being left
-/// out of both, said to be of no concern to a peer). Only content a peer must share can be
-/// identified: the bound is the rule, and `content::Local` says which content is not.
-pub trait Identified: Content<Scope = PeerShared> {
-    /// Feeds what a world's stored data or generation depends on.
-    fn feed_structural(&self, into: &mut IdentityHasher);
-    /// Feeds every other value a peer must share.
-    fn feed_tunable(&self, into: &mut IdentityHasher);
 }
 
 #[cfg(test)]

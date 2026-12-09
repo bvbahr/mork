@@ -410,7 +410,7 @@ impl Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{test_block, test_world};
+    use crate::content::tests_support::{test_block, test_shared};
     use crate::world::ChunkPos;
     use crate::world::chunk::air;
     use crate::world::coords::{AREA, SHIFT, local_xyz};
@@ -419,7 +419,7 @@ mod tests {
 
     /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
     fn generated(seed: u64, centre: ChunkPos) -> (LightVolume, Vec<Quad>) {
-        let (table, worldgen) = (test_world().table(), test_world().worldgen);
+        let (table, worldgen) = (test_shared().table(), test_shared().worldgen());
         let mut generator = Generator::new();
         let mut scratch = air();
         let tops: [_; NEIGHBOUR_COLUMNS] = std::array::from_fn(|c| {
@@ -467,7 +467,8 @@ mod tests {
     /// Chunks with terrain, caves, a building with lamps, and the open sky above a slope.
     fn scenes() -> Vec<(u64, ChunkPos)> {
         let seed = 5;
-        let building = crate::world::worldgen::plot_building(&test_world().worldgen, seed, 0, 0).expect("a building");
+        let building =
+            crate::world::worldgen::plot_building(&test_shared().worldgen(), seed, 0, 0).expect("a building");
         let inside = ChunkPos::new(building.min_x >> SHIFT, (building.base + 3) >> SHIFT, building.min_z >> SHIFT);
         let surface = crate::world::worldgen::surface_height(seed, 40, 40);
         vec![
@@ -520,7 +521,7 @@ mod tests {
 
     #[test]
     fn a_checkerboard_of_two_see_through_blocks_meshes_to_the_bound_within_its_capacity() {
-        let table = test_world().table();
+        let table = test_shared().table();
         let (glass, lamp) = (test_block("glass"), test_block("lamp"));
         assert!(!table.opaque(glass) && !table.opaque(lamp));
         let mut volume = LightVolume::new();

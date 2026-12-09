@@ -5,11 +5,9 @@ use std::ffi::c_char;
 use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, BlocksContent, ClientContent, Content, ContentError, DeclineContent, MS_PER_SECOND, MorkHabitus,
-    MorkPumpLimits, MorkRemoteEasing, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent,
-    WorldContent,
+    BlocksContent, ClientLocal, ClientUi, ContentError, MS_PER_SECOND, MorkHabitus, MorkPumpLimits, MorkRemoteEasing,
+    SharedContent, StartFailure, UiLookContent, ViewContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::Decline;
@@ -309,31 +307,16 @@ impl MorkViewSettings {
 }
 
 impl MorkSettings {
+    /// The settings of the content in `folder`: its shared content through the one load, and the
+    /// client's local files held to it.
     pub fn load(folder: &Path) -> Result<Self, ContentError> {
-        let client = ClientContent::load(folder)?;
-        let declines = DeclineContent::load(folder)?;
-        let start_failures = StartFailureContent::load(folder)?;
-        let local = MorkAnnouncement::of_this_build(folder)?.content;
-        let actors = ActorsContent::load(folder)?;
-        let world = WorldContent::load(folder)?;
-        let view = ViewContent::load(folder)?;
-        Self::from_content(&client, &declines, &start_failures, local, &actors, &world, &view)
-            .map_err(|error| ContentError::Invalid(format!("{}: {error}", folder.join(ClientContent::FILE).display())))
+        let shared = SharedContent::load(folder)?;
+        let local = ClientLocal::load(folder, &shared)?;
+        Ok(Self::from_content(&local, &shared))
     }
 
-    /// Fails when the client's content and the rest disagree: when the block the player places is
-    /// none the world has a player place, or the crowd's kind is none of the actor kinds.
-    fn from_content(
-        content: &ClientContent,
-        declines: &DeclineContent,
-        start_failures: &StartFailureContent,
-        local: MorkContentIdentity,
-        actors: &ActorsContent,
-        world: &WorldContent,
-        view: &ViewContent,
-    ) -> Result<Self, String> {
-        let place_block = content.place_block(&world.blocks)?;
-        let actor_kind = content.actor_kind(actors)?.map_or(MORK_ACTOR_KIND_MIXED, u32::from);
+    fn from_content(local: &ClientLocal, shared: &SharedContent) -> Self {
+        let ClientLocal { client: content, view, declines, start_failures, place_block, actor_kind } = local;
         let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
         for decline in Decline::all() {
             decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
@@ -343,7 +326,7 @@ impl MorkSettings {
             start_failure_texts[MorkStartFailure::from_start(failure) as usize] =
                 MorkText::of(start_failures.text(failure));
         }
-        Ok(Self {
+        Self {
             net_threads: content.net_threads,
             worker_threads: content.worker_threads,
             session: content.world.session(),
@@ -352,23 +335,23 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
-            habitus: actors.player_habitus(),
-            place_block,
-            actor_kind,
+            habitus: shared.actors().player_habitus(),
+            place_block: *place_block,
+            actor_kind: actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from),
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
             visit_timeout_ms: content.visit.timeout_ms,
             visit_centre: content.visit.centre,
             visit_view_distance: content.world.view_distance.in_chunks(),
-            local,
+            local: MorkContentIdentity::of(shared),
             decline_texts,
             start_failure_texts,
-            blocks: world.table(),
-            worldgen: world.worldgen,
-            view: MorkViewSettings::from_content(view, &world.blocks),
+            blocks: shared.table(),
+            worldgen: shared.worldgen(),
+            view: MorkViewSettings::from_content(view, shared.blocks()),
             pump: content.pump,
-        })
+        }
     }
 }
 
@@ -426,10 +409,9 @@ impl MorkUiLook {
 }
 
 impl MorkUiSettings {
-    /// The settings and the script's text.
+    /// The settings and the script's text, through the client's UI load.
     pub fn load(folder: &Path) -> Result<(Self, Vec<u8>), ContentError> {
-        let content = UiContent::load(folder)?;
-        let source = content.script_source(folder)?;
+        let ClientUi { ui: content, script: source } = ClientUi::load(folder)?;
         let kib = |kib: u32| u64::from(kib) * 1024;
         let ms = |ms: u32| u64::from(ms) * 1_000_000;
         let mut script_name = [0; MORK_UI_SCRIPT_NAME_BYTES];
@@ -484,8 +466,8 @@ mod tests {
         assert_eq!(base().actor_kind, MORK_ACTOR_KIND_MIXED);
         let folder = mork_test_support::content::compiled("doll-close");
         let settings = MorkSettings::load(&folder).expect("the doll close-up's client content loads");
-        let actors = ActorsContent::load(&folder).expect("the doll close-up's actors load");
-        assert_eq!(settings.actor_kind, u32::from(actors.player_kind()));
+        let shared = SharedContent::load(&folder).expect("the doll close-up's shared content loads");
+        assert_eq!(settings.actor_kind, u32::from(shared.actors().player_kind()));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, at_least, between,
-    chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
+    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, ServerWorldContent,
+    at_least, between, chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
@@ -147,6 +147,21 @@ impl ClientWorldContent {
         u32::try_from(pages).unwrap_or(u32::MAX)
     }
 
+    /// Fails with the reason when a server of `server`'s world would refuse the client some of the chunks or
+    /// columns it keeps: the two are local files of one set, which a set must not ship apart.
+    pub fn validate_against_server(&self, server: &ServerWorldContent) -> Result<(), String> {
+        let (chunks, columns) = (server.max_subscriptions(), server.max_column_subscriptions());
+        if self.resident_chunks() > chunks || self.columns() > columns {
+            return Err(format!(
+                "a client that keeps {} chunks and {} columns would be refused some of them by a server that lets it \
+                 follow {chunks} and {columns}",
+                self.resident_chunks(),
+                self.columns(),
+            ));
+        }
+        Ok(())
+    }
+
     /// What the client asks of a session: all of it follows from the view distance, so none of it
     /// can be stated beside the view distance and disagree with it.
     pub fn session(&self) -> MorkSessionSpec {
@@ -273,7 +288,7 @@ pub struct ClientContent {
 
 impl Content for ClientContent {
     const FILE: &'static str = "client.json";
-    type Scope = Local;
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
@@ -346,6 +361,7 @@ impl ClientContent {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Local;
     use super::super::tests_support::base;
     use super::*;
     use crate::world::coords::WORLD_HEIGHT_METRES;
@@ -420,7 +436,7 @@ mod tests {
     #[test]
     fn the_base_clients_actor_kind_is_one_of_the_actor_kinds_or_none_for_a_mix() {
         let base_client = ClientContent::load(&base()).expect("the base client content loads");
-        let actors = ActorsContent::load(&base()).expect("the base actors load");
+        let actors = super::super::tests_support::base_shared().actors;
         let of_kind = |kind: Option<&str>| {
             let world = ClientWorldContent { actor_kind: kind.map(str::to_owned), ..base_client.world.clone() };
             let content = ClientContent { world, ..base_client.clone() };

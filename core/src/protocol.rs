@@ -58,12 +58,21 @@ use crate::world::store::{ChunkState, EditEvent};
 pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 
 /// The source that lays the messages out: the messages, the chunk and heights payloads, and the
-/// hashes their digests compare.
-const PROTOCOL_SOURCES: [&[u8]; 4] = [
+/// hashes their digests compare; and the shared content, which is a payload too: its one load, how
+/// it is identified, and each shared file's schema, so that two builds that read it otherwise
+/// decline each other at the hello rather than on what it holds.
+const PROTOCOL_SOURCES: [&[u8]; 11] = [
     include_bytes!("protocol.rs"),
     include_bytes!("world/codec.rs"),
     include_bytes!("world/hash.rs"),
     include_bytes!("world/sky.rs"),
+    include_bytes!("content/shared.rs"),
+    include_bytes!("identity.rs"),
+    include_bytes!("content/actors.rs"),
+    include_bytes!("content/assets.rs"),
+    include_bytes!("content/blocks.rs"),
+    include_bytes!("content/dolls.rs"),
+    include_bytes!("content/worldgen.rs"),
 ];
 
 /// Which layout of `Hello`, `Declined` and the start of `Announce` this core speaks (the module's
@@ -1495,16 +1504,31 @@ mod tests {
     /// checkout ends its lines is not.
     #[test]
     fn a_changed_message_definition_changes_the_protocol_digest() {
-        let texts = PROTOCOL_SOURCES;
+        let mut texts = PROTOCOL_SOURCES;
         let protocol = std::str::from_utf8(texts[0]).expect("the source is text");
         // The hello's decoder, which comes before this test's own quotation of it.
         let hello = "protocol_digest: reader.u64()?";
         let these_tests = protocol.find("mod tests").expect("this module");
         assert!(protocol.find(hello).is_some_and(|at| at < these_tests), "the hello's decoder");
         let changed = protocol.replacen(hello, "protocol_digest: u64::from(reader.u32()?)", 1);
-        assert_ne!(source_digest(&[changed.as_bytes(), texts[1], texts[2], texts[3]]), PROTOCOL_DIGEST);
+        texts[0] = changed.as_bytes();
+        assert_ne!(source_digest(&texts), PROTOCOL_DIGEST);
 
         let crlf = protocol.replace('\n', "\r\n");
-        assert_eq!(source_digest(&[crlf.as_bytes(), texts[1], texts[2], texts[3]]), PROTOCOL_DIGEST);
+        texts[0] = crlf.as_bytes();
+        assert_eq!(source_digest(&texts), PROTOCOL_DIGEST);
+    }
+
+    /// A shared file's schema, or how it is identified, read otherwise by two builds is content one
+    /// of them misreads; so the protocol sources are the layout's own files, the one load, the
+    /// identity, and every file that declares a shared file's schema or how it is identified (`impl
+    /// Identified`, `impl Structural`), and no other.
+    #[test]
+    fn the_protocol_sources_are_the_layout_the_one_load_and_every_shared_files_schema() {
+        use mork_test_support::sources::{agree, rust_files};
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let layout =
+            ["protocol.rs", "world/codec.rs", "world/hash.rs", "world/sky.rs", "content/shared.rs", "identity.rs"];
+        assert_eq!(agree(&PROTOCOL_SOURCES, &rust_files(&src), &layout, &["Identified", "Structural"]), Ok(()));
     }
 }

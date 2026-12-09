@@ -31,9 +31,7 @@ use mork_capi::{
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{
-    ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, WorldContent,
-};
+use mork_core::content::{ClientContent, Local, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, SharedContent};
 use mork_core::folders;
 use mork_core::metrics::MorkSummary;
 use mork_core::net::MorkFailure;
@@ -58,7 +56,7 @@ fn text_of(text: &[c_char]) -> String {
 
 /// What the test content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(&content_folder()).expect("the test content announces")
+    MorkAnnouncement::of_this_build(shared())
 }
 
 /// The test content pack under the local files every set has (common.libsonnet), which the core's
@@ -103,15 +101,17 @@ fn config() -> MorkConfig {
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
         remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250 },
-        blocks: world().table(),
-        worldgen: world().worldgen,
+        blocks: shared().table(),
+        worldgen: shared().worldgen(),
         pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,
-        habitus: ActorsContent::load(&content_folder()).expect("the test content pack's actors load").player_habitus(),
+        habitus: shared().actors().player_habitus(),
     }
 }
 
-fn world() -> WorldContent {
-    WorldContent::load(&content_folder()).expect("the test world loads")
+/// The test content's shared content, loaded once.
+fn shared() -> &'static SharedContent {
+    static SHARED: std::sync::OnceLock<SharedContent> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| SharedContent::load(&content_folder()).expect("the test content's shared content loads"))
 }
 
 /// A zeroed block the size and alignment the core asks for.
@@ -685,7 +685,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
 
     let place = |block, place| MorkBuild { at: [1, 2, 3], block, place, look: [0, -1, 0] };
     let client = ClientContent::load(&content_folder()).expect("the test content loads");
-    let placed = client.place_block(&world().blocks).expect("the test client places a block of the world");
+    let placed = client.place_block(shared().blocks()).expect("the test client places a block of the world");
     for (what, build) in [
         ("a block the world has not", place(u16::MAX, 1)),
         ("air placed", place(0, 1)),
@@ -851,7 +851,7 @@ fn the_content_footprint_explains_an_error() {
     assert_eq!(text_of(&why), "", "a measure has nothing to explain, and says so");
     assert!(measured.bytes > 0 && measured.bytes.is_multiple_of(measured.alignment));
     let before = (measured.bytes, measured.alignment);
-    // SAFETY: as above, with a folder that holds no actors.json.
+    // SAFETY: as above, with a folder that holds no shared file.
     let missing = unsafe {
         mork_core_content_footprint(assets.as_ptr(), assets.as_ptr(), &raw mut measured, why.as_mut_ptr(), why.len())
     };
@@ -859,11 +859,11 @@ fn the_content_footprint_explains_an_error() {
     assert_eq!((measured.bytes, measured.alignment), before, "an error writes nothing");
     // SAFETY: the explanation is NUL-terminated within the buffer.
     let reason = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned();
-    assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
+    assert!(reason.contains("blocks.json"), "the reason names the file: {reason}");
 }
 
-/// The test content with only `asset_packs` listed and its actor kinds changed by `change`, in a folder of its own,
-/// and the key `change` returns.
+/// The test content's shared files with only `asset_packs` listed and its actor kinds changed by `change`, in a
+/// folder of its own, and the key `change` returns.
 fn content_with(
     scratch: &mork_test_support::Scratch,
     asset_packs: &[&str],
@@ -873,10 +873,12 @@ fn content_with(
     let read = |file: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
+    for file in ["blocks.json", "worldgen.json", "dolls.json"] {
+        std::fs::write(scratch.path().join(file), read(file).to_string()).expect("writes a shared file");
+    }
     let mut assets = read("assets.json");
     assets["asset_packs"] = serde_json::json!(asset_packs);
     std::fs::write(scratch.path().join("assets.json"), assets.to_string()).expect("writes assets.json");
-    std::fs::write(scratch.path().join("dolls.json"), read("dolls.json").to_string()).expect("writes dolls.json");
     let mut actors = read("actors.json");
     let key = change(&mut actors);
     std::fs::write(scratch.path().join("actors.json"), actors.to_string()).expect("writes actors.json");
@@ -918,12 +920,14 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
         why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in asset pack skelly.bestiary")),
         "{why}"
     );
+    // A rule between shared files, which the one load holds, naming the file.
     let (key, why) = reason_with("skelly.body/player", &["skelly.bestiary"]);
-    assert_eq!(
-        why,
-        format!(
-            "actor kind {key}: model skelly.body/player is in asset pack skelly.body, which the assets do not list"
-        )
+    assert!(
+        why.ends_with(&format!(
+            "actors.json: actor kind {key}: model skelly.body/player is in asset pack skelly.body, which the assets do \
+             not list"
+        )),
+        "{why}"
     );
 }
 
@@ -955,7 +959,7 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
 fn doll_clip_content_is_validated_through_the_content_footprint() {
     let scratch = mork_test_support::Scratch::new("capi-doll-clips");
     let base = mork_test_support::content::compiled("base");
-    for file in ["actors.json", "assets.json"] {
+    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json"] {
         std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy shared content");
     }
     let actors: serde_json::Value =
@@ -1110,8 +1114,8 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let mut kinds = 0;
     // SAFETY: the handle is live and `kinds` valid for a write.
     assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::Ok);
-    let actors = ActorsContent::load(&content_folder()).expect("the test content pack's actors load");
-    assert_eq!(kinds as usize, actors.kinds.len());
+    let shared = shared();
+    assert_eq!(kinds as usize, shared.actors().kinds.len());
     let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_actor_mesh(core, 0, &raw mut mesh) }, MorkResult::Ok);

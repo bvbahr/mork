@@ -11,6 +11,8 @@
 //! each group's counts; the threads are told apart by name because the code under test starts them.
 //!
 //! `Scratch` is a folder a test writes into and that is removed after it.
+//!
+//! `sources` reads the workspace's Rust sources as Rust, for the tests that hold which files a digest of source covers.
 
 // An allocator is unsafe by its trait's contract; it only counts, and hands every call to the system's.
 #![allow(unsafe_code)]
@@ -18,6 +20,7 @@
 pub mod assets;
 pub mod content;
 mod scratch;
+pub mod sources;
 
 pub use scratch::Scratch;
 

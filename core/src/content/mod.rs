@@ -7,6 +7,22 @@ use std::path::Path;
 
 use serde::de::DeserializeOwned;
 
+use crate::identity::IdentityHasher;
+
+/// Writes the field witness (`InLoad`) of each field of a load that holds a content file:
+/// `in_load!(Load { field: Type, .. })`.
+macro_rules! in_load {
+    ($load:ty { $($field:ident: $type:ty),+ $(,)? }) => {
+        $(impl $crate::content::InLoad for $type {
+            type Load = $load;
+
+            fn field(load: &$load, _: $crate::content::sealed::Token) -> &Self {
+                &load.$field
+            }
+        })+
+    };
+}
+
 mod actors;
 mod assets;
 mod blocks;
@@ -14,9 +30,11 @@ mod client;
 mod declines;
 mod dolls;
 mod habitus;
+mod local;
 mod player_text;
 mod reach;
 mod server;
+mod shared;
 mod start_failures;
 mod ui;
 mod view;
@@ -29,10 +47,12 @@ pub use client::*;
 pub use declines::*;
 pub use dolls::*;
 pub use habitus::*;
+pub use local::*;
 pub use player_text::*;
 pub use reach::ExtentContent;
 use reach::{KEPT_RING_METRES, chunks_in_reach, columns_lighting, reach_chunks};
 pub use server::*;
+pub use shared::*;
 pub use start_failures::*;
 pub use ui::*;
 pub use view::*;
@@ -57,30 +77,100 @@ impl std::fmt::Display for ContentError {
 
 impl std::error::Error for ContentError {}
 
-/// Whether a peer must hold the same content file: `PeerShared` or `Local`. Every content type
-/// names one, so a new file cannot be added without deciding whether it takes part in the
-/// handshake's identities (`identity::Identified` is only for `PeerShared`).
-pub trait Scope {}
-
-/// Content the server and its clients must agree on, because a world depends on it.
-pub enum PeerShared {}
-
-/// Content that belongs to the machine or the process that reads it: how many threads to run, how
-/// long to wait, what words to show. Peers differ in it without disagreeing about the world.
-pub enum Local {}
-
-impl Scope for PeerShared {}
-impl Scope for Local {}
-
-/// A content file: its name in the content folder, and what makes its values possible. Unknown
-/// fields are errors, so a misspelt value is never a silent default.
+/// A content file: its name in the content folder, which load reads it, and what makes its values
+/// possible. Unknown fields are errors, so a misspelt value is never a silent default.
+///
+/// The compiler holds every content file to exactly one load: its `Kind` is `LocalFile` or
+/// `SharedFile`, either only of a type that is a field of that load (`Local`, `Identified`). A file
+/// of no kind, or of a kind but no load's field, does not compile, as the first two of these say
+/// (the suite's doc tests). Nor does a file of both kinds: `Local` asks a `LocalFile` and
+/// `Identified` a `SharedFile`, and a type has one `Kind`, so a local file is no shared one, as the
+/// third says of a valid local file.
+///
+/// ```compile_fail
+/// # use mork_core::content::Content;
+/// #[derive(serde::Deserialize)]
+/// struct OfNoKind;
+/// impl Content for OfNoKind {
+///     const FILE: &'static str = "of_no_kind.json";
+///     fn validate(&self) -> Result<(), String> { Ok(()) }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// # use mork_core::content::{Content, LocalFile};
+/// #[derive(serde::Deserialize)]
+/// struct OfNoLoad;
+/// impl Content for OfNoLoad {
+///     const FILE: &'static str = "of_no_load.json";
+///     type Kind = LocalFile;
+///     fn validate(&self) -> Result<(), String> { Ok(()) }
+/// }
+/// ```
+///
+/// ```compile_fail
+/// # use mork_core::content::{Content, ServerContent, SharedFile};
+/// fn of_the_shared_kind<T: Content<Kind = SharedFile>>() {}
+/// of_the_shared_kind::<ServerContent>();
+/// ```
 pub trait Content: DeserializeOwned {
     const FILE: &'static str;
-    type Scope: Scope;
+
+    /// Which load reads it.
+    type Kind: FileKind<Self>;
 
     /// Fails with the reason when a value is outside what the code can run.
     fn validate(&self) -> Result<(), String>;
+}
 
+/// The kinds of content file, one per load; no other is.
+pub trait FileKind<T>: sealed::Sealed {}
+
+/// A local file, read alone by the peer whose load holds it (`Local`).
+pub enum LocalFile {}
+
+/// A shared file, read only through the one load (`Identified`).
+pub enum SharedFile {}
+
+impl<T: Local> FileKind<T> for LocalFile {}
+
+impl<T: Identified> FileKind<T> for SharedFile {}
+
+/// A content file as the field of the load that holds it, which `Local` and `Identified` require, so
+/// a file is of a kind only as a field of that kind's load. Written by `in_load!` beside each load.
+/// Its argument only the content module can make, so a witness is a proof for the compiler and no
+/// second way to read a field: a load's fields are read as fields, or through its accessors.
+pub trait InLoad {
+    type Load;
+
+    fn field(load: &Self::Load, _: sealed::Token) -> &Self;
+}
+
+/// What only the content module names.
+mod sealed {
+    /// The kinds of file there are (`FileKind`).
+    pub trait Sealed {}
+
+    /// The loads that hold local files (`Local`): `ServerLocal`, `ClientLocal` and `ClientUi`.
+    pub trait PeerLoad {}
+
+    /// The argument of a field witness (`InLoad`).
+    pub struct Token;
+
+    impl Sealed for super::LocalFile {}
+
+    impl Sealed for super::SharedFile {}
+}
+
+/// Content that belongs to the machine or the process that reads it: how many threads to run, how
+/// long to wait, what words to show. Peers differ in it without disagreeing about the world, so it
+/// enters neither identity, and each file is read alone. Every one is a field of a peer's load
+/// (`ServerLocal`, `ClientLocal`, `ClientUi`), which holds it to the shared content where a rule
+/// says so: a `LocalFile` that is no such field is not `Local`, and so does not compile.
+/// A local file is parsed by its own `parse`; a shared one only by the one load, whose parse is
+/// private to it (`shared.rs`), so no other code, in the content module or out of it, can.
+pub trait Local: Content<Kind = LocalFile> + InLoad<Load: sealed::PeerLoad> {
+    /// Parses `text` as this file and validates it.
     fn parse(text: &str) -> Result<Self, String> {
         let content: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
         content.validate()?;
@@ -93,6 +183,25 @@ pub trait Content: DeserializeOwned {
             .map_err(|error| ContentError::Unreadable(format!("{}: {error}", path.display())))?;
         Self::parse(&text).map_err(|error| ContentError::Invalid(format!("{}: {error}", path.display())))
     }
+}
+
+impl<T: Content<Kind = LocalFile> + InLoad<Load: sealed::PeerLoad>> Local for T {}
+
+/// Content a server and its clients must share, because a world depends on it: a field of
+/// `SharedContent` (`InLoad`), read only through its one load, which feeds every value to
+/// the full digest (D-2SMYAVH65PNJUJ37). Each feed destructures its type without `..`, so a field
+/// added to it does not compile until it is declared structural or tunable (or, by being left out of
+/// both, said to be of no concern to a peer).
+pub trait Identified: Content<Kind = SharedFile> + InLoad<Load = SharedContent> {
+    /// Feeds every value a peer must share that `Structural::feed_structural` does not.
+    fn feed_tunable(&self, into: &mut IdentityHasher);
+}
+
+/// Shared content some of whose values a world's stored data or generation depends on, which feed
+/// the structural identity as well; a file that says so is a structural source (D-SVTMN53MHEW7BS6X).
+pub trait Structural: Identified {
+    /// Feeds what a world's stored data or generation depends on.
+    fn feed_structural(&self, into: &mut IdentityHasher);
 }
 
 /// Fails with the reason when `value` is outside `least..=most`, whether a count or a measure.
@@ -161,49 +270,44 @@ fn validate_entry_key(what: &str, key: &str) -> Result<(), String> {
 pub(crate) mod tests_support {
     use std::sync::OnceLock;
 
-    use super::{ActorsContent, ClientContent, Content, MorkHabitus, MorkPumpLimits, WorldContent};
+    use super::{ClientContent, Local, MorkHabitus, MorkPumpLimits, SharedContent};
     use crate::world::block::{MorkBlockId, MorkBlockTable};
 
     pub fn base() -> std::path::PathBuf {
         mork_test_support::content::compiled("base")
     }
 
-    /// The test content pack's world, which tests of mechanisms run on so that tuning the base set
-    /// moves none of them.
-    pub fn test_world() -> &'static WorldContent {
-        static WORLD: OnceLock<WorldContent> = OnceLock::new();
-        WORLD.get_or_init(|| {
-            WorldContent::load(&mork_test_support::content::compiled("test"))
-                .expect("the test content pack's world loads")
+    /// The test content pack's shared content, which tests of mechanisms run on so that tuning the
+    /// base set moves none of them.
+    pub fn test_shared() -> &'static SharedContent {
+        static SHARED: OnceLock<SharedContent> = OnceLock::new();
+        SHARED.get_or_init(|| {
+            SharedContent::load(&mork_test_support::content::compiled("test"))
+                .expect("the test content pack's shared content loads")
         })
-    }
-
-    /// The test content pack's actors.
-    pub fn test_actors() -> ActorsContent {
-        ActorsContent::load(&mork_test_support::content::compiled("test")).expect("the test content pack's actors load")
     }
 
     /// The habitus of the test content pack's player.
     pub fn test_habitus() -> MorkHabitus {
-        test_actors().player_habitus()
+        test_shared().actors.player_habitus()
     }
 
     /// The test content pack's block `name`.
     pub fn test_block(name: &str) -> MorkBlockId {
-        test_world().blocks.id(&format!("mork.test:{name}")).expect("the test content pack has the block")
+        test_shared().blocks.id(&format!("mork.test:{name}")).expect("the test content pack has the block")
     }
 
-    pub fn base_world() -> WorldContent {
-        WorldContent::load(&base()).expect("the base world content loads")
+    pub fn base_shared() -> SharedContent {
+        SharedContent::load(&base()).expect("the base shared content loads")
     }
 
     /// The habitus of the base set's player.
     pub fn base_habitus() -> MorkHabitus {
-        ActorsContent::load(&base()).expect("the base actors load").player_habitus()
+        base_shared().actors.player_habitus()
     }
 
     pub fn base_blocks() -> MorkBlockTable {
-        base_world().table()
+        base_shared().table()
     }
 
     pub fn base_pump() -> MorkPumpLimits {
@@ -213,29 +317,8 @@ pub(crate) mod tests_support {
 
 #[cfg(test)]
 mod tests {
-    use super::tests_support::{base, test_habitus};
+    use super::tests_support::test_habitus;
     use super::*;
-
-    #[test]
-    fn the_base_set_is_valid() {
-        let ui = UiContent::load(&base()).expect("the base UI content loads");
-        assert!(ui.script_source(&base()).is_ok());
-        assert!(ServerContent::load(&base()).is_ok());
-        assert!(ClientContent::load(&base()).is_ok());
-        assert!(ActorsContent::load(&base()).is_ok());
-        let world = WorldContent::load(&base());
-        assert!(world.is_ok(), "{world:?}");
-        let view = ViewContent::load(&base());
-        assert!(view.is_ok(), "{view:?}");
-    }
-
-    #[test]
-    fn every_base_habitus_fits_the_chunks_held_around_an_actor() {
-        let base = base();
-        let table = ActorsContent::load(&base).expect("the base actors load").habitus_table();
-        let server = ServerContent::load(&base).expect("the base server content loads");
-        assert!(table.validate_against_tick(server.tick_hz).is_ok());
-    }
 
     #[test]
     fn a_habitus_is_held_to_the_chunks_around_it_and_to_one_that_can_move() {

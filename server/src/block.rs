@@ -123,42 +123,49 @@ fn workshops_bytes(world: &ServerWorldContent) -> usize {
     world.generation_threads as usize * (size_of::<Workshop>() + Workshop::heap_bytes())
 }
 
-/// The test content pack's world, which the server's tests of mechanisms run on.
+/// The test content pack's shared content, which the server's tests of mechanisms run on.
 #[cfg(test)]
-pub(crate) fn test_world() -> &'static mork_core::content::WorldContent {
-    static WORLD: std::sync::OnceLock<mork_core::content::WorldContent> = std::sync::OnceLock::new();
-    WORLD.get_or_init(|| {
+pub(crate) fn test_shared() -> &'static mork_core::content::SharedContent {
+    static SHARED: std::sync::OnceLock<mork_core::content::SharedContent> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| {
         let folder = mork_test_support::content::compiled("test");
-        mork_core::content::WorldContent::load(&folder).expect("the test content pack's world loads")
+        mork_core::content::SharedContent::load(&folder).expect("the test content pack's shared content loads")
     })
+}
+
+/// The test content pack's worldgen, resolved.
+#[cfg(test)]
+pub(crate) fn test_worldgen() -> &'static mork_core::world::worldgen::MorkWorldgen {
+    static WORLDGEN: std::sync::OnceLock<mork_core::world::worldgen::MorkWorldgen> = std::sync::OnceLock::new();
+    WORLDGEN.get_or_init(|| test_shared().worldgen())
 }
 
 /// The test content pack's block `name`.
 #[cfg(test)]
 pub(crate) fn test_block(name: &str) -> mork_core::world::block::MorkBlockId {
-    test_world().blocks.id(&format!("mork.test:{name}")).expect("the test content pack has the block")
+    test_shared().blocks().id(&format!("mork.test:{name}")).expect("the test content pack has the block")
 }
 
 /// Options of the test content, as `change` leaves it.
 #[cfg(test)]
 pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
     use mork_core::announcement::MorkAnnouncement;
-    use mork_core::content::{ActorsContent, Content};
+    use mork_core::content::ServerLocal;
 
     let folder = mork_test_support::content::compiled("test");
-    let mut content = ServerContent::load(&folder).expect("the test content loads");
+    let shared = test_shared();
+    let ServerLocal { server: mut content } = ServerLocal::load(&folder, shared).expect("the test content loads");
     change(&mut content);
-    let actors = ActorsContent::load(&folder).expect("the test content pack's actors load");
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
-        blocks: test_world().table(),
-        worldgen: test_world().worldgen,
-        habitus_table: actors.habitus_table(),
+        blocks: shared.table(),
+        worldgen: *test_worldgen(),
+        habitus_table: shared.actors().habitus_table(),
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,
-        announcement: MorkAnnouncement::of_this_build(&folder).expect("the test content announces"),
+        announcement: MorkAnnouncement::of_this_build(shared),
     }
 }
 

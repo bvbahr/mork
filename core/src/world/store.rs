@@ -180,18 +180,18 @@ impl ChunkStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{test_block, test_world};
+    use crate::content::tests_support::{test_block, test_shared};
     use crate::world::block::AIR;
     use crate::world::codec;
 
     const SEED: u64 = 9;
 
     fn worldgen() -> MorkWorldgen {
-        test_world().worldgen
+        test_shared().worldgen()
     }
 
     fn kinds() -> u32 {
-        test_world().table().kinds
+        test_shared().table().kinds
     }
 
     fn store(capacity: usize) -> ChunkStore {

@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::identity::{Identified, IdentityHasher};
+use crate::content::{Identified, Structural};
+use crate::identity::IdentityHasher;
 use crate::world::block::MorkBlockId;
 
 mod table;
@@ -41,7 +42,7 @@ impl BlocksContent {
     }
 }
 
-impl Identified for BlocksContent {
+impl Structural for BlocksContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         // The names, which number the blocks, and whether each stops light, which is where sky
         // light starts and so what a column's heights mean, as a save is to keep them.
@@ -51,7 +52,9 @@ impl Identified for BlocksContent {
             into.u32(u32::from(*opaque));
         }
     }
+}
 
+impl Identified for BlocksContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
         for (_, block) in self.in_id_order() {
             let BlockContent { opaque: _, emission, solid, colour } = block;

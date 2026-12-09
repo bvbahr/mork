@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, named_text, validate_player_text};
+use super::{Content, LocalFile, named_text, validate_player_text};
 use crate::protocol::Decline;
 
 /// `declines.json`: what a player is told for each way a join is declined, so the words are
@@ -37,7 +37,7 @@ impl DeclineContent {
 
 impl Content for DeclineContent {
     const FILE: &'static str = "declines.json";
-    type Scope = Local;
+    type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
         Decline::all().into_iter().try_for_each(|decline| {
@@ -49,7 +49,7 @@ impl Content for DeclineContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::MORK_TEXT_BYTES;
+    use super::super::{Local, MORK_TEXT_BYTES};
     use super::*;
 
     #[test]

@@ -6,3 +6,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# The source walks read Rust as Rust (sources.rs), so a comment or a string is never taken for code;
+# both are in the lockfile already, through serde's derive.
+proc-macro2 = { version = "1", default-features = false }
+syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }

@@ -10,11 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Component, Path};
 
-use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{
-    ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, DollsContent, ServerContent,
-    StartFailureContent, UiContent, ViewContent, WorldContent,
-};
+use mork_core::content::validate_folder;
 use mork_tool_support::placing::{self, Partial};
 
 /// Marks a folder as this tool's output, which is the only kind it replaces.
@@ -179,36 +175,8 @@ fn write(files: &Files, folder: &Path) -> Result<(), String> {
 }
 
 /// Whether `folder` is content both peers can run: every file loads and holds values the code can
-/// run, the values that depend on one another agree, and its identities can be taken.
+/// run, and the values that depend on one another agree, judged by the core's own loads
+/// (`mork_core::content::validate_folder`).
 pub fn validate(folder: &Path) -> Result<(), String> {
-    let text = |error: mork_core::content::ContentError| error.to_string();
-    let server = ServerContent::load(folder).map_err(text)?;
-    let client = ClientContent::load(folder).map_err(text)?;
-    ViewContent::load(folder).map_err(text)?;
-    DeclineContent::load(folder).map_err(text)?;
-    StartFailureContent::load(folder).map_err(text)?;
-    UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
-    let actors = ActorsContent::load(folder).map_err(text)?;
-    DollsContent::load(folder).map_err(text)?.validate_against_actors(&actors)?;
-    let assets = AssetsContent::load(folder).map_err(text)?;
-    let in_folder = |why: String| format!("{}: {why}", folder.display());
-    actors.validate_against_assets(&assets).map_err(in_folder)?;
-    let world = WorldContent::load(folder).map_err(text)?;
-    client.place_block(&world.blocks).map_err(in_folder)?;
-    client.actor_kind(&actors).map_err(in_folder)?;
-    actors.validate_against_tick(server.tick_hz).map_err(in_folder)?;
-    let (kept, followed) = (&client.world, server.world);
-    if kept.resident_chunks() > followed.max_subscriptions() || kept.columns() > followed.max_column_subscriptions() {
-        return Err(format!(
-            "{}: a client that keeps {} chunks and {} columns would be refused some of them by a server that lets \
-             it follow {} and {}",
-            folder.display(),
-            kept.resident_chunks(),
-            kept.columns(),
-            followed.max_subscriptions(),
-            followed.max_column_subscriptions()
-        ));
-    }
-    MorkAnnouncement::of_this_build(folder).map_err(text)?;
-    Ok(())
+    validate_folder(folder).map_err(|error| error.to_string())
 }
