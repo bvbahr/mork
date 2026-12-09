@@ -3,10 +3,11 @@
 # run when its counted steps overran the time budget, so a slow suite is a failure to fix rather
 # than a habit. The suite's time is judged only on a measured run, which waits for a quiet host
 # before it takes the measurement lock and starts (budget_wait_quiet); one whose conditions make its
-# time or its failure mean nothing is void instead (budget_judge). The runs that measure, every frame
-# run on a real display and world.sh, source it too, the frame runs through frames.sh, and wait and
-# are judged void by the same rules (budget_run_verdict); the bundle ships it for them. deploy.sh
-# sources it for its lock, and stamp-test.sh, through frames.sh, to prove each judgement.
+# time or its failure mean nothing is void instead (budget_judge). The runs that measure apart from
+# the suite (budget_run_measures) wait and are judged void by the same rules (budget_run_verdict):
+# world.sh sources it, the frame runs through frames.sh, and bundle-run.sh waits for every
+# measurement under deploy; the bundle ships it for them. deploy.sh sources it for its lock, and
+# stamp-test.sh, through frames.sh, to prove each judgement.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -264,12 +265,27 @@ budget_why_void() {
         || budget_void_why="$budget_void_why; its CPU governor is not powersave"
 }
 
-# The runs that measure apart from the suite, a frame run on a real display or world.sh, are held to the
-# same rules (B-AHDLGENGYCIIONZC) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
+# The runs that measure apart from the suite (budget_run_measures) are held to the same rules
+# (B-AHDLGENGYCIIONZC) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
 # TEST_QUIET_WAIT_SECONDS, which a bundle carries in its measure.env; such a run is measured when it
 # holds MORK_MEASURE_LOCK exclusively, as a deploy's measurement does: bundle-run.sh takes the
 # target's lock for it once the target is quiet (budget_run_wait, given the lock), before the run's
 # script starts.
+
+# budget_run_measures <run>: whether the run of that name measures, the one answer that decides
+# whether it waits for a quiet host and is judged void: it is one of the measurements bundle-run.sh
+# names and, when it draws (bundle-run.sh's drawn), is not drawn in software, as
+# MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (frames.sh), which measures nothing of the GPU. A
+# run that does not measure, evidence such as doll-close among them, is neither waited for nor
+# judged: its failure is its own, and it is never void. A name that is not one of bundle-run.sh's
+# runs ends the caller (exit 2).
+budget_run_measures() {
+    "${here:?budget_run_measures needs env.sh}/scripts/bundle-run.sh" --list | grep -qxF -- "$1" \
+        || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
+    "$here/scripts/bundle-run.sh" --measurements | grep -qxF -- "$1" || return 1
+    [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" = 1 ] || return 0
+    ! "$here/scripts/bundle-run.sh" --drawn | grep -qxF -- "$1"
+}
 
 # budget_run_wait <what> [<lock file>]: waits for a quiet host before a run (budget_wait_quiet). Given
 # the lock, it takes it, measured, as bundle-run.sh does for a deploy's measurement. Without it,
