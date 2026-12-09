@@ -38,6 +38,12 @@ const ASKED = [
   [35, -50, 20],
   [-70, 25, -40],
 ];
+/**
+ * Degrees within which a sample's middle turn (a ball joint's twist, a pronating joint's abduct) may not come to a
+ * quarter turn: the angles read back there are ill-conditioned, so V8's libm and Rust's could part beyond the
+ * tolerance.
+ */
+const POLE_SLACK = 1e-6;
 /** A turn about no joint's axis, as `rotAxis(axis, degrees)`, which each joint reads in its own order. */
 const OFF_AXIS = [[0.3, -0.8, 0.5], 70];
 
@@ -51,10 +57,13 @@ const jointSamples = (bone) => {
   const limits = [flex, twist, abduct];
   const within = limits.map(([least, most], i) => least + (most - least) * WITHIN[i]);
   const beyond = limits.map(([least, most], i) => (BEYOND[i] > 0 ? most : least) + BEYOND[i]);
-  const built = [within, beyond, ...ASKED].map((angles) => ({
-    angles,
-    rotation: kinematics.jointRotation(bone, angles),
-  }));
+  const built = [within, beyond, ...ASKED].map((angles) => {
+    const middle = angles[bone.pronates ? 2 : 1];
+    if (Math.abs(Math.abs(middle) - 90) < POLE_SLACK) {
+      throw new Error(`doll joint ${bone.id}: sample ${angles} turns its middle axis a quarter turn, ill read back`);
+    }
+    return { angles, rotation: kinematics.jointRotation(bone, angles) };
+  });
   const samples = [...built, { rotation: kinematics.rotAxis(...OFF_AXIS) }];
   return samples.map(({ angles, rotation }) => {
     const angleRead = kinematics.jointAngles(bone, rotation);
