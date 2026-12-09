@@ -48,6 +48,8 @@ Hand to the lead: review, then finalize (harvest into D-4YGMDV6C6WHJW46H).
 - Compile once: content.sh on unchanged content took 2017, 1904, 1602 ms on rob1, so test.sh drops its own content step; its first step, "content and actor fixtures", is the suite's one compile, before assets_unpack and every build.
 - content.sh's header list now reads: fixtures.sh (and with it the suite, which runs that first), the build task (...), the bundle and the assets task; D-4YGM's matching list is in Harvest.
 - CI 48268853482 (b1ab8fbd): linux and windows green. The suite compiled once: "--- content and actor fixtures", "compiled 15 content sets", "fixtures: keeping", ": 1 s", then "--- unpack assets: 2 s"; the other two compiles in the run are the fixtures-key step and the Pinned assets step (mise run assets), outside the suite, as on main. ddf4793e after it changes a comment only.
+- CI 48271597548 (23dc7a18, origin/main merged in): windows green; linux every check and test green, failed on CI's counted budget only, "the suite but its drawn steps took 108 s of its 105 s budget" (rust tests 82 s, stamp enforcement 13 s; B-5LOS34HZJEYYLYY5), steps this branch does not touch; its prepare "content and actor fixtures: 0 s", "fixtures: keeping", "unpack assets: 2 s". Dispatched again on the same head.
+- CI 48273069839 (23dc7a18, same head, origin/main merged in): linux and windows green; "content and actor fixtures: 1 s", "fixtures: keeping", "unpack assets: 1 s", counted "100 s of its 105 s budget". So the merge with main is proved by the branch's own CI.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
