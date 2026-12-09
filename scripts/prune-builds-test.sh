@@ -1,15 +1,18 @@
 #!/bin/sh
 # Proves that prune-builds.sh judges each output in a throwaway MORK_BUILD by its own record: one whose
 # recorded checkout is gone is dead, listed and removed; one without a record, whose record names
-# another folder's path, or whose recorded path is there but no checkout is unknown, listed and kept;
-# one whose checkout is there is live and not listed; and neither a folder not named by a checkout key,
-# a symbolic link, nor a dead one a process uses is touched. A dry run removes nothing. That a checkout
-# records itself in its own folder, again when the record names another path, and never in a folder it
-# was pointed at. And that mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key does.
+# another folder's path, whose recorded path is there but no checkout, or whose checkout is behind a
+# folder that cannot be searched is unknown, listed and kept; one whose checkout is there is live and
+# not listed; and neither a folder not named by a checkout key, a symbolic link, nor a dead one a
+# process uses is touched. A dry run removes nothing. That a checkout records itself in its own folder,
+# again when the record names another path, and never in a folder it was pointed at. And that
+# mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key does.
 set -eu
 . "$(dirname "$0")/env.sh"
 prune=$here/scripts/prune-builds.sh
 work=$run_dir/prune-builds-test
+# A run that was killed may have left its unsearchable folder so.
+[ ! -d "$work/locked" ] || chmod 700 "$work/locked"
 rm -rf "$work"
 mkdir -p "$work"
 
@@ -65,6 +68,17 @@ unrecorded=$(output "$work/unrecorded")
 mismatched=$(output "$work/mismatched" "$work/other-gone")
 mkdir -p "$work/no-checkout"
 no_checkout=$(output "$work/no-checkout" "$work/no-checkout")
+# A live checkout behind a folder that the runs below cannot search (mode 000), whose path no lookup
+# can find. Root searches every folder, so as root the case cannot be made and is left out.
+locked=""
+locked_output=""
+if [ "$(id -u)" -eq 0 ]; then
+    echo "prune-builds-test: as root every folder can be searched: the case of one that cannot is left out"
+else
+    locked=$work/locked
+    checkout "$locked/live"
+    locked_output=$(output "$locked/live" "$locked/live")
+fi
 # A dead output that a process still works in.
 busy=$(output "$work/busy" "$work/busy")
 (cd "$busy/cargo" && exec sleep 60) &
@@ -82,35 +96,49 @@ done
 everything=$(cd "$build" && find . | sort)
 keys() { for folder in "$@"; do basename "$folder"; done | sort; }
 
+# The unknown folders, and how many.
+unknowns=$(keys "$unrecorded" "$mismatched" "$no_checkout" ${locked_output:+"$locked_output"})
+unknown_count=$(echo "$unknowns" | grep -c '')
+
 # listed <what> <output>: the run must name the dead, the unknown and the busy folder as such, and
 # nothing else.
 listed() {
     named=$(awk '$1 == "dead" { print $2 }' "$2" | sort)
     [ "$named" = "$(keys "$gone")" ] || { fail "$1 named dead: $named"; cat "$2" >&2; }
     named=$(awk '$1 == "unknown" { print $2 }' "$2" | sort)
-    [ "$named" = "$(keys "$unrecorded" "$mismatched" "$no_checkout")" ] || { fail "$1 named unknown: $named"; cat "$2" >&2; }
+    [ "$named" = "$unknowns" ] || { fail "$1 named unknown: $named"; cat "$2" >&2; }
     grep -q "^in use $(basename "$busy"), kept: $work/busy$" "$2" || { fail "$1 did not keep the folder in use"; cat "$2" >&2; }
     grep -q "^dead $(basename "$gone") .* $work/gone$" "$2" || { fail "$1 did not name the dead folder's checkout"; cat "$2" >&2; }
-    [ "$(grep -c '' "$2")" -eq 6 ] || { fail "$1 printed other lines"; cat "$2" >&2; }
-    grep -q "^.*1 dead folders, .*; 3 unknown, .*, kept" "$2" || { fail "$1's summary is wrong"; cat "$2" >&2; }
+    [ "$(grep -c '' "$2")" -eq $((unknown_count + 3)) ] || { fail "$1 printed other lines"; cat "$2" >&2; }
+    grep -q "^.*1 dead folders, .*; $unknown_count unknown, .*, kept" "$2" || { fail "$1's summary is wrong"; cat "$2" >&2; }
 }
 
-status=0
-MORK_BUILD=$build "$prune" > "$work/dry.out" 2>&1 || status=$?
-[ "$status" -eq 0 ] || { fail "a dry run exited $status"; cat "$work/dry.out" >&2; }
-listed "a dry run" "$work/dry.out"
-[ "$(cd "$build" && find . | sort)" = "$everything" ] || fail "a dry run changed MORK_BUILD"
+# The runs see the locked folder unsearchable, and it is searchable again however they end: a subshell
+# of its own, whose EXIT trap is not the one stop_on_exit owns.
+(
+    if [ -n "$locked" ]; then
+        trap 'chmod 700 "$locked"' EXIT
+        chmod 000 "$locked"
+    fi
 
-status=0
-MORK_BUILD=$build "$prune" --remove > "$work/remove.out" 2>&1 || status=$?
-[ "$status" -eq 0 ] || { fail "a removing run exited $status"; cat "$work/remove.out" >&2; }
-listed "a removing run" "$work/remove.out"
-[ ! -e "$gone" ] || fail "a removing run left the dead $gone"
-for folder in "$live" "$unrecorded" "$mismatched" "$no_checkout" "$busy/cargo/file" "$build/third-party/deps" \
-    "$build/reference" "$build/cargo" "$build/U-HHY4JEQIQJ7DFSUV" "$build/$(checkout_key "$work/gone" | cut -c1-11)" \
-    "$build/$(checkout_key "$work/linked-away")" "$work/linked"; do
-    [ -e "$folder" ] || fail "a removing run removed $folder"
-done
+    status=0
+    MORK_BUILD=$build "$prune" > "$work/dry.out" 2>&1 || status=$?
+    [ "$status" -eq 0 ] || { fail "a dry run exited $status"; cat "$work/dry.out" >&2; }
+    listed "a dry run" "$work/dry.out"
+    [ "$(cd "$build" && find . | sort)" = "$everything" ] || fail "a dry run changed MORK_BUILD"
+
+    status=0
+    MORK_BUILD=$build "$prune" --remove > "$work/remove.out" 2>&1 || status=$?
+    [ "$status" -eq 0 ] || { fail "a removing run exited $status"; cat "$work/remove.out" >&2; }
+    listed "a removing run" "$work/remove.out"
+    [ ! -e "$gone" ] || fail "a removing run left the dead $gone"
+    for folder in "$live" "$unrecorded" "$mismatched" "$no_checkout" ${locked_output:+"$locked_output"} \
+        "$busy/cargo/file" "$build/third-party/deps" "$build/reference" "$build/cargo" "$build/U-HHY4JEQIQJ7DFSUV" \
+        "$build/$(checkout_key "$work/gone" | cut -c1-11)" "$build/$(checkout_key "$work/linked-away")" "$work/linked"; do
+        [ -e "$folder" ] || fail "a removing run removed $folder"
+    done
+    exit "$failed"
+) || failed=1
 
 status=0
 MORK_BUILD=$build "$prune" --remove-all > "$work/usage.out" 2>&1 || status=$?

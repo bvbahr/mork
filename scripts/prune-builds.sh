@@ -4,11 +4,14 @@
 # checkout's own, and names its checkout in its record, `checkout` (env.sh). Each is judged by that
 # record alone: the clones that share MORK_BUILD cannot all be known, so no worktree list could prove
 # a folder dead.
-# - dead: its record names a path whose key is the folder's name, and nothing is at that path;
-# - unknown: it has no record, its record names a path of another key, or something is at the path
-#   that is no checkout; it is listed with its size and kept, --remove too;
+# - dead: its record names a path whose key is the folder's name, and that path is absent (lookup);
+# - unknown: it has no record, its record names a path of another key, something is at the path that
+#   is no checkout, or the path cannot be looked up; it is listed with its size and kept, --remove too;
 # - live, and not listed: a checkout is at the path its record names.
-# A checkout on a filesystem that is not mounted reads as gone; the build host mounts none.
+# A path is absent only when its nearest existing ancestor is a folder that can be searched, or is no
+# folder at all; behind a folder that cannot be searched, the path is unknown, not absent. A checkout
+# on a filesystem that is not mounted still reads as gone, as nothing tells it from a removed one: a
+# stated limit, and the build host mounts none.
 # Never listed nor removed: a folder whose name is not a checkout key (the third-party store, the
 # reference fixtures and anything else a caller named), a symbolic link, and a folder a running
 # process uses, as its working folder, executable, root, an open file or a mapped one.
@@ -42,6 +45,29 @@ used=$( {
 size() { du -sk -- "$1" | cut -f1; }
 human() { numfmt --from-unit=1024 --to=iec "$1"; }
 
+# lookup <absolute path>: "there" when something is at the path; "absent" when the nearest ancestor
+# that is there is a folder that can be searched, or no folder; "unknown" otherwise, as a folder that
+# cannot be searched hides what is in it. The one judgement of a checkout's absence, made before the
+# folder is listed and again before it is removed.
+lookup() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        echo there
+        return
+    fi
+    lookup_at=$1
+    while :; do
+        lookup_at=$(dirname -- "$lookup_at")
+        if [ -d "$lookup_at" ]; then
+            if [ -x "$lookup_at" ]; then echo absent; else echo unknown; fi
+            return
+        fi
+        if [ -e "$lookup_at" ] || [ -L "$lookup_at" ]; then
+            echo absent
+            return
+        fi
+    done
+}
+
 dead=0
 dead_kib=0
 unknown=0
@@ -56,9 +82,14 @@ for folder in "$build_root"/*; do
         why="no record of its checkout"
     elif [ "$(checkout_key "$path")" != "$key" ]; then
         why="its record names $path, whose folder is another"
-    elif [ -e "$path" ] || [ -L "$path" ]; then
-        [ -f "$path/scripts/env.sh" ] && continue
-        why="its checkout's path $path is there, but is no checkout"
+    else
+        case $(lookup "$path") in
+            there)
+                [ -f "$path/scripts/env.sh" ] && continue
+                why="its checkout's path $path is there, but is no checkout"
+                ;;
+            unknown) why="its checkout's path $path cannot be looked up" ;;
+        esac
     fi
     if [ -n "$why" ]; then
         kib=$(size "$folder")
@@ -72,11 +103,11 @@ for folder in "$build_root"/*; do
     esac
     kib=$(size "$folder")
     if [ "$remove" = yes ]; then
-        # The checkout may have come back while the folder was measured.
-        if [ -e "$path" ] || [ -L "$path" ]; then
-            echo "came back $key, kept: $path"
-            continue
-        fi
+        # The checkout may have come back, or its path become unknown, while the folder was measured.
+        case $(lookup "$path") in
+            there) echo "came back $key, kept: $path"; continue ;;
+            unknown) echo "cannot look up $key's checkout now, kept: $path"; continue ;;
+        esac
         rm -rf -- "$folder"
     fi
     echo "dead $key $(human "$kib") $path"
