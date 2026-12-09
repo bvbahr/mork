@@ -2,10 +2,10 @@
 # Sourced by check.sh and test.sh, which run named steps: prints what each took, and fails the whole
 # run when its counted steps overran the time budget, so a slow suite is a failure to fix rather
 # than a habit. The suite's time is judged only on a measured run, which waits for a quiet host
-# before it takes the measurement lock and starts (budget_wait_quiet); one whose conditions make its time or its failure mean
-# nothing is void instead (budget_judge). stamp-test.sh sources it to prove that judgement. The runs
-# that measure, every frame run on a real display (frames.sh) and world.sh, wait and are judged void
-# by the same rules (budget_run_verdict); the bundle ships it for them.
+# before it takes the measurement lock and starts (budget_wait_quiet); one whose conditions make its
+# time or its failure mean nothing is void instead (budget_judge). stamp-test.sh sources it to prove
+# that judgement. The runs that measure, every frame run on a real display (frames.sh) and world.sh,
+# wait and are judged void by the same rules (budget_run_verdict); the bundle ships it for them.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -280,8 +280,8 @@ budget_run_verdict() {
 # when its stamp holds (stamp.sh verify refuses an unknown governor or power line, one that changed
 # during the run among them), keeps to budget_powersave and keeps to budget_quiet; which power
 # profile and supply it ran on are recorded, not judged (B-AHDLGENGYCIIONZC); it then fails as its
-# tests did, saying that its failure counts, or passes or fails on its time. One that misses any is void (budget_void_exit), a failed one too, whose
-# failure is then not judged. The lock is checked here, not read from the stamp, as only the run's
+# tests did, saying that its failure counts, or passes or fails on its time. One that misses any is
+# void (budget_void_exit), a failed one too, whose failure is then not judged. The lock is checked here, not read from the stamp, as only the run's
 # own process tree can tell who holds it.
 budget_judge() {
     budget_status=$6
