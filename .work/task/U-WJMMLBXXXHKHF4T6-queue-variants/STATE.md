@@ -1,4 +1,5 @@
 ---
+awaiting: owner
 phase: execute
 parent: U-X5SCOV2KF2G6VDXU
 owner:
@@ -37,9 +38,7 @@ Measure controlled fixed-capacity variants: the queue's capacity declared at, sa
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Measured, and the recommendation checked by pi (kept, its wording qualified; applied here). It now waits for the owner's call (For the owner). The variant worktrees and scratch branches are removed.
+Awaiting the owner's call on the queue capacity: sheet $(dert shelf)/drive-calls/2026-12-09-queue.ask.json (recommended: keep 16,384). On the answer: apply it, harvest, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
