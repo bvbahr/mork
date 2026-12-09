@@ -160,3 +160,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 owner: mork is a platform; deadvox its first game, a 3D terrarioid a second (D-3POLEMZNRYHNLS6C); the riff is on the shelf (riffs/3d-terrarioid.md)
 - 2026-12-09 drive: merged task/pitch (CI 48201832829), owner's up-shares 20/40/40 applied; drive: merge 1 of 3 since the review at 84d34c2
 - 2026-12-09 drive: merged task/reference-machine (D-I3IQ65MTM54VNXKW: britkab2 is the reference machine); merge 2 of 3 since the review at 84d34c2
+- 2026-12-09 owner (sheet decision-weight): decisions carry importance (cornerstone, structural; local is its absence). The five the owner confirmed are marked cornerstone: D-3POLEMZNRYHNLS6C, D-KLDRXVXUNT5YLWRL, D-276Z5EFVMZJ73CIW, D-B55FU43Y54ZJ5EEM, D-EXHBTKQYWWCHTYMC. Structural proposals and any further cornerstone candidates go on a Fable-checked sheet.

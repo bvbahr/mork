@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: cornerstone
 date: 2026-12-04
 read_if:
   - you work on single-player, or on how the client starts or reaches a server

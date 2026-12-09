@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: cornerstone
 date: 2026-12-09
 read_if:
   - you add an engine mechanism or name one
