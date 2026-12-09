@@ -45,9 +45,9 @@ TEST_BUDGET_SECONDS = "120"
 # time to count; above it the run is void (D-4DCUEZRCVRYPM5K4, test.sh).
 TEST_OTHERS_PERCENT = "7"
 # The longest such a run waits, in seconds, for other processes to use at most that share before it
-# starts; a host not quiet by then leaves the run void (D-4DCUEZRCVRYPM5K4, test.sh). The suite
-# waits without the measurement lock and takes it once the host is quiet; a run under its caller's
-# lock, as deploy's runs are on the target, holds that lock through the wait.
+# starts; a host not quiet by then leaves the run void (D-4DCUEZRCVRYPM5K4, test.sh). A measured
+# run, the suite's or a deploy's measurement on the target, waits without the measurement lock and takes it
+# once the host is quiet (budget.sh's budget_wait_quiet).
 TEST_QUIET_WAIT_SECONDS = "3600"
 # The suite's on CI, which runs the software-drawn steps but leaves them out of this, as a runner's
 # speed swings them most (test.sh).
