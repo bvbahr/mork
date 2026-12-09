@@ -35,13 +35,14 @@ Debian's /usr/bin/wine prints a wine32 hint on stderr unless WINEDEBUG holds -al
 
 
 ## Next
-Run the three runners windows under MORK_WINE on rob1 (wine64, no wine32); push and dispatch CI.
+Done in execute: awaiting the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1 (a494bfe1): scripts/env.sh holds wine_runner, variant_runner and wine_path; `rg -n -w 'wine|winepath' scripts` finds wine run only in env.sh's wine_runner and wine_path (the rest are comments); client-test.sh, unit-test.sh and ui-test.sh take their runner from variant_runner, the APPDATA scenario runs wine_runner and wine_path; shellcheck -x clean on the four scripts.
 - Criterion 2 (a494bfe1): client-test.sh's grep -vE of '^[0-9a-f]+:(fixme|err|warn|trace):' is gone; the another-digest check compares the whole log, which on rob1 is the one line "the core's header carries a different digest from this program's (result 8)". Negative control: the same binary under bare wine prints Debian's four-line wine32 hint before that line, which the check would fail.
 - Criterion 3 (rob1, wine64 without wine32, windows build of a494bfe1 under flock -s rob1.lock): MORK_WINE=1 unit-test.sh windows 'unit-test: 4 checks, 0 failed' (1 s); ui-test.sh windows 'ui-test: 492 checks, 0 failed, 23 cases' (1 s); client-test.sh windows all eight ok lines, APPDATA included (8 s); rg finds no wine32, :fixme: or :err: in run/client-windows, unit-test-windows.log or ui-test-windows.log.
+- Criterion 4: CI run 48244660951 on a494bfe1 green, linux (check with shellcheck, test) and windows (cross-build).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
