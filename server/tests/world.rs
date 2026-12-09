@@ -24,7 +24,8 @@ use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
 use support::{
-    Latency, STEP_LIMIT, ScriptedClient, assert_tick_budget, start_server, start_server_with, tick_busy, wait_for,
+    Latency, STEP_LIMIT, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with,
+    tick_busy, wait_for,
 };
 
 const CLIENTS: usize = 3;
@@ -34,10 +35,13 @@ const HEIGHT: i32 = 3;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
 const TICK_HZ: u32 = 30;
-/// The world's work off the tick: a chunk's generation for an answer or for the sim's reach, and the
-/// scans of a subscription and an edit. It runs beside the tick, so only its sum with the tick's
-/// work has to fit the period.
-const WORLD_WORK_P99_LIMIT: Duration =
+/// A generation thread's job, on its CPU (`generation_work`): a chunk generated and hashed for an
+/// answer or loaded for the sim, or an edited chunk encoded for an answer. It runs beside the tick,
+/// so only its sum with the tick's work has to fit the period; the value, set on wall time, holds
+/// for the CPU, which is never more and leaves out the waits the scenario's own clients cause
+/// (L-2F3F3OPZ7SQ2PKS6). Judged on Linux; Windows counts this clock per scheduler tick
+/// (D-NBONQOCRU2UWE2FN).
+const GENERATION_WORK_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_millis(100) } else { Duration::from_millis(8) };
 /// A player's steady downstream budget.
 const STEADY_KBIT_LIMIT: u64 = 256;
@@ -221,23 +225,33 @@ struct Measured {
 impl Scenario {
     fn finish(self, measured: &Measured) {
         let stats = self.server.stop();
-        let work_p99 = stats.world_work.percentile(0.99);
+        let work_p99 = stats.generation_work.percentile(0.99);
         println!(
             "world: {} chunks x {CLIENTS} clients streamed in {:?}; peak {} kbit/s, steady {} kbit/s; \
-             {}; off-tick work {}; edits {} applied by clients {}, refetches {}, digests differing {}",
+             {}; {}; edits {} applied by clients {}, refetches {}, digests differing {}",
             held_volume().len(),
             measured.streamed_in,
             self.peak_kbit,
             measured.steady,
             tick_busy(&stats),
-            stats.world_work,
+            generation_work(&stats),
             measured.edits,
             measured.applied,
             measured.refetches,
             measured.differing
         );
         assert_tick_budget(&stats, TICK_HZ);
-        assert!(work_p99 <= WORLD_WORK_P99_LIMIT, "off-tick work p99 is {work_p99:?}: {}", stats.world_work);
+        assert_eq!(
+            stats.generation_work.count(),
+            stats.generation_jobs,
+            "a generation thread's CPU went unread on some jobs: {}",
+            generation_work(&stats)
+        );
+        assert!(
+            work_p99 <= GENERATION_WORK_P99_LIMIT,
+            "generation work p99 is {work_p99:?}: {}",
+            generation_work(&stats)
+        );
         assert!(self.peak_kbit <= BURST_KBIT_LIMIT, "streamed at {} kbit/s", self.peak_kbit);
         assert!(measured.steady <= STEADY_KBIT_LIMIT, "steady state costs {} kbit/s", measured.steady);
     }
@@ -878,11 +892,11 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     let stats = server.stop();
     println!(
         "walk: {PLAYERS} players walking for {WALKING:?}, {:.0} m on average; steady {steady} kbit/s to the busiest; \
-         {}; off-tick work {}; inputs late {}, refused {}; of {} player ticks walking, \
+         {}; {}; inputs late {}, refused {}; of {} player ticks walking, \
          {stalled_walking} stalled for chunks (joining and landing stalled {}), {overruns_walking} loads waited for",
         mean_walked,
         tick_busy(&stats),
-        stats.world_work,
+        generation_work(&stats),
         stats.inputs_late,
         stats.inputs_refused,
         PLAYERS as u64 * WALKING.as_secs() * u64::from(TICK_HZ),
@@ -1405,7 +1419,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
          {frames_behind} frames after the last; {} chunks let go, {} wanted and {} columns held at the end; {} mesh pages \
          live when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
          {slowest_look:?} at most; pump [{pump_clock}] {pump}; mesh jobs [{mesh_clock}] {mesh}; column jobs [{column_clock}] {column}; inputs applied after {walking}; \
-         peak {peak_kbit} kbit/s; {}; off-tick work {}; answers dropped {}; inputs late {}, refused {}",
+         peak {peak_kbit} kbit/s; {}; {}; answers dropped {}; inputs late {}, refused {}",
         first.view_distance_chunks,
         client.session_bytes(),
         Tables::bytes(&spec).expect("the spec is accepted"),
@@ -1418,7 +1432,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
         world.columns_held,
         first.pages_live,
         tick_busy(&stats),
-        stats.world_work,
+        generation_work(&stats),
         stats.answers_dropped,
         stats.inputs_late,
         stats.inputs_refused,
@@ -1723,14 +1737,14 @@ mod dig {
         println!(
             "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
              {} ignored ({} stalled, denied {:?}); edits shown in the slowest replica {}; {busiest} kbit/s to the \
-             busiest; {}; off-tick work {}; inputs applied after {applied_after}; inputs late {}, \
+             busiest; {}; {}; inputs applied after {applied_after}; inputs late {}, \
              refused {}; {} missed ticks",
             stats.builds_ignored(),
             stats.builds_stalled,
             stats.denials().filter(|&(_, denied)| denied > 0).collect::<Vec<_>>(),
             slowest_shown.expect("players"),
             tick_busy(&stats),
-            stats.world_work,
+            generation_work(&stats),
             stats.inputs_late,
             stats.inputs_refused,
             stats.missed_ticks
