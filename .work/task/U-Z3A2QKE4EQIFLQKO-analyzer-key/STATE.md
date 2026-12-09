@@ -14,14 +14,20 @@ success_criteria:
 # task/analyzer-key
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+The third-party store keys what is built from a pinned dependency by the same thing its sources' folder is keyed by, so a warm host and a cold one cannot disagree.
 
 ## Scope
-In: TODO
-Out: TODO
+In: scripts/env.sh (dep_identity), the analyzer's key in scripts/ui-analyze.sh, the pins build.sh hands vendor.sh, their comments.
+Out: CI's outer cache key (it already hashes client/deps.pin); the store's layout.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The store's rule (scripts/env.sh): each folder is named by a key of everything it was made from, and is never changed. dep_dir names a dependency's folder by commit and, when the pin names paths, by their key (L-HSRKGEAM5EU2C7AR).
+
+Findings:
+- ui-analyze.sh keyed the analyzer on `dep_pin luau` alone: the gap.
+- vendor.sh has no gap in effect: its key carries the sources' paths with the store spelled `<store>`, so `deps/<name>-<commit>-<paths key>/…` is in it. But build.sh's <pin> argument was the bare commit, so the key named the sources by the commit only through an incidental part (the source paths), and `vendor.sh font` (intel-one-mono, the one pin with paths) compiles a file of the embed store, whose key is the file's bytes.
+- embed.sh keys on the file's name and bytes: content-keyed, nothing to change.
+The one rule now: what is built from a dependency's sources names them in its key by `dep_identity <name>` (the folder's name in the store, checkout-independent), never by the commit alone; dep_dir is built on it.
 
 ### Origin
 Promoted from backlog: B-BDVKRZ4LN3FNCF6B Key the Luau analyzer on its source folder's identity, not the commit alone
@@ -36,9 +42,13 @@ scripts/ui-analyze.sh builds the Luau analyzer from `dep_dir luau`, whose folder
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on task/analyzer-key, then the lead's review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Analyzer key names the source folder: ui-analyze.sh's description carries `dep_identity luau` in place of `dep_pin luau`. A copy of env.sh and deps.pin with `VM/src` added to the luau pin gives `luau-3d91c9d…394` before and `luau-3d91c9d…394-4372c857994f1762` after, the same name dep_dir gives the folder, so the analyzer's key changes with the paths alone.
+- One key rule: env.sh states it beside dep_identity; dep_dir is built on dep_identity; ui-analyze.sh and every vendor.sh pin in build.sh (luau, dcimgui, tlsf, intel-one-mono) pass dep_identity; embed.sh is keyed on the file's bytes. `rg dep_pin scripts` finds it only inside env.sh. shellcheck -x clean on env.sh, ui-analyze.sh, build.sh, vendor.sh.
+- CI: pending.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -47,6 +57,7 @@ scripts/ui-analyze.sh builds the Luau analyzer from `dep_dir luau`, whose folder
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: an output of the third-party store built from a pinned dependency names its sources in its key by `dep_identity` (the folder's name in the store: commit plus the paths' key), never by the commit alone; a key that misses an input passes on a warm host and fails on a cold one (refs scripts/env.sh#dep_identity, scripts/ui-analyze.sh, scripts/build.sh)
 
 ## Log
 - 2026-12-09 initialized
