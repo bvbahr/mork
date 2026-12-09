@@ -49,6 +49,7 @@ CI on task/steady-ticks-flake, then the lead's review and merge.
 - Fix in the test, at the cause: `stand_still` (player still and grounded, sim's residency settled, client current to the server's tick), `hold_around_player` holds the eyes' chunk too, each build waits for its input to apply, and a player places a block and breaks that block again, leaving the ground as it was. The assertion is stricter, not looser: every build sent must apply (`ignored == 0`), with held, unstored and denials by reason in the message. The walk check sums each span's walk instead of one displacement across spans whose arcs can close (a local run read 0.998 m).
 - Locally, 13 runs of the final test: every one passed, 6 breaks and 6 placings in every diagnostic run, 0 ignored.
 - Negative control: a judge that denies placings at odd x fails the test with "3 breaks and 3 placings applied, 6 builds ignored: 0 held, 0 unstored, denied [(Empty, 3), (Unseen, 3)]"; reverted.
+- CI green: run 48227123414 on task/steady-ticks-flake, linux (check and test) and windows both passed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
