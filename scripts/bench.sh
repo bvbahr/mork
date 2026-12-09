@@ -9,7 +9,7 @@ ticks=${1:-400}
 mkdir -p "$run_dir"
 cd "$here"
 stamp=$run_dir/bench.stamp
-"$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
 log=$run_dir/bench-server.log
 server_start "$log" 120
@@ -19,7 +19,7 @@ player=$(player_folder "$client_log")
 "$(client_binary linux)" --content "$(content_dir base)" --player "$player" --ticks "$ticks" "$address" > "$client_log" || { cat "$client_log" >&2; exit 1; }
 wait "$server_pid"
 # The numbers are reported only under a complete stamp.
-"$here/scripts/stamp.sh" end "$stamp" $$ headless
+harness stamp end "$stamp" $$ headless
 cat "$stamp"
 grep -E '^(heard|link)' "$client_log"
 echo "server:"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements, whose
-# stamp deploy verifies (stamp.sh), `--drawn` for the measurements that draw. The lists below are where
+# stamp deploy verifies (`harness stamp`), `--drawn` for the measurements that draw. The lists below are where
 # the runs are named.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them.
 # Given a lock as MORK_MEASURE_LOCK, as deploy gives the target's, a measurement waits for a quiet
@@ -13,7 +13,6 @@
 set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
-. "$here/scripts/budget.sh"
 
 runs="bench frame frame-unsynced crowd doll-close doll-grounded pitch dig ui-screen shot client-test world"
 # doll-close, doll-grounded and pitch are evidence of the doll (its assembly, gait and pitch; its size against the
@@ -33,8 +32,11 @@ esac
 MORK_OUT=$here/out
 export MORK_OUT
 unset CARGO_TARGET_DIR
+# The bundle's paths, its harness among them, which the run scripts reach through env.sh as well.
+. "$here/scripts/env.sh"
+. "$here/scripts/budget.sh"
 # The void rule's limits as the bundle was built with them (bundle.sh writes them from mise.toml), so
-# that a run here judges by them as a checkout's run does (budget.sh).
+# that a run here judges by them as a checkout's run does (`harness run-verdict`).
 set -a
 # shellcheck source=/dev/null # written by bundle.sh
 . "$here/measure.env"

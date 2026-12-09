@@ -2,7 +2,7 @@
 # What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh,
 # ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
 # D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh, which judges no frames, shoots its
-# visit with the same frames_shoot, and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for
+# visit with the same frames_shoot, and measure-test.sh sources it to prove frames_judge. It sources budget.sh for
 # each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
@@ -30,7 +30,7 @@
 # too.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
-# bundle-run.sh names, not drawn in software. The void rule holds such a run (budget.sh,
+# bundle-run.sh names, not drawn in software. The void rule holds such a run (the harness's,
 # B-AHDLGENGYCIIONZC): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
 # does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
 # opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
@@ -154,7 +154,7 @@ frames_run() {
     cd "$here" || exit 1
     frames_wait "$frames_name"
     frames_stamp=$run_dir/$frames_name.stamp
-    "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+    harness stamp begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
     frames_sessions=1
     [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
@@ -207,14 +207,14 @@ frames_server_end() {
 }
 
 # frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,
-# <status> being the one the run would exit with. Its stamp is ended (budget_stamp_end) and its
+# <status> being the one the run would exit with. Its stamp is ended (`harness stamp-end`) and its
 # numbers reported under it, and the run is judged void (frames_verdict) before anything fails it:
 # a run whose measurement did not hold is void whatever its client or its frames did. A run that
 # counts then fails as its client or server did, or by the gates on its frames (frames_gates); so
 # does a run that is not judged. A stamp the run itself left unable to end, an instrument failure,
 # fails it at once.
 frames_judge() {
-    budget_stamp_end "$2" $$ "$3" "$frames_client_log" "$render_path"
+    harness stamp-end "$2" $$ "$3" "$frames_client_log" "$render_path" || exit $?
     # A window run's own reasons to be void: a window that never opened, or one whose view did not
     # stay whole, or that closed short of the frames a p99 needs, whatever the client did after. A
     # window not reported at all is a gate's to fail.
@@ -318,19 +318,19 @@ frames_wait() {
 }
 
 # frames_verdict <name> <stamp> <why>: once a drawing run's stamp has ended and its numbers are out.
-# A run that measures (budget_run_measures) is void (exit 3) by budget_run_verdict's rules, or for
+# A run that measures (budget_run_measures) is void (exit 3) by `harness run-verdict`'s rules, or for
 # <why>, the run's own reason, empty for none, or, on a measured run, for a compositor between its
 # frames and the screen (C2); otherwise it counts. A run that measures nothing is not judged, and
 # says any such reason it has.
 frames_verdict() {
     frames_why=$3
-    if budget_measured "${MORK_MEASURE_LOCK:-}"; then
+    if harness measured "${MORK_MEASURE_LOCK:-}"; then
         case "$render_path" in
             *"compositor on"*) frames_why="${frames_why:+$frames_why; }a compositor ran on the measured display" ;;
         esac
     fi
     if budget_run_measures "$1"; then
-        budget_run_verdict "$1" "$2" "$frames_why"
+        harness run-verdict "$1" "$2" "$frames_why" || exit $?
     elif [ -n "$frames_why" ]; then
         echo "$1 is not judged, as it measures nothing: $frames_why"
     fi

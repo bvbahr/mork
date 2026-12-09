@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs a measurement or check on the reference machine from a bundle built here, on the build host:
 # `deploy.sh <unit> <run> [args]`; bundle-run.sh --list names the runs.
-# Builds, ships the bundle to a folder named after the unit, the bundle's name (see stamp.sh) and the
+# Builds, ships the bundle to a folder named after the unit, the bundle's name (`harness stamp`) and the
 # run, runs it there and brings the logs back to $MORK_OUT/deploy/<unit>-<name>/<run>/: the console
 # output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
 # the target's folder is removed afterwards, and the exit status is the run's, except that a
@@ -33,7 +33,7 @@ die() { echo "deploy: $*" >&2; exit 2; }
 
 # Under a caller's flock(1) of this host's lock deploy would wait for itself: on its build's shared
 # hold behind the caller's exclusive one, or on the run's exclusive hold when the target is this host.
-if [ -n "${MORK_MEASURE_LOCK:-}" ] && [ "$(budget_lock_held "$MORK_MEASURE_LOCK")" != none ]; then
+if [ -n "${MORK_MEASURE_LOCK:-}" ] && [ "$(harness lock-held "$MORK_MEASURE_LOCK")" != none ]; then
     die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
 fi
 
@@ -129,7 +129,7 @@ began=$(date +%s)
 bundle=$("$here/scripts/bundle.sh")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
-version=$("$here/scripts/stamp.sh" part "$bundle/provenance" name)
+version=$(harness stamp part "$bundle/provenance" name)
 
 folder=$(quote "$remote_root/$unit-$version-$run")
 remote "$(locked "rm -rf -- $folder && mkdir -p -- $folder")"
@@ -157,7 +157,7 @@ if [ ! -d "$logs/run" ]; then
 fi
 # A measurement that did not bring a complete stamp back measured nothing.
 if "$here/scripts/bundle-run.sh" --measurements | grep -qx -- "$run"; then
-    "$here/scripts/stamp.sh" verify-folder "$logs/run" || [ "$status" -ne 0 ] || status=1
+    harness stamp verify-folder "$logs/run" || [ "$status" -ne 0 ] || status=1
 fi
 echo "logs: $logs"
 echo "deploy: $run took $(($(date +%s) - began)) s from start to logs back, exit $status"

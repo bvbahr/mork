@@ -108,7 +108,7 @@ data point, not a judgement; the suite's time is the cycle's, judged where the c
 `AGENTS.md`'s Drive and the machine's decision give, so that moving it is an edit there and a new
 decision, not a sweep. A measurement runs there from a bundle built on the build host
 (`scripts/deploy.sh`), under the machine's measurement lock, and its stamp says what the machine
-was doing (`scripts/stamp.sh`).
+was doing (`tools/harness/src/stamp.rs`).
 
 ## The cycle stays lean
 
@@ -119,5 +119,5 @@ Only a measured run's time is judged. It waits for a quiet host before it starts
 conditions make its time or its failure mean nothing is void and run again. A shared runner's
 speed swings the software-drawn steps most, so CI's budget leaves them out and holds the rest, and
 a slow runner does not block a merge. The rule is D-4DCUEZRCVRYPM5K4's; the judgement is
-`scripts/budget.sh#budget_judge`, the budgets are in `mise.toml`. A budget is raised on purpose, in
+`tools/harness/src/verdict.rs#judge`, the budgets are in `mise.toml`. A budget is raised on purpose, in
 review, with the reason, never by drift.

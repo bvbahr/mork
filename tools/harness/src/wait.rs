@@ -1,0 +1,265 @@
+//! The wait for a quiet host (D-4DCUEZRCVRYPM5K4): a run is held back until other processes' share of
+//! the machine's CPU keeps to the load rule (verdict.rs's `quiet`) over a sample, and a measured run
+//! takes the measurement lock (lock.rs) only then.
+
+use std::io::Write;
+use std::os::fd::RawFd;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crate::{Done, Exit, lock, machine, number, stamp, verdict};
+
+/// How long each sample of the machine's load lasts while a run waits for quiet: 10 s, or the
+/// seconds `MORK_QUIET_SAMPLE` gives, which is for measure-test.sh alone, to run the waits it proves
+/// quickly.
+fn sample() -> Duration {
+    let seconds = std::env::var("MORK_QUIET_SAMPLE").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(10.0_f64);
+    Duration::from_secs_f64(seconds.max(0.0))
+}
+
+/// How often a run that waits says that it still does.
+const SAID_EVERY: u64 = 300;
+
+/// What a wait reads of the machine.
+pub trait Host {
+    /// The line its CPU governor gives a stamp now.
+    fn governor(&mut self) -> String;
+    /// Other processes' share of its CPU over the sample, in percent, unrounded.
+    fn share_over(&mut self, sample: Duration) -> Result<f64, Exit>;
+}
+
+/// The machine the harness runs on.
+pub struct Machine;
+
+impl Host for Machine {
+    fn governor(&mut self) -> String {
+        machine::governor(&machine::sys_root())
+    }
+
+    fn share_over(&mut self, sample: Duration) -> Result<f64, Exit> {
+        stamp::share_over(sample.as_secs_f64())
+    }
+}
+
+/// A run's wait.
+pub struct Wait<'a> {
+    what: &'a str,
+    /// Others' limit, in percent.
+    limit: f64,
+    /// The longest wait, in seconds.
+    longest: u64,
+    /// The measurement lock and the descriptor the run takes it on, for a measured run.
+    lock: Option<(&'a Path, RawFd)>,
+    sample: Duration,
+}
+
+impl<'a> Wait<'a> {
+    /// A run's wait on this machine, taking the lock on the script's descriptor 9 when it is given,
+    /// which the script must have opened on it.
+    pub fn new(what: &'a str, limit: f64, longest: u64, lock: Option<&'a Path>) -> Result<Self, Exit> {
+        if let Some(file) = lock {
+            lock::check_descriptor(file)?;
+        }
+        Ok(Self { what, limit, longest, lock: lock.map(|file| (file, lock::FD)), sample: sample() })
+    }
+}
+
+/// Holds a run back until `verdict::quiet` holds for other processes' share over the last sample,
+/// and says that share. Given the lock, the run is measured and takes the lock itself, the one way a
+/// measured run waits: it waits without it, so that builds, which hold it shared, go on meanwhile,
+/// then takes it exclusively on the script's descriptor, which the script keeps and the processes it
+/// starts inherit, and judges the load again over a sample under it; load that came back by then
+/// lets go of the lock and waits again, within the same longest wait. A machine whose governor fails
+/// `verdict::powersave` would leave a measured run void whatever its load, so it is void at once,
+/// without the wait. Without the lock, the run is not measured, holds no lock however its caller
+/// holds one, and is not judged by its governor. Load that comes back once the run has started is
+/// judged on its exit. A host not quiet, or a lock not free, within the longest wait leaves the run
+/// void, as one that went unquiet during it would be: the run did not count, and says so, rather
+/// than failing.
+pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done {
+    let Wait { what, limit, longest, lock, sample } = *wait;
+    if lock.is_some() {
+        let governor = host.governor();
+        if !verdict::powersave(governor.strip_prefix("governor ").unwrap_or(&governor)) {
+            return Err(verdict::void(
+                out,
+                what,
+                &format!("its CPU governor is not powersave, so it did not start: {governor}"),
+            ));
+        }
+    }
+    let seconds = number(sample.as_secs_f64());
+    let began = Instant::now();
+    let waited = || began.elapsed().as_secs();
+    let mut last_said: Option<u64> = None;
+    loop {
+        let share = host.share_over(sample)?;
+        if verdict::quiet(share, limit) {
+            let Some((file, fd)) = lock else {
+                let when = format!(
+                    "over the {seconds} s before the run started, after it waited {} s for a quiet host",
+                    waited()
+                );
+                return verdict::share_said(out, share, limit, &when);
+            };
+            let left = i64::try_from(longest).unwrap_or(i64::MAX) - i64::try_from(waited()).unwrap_or(i64::MAX);
+            lock::take(what, left, file, fd, out)?;
+            let share = host.share_over(sample)?;
+            let file = file.display();
+            if verdict::quiet(share, limit) {
+                let when = format!(
+                    "over the {seconds} s under {file} before the run started, after it waited {} s for a quiet host",
+                    waited()
+                );
+                return verdict::share_said(out, share, limit, &when);
+            }
+            crate::sys::unlock(fd)?;
+            let when = format!(
+                "over the {seconds} s under {file}; the run let go of it and waits again, {} s of up to {longest} s",
+                waited()
+            );
+            verdict::share_said(out, share, limit, &when)?;
+            last_said = Some(waited());
+        }
+        match last_said {
+            None => {
+                let when =
+                    format!("over {seconds} s; the run waits up to {longest} s for a quiet host before it starts");
+                verdict::share_said(out, share, limit, &when)?;
+                last_said = Some(waited());
+            }
+            Some(said) if waited() - said >= SAID_EVERY => {
+                let when =
+                    format!("over the last {seconds} s; the run still waits, {} s of up to {longest} s", waited());
+                verdict::share_said(out, share, limit, &when)?;
+                last_said = Some(waited());
+            }
+            Some(_) => {}
+        }
+        if waited() >= longest {
+            let why = format!(
+                "other processes used more than {} % of the machine's CPU when it last looked, after it waited {} s to start",
+                number(limit),
+                waited()
+            );
+            return Err(verdict::void(out, what, &why));
+        }
+    }
+}
+
+/// The wait before a run that measures apart from the suite, by the limits the environment sets
+/// (verdict.rs). Given the lock, it takes it, measured, as bundle-run.sh does for a deploy's
+/// measurement. Without it, before such a run's stamp begins: a run that holds `MORK_MEASURE_LOCK`
+/// exclusively holds it as bundle-run.sh gave it, after its wait, and goes on at once; any other waits
+/// without a lock, and is not measured.
+pub fn run_wait(what: &str, lock: Option<&Path>, out: &mut dyn Write) -> Done {
+    if lock.is_none() && lock::measured(&std::env::var("MORK_MEASURE_LOCK").unwrap_or_default()) {
+        return Ok(());
+    }
+    let limit = verdict::setting("TEST_OTHERS_PERCENT")?;
+    let longest = verdict::setting("TEST_QUIET_WAIT_SECONDS")?;
+    wait_quiet(&Wait::new(what, limit, longest, lock)?, &mut Machine, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::NOT_POWERSAVE;
+    use crate::stamp::tests::work;
+    use std::fs;
+    use std::os::fd::AsRawFd;
+
+    /// A made-up machine: its governor, and the shares its samples read, in turn, the last one for
+    /// ever after; whether a lock was free at each sample is noted.
+    struct Made {
+        governor: String,
+        shares: Vec<f64>,
+        lock: Option<std::path::PathBuf>,
+        samples: Vec<&'static str>,
+    }
+
+    impl Host for Made {
+        fn governor(&mut self) -> String {
+            self.governor.clone()
+        }
+
+        fn share_over(&mut self, _: Duration) -> Result<f64, Exit> {
+            if let Some(lock) = &self.lock {
+                let probe = fs::File::options().append(true).open(lock).unwrap();
+                self.samples.push(if probe.try_lock().is_ok() { "free" } else { "held" });
+            }
+            Ok(if self.shares.len() > 1 { self.shares.remove(0) } else { self.shares[0] })
+        }
+    }
+
+    fn made(governor: &str, shares: &[f64]) -> Made {
+        Made { governor: format!("governor {governor}"), shares: shares.to_vec(), lock: None, samples: Vec::new() }
+    }
+
+    /// The wait's exit and what it said, on the lock's descriptor when there is one.
+    fn waited(host: &mut Made, limit: f64, longest: u64, lock: Option<(&Path, RawFd)>) -> (u8, String) {
+        let wait = Wait { what: "the run", limit, longest, lock, sample: Duration::ZERO };
+        let mut said = Vec::new();
+        let exited = wait_quiet(&wait, host, &mut said).map_or_else(|exit| exit.status, |()| 0);
+        (exited, String::from_utf8(said).unwrap())
+    }
+
+    fn void_lines(said: &str, why: &str) -> usize {
+        said.lines().filter(|line| line.starts_with(&format!("the run is void, neither pass nor fail: {why}"))).count()
+    }
+
+    #[test]
+    fn a_run_waits_for_a_quiet_host_and_is_void_when_none_comes_in_time() {
+        let (exited, said) = waited(&mut made("powersave", &[0.5]), 7.0, 0, None);
+        assert_eq!((exited, void_lines(&said, "")), (0, 0), "{said}");
+        let (exited, said) = waited(&mut made("powersave", &[50.0]), 7.0, 0, None);
+        assert_eq!((exited, void_lines(&said, "other processes used more than 7 % ")), (verdict::VOID, 1), "{said}");
+        // A run that is not measured is not judged by its governor.
+        let (exited, _) = waited(&mut made(&format!("performance{NOT_POWERSAVE}"), &[0.5]), 7.0, 0, None);
+        assert_eq!(exited, 0);
+    }
+
+    #[test]
+    fn a_measured_run_takes_the_lock_once_quiet_and_is_void_off_powersave_or_when_others_keep_it() {
+        let folder = work("wait-lock");
+        let lock = folder.join("measure.lock");
+        fs::write(&lock, "").unwrap();
+        let mine = fs::File::options().append(true).open(&lock).unwrap();
+        let fd = mine.as_raw_fd();
+
+        let (exited, said) =
+            waited(&mut made(&format!("performance{NOT_POWERSAVE}"), &[0.5]), 7.0, 0, Some((&lock, fd)));
+        assert_eq!(
+            (exited, void_lines(&said, "its CPU governor is not powersave, so it did not start: ")),
+            (verdict::VOID, 1)
+        );
+        assert_eq!(lock::held(&lock), lock::Held::None, "a run off powersave took the lock");
+
+        let others = fs::File::options().append(true).open(&lock).unwrap();
+        others.lock_shared().unwrap();
+        let (exited, said) = waited(&mut made("powersave", &[0.5]), 7.0, 0, Some((&lock, fd)));
+        let why = format!("{} was not free within its longest wait to start", lock.display());
+        assert_eq!((exited, void_lines(&said, &why)), (verdict::VOID, 1), "{said}");
+        others.unlock().unwrap();
+
+        let (exited, _) = waited(&mut made("powersave", &[0.5]), 7.0, 0, Some((&lock, fd)));
+        assert_eq!(exited, 0);
+        assert!(others.try_lock_shared().is_err(), "the run started without holding the lock exclusively");
+        crate::sys::unlock(fd).unwrap();
+    }
+
+    #[test]
+    fn a_run_loaded_again_under_the_lock_lets_go_of_it_and_waits_again() {
+        let folder = work("rewait");
+        let lock = folder.join("measure.lock");
+        fs::write(&lock, "").unwrap();
+        let mine = fs::File::options().append(true).open(&lock).unwrap();
+        let mut host = made("powersave", &[0.0, 50.0, 0.0, 0.0]);
+        host.lock = Some(lock.clone());
+        let (exited, said) = waited(&mut host, 7.0, 60, Some((&lock, mine.as_raw_fd())));
+        assert_eq!(exited, 0, "{said}");
+        assert!(said.contains("the run let go of it and waits again"), "{said}");
+        assert_eq!(host.samples, ["free", "held", "free", "held"]);
+        assert_eq!(lock::held(&lock), lock::Held::Exclusive);
+    }
+}

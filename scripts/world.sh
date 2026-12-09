@@ -21,7 +21,7 @@ shopt -s inherit_errexit
 mkdir -p "$run_dir"
 budget_run_wait world
 stamp=$run_dir/world.stamp
-"$here/scripts/stamp.sh" begin "$stamp" release $$ \
+harness stamp begin "$stamp" release $$ \
     "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"
 
 # The test binary was built elsewhere, so the content is where this checkout has it compiled.
@@ -35,8 +35,8 @@ status=0
 # numbers are reported with the stamp, which is ended for the verdict whatever the machine did
 # meanwhile: a governor or power line that changed voids the run, rather than failing it.
 cat "$log"
-budget_stamp_end "$stamp" $$ "$status"
+harness stamp-end "$stamp" $$ "$status"
 cat "$stamp"
 # A run that is void is void whatever its scenarios did: a failure on a busy host is not judged.
-budget_run_verdict world "$stamp" ""
+harness run-verdict world "$stamp" ""
 exit "$status"

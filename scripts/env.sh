@@ -99,6 +99,18 @@ dep_dir() {
 
 variant_dir() { echo "$out/$1"; }
 
+# harness <command> [arguments]: the test harness (tools/harness), the one way every script reaches
+# it, told the folder it runs in as MORK_ROOT. In a checkout it is a tool, built in the dev profile and
+# run through cargo (D-RUITRHNFD63Y27BG), as the stamp it gives is what build.sh builds from; a bundle,
+# which has no workspace to build it from, runs the release binary build.sh built for it (--bundle).
+harness() {
+    if [ -f "$here/Cargo.toml" ]; then
+        MORK_ROOT=$here cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"
+    else
+        MORK_ROOT=$here "$(variant_dir linux)/mork-harness" "$@"
+    fi
+}
+
 # The one way a Windows binary runs on Linux: under wine, as a command line that timeout can run.
 # WINEDEBUG=-all keeps wine to the binary's own words: no diagnostics of its own ("0024:fixme:…"),
 # and none of the hint that wine32 is missing which Debian's wine prints unless WINEDEBUG holds
@@ -137,7 +149,7 @@ server_binary() {
     esac
 }
 
-# Where a build records the identity of what it built (stamp.sh): beside the client and beside the
+# Where a build records the identity of what it built (`harness stamp`): beside the client and beside the
 # server, which the variants may share. A measurement needs both to name the same code.
 client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }

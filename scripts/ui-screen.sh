@@ -18,7 +18,7 @@ mkdir -p "$run_dir"
 cd "$here"
 frames_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
-"$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
 server_log=$run_dir/ui-screen-server.log
 # Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
@@ -44,7 +44,7 @@ timing ui-script ['
 # a frame run is (frames_judge): a measurement that did not hold is void whatever the run did.
 run_status=$status
 [ "$frames_server_status" -eq 0 ] || run_status=1
-budget_stamp_end "$stamp" $$ "$run_status" "$log" "$render_path"
+harness stamp-end "$stamp" $$ "$run_status" "$log" "$render_path"
 cat "$stamp"
 grep -E '^display: ' "$log" || true
 grep -F -- "$reported" "$log" || true

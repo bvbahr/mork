@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "capi", "server", "test-support", "tools/assets", "tools/content"]
+members = ["core", "capi", "server", "test-support", "tools/assets", "tools/content", "tools/harness"]
 resolver = "3"
 
 [workspace.package]

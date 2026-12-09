@@ -21,12 +21,12 @@
 #     exclusively and judges the load again under it; on load that came back by then it lets go
 #     of the lock and waits again. So builds and deploys, which take the lock shared, go on while it
 #     waits, and it starts only on a quiet host, within TEST_QUIET_WAIT_SECONDS in all
-#     (budget_wait_quiet). It is judged on any exit but one by a signal, which is not judged: one
+#     (`harness wait-quiet`). It is judged on any exit but one by a signal, which is not judged: one
 #     whose stamp holds, names powersave and shows other processes at most at TEST_OTHERS_PERCENT
 #     during it fails as its tests did, saying its failure counts, or passes or fails on its time.
 #     One that misses any, or whose host was not quiet within the wait, is void, neither pass nor
 #     fail, a failed one too, whose failure is then not judged: it says so on its own line and
-#     exits with status 3 (budget.sh's budget_void), to be run again.
+#     exits with status 3, the harness's for a void run, to be run again (`harness judge`).
 # - On CI (MORK_CI=1, which ci.yml sets), every step but the drawn ones is held to
 #   CI_TEST_BUDGET_SECONDS. A shared runner's speed swings the software-drawn steps most, by half a
 #   minute, and a budget that trips on that blocks merges without saying anything about the suite.
@@ -49,11 +49,11 @@ if [ "${MORK_CI:-0}" = 1 ]; then
     [ "$measured" = no ] || die "a run on CI is not measured; --measured is for the build host"
 elif [ "$measured" = yes ]; then
     [ -n "$measure_lock" ] || die "a measured run takes the lock MORK_MEASURE_LOCK names in the host's mise config, which names none"
-    [ "$(budget_lock_held "$measure_lock")" = none ] \
+    [ "$(harness lock-held "$measure_lock")" = none ] \
         || die "a measured run takes $measure_lock itself; run it bare, not under a flock of it"
     # Its builds hold the lock shared, as every build does, on a descriptor closed once they are done.
     budget_lock_shared test "$measure_lock"
-elif [ -n "$measure_lock" ] && [ "$(budget_lock_held "$measure_lock")" = exclusive ]; then
+elif [ -n "$measure_lock" ] && harness measured "$measure_lock"; then
     die "under $measure_lock held exclusively the run would be measured without its wait for a quiet host; for a measured run: mise run test --measured, bare"
 fi
 
@@ -61,6 +61,8 @@ prepare "content" scripts/content.sh
 # The fixtures' doll cases read the unpacked release.
 prepare "unpack assets" assets_unpack
 prepare "actor fixtures" scripts/fixtures.sh
+# The harness, which the steps call through env.sh's `harness`, built here under the builds' hold.
+prepare "build harness" cargo build --quiet -p mork-harness
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan
@@ -75,16 +77,19 @@ suite_stamp=$run_dir/suite.stamp
 # not do for this one.
 suite_gpu_log=$run_dir/window-smoke-client.log
 
-# suite_judge <status>: off CI, on any exit but one by a signal, ends the suite's stamp (budget_stamp_end) and judges the run (budget_judge), <status> being the one it
-# would exit with. Its windows were drawn by the software rasteriser under a virtual X server. A
-# failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
-# failure to end the stamp but the machine's fails the suite (budget_stamp_end).
+# suite_judge <status>: off CI, on any exit but one by a signal, ends the suite's stamp (`harness
+# stamp-end`) and judges the run (`harness judge`), <status> being the one it would exit with; it
+# exits with the verdict. Its windows were drawn by the software rasteriser under a virtual X server.
+# A failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
+# failure to end the stamp but the machine's fails the suite.
 suite_judge() {
     trap - EXIT
     suite_status=$1
     [ "$suite_status" -eq 0 ] || [ "$measured" = yes ] || exit "$suite_status"
-    budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"
-    budget_judge "the suite" "$whole_budget" "$suite_stamp" "$others_percent" "$measure_lock" "$suite_status"
+    harness stamp-end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path" || exit $?
+    harness judge "the suite" "$whole_budget" "$budget_spent" "$suite_stamp" "$others_percent" "$measure_lock" \
+        "$suite_status" || exit $?
+    exit 0
 }
 
 if [ "${MORK_CI:-0}" != 1 ]; then
@@ -98,7 +103,7 @@ if [ "${MORK_CI:-0}" != 1 ]; then
         budget_wait_quiet "the suite" "$others_percent" "$quiet_wait" "$measure_lock"
     fi
     rm -f "$suite_gpu_log"
-    scripts/stamp.sh begin "$suite_stamp" suite $$
+    harness stamp begin "$suite_stamp" suite $$
     trap 'suite_judge $?' EXIT
     # A run that a signal ends is not judged (D-4DCUEZRCVRYPM5K4). bash runs the EXIT trap for a
     # signal too, so each signal lets go of the judgement first.
@@ -106,13 +111,13 @@ if [ "${MORK_CI:-0}" != 1 ]; then
     trap 'trap - EXIT; exit 130' INT
     trap 'trap - EXIT; exit 143' TERM
 fi
-step "stamp enforcement" scripts/stamp-test.sh
+step "measurement glue" scripts/measure-test.sh
 step "prune builds" scripts/prune-builds-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
-scripts/stamp.sh begin "$run_dir/rust-tests.stamp" test $$
+harness stamp begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet
-# Ended as the suite's is (budget_stamp_end): a governor or power line that changed is recorded, and fails nothing here.
-budget_stamp_end "$run_dir/rust-tests.stamp" $$ 0
+# Ended as the suite's is: a governor or power line that changed is recorded, and fails nothing here.
+harness stamp-end "$run_dir/rust-tests.stamp" $$ 0
 step "client linux" scripts/client-test.sh linux
 step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
