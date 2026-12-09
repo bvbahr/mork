@@ -34,7 +34,15 @@ void screen_text_line(ScreenText *text, const char *format, ...)
     va_start(args, format);
     vsnprintf(line, sizeof line, format, args);
     va_end(args);
-    ImDrawList_AddText(igGetBackgroundDrawList(), (ImVec2){ text->x, text->y }, packed(text->colour), line);
+    ImDrawList *list = igGetBackgroundDrawList();
+    /* The windows' backing, from the line's top to the next's, so that the lines of a block back
+       onto one another without overlapping, and padded at the sides as a framed label is. */
+    float line_height = igGetTextLineHeight();
+    float pad = igGetStyle()->FramePadding.x;
+    ImVec2 min = { text->x - pad, text->y };
+    ImVec2 max = { text->x + igCalcTextSize(line).x + pad, text->y + line_height };
+    ImDrawList_AddRectFilled(list, min, max, igGetColorU32(ImGuiCol_WindowBg));
+    ImDrawList_AddText(list, (ImVec2){ text->x, text->y }, packed(text->colour), line);
     screen_text_gap(text);
 }
 

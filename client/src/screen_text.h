@@ -3,7 +3,9 @@
 
 /* The window's own text, which no UI window holds: lines down from the top left corner, and marks
    at the middle of the screen. It is drawn as the UI's text is, through Dear ImGui in the client's
-   one font at the UI's text size, behind the UI's windows. Every call falls between
+   one font at the UI's text size, behind the UI's windows. Each line is drawn over the backing the
+   UI's windows are (ui_render_configure), so that it reads over pale sky and terrain alike; the
+   mark is not, as a backing would hide what it aims at. Every call falls between
    ui_window_update and ui_window_flush, in the frame they make. */
 
 #include <stddef.h>
@@ -22,7 +24,8 @@ typedef struct ScreenText {
 ScreenText screen_text_begin(void);
 /* The colour of the lines after, sRGB from 0 to 1. */
 void screen_text_colour(ScreenText *text, const float colour[3]);
-/* One line, formatted as printf does; a line longer than SCREEN_TEXT_LINE_BYTES is cut there. */
+/* One line over its backing, formatted as printf does; a line longer than SCREEN_TEXT_LINE_BYTES
+   is cut there. */
 [[gnu::format(printf, 2, 3)]] void screen_text_line(ScreenText *text, const char *format, ...);
 /* A blank line. */
 void screen_text_gap(ScreenText *text);

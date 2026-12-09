@@ -68,6 +68,10 @@ bool ui_render_configure(const MorkUiLook *look)
         return false;
     }
     io->FontDefault = font;
+    /* The one backing behind every text the client draws: the windows' background, which the
+       window's own text draws behind each of its lines too (screen_text.h). */
+    const float *backing = look->backing;
+    igGetStyle()->Colors[ImGuiCol_WindowBg] = (ImVec4){ backing[0], backing[1], backing[2], backing[3] };
     /* Every glyph is baked now, at the one size and density the text is drawn at (the window is not
        high-DPI, so its density is 1), so the atlas is whole before the first frame and never grows
        in play, whatever a script writes: a codepoint outside the set marks the glyph index, which

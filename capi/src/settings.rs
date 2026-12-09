@@ -8,8 +8,8 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     ActorsContent, BlocksContent, ClientContent, Content, ContentError, DeclineContent, MS_PER_SECOND, MorkHabitus,
-    MorkPumpLimits, MorkRemoteEasing, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent,
-    WorldContent,
+    MorkPumpLimits, MorkRemoteEasing, OPAQUE_UI_BACKING_PERCENT, StartFailure, StartFailureContent, UiContent,
+    UiLookContent, ViewContent, WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::Decline;
@@ -401,6 +401,8 @@ pub struct MorkUiSettings {
 pub struct MorkUiLook {
     /// The height of every text the client draws.
     pub text: f32,
+    /// The backing behind every text the client draws, its opacity last, from 0 to 1.
+    pub backing: [f32; 4],
     pub first_window: f32,
     pub window_cascade: f32,
     pub error_margin: f32,
@@ -410,11 +412,17 @@ pub struct MorkUiLook {
 }
 
 impl MorkUiLook {
-    #[expect(clippy::cast_precision_loss, reason = "the content bounds each length to an f32's exact range")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the content bounds each length and percentage to an f32's exact range"
+    )]
     fn from_content(content: &UiLookContent) -> Self {
         let px = |px: u32| px as f32;
+        let [r, g, b] = srgb(content.backing_colour);
+        let opacity = content.backing_opacity_percent as f32 / OPAQUE_UI_BACKING_PERCENT as f32;
         Self {
             text: px(content.text_px),
+            backing: [r, g, b, opacity],
             first_window: px(content.first_window_px),
             window_cascade: px(content.window_cascade_px),
             error_margin: px(content.error_margin_px),
