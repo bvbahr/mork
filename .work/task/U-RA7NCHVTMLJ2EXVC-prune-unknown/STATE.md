@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - drive coder (agent)
@@ -63,9 +63,11 @@ Done in execute: the lead merges and harvests.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-KMHXC6H3SEWTS7QP's Decision, first bullet, to: "A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent means the nearest existing ancestor of the path is a folder that can be searched, or a file; behind a folder that cannot be searched or a link that leads nowhere, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed." Add to its Consequences: "A checkout on a filesystem that is not mounted still reads as gone: a stated limit, as nothing tells it from a removed one; the build host mounts none." Add ref scripts/prune-builds.sh#lookup.
-- [ ] perf: lookup costs about 2 ms a call on rob1 (a subshell per call and a forked dirname per ancestor step: 100 calls on a gone worktree's path took 0.21 s, against 2 ms for the old `-e`/`-L` test); at most two calls per recorded folder, negligible beside du measuring each listed one.
+- [x] decision: amend D-KMHXC6H3SEWTS7QP's Decision, first bullet, to: "A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent means the nearest existing ancestor of the path is a folder that can be searched, or a file; behind a folder that cannot be searched or a link that leads nowhere, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed." Add to its Consequences: "A checkout on a filesystem that is not mounted still reads as gone: a stated limit, as nothing tells it from a removed one; the build host mounts none." Add ref scripts/prune-builds.sh#lookup.
+- [x] perf: lookup costs about 2 ms a call on rob1 (a subshell per call and a forked dirname per ancestor step: 100 calls on a gone worktree's path took 0.21 s, against 2 ms for the old `-e`/`-L` test); at most two calls per recorded folder, negligible beside du measuring each listed one.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: D-KMHX amended (absence rule, the unmounted limit, ref lookup); the prune-builds owner sheet's context now names one exception. perf: lookup about 2 ms a call, at most two per folder, negligible beside du
+- 2026-12-09 phase execute → finalize
