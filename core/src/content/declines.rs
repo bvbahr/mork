@@ -9,7 +9,7 @@ use crate::protocol::Decline;
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclineContent {
-    pub protocol_version: String,
+    pub protocol_digest: String,
     pub worldgen_version: String,
     pub structural_content: String,
     pub full_content: String,
@@ -20,7 +20,7 @@ impl DeclineContent {
     /// The words for `decline`; a decline added to the protocol has none until this says so.
     pub fn text(&self, decline: Decline) -> &str {
         match decline {
-            Decline::ProtocolVersion => &self.protocol_version,
+            Decline::ProtocolDigest => &self.protocol_digest,
             Decline::WorldgenVersion => &self.worldgen_version,
             Decline::StructuralContent => &self.structural_content,
             Decline::FullContent => &self.full_content,
@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn decline_texts_may_be_any_language_bounded_in_bytes() {
         let said = |text: &str| DeclineContent {
-            protocol_version: text.to_owned(),
+            protocol_digest: text.to_owned(),
             worldgen_version: "x".to_owned(),
             structural_content: "x".to_owned(),
             full_content: "x".to_owned(),

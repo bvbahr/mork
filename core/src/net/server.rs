@@ -199,10 +199,10 @@ impl Session {
         self.inbound.recv().await.unwrap_or(Err(Failure(MorkFailure::Transport)))
     }
 
-    /// Reads the client's `Hello`, and returns the protocol version it speaks.
-    pub async fn receive_hello(&mut self) -> Result<u32, Failure> {
+    /// Reads the client's `Hello`, and returns the digest of the protocol it speaks.
+    pub async fn receive_hello(&mut self) -> Result<u64, Failure> {
         match self.next_message().await? {
-            Message::Hello { protocol_version } => Ok(protocol_version),
+            Message::Hello { protocol_digest } => Ok(protocol_digest),
             _ => Err(Failure(MorkFailure::Protocol)),
         }
     }

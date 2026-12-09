@@ -9,7 +9,7 @@ use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, Conte
 use crate::identity::{
     BUILD_ID, Identified, IdentityHasher, MORK_BUILD_ID_BYTES, MorkContentIdentity, STRUCTURAL_SCHEMA,
 };
-use crate::protocol::{Decline, PROTOCOL_VERSION};
+use crate::protocol::{Decline, PROTOCOL_DIGEST};
 use crate::world::VoxelWidth;
 use crate::world::worldgen::WORLDGEN_VERSION;
 
@@ -27,12 +27,14 @@ pub struct MorkAnnouncement {
     /// The announcing build's stamp name (`identity::BUILD_ID`): its commit, marked when the tree
     /// differed from it, NUL-padded; informational, never compared.
     pub build_id: [u8; MORK_BUILD_ID_BYTES],
-    pub protocol_version: u32,
     pub worldgen_version: u32,
     /// How many block ids the world uses: the ids are `0..block_kinds`.
     pub block_kinds: u32,
     /// How many of `asset_packs` are names.
     pub asset_pack_count: u32,
+    /// Which protocol the build speaks (`protocol::PROTOCOL_DIGEST`); after the `u32`s, so that it
+    /// starts on its own alignment with no padding before it.
+    pub protocol_digest: u64,
     pub content: MorkContentIdentity,
     /// The asset packs the world runs, each NUL-padded.
     pub asset_packs: [[u8; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
@@ -43,10 +45,10 @@ impl Default for MorkAnnouncement {
     fn default() -> Self {
         Self {
             build_id: [0; MORK_BUILD_ID_BYTES],
-            protocol_version: 0,
             worldgen_version: 0,
             block_kinds: 0,
             asset_pack_count: 0,
+            protocol_digest: 0,
             content: MorkContentIdentity::default(),
             asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
         }
@@ -86,27 +88,27 @@ impl MorkAnnouncement {
         }
         Ok(Self {
             build_id: BUILD_ID,
-            protocol_version: PROTOCOL_VERSION,
             worldgen_version: WORLDGEN_VERSION,
             block_kinds: blocks.table().kinds,
             asset_pack_count: u32::try_from(assets.asset_packs.len())
                 .expect("the content check bounds the asset packs"),
+            protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity { structural: structural.finish(), full: full.finish() },
             asset_packs,
         })
     }
 
     /// What a client of this core with content of `content` is, to hold a server against: the
-    /// versions and the build are the code's, so that no caller can speak for the core, and the
+    /// protocol digest, the worldgen version and the build are the code's, so that no caller can speak for the core, and the
     /// palette and the asset packs are the content's own business, which only the identities compare.
     #[must_use]
     pub fn of_this_core(content: MorkContentIdentity) -> Self {
         Self {
             build_id: BUILD_ID,
-            protocol_version: PROTOCOL_VERSION,
             worldgen_version: WORLDGEN_VERSION,
             block_kinds: 0,
             asset_pack_count: 0,
+            protocol_digest: PROTOCOL_DIGEST,
             content,
             asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
         }
@@ -141,7 +143,7 @@ impl MorkAnnouncement {
     /// that applies, in the order a peer can still be understood: what the wire means, what the
     /// world is made of, what its values are. The build id is not compared (`identity::BUILD_ID`).
     pub fn disagreement(&self, theirs: &Self) -> Option<Decline> {
-        self.protocol_disagreement(theirs.protocol_version).or({
+        self.protocol_disagreement(theirs.protocol_digest).or({
             if self.worldgen_version != theirs.worldgen_version {
                 Some(Decline::WorldgenVersion)
             } else if self.content.structural != theirs.content.structural {
@@ -155,8 +157,8 @@ impl MorkAnnouncement {
     }
 
     /// The first check, alone: all a server knows of a client before it has answered its hello.
-    pub fn protocol_disagreement(&self, theirs: u32) -> Option<Decline> {
-        (self.protocol_version != theirs).then_some(Decline::ProtocolVersion)
+    pub fn protocol_disagreement(&self, theirs: u64) -> Option<Decline> {
+        (self.protocol_digest != theirs).then_some(Decline::ProtocolDigest)
     }
 }
 
@@ -187,16 +189,16 @@ mod tests {
             ours.disagreement(&theirs)
         };
         assert_eq!(skewed(|theirs| theirs.build_id = [b'x'; MORK_BUILD_ID_BYTES]), None, "a build is not compared");
-        assert_eq!(skewed(|theirs| theirs.protocol_version += 1), Some(Decline::ProtocolVersion));
+        assert_eq!(skewed(|theirs| theirs.protocol_digest ^= 1), Some(Decline::ProtocolDigest));
         assert_eq!(skewed(|theirs| theirs.worldgen_version += 1), Some(Decline::WorldgenVersion));
         assert_eq!(skewed(|theirs| theirs.content.structural += 1), Some(Decline::StructuralContent));
         assert_eq!(skewed(|theirs| theirs.content.full += 1), Some(Decline::FullContent));
         let everything = |theirs: &mut MorkAnnouncement| {
-            theirs.protocol_version += 1;
+            theirs.protocol_digest ^= 1;
             theirs.worldgen_version += 1;
             theirs.content.structural += 1;
         };
-        assert_eq!(skewed(everything), Some(Decline::ProtocolVersion));
+        assert_eq!(skewed(everything), Some(Decline::ProtocolDigest));
     }
 
     #[test]

@@ -18,7 +18,7 @@ const char *const UI_STAGE_NAMES[UI_STAGES] = {
 };
 
 const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
-    [MorkDecline_ProtocolVersion] = "protocol-version",
+    [MorkDecline_ProtocolDigest] = "protocol-digest",
     [MorkDecline_WorldgenVersion] = "worldgen-version",
     [MorkDecline_StructuralContent] = "structural-content",
     [MorkDecline_FullContent] = "full-content",
