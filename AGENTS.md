@@ -22,7 +22,7 @@ two copies of it that drift apart (owner, 2026-12-08).
 - reference machine: britkab2, where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
-- integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches
+- integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches, then their build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders it lists with their sizes
 
 ## Performance is accounted for in every unit
 

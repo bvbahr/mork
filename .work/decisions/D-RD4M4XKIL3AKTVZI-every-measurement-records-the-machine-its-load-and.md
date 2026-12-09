@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you write or change a bench, a frame measurement or a scenario that reports timings

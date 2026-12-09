@@ -80,3 +80,4 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 - 2026-12-08 owner's overarching-2 calls in DESIGN.md's settled list: the 1.8 m box kept, the clip accepted; the slice closes on the interim jump and place motions (criterion 2 says so); doll-clips stays open. The base set, not the shipped one, in prose (D-WBK5FRXWG7ZVCJJW)
 - 2026-12-08 overarching review 4: Context brought up to main (the player drawn as the doll, figures.json, locomotion merged); doll-clips settled by the owner's typed-content approval; harvest decisions recorded (D-KRHM3ETE3FE6CWUA, D-2A5WZM4ZFZPHHUAU, D-L5Z3CAXLHO5IQNRE), the D-BRIC fixture line dropped (the reference poses the doll's primitives)
 - 2026-12-09 B-EPYUG7LLOO2XZHAF (doll joint order) done by task/twist-order U-OIVVKOGYSKKOVNUL: `rig::Joint::pronates`, D-GNKQZ3VRTUWMPDFC.
+- 2026-12-09 owner (drive-calls/2026-12-09-doll-height): a doll 1.8 m tall reads right against the terrain
