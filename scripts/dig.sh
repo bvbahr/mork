@@ -10,5 +10,5 @@ set -eu
 # Server ticks between the breaks and between the placings: some eight builds a second.
 break_every=6
 place_every=10
-frames_run dig "${1:-$frames_standing_ticks}" synced --break-every "$break_every" --place-every "$place_every"
+frames_run dig base "${1:-$frames_standing_ticks}" synced --break-every "$break_every" --place-every "$place_every"
 grep -E '^builds: ' "$frames_client_log"

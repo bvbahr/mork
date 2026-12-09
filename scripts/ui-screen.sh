@@ -18,6 +18,7 @@ fi
 [ -f "$assets_dir/.unpacked" ] || { echo "ui-screen: no unpacked assets in $assets_dir" >&2; exit 1; }
 mkdir -p "$run_dir"
 cd "$here"
+frames_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
@@ -61,4 +62,6 @@ IFS=$old_ifs
 # The numbers are reported only under a complete stamp.
 "$here/scripts/stamp.sh" end "$stamp" $$ draws "$log" "$render_path"
 cat "$stamp"
+grep -E '^display: ' "$log" || true
 grep -F -- "$reported" "$log"
+frames_verdict ui-screen "$stamp" ""

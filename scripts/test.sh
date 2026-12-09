@@ -74,7 +74,7 @@ if [ "${MORK_CI:-0}" != 1 ]; then
     # not part of what it measures.
     if budget_measured "$measure_lock"; then
         suite_measured=yes
-        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait"
+        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait" "$measure_lock"
     fi
     rm -f "$suite_gpu_log"
     scripts/stamp.sh begin "$suite_stamp" suite $$

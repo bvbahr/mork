@@ -3,7 +3,9 @@
 # run when its counted steps overran the time budget, so a slow suite is a failure to fix rather
 # than a habit. The suite's time is judged only on a measured run, which waits for a quiet host
 # before it starts (budget_wait_quiet); one whose conditions make its time or its failure mean
-# nothing is void instead (budget_judge). stamp-test.sh sources it to prove that judgement.
+# nothing is void instead (budget_judge). stamp-test.sh sources it to prove that judgement. The runs
+# that measure, every frame run on a real display (frames.sh) and world.sh, wait and are judged void
+# by the same rules (budget_run_verdict); the bundle ships it for them.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -122,17 +124,17 @@ budget_quiet_sample=10
 # How often, in seconds, a measured run that waits says that it still does.
 budget_wait_said=300
 
-# budget_wait_quiet <what> <others' limit in percent> <longest wait in seconds>: holds a measured
+# budget_wait_quiet <what> <others' limit in percent> <longest wait in seconds> <lock file>: holds a
 # run back until budget_quiet holds for other processes' share over the last budget_quiet_sample
-# seconds, and says that share (D-4DCUEZRCVRYPM5K4). A machine whose governor fails
-# budget_powersave would leave the run void whatever its load, so it is void at once, without the
-# wait. Load that comes back once the run has started is judged on its exit. A host not quiet within
+# seconds, and says that share (D-4DCUEZRCVRYPM5K4). On a measured run (budget_measured), a machine
+# whose governor fails budget_powersave would leave the run void whatever its load, so it is void at
+# once, without the wait; any other run records its governor and is not judged by it. Load that comes back once the run has started is judged on its exit. A host not quiet within
 # the longest wait leaves the run void, as one that went unquiet during it would be: the run did
 # not count, and says so, rather than failing. The run holds its lock through the wait, so the
 # longest wait is the longest it may hold that lock without measuring.
 budget_wait_quiet() {
     budget_wait_governor=$("${here:?budget_wait_quiet needs env.sh}/scripts/stamp.sh" governor)
-    budget_powersave "${budget_wait_governor#governor }" \
+    ! budget_measured "$4" || budget_powersave "${budget_wait_governor#governor }" \
         || budget_void_exit "$1" "its CPU governor is not powersave, so it did not start: $budget_wait_governor"
     budget_wait_began=$(date +%s)
     budget_wait_last_said=""
@@ -181,6 +183,56 @@ budget_stamp_end() {
     return 1
 }
 
+# budget_why_void <stamp> <others' limit in percent> <measured|unmeasured>: why a run whose stamp has
+# ended is void, into budget_void_why, each reason after "; ", empty when it counts; it says the share
+# and the governor it judged by. Void when the stamp does not hold (stamp.sh verify refuses an
+# unknown governor or power line, one that changed during the run among them), or other processes'
+# share passed the limit (budget_quiet); and, on a measured run only, when its governor is not
+# powersave (budget_powersave). Which power profile and supply it ran on are recorded, not judged
+# (B-AHDLGENGYCIIONZC).
+budget_why_void() {
+    budget_void_why=""
+    if ! "${here:?budget_why_void needs env.sh}/scripts/stamp.sh" verify "$1"; then
+        budget_void_why="; its stamp does not hold"
+        return 0
+    fi
+    budget_share=$("$here/scripts/stamp.sh" share "$1")
+    budget_share_said "$budget_share" "$2" "during the run"
+    budget_quiet "$budget_share" "$2" \
+        || budget_void_why="$budget_void_why; other processes used more than $2 % of the machine's CPU"
+    budget_governor=$("$here/scripts/stamp.sh" part "$1" governor)
+    echo "governor $budget_governor"
+    [ "$3" != measured ] || budget_powersave "$budget_governor" \
+        || budget_void_why="$budget_void_why; its CPU governor is not powersave"
+}
+
+# The runs that measure apart from the suite, a frame run on a real display or world.sh, are held to the
+# same rules (B-AHDLGENGYCIIONZC) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
+# TEST_QUIET_WAIT_SECONDS, which a bundle carries in its measure.env; such a run is measured when it
+# holds MORK_MEASURE_LOCK exclusively, as deploy's runs do.
+
+# budget_run_wait <what>: before such a run's stamp begins, waits for a quiet host (budget_wait_quiet).
+budget_run_wait() {
+    budget_wait_quiet "$1" "${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml, and in a bundle}" \
+        "${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml, and in a bundle}" \
+        "${MORK_MEASURE_LOCK:-}"
+}
+
+# budget_run_verdict <what> <stamp> <why>: once such a run's stamp has ended, ends it void
+# (budget_void_exit) for any reason budget_why_void finds, the governor's only on a measured run, or
+# for <why>, the run's own reason, empty for none. Returns when the run counts.
+budget_run_verdict() {
+    budget_run_measured=unmeasured
+    if budget_measured "${MORK_MEASURE_LOCK:-}"; then
+        budget_run_measured=measured
+        echo "the run held $MORK_MEASURE_LOCK exclusively"
+    fi
+    budget_why_void "$2" "${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml, and in a bundle}" \
+        "$budget_run_measured"
+    [ -z "$3" ] || budget_void_why="$budget_void_why; $3"
+    [ -z "$budget_void_why" ] || budget_void_exit "$1" "${budget_void_why#; }"
+}
+
 # budget_judge <what> <limit in seconds> <stamp> <others' limit in percent> <lock file> <status>: the
 # suite's judgement of its run off CI (D-4DCUEZRCVRYPM5K4) on any exit but one by a signal, given
 # the status the run would exit with; it exits with the verdict. Only a run that held the lock
@@ -208,18 +260,7 @@ budget_judge() {
         budget_measured "$5" || exit "$budget_status"
     fi
     echo "the run held $5 exclusively"
-    budget_void_why=""
-    if "${here:?budget_judge needs env.sh}/scripts/stamp.sh" verify "$3"; then
-        budget_share=$("$here/scripts/stamp.sh" share "$3")
-        budget_share_said "$budget_share" "$4" "during the run"
-        budget_quiet "$budget_share" "$4" \
-            || budget_void_why="$budget_void_why; other processes used more than $4 % of the machine's CPU"
-        budget_governor=$("$here/scripts/stamp.sh" part "$3" governor)
-        echo "governor $budget_governor"
-        budget_powersave "$budget_governor" || budget_void_why="$budget_void_why; its CPU governor is not powersave"
-    else
-        budget_void_why="$budget_void_why; its stamp does not hold"
-    fi
+    budget_why_void "$3" "$4" measured
     if [ -n "$budget_void_why" ]; then
         [ "$budget_status" -eq 0 ] \
             || budget_void_why="$budget_void_why, so its failure (exit $budget_status) is not judged"

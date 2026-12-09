@@ -119,7 +119,9 @@ xvfb_render_path="window under Xvfb"
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
-# two apart, and returns the client's status. The virtual X server is started, stopped and waited
+# two apart: the display, its mode as xrandr gives it, and what the client found of it, its
+# `display:` line (client/src/display.c): whether a compositor runs, the window manager and the
+# window's size. Returns the client's status. The virtual X server is started, stopped and waited
 # for here, not by xvfb-run, which leaves it to die after its own exit: unwaited, its CPU time would
 # count as another process's in the stamp of the run that drew. Its own names start window_, as the scripts that
 # source this file have theirs. It plays a player new to every server, who is asked whether to trust
@@ -145,8 +147,9 @@ window_client() {
             echo "X display $MORK_DISPLAY stays asleep" >&2
             return 1
         fi
-        render_path="window on X display $MORK_DISPLAY"
-        DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1
+        render_path="window on X display $MORK_DISPLAY, mode $(display_mode)"
+        window_status=0
+        DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1 || window_status=$?
     else
         render_path=$xvfb_render_path
         # It writes the number of the display it took once it accepts connections.
@@ -172,8 +175,18 @@ window_client() {
         DISPLAY=:$window_display timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1 || window_status=$?
         kill "$window_xvfb_pid" 2> /dev/null || true
         wait "$window_xvfb_pid" 2> /dev/null || true
-        return "$window_status"
     fi
+    window_found=$(sed -n 's/^display: //p' "$window_log" | head -n 1)
+    render_path="$render_path; ${window_found:-the client said nothing of the display}"
+    return "$window_status"
+}
+
+# display_mode: the mode in use on the first output of the X display MORK_DISPLAY names and its
+# refresh, as `<width>x<height> at <hz> Hz`; `unknown` when xrandr does not say.
+display_mode() {
+    window_mode=$(DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
+        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1 " at " $i " Hz"; exit } }')
+    echo "${window_mode:-unknown}"
 }
 
 # display_refresh_hz: the refresh rate of the mode in use on the first output of the X display
