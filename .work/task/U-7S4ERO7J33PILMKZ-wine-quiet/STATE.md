@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -51,12 +51,14 @@ Done in execute: awaiting the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: Debian's wine wrapper (/usr/bin/wine, which winepath also execs) prints a wine32 hint on stderr when only wine64 is installed, unless WINEDEBUG starts with -all, holds ,-all or holds err-all; it sets WINEDEBUG=fixme-all when empty. No setting silences the hint and keeps wine's err: lines, so a failing wine run's log holds only the binary's words. Scripts run Windows binaries through env.sh's wine_runner (scripts/env.sh).
-- [ ] perf: no runtime surface: the change is in how the opt-in MORK_WINE steps start wine. On rob1 they take 1 s (unit-test), 1 s (ui-test) and 8 s (client-test), one run each, no baseline taken; they are outside the default suite. No gap left.
-- [ ] learning: L-2XJVQS2LZWAM7ALV gains refs scripts/env.sh and core/src/net/socket.rs
-- [ ] learning: L-S4C73MZL6PXGSMAZ gains ref scripts/env.sh; its wine cmd /c "…" reads "the wine runner's cmd /c"
+- [x] learning: Debian's wine wrapper (/usr/bin/wine, which winepath also execs) prints a wine32 hint on stderr when only wine64 is installed, unless WINEDEBUG starts with -all, holds ,-all or holds err-all; it sets WINEDEBUG=fixme-all when empty. No setting silences the hint and keeps wine's err: lines, so a failing wine run's log holds only the binary's words. Scripts run Windows binaries through env.sh's wine_runner (scripts/env.sh).
+- [x] perf: no runtime surface: the change is in how the opt-in MORK_WINE steps start wine. On rob1 they take 1 s (unit-test), 1 s (ui-test) and 8 s (client-test), one run each, no baseline taken; they are outside the default suite. No gap left.
+- [x] learning: L-2XJVQS2LZWAM7ALV gains refs scripts/env.sh and core/src/net/socket.rs
+- [x] learning: L-S4C73MZL6PXGSMAZ gains ref scripts/env.sh; its wine cmd /c "…" reads "the wine runner's cmd /c"
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 env.sh holds wine_runner, variant_runner and wine_path; the three runners use them; the fixme filter is gone
+- 2026-12-09 harvested: learning L-FKDX656PBBRZCNXK; L-2XJV and L-S4C7 refs; perf: the MORK_WINE runners take 1, 1 and 8 s on rob1, outside the default suite
+- 2026-12-09 phase execute → finalize
