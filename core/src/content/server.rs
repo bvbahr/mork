@@ -83,7 +83,7 @@ pub const MAX_ANSWERS_IN_FLIGHT: u32 = 256;
 /// order as the answers a client may have, since both are built by the generation threads.
 pub const MAX_LOADS_IN_FLIGHT: u32 = 256;
 
-/// The most ticks a held input may stand in for a client that has gone quiet: no longer than
+/// The most ticks a last input may stay the intent of a client that has gone quiet: no longer than
 /// `MAX_INPUT_LEAD_TICKS`, the window the inputs it was sent in were stamped within.
 pub const MAX_STALE_AFTER_TICKS: u32 = MAX_INPUT_LEAD_TICKS;
 
@@ -213,7 +213,7 @@ pub struct ServerPlayersContent {
     /// How many ticks ahead of the sim an input may be stamped (D-NQZOY45L24TQMRQ7); a later one is
     /// refused. Also how far the queue of inputs waiting for their tick reaches.
     pub input_lead_ticks: u32,
-    /// How many ticks a player may hold its last input without a new one, before it stands: a
+    /// How many ticks a player's last input stays its intent without a new one, before it stands: a
     /// client that fell silent must not walk on forever.
     pub stale_after_ticks: u32,
     /// The voxel column the player of the first seat appears above.

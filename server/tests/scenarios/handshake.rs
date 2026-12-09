@@ -124,7 +124,7 @@ fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again
 
     first.disconnect();
     first.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
     assert_eq!(join(&mut second, &server), MorkConnState::Connected);
     assert_eq!(second.view().decline, MorkDecline::None);
 }

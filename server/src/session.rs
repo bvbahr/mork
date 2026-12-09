@@ -24,7 +24,7 @@ use crate::pacer::Pacer;
 enum Joined {
     /// Holds this seat, and has not been welcomed yet.
     Admitted { seat: usize, tick: u64, actor: u16 },
-    /// Declined for this reason, by the server or by the client, before it held a seat.
+    /// Declined for this reason, by the server or by the client, before it took a seat.
     Declined(Decline),
 }
 
@@ -164,13 +164,13 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
     let ticker = session.ticker();
     let mut pacer = Pacer::new(u64::from(shared.options.content.world.stream_kbit_per_s), Instant::now());
     let mut paying = false;
-    // A want read while its ring was full. The stream is not read while it is held, so that the
-    // client alone waits, but everything else goes on: answers must keep leaving, since that is
-    // what frees the slots the sim is waiting for before it takes more.
-    let mut held: Option<Want> = None;
+    // A want read while its ring was full. The stream is not read while it is pushed back, so that
+    // the client alone waits, but everything else goes on: answers must keep leaving, since that
+    // is what frees the slots the sim is waiting for before it takes more.
+    let mut pushed_back: Option<Want> = None;
     loop {
-        if held.is_some_and(|want| lane.wants.push(want)) {
-            held = None;
+        if pushed_back.is_some_and(|want| lane.wants.push(want)) {
+            pushed_back = None;
         }
         while let Some(datagram) = lane.outbox.pop() {
             if !ticker.send(Bytes::copy_from_slice(datagram.as_slice())) {
@@ -202,19 +202,19 @@ async fn serve(session: &mut Session, shared: &Shared, lane: &Lane) -> SessionEn
             paying = false;
         }
         tokio::select! {
-            message = session.next_message(), if held.is_none() => match message {
+            message = session.next_message(), if pushed_back.is_none() => match message {
                 Ok(Message::Bye) => return SessionEnd::Clean,
                 Ok(message) => {
                     let Some(want) = want_of(&message) else { return SessionEnd::Lost };
                     if !lane.wants.push(want) {
                         shared.stats.want_pushed_back();
-                        held = Some(want);
+                        pushed_back = Some(want);
                     }
                 }
                 Err(_) => return SessionEnd::Lost,
             },
             () = lane.wake.notified() => {}
-            () = lane.want_room.notified(), if held.is_some() => {}
+            () = lane.want_room.notified(), if pushed_back.is_some() => {}
             () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
         }
     }

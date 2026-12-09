@@ -32,8 +32,8 @@ impl Unread {
         }
     }
 
-    /// Whether the server has said it has more to send than the stalled window takes.
-    pub fn holds_the_server_back(&self) -> bool {
+    /// Whether the server has said it is blocked: it has more to send than the stalled window takes.
+    pub fn blocks_the_server(&self) -> bool {
         self.connection.stats().frame_rx.stream_data_blocked > 0
     }
 
