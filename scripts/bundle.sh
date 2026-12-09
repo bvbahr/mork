@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assembles the release bundle from what `build.sh linux` built: `bundle.sh`, printing its folder.
+# Assembles the release bundle from what `build.sh linux --bundle` built: `bundle.sh`, printing its folder.
 # The bundle is laid out like a checkout that has been built, so the run scripts work in it
 # unchanged: scripts/ and content/ at the root, the binaries where env.sh looks for them under
 # out/ (bundle-run.sh points MORK_OUT there). A machine with a shell and a GPU driver can run it;
