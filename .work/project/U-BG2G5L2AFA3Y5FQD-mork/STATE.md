@@ -204,3 +204,6 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 16 at 69fe64c (0b2ced5..56d7a53): limits DESIGN and STATE, B-Y4FB fixed; backlog B-G6JA, B-4CGA; no owner call. The merge count restarts here
 - 2026-12-09 drive: unpack-once (batch32, CI 48251895858) merged, harvested and closed; merge 1 of 3 since the review at a5cc703
 - 2026-12-09 drive: content-sets (batch33, CI 48253429898) merged, harvested and closed (B-EPGF done, review 15's finding 2); merge 2 of 3 since the review at a5cc703
+- 2026-12-09 drive: alpn-identity (batch34, CI 48254535986) merged, harvested and closed (B-WVOK done); merge 3 of 3 since the review at a5cc703: overarching review 17 due
+- 2026-12-09 drive: overarching review 17 (a5cc703..330e7cac) done: D-HH3N fixed, B-YJRF deleted as done, B-BHQ6 and B-TT4P recorded, one finding dropped; nothing for the owner; report review-overarching-2026-12-09l.md. The count restarts here.
+- 2026-12-09 drive: shot-display (batch35, CI 48256057147) merged, harvested and closed; merge 1 of 3 since the review at ffb7155
