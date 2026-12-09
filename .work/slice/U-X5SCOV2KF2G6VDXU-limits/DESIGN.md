@@ -275,7 +275,7 @@ there, thread CPU is coarse (D-NBONQOCRU2UWE2FN), and the D3D11 client draws no 
 - **Repeats and spread.** The boundary rungs run three times each, alternated (Confirm); the report gives each
   judged KPI's spread over those runs, and flags a p99 spread above 10 % as noisy. Every rung run is a fresh
   process set, so it inherits no warm state but its machine's.
-- **Void, in the rung run, for every frame run and for world.sh.** This advances B-AHDLGENGYCIIONZC for all of
+- **Void, in the rung run, for every frame run that measures (budget_run_measures) and for world.sh.** This advances B-AHDLGENGYCIIONZC for all of
   them, not only for trials. Before its stamp begins, a run waits for a quiet host (`budget_wait_quiet`, bounded
   by `TEST_QUIET_WAIT_SECONDS`), so a burst on the owner's desktop costs a wait, not a void; after its stamp
   ends, it exits 3 when the stamp does not verify (`stamp.sh verify`: a governor or power line that changed
@@ -338,7 +338,7 @@ Other open work:
 - **task/suite-lead-time** O1 builds world-test only for the bundle, which is where `players_limit` runs.
 - **B-ZMJ5UBTQ43G7MLIE**: a software check of each trial in CI is out of scope (Harvest).
 - Met or advanced here: B-RETNLXFQNLMZ63M3 (the crowd framed and of one kind), B-H4A3HQP4RZLBSDJG (its
-  instrument), B-AHDLGENGYCIIONZC (every frame run and world.sh). Related, not taken: B-2FX4KSGVN4YCPKWC is a
+  instrument), B-AHDLGENGYCIIONZC (every frame run that measures and world.sh). Related, not taken: B-2FX4KSGVN4YCPKWC is a
   sweep of a content knob, not a limit; it could reuse the driver later.
 
 ## Alternatives considered
