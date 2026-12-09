@@ -125,7 +125,7 @@ fn hold_around_player(client: &mut ScriptedClient) {
 fn keep_walking(client: &mut ScriptedClient) {
     let heard = client.view().last_server_tick;
     let yaw = u16::try_from(heard * 400 % 65536).expect("wrapped to a turn");
-    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
+    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: false });
 }
 
 /// A span of steady play: both clients walk on to the column at `x`, which the generation threads

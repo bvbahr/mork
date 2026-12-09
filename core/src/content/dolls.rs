@@ -22,6 +22,7 @@ pub struct DollContent {
     pub clips: RoleMap,
     pub airborne: AirborneContent,
     pub lower_body: LowerBodyContent,
+    pub pitch: PitchContent,
 }
 
 /// The most a cross-fade may take: past it a jump has landed before its pose has arrived.
@@ -53,6 +54,51 @@ pub struct LowerBodyContent {
     pub turn_rate_degrees_per_second: u32,
 }
 
+/// How the upper body bends to where the player looks, up and down apart: looking up goes mostly to the neck and
+/// head, so a steep look up does not read as a backbend, while looking down keeps the spine's lean that shows the
+/// player their legs. Each direction's shares make the whole of its pitch, so the head points along the look until a
+/// joint reaches its limit. Asset resolution checks each bone is a joint that the limits hold (`doll::read_pitch`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PitchContent {
+    pub up: PitchSharesContent,
+    pub down: PitchSharesContent,
+}
+
+/// One direction's bend: each bone named takes `share_percent` of the pitch, and the shares make the whole of it.
+/// Each bend is held to its bone's joint limits, so a steep pitch bends as far as the rig allows and no further.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PitchSharesContent {
+    pub share_percent: BTreeMap<String, u32>,
+}
+
+/// What a direction's pitch shares add up to: all of the pitch.
+pub const PITCH_SHARES_PERCENT: u32 = 100;
+
+impl PitchContent {
+    fn validate(&self) -> Result<(), String> {
+        self.up.validate().map_err(|why| format!("up.{why}"))?;
+        self.down.validate().map_err(|why| format!("down.{why}"))
+    }
+}
+
+impl PitchSharesContent {
+    fn validate(&self) -> Result<(), String> {
+        if self.share_percent.is_empty() {
+            return Err("share_percent names no bone".to_owned());
+        }
+        for (bone, &share) in &self.share_percent {
+            within(&format!("share_percent.{bone}"), share, PITCH_SHARES_PERCENT)?;
+        }
+        let total: u32 = self.share_percent.values().sum();
+        if total != PITCH_SHARES_PERCENT {
+            return Err(format!("share_percent adds up to {total}, not {PITCH_SHARES_PERCENT}"));
+        }
+        Ok(())
+    }
+}
+
 impl DollContent {
     fn validate(&self) -> Result<(), String> {
         self.clips.validate()?;
@@ -62,7 +108,8 @@ impl DollContent {
             "lower_body.turn_rate_degrees_per_second",
             self.lower_body.turn_rate_degrees_per_second,
             MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND,
-        )
+        )?;
+        self.pitch.validate().map_err(|why| format!("pitch.{why}"))
     }
 }
 
@@ -201,7 +248,11 @@ mod tests {
             "breaking": "motion/strike", "placing": "motion/strike"
         },
         "airborne": {"fade_ms": 150},
-        "lower_body": {"counter_bone": "spine", "yaw_limit_degrees": 60, "turn_rate_degrees_per_second": 360}
+        "lower_body": {"counter_bone": "spine", "yaw_limit_degrees": 60, "turn_rate_degrees_per_second": 360},
+        "pitch": {
+            "up": {"share_percent": {"spine": 20, "neck": 40, "head": 40}},
+            "down": {"share_percent": {"spine": 30, "neck": 30, "head": 40}}
+        }
         }}})
     }
 
@@ -240,6 +291,34 @@ mod tests {
             let error = DollsContent::parse(&value.to_string()).expect_err("out of bounds");
             assert!(error.contains(key), "{error}");
         }
+    }
+
+    #[test]
+    fn each_direction_s_pitch_shares_are_each_some_and_make_the_whole() {
+        for direction in ["up", "down"] {
+            for (shares, key) in [
+                (json!({}), "names no bone"),
+                (json!({"spine": 0, "neck": 60, "head": 40}), "share_percent.spine"),
+                (json!({"spine": 101}), "share_percent.spine"),
+                (json!({"spine": 30, "neck": 30, "head": 30}), "adds up to 90"),
+                (json!({"spine": 30, "neck": 30, "head": 50}), "adds up to 110"),
+            ] {
+                let mut value = dolls();
+                value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = shares;
+                let error = DollsContent::parse(&value.to_string()).expect_err("not shares of the whole");
+                assert!(error.contains(&format!("pitch.{direction}.")) && error.contains(key), "{error}");
+            }
+            let mut value = dolls();
+            value["kinds"]["test:player"]["pitch"][direction]["share_percent"] = json!({"head": 100});
+            assert!(DollsContent::parse(&value.to_string()).is_ok());
+            value["kinds"]["test:player"]["pitch"].as_object_mut().expect("a pitch").remove(direction);
+            assert!(DollsContent::parse(&value.to_string()).expect_err("no direction").contains(direction));
+        }
+        let mut value = dolls();
+        value["kinds"]["test:player"]["pitch"]["share_percent"] = json!({"head": 100});
+        assert!(DollsContent::parse(&value.to_string()).expect_err("the old key").contains("share_percent"));
+        value["kinds"]["test:player"].as_object_mut().expect("a doll entry").remove("pitch");
+        assert!(DollsContent::parse(&value.to_string()).expect_err("no pitch").contains("pitch"));
     }
 
     #[test]

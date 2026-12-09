@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: cornerstone
 date: 2026-12-04
 read_if:
   - you choose a language, library or build tool for client, server or shared code

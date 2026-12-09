@@ -3,7 +3,7 @@ status: accepted
 date: 2026-12-08
 read_if:
   - you change how chunks are meshed or drawn, or the view distance
-  - terrain's GPU time goes over its share on rob1
+  - terrain's GPU time goes over its share on the reference machine
 refs:
   - core/src/world/mesh.rs#mesh_coarse
   - core/src/session.rs#RUN_QUADS

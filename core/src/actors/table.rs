@@ -177,7 +177,7 @@ impl Actor {
             (Figure::Mob { humanoid, .. }, FigureState::Mob(mob)) => {
                 FigureInput::Mob(mob.input(humanoid, self.motion.chasing))
             }
-            (Figure::Doll(_), FigureState::Doll(doll)) => FigureInput::Doll(doll.input()),
+            (Figure::Doll(_), FigureState::Doll(doll)) => FigureInput::Doll(doll.input(self.motion)),
             _ => unreachable!("an actor's figure state is its kind's figure's, from its spawn"),
         };
         let common = CommonInput {
@@ -248,13 +248,15 @@ impl MobState {
 }
 
 impl DollState {
-    fn input(&self) -> DollInput {
+    /// The doll's input, looking where `motion` says the player looks: the pitch is the server's, held as heard.
+    fn input(&self, motion: Motion) -> DollInput {
         DollInput {
             gait_phase: self.gait_phase,
             support: self.support,
             stage_seconds: self.stage_seconds,
             airborne: self.airborne,
             lower_body_turn: self.lower_body_turn,
+            pitch: f64::from(motion.pitch),
         }
     }
 

@@ -2295,7 +2295,7 @@ mod tests {
     }
 
     #[test]
-    fn the_near_view_is_the_part_of_the_view_distance_meshed_voxel_by_voxel() {
+    fn the_near_part_of_the_view_distance_is_meshed_voxel_by_voxel() {
         let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
         let near_one = MorkViewDistance { coarse_beyond: [0, 1], ..MorkViewDistance::cube(1) };
         replica.look_from(ORIGIN, near_one).expect("the view distance fits");

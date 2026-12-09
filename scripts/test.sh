@@ -3,13 +3,14 @@
 # wine, which needs wine installed. Everything is built first, outside the time budget. Which steps
 # the budget holds depends on where the suite runs:
 # - Off CI, the run carries a stamp, and only a measured run has its time judged against
-#   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on rob1, the reference
-#   machine: at each overarching review and each milestone measure, the lead runs
-#   `flock -x <the file MORK_MEASURE_LOCK names> mise run test` there. MORK_MEASURE_LOCK names the
-#   file every measured run on the host holds exclusively; it comes from the host's own mise config,
-#   which `mise run` provides, so no repo file names it. The suite checks that it runs under that
-#   lock and does not take it itself: the caller holds it around every measured run on the host,
-#   deploy's too, and a second request from inside would wait on the caller's forever.
+#   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on the build host, where
+#   the cycle it keeps lean runs (AGENTS.md, Drive): at each overarching review and each milestone
+#   measure, the lead runs `flock -x <the file MORK_MEASURE_LOCK names> mise run test` there.
+#   MORK_MEASURE_LOCK names the file every measured run on the host holds exclusively, and every
+#   build shared; it comes from the host's own mise config, which `mise run` provides, so no repo
+#   file names it. The suite checks that it runs under that lock and does not take it itself: the
+#   caller holds it around the run, and a second request from inside would wait on the caller's
+#   forever.
 #   - A run that did not hold the lock exclusively is not measured: its tests decide its exit, and
 #     one that passed says on one line that its time is not judged and how to have it judged.
 #   - A measured run on a governor other than powersave is void at once. Any other waits, after
@@ -32,7 +33,7 @@ cd "$here"
 
 prepare "content" scripts/content.sh
 # The fixtures' doll cases read the unpacked release.
-prepare "unpack assets" cargo run --quiet --release -p mork-assets -- unpack "$(content_dir base)" "$assets_dir"
+prepare "unpack assets" cargo run --quiet -p mork-assets -- unpack "$(content_dir base)" "$assets_dir"
 prepare "actor fixtures" scripts/fixtures.sh
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
@@ -96,7 +97,7 @@ step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 
 if [ "${MORK_CI:-0}" = 1 ]; then
-    echo "the suite took $budget_spent s of the $whole_budget s it is held to on rob1"
+    echo "the suite took $budget_spent s of the $whole_budget s it is held to on the build host"
     budget_hold "the suite but its drawn steps" "$budget_spent_undrawn" \
         "${CI_TEST_BUDGET_SECONDS:?CI_TEST_BUDGET_SECONDS is set in mise.toml}"
 fi

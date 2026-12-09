@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assembles the release bundle from what `build.sh linux` built: `bundle.sh`, printing its folder.
+# Assembles the release bundle from what `build.sh linux --bundle` built: `bundle.sh`, printing its folder.
 # The bundle is laid out like a checkout that has been built, so the run scripts work in it
 # unchanged: scripts/ and content/ at the root, the binaries where env.sh looks for them under
 # out/ (bundle-run.sh points MORK_OUT there). A machine with a shell and a GPU driver can run it;
@@ -29,7 +29,7 @@ cp -R "$(content_dir base)" "$bundle/content"
 # Unpacked here, as the target has no toolchain to unpack them with.
 [ -f "$assets_dir/.unpacked" ] || { echo "bundle: no unpacked assets in $assets_dir; mise run test unpacks them" >&2; exit 1; }
 cp -R "$assets_dir" "$bundle/out/assets"
-for script in env.sh stamp.sh bench.sh frames.sh frame.sh frame-unsynced.sh play.sh crowd.sh doll-close.sh dig.sh ui-screen.sh client-test.sh world.sh bundle-run.sh; do
+for script in env.sh stamp.sh bench.sh frames.sh frame.sh frame-unsynced.sh play.sh crowd.sh doll-close.sh pitch.sh dig.sh ui-screen.sh client-test.sh world.sh bundle-run.sh; do
     cp "$here/scripts/$script" "$bundle/scripts/"
 done
 

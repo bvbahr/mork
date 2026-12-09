@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you add or change a function, type or view across the C/Rust boundary

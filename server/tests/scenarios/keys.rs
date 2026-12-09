@@ -16,8 +16,8 @@ use mork_core::world::ChunkPos;
 use mork_core::world::coords::CHUNK_EDGE_METRES;
 
 const TICK_HZ: u32 = 30;
-const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };
-const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, jump: false };
+const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false };
+const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false };
 
 fn metres(at: &MorkPosition) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_EDGE_METRES) + f64::from(at.offset[axis]))

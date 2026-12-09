@@ -7,7 +7,7 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
 - [x] 1 doll-load: U-M3P4GC6S3AP4HBLA delivered; manifest/rig/eye/clip loading and approved typed content integrated in 3acf095, CI 48126996103 green. Twist-last limits follow-up is B-EPYUG7LLOO2XZHAF; startup gap remains in task 2 and B-PYQWHCN7EXOY4HQR.
 - [ ] 2 doll-mesh: the assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
   height in `content/packs/mork.body.libsonnet`, the eye check at load. *Done when:* every assembled vertex lies in
-  its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at load and the base set loads; crowd bench and first-frame time measured on rob1; a shot of the standing doll.
+  its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at load and the base set loads; crowd bench and first-frame time measured on the reference machine; a shot of the standing doll.
 - [ ] 3 locomotion: the derived motion (`actors::motion::Motion`) replaces the table's `Locomotion`; gaits, airborne hold, lower-body turn, reverse;
   remotes feed it. *Done when:* two replicas fed the same snapshot stream derive identical states per tick; a scenario
   takes a scripted player through idle, walk, run, jump; shots from a second client.
@@ -17,12 +17,12 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
   and a third client see break and place on the tick the edit lands, alike; 8-player bandwidth measured; shots.
 - [ ] 6 first-person: own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
   *Done when:* the sweep passes; shots ahead, down at the legs, walking, digging, placing.
-- [ ] 7 measure: the frame scenario with 8 animated players on rob1 (actors CPU and GPU, own-body fill); perf line; the
+- [ ] 7 measure: the frame scenario with 8 animated players on the reference machine (actors CPU and GPU, own-body fill); perf line; the
   owner judges shots and feel.
 
 ## Verification
 - Criterion 1 (drawn as the doll): task 2's shot and the bind-box test.
 - Criterion 2 (states animated, the same on every client): tasks 3 and 5's replica and multi-client tests and shots.
 - Criterion 3 (full body in first person, no clipping): task 6's sweep and shots.
-- Criterion 4 (eight animated players in budget): task 7 on rob1.
+- Criterion 4 (eight animated players in budget): task 7 on the reference machine.
 - Criterion 5 (shots judged): the owner, at task 7.

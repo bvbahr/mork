@@ -12,7 +12,7 @@ void dig_script(Dig *dig, Walk *walk, uint32_t break_every, uint32_t place_every
     dig->break_every = break_every;
     dig->place_every = place_every;
     if (break_every != 0 || place_every != 0) {
-        walk_look(walk, SCRIPTED_PITCH_TURNS);
+        walk_pitch(walk, SCRIPTED_PITCH_TURNS);
     }
 }
 

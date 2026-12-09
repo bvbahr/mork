@@ -6,15 +6,14 @@ owner:
   - claude
 created: 2026-12-09
 success_criteria:
-  - DESIGN.md holds the friction's evidence from this repo's history (git log, records, CI runs), its root cause, 2-4 options with their cost and what each removes, and one recommendation
-  - a Fable review of DESIGN.md's findings and recommendation is answered in it
-  - the owner's call is on a dert sheet and recorded; follow-up work is backlog items or units
+  - ci.yml has no pull_request trigger and keys its concurrency group on github.ref, as D-SC4FSQVV67QKFLLA has it
+  - a dispatched run on the branch is green
 ---
 
-# task/suite-lead-time
+# task/ci-no-pr
 
 ## Purpose
-Stack retrospective, friction 4: a whole suite run builds content, unpacks assets and compiles the Rust tests before the first test, about 2.5 minutes. Measure where the lead time goes, locally and on CI, and find what can be cached, skipped or overlapped without weakening what the suite proves.
+TODO: why this unit exists, in one or two sentences.
 
 ## Scope
 In: TODO
@@ -22,6 +21,15 @@ Out: TODO
 
 ## Context & constraints
 TODO: what is already true, what must stay true, resources available.
+
+### Origin
+Promoted from backlog: B-F6YTIXB3WYRK4P3T CI runs on pushes to main and by dispatch only, not on pull requests
+
+### Why
+D-SC4FSQVV67QKFLLA has CI run on pushes to main and by dispatch on a branch rather than through a pull request, but .github/workflows/ci.yml keeps the pull_request trigger and keys its concurrency group on the pull request number, a path the decision rules out.
+
+### Notes
+From the second overarching review of 2026-12-08 (part 1, code against record). Remove the trigger and key the group on github.ref; the header comment that says "anything else arrives as a pull request" is task/review-doc-fixes'.
 
 
 ## Next

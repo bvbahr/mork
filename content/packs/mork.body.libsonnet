@@ -19,6 +19,16 @@
       // The rig's spine twists 80 degrees either way; the hips take 60 of a sideways move and the spine
       // gives them back, so the chest keeps the facing.
       lower_body: { counter_bone: 'spine', yaw_limit_degrees: 60, turn_rate_degrees_per_second: 360 },
+      // The pitch bends the spine, the neck and the head, each stopping at its joint's limit; each direction's
+      // shares make the whole of its pitch, so the head points along the look until a joint stops. Looking up
+      // goes mostly to the neck and head, so a steep look up does not read as a backbend. The rig bends each of
+      // the three 30 degrees back, so the neck and head take equal shares and reach their limits together, and
+      // the spine's 20 keeps the head on the look to 75 degrees up, as far as the down's shares keep it down.
+      // Looking down keeps the spine's lean, which shows the player their legs (60, 40, 30 forward).
+      pitch: {
+        up: { share_percent: { spine: 20, neck: 40, head: 40 } },
+        down: { share_percent: { spine: 30, neck: 30, head: 40 } },
+      },
     },
   },
   actors: {

@@ -5,14 +5,14 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (rob1, D-RT4GMB2MWNBOLGCO)
+  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (D-I3IQ65MTM54VNXKW)
   - Content and mods load through the declarative pipeline; a new content entry that uses an existing mechanism needs no code change
 ---
 
 # project/mork
 
 ## Purpose
-Build the native, server/client successor to skelly's deadvox: a multiplayer voxel zombie-survival game, built properly from the start and taking only skelly's good parts.
+Build the native, server/client successor to skelly's deadvox: a multiplayer voxel zombie-survival game, built properly from the start and taking only skelly's good parts. mork is the engine and platform it runs on, made so a second, different game can run on it too (D-3POLEMZNRYHNLS6C).
 
 ## Scope
 In:
@@ -35,7 +35,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
 - The founding riff material (survey reports, synthesis, protocol write-up, answered question sheets) was deleted by task/records-sweep on 2026-12-08, its unrecorded review-1 items backlogged; git keeps it.
-- Reference machine rob1: an i7-6820HQ laptop with a 2013 Radeon HD 8890M, which agents measure on without the owner (D-RT4GMB2MWNBOLGCO). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
+- Reference machine: named in AGENTS.md's Drive, a laptop of the owner's that agents measure on without the owner (D-I3IQ65MTM54VNXKW). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.
 - Process: dev-proc for work; dert for reviews and owner questions.
@@ -154,3 +154,17 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: merged task/validate-one-way (API 22); drive: merge 3 of 3 since the review at 36b5990, overarching review 7 is due
 - 2026-12-09 drive: overarching review 7 (pi) at f2259a0: 7 findings, all applied (records fixed, B-UTNSYI7UAKWH5JEE, B-JBYTBGQYNZ6XL2LA); the count restarts
 - 2026-12-09 drive: merged task/api-version-bumps (the build-stamped MORK_API_DIGEST; CI 48193309929 green on 602ccd8); drive: merge 1 of 3 since the review at 2d9d36a
+- 2026-12-09 drive: merged task/near-view-rename (B-3VBG done); started task/readable-font (owner: Intel One Mono); drive: merge 2 of 3 since the review at 2d9d36a
+- 2026-12-09 drive: merged task/play-in-eyes (CI 48196452451 green), awaiting the owner's play; drive: merge 3 of 3 since the review at 2d9d36a, overarching review 8 is due
+- 2026-12-09 drive: overarching review 8 at 84d34c2 (review-overarching-2026-12-09c.md): 6 findings, 4 record fixes applied, 2 backlog; drive: merge 0 of 3 since the review at 84d34c2. Started suite-lead-time O1+O2 (owner's sheet); demo server up at 84d34c2
+- 2026-12-09 owner: mork is a platform; deadvox its first game, a 3D terrarioid a second (D-3POLEMZNRYHNLS6C); the riff is on the shelf (riffs/3d-terrarioid.md)
+- 2026-12-09 drive: merged task/pitch (CI 48201832829), owner's up-shares 20/40/40 applied; drive: merge 1 of 3 since the review at 84d34c2
+- 2026-12-09 drive: merged task/reference-machine (D-I3IQ65MTM54VNXKW: britkab2 is the reference machine); merge 2 of 3 since the review at 84d34c2
+- 2026-12-09 owner (sheet decision-weight): decisions carry importance (cornerstone, structural; local is its absence). The five the owner confirmed are marked cornerstone: D-3POLEMZNRYHNLS6C, D-KLDRXVXUNT5YLWRL, D-276Z5EFVMZJ73CIW, D-B55FU43Y54ZJ5EEM, D-EXHBTKQYWWCHTYMC. Structural proposals and any further cornerstone candidates go on a Fable-checked sheet.
+- 2026-12-09 For overarching review 9 (from the importance sweep): D-RU4GBQ3TL5VLVQQ4 (live composer) is restated by D-BRIC4XEFD4VCJ7SO without being superseded; D-MGVB3Y5TZOICNH6Y (rob1's Radeon as the reference GPU) still reads as current though D-I3IQ65MTM54VNXKW moved the reference machine; D-T5XZ24HUDQ6WR2KP's 'enemies are dumb' and D-ACRGUUGY43XFEXGW's hordes are recorded as engine decisions, which D-3POLEMZNRYHNLS6C places in deadvox's content.
+- 2026-12-09 owner (sheet decision-importance): D-PSG42SGCEEZ762OS (static allocation) is a cornerstone, the sixth; all 24 proposed are structural. The borderline question is still open.
+- 2026-12-09 owner (sheet decision-importance, borderline): D-IBHNQ4KHH6FS5FEP (half-metre voxel) is structural; the other borderline ones stay local. Sheet applied.
+- 2026-12-09 drive: started task/trial-instruments (slice/limits' first unit); running: readable-font, digest-first, suite-lead-time (CI), trial-instruments
+- 2026-12-09 drive: merged and closed task/suite-lead-time (O1, O2); merge 3 of 3 since the review at 84d34c2: overarching review 9 due
+- 2026-12-09 drive: suite-lead-time closed (merge 3 of 3); overarching review 9 running; started ci-no-pr, quad-bound, build-compiles-content
+- 2026-12-09 drive: overarching review 9 done at 5dcdad3 (report review-overarching-2026-12-09d.md; owner calls on shelf review-9); merge 0 of 3 since the review at 5dcdad3

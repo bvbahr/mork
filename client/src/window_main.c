@@ -1,8 +1,8 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
-   actors, seen from the camera content scripts until the player takes the keys and walks, then
-   from the player's eyes, which break and place the block they look at. One core pump per frame.
-   With --shot PATH it saves a screenshot once the visit is done, then quits. With neither --shot nor
-   --ticks a player plays it, and the visit stays until they quit.
+   actors. With neither --shot nor --ticks a player plays it: they see from their eyes once they are
+   in the world, break and place the block they look at, and the visit stays until they quit. Any
+   other run is a scenario's, seen from the camera content scripts. One core pump per frame.
+   With --shot PATH it saves a screenshot once the visit is done, then quits.
    It exits 2 on a command line it cannot read, and 1 when the game did not start, as the headless
    client does: at once when the client's content is unusable, else once the player quits the
    screen that says why. 1 too when a shot failed, and with --shot when the visit failed; 0
@@ -80,8 +80,8 @@ static struct {
     WorldTarget target;
     TerrainRenderer terrain;
     CameraPath path;
-    /* Whether a walking key was ever pressed: the player's eyes are the camera from then on. */
-    bool walking;
+    /* Whether the camera has been in the player's eyes, which is said once. */
+    bool in_eyes;
     Camera camera;
     ActorsScene actors;
     Walk walk;
@@ -201,29 +201,26 @@ static void draw_crosshair(void)
     screen_text_mark("+", app.dig.aim.hits ? app.settings.view.crosshair_aimed : app.settings.view.crosshair_unaimed);
 }
 
-/* The camera in the player's eyes once the player has taken the keys, which keep it there; until
-   then where its path is: it holds the first viewpoint until every chunk is in, then flies.
-   Sets `*ended` to the viewpoint whose hold ends with this frame, or to -1. The lens is the path's, set
-   before the keys were first taken. */
+/* The camera of a run for play in the player's eyes once the player is in the world, and of any
+   other run where its path is: it holds the first viewpoint until every chunk is in, then flies.
+   Until the player is in, a played camera holds the first viewpoint, and keeps its lens after.
+   Sets `*ended` to the viewpoint whose hold ends with this frame, or to -1. */
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
-    if (app.walking && view->player.tick > 0) {
+    if (options_for_play(&app.options) && view->player.tick > 0) {
+        if (!app.in_eyes) {
+            app.in_eyes = true;
+            printf("camera: the player's eyes\n");
+        }
         return camera_on_player(&app.camera, &view->player, app.settings.habitus.eye_height,
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
-    if (app.visit.playable && !app.path.started) {
+    if (!options_for_play(&app.options) && app.visit.playable && !app.path.started) {
         camera_path_start(&app.path, now);
     }
     return camera_path_step(&app.path, now, &app.camera, ended);
-}
-
-/* Whether the client is run for play, a run given neither --shot nor --ticks: the visit stays in the
-   world until the player quits, as leaving would end the session under their keys. */
-static bool for_play(void)
-{
-    return app.options.shot_path == nullptr && app.options.ticks == 0;
 }
 
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. */
@@ -244,7 +241,7 @@ static const struct {
     { SAPP_KEYCODE_W, WALK_FORWARD },      { SAPP_KEYCODE_S, WALK_BACK },
     { SAPP_KEYCODE_A, WALK_LEFT },         { SAPP_KEYCODE_D, WALK_RIGHT },
     { SAPP_KEYCODE_LEFT, WALK_TURN_LEFT }, { SAPP_KEYCODE_RIGHT, WALK_TURN_RIGHT },
-    { SAPP_KEYCODE_UP, WALK_LOOK_UP },     { SAPP_KEYCODE_DOWN, WALK_LOOK_DOWN },
+    { SAPP_KEYCODE_UP, WALK_PITCH_UP },    { SAPP_KEYCODE_DOWN, WALK_PITCH_DOWN },
     { SAPP_KEYCODE_SPACE, WALK_JUMP },
 };
 
@@ -257,15 +254,14 @@ static void walk_event(const sapp_event *event)
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
         if (KEYS[i].code == event->key_code) {
             walk_key(&app.walk, KEYS[i].key, down);
-            app.walking = app.walking || down;
         }
     }
 }
 
-/* The mouse breaks and places at what the eyes aim at, once the player sees through them. */
+/* The mouse breaks and places at what the eyes aim at, in a run for play, which sees through them. */
 static void dig_event(const sapp_event *event)
 {
-    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !app.walking) {
+    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !options_for_play(&app.options)) {
         return;
     }
     if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
@@ -509,7 +505,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = for_play();
+    app.visit.stays = options_for_play(&app.options);
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
@@ -556,7 +552,7 @@ static void frame(void)
         draw_world();
     }
     draw_text(view);
-    if (app.walking && playing(view)) {
+    if (options_for_play(&app.options) && playing(view)) {
         draw_crosshair();
     }
     ui_window_flush(&app.ui);
@@ -612,6 +608,11 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(2);
     }
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
+        exit(2);
+    }
+    /* The window's player pitches by its keys, so a pitch given on the command line would be lost. */
+    if (app.options.pitch_given) {
+        fprintf(stderr, "--pitch is the headless client's\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);

@@ -26,5 +26,4 @@ the core's word for both.
 - scripts/frames.sh and scripts/ui-screen.sh keep their own lists of the names they read, pinned by their runs.
 - Takes over B-3NCM2M2I7ER7NRNT's label note (from B-SPP6YLLTA6QMKTXC). It lands before or with B-3NCM's clock
   moves, so that those moves are a change to one Rust file.
-- It changes the C API, so it waits for task/api-version-bumps (the digest, owner-approved 2026-12-09) to land.
 - D-NBONQOCRU2UWE2FN already names this item for the label (overarching review 7); when it lands, capi/src/ffi.rs#mork_core_timing_info joins its refs.

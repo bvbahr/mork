@@ -34,13 +34,13 @@ done
 
 "$here/scripts/header.sh"
 "$here/scripts/deps.sh"
-sokol=$deps_dir/sokol luau=$deps_dir/luau
+sokol=$(dep_dir sokol) luau=$(dep_dir luau) dcimgui=$(dep_dir dcimgui) tlsf=$(dep_dir tlsf)
 for source in $sources; do
     # The analyzer runs after parsing, so this compiles, to nowhere; third-party headers are system
     # headers.
     gcc -std=c23 -Wall -Wextra -Wpedantic -Werror -fanalyzer -DSOKOL_GLCORE \
         -I"$include_dir" -Isrc -isystem "$sokol" -isystem "$sokol/util" -isystem "$luau/VM/include" \
-        -isystem "$luau/Compiler/include" -isystem "$deps_dir/dcimgui/src" -isystem "$deps_dir/tlsf" \
+        -isystem "$luau/Compiler/include" -isystem "$dcimgui/src" -isystem "$tlsf" \
         -c "$source" -o /dev/null
 done
 

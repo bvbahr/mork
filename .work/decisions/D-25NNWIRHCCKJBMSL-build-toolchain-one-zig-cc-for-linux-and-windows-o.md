@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you change how the C client, core or server are built, linked or cross-compiled
@@ -10,6 +11,8 @@ refs:
   - mise-tasks/setup
   - mise-tasks/prerequisites.tsv
   - scripts/build.sh
+  - scripts/vendor.sh
+  - scripts/deps.sh
   - scripts/zig-cc.sh
   - scripts/header.sh
   - scripts/glibc-floor.sh

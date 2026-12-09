@@ -1,6 +1,7 @@
 # shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
-# Sourced by the build scripts: where things live. Everything generated goes under MORK_OUT, the
-# checkout's own folder inside MORK_BUILD. mise.toml sets it, always from the checkout's own path;
+# Sourced by the build scripts: where things live. Everything a checkout generates for itself goes
+# under MORK_OUT, the checkout's own folder inside MORK_BUILD; what every checkout on the host shares,
+# the third-party store below, sits beside it. mise.toml sets it, always from the checkout's own path;
 # the fallback keys it the same way (the first 12 hex digits of the SHA-256 of the checkout's path,
 # as mise's `hash(len=12)`) for scripts run outside mise, which may pass their own MORK_OUT.
 
@@ -9,7 +10,6 @@ build_root=${MORK_BUILD:-$here/build}
 out=${MORK_OUT:-$build_root/$(printf %s "$here" | sha256sum | cut -c1-12)}
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
-deps_dir=$out/deps
 run_dir=$out/run
 # The pinned asset packs of skelly-assets, unpacked for the client to load (`mork-assets unpack`).
 assets_dir=$out/assets
@@ -21,6 +21,46 @@ content_root=$out/content
 glibc_floor=2.31
 linux_target=x86_64-linux-gnu.$glibc_floor
 windows_target=x86_64-windows-gnu
+
+# Pinned third-party code and what is compiled from it, shared by every checkout on the host and
+# cached on CI: its sources (deps.sh), files written as C sources (embed.sh), its objects (vendor.sh)
+# and Luau's analyzer (ui-analyze.sh).
+# Each folder in it is named by a key of everything it was made from, is made whole beside its
+# place and renamed into it (store_put), and is never changed after: a different input is a new
+# key and a new folder, so one checkout's build never changes what another is using.
+third_party=$build_root/third-party
+# store_key: the key of the description of an output read from stdin.
+store_key() { sha256sum | cut -c1-16; }
+# store_put <made> <folder>: moves a folder made whole into its place in the store. Two builds may
+# make the same one at once; the one that comes second drops its copy and uses the first.
+store_put() {
+    mv -T "$1" "$2" 2> /dev/null && return 0
+    [ -d "$2" ] || { echo "store: could not put $1 in place as $2" >&2; return 1; }
+    rm -rf -- "$1"
+}
+# compiler_identity <compiler>: the version that names what a compiler makes, for a store key.
+compiler_identity() {
+    case "$1" in
+        zig) compiler_version=$(zig version) || return 1; echo "zig $compiler_version" ;;
+        *) compiler_version=$("$1" --version) || return 1; printf '%s\n' "$compiler_version" | head -n 1 ;;
+    esac
+}
+# A dependency's commit, as client/deps.pin names it, and the folder its sources are in: named by the
+# commit, and by the paths the pin names when it fetches only those (deps.sh).
+dep_pin() {
+    dep_commit=$(awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin")
+    [ -n "$dep_commit" ] || { echo "deps: client/deps.pin names no $1" >&2; return 1; }
+    echo "$dep_commit"
+}
+dep_dir() {
+    dep_commit=$(dep_pin "$1") || return 1
+    dep_paths=$(awk -v name="$1" '$1 == name { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$here/client/deps.pin")
+    if [ -z "$dep_paths" ]; then
+        echo "$third_party/deps/$1-$dep_commit"
+    else
+        echo "$third_party/deps/$1-$dep_commit-$(printf '%s\n' "$dep_paths" | store_key)"
+    fi
+}
 
 variant_dir() { echo "$out/$1"; }
 
@@ -43,25 +83,37 @@ server_binary() {
 # server, which the variants may share. A measurement needs both to name the same code.
 client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
-# The optimised world scenarios are a third artefact, with an identity of their own beside them.
+# The optimised world scenarios are a third artefact, which only the bundle ships (build.sh's
+# --bundle), with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 
-# server_start <log> [seconds]: starts the Linux server for one session on a free local port, logging
-# to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
-# a hung run cannot hold the machine. The server is stopped when the script exits.
+# stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so; the
+# one owner of the script's EXIT trap among the helpers here.
+stopped_on_exit=""
+stop_on_exit() {
+    stopped_on_exit="$stopped_on_exit $1"
+    # shellcheck disable=SC2086 # the list is words
+    trap 'kill $stopped_on_exit 2> /dev/null || true' EXIT
+}
+
+# server_start <log> [seconds [set [sessions]]]: starts the Linux server on a free local port, logging
+# to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
+# has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
+# and stops once <sessions> sessions have ended, one unless named. It is stopped when the script exits.
 server_start() {
     server_log_fresh "$1"
     server_start_data=$(server_data "$1")
-    server_start_content=$(content_dir base)
+    server_start_content=$(content_dir "${3:-base}")
+    server_start_sessions=${4:-1}
     if [ -n "${2:-}" ]; then
-        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
-            --data "$server_start_data" > "$1" 2>&1 &
+        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
+            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
     else
-        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
-            --data "$server_start_data" > "$1" 2>&1 &
+        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
+            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
     fi
     server_pid=$!
-    trap 'kill "$server_pid" 2> /dev/null || true' EXIT
+    stop_on_exit "$server_pid"
     address=$(server_log_address "$1") && return 0
     echo "the server did not start" >&2
     cat "$1" >&2

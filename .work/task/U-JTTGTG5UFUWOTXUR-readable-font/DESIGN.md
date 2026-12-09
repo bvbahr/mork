@@ -28,20 +28,22 @@ Not an owner fork: the unit's first criterion already asks for one font and one 
 ## 2. How the font arrives: client/deps.pin, sparse
 
 client/deps.pin is the repo's way for third-party sources: a git repository at a pinned commit,
-fetched by scripts/deps.sh into the build folder, never committed. Intel One Mono's repository
+fetched by scripts/deps.sh into the third-party store (scripts/env.sh), never committed. Intel One Mono's repository
 keeps its release fonts in its tree (fonts/intel-one-mono-ttf/ at tag V1.5.0, commit
 40cd758a4a4f0178ef22d1f98837734325c4ab07), so it is one more line there, and git's object hashes pin
 the bytes. The tree also holds about 38 MiB of UFO sources in 28,000 files, which a shallow fetch
-would bring every run, CI's included (deps are not cached there). So a deps.pin line may name the
-paths it needs after the commit; deps.sh then fetches without blobs and checks out only those paths
-(a sparse checkout), about a second on a runner. Lines without paths are fetched whole, as now.
+would bring into the store whenever the pin changes. So a deps.pin line may name the paths it needs
+after the commit; deps.sh then fetches without blobs and checks out only those paths (a sparse
+checkout), about a second on a runner. The paths name the store's folder with the commit
+(env.sh's dep_dir), so a change of them alone is a new folder. Lines without paths are fetched
+whole, as before.
 Nothing binary is committed (no decision allows it); the asset packs' route (tools/assets,
 skelly-release.json) is for skelly's art and stays theirs.
 
 ## 3. How it reaches the client and the bundle
 
-The build turns the pinned TTF into a generated C array (scripts/embed.sh, under the build folder,
-never committed) and links it into every binary that draws text: client-window and ui-test, in the
+The build turns the pinned TTF into a generated C array (scripts/embed.sh, into the third-party store,
+keyed by the font's bytes, never committed) and links it into every binary that draws text: client-window and ui-test, in the
 linux, asan and windows variants alike, so the windows job carries it with no runtime path. Dear
 ImGui's own fonts are compiled out (`IMGUI_DISABLE_DEFAULT_FONT`), so the binary holds one font.
 ImGui reads it in place

@@ -1,10 +1,13 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you change actor posing, clips or the composer
   - you change how actors are drawn
   - you move to a new skelly-assets release
+  - you compute hit regions or attachment sites
+  - you consider skelly-assets' rigged GLBs
 refs:
   - core/src/actors/compose.rs
   - client/src/actors_render.c#actors_render_draw
@@ -12,12 +15,14 @@ refs:
   - core/src/content/dolls.rs#RoleMap
   - core/src/content/dolls.rs#DollsContent
   - core/src/content/mod.rs#Local
+supersedes:
+  - D-RU4GBQ3TL5VLVQQ4
 ---
 
 # D-BRIC4XEFD4VCJ7SO Actors are composed in the core by a port of skelly-assets' composer held to its fixtures, and drawn as instanced rigid bones from a palette texture
 
 ## Context
-Actors must be posed identically on server and client, from the content skelly-assets ships. The actor spike ported the humanoid composer to Rust and drew 300 composed humanoids on three GPUs.
+Actors must be posed identically on server and client, from the content skelly-assets ships. skelly-assets ships creatures as a rigid mesh plus body and clip data that a composer poses live; since v0.16.0 it also ships rigged GLBs, whose bake fixes overlays over the idle, a side and a walk speed. The actor spike ported the humanoid composer to Rust and drew 300 composed humanoids on three GPUs.
 
 ## Decision
 - The core composes poses with a Rust port of skelly-assets' composer (clips, oscillators, walk-to-idle, ground fit, overlays, head yaw).
@@ -29,14 +34,17 @@ Actors must be posed identically on server and client, from the content skelly-a
 - Doll selection may be Local only while it is client-only presentation. Before any authoritative server posing
   consumes it, including perception, it must be peer-shared and covered by the full content digest: poses that affect
   gameplay cannot depend on content the peers' identities omit.
+- The port keeps skelly's units and facing so assets and conformance fixtures load unchanged. It starts with humanoids, which share one motion path and are most of the cast; the other kinds follow.
 - The client draws one instanced draw per kind, with rigid bones read from an RGBA32F palette texture in the vertex shader.
 
 ## Why
-- One composer in the core gives the server the same poses as the client, for hits and perception, without trusting the client.
+- One composer in the core gives the server the same poses as the client, for hits on body parts, attachment sites (grips, muzzles) and perception, without trusting the client.
+- Composing live, not from baked GLBs, keeps oscillating idles, freely combined overlays, and a walk phase that follows distance walked, so feet do not slide; and the server needs a composer anyway.
 - Holding the port to fixtures from the reference turns every content or reference change into a test failure, not a silent divergence; a stale reference build passed every check once, so the pipeline now builds its own.
-- Rigid bones keep posing per bone instead of per vertex, and the palette upload is tiny (under 0.15 ms on every GPU); vertex texture fetch worked exactly on all three GPUs.
+- Rigid bones keep posing per bone instead of per vertex; the palette is a texture, as a 73-bone body breaks a 64-entry uniform array, and its upload is tiny (under 0.15 ms on every GPU); vertex texture fetch worked exactly on all three GPUs.
 
 ## Consequences
 - A new skelly-assets release means regenerating fixtures and fixing whatever no longer matches.
+- Rigged GLBs remain a cheap option for distant crowds.
 - On rob1 the crowd draw is 5.6 ms and triangle-bound (733k triangles for 50k fragments), so distance LOD comes before large crowds.
 - The composer's tables live in the blocks the client lends: rigs and clips in the content block, live actor tables in the session block, each sized by its footprint call (D-VJ4AJBXXRDPTBKNA).

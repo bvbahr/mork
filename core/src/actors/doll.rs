@@ -14,7 +14,9 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-pub use crate::content::{Airborne, ClipName, DollContent, LowerBodyContent, RoleMap};
+pub use crate::content::{
+    Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap,
+};
 
 use super::arena::Arena;
 use super::files::{self, at};
@@ -163,6 +165,28 @@ pub struct LowerBody {
     pub turn_rate: f64,
 }
 
+/// How the upper body bends to the pitch (`PitchContent`): looking up and looking down each by their own shares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pitch<'a> {
+    pub up: &'a [PitchShare],
+    pub down: &'a [PitchShare],
+}
+
+impl<'a> Pitch<'a> {
+    /// The shares that bend `pitch` radians: up's above level, down's below. Level bends nothing either way.
+    pub fn shares(&self, pitch: f64) -> &'a [PitchShare] {
+        if pitch >= 0.0 { self.up } else { self.down }
+    }
+}
+
+/// A bone's part of one direction's pitch (`PitchSharesContent`): a framed joint that its limits hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PitchShare {
+    pub bone: usize,
+    /// The fraction of the pitch it bends, 0 to 1; a direction's shares make 1.
+    pub share: f64,
+}
+
 #[derive(Clone, Copy)]
 pub struct Doll<'a> {
     pub name: &'a str,
@@ -173,6 +197,8 @@ pub struct Doll<'a> {
     pub clips: DollClips<'a>,
     pub airborne_fade: AirborneFade,
     pub lower_body: LowerBody,
+    /// How the upper body bends to the pitch.
+    pub pitch: Pitch<'a>,
 }
 
 impl<'a> Doll<'a> {
@@ -185,6 +211,7 @@ impl<'a> Doll<'a> {
         let eye = read_eye(files, &rig, parts, &resolved)?;
         let clips = read_clips(arena, files, &rig, &resolved.body, &doll_content.clips)?;
         let lower_body = read_lower_body(files, &resolved.body, &doll_content.lower_body)?;
+        let pitch = read_pitch(arena, files, &resolved, &doll_content.pitch)?;
         Ok(Self {
             name: arena.str(&files.name)?,
             parts,
@@ -193,6 +220,7 @@ impl<'a> Doll<'a> {
             clips,
             airborne_fade: AirborneFade { seconds: f64::from(doll_content.airborne.fade_ms) / 1000.0 },
             lower_body,
+            pitch,
         })
     }
 
@@ -275,8 +303,8 @@ fn resolve_rig<'a>(
         return Err(at(path, format_args!("the rig has no bone {HEAD_BONE}")));
     };
     Ok(DollRig {
-        // A doll's frames stand it on the ground, so it has no extents to fit; it looks by the pitch layer
-        // (slice/avatar, task 4), not by the mob's head yaw.
+        // A doll's frames stand it on the ground, so it has no extents to fit; it bends to its pitch
+        // (`Doll::pitch`), not by the mob's head yaw.
         body: Body { names, bones, extents: &[], head, look: Look::default() },
         pronates: arena.collect(rig.bones.iter(), |bone| Ok::<_, LoadError>(bone.pronates))?,
         binds,
@@ -340,6 +368,46 @@ fn read_lower_body(files: &DollFiles, body: &Body<'_>, content: &LowerBodyConten
         counter_bone,
         yaw_limit: yaw_limit.to_radians(),
         turn_rate: f64::from(content.turn_rate_degrees_per_second).to_radians(),
+    })
+}
+
+/// The pitch's bones found in the rig, up's and down's: each a framed joint whose limits hold it, so not one that
+/// twists last (`DollRig::pronates`), which the limits' flex, twist, abduct order does not keep.
+fn read_pitch<'a>(
+    arena: &Arena<'a>,
+    files: &DollFiles,
+    rig: &DollRig<'_>,
+    content: &PitchContent,
+) -> Result<Pitch<'a>, LoadError> {
+    Ok(Pitch {
+        up: read_pitch_shares(arena, files, rig, "up", &content.up)?,
+        down: read_pitch_shares(arena, files, rig, "down", &content.down)?,
+    })
+}
+
+/// One direction's pitch bones found in the rig, as `read_pitch` holds them.
+fn read_pitch_shares<'a>(
+    arena: &Arena<'a>,
+    files: &DollFiles,
+    rig: &DollRig<'_>,
+    direction: &str,
+    content: &PitchSharesContent,
+) -> Result<&'a [PitchShare], LoadError> {
+    let body = &rig.body;
+    arena.collect(content.share_percent.iter(), |(name, &percent)| {
+        let fault = |why: &str| {
+            at(&files.rig, format_args!("doll {}: pitch.{direction}.share_percent.{name}: {why}", files.name))
+        };
+        let Some(bone) = body.bone_index(name) else {
+            return Err(fault("no bone of the rig"));
+        };
+        if body.bones[bone].joint.is_none() {
+            return Err(fault("states no joint limits"));
+        }
+        if rig.pronates[bone] {
+            return Err(fault("twists last, which the bend's limits do not hold"));
+        }
+        Ok(PitchShare { bone, share: f64::from(percent) / f64::from(PITCH_SHARES_PERCENT) })
     })
 }
 

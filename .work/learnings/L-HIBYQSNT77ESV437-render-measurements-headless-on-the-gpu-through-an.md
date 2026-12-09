@@ -16,4 +16,4 @@ refs:
 - A window on a composited desktop is vsync-paced and its GPU times are inflated: turd1's camera pass read 7.6 ms windowed and 1.29 ms headless.
 
 ## Why it matters
-Measurements that depend on the desktop or a software rasteriser mislead budget decisions by an order of magnitude. The client has no EGL path (D-CLC25LSXMEWM57O4); measured runs draw on rob1's real, awake display and are judged by their frame interval, with vsync off for throughput runs and the stamp naming renderer and render path (D-NBONQOCRU2UWE2FN). A number from a composited window is not comparable with one from a bare display.
+Measurements that depend on the desktop or a software rasteriser mislead budget decisions by an order of magnitude. The client has no EGL path (D-CLC25LSXMEWM57O4); measured runs draw on the reference machine's real, awake display and are judged by their frame interval, with vsync off for throughput runs and the stamp naming renderer and render path (D-NBONQOCRU2UWE2FN). A number from a composited window is not comparable with one from a bare display.

@@ -45,8 +45,8 @@ typedef struct Visit {
     int32_t centre[3];
     uint64_t deadline_ms;
     /* When the client asked to connect, for the marks of its first chunk, of when it has meshed the
-       near view, and of when it could play, which is once it holds every chunk within its view
-       distance. */
+       near part of the view distance, and of when it could play, which is once it holds every chunk
+       within the whole view distance. */
     uint64_t connect_ns;
     /* When the player was asked whether to trust the server: the time they take to answer is
        theirs, not the join's, so the marks leave it out. */

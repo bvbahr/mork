@@ -2,7 +2,7 @@
 created: 2026-12-05
 ---
 
-# B-2FX4KSGVN4YCPKWC Perf: sweep the chunk load rate on rob1 and settle the walk's memory and wait costs
+# B-2FX4KSGVN4YCPKWC Perf: sweep the chunk load rate on the reference machine and settle the walk's memory and wait costs
 
 ## Why
 Performance work. Only one chunk load rate has been measured on rob1, and the walk's choices cost memory and turn a slow generation pool into skipped ticks.
