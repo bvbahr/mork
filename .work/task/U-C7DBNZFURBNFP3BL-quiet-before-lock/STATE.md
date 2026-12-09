@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -57,12 +57,13 @@ CI on task/quiet-before-lock, then review and merge by the lead. The first `mise
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-4DCUEZRCVRYPM5K4's mechanism, not its call. The wait bullet: "A measured run (`mise run test --measured`, bare; the suite takes the lock itself) waits for a quiet host before it takes the lock (owner, 2026-12-08, quiet-rob1 = wait-quiet): its builds hold the lock shared; then it waits without it until other processes used at most the 7 % over a 10 s sample, takes it exclusively and samples again under it; load back by then lets go of the lock and waits again. The whole wait is bounded by TEST_QUIET_WAIT_SECONDS, an hour; a host not quiet, or a lock not free, by then leaves the run void." Consequences: drop "While a measured run waits, mork's deploys' builds and the builds that take the lock shared queue behind it, for up to an hour"; add "While a measured run waits, mork's own builds go on and count as other processes' load, so the lead runs it with nothing else of mork's building; once it holds the lock, builds queue for one sample and the suite's run." Add scripts/stamp-test.sh to refs if wanted.
-- [ ] learning: /proc/<pid>/fdinfo/<fd> lists the flock locks held through that descriptor, so a lock a shell took with `exec 9>> f; flock -x 9` is seen under the shell; /proc/locks names the pid of the flock(1) that took it, which has exited. budget_lock_held reads fdinfo of the run and its ancestors.
-- [ ] learning: Linux flock gives a waiting exclusive request no preference: new shared holds are granted past it, so a steady stream of `flock -s` builds can keep a measured run from its lock; budget_wait_lock bounds that by what is left of the wait, and the run is void past it. The caller's `flock -x` of the old form had the same exposure, unbounded; now it is bounded and ends void.
-- [ ] backlog: deploy's runs take the target's lock themselves with `budget_wait_quiet … take`; budget_wait_quiet loses its wait-under-the-caller's-lock mode and deploy its `locked exclusive` wrapper.
-- [ ] backlog: fix B-AHDLGENGYCIIONZC: drop its note "inside deploy's command line ahead of its flock" and its "Related, not merged: B-UCR4M424T5FAWCH3" line.
+- [x] decision: amend D-4DCUEZRCVRYPM5K4's mechanism, not its call. The wait bullet: "A measured run (`mise run test --measured`, bare; the suite takes the lock itself) waits for a quiet host before it takes the lock (owner, 2026-12-08, quiet-rob1 = wait-quiet): its builds hold the lock shared; then it waits without it until other processes used at most the 7 % over a 10 s sample, takes it exclusively and samples again under it; load back by then lets go of the lock and waits again. The whole wait is bounded by TEST_QUIET_WAIT_SECONDS, an hour; a host not quiet, or a lock not free, by then leaves the run void." Consequences: drop "While a measured run waits, mork's deploys' builds and the builds that take the lock shared queue behind it, for up to an hour"; add "While a measured run waits, mork's own builds go on and count as other processes' load, so the lead runs it with nothing else of mork's building; once it holds the lock, builds queue for one sample and the suite's run." Add scripts/stamp-test.sh to refs if wanted.
+- [x] learning: /proc/<pid>/fdinfo/<fd> lists the flock locks held through that descriptor, so a lock a shell took with `exec 9>> f; flock -x 9` is seen under the shell; /proc/locks names the pid of the flock(1) that took it, which has exited. budget_lock_held reads fdinfo of the run and its ancestors.
+- [x] learning: Linux flock gives a waiting exclusive request no preference: new shared holds are granted past it, so a steady stream of `flock -s` builds can keep a measured run from its lock; budget_wait_lock bounds that by what is left of the wait, and the run is void past it. The caller's `flock -x` of the old form had the same exposure, unbounded; now it is bounded and ends void.
+- [x] backlog: deploy's runs take the target's lock themselves with `budget_wait_quiet … take`; budget_wait_quiet loses its wait-under-the-caller's-lock mode and deploy its `locked exclusive` wrapper.
+- [x] backlog: fix B-AHDLGENGYCIIONZC: drop its note "inside deploy's command line ahead of its flock" and its "Related, not merged: B-UCR4M424T5FAWCH3" line.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 phase execute → finalize
