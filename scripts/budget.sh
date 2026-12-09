@@ -90,6 +90,14 @@ budget_lock_held() {
         END { print held }'
 }
 
+# budget_lock_shared <who> <lock file>: takes the lock shared, as every build does, on descriptor 9,
+# the one budget_wait_lock takes it exclusively on; a measured run holding it, the take says on
+# stderr, under <who>, that it waits. The caller closes the descriptor once its builds are done.
+budget_lock_shared() {
+    exec 9>> "$2"
+    flock -s -n 9 || { echo "$1: waiting for a measured run here to let go of $2" >&2; flock -s 9; }
+}
+
 # budget_measured <lock file>: whether the run is measured, which it is only while it holds the lock
 # exclusively; with no lock named, no run is.
 budget_measured() { [ -n "$1" ] && [ "$(budget_lock_held "$1")" = exclusive ]; }
@@ -281,8 +289,8 @@ budget_run_verdict() {
 # during the run among them), keeps to budget_powersave and keeps to budget_quiet; which power
 # profile and supply it ran on are recorded, not judged (B-AHDLGENGYCIIONZC); it then fails as its
 # tests did, saying that its failure counts, or passes or fails on its time. One that misses any is
-# void (budget_void_exit), a failed one too, whose failure is then not judged. The lock is checked here, not read from the stamp, as only the run's
-# own process tree can tell who holds it.
+# void (budget_void_exit), a failed one too, whose failure is then not judged. The lock is checked
+# here, not read from the stamp, as only the run's own process tree can tell who holds it.
 budget_judge() {
     budget_status=$6
     if [ "$budget_status" -eq 0 ]; then

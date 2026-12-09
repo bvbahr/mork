@@ -50,8 +50,7 @@ elif [ "$measured" = yes ]; then
     [ "$(budget_lock_held "$measure_lock")" = none ] \
         || die "a measured run takes $measure_lock itself; run it bare, not under a flock of it"
     # Its builds hold the lock shared, as every build does, on a descriptor closed once they are done.
-    exec 9>> "$measure_lock"
-    flock -s -n 9 || { echo "test: waiting for a measured run here to let go of $measure_lock" >&2; flock -s 9; }
+    budget_lock_shared test "$measure_lock"
 elif [ -n "$measure_lock" ] && [ "$(budget_lock_held "$measure_lock")" = exclusive ]; then
     die "under $measure_lock held exclusively the run would be measured without its wait for a quiet host; for a measured run: mise run test --measured, bare"
 fi
