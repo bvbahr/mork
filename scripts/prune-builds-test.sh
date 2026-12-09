@@ -1,24 +1,28 @@
 #!/bin/sh
 # Proves that prune-builds.sh judges each output in a throwaway MORK_BUILD by its own record: one
-# whose recorded checkout is gone, or whose recorded path is under a file, is dead, listed and
-# removed; one without a record, whose record names another folder's path, whose recorded path is
-# there but no checkout, or whose checkout is behind a link that leads nowhere, a folder that
-# cannot be searched or one that can be searched but not listed is unknown, listed and kept; one
-# whose checkout is there is live and not listed, behind a folder that cannot be listed too; and
-# neither a folder not named by a checkout key, a symbolic link, nor a dead one a process uses is
-# touched. A dry run removes nothing. That a checkout records itself in its own
-# folder, again when the record names another path, and never in a folder it was pointed at. And
-# that mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key does.
+# whose recorded checkout is gone, or whose recorded path is under a regular file, is dead, listed
+# and removed; one without a record, whose record names another folder's path, whose recorded path
+# is there but no checkout, is under a fifo, or whose checkout is behind a link that leads nowhere,
+# a folder that can be neither searched nor listed, one that can be searched but not listed, or one
+# that lists it but cannot be searched, is unknown, listed and kept; one whose checkout is there is
+# live and not listed, behind a folder that cannot be listed too; and neither a folder not named by
+# a checkout key, a symbolic link, nor a dead one a process uses is touched. A dry run removes
+# nothing. The runs see an environment that asks ls to quote names. That a checkout records itself
+# in its own folder, again when the record names another path, and never in a folder it was
+# pointed at. And that mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key
+# does.
 set -eu
 . "$(dirname "$0")/env.sh"
 prune=$here/scripts/prune-builds.sh
 work=$run_dir/prune-builds-test
-# The folders the runs below cannot search (locked) and cannot list (unlisted); reopen opens them
-# to this user again, as a run that was killed may have left them closed.
+# The folders the runs below can neither search nor list (locked), can search but not list
+# (unlisted), and can list but not search (unsearched); reopen opens them to this user again, as a
+# run that was killed may have left them closed.
 locked=$work/locked
 unlisted=$work/unlisted
+unsearched=$work/unsearched
 reopen() {
-    for closed in "$locked" "$unlisted"; do
+    for closed in "$locked" "$unlisted" "$unsearched"; do
         [ -z "$closed" ] || [ ! -d "$closed" ] || chmod 700 "$closed"
     done
 }
@@ -77,6 +81,9 @@ gone=$(output "$work/gone" "$work/gone")
 # A record whose path is under a file: nothing can be at it.
 : > "$work/file"
 under_file=$(output "$work/file/checkout" "$work/file/checkout")
+# A record whose path is under a fifo, which is in the way but no regular file: it proves nothing.
+mkfifo "$work/fifo"
+under_fifo=$(output "$work/fifo/checkout" "$work/fifo/checkout")
 # A record whose path is under a link that leads nowhere, which proves nothing.
 ln -s "$work/nowhere" "$work/link"
 under_link=$(output "$work/link/checkout" "$work/link/checkout")
@@ -116,6 +123,21 @@ else
     unlisted_live=$(output "$unlisted/live" "$unlisted/live")
     unlisted_gone=$(output "$unlisted/gone" "$unlisted/gone")
 fi
+# A live checkout behind a folder that the runs below can list but not search (mode 400), whose
+# name, with a space in it, the listing has while no lookup finds it. Where mode 400 does not stop
+# a search, the case is left out.
+unsearched_live=""
+checkout "$unsearched/live it"
+chmod 400 "$unsearched"
+if [ -e "$unsearched/live it" ]; then
+    chmod 700 "$unsearched"
+    rm -rf "$unsearched"
+    unsearched=""
+    echo "prune-builds-test: mode 400 does not stop this user's search: that case is left out"
+else
+    chmod 700 "$unsearched"
+    unsearched_live=$(output "$unsearched/live it" "$unsearched/live it")
+fi
 # A dead output that a process still works in.
 busy=$(output "$work/busy" "$work/busy")
 (cd "$busy/cargo" && exec sleep 60) &
@@ -135,8 +157,9 @@ keys() { for folder in "$@"; do basename "$folder"; done | sort; }
 
 # The dead folders and the unknown ones, and how many are unknown.
 deads=$(keys "$gone" "$under_file")
-unknowns=$(keys "$unrecorded" "$mismatched" "$no_checkout" "$under_link" \
-    ${locked_output:+"$locked_output"} ${unlisted_gone:+"$unlisted_gone"})
+unknowns=$(keys "$unrecorded" "$mismatched" "$no_checkout" "$under_fifo" "$under_link" \
+    ${locked_output:+"$locked_output"} ${unlisted_gone:+"$unlisted_gone"} \
+    ${unsearched_live:+"$unsearched_live"})
 unknown_count=$(echo "$unknowns" | grep -c '')
 
 # listed <what> <output>: the run must name the dead, the unknown and the busy folder as such, and
@@ -156,9 +179,9 @@ listed() {
         || { fail "$1's summary is wrong"; cat "$2" >&2; }
 }
 
-# The runs see the locked folder unsearchable and the unlisted one unlistable, and both are open
-# again however they end, by a signal too: a subshell of its own, whose EXIT trap is not the one
-# stop_on_exit owns, and outside an OR list, so that set -e holds in it.
+# The runs see the three folders closed, and all are open again however they end, by a signal too:
+# a subshell of its own, whose EXIT trap is not the one stop_on_exit owns, and outside an OR list,
+# so that set -e holds in it. QUOTING_STYLE would have ls quote the name with a space in it.
 set +e
 (
     set -e
@@ -168,23 +191,26 @@ set +e
     trap 'exit 143' TERM
     [ -z "$locked" ] || chmod 000 "$locked"
     [ -z "$unlisted" ] || chmod 100 "$unlisted"
+    [ -z "$unsearched" ] || chmod 400 "$unsearched"
 
     status=0
-    MORK_BUILD=$build "$prune" > "$work/dry.out" 2>&1 || status=$?
+    QUOTING_STYLE=shell-always MORK_BUILD=$build "$prune" > "$work/dry.out" 2>&1 || status=$?
     [ "$status" -eq 0 ] || { fail "a dry run exited $status"; cat "$work/dry.out" >&2; }
     listed "a dry run" "$work/dry.out"
     [ "$(cd "$build" && find . | sort)" = "$everything" ] || fail "a dry run changed MORK_BUILD"
 
     status=0
-    MORK_BUILD=$build "$prune" --remove > "$work/remove.out" 2>&1 || status=$?
+    QUOTING_STYLE=shell-always MORK_BUILD=$build "$prune" --remove > "$work/remove.out" 2>&1 \
+        || status=$?
     [ "$status" -eq 0 ] || { fail "a removing run exited $status"; cat "$work/remove.out" >&2; }
     listed "a removing run" "$work/remove.out"
     for folder in "$gone" "$under_file"; do
         [ ! -e "$folder" ] || fail "a removing run left the dead $folder"
     done
-    for folder in "$live" "$unrecorded" "$mismatched" "$no_checkout" "$under_link" \
+    for folder in "$live" "$unrecorded" "$mismatched" "$no_checkout" "$under_fifo" "$under_link" \
         ${locked_output:+"$locked_output"} ${unlisted_live:+"$unlisted_live"} \
-        ${unlisted_gone:+"$unlisted_gone"} "$busy/cargo/file" "$build/third-party/deps" \
+        ${unlisted_gone:+"$unlisted_gone"} ${unsearched_live:+"$unsearched_live"} \
+        "$busy/cargo/file" "$build/third-party/deps" \
         "$build/reference" "$build/cargo" "$build/U-HHY4JEQIQJ7DFSUV" \
         "$build/$(checkout_key "$work/gone" | cut -c1-11)" \
         "$build/$(checkout_key "$work/linked-away")" "$work/linked"; do
