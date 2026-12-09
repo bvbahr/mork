@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -55,10 +55,11 @@ CI green (48229537991); the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: L-YRNJK3TXR3K7JSKU: add that --ticks 0 is given, so a scenario's run (task/ticks-given), and that window-play.sh checks it
-- [ ] learning: a script that ends the windowed client by signal sees only the stdout lines the client flushed; lines a script reads are flushed (visit_log, report, and now the camera and viewpoint-shot lines)
+- [x] learning: L-YRNJK3TXR3K7JSKU: add that --ticks 0 is given, so a scenario's run (task/ticks-given), and that window-play.sh checks it
+- [x] learning: a script that ends the windowed client by signal sees only the stdout lines the client flushed; lines a script reads are flushed (visit_log, report, and now the camera and viewpoint-shot lines)
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 CI 48228145793 failed in window play: the shot and camera lines sat unflushed in a client ended by signal; flushed as visit_log does
+- 2026-12-09 phase execute → finalize
