@@ -231,3 +231,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 22 started (pi, range 52aff48c..6a3a2473); task/asset-packs (cache step 2) started; task/trial-driver back with the coder for review changes
 - 2026-12-09 drive: overarching review 22 done (report review-overarching-2026-12-09q.md, 3 findings fixed, no owner calls); next review after 3 merges since 6a3a2473
 - 2026-12-09 drive: merged task/asset-packs (slice 5c step 2, CI 48343774286) and its Harvest; closed. merge 1 of 3 since the review at 6a3a2473. task/content-block (step 3) started
+- 2026-12-09 drive: merged task/trial-driver (merge/batch51, CI 48368325497) and its Harvest; closed. merge 2 of 3 since the review at 6a3a2473. Queue variants (B-F5YAB3CRTBGGMUYX, p2) feed the owner's call on the queue
