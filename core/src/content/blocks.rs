@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Content, PeerShared, validate_entry_key};
+use super::{Content, PeerShared, between, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MORK_BLOCK_KINDS, MorkBlock, MorkBlockId, MorkBlockTable};
 
@@ -65,9 +65,8 @@ impl Content for BlocksContent {
 
     fn validate(&self) -> Result<(), String> {
         self.blocks.keys().try_for_each(|name| validate_entry_key("block", name))?;
-        if self.blocks.len() >= MORK_BLOCK_KINDS {
-            return Err(format!("{} blocks and air are more than {MORK_BLOCK_KINDS}", self.blocks.len()));
-        }
+        // Air takes the one id left of the palette.
+        between("blocks", self.blocks.len(), 0, MORK_BLOCK_KINDS - 1)?;
         // Of the table's checks, air is the mechanism's and the count is held above; what is left
         // is each block's, named by the key content was written with.
         self.in_id_order().try_for_each(|(name, block)| {
@@ -145,13 +144,26 @@ mod tests {
             });
             assert!(keyed.is_err(), "{key} is no <content pack>:<name>");
         }
-        let crowded = with(|blocks| {
-            let block = blocks.values().next().expect("a block").clone();
-            for n in blocks.len()..MORK_BLOCK_KINDS {
-                blocks.insert(format!("t:b{n}"), block.clone());
-            }
-        });
-        assert!(crowded.is_err(), "air and the blocks are past the palette");
+    }
+
+    #[test]
+    fn the_blocks_are_counted_to_the_palette_less_air() {
+        let counted = |count: usize| {
+            with(|blocks| {
+                let block = blocks.values().next().expect("a block").clone();
+                blocks.clear();
+                for n in 0..count {
+                    blocks.insert(format!("t:b{n}"), block.clone());
+                }
+            })
+        };
+        let most = MORK_BLOCK_KINDS - 1;
+        assert!(counted(0).is_ok(), "a world may be all air");
+        assert!(counted(most).is_ok(), "air takes the one id left");
+        assert_eq!(
+            counted(MORK_BLOCK_KINDS).map(|_| ()),
+            Err(format!("blocks {MORK_BLOCK_KINDS} is outside 0..={most}"))
+        );
     }
 
     #[test]
