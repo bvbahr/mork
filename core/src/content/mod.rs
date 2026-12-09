@@ -106,8 +106,18 @@ pub fn between<T: Copy + PartialOrd + std::fmt::Display>(
 }
 
 /// Fails with the reason when `value` is outside `1..=most`: a count that must be some and is bounded.
-pub fn within(name: &str, value: u32, most: u32) -> Result<(), String> {
-    between(name, value, 1, most)
+pub fn within<T: Copy + PartialOrd + std::fmt::Display + From<u8>>(
+    name: &str,
+    value: T,
+    most: T,
+) -> Result<(), String> {
+    between(name, value, T::from(1), most)
+}
+
+/// Fails with the reason when `value` is outside `least..`: `between` with no upper end, for a count
+/// that must be some and that nothing bounds.
+pub fn at_least<T: Copy + PartialOrd + std::fmt::Display>(name: &str, value: T, least: T) -> Result<(), String> {
+    if value >= least { Ok(()) } else { Err(format!("{name} {value} is outside {least}..")) }
 }
 
 /// The longest key of a content entry, its content pack and its name together.
