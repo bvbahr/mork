@@ -39,13 +39,16 @@ budget_run_measures is the one answer to whether a run waits for a quiet host an
 
 
 ## Next
-The shot deploy; then the lead's review; merge origin/main in before the batch.
+The lead's review; merge origin/main in before the batch.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - stamp-test.sh passes locally under `flock -s` on rob1.lock (20 s). Negative controls, each a mutation of budget.sh, restored after: a verdict that judges every run fails 13 checks (the software shots, the evidence frame runs, world taken out of the measurements); a wait that waits for every run fails 7 (evidence and software runs, the evidence run's lock path, world taken out of the measurements); logs held to every run's stamps fail the software shot's logs; logs let off when they say nothing fail that case.
 - `mise run deploy measure-gate bench` at 81826af3 on the reference machine: exit 0 in 105 s. The run waited 10 s for quiet (0.7 % under the lock), held the lock exclusively, and went through the new verdict ("other processes used 0.3 % ... during the run", governor powersave), which bench never had before; the logs brought back `run/measures` reading "bench measures", and deploy held them to bench.stamp (logs in the build's deploy/measure-gate-81826af3d2/bench). A first try failed before shipping on "stamp: the checkout is 8465f4b57a-…, no longer 8465f4b57a": STATE.md was edited during the build, not the code's doing.
 - CI 48258106324 on 8465f4b5 (the code commit; later commits touch only this file): green, linux (Check, Test, Scenarios) and windows.
+- After the review (7277c307): stamp-test.sh passes locally under `flock -s` on rob1.lock. Six mutations of budget.sh, restored after, each fail it: a verdict that judges every run (16 checks), a wait that waits for every run (7), logs held to every run's stamps (2), logs let off when they say nothing (2), an answer matched by any run's name (1), the compositor `case` dropped (4).
+- `mise run deploy measure-gate shot` at 7277c307 on the reference machine: exit 0 in 159 s. The run waited 10 s for quiet (0.9 % under the lock), drew on the UHD 620 with render path "window on X display :0, mode 1920x1080 at 60.00 Hz; x11, compositor off, window manager KWin, window 1280x720", held the lock exclusively, and was judged after its stamp ended (0.7 % other load during the run, governor powersave) before "shot saved to"; `run/measures` came back reading "shot measures", and deploy held the logs to play.stamp (logs in the build's deploy/measure-gate-7277c30797/shot).
+- CI 48261704837 on 7277c307 (the review's fixes, after origin/main's structural-split was merged in): green, linux (Check, Test, Scenarios) and windows.
 - Shellcheck as check.sh runs it (every executable under scripts, mise-tasks and the hooks folder, `-x --source-path=SCRIPTDIR`): clean.
 
 ## Harvest
