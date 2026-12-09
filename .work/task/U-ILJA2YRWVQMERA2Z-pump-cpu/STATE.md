@@ -41,10 +41,16 @@ The client's pump and actors' pump are timed on wall time, while D-NBONQOCRU2UWE
 
 
 ## Next
-CI on task/pump-cpu; then the evidence.
+Review and merge by the lead; finalize harvests the lines below.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Pump and actors' pump on thread CPU: capi/src/state.rs#pump and #pump_actors read `thread_cpu::used` / `thread_cpu::since` (7ef36f49); `MorkTiming::clock` gives `thread_cpu::CLOCK` for both; no wall reading kept (no use named).
+- Worker jobs: core/src/workers.rs#work reads the worker thread's CPU for worker-job, mesh-job and column-job; latency stays `clock::now_ns` (wall); each variant's doc and `MorkTiming::clock` name the clock (7ef36f49).
+- None: `thread_cpu::since` is the one span reader for the tick (server/src/sim.rs), the pumps and the workers; its doc, `MorkTiming`'s doc, state.rs's and workers.rs's say an untold span is left uncounted (a job's latency is still counted). Test `thread_cpu::tests::a_span_needs_its_start`.
+- Test `timings::tests::only_the_frame_interval_and_the_latencies_are_wall` holds the wall set to {frame-interval, worker-latency, edit-shown}; passed locally (`cargo test -p mork-capi --lib timings`) and in CI.
+- PUMP_P99_LIMIT's doc says it holds the pump's CPU; world.rs's walk, drawn, roof and workers lines and interest.rs's line print `[clock]` for pump, mesh-job, column-job, worker-job and worker-latency.
+- CI run 48243124315 on 7ef36f49: green (linux incl. check, test, scenarios; windows).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -61,3 +67,4 @@ CI on task/pump-cpu; then the evidence.
 - 2026-12-09 initialized
 - 2026-12-09 criteria written; execute
 - 2026-12-09 pump, actors' pump and worker jobs on thread CPU through `thread_cpu::since`; the tick reads its span the same way
+- 2026-12-09 CI 48243124315 green; evidence written
