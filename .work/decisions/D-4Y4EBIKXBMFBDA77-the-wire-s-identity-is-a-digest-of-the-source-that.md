@@ -1,0 +1,28 @@
+---
+status: accepted
+date: 2026-12-09
+read_if:
+  - you change the wire's messages or payloads
+  - you change streams or the session's order in core/src/net or server/src/session.rs
+refs:
+  - core/src/protocol.rs#PROTOCOL_DIGEST
+  - core/src/protocol.rs#PROTOCOL_SOURCES
+  - core/src/announcement.rs#protocol_disagreement
+---
+
+# D-4Y4EBIKXBMFBDA77 The wire's identity is a digest of the source that lays it out, backed by a golden pin
+
+## Context
+The wire's identity was PROTOCOL_VERSION, a hand counter bumped by whoever changed a message. Parallel branches bumped it to the same value three times and git merged the line silently (L-QX5IJODVWULNBLJC), as MORK_API_VERSION had until D-MCHY5XMDLE43RFHO derived it. The wire has no generated artefact to checksum as the C API has its header.
+
+## Decision
+The wire's identity is PROTOCOL_DIGEST, a u64 FNV-1a the compiler folds from the source that lays the messages out: the files listed once in PROTOCOL_SOURCES (core/src/protocol.rs, world/codec.rs, world/hash.rs, world/sky.rs), every byte but carriage returns, comments and tests included. A golden pin in protocol.rs of every message's encoding, a chunk's payload both ways and a column's heights, catches a layout change made elsewhere (a constant, a block type): it fails until re-pinned in protocol.rs, which moves the digest. Nobody assigns it. The client's hello and the announcement carry it, and a join between builds whose digests differ is declined (D-HH3NYQT5LVTDT3SP).
+
+## Why
+A derived identity cannot collide by merge order. The source text is the precedent D-MCHY5XMDLE43RFHO set for the C API (every byte, comments included), and unlike a stamped value it is right in a plain cargo build, where a stamp would be empty and fail open. Comparing build ids would decline over changes that cannot affect play, reversing D-SD7M4DRPYS7VCG7N.
+
+## Consequences
+- Builds whose four files differ only in a comment or a test decline each other: D-SD7M4DRPYS7VCG7N's "changes that cannot affect play" no longer covers edits to those files.
+- A change to the session made only in core/src/net or server/src/session.rs (a stream, the order of messages) moves neither the digest nor the pin unless protocol.rs's module doc, which describes the session, changes with it; reviews hold that.
+- The ALPN (mork/handshake2) is still a hand counter, pinned by its own golden test and bounded by the digest (backlog).
+- No run-time cost: the digest is a compile-time constant; Hello and Announce each carry 4 more bytes.

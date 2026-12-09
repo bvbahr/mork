@@ -23,3 +23,4 @@ Declining on the commit would split players over changes that cannot affect play
 
 ## Consequences
 A report of a fault names the build; a "dev" build is one nobody stamped.
+The wire's identity is a digest of the source that lays it out (D-4Y4EBIKXBMFBDA77), so an edit to those files, a comment or a test included, declines a join too: "changes that cannot affect play" excludes them.
