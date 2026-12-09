@@ -46,6 +46,7 @@ CI on the branch; then the lead's review
 - Stamp unchanged for a software shot: play.sh still begins and ends its stamp with `draws` and window_client's render_path ("window under Xvfb; …"), as frames_run does for a software frame run, so deploy.sh's verify-folder over `--measurements` (shot still listed) checks it the same way. budget_run_measures needed no change.
 - Callers: mise-tasks/shot (play.sh with a path) now needs MORK_DISPLAY or MORK_SOFTWARE_RENDER=1; mise-tasks/run (no path) is play, untouched; bundle-run.sh's shot runs under deploy, whose reference env gives MORK_DISPLAY=:0; CI's Scenarios step runs doll-close, crowd and pitch with MORK_SOFTWARE_RENDER=1 and no shot; test.sh and the window-* scripts call window_client directly with MORK_DISPLAY="" and are not measurements. shellcheck as check.sh runs it: clean.
 - CI 48252034201 on bdd46ddc: linux and windows green.
+- After the review: origin/main merged (b6a6a0e9; ui-screen.sh resolved to display_needed, then unpack-once's assets_needed), the refusal reworded to "draws on a real display" with stamp-test's greps (277fcb25); local stamp-test green; CI 48254196524 on the merged tip 277fcb25: linux and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
