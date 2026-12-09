@@ -9,7 +9,7 @@ created: 2026-12-09
 success_criteria:
   - A windowed client run with neither --shot nor --ticks stays in the world until the player quits; WASD, the turn keys and jump keep working
   - A drawn suite step (window play) holds it, failing on the pristine client
-  - The server's stop report prints steps held and load overruns
+  - The server's stop report prints steps stalled and load overruns
   - CI (linux, windows) is green; the owner confirms in play
 ---
 
@@ -19,7 +19,7 @@ success_criteria:
 The owner's keys stopped about 9 s into mise run run: the window client ran its visit as a timed probe and left the session while being played (owner's report, drive-calls/2026-12-08-keys-stop).
 
 ## Scope
-In: the windowed client's visit staying in the world while played (neither --shot nor --ticks); a drawn suite step that holds it; steps held and load overruns in the server's stop report.
+In: the windowed client's visit staying in the world while played (neither --shot nor --ticks); a drawn suite step that holds it; steps stalled and load overruns in the server's stop report.
 Out: an in-game quit (closing the window is the player's way out, and it ends the session clean); the allocation test's build flake (backlog below).
 
 ## Context & constraints

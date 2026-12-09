@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -56,10 +56,11 @@ the lead's review and merge; CI green (run 48229588439)
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-WBK5FRXWG7ZVCJJW's Consequences: the stall's rename is done (task/stalled-names), no longer "still B-ZKWRP2FZLCXJGR5U's"; add to the Decision's held/stalled bullet the words the other senses took: a seat is taken (`seats_taken`), a want or input that finds its ring full is pushed back (`want_pushbacks`, `input_pushbacks`), a want with no answer slot yet is deferred, and a peer whose flow-control window stopped blocks the server; add refs `server/src/pilot.rs#Pilot::stall` and `server/src/stats.rs#ServerStats`.
-- [ ] process: the open units task/steady-ticks-flake (STATE.md, `Pilot::hold`) and task/keys-stop (STATE.md, "steps held") still name the old words in their own docs; the overarching reviews of 2026-12-08 quote them as history and stay.
+- [x] decision: D-WBK5FRXWG7ZVCJJW's Consequences: the stall's rename is done (task/stalled-names), no longer "still B-ZKWRP2FZLCXJGR5U's"; add to the Decision's held/stalled bullet the words the other senses took: a seat is taken (`seats_taken`), a want or input that finds its ring full is pushed back (`want_pushbacks`, `input_pushbacks`), a want with no answer slot yet is deferred, and a peer whose flow-control window stopped blocks the server; add refs `server/src/pilot.rs#Pilot::stall` and `server/src/stats.rs#ServerStats`.
+- [x] process: the open units task/steady-ticks-flake (STATE.md, `Pilot::hold`) and task/keys-stop (STATE.md, "steps held") still name the old words in their own docs; the overarching reviews of 2026-12-08 quote them as history and stay.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 renamed the stall to stalled across server, tests and comments; seats taken, pushed back, deferred and blocks for the other senses
+- 2026-12-09 phase execute → finalize
