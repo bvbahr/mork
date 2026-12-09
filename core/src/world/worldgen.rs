@@ -18,7 +18,7 @@ use super::light::{ColumnTops, NO_TOP};
 /// every untouched chunk, so the handshake declines them, and a save is to record it
 /// (D-D6P6OYIFXHKOTV7Z). Raise it with every change of the terrain, and so with the value
 /// `worldgen_is_pinned_across_builds` pins.
-pub const WORLDGEN_VERSION: u32 = 1;
+pub const WORLDGEN_VERSION: u32 = 2;
 
 /// Building plots are 128 voxels (64 m) square; at most one building per plot. A chunk's plots
 /// are cached on the assumption that it touches at most four, so this is mechanism, not content.
@@ -70,23 +70,26 @@ pub struct MorkShape {
     pub storey: i32,
     /// How deep a building's slab goes below its ground floor.
     pub foundation: i32,
+    /// The height of the door in a building's ground floor, above its slab.
+    pub door_height: i32,
 }
 
 impl MorkShape {
     /// Fails with the reason when worldgen cannot draw these shapes: a number outside what its
     /// arithmetic holds.
     pub fn validate(&self) -> Result<(), String> {
-        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation } = *self;
+        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height } = *self;
         [
             ("overhang", overhang, 1..=64),
             ("cave_skin", cave_skin, 1..=64),
             ("subsoil_depth", subsoil_depth, 1..=16),
             // The widest building, 39 voxels, fits a plot inside its margins.
             ("plot_margin", plot_margin, 0..=32),
-            // A storey holds a door three voxels high, windows on its fourth to sixth voxels, and
-            // a lamp above them.
+            // A storey holds windows on its fourth to sixth voxels, slab first, and a lamp above them.
             ("storey", storey, 7..=32),
             ("foundation", foundation, 0..=32),
+            // The door stays under the ground floor's ceiling, the next storey's slab.
+            ("door_height", door_height, 1..=storey - 1),
         ]
         .into_iter()
         .find(|(_, value, bounds)| !bounds.contains(value))
@@ -278,7 +281,8 @@ impl Building {
     /// The block this building puts at `v`, or `None` where it leaves the terrain alone. Assumes
     /// `v` is inside the footprint.
     fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
-        let &MorkWorldgen { slab, window, lamp, shape: MorkShape { storey, foundation, .. }, .. } = worldgen;
+        let &MorkWorldgen { slab, window, lamp, shape: MorkShape { storey, foundation, door_height, .. }, .. } =
+            worldgen;
         if v.y < self.base - foundation || v.y > self.roof {
             return None;
         }
@@ -295,7 +299,7 @@ impl Building {
             }
             let along = if on_x { v.z - self.min_z } else { v.x - self.min_x };
             let mid_x = (self.min_x + self.max_x) / 2;
-            if v.z == self.min_z && ry < storey && (1..=3).contains(&ry) && (mid_x - 1..=mid_x).contains(&v.x) {
+            if v.z == self.min_z && (1..=door_height).contains(&ry) && (mid_x - 1..=mid_x).contains(&v.x) {
                 return Some(AIR);
             }
             if (3..=5).contains(&in_storey) && along % 4 != 0 && along % 4 != 3 {
@@ -583,21 +587,24 @@ mod tests {
         }
     }
 
-    /// A box of 64 voxels a side, spanning terrain, caves and the first plot's building, hashes to
-    /// one pinned value on every platform and build: the contract of D-276Z5EFVMZJ73CIW. It hashes
-    /// each block's name, never its number (D-KXNRJ3JUHPPXMNEZ), so that a block added to content,
-    /// which renumbers those after it, leaves the pin where it is while worldgen places the same
-    /// blocks.
+    /// A box of 64 voxels a side around the door of the first plot's building, spanning terrain,
+    /// caves and the building, hashes to one pinned value on every platform and build: the contract
+    /// of D-276Z5EFVMZJ73CIW. It hashes each block's name, never its number (D-KXNRJ3JUHPPXMNEZ), so
+    /// that a block added to content, which renumbers those after it, leaves the pin where it is
+    /// while worldgen places the same blocks.
     #[test]
     fn worldgen_is_pinned_across_builds() {
         const SIDE: i32 = 64;
-        let seed = 0x5eed;
+        let seed = 5;
         let world_content = base_world();
         let worldgen = world_content.worldgen;
+        let building = plot_building(&worldgen, seed, 0, 0).expect("plot 0 0 has a building with seed 5");
+        let door = VoxelPos::new((building.min_x + building.max_x) / 2, building.base + 1, building.min_z);
+        // The box's low corner is on chunk edges, less than a chunk from the door's place in the middle.
+        let base = VoxelPos::new(door.x - SIDE / 2, door.y - SIDE / 2, door.z - SIDE / 2).chunk().voxel(0);
         let mut generator = Generator::new();
         let mut out = air();
         let mut world = vec![AIR; (SIDE * SIDE * SIDE) as usize];
-        let base = VoxelPos::new(0, -32, 0);
         let n = SIDE / EDGE as i32;
         for cz in 0..n {
             for cy in 0..n {
@@ -617,6 +624,6 @@ mod tests {
         // Each name and a NUL after it, so that no two lists of names run together alike.
         let by_id = world_content.names();
         let bytes = world.iter().flat_map(|&block| by_id[usize::from(block)].bytes().chain([0]));
-        assert_eq!((WORLDGEN_VERSION, bytes.fold(OFFSET_BASIS, fnv1a_step)), (1, 77_264_413_951_882_021));
+        assert_eq!((WORLDGEN_VERSION, bytes.fold(OFFSET_BASIS, fnv1a_step)), (2, 12_492_253_861_653_831_957));
     }
 }
