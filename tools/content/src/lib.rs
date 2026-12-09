@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
@@ -25,7 +25,7 @@ pub type Files = BTreeMap<String, String>;
 /// in `folders` too, in order, as Jsonnet's library path: a set written elsewhere names the
 /// repository's files without a path of the host's in its source. The evaluator prints its own
 /// errors, with their place in the source.
-pub fn compile_searching(set: &Path, folders: &[&Path]) -> Result<Files, String> {
+pub fn compile(set: &Path, folders: &[&Path]) -> Result<Files, String> {
     let arena = rsjsonnet_lang::arena::Arena::new();
     let mut session = rsjsonnet_front::Session::new(&arena);
     for folder in folders {
@@ -57,19 +57,23 @@ pub fn compile_searching(set: &Path, folders: &[&Path]) -> Result<Files, String>
 /// `.jsonnet`, validates each, and then removes every folder in `out` this wrote for a set that is not
 /// in `sets` any more, so `out` holds the sets of `sets` and nothing else of this tool's. A folder in
 /// `out` without the marker is left as it is. An import a set's own folder lacks is looked for in
-/// `folders`, as in `compile_searching`. Answers how many sets it compiled.
+/// `folders`, as in `compile`. Answers how many sets it compiled.
 pub fn compile_sets(sets: &Path, out: &Path, folders: &[&Path]) -> Result<usize, String> {
-    let listed = std::fs::read_dir(sets).map_err(|error| format!("{}: {error}", sets.display()))?;
-    let mut paths: Vec<PathBuf> = listed
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|extension| extension == "jsonnet"))
-        .collect();
+    // An entry that cannot be read fails the run, as in `prune`: skipped, it would prune its set.
+    let failed = |error: std::io::Error| format!("{}: {error}", sets.display());
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(sets).map_err(failed)? {
+        let path = entry.map_err(failed)?.path();
+        if path.extension().is_some_and(|extension| extension == "jsonnet") {
+            paths.push(path);
+        }
+    }
     paths.sort();
     let mut compiled = BTreeSet::new();
     for set in &paths {
         let name = set.file_stem().ok_or_else(|| format!("{} has no name", set.display()))?;
         let folder = out.join(name);
-        write(&compile_searching(set, folders)?, &folder)?;
+        write(&compile(set, folders)?, &folder)?;
         validate(&folder)?;
         compiled.insert(name.to_os_string());
     }
@@ -89,7 +93,13 @@ fn prune(out: &Path, compiled: &BTreeSet<OsString>) -> Result<(), String> {
         let entry = entry.map_err(failed)?;
         let folder = entry.path();
         if !compiled.contains(&entry.file_name()) && folder.join(MARKER).is_file() {
-            std::fs::remove_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+            // Another run under the same shared lock may have removed it first, which is as good.
+            match std::fs::remove_dir_all(&folder) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("{}: {error}", folder.display()));
+                }
+                _ => {}
+            }
         }
     }
     Ok(())

@@ -39,14 +39,15 @@ From overarching review 15.
 
 
 ## Next
-CI on task/content-sets; then the lead's review and merge.
+The lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Pruning: `mork_content::compile_sets` (tools/content/src/lib.rs) compiles every set, then `prune` removes each folder in the root carrying `.mork-content` whose set was not compiled; an unmarked folder or a file is skipped. tools/content/tests/sets.rs compiles `kept` and `gone` beside an unmarked folder, deletes `gone.jsonnet`, compiles again: the root holds `kept` and `unmarked`, the unmarked file intact. Local `cargo test -p mork-content` (under rob1.lock): every test passes, sets.rs's 1 included.
 - content.sh: in this worktree a marked `small-view` folder was planted in the root (/home/agent1/scratch/mork/build/f6facded7d64/content), then `scripts/content.sh` ran ("compiled 14 content sets", 0.4 s): the root's 14 folders equal content/sets' 14 `.jsonnet` names (sorted diff empty), `small-view` gone.
-- Callers: rg for mork-content/mork_content finds one invocation of the binary, scripts/content.sh (`content/sets <root>`), whose argument is a whole sets folder; the binary takes no set names, so every run is all sets and prunes. The library's per-set `write`, which tests/support uses for a test's overlay, is unchanged and prunes nothing. `compile` (no search path) lost its last caller and is removed; `compile_searching` is the one compile.
+- Callers: rg for mork-content/mork_content finds one invocation of the binary, scripts/content.sh (`content/sets <root>`), whose argument is a whole sets folder; the binary takes no set names, so every run is all sets and prunes. The library's per-set `write`, which tests/support uses for a test's overlay, is unchanged and prunes nothing. `compile` (no search path) lost its last caller and is removed; `compile_searching` takes its name, the one compile (review Should 3).
 - CI: run 48249822335 on 14df9e79 green, linux (check, test, pinned assets, scenarios) and windows.
+- Review fixes (Fable, accepted after small fixes): content.sh's comment names the content folder (content_root), not the out folder; an unreadable entry of the sets folder fails the run rather than being skipped and pruned; `compile_searching` renamed `compile`; a stale folder another run removed first (NotFound) counts as removed.
 - content_dir: unchanged code; it already refuses a set whose folder is absent, which it now is for a deleted set (comment says so).
 
 ## Harvest
@@ -56,8 +57,9 @@ CI on task/content-sets; then the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-4YGMDV6C6WHJW46H's Consequences with: "A run of mork-content compiles every set in content/sets, never some, and leaves its output root holding those sets alone: it removes each folder there carrying its marker whose set it did not compile, and never touches a folder without the marker (tools/content/src/lib.rs#compile_sets), as build.sh leaves its variant's folder holding that build's files alone. So a deleted or renamed set neither ships in a bundle nor answers content_dir." Add tools/content/src/lib.rs#compile_sets to its refs.
-- [ ] perf: no runtime surface; the pruning is one read_dir of the content root a content.sh run, which compiled and validated 14 sets in 0.4 s warm on rob1. Nothing that runs on the reference machine changed, so no deploy measurement.
+- [ ] decision: amend D-4YGMDV6C6WHJW46H's Consequences with: "A run of mork-content compiles every set in content/sets, never some, and leaves its output root holding, of its own folders, those sets alone: it removes each folder there carrying its marker whose set it did not compile, and never touches a folder without the marker (tools/content/src/lib.rs#compile_sets), as build.sh leaves its variant's folder holding that build's files alone. So a deleted or renamed set neither ships in a bundle nor answers content_dir." Add tools/content/src/lib.rs#compile_sets to its refs.
+- [ ] perf: no runtime surface; the pruning is one read_dir of the content root a content.sh run, which compiled and validated 14 sets in 0.4 s warm on rob1. Nothing that runs on the reference machine changed, so no deploy measurement. Nothing is left undone and no gaps remain.
+- [ ] decision: amend D-PWALBU6IOERJVPIA's Decision, third point, with: "The content root, which a bundle also ships whole, is held to the same rule by mork-content: a run leaves it holding the sets it compiled (D-4YGMDV6C6WHJW46H); a folder there without its marker is not its own and ships as it is." Add scripts/content.sh to its refs.
 
 ## Log
 - 2026-12-09 initialized
