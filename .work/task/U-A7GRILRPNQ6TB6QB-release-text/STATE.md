@@ -38,10 +38,15 @@ assets.json's release is checked inline in core/src/content/assets/validate.rs a
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Push task/release-text and run ci.yml on it; record the run as evidence.
+Ready for the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Release check: `AssetsContent::validate` calls `validate_release` (core/src/content/assets/validate.rs). Before: `release is empty`. After: `release "" is not a tag of A-Z, a-z, 0-9, '_', '-' and '.' that does not start with '.'`. `rg 'release is empty' core tools` finds nothing.
+- One rule: `content::is_plain` (core/src/content/mod.rs) is the plain-path-component rule. `validate_file_name` moved there from actors/validate.rs, is now public, and calls it; `validate_release` calls it too.
+- Pin: tools/assets/src/pin.rs calls `validate_file_name("file", …)` under `PinError::Invalid`. Before: `a: file '../a.tar.gz' is not a plain file name`, with a looser rule that let `.hidden` and spaces through. After: `a: file "../a.tar.gz" is not a plain file name`, under core's rule. Other hits of `rg 'is_empty\(\)' core/src/content tools`, each left as it is: dolls.rs ClipName try_from is a typed value that checks itself when built (D-P47M) and words its form (`clip "x" is not motions/clip`); mod.rs validate_entry_key, player_text.rs, ui.rs validate_script_source and validate_asset_pack_name are already validate_ functions; tools/content lib.rs:46 is a compiled set's file path (subfolders allowed) that already words its form (`is not a file inside the folder`), so it is a different value from a file name; tools/content lib.rs:164 checks that a marker file is empty, not a text's form; placing.rs:31 and cache.rs:67 are a path and an env var, neither a form check.
+- Tests: `cargo test -p mork-core --lib content::a` passed 5 of 5, including `a_release_is_a_plain_tag`. `cargo test -p mork-assets --lib pin` passed 5 of 5, including `a_file_name_that_could_leave_the_cache_is_refused`, which now checks the exact refusal for `../a.tar.gz`, `a/b`, `.`, `..`, `a\b`, `.hidden` and an empty name. Three other core content tests fail on this host because the shared build folder holds a stale compiled content set (missing `text_px` and `door_height`). This change does not cause that, and CI runs them green.
+- CI: run 48280144092 passed on both linux and windows at commit 9f57fa1f (drawn steps 96 s of 105). The earlier run, 48278649135, passed every test but failed linux on the suite's time budget (107 s of 105 s; main's run 48276783687 took 97 s). That was runner noise and not this change.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,6 +55,10 @@ Push task/release-text and run ci.yml on it; record the run as evidence.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-P47MGYQK4IQPVQZO: add refs `core/src/content/mod.rs#validate_file_name` and `core/src/content/assets/validate.rs#validate_release`. Add to Decision: "Two bare values held to one rule share it as a predicate (`is_plain`), and each check words its own noun; a tool outside content reuses a content check under its own error type (the pin's file names through `validate_file_name`)."
+- [ ] learning: a skelly-assets release in assets.json is the release's git tag, which the pin must name and tools/assets places in a download URL and in `refs/tags/<tag>`. So the release form mork checks is one plain path component. mork assumes no semver, because nothing records skelly-assets' tagging scheme.
+- [ ] backlog: the suite's time budget for the drawn steps on the linux CI job (105 s) has little room: the same tree took 96–107 s across runs (48278649135, 48280144092), so a slow runner fails a run whose tests all pass. Either widen the margin or measure the drawn steps where the variance is lower.
+- [ ] perf: none. The change only checks values at load and adds no work on a hot path.
 
 ## Log
 - 2026-12-09 initialized
