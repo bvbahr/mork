@@ -69,7 +69,7 @@ trap 'exit 143' TERM
 
 began=$(date +%s)
 # The bundle is made of what was just built, and names the code that the build recorded.
-"$here/scripts/build.sh" linux
+"$here/scripts/build.sh" linux --bundle
 bundle=$("$here/scripts/bundle.sh")
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
 version=$(awk '$1 == "name" { print $2 }' "$bundle/provenance")

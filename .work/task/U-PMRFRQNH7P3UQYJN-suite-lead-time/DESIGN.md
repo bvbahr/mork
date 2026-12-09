@@ -116,16 +116,20 @@ Recommendation, in order of saving per cost:
   - `build.sh` becomes the only release caller, so there is one release environment by construction:
     tools use the dev profile, and shipped binaries come from `build.sh`.
   - D-SD7M4DRPYS7VCG7N stays as written: plain cargo does not stamp, and the tools are plain cargo.
-  - The tools then share the dev mork-core that `content.sh` and nextest compile anyway, at opt-level 2
-    (`Cargo.toml`).
+  - The tools then share the dev mork-core that `content.sh` compiles anyway, at opt-level 2
+    (`Cargo.toml`): both tools take mork-core with its default features. nextest's `--workspace` build
+    unifies the server's `test-peers` feature into it, so it compiles a mork-core of its own, as it
+    already does beside content's.
 - **world-test is built only when the caller asks.** `build.sh` stays the one build site. It builds
-  world-test only when its caller asks: `deploy.sh`, through the bundle, asks, and `test.sh` does not.
+  world-test only when its caller asks for the bundle, `build.sh linux --bundle`: `deploy.sh` asks,
+  and `test.sh` does not. A later release binary only the bundle ships (task/harness-language's
+  release harness) joins the same flag.
   - The removal of the world identity at the start of every build stays (`build.sh`, the `rm -f` of
     `world_identity`). So a build that did not make world-test leaves none, and a stale world-test
     fails loudly at `stamp.sh built` in `bundle.sh` and `world.sh` (D-APOFYGVUKEGASUON).
   - The glibc floor check covers world-test whenever it is built.
 - **Saves per CI run:**
-  - The unpack: about 10 s, now real, since mork-core dev is already compiled for content and nextest.
+  - The unpack: about 10 s, now real, since mork-core dev is already compiled for content.
   - Pinned assets: about 35 s.
   - world-test: 12-17 s.
   - The release dependency tree in build linux, about 20-30 s of its cargo time. This one comes once
@@ -140,9 +144,8 @@ Recommendation, in order of saving per cost:
 - **What to check in the first CI log after O1:**
   - The unpack's own run time in dev: sha2 hashes about 7 MB unoptimised. Read from the step's line
     and its first output.
-  - That mork-core dev compiles once across content, unpack and the nextest build. A different
-    feature set would compile it again: the `--- unpack assets` time and cargo's `Compiling` lines,
-    shown by dropping `--quiet` once, tell.
+  - That the unpack compiles no mork-core of its own, beside content's: the `--- unpack assets` time
+    tells.
   - That Pinned assets runs in about 1-2 s.
   - That build linux compiles only core, server and capi once the rust-cache key renews.
 

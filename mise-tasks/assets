@@ -3,4 +3,4 @@
 set -eu
 . "$(dirname "$0")/../scripts/env.sh"
 "$here/scripts/content.sh"
-exec cargo run --quiet --release -p mork-assets -- fetch "$(content_dir base)" "$@"
+exec cargo run --quiet -p mork-assets -- fetch "$(content_dir base)" "$@"
