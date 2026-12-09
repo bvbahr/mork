@@ -4,7 +4,8 @@
 #   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
-# Client outputs: `client` (headless) and `ui-test` in every variant, `client-window` (sokol) except
+# Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
+# header) and `ui-test` in every variant, `client-window` (sokol) except
 # under asan, and the server's `world-test` under linux. The build also records the code it was
 # made from beside the client and the server, which the stamps of the runs name (stamp.sh); a build
 # that does not finish leaves none.
@@ -146,6 +147,23 @@ for name in $headless_sources; do compile "$here/client/src/$name.c" "$name"; do
 # shellcheck disable=SC2046,SC2086
 $cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_capi.a" $ldflags
 built="$dir/client$exe_suffix"
+
+# The headless client again, against a copy of the header that carries another digest, linked with
+# the same core: client-test.sh shows that it stops before the core writes anything.
+other_include=$dir/other-digest-include
+mkdir -p "$other_include"
+digest=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
+sed -E "s/^#define MORK_API_DIGEST [0-9]+u$/#define MORK_API_DIGEST $(((digest + 1) % 4294967296))u/" \
+    "$include_dir/mork_core.h" > "$other_include/mork_core.h"
+if cmp -s "$include_dir/mork_core.h" "$other_include/mork_core.h"; then
+    echo "build: the header's copy for the other digest carries the same one" >&2
+    exit 1
+fi
+for name in $headless_sources; do compile "$here/client/src/$name.c" "other-digest-$name" -I"$other_include"; done
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$(other_digest_client_binary "$variant")" $(objects $(printf 'other-digest-%s ' $headless_sources)) \
+    "$target_dir/libmork_capi.a" $ldflags
+built="$built, $(other_digest_client_binary "$variant")"
 
 # shellcheck disable=SC2086
 for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done

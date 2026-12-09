@@ -32,6 +32,14 @@ client_binary() {
     esac
 }
 
+# The headless client built against a header whose digest is not its core's (build.sh).
+other_digest_client_binary() {
+    case "$1" in
+        windows) echo "$(variant_dir windows)/client-other-digest.exe" ;;
+        *) echo "$(variant_dir "$1")/client-other-digest" ;;
+    esac
+}
+
 server_binary() {
     case "$1" in
         windows) echo "$cargo_dir/x86_64-pc-windows-gnu/release/mork-server.exe" ;;

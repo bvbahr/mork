@@ -45,8 +45,8 @@ use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
 /// The digest of what crosses the C API: the checksum of the header the build generated beside this
-/// library (`capi/build.rs`), so that a client built against any other header gets an error at
-/// init. 0 when the build was not stamped. Not a literal, so cbindgen leaves it out and
+/// library (`capi/build.rs`), so that a client whose header carries a different digest gets an
+/// error (`check_digest`). 0 when the build was not stamped. Not a literal, so cbindgen leaves it out and
 /// `scripts/header.sh` writes the header's own `MORK_API_DIGEST`.
 pub const MORK_API_DIGEST: u32 = stamped(env!("MORK_API_DIGEST"));
 
@@ -63,9 +63,19 @@ const fn stamped(text: &str) -> u32 {
 const GOODBYE_PATIENCE: Duration = Duration::from_secs(3);
 const GOODBYE_POLL: Duration = Duration::from_millis(1);
 
+/// Whether a client's header carries this library's digest; `MorkResult::DigestMismatch` when it
+/// does not. The one comparison of the digest: `mork_core_check_digest` asks it first, and
+/// `footprint` again for the client that did not.
+pub const fn check_digest(api_digest: u32) -> Result<(), MorkResult> {
+    if api_digest == MORK_API_DIGEST { Ok(()) } else { Err(MorkResult::DigestMismatch) }
+}
+
 /// How the client sizes and configures the core. Plain data, filled in by the client.
 #[repr(C)]
 pub struct MorkConfig {
+    /// The client's `MORK_API_DIGEST`. It is the first field, so the core reads it where any
+    /// header puts it, before it believes the rest of the layout; one left 0 matches no stamped
+    /// library.
     pub api_digest: u32,
     /// Threads of the core's runtime, its networking; from the client's content.
     pub net_threads: u32,
@@ -99,6 +109,8 @@ pub struct MorkConfig {
     /// identity covers it, as the server judges builds by the same.
     pub habitus: MorkHabitus,
 }
+
+const _: () = assert!(core::mem::offset_of!(MorkConfig, api_digest) == 0);
 
 impl MorkConfig {
     /// Fails with the reason when a value the client's content handed over is outside what the
@@ -189,7 +201,8 @@ pub enum MorkResult {
     StartFailed = 6,
     /// A content folder could not be read or holds a value that cannot run.
     BadContent = 7,
-    /// The client was built against another header than this core's: their API digests differ.
+    /// The client's header carries a different digest from this core's: what crosses the API may be
+    /// laid out differently on the two sides.
     DigestMismatch = 8,
     /// The call came from a thread other than the one that initialised the core.
     WrongThread = 9,
@@ -550,9 +563,7 @@ pub struct CoreApi {
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
 
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
-    if config.api_digest != MORK_API_DIGEST {
-        return Err(MorkResult::DigestMismatch);
-    }
+    check_digest(config.api_digest)?;
     conditions(config).ok_or(MorkResult::BadArgument)?;
     config.validate().map_err(|_| MorkResult::BadArgument)?;
     Ok(MorkFootprint { bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })

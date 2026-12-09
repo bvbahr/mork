@@ -65,8 +65,8 @@ fi
 
 # The header's digest names what crosses the C API. It is the checksum of the header as generated,
 # taken before its own line goes in, and build.sh stamps the library built beside it with the same
-# value (capi/build.rs), so a client built against any other header gets an error at init. 0 is an
-# unstamped library's, which no header may carry.
+# value (capi/build.rs), so a client whose header carries a different digest gets an error from
+# its first call, mork_core_check_digest. 0 is an unstamped library's, which no header may carry.
 digest=$(cksum < "$header" | cut -d' ' -f1)
 if [ "$digest" = 0 ]; then
     rm -f "$header"
@@ -82,7 +82,8 @@ fi
 stamped=$header.stamped
 awk -v digest="$digest" '/^#endif.*MORK_CORE_H/ {
         print "/* The digest of what crosses the C API: the checksum of this header, which the core built beside"
-        print "   it carries too. A client built against another header gets MorkResult_DigestMismatch at init. */"
+        print "   it carries too. A client whose header carries a different digest gets MorkResult_DigestMismatch"
+        print "   from mork_core_check_digest, which it calls first. */"
         print "#define MORK_API_DIGEST " digest "u"
         print ""
     }

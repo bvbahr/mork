@@ -1,5 +1,6 @@
 /* The UI host's tests, headless, in every build:
      ui-test <content dir> <Luau's Compiler/src/Builtins.cpp> <case.luau>...
+   - first, that the core carries this test's C API digest;
    - the parts on their own: the pool, the triple buffer, the tree's lowering;
    - the script's environment: no global but `require`, and every built-in the compiler has a fast
      call for refused;
@@ -864,6 +865,11 @@ static void test_no_allocation_after_start(void)
 
 int main(int argc, char **argv)
 {
+    /* First, as in both clients (core_agrees): the calls after it pass structs the header lays out. */
+    if (mork_core_check_digest(MORK_API_DIGEST) != MorkResult_Ok) {
+        fprintf(stderr, "ui-test: the core's header carries a different digest from this test's\n");
+        return 1;
+    }
     if (!utf8_arguments(&argc, &argv)) {
         fprintf(stderr, "the arguments are not text\n");
         return 2;
