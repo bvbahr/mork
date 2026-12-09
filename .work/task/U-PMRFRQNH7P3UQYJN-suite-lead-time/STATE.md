@@ -25,8 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Now: O1 (one release build environment), then O2 right after; world-test built only when a deploy asks.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,3 +41,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 owner (sheet 2026-12-09-suite-lead-time): when=o1-now-o2-next; world-test=deploy-only (the release world-test leaves the suite's build; a deploy builds it, and a stale copy fails loudly)
