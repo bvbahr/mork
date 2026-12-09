@@ -8,8 +8,8 @@
 # header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
 # beside them, the licence of the font the client draws its text in; with linux, `window-close`,
 # which closes a window as a window manager does (window-play.sh). --bundle, with linux only, adds
-# what only the bundle ships: the server's optimised world scenarios, `world-test`, which the suite
-# does not run.
+# the server's optimised world scenarios, `world-test`, which only a bundle runs, not the suite.
+# The top of the variant's folder holds this build's files alone, which a bundle ships whole.
 # The build also records the code it was made from beside the client and the server, and
 # beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
 # does not finish leaves none.
@@ -140,6 +140,9 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 
 dir=$(variant_dir "$variant")
 mkdir -p "$dir/obj"
+# The files at the top of the variant's folder are this build's alone: one an earlier build made and
+# this one no longer does would otherwise ship in a bundle (bundle.sh) under this build's identity.
+find "$dir" -maxdepth 1 -type f -exec rm -f {} +
 
 # The UI host's third-party code, in every variant: Luau's compiler and VM, Dear ImGui through
 # dcimgui's C bindings, and TLSF, which manages the UI's block. TLSF is never instrumented: under
@@ -250,17 +253,18 @@ fi
 
 built="$built and $target_dir/mork-server$exe_suffix"
 if [ "$variant" = linux ]; then
-    set -- "$dir/client" "$dir/client-window" "$target_dir/mork-server"
     if [ "$for_bundle" = yes ]; then
         # The test binary the build just made names itself in the build's messages, among the
         # binaries it built for it.
         world_test=$(sed -n '/"kind":\["test"\]/s/.*"executable":"\([^"]*\)".*/\1/p' "$out/world-test.json")
         [ -f "$world_test" ] || { echo "build: the world scenarios were not built" >&2; exit 1; }
         cp "$world_test" "$dir/world-test"
-        set -- "$@" "$dir/world-test"
         built="$built, for the bundle $dir/world-test"
     fi
-    "$here/scripts/glibc-floor.sh" "$@"
+    # Every program the build leaves at the top of the variant's folder ships in a bundle
+    # (bundle.sh), so each is held to the floor, as is the server.
+    # shellcheck disable=SC2046 # the paths have no spaces
+    "$here/scripts/glibc-floor.sh" $(find "$dir" -maxdepth 1 -type f -perm -u+x) "$target_dir/mork-server"
 fi
 # Last, so that a build that fails any check leaves no identity.
 printf '%s\n' "$built_from" | tee "$(client_identity "$variant")" > "$(server_identity "$variant")"
