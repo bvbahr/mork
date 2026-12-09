@@ -90,6 +90,28 @@ pub struct Made {
     /// The most resident memory its process tree held at a poll, and the cap it was held to.
     pub resident_peak: u64,
     pub memory_cap: u64,
+    /// What the polls cost the machine the run measures on.
+    pub polls: Polls,
+}
+
+/// The driver's memory polls over a rung run, each a pass over `/proc` on this process's thread: how
+/// many, and their wall time in all and at the longest, in microseconds. Their CPU is among the
+/// others' share the run's stamp counts, as the driver is not the run; this says how much of it was the
+/// driver's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Polls {
+    pub count: u64,
+    pub total_us: u64,
+    pub longest_us: u64,
+}
+
+impl Polls {
+    fn add(&mut self, took: Duration) {
+        let us = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+        self.count += 1;
+        self.total_us = self.total_us.saturating_add(us);
+        self.longest_us = self.longest_us.max(us);
+    }
 }
 
 /// Runs a trial's rungs from the folder the scripts run from, into the trial's folder.
@@ -145,22 +167,48 @@ impl Table {
     }
 }
 
-/// A rung run's processes: the run's own and every one below it, and those it left that this process
-/// adopted (`sys::adopt_orphans`) and that are in the run's group or were seen under it before.
+/// The variable in a rung run's environment that names it, which every process it starts inherits, so
+/// that one it left is known as its own wherever it went (`Processes`).
+const OWNER: &str = "MORK_TRIAL_RUN";
+
+/// Whether a process's environment holds the entry, `<name>=<value>`.
+fn carries(pid: u32, entry: &str) -> bool {
+    fs::read(format!("/proc/{pid}/environ"))
+        .is_ok_and(|environ| environ.split(|byte| *byte == 0).any(|said| said == entry.as_bytes()))
+}
+
+/// A rung run's processes: the run's own and every one below it, and every one it left that this
+/// process adopted (`sys::adopt_orphans`). The ownership is the run's name in their environment
+/// (`OWNER`), unique to the run, so an orphan is the run's however soon its parent ended, even before
+/// any pass over `/proc` saw it under the run; a process seen once stays the run's to reap.
 struct Processes {
     run: u32,
+    owner: String,
     seen: BTreeSet<u32>,
 }
 
 impl Processes {
+    /// A name for the next rung run, unique to it: this process's pid and a count of its runs.
+    fn owner() -> String {
+        static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("{}-{run}", std::process::id())
+    }
+
+    /// The processes of the run started as `run`, whose environment names it `owner`.
+    fn new(run: u32, owner: String) -> Self {
+        Self { run, owner, seen: BTreeSet::new() }
+    }
+
     /// The run's processes there are now, from one pass over `/proc`.
     fn now(&mut self) -> Vec<u32> {
         let table = Table::read();
         let mut found = BTreeSet::new();
         table.tree(self.run, &mut found);
+        let entry = format!("{OWNER}={}", self.owner);
         let left = table
             .children(std::process::id())
-            .filter(|pid| *pid != self.run && (self.seen.contains(pid) || table.group.get(pid) == Some(&self.run)));
+            .filter(|pid| *pid != self.run && (self.seen.contains(pid) || carries(*pid, &entry)));
         for pid in left.collect::<Vec<_>>() {
             table.tree(pid, &mut found);
         }
@@ -204,17 +252,18 @@ fn resident(pids: &[u32], page: u64) -> u64 {
 
 impl Runner<'_> {
     /// The rung run's process: the trial's script in the rung's folder, its output to its console.
-    fn spawn(&self, script: &Script, folder: &Path) -> Result<std::process::Child, Exit> {
+    fn spawn(&self, script: &Script, folder: &Path, owner: &str) -> Result<std::process::Child, Exit> {
         fs::create_dir_all(folder)?;
         let console = File::create(folder.join(CONSOLE))?;
         // The run inherits the measurement lock's descriptor, as every script under the one that took
         // it does (lock.rs), so it finds itself measured and does not wait again. It leads a group of its
-        // own, which ending it signals whole.
+        // own, which ending it signals whole, and carries its name to all it starts (`Processes`).
         Command::new(self.root.join("scripts").join(script.file))
             .process_group(0)
             .args(&script.arguments)
             .envs(script.environment.iter().map(|(name, value)| (name, value)))
             .env("MORK_RUN_DIR", folder)
+            .env(OWNER, owner)
             .stdin(Stdio::null())
             .stdout(console.try_clone()?)
             .stderr(console)
@@ -277,14 +326,18 @@ impl Rungs for Runner<'_> {
         let memory_cap = memory_available()? / 100 * self.plan.memory_cap_percent;
         let page = sys::page_size()?;
         writeln!(self.out, "trial {}: rung {value} {}, run {run}", self.trial.kind.name(), self.trial.kind.unit())?;
-        let mut child = self.spawn(&script, &self.folder.join(&folder))?;
-        let mut processes = Processes { run: child.id(), seen: BTreeSet::new() };
+        let owner = Processes::owner();
+        let mut child = self.spawn(&script, &self.folder.join(&folder), &owner)?;
+        let mut processes = Processes::new(child.id(), owner);
         let mut resident_peak = 0;
+        let mut polls = Polls::default();
         let exit = loop {
             if let Some(status) = child.try_wait()? {
                 break Some(status.code());
             }
+            let polled = Instant::now();
             resident_peak = resident_peak.max(resident(&processes.now(), page));
+            polls.add(polled.elapsed());
             if resident_peak > memory_cap {
                 break None;
             }
@@ -318,6 +371,7 @@ impl Rungs for Runner<'_> {
             grounds,
             resident_peak,
             memory_cap,
+            polls,
         });
         Ok(outcome)
     }
@@ -332,12 +386,14 @@ mod tests {
     #[test]
     fn ending_a_run_makes_what_will_not_end_end_within_its_grace() {
         sys::adopt_orphans().unwrap();
+        let owner = Processes::owner();
         let mut child = Command::new("sh")
             .args(["-c", "trap '' TERM; (trap '' TERM; setsid sleep 60 & sleep 60) & sleep 60"])
             .process_group(0)
+            .env(OWNER, &owner)
             .spawn()
             .unwrap();
-        let mut processes = Processes { run: child.id(), seen: BTreeSet::new() };
+        let mut processes = Processes::new(child.id(), owner);
         let started = Instant::now();
         while processes.now().len() < 4 && started.elapsed() < Duration::from_secs(5) {
             thread::sleep(Duration::from_millis(20));
@@ -349,6 +405,33 @@ mod tests {
         assert!(ending.elapsed() < Duration::from_secs(2), "bounded: {:?}", ending.elapsed());
         assert!(child.try_wait().is_err() || child.try_wait().unwrap().is_some(), "the run is reaped");
         for pid in pids {
+            assert!(machine::parent(pid).is_none(), "process {pid} is left");
+        }
+    }
+
+    /// A process the run leaves in a session of its own, its parent gone before any pass saw it, is
+    /// still the run's: adopted, it carries the run's name.
+    #[test]
+    fn a_process_left_before_it_was_seen_is_the_runs() {
+        sys::adopt_orphans().unwrap();
+        let owner = Processes::owner();
+        let mut child = Command::new("sh")
+            .args(["-c", "setsid sleep 60 & exit 0"])
+            .process_group(0)
+            .env(OWNER, &owner)
+            .spawn()
+            .unwrap();
+        let mut processes = Processes::new(child.id(), owner);
+        assert!(child.wait().unwrap().success(), "the run ended at once, its process unseen");
+        let started = Instant::now();
+        let mut left = processes.now();
+        while left.is_empty() && started.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+            left = processes.now();
+        }
+        assert!(!left.is_empty(), "the orphan is found as the run's");
+        processes.end(Duration::from_millis(300)).unwrap();
+        for pid in left {
             assert!(machine::parent(pid).is_none(), "process {pid} is left");
         }
     }

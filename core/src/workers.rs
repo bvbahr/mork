@@ -61,6 +61,11 @@ pub struct MorkWorkerStats {
     pub out_of_pages: u64,
     /// Chunk columns whose tops were found.
     pub columns: u64,
+    /// Tasks refused because `MAX_QUEUED_TASKS` were out, each listed and tried again: the queues'
+    /// pressure, which a measured window's start does not clear, so a join's refusals still show.
+    pub refused: u64,
+    /// The most tasks that were ever out at once, against `MAX_QUEUED_TASKS`.
+    pub most_out: u64,
 }
 
 #[derive(Default)]
@@ -85,6 +90,9 @@ pub struct Pool {
     /// Tasks submitted and not yet taken back by `next_done`, which the API thread alone counts: at
     /// most `MAX_QUEUED_TASKS`, so neither queue can be full when a task is pushed onto it.
     out: AtomicUsize,
+    /// What `submit` saw of the bound, which the API thread alone writes (`MorkWorkerStats`).
+    refused: AtomicU64,
+    most_out: AtomicUsize,
     stop: AtomicBool,
     /// The session the queued jobs belong to; null between sessions.
     session: AtomicPtr<Session>,
@@ -114,6 +122,8 @@ impl Pool {
             done: Mutex::new(Fifo::new(0)),
             in_flight: AtomicU32::new(0),
             out: AtomicUsize::new(0),
+            refused: AtomicU64::new(0),
+            most_out: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             session: AtomicPtr::new(std::ptr::null_mut()),
             counters: Counters::default(),
@@ -141,6 +151,7 @@ impl Pool {
     /// API thread: queues a task of the attached session; false when `MAX_QUEUED_TASKS` are out.
     pub fn submit(&self, task: Task) -> bool {
         if self.out.load(Relaxed) == MAX_QUEUED_TASKS {
+            self.refused.fetch_add(1, Relaxed);
             return false;
         }
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
@@ -148,7 +159,8 @@ impl Pool {
         // Counted under the lock, before any worker can take the job.
         self.in_flight.fetch_add(1, Relaxed);
         drop(jobs);
-        self.out.fetch_add(1, Relaxed);
+        let out = self.out.fetch_add(1, Relaxed) + 1;
+        self.most_out.fetch_max(out, Relaxed);
         self.wake.notify_one();
         true
     }
@@ -181,6 +193,8 @@ impl Pool {
             meshed: counters.meshed.load(Relaxed),
             out_of_pages: counters.out_of_pages.load(Relaxed),
             columns: counters.columns.load(Relaxed),
+            refused: self.refused.load(Relaxed),
+            most_out: self.most_out.load(Relaxed) as u64,
         }
     }
 
@@ -436,6 +450,14 @@ mod tests {
         assert_eq!(pool.next_done(), Some(Task::Chunk(0)));
         assert!(pool.submit(Task::Mesh(0)), "taken back, it makes room for one more");
         assert!(!pool.submit(Task::Mesh(1)));
+        let stats = pool.stats();
+        assert_eq!(
+            (stats.refused, stats.most_out),
+            (3, MAX_QUEUED_TASKS as u64),
+            "each refusal counted, and the bound met"
+        );
+        pool.clear_timings();
+        assert_eq!(pool.stats().refused, 3, "a measured window's start keeps the join's pressure");
     }
 
     fn seeded() -> ColumnTops {

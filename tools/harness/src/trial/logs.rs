@@ -1,7 +1,7 @@
 //! A rung run's figures, read from the lines its run already prints (the limits slice's DESIGN.md,
 //! KPIs): the client's `timing` lines (client/src/report.c), its `window:` line (client/src/measure.h),
-//! its join mark, the server's `tick busy` line (server/src/stats.rs), and the players scenario's
-//! `players:` and `trial:` lines (server/tests/world.rs).
+//! its join mark and `queue:` line, the server's `tick busy` line (server/src/stats.rs), and the
+//! players scenario's `players:` and `trial:` lines (server/tests/world.rs).
 //! And the verdict on a ran rung against the budgets, on each limit the trial reports.
 //!
 //! A line of a kind the reader knows that does not read as that kind is a broken instrument, and so
@@ -58,6 +58,40 @@ pub struct Window {
     pub gpu_memory: Option<u64>,
 }
 
+/// The figures the players scenario judges itself on (server/tests/world.rs `players_trial::verdict`),
+/// as its `players:` line gives them: the report carries and spreads them, while their budgets and the
+/// judging stay in the scenario.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scenario {
+    /// The sim thread's tick p99 on its CPU, its bucket's upper bound, in microseconds.
+    pub tick_p99: u64,
+    /// What the busiest player was sent over the window, in kbit/s.
+    pub steady_kbit: u64,
+    pub missed_ticks: u64,
+    pub load_overruns: u64,
+}
+
+impl Scenario {
+    /// Each figure by the name the scenario's verdict gives it, and whether it is a p99 (`is_p99`).
+    pub fn figures(&self) -> [(&'static str, u64, bool); 4] {
+        [
+            ("tick.p99", self.tick_p99, true),
+            ("steady", self.steady_kbit, false),
+            ("missed_ticks", self.missed_ticks, false),
+            ("load_overruns", self.load_overruns, false),
+        ]
+    }
+}
+
+/// The client workers' queue pressure over the whole run, its join included (core/src/workers.rs):
+/// the tasks refused at the bound, the most ever out, and the bound, the queues' capacity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Queue {
+    pub refused: u64,
+    pub most_out: u64,
+    pub capacity: u64,
+}
+
 /// A rung run's figures.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Logs {
@@ -66,8 +100,12 @@ pub struct Logs {
     pub window: Option<Window>,
     /// The `window:` line whole, unopened ones too.
     pub window_line: Option<String>,
-    /// From connect to a playable view.
+    /// From connect to a playable view: the client's mark, or the players scenario's last joiner's.
     pub join_us: Option<u64>,
+    /// The players scenario's own figures.
+    pub scenario: Option<Scenario>,
+    /// The client's queue pressure; `None` from a run that prints none, which says nothing of it.
+    pub queue: Option<Queue>,
     /// The server's tick on the sim thread's CPU: the players scenario's, over its window, which it
     /// judges; else the server's over its whole run, reported and not judged.
     pub tick: Option<Timing>,
@@ -141,6 +179,51 @@ fn tick(line: &str) -> Option<Timing> {
     summary(&rest[..rest.find(" counted")? + " counted".len()])
 }
 
+/// A duration as Rust's `{:.2?}` prints one (`5.23s`, `850.00ms`, `12.00µs`), in microseconds.
+fn duration_us(said: &str) -> Option<u64> {
+    let (number, scale) = [("ms", 1e3), ("µs", 1.0), ("ns", 1e-3), ("s", 1e6)]
+        .iter()
+        .find_map(|(unit, scale)| Some((said.strip_suffix(unit)?, *scale)))?;
+    let value: f64 = number.parse().ok()?;
+    // Rounded to the microsecond, which a duration printed to two places never passes.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    (value >= 0.0).then(|| (value * scale).round() as u64)
+}
+
+/// The players scenario's figures in its `players:` line, its tick read already, and its last joiner's
+/// join: `... drawn <duration> after its join began; ... steady <n> kbit/s ...; <n> ticks missed, <n>
+/// loads waited for; ...`.
+fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let before = |word: &str| -> Option<u64> {
+        words.get(words.iter().position(|said| *said == word)?.checked_sub(1)?)?.parse().ok()
+    };
+    let drawn = words.iter().position(|said| *said == "drawn")?;
+    let join = duration_us(words.get(drawn + 1)?)?;
+    Some((
+        Scenario {
+            tick_p99: tick.p99[1],
+            steady_kbit: after(&words, "steady")?,
+            missed_ticks: before("ticks")?,
+            load_overruns: before("loads")?,
+        },
+        join,
+    ))
+}
+
+/// `queue: <n> refused, at most <n> out of <n>` (client/src/report.c `report_queue`).
+fn queue(line: &str) -> Option<Queue> {
+    let words: Vec<&str> = line.strip_prefix("queue: ")?.split_whitespace().collect();
+    match words[..] {
+        [refused, "refused,", "at", "most", most_out, "out", "of", capacity] => Some(Queue {
+            refused: refused.parse().ok()?,
+            most_out: most_out.parse().ok()?,
+            capacity: capacity.parse().ok()?,
+        }),
+        _ => None,
+    }
+}
+
 impl Logs {
     /// The figures in a rung run's log; refused, saying which, for a line of a kind it knows that
     /// does not read as that kind.
@@ -161,8 +244,12 @@ impl Logs {
             } else if let Some(verdict) = line.strip_prefix("trial: ") {
                 logs.verdict = Some(verdict.to_owned());
             } else if line.starts_with("players: ") {
-                logs.tick = Some(tick(line).ok_or_else(|| broken(line))?);
+                let tick = tick(line).ok_or_else(|| broken(line))?;
+                let (scenario, join) = scenario(line, &tick).ok_or_else(|| broken(line))?;
+                (logs.tick, logs.scenario, logs.join_us) = (Some(tick), Some(scenario), Some(join));
                 logs.load.push(line.to_owned());
+            } else if line.starts_with("queue: ") {
+                logs.queue = Some(queue(line).ok_or_else(|| broken(line))?);
             } else if let Some(figures) = line.strip_prefix("tick busy [thread cpu]: ") {
                 let whole = summary(figures).ok_or_else(|| broken(line))?;
                 logs.tick.get_or_insert(whole);
@@ -344,10 +431,12 @@ pub fn said(value: u64, unit: Unit) -> String {
 
 /// The verdict on a ran rung for one limit, and what it rested on; refused, saying which, when the
 /// logs miss a figure a budget asks for. A scenario's verdict is its own line, which a ran scenario
-/// rung must print.
+/// rung must print with its figures (`Scenario`), the grounds it judged on.
 pub fn judge(limit: &Limit, plan: &Plan, logs: &Logs) -> Result<(Verdict, Grounds), String> {
     let mut grounds = Grounds::default();
     let Judged::Budgets(kpis) = &limit.judged else {
+        let scenario = logs.scenario.ok_or("the scenario printed no figures")?;
+        grounds.figures = scenario.figures().iter().map(|(name, figure, _)| ((*name).to_owned(), *figure)).collect();
         let verdict = match logs.verdict.as_deref() {
             Some("holds") => Verdict::Holds,
             Some(said) if said.starts_with("host-bound ") => Verdict::HostBound(said["host-bound ".len()..].to_owned()),
@@ -461,6 +550,27 @@ pub mod tests {
         }
     }
 
+    /// A players scenario's line as server/tests/world.rs prints one.
+    pub fn players_line(tick_p99_high: u64, steady_kbit: u64, missed: u64, joined: &str) -> String {
+        format!(
+            "players: 4 seated, 4 of 4 at their places when the window opened and 4 at the fewest in it, the farthest \
+             30 m from the centre; the last joiner's view distance drawn {joined} after its join began; window 10s of \
+             300 ticks: tick busy [thread cpu] p50 100..110 p95 200..210 p99 300..{tick_p99_high} max 400 mean 120 us, \
+             300 counted, [wall] p50 1..2 p95 1..2 p99 1..2 max 3 mean 1 us, 300 counted; lateness p50 1..2; steady \
+             {steady_kbit} kbit/s to the busiest; {missed} ticks missed, 2 loads waited for; inputs late 0, refused 0; \
+             the process's CPU 900 ms, of which the sim thread's ticks 30 ms and the rest the scripted clients' and \
+             the server's other threads"
+        )
+    }
+
+    #[test]
+    fn the_queue_line_gives_the_pressure_and_one_that_does_not_read_breaks() {
+        let logs = Logs::read("queue: 12 refused, at most 16384 out of 16384\n").unwrap();
+        assert_eq!(logs.queue, Some(Queue { refused: 12, most_out: 16_384, capacity: 16_384 }));
+        assert!(Logs::read("queue: 12 refused\n").is_err());
+        assert_eq!(Logs::read("").unwrap().queue, None, "a run that prints none says nothing of it");
+    }
+
     #[test]
     fn the_servers_line_gives_the_tick_where_the_scenario_gives_none() {
         let server = "tick busy [thread cpu]: p50 34..34 p95 688..695 p99 1024..1039 max 1222 mean 104 us, 910 counted\n\
@@ -470,19 +580,23 @@ pub mod tests {
             Some([1024, 1039]),
             "the CPU's, not the wall's"
         );
-        let players =
-            "players: x; tick busy [thread cpu] p50 1..2 p95 1..2 p99 5..6 max 7 mean 1 us, 9 counted, [wall] y";
-        let both = format!("{players}\n{server}");
-        assert_eq!(Logs::read(&both).unwrap().tick.map(|tick| tick.p99), Some([5, 6]), "the scenario's window");
+        let both = format!("{}\n{server}", players_line(6, 1, 0, "1.00s"));
+        assert_eq!(Logs::read(&both).unwrap().tick.map(|tick| tick.p99), Some([300, 6]), "the scenario's window");
     }
 
     #[test]
     fn the_players_line_gives_the_tick() {
-        let line = "players: 4 seated, 4 of 4 at their places; window 10s of 300 ticks: tick busy [thread cpu] p50 \
-                    100..110 p95 200..210 p99 300..320 max 400 mean 120 us, 300 counted, [wall] p50 1..2 p95 1..2 p99 \
-                    1..2 max 3 mean 1 us, 300 counted; lateness ...";
-        let logs = Logs::read(line).unwrap();
+        let line = players_line(320, 900, 0, "1.25s");
+        let logs = Logs::read(&line).unwrap();
         assert_eq!(logs.tick.map(|tick| tick.p99), Some([300, 320]));
+        assert_eq!(
+            logs.scenario,
+            Some(Scenario { tick_p99: 320, steady_kbit: 900, missed_ticks: 0, load_overruns: 2 }),
+            "the figures the scenario judges"
+        );
+        assert_eq!(logs.join_us, Some(1_250_000), "the last joiner's");
+        assert_eq!(Logs::read(&players_line(320, 900, 0, "850.00ms")).unwrap().join_us, Some(850_000));
+        assert!(Logs::read(&players_line(320, 900, 0, "soon")).is_err(), "a join that does not read");
         assert_eq!(logs.load.len(), 1);
     }
 
@@ -564,8 +678,20 @@ pub mod tests {
     fn a_scenario_rung_is_judged_by_its_own_line() {
         let plan = plan();
         let server = &plan.trial(crate::trial::plan::Kind::Players).unwrap().limits[0];
-        let verdict = |log: &str| judge(server, &plan, &Logs::read(log).unwrap()).map(|(verdict, _)| verdict);
+        let figures = players_line(320, 900, 0, "1.25s");
+        let judged = |log: &str| judge(server, &plan, &Logs::read(&format!("{figures}\n{log}")).unwrap());
+        let verdict = |log: &str| judged(log).map(|(verdict, _)| verdict);
         assert_eq!(verdict("trial: holds\n"), Ok(Verdict::Holds));
+        let grounds = judged("trial: holds\n").unwrap().1.figures;
+        assert_eq!(
+            grounds.into_iter().collect::<Vec<_>>(),
+            [("load_overruns".into(), 2), ("missed_ticks".into(), 0), ("steady".into(), 900), ("tick.p99".into(), 320)],
+            "the figures the scenario judged on, carried as its grounds"
+        );
+        assert_eq!(
+            judge(server, &plan, &Logs::read("trial: holds\n").unwrap()).map(|(verdict, _)| verdict),
+            Err("the scenario printed no figures".into())
+        );
         assert_eq!(
             verdict("trial: breaks tick.p99 9ms over 8ms, steady 300 kbit/s over 256\n"),
             Ok(Verdict::Breaks(vec![

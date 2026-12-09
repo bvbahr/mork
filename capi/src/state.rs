@@ -44,6 +44,11 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
+/// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
+/// client prints beside the workers' refusals as the queues' capacity (`MorkWorkerStats`).
+pub const MORK_MAX_QUEUED_TASKS: u64 = 16384;
+const _: () = assert!(MORK_MAX_QUEUED_TASKS == workers::MAX_QUEUED_TASKS as u64);
+
 /// The digest of what crosses the C API: the checksum of the header the build generated beside this
 /// library (`capi/build.rs`), so that a client whose header carries a different digest gets an
 /// error (`check_digest`). 0 when the build was not stamped. Not a literal, so cbindgen leaves it

@@ -78,6 +78,13 @@ void cpu_scope_end(MorkCore *core, MorkTiming timing, CpuScope scope)
     }
 }
 
+void report_queue(const MorkWorkerStats *workers)
+{
+    printf("queue: %" PRIu64 " refused, at most %" PRIu64 " out of %" PRIu64 "\n", workers->refused,
+           workers->most_out, (uint64_t)MORK_MAX_QUEUED_TASKS);
+    fflush(stdout);
+}
+
 void report_timings(MorkCore *core)
 {
     /* The core names each timing and the clock it is read on (D-GFA2WEPZTFD5MWA7). */

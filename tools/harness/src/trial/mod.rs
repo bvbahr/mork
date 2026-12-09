@@ -66,10 +66,19 @@ fn read_report(file: &Path) -> Result<Value, Exit> {
     serde_json::from_str(&text).map_err(|error| Exit::fail(format!("trial: {} is not JSON: {error}", file.display())))
 }
 
-/// The stamps under the folder that no trial counts as a measurement: those of rung runs its report
-/// says were void, which it ran again, or ended at the memory cap. A trial's results hold with these
-/// whatever they say; every other stamp under the folder must verify (`hold`).
-pub fn unmeasured(folder: &Path) -> Result<Vec<PathBuf>, Exit> {
+/// What the trial reports under a folder say of its stamps: those of the rung runs they count, which
+/// must each be there and verify, and those of the runs they do not count as a measurement, which hold
+/// whatever they say: void runs, run again, and runs ended at the memory cap. A failed run counts
+/// neither way: its stamp, where it left one, is verified as any other under the folder.
+#[derive(Debug, Default, PartialEq)]
+pub struct Evidence {
+    pub counted: Vec<PathBuf>,
+    pub excused: Vec<PathBuf>,
+}
+
+/// The evidence the reports under a folder name; refused, saying which, for a report that is not one: no
+/// list of rungs, a rung of no outcome the walk gives, or a counted rung that names no stamp.
+pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
     fn reports(folder: &Path, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(folder) else { return };
         for entry in entries.filter_map(Result::ok) {
@@ -81,29 +90,46 @@ pub fn unmeasured(folder: &Path) -> Result<Vec<PathBuf>, Exit> {
             }
         }
     }
+    use walk::Outcome;
+    let counted = [report::outcome_word(&Outcome::Ran(Vec::new())), report::outcome_word(&Outcome::CappedJoin)];
+    let excused = [report::outcome_word(&Outcome::Void), report::outcome_word(&Outcome::CappedMemory)];
+    let failed = report::outcome_word(&Outcome::Failed);
     let mut found = Vec::new();
     reports(folder, &mut found);
-    let mut unmeasured = Vec::new();
+    found.sort();
+    let mut evidence = Evidence::default();
     for file in found {
         let report = read_report(&file)?;
+        let malformed = |why: String| Exit::fail(format!("trial: {} is no trial report: {why}", file.display()));
         let trial = file.parent().expect("a report's file is in its trial's folder");
-        for rung in report["rungs"].as_array().into_iter().flatten() {
+        let rungs = report["rungs"].as_array().ok_or_else(|| malformed("it lists no rungs".into()))?;
+        for rung in rungs {
             let outcome = rung["outcome"].as_str().unwrap_or_default();
-            let counts = outcome != report::outcome_word(&walk::Outcome::Void)
-                && outcome != report::outcome_word(&walk::Outcome::CappedMemory);
-            if let (false, Some(stamp)) = (counts, rung["stamp"].as_str()) {
-                unmeasured.push(trial.join(stamp));
+            let stamp = match &rung["stamp"] {
+                Value::String(stamp) => Some(trial.join(stamp)),
+                Value::Null => None,
+                other => return Err(malformed(format!("a rung's stamp is {other}"))),
+            };
+            if counted.contains(&outcome) {
+                evidence.counted.push(stamp.ok_or_else(|| malformed(format!("a {outcome} rung names no stamp")))?);
+            } else if excused.contains(&outcome) {
+                evidence.excused.extend(stamp);
+            } else if outcome != failed {
+                return Err(malformed(format!("a rung's outcome is {}", rung["outcome"])));
             }
         }
     }
-    Ok(unmeasured)
+    Ok(evidence)
 }
 
-/// Holds a trial's results as deploy holds a run's logs (`harness logs-hold`), wherever they ran: every
-/// stamp under the folder verifies but those no trial counts (`unmeasured`), and there is one that
-/// does. The owner's results archive is held so on rob1 (the limits slice's DESIGN.md, Packaging).
+/// Holds a trial's results as deploy holds a run's logs (`harness logs-hold`), wherever they ran: each
+/// counted rung's stamp is there and verifies, every other stamp under the folder verifies but those no
+/// trial counts, and there is one that does. The owner's results archive is held so on the build host
+/// (the limits slice's DESIGN.md, Packaging).
 pub fn hold(folder: &Path) -> Done {
-    stamp::verify_folder(folder, &unmeasured(folder)?)
+    let evidence = evidence(folder)?;
+    evidence.counted.iter().try_for_each(|file| stamp::verify(file))?;
+    stamp::verify_folder(folder, &evidence.excused)
 }
 
 /// Several machines' reports of one trial side by side (report.rs `compare`), said on `out`.
@@ -118,27 +144,47 @@ mod tests {
     use super::*;
 
     /// A void rung run's stamp, and a capped one's, do not hold a trial's results back; every other
-    /// rung run's stamp does.
+    /// rung run's stamp does, and each counted rung's must be there, however many others verify.
     #[test]
-    fn a_trial_holds_but_for_the_stamps_of_runs_it_did_not_count() {
+    fn a_trial_holds_on_each_counted_stamp_but_for_those_of_runs_it_did_not_count() {
         let folder = std::env::temp_dir().join(format!("mork-trial-hold-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         let trial = folder.join("trials/view");
         fs::create_dir_all(&trial).unwrap();
-        let rung = |value: u32, outcome: &str| serde_json::json!({ "value": value, "outcome": outcome, "stamp": format!("rungs/{value}-1/frame-unsynced.stamp") });
-        let report = serde_json::json!({ "rungs": [rung(32, "void"), rung(48, "capped-memory"), rung(64, "ran")] });
-        fs::write(trial.join(REPORT_JSON), report.to_string()).unwrap();
+        let stamp = |value: u32| format!("rungs/{value}-1/frame-unsynced.stamp");
+        let rung = |value: u32, outcome: &str| serde_json::json!({ "value": value, "outcome": outcome, "stamp": stamp(value) });
+        let write = |rungs: serde_json::Value| {
+            fs::write(trial.join(REPORT_JSON), serde_json::json!({ "rungs": rungs }).to_string()).unwrap();
+        };
+        write(serde_json::json!([rung(32, "void"), rung(48, "capped-memory"), rung(64, "ran"), rung(96, "ran")]));
         assert_eq!(
-            unmeasured(&folder).unwrap(),
-            [trial.join("rungs/32-1/frame-unsynced.stamp"), trial.join("rungs/48-1/frame-unsynced.stamp")]
+            evidence(&folder).unwrap(),
+            Evidence {
+                counted: vec![trial.join(stamp(64)), trial.join(stamp(96))],
+                excused: vec![trial.join(stamp(32)), trial.join(stamp(48))]
+            }
         );
-        for value in [32, 48, 64] {
+        for value in [32, 48, 64, 96] {
             fs::create_dir_all(trial.join(format!("rungs/{value}-1"))).unwrap();
-            fs::write(trial.join(format!("rungs/{value}-1/frame-unsynced.stamp")), "broken\n").unwrap();
+            fs::write(trial.join(stamp(value)), "broken\n").unwrap();
         }
-        assert!(hold(&folder).is_err(), "the ran rung's stamp is broken");
-        fs::remove_file(trial.join("rungs/64-1/frame-unsynced.stamp")).unwrap();
-        assert!(hold(&folder).is_err(), "no stamp that counts");
+        assert!(hold(&folder).is_err(), "the ran rungs' stamps are broken");
+        // A whole stamp at 96 and none at 64: the one left verifies, yet 64's evidence is gone.
+        fs::write(trial.join(stamp(96)), crate::stamp::tests::good()).unwrap();
+        fs::remove_file(trial.join(stamp(64))).unwrap();
+        let missing = hold(&folder).unwrap_err().said.unwrap_or_default();
+        assert!(missing.contains("64-1/frame-unsynced.stamp is missing"), "{missing}");
+        fs::write(trial.join(stamp(64)), crate::stamp::tests::good()).unwrap();
+        assert!(hold(&folder).is_ok(), "each counted stamp whole, the uncounted ones excused");
+        for malformed in [
+            serde_json::json!({ "rungs": "none" }),
+            serde_json::json!({ "rungs": [{ "value": 64, "outcome": "ran", "stamp": null }] }),
+            serde_json::json!({ "rungs": [{ "value": 64, "outcome": "fine", "stamp": stamp(64) }] }),
+            serde_json::json!({}),
+        ] {
+            fs::write(trial.join(REPORT_JSON), malformed.to_string()).unwrap();
+            assert!(evidence(&folder).is_err(), "{malformed}");
+        }
         fs::remove_dir_all(&folder).unwrap();
     }
 }
