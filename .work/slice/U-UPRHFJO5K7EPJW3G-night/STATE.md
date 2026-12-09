@@ -28,12 +28,14 @@ Out: perception (slice 12), saving game time and kits (11b), items' models in ha
 caves (B-VRP67MFGP7V6DLPL), brightness and gamma (B-JY4HKYVLDYMUESVT).
 
 ## Context & constraints
-Design and plan in DESIGN.md and PLAN.md; three owner calls there (day-length, cone-shadows, unlit-black). The
+Design and plan in DESIGN.md and PLAN.md; four owner calls there (day-length, unlit-black, cone-shadows,
+criteria-wording); the reference machine's budgets stay open on the owner's earlier call. The
 criteria's "held item" and "held light" are written "in hand" and "carried light" in code (D-WBK5FRXWG7ZVCJJW).
 
 
 ## Next
-The owner's sheet for DESIGN.md's calls; a review of DESIGN.md; then task 1 (day), the tracer's first.
+A review of the revised DESIGN.md; the owner's sheet for its calls; then task 1 (day), the tracer's first, merging
+once day-length and unlit-black are answered.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,3 +51,4 @@ The owner's sheet for DESIGN.md's calls; a review of DESIGN.md; then task 1 (day
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 DESIGN.md and PLAN.md written (the designer, on main at 7550d478)
+- 2026-12-10 DESIGN.md and PLAN.md revised for pi's design review (revise first: M1-M8, S1-S4, N1-N3)

@@ -7,19 +7,24 @@ milestone and a direction review runs. Tasks 4 to 7 deepen the slice to its crit
 why; this says what each task changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
 Order: 1, 2, 3, one after another (2 needs 1's content set for night shots; 3 needs 2's `in_hand`); then 4, 5, 6, 7.
-5 (the GPU check) comes before 6 (the cone) so the cone is built against the check. 6 waits on `cone-shadows`; 1
-ships the recommended defaults of `day-length` and `unlit-black`, which are content and a one-line curve, and changes
-them if the owner answers otherwise.
+5 (the GPU check) comes before 6 (the cone) so the cone is built against the check.
+
+Owner gates (DESIGN.md, Calls for the owner), on one sheet: `day-length` and `unlit-black` gate task 1's merge (it
+may be built with their recommended values, which are content and one line of the curve, but does not merge on an
+unanswered call); `cone-shadows` gates task 6's start, and its amendment of D-ZS43UVPNS5JBWJAV waits on task 6's
+measurement; `criteria-wording` gates nothing in code and is the lead's to apply to STATE.md after the answer. The
+reference machine's frame, GPU and memory budgets stay open on the owner's earlier call (D-CBCY4M2MH23FPM7A,
+D-I3IQ65MTM54VNXKW): task 7 measures and reports against rob1's figures and accepts nothing.
 
 ## Steps
 
-- [ ] The owner answers DESIGN.md's calls day-length, cone-shadows and unlit-black on one sheet; a review of DESIGN.md
-- [ ] 1. day (tracer)
+- [ ] A review of the revised DESIGN.md; the owner's sheet: day-length, unlit-black, cone-shadows, criteria-wording
+- [ ] 1. day (tracer); merges once day-length and unlit-black are answered
 - [ ] 2. kit (tracer)
 - [ ] 3. glow (tracer); then the demo, the client manual, the note and the direction review
 - [ ] 4. hand
 - [ ] 5. check
-- [ ] 6. beam (after cone-shadows)
+- [ ] 6. beam (once cone-shadows is answered)
 - [ ] 7. night-budget
 - [ ] Slice close: evidence per criterion, the perf lines, the records harvested
 
@@ -28,125 +33,156 @@ them if the owner answers otherwise.
 ### 1. day: night falls on the server's clock (DESIGN part 1)
 Changes:
 - New `core/src/content/time.rs#TimeContent` (`Identified`, not `Structural`), a field of `SharedContent` and its
-  payload; `time.json` composed from `mork.deadvox` (`game_time_factor`) and a new content pack `mork.day-cycle`
-  (`start_hour`, `phases`), its id in `content/packs.libsonnet`. Validation: hours in 0..24, levels to `MAX_LIGHT`,
-  colours of full value, at least two phases, distinct hours, a factor of at least 1 and within the mechanism's bound.
-- New `core/src/world/day.rs`: game time from the tick in integers, `Sky` with the sim's level and the picture's.
+  payload, in `PROTOCOL_SOURCES`; `time.json` composed from `mork.deadvox` (`game_time_factor`) and a new content pack
+  `mork.day-cycle` (`start_hour`, `phases`), its id in `content/packs.libsonnet`. Validation, each refusal naming
+  file, key and value: hours in 0..24, levels to `MAX_LIGHT`, light colours of full value, two to `MAX_DAY_PHASES`
+  phases at distinct hours, a factor in 1..=`MAX_GAME_TIME_FACTOR`.
+- New `core/src/world/day.rs`: game time as a closed form of the tick number, `GameTime`, `Sky` with the sim's level
+  and the thousandths, light colours normalised to full value.
 - `core/src/protocol.rs`: `Welcome::game_time_at_start_ms`; the golden pin re-pinned.
 - `server/src/sim.rs`: the sim's game time at start, from `start_hour`, into the welcome.
 - `core/src/content/view.rs`, `content/local/view.libsonnet`: `sky.colour` and `sky.level` go; the sun's direction
   moves into `actor_light`.
-- `capi`: `MorkView::sky` (`MorkSky`), computed each pump with the input lead; `MorkViewSettings` loses
+- `capi`: `MorkView::sky` (`MorkSky`), the sky of `last_server_tick`, computed each pump; `MorkViewSettings` loses
   `sky_colour` and `sky_level`.
 - `client/src/terrain.c`, `actors_render.c`, `world_target.c`, `window_main.c`: sky, fog and backdrop from
-  `view->sky` each frame; sky light in `light_colour`; actors scaled by the sky's level; level 0 black.
-- A content set `content/sets/night.jsonnet` starting at midnight, and one with a short day for the scenario test.
+  `view->sky` each frame; sky light in `light_colour`; level 0 black. Actors are drawn at the sky's level through the
+  same curve and in `light_colour`, their shares as shading: under open sky that is the sim's light, and in a cave
+  it is today's behaviour (lit as outdoors, brighter than the sim, never darker), which task 3 replaces with actor
+  lights.
+- A content set `content/sets/night.jsonnet` starting at midnight, and one with a short day for the scenario test;
+  the base set starts at 19:00.
 Holds: by day the picture is today's (white light, level 15, the same curve above 0); unlit voxels draw black.
-Shown by: the day tests (DESIGN Tests, core); `night.rs`'s `the_clients_sky_is_the_servers_at_every_tick` and
-`night_falls_on_the_servers_clock`; the CPU never-darker test with the sky at night; content refusals; shots of the
-standing viewpoints by day (unchanged but the cave, now black) and by night (open sky, cave); CI green on both jobs.
+Shown by: the day tests (DESIGN Tests, core: the closed form, skipped periods, bounds, midnight, mixed-channel
+normalisation, the golden table); the client's sky under lost, reordered and stalled ticks; `night.rs`'s
+`the_clients_sky_is_the_servers_at_every_tick` and `night_falls_on_the_servers_clock`; the CPU never-darker test with
+the sky at night; content refusals with their detail and identity effects; shots of the standing viewpoints by day
+(unchanged but the cave, now black) and by night (open sky, cave); CI green on both jobs.
 Perf: one uniform block a frame more per pass and a pump's sky arithmetic, a few integer operations; shown by the
 standing frame run on the reference machine before and after (frame thread CPU and GPU per frame), expected flat.
 
 ### 2. kit: a spawn kit from content, the glowstick in hand, seen by every client (DESIGN part 2)
 Changes:
-- New `core/src/content/items.rs#ItemsContent` (`Structural` for names and `kit_slots`, tunable for lights), a field
-  of `SharedContent`; `items.json` from new content packs `mork.chemical-lights` (the glowstick) and, from task 6,
-  `mork.light-sources`; the spawn kit in `mork.deadvox`'s composition. `MORK_MAX_ITEM_KINDS`, `MAX_KIT_SLOTS`.
+- New `core/src/content/items.rs#ItemsContent` (`Structural` for names and `kit_slots`, tunable for lights and the
+  spawn kit), a field of `SharedContent`, in `PROTOCOL_SOURCES`; `items.json` from new content packs
+  `mork.chemical-lights` (the glowstick) and, from task 6, `mork.light-sources`; the spawn kit in `mork.deadvox`'s
+  composition. `MORK_MAX_ITEM_KINDS`, `MAX_KIT_SLOTS`, `MAX_CONE_RANGE_M`.
 - `server/src/characters.rs`: `Kit` as a row of a kit table in the server's block (`characters × kit_slots`), the
-  slot in hand; a new character takes the spawn kit; a character taken up again keeps both. `server/src/block.rs`
-  counts the table.
+  slot in hand beside it; a new or replaced character's row is the spawn kit, its first slot in hand; a character
+  taken up again keeps both. `server/src/block.rs` counts the table.
 - `server/src/actors.rs`: `Actor::in_hand`, set as the character's actor enters the world.
-- `core/src/protocol.rs`: `ActorWire::in_hand`; the golden pin re-pinned.
+- `core/src/protocol.rs`: `ActorWire::in_hand` (`ACTOR_BYTES` 33, `MAX_ACTORS` 34); the golden pin re-pinned.
 - `capi`: each actor row carries `in_hand`; `MorkPlayer` says the item in its hand.
 Holds: kits are plain data in the server's block; no allocation in steady ticks.
-Shown by: content tests (refusals; names and `kit_slots` move the structural identity, light values only the full
-digest); `characters.rs` unit tests for the kit table; `night.rs`'s spawn-kit and reconnect tests and the wire half
-of `every_client_sees_the_glowstick_in_hand`; `allocation.rs` with the kit table; CI green on both jobs.
-Perf: the server block's bytes before and after (`characters × kit_slots` bytes and a byte an actor); the actors
-datagram a byte an actor larger, its rate unchanged: the steady send rate from the standing run on the reference
-machine.
+Shown by: content tests (refusals with their detail; names and `kit_slots` move the structural identity, light
+values and the spawn kit only the full digest; round trips); `characters.rs` unit tests for the kit table, a
+replacement included; `night.rs`'s spawn-kit, reconnect and replacement tests and the wire half of
+`every_client_sees_the_glowstick_in_hand`; `allocation.rs` with the kit table; CI green on both jobs.
+Perf: the server block's bytes before and after (`characters × (kit_slots + 1)` bytes and a byte an actor); the
+actors datagram a byte an actor larger, its rate unchanged: the steady send rate from the standing run on the
+reference machine.
 
-### 3. glow: the glowstick lights the dark around its carrier (DESIGN part 3)
+### 3. glow: the glowstick lights the dark around its carrier, and actors are lit where they stand (DESIGN part 3)
 Changes:
-- `core/src/world/light.rs`: the flood generic over its box; `CarriedGrid` for a point light from its carrier's eye
-  voxel; `perceived` over the sky's level, the voxel's block light and carried lights.
-- The core: a carried light per actor row whose item in hand has a light; grids in the session block (one per drawn
-  actor row, `CARRIED_GRID_SIDE`³ bytes), filled by worker jobs when the eye voxel or a chunk under the grid changes;
-  the session footprint counts them.
-- `capi`: `mork_core_carried_lights`, `mork_core_carried_lights_taken`, `MorkCarriedLights`.
-- `client/src/terrain.c`, `actors_render.c`: the grids mirrored in a storage buffer, changed grids copied; the
-  fragment stages sample each light's grid (the brighter of the front voxel and the blend) and combine sources
-  channel by channel; `ActorLightContent`'s doc rewritten.
+- `core/src/world/light.rs`: the flood generic over its box; a point light's grid from its carrier's eye voxel, with
+  its pooled copies for the coarse steps; an actor light over a body's voxels; `perceived` over the sky's level, the
+  voxel's block light and carried lights.
+- The core: `MAX_ACTORS` light slots in the session block, following the actors frame; their jobs on the workers
+  (fixed inputs, pinned slots, one out a slot, whole publication, orphans dropped, withdrawal, cancellation at
+  release); actor lights for the actors drawn; the session footprint counts them.
+- `capi`: `mork_core_light_slots`, `mork_core_light_slots_taken`, `MorkLightSlots`; each actor row's actor light.
+- `client/src/terrain.c`, `actors_render.c`: the slots mirrored in a storage buffer through a staging buffer,
+  changed slots copied; the fragment stages sample each slot's grid (the brighter of the front voxel and the blend; a
+  coarse face its pooled cell) and combine sources channel by channel; actors drawn by their actor light and the
+  grids, their shares as shading; `ActorLightContent`'s doc rewritten.
 - `scripts/`: a night shot run with a watched player carrying the glowstick (`frames_watched`).
-- The demo: the base set starts at dusk; `client-manual.md` on the shelf says night falls and the glowstick is in
-  hand from spawn.
-Holds: by day, a glowstick adds light only where it is brighter than the sky, channel by channel.
-Shown by: the flood equivalence test (a grid against a block of the same level) and the wall test; the CPU
-never-darker test over faces a carried light reaches; `every_client_sees_the_glowstick_in_hand` in full (the second
-client's view lists the light and its grid is lit around the carrier); the C API test reading the view; the
-allocation tests (session footprint with grids; no heap across steady pumps while carriers move); shots by night with
-and without the glowstick; CI green on both jobs.
-Perf: the grid job's CPU on a worker (`MorkTiming`, a new timing) and the jobs per second while a carrier walks;
-the session block's bytes; the GPU per frame and the frame thread CPU in the night shot run with one and with two
-carriers on the reference machine, against the standing run. A light loop that shows is binned by tile (backlog if
-it fits the budget).
+- The demo: `client-manual.md` on the shelf says night falls about 11 minutes after the server starts and the
+  glowstick is in hand from spawn.
+Holds: by day, a glowstick adds light only where it is brighter than the sky, channel by channel; actors in a cave are
+as dark as the cave.
+Shown by: the flood equivalence test (a grid against a block of the same level), the wall test, the pooled copies'
+test and the actor light's; the slot tests (out-of-order and late completion, a carrier moving, a wall placed, an
+actor replaced or gone, a session released, `remote_actors` full with a seventeenth carrier, a carrier outside the
+frustum); the CPU never-darker test over fine and coarse faces a carried light reaches and over actors' bodies;
+`every_client_sees_the_glowstick_in_hand` in full; the C API test reading the slots, their bounds and the
+acknowledgement; the allocation tests (session footprint with slots; no heap across steady pumps while carriers move,
+nor across a load, a release and the workers' completions); shots by night with and without the glowstick, an actor
+in the cave among them; CI green on both jobs.
+Perf: on the reference machine, against the standing run: the grid and actor-light jobs' CPU on a worker
+(`MorkTiming`, new timings) and the jobs per second while two carriers walk as the held volume streams (the mesh jobs
+contending); publication latency in pumps, p50 and p99; the bytes uploaded a frame for the slots; the session block's
+and the GPU's bytes for the slots; the GPU per frame and the frame thread CPU in the night shot run with one and with
+two carriers, and in a shot of a test set with `MAX_ACTORS` carriers (the most the slots hold) for the light loop. A
+light loop that shows is binned by tile (backlog if it fits rob1's share).
 
 ### 4. hand: choosing what is in hand (DESIGN part 4)
 Changes:
-- `core/src/protocol.rs`: `Input::hand`; the server applies it at the tick boundary and refuses an empty or absent
-  slot (`refused_seq`); the actor's `in_hand` follows.
-- `capi`: the input call takes the slot; `client.json` controls bind a key to each slot; the client's input sends it.
+- `core/src/protocol.rs`: `Input::hand`; the server applies it at the tick boundary; an empty slot empties the hand;
+  a slot past `kit_slots` ends the session as a malformed input, its field, value and bound in the server's log; the
+  actor's `in_hand` follows.
+- `capi`: `mork_core_send_input` takes the slot, `MorkResult_BadArgument` past `kit_slots`; `client.json` controls
+  bind a key to each slot; the client's input sends it.
 - The spawn kit gains a second slot's item only with task 6; until then a test content set holds two glowsticks of
   different levels.
-Shown by: `night.rs`'s `a_hand_of_an_empty_slot_is_refused` and a hand change seen by the other client; CI green.
-Perf: none beyond a byte an input; the input datagram's size, stated.
+Shown by: `night.rs`'s `a_hand_of_an_empty_slot_empties_the_hand`,
+`a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log`, a hand change seen by the other client, and the
+reconnect test extended to keep a changed hand; CI green.
+Perf: none beyond a byte an input; the encoded input message's size, stated.
 
 ### 5. check: the never-darker check on the GPU (DESIGN part 5; B-3KNEWSGNVUHM32VD)
 Changes:
-- `client/src/terrain.c`: in a check run, a second target of the drawn level and the camera-relative point;
-  read back after the pass.
-- `capi`: `mork_core_check_light(core, samples, count, out MorkLightCheck *)`; the core lights each chunk's
-  neighbourhood once and judges each point against `perceived`, skipping edge points, with a named tolerance.
+- `client/src/terrain.c`, `actors_render.c`: in a check run, a second target of the lit colour's brightest channel
+  before shading and the camera-relative point, for terrain and actors; read back after the pass.
+- `capi`: `mork_core_check_light(core, samples, count, out MorkLightCheck *)` with its argument contract; the core
+  lights each chunk's neighbourhood once and judges each point against the curve of `perceived` over the state each
+  published piece names, skipping edge points, with a named tolerance.
 - The shot suite runs the check over every viewpoint, by day, by night, with and without the glowstick; a darker
   pixel fails the run with its voxel.
 - D-DN5S2O3ILYK6OQWP's consequence ("until a GPU check returns") is the lead's to update; B-3KNEWSGNVUHM32VD closes.
-Shown by: the check passing on every shot in CI's GPU job; a test that a shader made darker on purpose fails it;
-the counts (samples, lit, skipped, worst) in each shot's log.
+Shown by: the check passing on every shot in CI's GPU job; a test that a shader made darker on purpose fails it, one
+for terrain and one for actors; the counts (samples, lit, skipped, worst) in each shot's log.
 Perf: the check runs only in check runs; the standing frame run unchanged. Its own time per shot is stated.
 
-### 6. beam: the flashlight (DESIGN part 4; after cone-shadows)
+### 6. beam: the flashlight (DESIGN part 4; once cone-shadows is answered)
 Changes:
+- First, a measurement: the per-pixel walk of a beam's box (and, for the second and third answers, the shadow pass
+  limited to the beam's reach) on the reference machine from the night viewpoints, its GPU time per beam. If the
+  answered option misses rob1's share, the call returns to the owner with the numbers before the rest is built.
 - `core/src/world/light.rs`: the cone light, a point query with a voxel walk in the eye's chunk frame, in
-  `perceived`.
+  `perceived`; the beam's opacity box, built and published in its light slot.
 - `items.json`: the flashlight in `mork.light-sources`; the spawn kit's second slot.
-- `capi`: cone lights in `MorkCarriedLights` (origin, direction, half angle, range).
-- `client/src/terrain.c`, `actors_render.c`: the cone with an outward soft edge; the shadow pass culled to the cone's
-  range, per the answer to `cone-shadows` (a shadowed-cone count and the map's size in `client.json`); actors lit by
-  the cone.
-- D-ZS43UVPNS5JBWJAV's amendment, if the answer asks for it, is the lead's.
-Shown by: the cone tests; `the_flashlight_in_hand_is_seen_by_every_client`; the GPU check over night shots with the
-flashlight, own and watched; CI green on both jobs.
-Perf: the shadow pass's GPU time per cone and the pages it draws, on the reference machine from the night viewpoints;
-the cone's sim query in `bench` (the spike's "sim perceived light with one flashlight" bench, for slice 12).
+- `capi`: cone lights in `MorkLightSlots` (eye, direction, half angle, range, the box).
+- `client/src/terrain.c`, `actors_render.c`: the beam with an outward soft edge, occluded per the answer to
+  `cone-shadows`; actors lit by it.
+- D-ZS43UVPNS5JBWJAV's amendment, as answered and measured, is the lead's.
+Shown by: the cone tests (the walk in the box equal to the sim's); `the_flashlight_in_hand_is_seen_by_every_client`;
+the GPU check over night shots with the flashlight, own and watched, on near and coarse terrain; CI green on both
+jobs.
+Perf: the occlusion's GPU time per beam and, for shadow maps, the pages each pass draws, with the own beam and with
+the most beams a test set carries (past the shadow count for the second and third answers); the beams' boxes' bytes
+and their upload a frame; the cone's sim query in `bench` (the spike's "sim perceived light with one flashlight"
+bench, for slice 12).
 
 ### 7. night-budget: the night scene on the reference machine (DESIGN part 5)
 Changes:
 - `scripts/night.sh` on `frames_run`, with the night content set, a watched player carrying the glowstick and the own
-  flashlight on, synced; its viewpoints in the night set's `view.json`.
-- The frame scenario's night share stated against D-CBCY4M2MH23FPM7A (terrain and its shadows 7 ms, actors 4 ms).
-Shown by: the run on the reference machine through `mise run deploy`, its report in Evidence; every gap fixed, on
-the backlog marked perf, or accepted by a decision.
+  flashlight on, synced; its viewpoints in the night set's `view.json`; `night` listed among `bundle-run.sh`'s runs,
+  its measurements and its drawn runs, so `budget.sh`'s gate waits for a quiet host, holds its stamp and judges it.
+- The night scene's numbers reported against D-CBCY4M2MH23FPM7A's rob1 shares (terrain and its shadows 7 ms, actors 4
+  ms, GPU 14 ms p99, main thread 8 ms p99), which stay open on the owner's call: reported, not accepted.
+Shown by: the run on the reference machine through `mise run deploy`, its report in Evidence; every gap against the
+shares on the backlog marked perf, or put to the owner with the reference machine's budget call.
 Perf: this task is the slice's measurement; its numbers are the slice's perf line.
 
 ## Verification
 
 - Criterion 1 (server time drives day and night from content): task 1's day tests and `night.rs`'s first two tests.
-- Criterion 2 (black, moonlit, never darker): task 1's night shots and the CPU test; task 5's GPU check over them.
+- Criterion 2 (black, moonlit, never darker): task 1's night shots and the CPU test; task 3's actor lights and the
+  CPU test over actors; task 5's GPU check over terrain and actors.
 - Criterion 3 (the spawn kit and the glowstick, seen by every client): tasks 2 and 3's scenario tests and shots.
 - Criterion 4 (the shadow-casting flashlight): task 6's tests and shots.
-- Criterion 5 (shots pass the check, scenario tests, the night budget): task 5 over the night shots; `night.rs`;
-  task 7's run.
+- Criterion 5 (shots pass the check, scenario tests, the night budget measured): task 5 over the night shots;
+  `night.rs`; task 7's run, measured and reported.
 - Criterion 6 (the tracer first): tasks 1 to 3 merged and on the demo server before task 4 starts, with the owner's
   play noted in Log.
 - Perf: each child's line above, gathered at slice close.
