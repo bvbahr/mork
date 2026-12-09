@@ -41,7 +41,7 @@ The client's pump and actors' pump are timed on wall time, while D-NBONQOCRU2UWE
 
 
 ## Next
-CI on the review's changes; then the lead merges and finalize harvests the lines below.
+The lead merges; finalize harvests the lines below.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,7 +50,7 @@ CI on the review's changes; then the lead merges and finalize harvests the lines
 - None: `thread_cpu::since` is the one span reader for the tick (server/src/sim.rs), the pumps and the workers; its doc, `MorkTiming`'s doc, state.rs's and workers.rs's say an untold span is left uncounted (a job's latency is still counted). `thread_cpu::tests::a_span_needs_its_start` tests only the None start; the None path itself is by reading. An uncounted span is now visible: world.rs's walk asserts the pump timing's count equals `MorkView::pumps`, the world scenario asserts worker-job's count equals worker-latency's, and c_api.rs's actors test asserts actors-pump's count equals `MorkActorsView::pumps` (the actors' pump is timed when done, as the table counts it).
 - Test `timings::tests::only_the_frame_interval_and_the_latencies_are_wall` holds the wall set to {frame-interval, worker-latency, edit-shown}; passed locally (`cargo test -p mork-capi --lib timings`) and in CI.
 - PUMP_P99_LIMIT's doc says it holds the pump's CPU, judged on Linux, Windows counting the clock per scheduler tick; world.rs's walk, drawn, roof and workers lines and interest.rs's line print `[clock]` for pump, mesh-job, column-job, worker-job and worker-latency. By reading: the format strings compile in CI; nextest hides a passing test's output (.config/nextest.toml), and the scenarios need compiled content this host's build folder lacks.
-- CI run 48243124315 on 7ef36f49: green (linux incl. check, test, scenarios; windows).
+- CI run 48243124315 on 7ef36f49: green (linux incl. check, test, scenarios; windows). After the review's fixes, CI run 48245059551 on af6baf06: green (linux 7m7s, windows 2m43s), the three count assertions included.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
