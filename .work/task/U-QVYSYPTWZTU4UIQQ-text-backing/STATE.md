@@ -45,8 +45,12 @@ Awaiting the owner: judge the backing in the before/after shots (or in play); it
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- criterion 1: 54da9abf: ui_render_configure sets look.window_backing as ImGuiCol_WindowBg; screen_text_begin takes the look and each screen_text_line draws a rectangle of look.line_backing behind itself, line high, half a character past each end; screen_text_mark unchanged (no backing). The after2 shots show every HUD line backed and the windows back at 94%, the HUD lines no longer reading through them (window-ui-shots/changed.png)
+- criterion 2: look.backing_colour [15,15,15], look.window_backing_opacity_percent 94 (Dear ImGui's dark default, as before), look.line_backing_opacity_percent 75 in content/local/ui.libsonnet; the content check bounds each to 0..=100 (core content::ui a_backing_s_opacity_is_a_percentage)
+- criterion 3: ui-test's imgui_text_frame draws through screen_text_line (screen_text is in build.sh's ui_sources), and test_screen_text_backing checks the windows' background is the window backing, the two backings share the colour, a line's backing is laid down first with 4 vertices exactly the line backing (Dear ImGui adds 4 of fringe at no opacity), and the glyphs follow in the text's colour; capi's a_backing_is_its_colour_then_its_opacity_as_a_fraction checks 100, 75 and 0 percent and the colour-then-opacity order. ui-test green locally (496 checks) and in CI 48295965417
+- criterion 4: before from main's CI 48285981621 in /tmp/claude-1001/s/201058435993/scratchpad/U-text-backing/before, after from CI 48295965417 in /tmp/claude-1001/s/201058435993/scratchpad/U-text-backing/after2; pale sky: shots-linux/window-smoke.png, terrain: shots-linux/doll-grounded.png and crowd.png, window: shots-linux/window-ui-shots/changed.png. The owner judges the look
+- criterion 5: CI 48295965417 on d77cbd4d green, linux (check, test, scenarios) and windows
 - first pass, one opacity: 88df7d4a, CI 48289147164 green; its shots in /tmp/claude-1001/s/201058435993/scratchpad/U-text-backing/after showed the HUD lines reading through a 75% window (shots-linux/window-ui-shots/changed.png), which the review's S1 turned into two opacities
-- before: main's CI 48285981621, in /tmp/claude-1001/s/201058435993/scratchpad/U-text-backing/before; pale sky: shots-linux/window-smoke.png, terrain: shots-linux/doll-grounded.png and crowd.png, window: shots-linux/window-ui-shots/changed.png
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -59,10 +63,12 @@ Awaiting the owner: judge the backing in the before/after shots (or in play); it
 - [ ] backlog: the crosshair mark has no backing; if it is lost against pale sky or stone, give it an outline or shadow rather than a box (task/text-backing left it out, a box hides the block aimed at)
 - [ ] backlog: a window's title bar stays opaque (Dear ImGui's TitleBgActive) above its now look-coloured body; whether the title bar takes the backing too is the owner's look call
 - [ ] learning: the client's shots under a viewpoint folder are the offscreen scene alone; the HUD and UI windows are only in the window's own shot (<scenario>.png), which is where text evidence is
-- [ ] perf: a filled, unrounded rectangle (4 vertices, 6 indices) and one more text measure per screen_text line, about 20 lines a frame, on the background draw list; no draw command is added (same list, same atlas texture), and the windows' background was drawn already. No allocation outside the draw heap: the background list's buffers grow in the pool over the first frames, and ui-test's draw-heap floor test now draws its text frames through screen_text_line, backing included. Not measured, as it is noise beside the frame's draw list. Gap: none
+- [ ] perf: a filled, unrounded rectangle, which Dear ImGui anti-aliases (8 vertices: 4 solid, 4 of fringe at no opacity, as ui-test saw) and one more text measure per screen_text line, about 20 lines a frame, on the background draw list; no draw command is added (same list, same atlas texture), and the windows' background was drawn already. No allocation outside the draw heap: the background list's buffers grow in the pool over the first frames, and ui-test's draw-heap floor test now draws its text frames through screen_text_line, backing included. Not measured, as it is noise beside the frame's draw list. Gap: none
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 CI 48289147164 green; before/after shots in the scratchpad's U-text-backing; awaits the owner's look
 - 2026-12-09 the Fable review (no Must): two opacities for one colour, the windows back at 94% (S1); ui-test draws through screen_text_line and asserts the backing (S2); capi's conversion tested (S3); Harvest completed (S4); wording (S5) and nits
+- 2026-12-09 CI 48292219807 and 48293729047 failed ui-test's new backing check: a line's rectangle is anti-aliased, 4 solid vertices and 4 of fringe; d77cbd4d reads the backing by colour, laid down first, and the glyphs after it (ui-test green locally)
+- 2026-12-09 CI 48295965417 green on d77cbd4d; shots in the scratchpad's U-text-backing/after2; awaits the owner's look
