@@ -1,6 +1,7 @@
 # What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, ui-screen.sh), sourced
 # after env.sh: one visit in the windowed client against a local server, judged under D-NBONQOCRU2UWE2FN's gates
-# and reported under the run's stamp. pitch.sh, which judges no frames, shoots its visit with the same frames_shoot.
+# and reported under the run's stamp. pitch.sh, which judges no frames, shoots its visit with the same frames_shoot,
+# and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
@@ -20,8 +21,11 @@
 # A run on a real display measures, so the void rule holds it (budget.sh, B-AHDLGENGYCIIONZC): it
 # waits for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
 # processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a measured
-# run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor ran. A
-# software run measures nothing, so it is stamped and not judged.
+# run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor ran. That
+# verdict comes before anything fails the run, its client's failure and its frames' gates among them,
+# so that a measurement that did not hold reads as void, to be run again, never as a failed workload
+# (frames_judge). A software run measures nothing, so it is stamped and not judged: a stamp the
+# machine left refused fails nothing there.
 
 . "$here/scripts/budget.sh"
 
@@ -157,9 +161,77 @@ frames_run() {
     elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
-    [ "$frames_status" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$frames_status"; }
-    wait "$server_pid"
+    frames_server_end "$frames_status"
+    if [ "$frames_server_status" -ne 0 ]; then
+        echo "the server ended with status $frames_server_status" >&2
+        frames_status=$frames_server_status
+    fi
+    frames_judge "$frames_name" "$frames_stamp" "$frames_status"
+}
 
+# frames_server_end <client status>: ends the run's server (server_pid) before its stamp does, as its
+# CPU time counts in the run's own only once it has ended, and sets frames_server_status. After a
+# client that passed, it waits for the server, and frames_server_status is the server's; a client
+# that failed leaves it waiting on its session, so it is stopped, and frames_server_status is 0, the
+# client's failure being the run's.
+frames_server_end() {
+    frames_server_status=0
+    if [ "$1" -eq 0 ]; then
+        wait "$server_pid" || frames_server_status=$?
+    else
+        kill "$server_pid" 2> /dev/null || true
+        wait "$server_pid" || true
+    fi
+}
+
+# frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,
+# <status> being the one the run would exit with. Its stamp is ended (budget_stamp_end) and its
+# numbers reported under it, and the run is judged void (frames_verdict) before anything fails it:
+# a run whose measurement did not hold is void whatever its client or its frames did. A run that
+# counts then fails as its client or server did, or by the gates on its frames (frames_gates); so
+# does a run that is not judged. A stamp the run itself left unable to end, an instrument failure,
+# fails it at once.
+frames_judge() {
+    budget_stamp_end "$2" $$ "$3" "$frames_client_log" "$render_path"
+    # A window run's own reasons to be void: a window that never opened, or one whose view did not
+    # stay whole, or that closed short of the frames a p99 needs, whatever the client did after. A
+    # window not reported at all is a gate's to fail.
+    frames_void_why=""
+    frames_window=""
+    if [ "$frames_ticks" = window ]; then
+        frames_window=$(grep -m1 '^window: ' "$frames_client_log" || true)
+        case "$frames_window" in
+            "") ;;
+            "window: none"*) frames_void_why="its measured window never opened: ${frames_window#window: none, }" ;;
+            *)
+                case "$frames_window" in
+                    *"; not whole at close"*) frames_void_why="the view was not whole as its measured window closed" ;;
+                esac
+                case "$frames_window" in
+                    *"; short of "*)
+                        frames_void_why="${frames_void_why:+$frames_void_why, and }its measured window closed short of ${frames_window##*; short of }"
+                        ;;
+                esac
+                ;;
+        esac
+    fi
+
+    cat "$2"
+    grep -E '^(display|window|actors): ' "$frames_client_log" || true
+    grep -F -- "$frames_reported
+$frames_reported_on_work" "$frames_client_log" || true
+    echo "server:"
+    grep -v '^listening ' "$run_dir/$1-server.log" || true
+    frames_verdict "$1" "$2" "$frames_void_why"
+    [ "$3" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$3"; }
+    frames_gates
+}
+
+# frames_gates: the gates frames_run's frames must pass once its verdict has not voided it; each that
+# does not fails the run (frames_fail): every line the run reports is there, the GPU timed its frames,
+# and on a real display the frames came as their sync says.
+frames_gates() {
+    [ "$frames_ticks" != window ] || [ -n "$frames_window" ] || frames_fail "the client reported no window"
     frames_wanted_all=$frames_reported
     [ "$frames_ticks" = window ] || frames_wanted_all="$frames_reported
 $frames_reported_on_work"
@@ -213,36 +285,6 @@ $frames_reported_on_work"
             fi
         fi
     fi
-
-    # A window run's own reasons to be void: a window that never opened, or one whose view did not stay
-    # whole, or that closed short of the frames a p99 needs.
-    frames_void_why=""
-    if [ "$frames_ticks" = window ]; then
-        frames_window=$(grep -m1 '^window: ' "$frames_client_log") || frames_fail "the client reported no window"
-        case "$frames_window" in
-            "window: none"*) frames_void_why="its measured window never opened: ${frames_window#window: none, }" ;;
-            *)
-                case "$frames_window" in
-                    *"; not whole at close"*) frames_void_why="the view was not whole as its measured window closed" ;;
-                esac
-                case "$frames_window" in
-                    *"; short of "*)
-                        frames_void_why="${frames_void_why:+$frames_void_why, and }its measured window closed short of ${frames_window##*; short of }"
-                        ;;
-                esac
-                ;;
-        esac
-    fi
-
-    # The numbers are reported only under a complete stamp.
-    "$here/scripts/stamp.sh" end "$frames_stamp" $$ draws "$frames_client_log" "$render_path"
-    cat "$frames_stamp"
-    grep -E '^(display|window|actors): ' "$frames_client_log" || true
-    grep -F -- "$frames_reported
-$frames_reported_on_work" "$frames_client_log"
-    echo "server:"
-    grep -v '^listening ' "$run_dir/$frames_name-server.log"
-    frames_verdict "$frames_name" "$frames_stamp" "$frames_void_why"
 }
 
 # frames_wait <name>: before a drawing run's stamp begins. A run on a real display measures, so it
