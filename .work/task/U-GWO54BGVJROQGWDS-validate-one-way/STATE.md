@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -60,6 +60,7 @@ The lead's steps: the Harvest record edits in the merge to main, MORK_API_VERSIO
 - The C API: `MorkConfig::validate` (`capi/src/state.rs`), thread ranges through the now public `within`, called once in `footprint` with one `map_err`; `server/src/server.rs#start` three `map_err(refused)?` lines; `core/src/session.rs` reads `validate().is_ok()` and `validate_against_blocks(table).is_ok()`.
 - Messages: the pump's, the easing's and the shape's methods name their own fields and the callers add `pump.`, `world.remote_easing.`, `shape.`, so the pump's and the shape's read as before; the player texts', the keys', the file names', the UI script's, the doll kinds' and the eye height's are unchanged.
 - CI on a5fb8b4 (the re-check's fixes, merged with origin/main at e56d85e): https://github.com/roobie/mork/actions/runs/48188875129 green, linux 9m44s, windows 2m46s. Before: CI on 9ee0338 (the review's fixes, merged with origin/main at a334563): https://github.com/roobie/mork/actions/runs/48186670688 green, linux 9m36s, windows 2m30s. Earlier: https://github.com/roobie/mork/actions/runs/48182619282 green (linux, windows) before the review's fixes.
+- Merged to main: merge/validate-one-way CI 48191291404 green (linux, windows); MORK_API_VERSION 22.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -83,3 +84,4 @@ The lead's steps: the Harvest record edits in the merge to main, MORK_API_VERSIO
 - 2026-12-09 CI run 48186670688 green on 9ee0338: linux 9m36s, windows 2m30s
 - 2026-12-09 the Fable re-check's fixes: ExtentContent::validate, between and within public for MorkConfig::validate
 - 2026-12-09 CI run 48188875129 green on a5fb8b4: linux 9m44s, windows 2m46s
+- 2026-12-09 phase execute → finalize
