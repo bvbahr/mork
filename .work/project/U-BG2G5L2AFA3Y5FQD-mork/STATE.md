@@ -187,3 +187,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: quiet-before-lock merged and closed; merge 3 of 3 since review 13 (at 716cdd2), so review 14 is due. The judged suite is now mise run test --measured, run bare.
 - 2026-12-09 drive: player-folder merged and closed; merge 1 of 3 since review 14 (at 73f370a)
 - 2026-12-09 drive: xwayland-composited merged and closed; merge 2 of 3 since review 14. rob1's root filled (87G of stale build outputs); the lead removed those of deleted checkouts not listed by any clone (24G freed)
+- 2026-12-09 drive: validation-shape merged and closed; merge 3 of 3 since review 14 (at 73f370a); review 15 due once review 14 is applied
