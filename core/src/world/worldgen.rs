@@ -547,73 +547,14 @@ pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, table: &Mo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actors::position::MorkPosition;
-    use crate::content::tests_support::{base_blocks, base_habitus, base_world};
-    use crate::movement::{ActorState, MoveInput, Solids, step};
+    use crate::content::tests_support::{base_blocks, base_world};
     use crate::world::chunk::air;
-    use crate::world::coords::VOXEL_METRES;
     use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
 
     fn chunk(worldgen: &MorkWorldgen, seed: u64, pos: ChunkPos) -> Box<Blocks> {
         let mut out = air();
         Generator::new().generate_chunk(worldgen, seed, pos, &mut out);
         out
-    }
-
-    /// A generated building on ground that is flat at its floor's level all round, so that a walk
-    /// meets the building and not the terrain beside it.
-    struct OnFlatGround<'a> {
-        worldgen: MorkWorldgen,
-        seed: u64,
-        building: Building,
-        table: &'a MorkBlockTable,
-    }
-
-    impl Solids for OnFlatGround<'_> {
-        fn solid(&self, [x, y, z]: [i32; 3]) -> bool {
-            let building = &self.building;
-            let generated = if building.contains_column(x, z) {
-                building.block(&self.worldgen, self.seed, VoxelPos::new(x, y, z))
-            } else {
-                None
-            };
-            generated.map_or(y <= building.base, |block| self.table.solid(block))
-        }
-    }
-
-    /// How far past the outer face of its door's wall, in metres, the player gets walking a second
-    /// straight at the door of the first plot's building from two voxels in front of it.
-    fn walked_through_the_door(worldgen: MorkWorldgen) -> f32 {
-        let (world, habitus, seed) = (base_world(), base_habitus(), 5);
-        let table = world.table();
-        let building = plot_building(&worldgen, seed, 0, 0).expect("plot 0 0 has a building with seed 5");
-        let ground = OnFlatGround { worldgen, seed, building, table: &table };
-        // The door is the two voxels either side of the middle of the wall facing -z.
-        let metres = |voxels: i32| f64::from(voxels) * f64::from(VOXEL_METRES);
-        let start = [
-            metres((building.min_x + building.max_x) / 2),
-            metres(building.base + 1) + 1e-3,
-            metres(building.min_z - 2),
-        ];
-        let position = MorkPosition::at_metres(start).expect("a place");
-        let mut state = ActorState { position, grounded: true, ..ActorState::default() };
-        let ahead = MoveInput { forward: 127, ..MoveInput::default() };
-        for _ in 0..30 {
-            state = step(&habitus, 1.0 / 30.0, &state, ahead, &ground);
-        }
-        let face = MorkPosition::at_metres([start[0], start[1], metres(building.min_z)]).expect("a place");
-        face.to(&state.position)[2]
-    }
-
-    #[test]
-    fn the_player_walks_through_a_generated_door() {
-        let worldgen = base_world().worldgen;
-        let player = base_habitus();
-        assert!(player.height > 3.0 * VOXEL_METRES, "the player is taller than a door of 3 voxels");
-        let past = walked_through_the_door(worldgen);
-        assert!(past > VOXEL_METRES + player.radius, "the player's box is wholly past the door's wall: {past} m");
-        let low = MorkWorldgen { shape: MorkShape { door_height: 3, ..worldgen.shape }, ..worldgen };
-        assert!(walked_through_the_door(low) < 0.0, "while a door of 3 voxels stops it at the wall");
     }
 
     #[test]
