@@ -21,6 +21,7 @@
 #include "mork_core.h"
 #include "platform.h"
 #include "report.h"
+#include "screen_text.h"
 #include "shot.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
@@ -31,14 +32,9 @@
 #include "visit.h"
 #include "walk.h"
 #include "world_target.h"
-/* After sokol_gfx.h, which it builds on. */
-#include "sokol_debugtext.h"
 
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
 constexpr int FRAMES_AFTER_DONE = 5;
-constexpr float TEXT_SCALE = 0.67f;
-/* The edge of a character of the text, in the units of its canvas. */
-constexpr float GLYPH = 8.0f;
 constexpr size_t SHOT_PATH_CAPACITY = 1024;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
@@ -122,7 +118,6 @@ static void init(void)
     /* What the window and its graphics context took, apart from the rest of the first frame. */
     report_launch_mark("launch-to-init");
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
-    sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
     gpu_report();
     gpu_timer_init();
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
@@ -164,28 +159,33 @@ static void init(void)
                &app.settings, true);
 }
 
+/* The visit's state and log over the world, in the frame ui_window_update began. */
 static void draw_text(const MorkView *view)
 {
-    sdtx_canvas(sapp_widthf() * TEXT_SCALE, sapp_heightf() * TEXT_SCALE);
-    sdtx_origin(1.0f, 1.0f);
-    sdtx_color3b(255, 255, 255);
-    sdtx_printf("mork: C + sokol client, Rust core over QUIC\n\n");
-    sdtx_printf("connection : %s\n", state_name(view->state));
-    sdtx_printf("server     : %s, %" PRIu32 " ticks a second\n", app.options.address, view->server_tick_hz);
-    sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
-    sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
-                view->world.chunks_wanted);
-    sdtx_printf("terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages\n", app.terrain.drawn_count,
-                view->workers.out_of_pages);
-    sdtx_printf("actors     : %" PRIu32 "\n", app.actors.crowd.count);
-    sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
-                view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
+    static const float COMPLETE[3] = { 110 / 255.0f, 230 / 255.0f, 110 / 255.0f };
+    static const float FAILED[3] = { 240 / 255.0f, 90 / 255.0f, 90 / 255.0f };
+    ScreenText text = screen_text_begin();
+    screen_text_line(&text, "mork: C + sokol client, Rust core over QUIC");
+    screen_text_gap(&text);
+    screen_text_line(&text, "connection : %s", state_name(view->state));
+    screen_text_line(&text, "server     : %s, %" PRIu32 " ticks a second", app.options.address, view->server_tick_hz);
+    screen_text_line(&text, "ticks      : %" PRIu64 " heard, up to %" PRIu64, view->ticks_received,
+                     view->last_server_tick);
+    screen_text_line(&text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
+                     view->world.chunks_wanted);
+    screen_text_line(&text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
+                     app.terrain.drawn_count, view->workers.out_of_pages);
+    screen_text_line(&text, "actors     : %" PRIu32, app.actors.crowd.count);
+    screen_text_line(&text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
+                     view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
+    screen_text_gap(&text);
     for (int i = 0; visit_log_line(&app.visit, i) != nullptr; i++) {
-        sdtx_printf("%s\n", visit_log_line(&app.visit, i));
+        screen_text_line(&text, "%s", visit_log_line(&app.visit, i));
     }
     if (visit_done(&app.visit)) {
-        sdtx_color3b(app.visit.ok ? 110 : 240, app.visit.ok ? 230 : 90, app.visit.ok ? 110 : 90);
-        sdtx_printf("\nvisit %s\n", app.visit.ok ? "complete" : "FAILED");
+        screen_text_gap(&text);
+        screen_text_colour(&text, app.visit.ok ? COMPLETE : FAILED);
+        screen_text_line(&text, "visit %s", app.visit.ok ? "complete" : "FAILED");
     }
 }
 
@@ -198,11 +198,7 @@ static bool playing(const MorkView *view)
 /* The mark at the middle of the picture, where the eyes aim: bright while a block is in reach. */
 static void draw_crosshair(void)
 {
-    sdtx_origin(0.0f, 0.0f);
-    sdtx_pos(sapp_widthf() * TEXT_SCALE / GLYPH / 2 - 0.5f, sapp_heightf() * TEXT_SCALE / GLYPH / 2 - 0.5f);
-    const float *colour = app.dig.aim.hits ? app.settings.view.crosshair_aimed : app.settings.view.crosshair_unaimed;
-    sdtx_color3f(colour[0], colour[1], colour[2]);
-    sdtx_putc('+');
+    screen_text_mark("+", app.dig.aim.hits ? app.settings.view.crosshair_aimed : app.settings.view.crosshair_unaimed);
 }
 
 /* The camera in the player's eyes once the player has taken the keys, which keep it there; until
@@ -466,6 +462,7 @@ static void not_started_frame(void)
     if (ui_window_update(&app.ui, nullptr, nullptr) == UI_INTENT_QUIT) {
         act(UI_INTENT_QUIT);
     }
+    ui_window_flush(&app.ui);
     const float *letterbox = app.settings.view.letterbox_colour;
     sg_begin_pass(&(sg_pass){
         .action.colors[0] = { .load_action = SG_LOADACTION_CLEAR,
@@ -558,6 +555,11 @@ static void frame(void)
     if (app.world) {
         draw_world();
     }
+    draw_text(view);
+    if (app.walking && playing(view)) {
+        draw_crosshair();
+    }
+    ui_window_flush(&app.ui);
     sg_begin_pass(&(sg_pass){
         .action.colors[0].load_action = SG_LOADACTION_LOAD,
         .swapchain = sglue_swapchain(),
@@ -566,11 +568,6 @@ static void frame(void)
     if (app.world) {
         world_target_blit(&app.target, sapp_width(), sapp_height());
     }
-    draw_text(view);
-    if (app.walking && playing(view)) {
-        draw_crosshair();
-    }
-    sdtx_draw();
     ui_window_draw(&app.ui);
     sg_end_pass();
     cpu_scope_end(core, MorkTiming_Draw, draw);
@@ -601,7 +598,6 @@ static void cleanup(void)
     }
     ui_window_close(&app.ui);
     terrain_shutdown(&app.terrain);
-    sdtx_shutdown();
     sg_shutdown();
     /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. */
     if (not_started || (app.options.shot_path != nullptr && failed) || app.shot_failed) {

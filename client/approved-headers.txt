@@ -3,6 +3,7 @@
 # report and its timer queries, and the terrain's storage blocks need.
 # Anything else gets added here on purpose, in review.
 errno.h
+float.h
 inttypes.h
 math.h
 stdarg.h

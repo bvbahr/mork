@@ -5,15 +5,15 @@
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless) and `ui-test` in every variant, `client-window` (sokol) except
-# under asan, and the server's `world-test` under linux. The build also records the code it was
-# made from beside the client and the server, which the stamps of the runs name (stamp.sh); a build
-# that does not finish leaves none.
+# under asan, and the server's `world-test` under linux; beside them, the licence of the font the
+# client draws its text in. The build also records the code it was made from beside the client and
+# the server, which the stamps of the runs name (stamp.sh); a build that does not finish leaves none.
 set -eu
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 
 headless_sources="platform crash_log launch visit report headless_main"
-window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
+window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window screen_text"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
 build_window=yes
@@ -127,6 +127,14 @@ $("$here/scripts/vendor.sh" "$dir/vendor/imgui" "$(pin dcimgui)" \
     "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
     "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
 $("$here/scripts/vendor.sh" "$dir/vendor/tlsf" "$(pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
+# The client's one font, which every binary that draws text carries: Dear ImGui reads it in place.
+font=$deps_dir/intel-one-mono/fonts/intel-one-mono-ttf
+"$here/scripts/embed.sh" "$font/IntelOneMono-Regular.ttf" ui_font_ttf "$out/embed/ui_font.c"
+# shellcheck disable=SC2086
+vendor_objects="$vendor_objects
+$("$here/scripts/vendor.sh" "$dir/vendor/font" "$(pin intel-one-mono)" "$cc -std=c23 -w $opt" "$out/embed/ui_font.c")"
+# Its licence asks to travel with it: beside the binaries that carry it.
+cp "$font/OFL.txt" "$dir/IntelOneMono-OFL.txt"
 # Third-party headers are system headers to the strict warnings.
 ui_includes="-isystem $luau/VM/include -isystem $luau/Compiler/include -isystem $dcimgui/src -isystem $tlsf"
 

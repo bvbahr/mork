@@ -1,19 +1,38 @@
 #include "ui_render.h"
 
+#include <float.h>
 #include <stdio.h>
 
 #include "cimgui.h"
+#include "ui_font.h"
 
 void ui_render_allocate_from(UiPool *pool)
 {
     igSetAllocatorFunctions(ui_pool_imgui_alloc, ui_pool_imgui_free, pool);
 }
 
-void ui_render_configure(void)
+bool ui_render_configure(const MorkUiLook *look)
 {
     ImGuiIO *io = igGetIO();
     io->IniFilename = nullptr;
     io->LogFilename = nullptr;
+    /* ImFontConfig's defaults, which its C++ constructor sets. The font is read in place, never
+       copied into the draw heap nor freed, as it lives in the binary: Dear ImGui takes it through a
+       pointer it does not write through. Its size is the text's for every frame. */
+    ImFontConfig config = {
+        .FontDataOwnedByAtlas = false,
+        .GlyphMaxAdvanceX = FLT_MAX,
+        .RasterizerMultiply = 1.0f,
+        .RasterizerDensity = 1.0f,
+        .ExtraSizeScale = 1.0f,
+    };
+    io->FontDefault = ImFontAtlas_AddFontFromMemoryTTF(io->Fonts, (void *)ui_font_ttf, (int)ui_font_ttf_bytes,
+                                                       look->text, &config, nullptr);
+    if (io->FontDefault == nullptr) {
+        fprintf(stderr, "ui: the client's font does not load\n");
+        return false;
+    }
+    return true;
 }
 
 typedef struct Pass {

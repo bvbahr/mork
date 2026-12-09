@@ -34,6 +34,7 @@ void ui_pool_reset(UiPool *pool)
     unsigned char *unowned = pool->region + tlsf_size();
     POISON(unowned, pool->bytes - tlsf_size());
     pool->live = 0;
+    pool->peak = 0;
 }
 
 void *ui_pool_alloc(UiPool *pool, size_t bytes)
@@ -46,6 +47,7 @@ void *ui_pool_alloc(UiPool *pool, size_t bytes)
     size_t usable = tlsf_block_size(allocation);
     UNPOISON(allocation, usable);
     pool->live += usable;
+    pool->peak = pool->live > pool->peak ? pool->live : pool->peak;
     return allocation;
 }
 
@@ -88,6 +90,11 @@ void *ui_pool_realloc(UiPool *pool, void *old, size_t bytes)
 size_t ui_pool_live(const UiPool *pool)
 {
     return pool->live;
+}
+
+size_t ui_pool_peak(const UiPool *pool)
+{
+    return pool->peak;
 }
 
 /* A failed allocation makes Luau raise its out-of-memory error and keep its state, so a script that fills

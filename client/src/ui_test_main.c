@@ -453,22 +453,55 @@ static void test_types(const char *content_dir)
 /* --- Dear ImGui, drawing to nothing ---------------------------------------------------------- */
 
 static UiPool draw_pool;
+static void *draw_heap;
 
-static bool imgui_open(void)
+/* A context drawing in a draw heap of `heap_bytes`, its text `text_px` high. */
+static bool imgui_open(size_t heap_bytes, float text_px)
 {
-    void *heap = block_alloc(base.draw_heap_bytes, 64);
-    if (!check(heap != nullptr && ui_pool_init(&draw_pool, heap, base.draw_heap_bytes), "a draw heap")) {
+    draw_heap = block_alloc(heap_bytes, 64);
+    if (!check(draw_heap != nullptr && ui_pool_init(&draw_pool, draw_heap, heap_bytes), "a draw heap")) {
         return false;
     }
     ui_render_allocate_from(&draw_pool);
     igCreateContext(nullptr);
-    ui_render_configure();
+    MorkUiLook look = base.look;
+    look.text = text_px;
+    if (!check(ui_render_configure(&look), "the client's font loads at %.0f px", (double)text_px)) {
+        return false;
+    }
     ImGuiIO *io = igGetIO();
     io->DisplaySize = (ImVec2){ SCREEN_WIDTH, SCREEN_HEIGHT };
     io->DeltaTime = 1.0f / 60.0f;
-    /* As if a renderer took the font's textures as they are made, so none is needed. */
+    /* The font's textures are taken as a renderer takes them (imgui_take_textures). */
     io->BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     return true;
+}
+
+static void imgui_close(void)
+{
+    igDestroyContext(nullptr);
+    block_free(draw_heap);
+    draw_heap = nullptr;
+}
+
+/* What sokol_imgui does with the font's textures after a frame, with no GPU: each made or updated
+   is taken, and each Dear ImGui no longer uses is let go, so that the draw heap holds what it
+   holds in the client. */
+static void imgui_take_textures(void)
+{
+    ImVector_ImTextureDataPtr *textures = &igGetPlatformIO()->Textures;
+    for (int i = 0; i < textures->Size; i++) {
+        ImTextureData *texture = textures->Data[i];
+        if (texture->Status == ImTextureStatus_WantCreate) {
+            ImTextureData_SetTexID(texture, (ImTextureID)(i + 1));
+            ImTextureData_SetStatus(texture, ImTextureStatus_OK);
+        } else if (texture->Status == ImTextureStatus_WantUpdates) {
+            ImTextureData_SetStatus(texture, ImTextureStatus_OK);
+        } else if (texture->Status == ImTextureStatus_WantDestroy && texture->UnusedFrames > 0) {
+            ImTextureData_SetTexID(texture, ImTextureID_Invalid);
+            ImTextureData_SetStatus(texture, ImTextureStatus_Destroyed);
+        }
+    }
 }
 
 static UiRendered imgui_frame(const UiHostView *view)
@@ -476,6 +509,7 @@ static UiRendered imgui_frame(const UiHostView *view)
     igNewFrame();
     UiRendered rendered = ui_render(view, &base.look);
     igRender();
+    imgui_take_textures();
     return rendered;
 }
 
@@ -862,6 +896,21 @@ static void test_no_allocation_after_start(void)
 #endif
 }
 
+/* The draw heap's floor holds the base mod's screens at the largest text: content can then ask for
+   no less memory than the font at any size it allows needs. A floor too small fills the heap,
+   which aborts (ui_pool_imgui_alloc). */
+static void test_draw_heap_floor(void)
+{
+    imgui_close();
+    size_t floor = (size_t)MORK_UI_MIN_DRAW_HEAP_KIB << 10;
+    if (!imgui_open(floor, (float)MORK_UI_MAX_TEXT_PX)) {
+        return;
+    }
+    test_base_mod();
+    printf("draw heap at its floor: %zu KiB of %zu at most, the text %u px\n", ui_pool_peak(&draw_pool) >> 10,
+           floor >> 10, (unsigned)MORK_UI_MAX_TEXT_PX);
+}
+
 int main(int argc, char **argv)
 {
     if (!utf8_arguments(&argc, &argv)) {
@@ -879,7 +928,7 @@ int main(int argc, char **argv)
         return 1;
     }
     rig_heap = block_alloc(base.script_heap_bytes, 64);
-    if (rig_heap == nullptr || !imgui_open()) {
+    if (rig_heap == nullptr || !imgui_open(base.draw_heap_bytes, base.look.text)) {
         fprintf(stderr, "ui-test: no memory for the tests' heaps\n");
         return 1;
     }
@@ -892,6 +941,7 @@ int main(int argc, char **argv)
         run_case(argv[i]);
     }
     test_no_allocation_after_start();
+    test_draw_heap_floor();
     printf("ui-test: %d checks, %d failed, %d cases, %llu ms\n", checks, failures, argc - 3,
            (unsigned long long)(now_ms() - start));
     return failures == 0 ? 0 : 1;

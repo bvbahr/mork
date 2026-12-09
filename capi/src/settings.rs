@@ -43,12 +43,18 @@ pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
+/// The least memory the UI may be drawn in, and the largest text it may be drawn at, which ui-test
+/// holds the one to the other with.
+pub const MORK_UI_MIN_DRAW_HEAP_KIB: u32 = 4096;
+pub const MORK_UI_MAX_TEXT_PX: u32 = 48;
 /// `MorkSettings::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
 /// `MORK_MAX_ACTOR_KINDS`; no assertion holds it there, as clippy refuses one that cannot fail.
 pub const MORK_ACTOR_KIND_MIXED: u32 = u32::MAX;
 
 const _: () = {
     assert!(MORK_UI_MAX_WINDOW_FRAMES == mork_core::content::MAX_UI_WINDOW_FRAMES);
+    assert!(MORK_UI_MIN_DRAW_HEAP_KIB == mork_core::content::MIN_UI_DRAW_HEAP_KIB);
+    assert!(MORK_UI_MAX_TEXT_PX == mork_core::content::MAX_UI_TEXT_PX);
     assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
@@ -365,11 +371,13 @@ pub struct MorkUiSettings {
     pub look: MorkUiLook,
 }
 
-/// What the client draws around the script's drawing (`content::UiLookContent`), in pixels, its
-/// colour sRGB from 0 to 1.
+/// How the client draws text, and what it draws around the script's drawing
+/// (`content::UiLookContent`), in pixels, its colour sRGB from 0 to 1.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkUiLook {
+    /// The height of every text the client draws.
+    pub text: f32,
     pub first_window: f32,
     pub window_cascade: f32,
     pub error_margin: f32,
@@ -383,6 +391,7 @@ impl MorkUiLook {
     fn from_content(content: &UiLookContent) -> Self {
         let px = |px: u32| px as f32;
         Self {
+            text: px(content.text_px),
             first_window: px(content.first_window_px),
             window_cascade: px(content.window_cascade_px),
             error_margin: px(content.error_margin_px),
