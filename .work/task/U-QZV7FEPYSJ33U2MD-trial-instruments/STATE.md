@@ -43,3 +43,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 Opened by the lead in 70ad155, whose Work: trailer carries new's whole output line by mistake; this commit carries the correct one.
