@@ -69,6 +69,7 @@ Lead's review of the reworked rule (Fable review M1-M3, S1-S4, N1-N2); CI below.
   without a record yet. 11, not the 14 or more expected: the 14 folders the first dry run listed had been removed from
   MORK_BUILD in between (not by this unit). This worktree's own folder, recorded, is live and unlisted.
 - Superseded: the first rule (dead when no known clone's worktree list names it), CI run 48240515435 on 65c479c1, green.
+- CI run 48242878309 on f38095b3 (the reworked rule, origin/main merged): green (linux check and test, windows)
 
 ## Harvest
 - [ ] backlog: B-TTBUOXWQ435L7A4S's Notes: Remove store keys no pin names, <key>.XXXXXX folders a killed build left in the store, and, in the checkouts' folders that remain, the deps, <variant>/vendor and luau-analyze folders that O2 orphaned. Folders of checkouts that are gone are prune-builds' (scripts/prune-builds.sh).
