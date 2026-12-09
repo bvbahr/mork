@@ -227,3 +227,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: batch49 (CI 48286325013) merged mesh-p50 (closed) and harness-step1 (harvest in progress); merge 3 of 3 since review 21, whose pi run is being redone
 - 2026-12-09 drive: overarching review 21 (a7b3c678..52aff48c) done: review-overarching-2026-12-09p.md; B-N5VB, B-4TXX, B-5HU4 recorded, B-2WDR fixed. batch49 came after its range, so it is merge 1 of 3 since the review at 52aff48c (the earlier 3-of-3 line miscounted)
 - 2026-12-09 drive: batch50 (CI 48294704461) merged tick-paced (harvest in progress) and owner/decline-text; merge 2 of 3 since the review at 52aff48c
+- 2026-12-09 drive: merged task/one-load (slice 5c step 1, CI 48327879886) and its Harvest; closed. merge 3 of 3 since the review at 52aff48c: overarching review 22 due
