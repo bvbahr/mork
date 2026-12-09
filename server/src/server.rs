@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{HabitusTable, ServerContent};
+use mork_core::content::{MorkHabitusTable, ServerContent};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
@@ -43,7 +43,7 @@ pub struct ServerOptions {
     pub worldgen: MorkWorldgen,
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
-    pub habitus_table: HabitusTable,
+    pub habitus_table: MorkHabitusTable,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.

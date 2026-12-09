@@ -36,9 +36,9 @@ pub const MORK_FLOATS_PER_BONE: u32 = 12;
 /// The longest wind-up an attack may be given, in seconds.
 pub const MORK_MAX_WINDUP_SECONDS: f32 = 10.0;
 /// The most actor kinds content may name, which a renderer sizes its per-kind state by.
-pub const MORK_MAX_ACTOR_KINDS: u32 = 64;
+pub const MORK_MAX_ACTOR_KINDS: usize = 64;
 const _: () = assert!(MORK_FLOATS_PER_BONE == mork_core::actors::table::MORK_FLOATS_PER_BONE);
-const _: () = assert!(MORK_MAX_ACTOR_KINDS as usize == mork_core::content::MAX_ACTOR_KINDS);
+const _: () = assert!(MORK_MAX_ACTOR_KINDS == mork_core::content::MORK_MAX_ACTOR_KINDS);
 #[allow(clippy::float_cmp)] // the same literal, restated
 const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
 

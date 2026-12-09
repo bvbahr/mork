@@ -1,5 +1,5 @@
 use super::*;
-use crate::content::MAX_ACTOR_KINDS;
+use crate::content::MORK_MAX_ACTOR_KINDS;
 use crate::content::shared::parse_alone;
 use serde_json::json;
 
@@ -78,9 +78,9 @@ fn the_doll_kinds_are_counted_to_the_actor_kinds() {
         parse_alone::<DollsContent>(&json!({"kinds": kinds}).to_string()).map(|_| ())
     };
     assert!(counted(0).is_ok(), "no actor kind need be drawn as a doll");
-    assert!(counted(MAX_ACTOR_KINDS).is_ok(), "every actor kind may be drawn as a doll");
-    let past = MAX_ACTOR_KINDS + 1;
-    assert_eq!(counted(past), Err(format!("kinds {past} is outside 0..={MAX_ACTOR_KINDS}")));
+    assert!(counted(MORK_MAX_ACTOR_KINDS).is_ok(), "every actor kind may be drawn as a doll");
+    let past = MORK_MAX_ACTOR_KINDS + 1;
+    assert_eq!(counted(past), Err(format!("kinds {past} is outside 0..={MORK_MAX_ACTOR_KINDS}")));
 }
 
 #[test]

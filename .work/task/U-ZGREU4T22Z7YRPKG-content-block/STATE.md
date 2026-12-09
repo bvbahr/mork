@@ -15,14 +15,27 @@ success_criteria:
 # task/content-block
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Step 3 of slice/cache (PLAN.md; DESIGN.md part 3): the content block holds everything the client's loaded content
+becomes, not only the actor kinds, so `MorkConfig` and `MorkSettings` carry no peer-shared content and the held
+identity is the one the client judges a server by.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the held content record (`MorkContent`: identity, palette, block colours, worldgen, the habitus table, the build
+block and the crowd's kind) placed in the content block with the kinds; `mork_core_content`; the footprint judged
+against `client.json`'s budget; the out `MorkDecline` of footprint and load, with the two declines it names
+(`AssetPackMissing`, `ContentUnusable`) appended; a null asset folder; `MorkConfig`'s and `MorkSettings`' fields
+going; the net task judging the announcement against the held identity; the C client loading its block from
+`--content` at start and reading the content from it.
+Out: the cache (task 4), the fetch, `ContentMismatch`, the retired declines and `mork_core_decline_join` (task 5); the
+records' amendments (Harvest, for the lead).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- A block is sized by the code that fills it (L-26YTUI47V4LIT7B4): footprint and load run one placing, measured and
+  filled, and a load leaves no net heap (D-VJ4AJBXXRDPTBKNA).
+- The C client never parses content (PILLARS); it reads the held record through `mork_core_content`, borrowed until
+  the content is released.
+- `MorkDecline`'s codes are the wire's (`capi/src/state.rs`), so the two declines the content load names are appended
+  to `protocol::Decline`, with their words in `declines.json`; no peer sends them before task 5.
 
 
 ## Next
@@ -43,3 +56,5 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 the habitus table crosses the C API (`MorkHabitusTable`, `MORK_MAX_ACTOR_KINDS` in the core, as
+  `MORK_BLOCK_KINDS` is)

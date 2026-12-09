@@ -6,7 +6,7 @@ use super::{
     MAX_LOWER_BODY_YAW_LIMIT_DEGREES, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap, RoleMapFields,
 };
 use crate::content::{
-    ActorsContent, Content, MAX_ACTOR_KINDS, SharedFile, at_least, between, validate_entry_key, within,
+    ActorsContent, Content, MORK_MAX_ACTOR_KINDS, SharedFile, at_least, between, validate_entry_key, within,
 };
 
 impl PitchContent {
@@ -49,7 +49,7 @@ impl Content for DollsContent {
     type Kind = SharedFile;
 
     fn validate(&self) -> Result<(), String> {
-        between("kinds", self.kinds.len(), 0, MAX_ACTOR_KINDS)?;
+        between("kinds", self.kinds.len(), 0, MORK_MAX_ACTOR_KINDS)?;
         for (key, doll) in &self.kinds {
             validate_entry_key("doll kind", key)?;
             doll.validate().map_err(|why| format!("doll kind {key}: {why}"))?;
