@@ -28,7 +28,7 @@ owner's play before the slice deepens.
 |---|---|---|
 | The sim's tick: numbered wall-clock periods since the sim began, skipped periods numbered too | `server/src/sim.rs#Clock` (sim.rs:43–81) | Game time can be a function of the tick number alone. Nothing reads it as time of day. |
 | The tick on the wire | `protocol::Message::Welcome { tick_hz, tick }`, `ActorsHeader::tick`, `Message::Tick` | Every client knows the server's tick rate and hears its ticks; `MorkView::last_server_tick` is the highest heard (capi/src/state.rs:489–490). |
-| The client's clock | `client/src/walk.c:54` | The client stamps an input for `last_server_tick + 1`: it has no clock of its own, only the ticks it heard. |
+| The client's clock | `client/src/walk.c:54` | The client stamps an input for `last_server_tick + 1`, the highest `Tick` datagram heard: it has no clock of its own, and the `Tick`s travel apart from the actors frames (core/src/net/client.rs:357–369). |
 | The light model: sky and block light, 0..=15 a channel, falling one per open voxel | `core/src/world/light.rs#LightVolume` | Lights one chunk's neighbourhood in a mesh job; a chunk not held is what its column tops make it (light.rs:121–142); light is never stored or sent (D-X64KZJS6PXJEYSZI). |
 | Perception's arithmetic | `core/src/world/light.rs#perceived` (light.rs:36) | Already takes a sky level: sky scaled by it, rounded down, the brighter channel. Nothing calls it with anything but full sky. |
 | The sky's level and colour | `content/local/view.libsonnet` `sky.level`, `sky.colour` (`ViewContent`, local) | A constant, and local: each client may set its own sky level, so a client can draw darker than the sim (see Records). |
@@ -140,27 +140,32 @@ tick number and a stopped sim numbers no periods. `Message::Welcome` gains `game
 of more than 2⁶⁴ game milliseconds is refused at load). The sim does not use the sky this slice: perception is slice
 12's, and calls `day::sky` of its clock's tick then.
 
-**The client's clock: the replica's tick.** The client's core has one notion of now, the tick its replica is as of:
-`last_server_tick`, the highest tick it has heard (state.rs:489–490), which its inputs are stamped from
-(walk.c:54), its actors are told as of, and its chunks follow. `MorkView` gains `sky: MorkSky { day, ms_of_day,
-level_thousandths, sky_colour[3], light_colour[3] }`, the sky of that tick, computed each pump. The contract:
+**The client's clock: the newest tick heard.** Three messages carry a server tick: the `Welcome` (its `tick`), each
+`Tick` datagram (`Shared::record_tick`, core/src/shared.rs:257–259, kept as a maximum, shared.rs:213–215) and each
+`Actors` datagram (its header's `tick`, core/src/net/client.rs:357–360). The two datagrams travel apart and either
+may be lost alone, and chunks and column heights come on the control stream with no tick at all
+(protocol.rs:1–20). The core's clock is `clock_tick = max(Welcome.tick, the highest Tick heard, the highest Actors
+tick applied)`, kept on the API thread, reset when a session starts and set from the `Welcome` before any datagram
+is read. `MorkView` gains `clock_tick` and `sky: MorkSky { day, ms_of_day, level_thousandths, sky_colour[3],
+light_colour[3] }`, the sky of `clock_tick`, computed each pump. The input stamp (walk.c:54) moves to `clock_tick`
+too, so the client has one now. The contract:
 
-- **What the picture's sky is.** The sky of the replica's tick, exactly: no extrapolation and no window. The
-  never-darker promise relates the picture to the sim's light model over the state the client holds (Part 5), and
-  the sky is part of that state, as the chunks and the actors are.
-- **Loss and reordering.** `last_server_tick` is a maximum: a lost `Tick` is skipped over by the next heard, a late
-  one changes nothing, so the sky never steps back.
-- **Staleness.** While nothing is heard (a stall, a burst of loss, a pump held up), the sky stays at the last heard
-  tick, as the actors stop after `carry_ms` and the chunks stay as last built: the whole replica is stale together,
-  not the sky alone. It is bounded by the connection itself: a silent server ends the session at the transport's
-  idle timeout, QUIC's, which the server's `idle_timeout_ms` sets (10 s in the local set,
-  core/src/content/server.rs:254–256), and the view reports the session's end as a failure.
+- **What the picture's sky is.** The sky of `clock_tick`, exactly: no extrapolation and no window.
+- **Loss and reordering.** `clock_tick` is a maximum over both datagrams: losing only `Tick`s, the sky follows the
+  actors frames, and losing only actors frames, it follows the `Tick`s; a late datagram changes nothing, so the sky
+  never steps back.
+- **Staleness.** The sky is as fresh as the newest of the two datagrams, no fresher. When both are lost or held up
+  (a burst of loss, a stalled server, a pump held up), the sky stays at the last heard tick, as the remote actors do
+  (they stop after `carry_ms`), while chunks may still arrive on the control stream: the terrain can be newer than
+  the sky. Nothing in the transport bounds this: a connection whose streams are acknowledged does not idle out
+  while its datagrams are lost. The view says how stale the clock is (`clock_tick` beside `ticks_received` and the
+  link's loss in `MorkView::link`), so the HUD and the log can tell it. What it costs: at the recommended factor the
+  sky's level changes by one in about 80 real seconds at the steepest (dusk), so a second without a tick-carrying
+  datagram moves the picture by about a hundredth of a level.
 - **Why not the server's now.** A client cannot know the server's current tick; the input lead
   (`Welcome::input_lead_ticks`) bounds how far ahead an input may be stamped (protocol.rs:302–303), not how late a
-  tick may arrive, so it promises nothing about the sky. What a lagging client gets wrong is when, not how: it is
-  behind on every subject alike. At the recommended factor the sky's level changes by one in about 80 real seconds
-  at the steepest (dusk), so ordinary latency moves the picture by thousandths of a level; perception (slice 12)
-  judges the server's state at the server's tick, which a lagging client is behind on in every respect.
+  tick may arrive, so it promises nothing about the sky; and extrapolating by wall time would draw a sky ahead of
+  every subject the client holds. Perception (slice 12) judges the server's state at the server's tick.
 - **Before a welcome**, `sky` is the day's start, so a loading screen draws what the world will look like.
 
 **The C client.** The terrain's and actors' uniforms, the fog colour and the backdrop's clear colour come from
@@ -179,7 +184,7 @@ caves by day too). Level 0 has no light by definition, so the 0 is a limit of th
 
 - `kinds`: a keyed map, `<content pack>:<name>` to `{ light: null | { shape, level, colour, cone } }`. `shape` is
   `point` or `cone`; `level` is 1..=`MAX_LIGHT`; `colour` full-value as above; `cone` (`half_angle_degrees` 1..=89,
-  `range_m` up to `MAX_CONE_RANGE_M`, 24, a bound of the mechanism that sizes a beam's box, Part 4) only for a cone.
+  `range_m` up to `MAX_CONE_RANGE_M`, 20, a bound of the mechanism that sizes a beam's box, Part 4) only for a cone.
   Items are numbered by their rank among the names (D-KXNRJ3JUHPPXMNEZ), from 1, 0 being an empty slot, up to a
   bound of the mechanism (`MORK_MAX_ITEM_KINDS`, 255, a byte on the wire).
 - `kit_slots`: how many slots a kit has, 1..=`MAX_KIT_SLOTS` (9, one key each).
@@ -273,7 +278,9 @@ replica's meshes follow (replica.rs:7–17):
   finishes as cancelled and gives back its pins.
 
 What the picture agrees with: every published grid and actor light names the replica's state it was made from, and
-the picture is never darker than the sim over that state; the checks (Part 5) judge each against the state it names.
+the picture is never darker than the sim over that state. The CPU tests judge a publication against the state it
+names by keeping that state in the test; the GPU check judges only frames whose publications are all of the current
+state (Part 5), so it needs no past state kept.
 That is the contract terrain has today: a mesh is drawn until its successor is built (replica.rs:1698–1745), and a
 remote actor is eased toward where it was told (remotes.rs:1–4), so no picture equals the replica of this instant.
 Between a change and its job's publication the picture shows the state before: a carrier's light a voxel behind it,
@@ -311,11 +318,33 @@ look (yaw and pitch, already on the wire), a point within the cone's half angle 
 linearly from the item's to 0 at the range, if the straight line from the eye to it crosses no opaque voxel (a voxel
 walk in the eye's chunk frame, D-NSOU4ADVCOQXUYOB). It answers for a point, not a voxel, as perception asks.
 
+**The beam's pose and its box.** A beam has two parts with different lives:
+
+- **The pose** (the eye's point, yaw, pitch) is the carrier's state in the newest actors frame applied, not the
+  eased drawing of it, and is written into the slot's header by the pump that applies the frame, with no job: turning
+  in place and moving within a voxel move the beam in that pump.
+- **The opacity box** (a bit a voxel) is centred on a voxel and reaches `MAX_CONE_RANGE_M` plus one voxel each way,
+  `2 × (MAX_CONE_RANGE_M / 0.5 + 1) + 1` = 83 a side (71,474 bytes), so it holds every walk from any eye within its
+  centre voxel. It is rebuilt by a job, on the contract above, when the eye enters another voxel or a chunk or
+  column under it changes; the pose plays no part in it.
+- **Coherence.** The pose is published only with an eye inside the published box's centre voxel: while the eye has
+  left it and the new box is out, the beam keeps the newest direction and the last eye that was inside, so the walk
+  never leaves its box; the new box and the new eye are published together. A box listed for an identity the slot no
+  longer holds is dropped, as a grid is.
+
+**The cone job's inputs.** A box of 83 spans at most seven chunks a side: up to 343 chunk slots and 49 columns, which
+the job pins and reads as a mesh job does. They are frozen: the session block holds `MAX_CONE_JOBS_OUT` (2) input
+tables of 343 slot references with their versions and 49 column references, and at most that many cone jobs are out
+(own beam first, then nearest); a due beam past it waits its turn. A chunk the client does not hold is what its tops
+make it, as in a mesh; a column the client does not follow is open air (brighter, never darker, and over terrain the
+client neither holds nor draws); a followed column whose tops are not yet known keeps the job unlisted until they
+are, as a mesh waits for them. A chunk replaced under a pinned job keeps its slot until the job is done
+(replica.rs:1747–1760), so the session's chunk slots gain a reserve of `MAX_CONE_JOBS_OUT × 343` at freeze, stated
+in its footprint: a cone job never takes a slot streaming needs.
+
 **The picture: how a beam is shadowed (call `cone-shadows`).** Whatever the answer, every beam drawn is occluded as
 the sim occludes it; no beam is ever drawn through a wall. The recommendation: each beam is walked per pixel through
-the voxels of its reach, the sim's own walk in the shader, over an opacity box the core publishes in the beam's light
-slot (a bit a voxel, `2 × MAX_CONE_RANGE_M / 0.5 + 1` = 97 a side, 114,085 bytes), on the same jobs and publication
-contract as a grid. A pixel is lit where the walk is clear, the walk treating an occluder it grazes within the check's
+its published box, the sim's own walk in the shader, from its published pose. A pixel is lit where the walk is clear, the walk treating an occluder it grazes within the check's
 edge margin as clear, so it errs toward lit; the outward soft edge stays outside the sim's cone. That holds on coarse
 terrain too, where a shadow map of the coarse meshes would shadow more than the voxels do, and for every beam told
 of, so there is no count of shadowed beams to overflow. The other answers keep the spike's shadow maps for some beams
@@ -333,7 +362,21 @@ beside it: a shader that darkens the light fails, whatever it computes on the si
 occlusion (`faces`, `occluded`, the actors' shares) is applied after it, as the CPU test and the spike's check judged
 before it. The comparison is Rust's (D-WAITJHUJJGGWCIPM: the C client does the readback, the core the rule). Points
 within a hundredth of a voxel of an edge are skipped and counted, as the spike's were; a tolerance of float noise, a
-named constant. Each published grid, actor light and opacity box is judged against the state it names (Part 3).
+named constant.
+
+**Settled frames only.** The oracle is the core's own, computed afresh at judging from the replica: each chunk's
+neighbourhood flooded again, each slot's grid flooded again from its source, each beam walked from its pose; never
+the published buffers the picture drew, so a darkened picture fails however its inputs were made. The replica it
+reads must be the state the frame drew, so the check judges only a settled frame. The core keeps a settle epoch,
+raised by every publication (mesh, grid, actor light, box, pose), every chunk or column change and every actors
+frame that changes a slot's identity or an actor's body box; the view says `settled` when nothing in the held volume
+or the slots is out or due. The C client hands the check the epoch and `clock_tick` of the view it drew from; the
+core judges only if that view was settled and the epoch has not moved since, and judges the sky at that
+`clock_tick`; otherwise it judges nothing and says `unsettled`. The shot suite tries the next frame, up to
+`CHECK_SETTLE_FRAMES` (content, the shot's), and a shot never settled fails as such. Shots are taken at standing
+viewpoints with the watched player idle, so they settle; a carrier moving or an edit between drawing and readback
+makes the frame unsettled, never passed. What moves is held to the sim by the CPU tests of Part 3, which keep the
+states they judge.
 
 What it covers: every terrain and actor pixel, in every shot the shot suite takes in a check run, by day and by
 night.
@@ -366,15 +409,17 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | Item kinds and their lights | the content block, `ItemsContent` | item count × a kind (≈ 24 bytes), at most `MORK_MAX_ITEM_KINDS` | content load |
 | Kit table | the server's block | `characters × (kit_slots + 1)` bytes | server start (D-NQZOY45L24TQMRQ7) |
 | Light slots: identity, origin, versions, due, a job out | the session block | `MAX_ACTORS` × a header | session freeze (D-VJ4AJBXXRDPTBKNA) |
-| A slot's light, published and second buffer | the session block | 2 × the slot's bytes: 24,389 for a point grid with its pooled copies (≈ 28 KB); 114,085 for a beam's box once task 6 lands (call `cone-shadows`) | session freeze |
+| A slot's light, published and second buffer | the session block | 2 × the slot's bytes: 24,389 for a point grid with its pooled copies (≈ 28 KB); 71,474 for a beam's box once task 6 lands (call `cone-shadows`) | session freeze |
 | Actor lights | the session block | `MAX_ACTORS` × 2 levels, published and second | session freeze |
 | A flood's scratch | each worker's scratch, beside `LightVolume`'s | the largest box flooded (a body's box: at most 31 × 33 × 31 for the base set's body) | worker start |
-| The check's samples and their chunks' light | the core's check scratch, the process block | the render target's pixels × a sample; one `LightVolume` | process init |
+| The check's samples, sorted by chunk | the process block, only when the client is started for checks | the render target's pixels × (a 16-byte sample + a 4-byte index): 18.4 MB at 1280 × 720 | process init |
+| The check's oracle | the same | one `LightVolume` (a neighbourhood at a time, the samples sorted by chunk), `MAX_ACTORS` grids flooded afresh (829 KB), the settle epoch | process init |
+| Cone job inputs | the session block | `MAX_CONE_JOBS_OUT` × (343 chunk slot references and versions, 49 column references), ≈ 11 KB; the chunk slots' reserve of `MAX_CONE_JOBS_OUT × 343` | session freeze |
 | GPU: the slots' mirror and its staging | `terrain.c`, as the pages' (terrain.c:188–197, 310) | `MAX_ACTORS` × a slot's bytes, twice | renderer init |
 | GPU: the check's target and readback | `terrain.c`, in check runs only | the render size × 16 bytes | renderer init |
 
 At `MAX_ACTORS` 34 the point grids are 1.9 MB in the session block and 1.9 MB on the GPU with its staging, the
-beams' boxes 7.8 MB and 7.8 MB: within the memory budget's 2 GiB and 1 GiB. Each footprint is stated at its freeze and counted by the
+beams' boxes 4.9 MB and 4.9 MB: within the memory budget's 2 GiB and 1 GiB. Each footprint is stated at its freeze and counted by the
 allocation tests, which also run a session's load, its release and worker completions, not only steady pumps.
 
 The C API (D-WAITJHUJJGGWCIPM):
@@ -390,10 +435,13 @@ The C API (D-WAITJHUJJGGWCIPM):
   sequence `through`, as `mork_core_terrain_taken` does (capi/src/ffi.rs:1135); a `through` past the latest is
   `MorkResult_BadArgument` and acknowledges nothing.
 - The actors' rows gain `in_hand` and their actor light (two levels).
-- `MorkResult mork_core_check_light(MorkCore *core, const MorkLightSample *samples, uint32_t count, MorkLightCheck
-  *out)`: `samples` non-null when `count > 0`, `count` at most the render target's pixels, every point finite and
-  within the view distance of the camera's chunk, else `MorkResult_BadArgument` with `*out` untouched; on
-  `MorkResult_Ok`, `*out` holds the counts (judged, lit, skipped at an edge, outside what is held), the worst
+- `MorkResult mork_core_check_light(MorkCore *core, const MorkLightFrame *frame, const MorkLightSample *samples,
+  uint32_t count, MorkLightCheck *out)`: `frame` holds the settle epoch and `clock_tick` of the view drawn. A null
+  `core`, `frame` or `out`, a null `samples` with `count > 0`, `count` past the render target's pixels, a core
+  started without the check's storage, or any sample whose brightness is not finite or outside 0..=1 or whose point
+  is not finite or lies past the view distance from the camera's chunk is `MorkResult_BadArgument`; no session
+  connected is `MorkResult_NotConnected`; either leaves `*out` untouched. On `MorkResult_Ok`, `*out` says whether
+  the frame was settled, and if it was, the counts (judged, lit, skipped at an edge, outside what is held), the worst
   shortfall and its voxel.
 - `mork_core_send_input` gains `hand`; a slot past `kit_slots` is `MorkResult_BadArgument`.
 
@@ -425,7 +473,7 @@ spawns with a glowstick that lights the dark around them, and lights them, on ev
 whole:
 
 - time from content, the server's tick and game time at start, the welcome's field, the core's integer sky, the
-  picture's sky of the replica's tick, black for level 0, colours from the day cycle; `view.json` loses its sky;
+  picture's sky of the newest tick heard, black for level 0, colours from the day cycle; `view.json` loses its sky;
 - `items.json` with the glowstick, the kit table, the spawn kit, `ActorWire::in_hand`, kits kept across a reconnect
   and reset on a replacement;
 - point lights in the core's model; light slots for every actor told of, with their jobs and publication; actor
@@ -464,8 +512,9 @@ Core (unit):
   the interpolation in thousandths across midnight; light colours of different brightest channels (red to blue, green
   to red) normalised to full value with the hue kept; a golden table of tick to sim level and colours, the same on
   every build.
-- The client's sky: ticks heard lost, out of order and stalled give the sky of the highest heard, never stepping
-  back; through a dawn the picture's sky equals `day::sky` of that tick exactly.
+- The client's sky: `clock_tick` starts at the welcome's tick; `Tick`s lost alone, actors frames lost alone, both
+  lost, and either out of order give the sky of the newest tick heard on either, never stepping back; through a dawn
+  the picture's sky equals `day::sky` of that tick exactly.
 - `light`: a point light's grid equals `LightVolume`'s flood of a block of the same level at the same voxel, by a
   reference search as `the_flood_is_the_light_of_the_nearest_sources` does; a grid around a wall does not pass it;
   the pooled copies are the max of their cells; an actor light is the max of the flood over the body's voxels;
@@ -483,12 +532,21 @@ Core (unit):
   `view.json` changes move neither; each payload round-trips through the shared content's encoding. `time.rs` and
   `items.rs` join `PROTOCOL_SOURCES` (protocol.rs:64), so a change to their schema moves the protocol digest.
 - The cone (Part 4): lit inside, dark outside the angle, past the range and behind a voxel, in the eye's chunk frame
-  far from the origin; the opacity box's walk equals the sim's at every voxel centre and at points on voxel faces.
+  far from the origin; the opacity box's walk equals the sim's at every voxel centre and at points on voxel faces,
+  from any eye in its centre voxel. The pose: turning in place and moving within a voxel move the beam in that pump
+  with no job; entering another voxel lists a box and holds the eye until it is published with the new eye; a box
+  completing late or for a replaced actor is dropped; a chunk edited under a box marks it due.
+- The cone job's inputs: a box across seven chunks a side pins 343 slots and 49 columns; a column not followed is
+  open air; a followed column without tops keeps the job unlisted; a third due beam waits while two are out; the
+  held volume streams at full slots while two cone jobs are out, and no slot is starved.
+- The GPU check's oracle (task 5): an edit or a carrier's move between drawing and readback gives `unsettled`, not a
+  pass; a settled frame from a shader darkened on purpose fails, for terrain and for actors.
 
 Server (scenario, `server/tests/scenarios/night.rs`):
 - `the_clients_sky_is_the_servers_at_every_tick`: two clients joining at different ticks compute the server's game
-  time and sim level at every tick both hear, and a client whose ticks are dropped by the conditioner for a while
-  shows the sky of the last it heard, then the server's again.
+  time and sim level at every tick both hear; a client whose `Tick` datagrams alone are dropped by the conditioner
+  follows the server's sky through its actors frames while chunks and actors keep arriving; one whose `Tick`s and
+  actors frames are both dropped for a while shows the sky of the last it heard, then the server's again.
 - `night_falls_on_the_servers_clock`: a set with a short day; the sky level reaches the moon's level and comes back.
 - `a_new_character_spawns_with_the_kit_and_its_first_slot_in_hand`; `a_character_taken_up_again_keeps_its_kit_and_hand`
   (a reconnect, after a hand change once task 4 lands); `a_replaced_character_starts_with_the_spawn_kit` (a stranger
@@ -510,8 +568,8 @@ acknowledgement; the shots of Part 5, each under the GPU check once it lands.
   can compute, and a second source of truth beside the tick; the game time at start, sent once, keeps the tick the
   only clock.
 - **Extrapolating the client's clock** past the last heard tick, by wall time. A sky ahead of the replica's chunks
-  and actors, so a picture of no state the client holds, and a second clock to keep in step; the replica's tick keeps
-  one now for every subject.
+  and actors, so a picture of no state the client holds, and a second clock to keep in step; the newest tick heard
+  keeps one now, for the sky and the inputs alike.
 - **Float arithmetic for the day.** Clients and servers of different builds and platforms must agree on the sim's
   level, or one draws darker than the other judges; integers make that a property of the code.
 - **Relighting the chunks under a moving light.** A step of the carrier would remesh up to eight chunks and upload
@@ -538,7 +596,8 @@ acknowledgement; the shots of Part 5, each under the GPU check once it lands.
 - **Publication latency.** A grid is a worker job behind the mesh jobs; while a join streams chunks it may wait
   longer. Task 3 measures it with carriers walking while the held volume streams; whether a pump or two reads as lag
   is the owner's eye in play.
-- **The per-pixel walk's cost** (call `cone-shadows`): up to 97 voxel steps for a pixel in a beam, unmeasured; task
+- **The per-pixel walk's cost** (call `cone-shadows`): a walk of at most 40 voxels' length visits at most
+  `1 + ⌈√3 × 40⌉ + 3` = 74 voxels (the eye's offset within its voxel adds at most one crossing an axis), unmeasured; task
   6 measures it first on the reference machine, against the spike's measured shadow pass.
 - **Coarse terrain** under a beam or a light: the pooled grids and the walk follow `mesh_coarse`'s rule; the GPU
   check covers it once task 5 lands; until then the CPU test covers the pooled grids.
@@ -554,7 +613,8 @@ acknowledgement; the shots of Part 5, each under the GPU check once it lands.
 - Game time travels as the game time at the sim's start, once, in the welcome; the rest is derived from the tick.
 - The day's arithmetic is integer and closed-form in the tick; light colours are normalised to full value after
   interpolation.
-- The client's clock is the replica's tick, the highest heard; the picture's sky is the sky of that tick.
+- The client's clock is the newest tick heard on the welcome, a `Tick` or an actors frame; the picture's sky is the
+  sky of that tick, as stale as those datagrams and no more.
 - Level 0 is black (subject to `unlit-black`).
 - A point light floods from its carrier's eye voxel by block light's rule, through one generic flood.
 - A light slot per actor the server can tell of, apart from what is drawn; jobs publish whole, from fixed inputs,
@@ -567,7 +627,7 @@ acknowledgement; the shots of Part 5, each under the GPU check once it lands.
 - "In hand", "carried light", "point light", "cone light", "actor light" in code and docs, never "held"
   (D-WBK5FRXWG7ZVCJJW).
 
-Harvest candidates at close: a decision for the day's clock and its transport (the replica's tick); one for carried
+Harvest candidates at close: a decision for the day's clock and its transport (the newest tick heard); one for carried
 and actor lights (the model, the slots, publication, the combination by channel); one for the kit; the amendment of
 D-ZS43UVPNS5JBWJAV as `cone-shadows` is answered.
 
@@ -607,9 +667,10 @@ Every other beam would then light what lies behind a wall and show where its car
 occludes every beam; they differ in how. Every answer amends D-ZS43UVPNS5JBWJAV, recorded after task 6 measures it.
 
 - **Every beam walked through the voxels (recommended).** The shader follows each beam's light through the voxels it
-  crosses, the same walk the game uses to judge who is lit, so what a player sees lit is exactly what the game counts
-  lit, for every beam, on near and far terrain alike. Shadows are sharp and follow the blocks' edges. No shadow pass,
-  no limit on beams. Its cost is not measured: task 6 measures it first, and if it does not fit the GPU budget the
+  crosses, the same walk the game uses to judge who is lit, so what a player sees lit agrees with what the game
+  counts lit, within the check's edge tolerance and a pump or two behind a change (the publication contract), for
+  every beam, on near and far terrain alike. Shadows are sharp and follow the blocks' edges. No shadow pass, and no
+  cap on shadowed beams of its own: every beam the light slots hold (one per actor told of) is walked. Its cost is not measured: task 6 measures it first, and if it does not fit the GPU budget the
   call returns with the numbers.
 - Shadow maps for the nearest beams, the walk for the rest. The own beam and the nearest others, up to a number
   measured on the reference machine, get the spike's shadow pass limited to their reach (its cost so limited is
@@ -662,9 +723,12 @@ Where the design meets the records:
 
 pi's design review (2026-12-10, verdict "revise first") and how this revision answers it:
 
-- M1 (the input lead is no bound on clock lag): the input-lead window is gone; the picture's sky is the sky of the
-  replica's tick, with loss, reordering, stalls and their bound stated (Part 1).
-- M2 (moving grids lack publication and invalidation): Part 3's jobs and publication, Storage and API's buffers.
+- M1 (the input lead is no bound on clock lag): the input-lead window is gone; the clock is the newest tick heard on
+  the welcome, a `Tick` or an actors frame, with selective loss, staleness and its lack of a transport bound stated
+  (Part 1; after pi's verify, which found `Tick`s travel apart from the rest).
+- M2 (moving grids lack publication and invalidation): Part 3's jobs and publication, Storage and API's buffers;
+  after the verify (V3), the GPU check judges settled frames only, by an oracle it computes afresh (Part 5).
+- V1, V2 (the verify's): the beam's pose and box, their coherence, and the cone job's frozen inputs (Part 4).
 - M3 (draw capacity is not light capacity): a light slot per actor told of, apart from `Remotes`; light interest is
   actor interest (Part 3).
 - M4 (actors deferred): actor lights in the tracer, judged by both checks (Parts 3, 5).

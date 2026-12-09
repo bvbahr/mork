@@ -43,7 +43,8 @@ Changes:
 - `server/src/sim.rs`: the sim's game time at start, from `start_hour`, into the welcome.
 - `core/src/content/view.rs`, `content/local/view.libsonnet`: `sky.colour` and `sky.level` go; the sun's direction
   moves into `actor_light`.
-- `capi`: `MorkView::sky` (`MorkSky`), the sky of `last_server_tick`, computed each pump; `MorkViewSettings` loses
+- `capi`: `MorkView::clock_tick`, the newest tick heard on the welcome, a `Tick` or an actors frame, and
+  `MorkView::sky` (`MorkSky`), its sky, computed each pump; `walk.c` stamps inputs from `clock_tick`; `MorkViewSettings` loses
   `sky_colour` and `sky_level`.
 - `client/src/terrain.c`, `actors_render.c`, `world_target.c`, `window_main.c`: sky, fog and backdrop from
   `view->sky` each frame; sky light in `light_colour`; level 0 black. Actors are drawn at the sky's level through the
@@ -54,8 +55,9 @@ Changes:
   the base set starts at 19:00.
 Holds: by day the picture is today's (white light, level 15, the same curve above 0); unlit voxels draw black.
 Shown by: the day tests (DESIGN Tests, core: the closed form, skipped periods, bounds, midnight, mixed-channel
-normalisation, the golden table); the client's sky under lost, reordered and stalled ticks; `night.rs`'s
-`the_clients_sky_is_the_servers_at_every_tick` and `night_falls_on_the_servers_clock`; the CPU never-darker test with
+normalisation, the golden table); the client's sky with `Tick`s lost alone, actors frames lost alone, both lost,
+and out of order; `night.rs`'s
+`the_clients_sky_is_the_servers_at_every_tick` (with `Tick`s alone dropped) and `night_falls_on_the_servers_clock`; the CPU never-darker test with
 the sky at night; content refusals with their detail and identity effects; shots of the standing viewpoints by day
 (unchanged but the cave, now black) and by night (open sky, cave); CI green on both jobs.
 Perf: one uniform block a frame more per pass and a pump's sky arithmetic, a few integer operations; shown by the
@@ -133,14 +135,16 @@ Perf: none beyond a byte an input; the encoded input message's size, stated.
 Changes:
 - `client/src/terrain.c`, `actors_render.c`: in a check run, a second target of the lit colour's brightest channel
   before shading and the camera-relative point, for terrain and actors; read back after the pass.
-- `capi`: `mork_core_check_light(core, samples, count, out MorkLightCheck *)` with its argument contract; the core
-  lights each chunk's neighbourhood once and judges each point against the curve of `perceived` over the state each
-  published piece names, skipping edge points, with a named tolerance.
+- The core: the settle epoch and `settled` in the view; the check's storage in the process block when started for
+  checks.
+- `capi`: `mork_core_check_light(core, frame, samples, count, out)` with its argument contract; the core judges a
+  settled frame only, by an oracle computed afresh from the replica (neighbourhoods and grids flooded again, beams
+  walked), each point against the curve of `perceived`, skipping edge points, with a named tolerance.
 - The shot suite runs the check over every viewpoint, by day, by night, with and without the glowstick; a darker
-  pixel fails the run with its voxel.
+  pixel fails the run with its voxel; a shot that does not settle within `CHECK_SETTLE_FRAMES` fails as such.
 - D-DN5S2O3ILYK6OQWP's consequence ("until a GPU check returns") is the lead's to update; B-3KNEWSGNVUHM32VD closes.
 Shown by: the check passing on every shot in CI's GPU job; a test that a shader made darker on purpose fails it, one
-for terrain and one for actors; the counts (samples, lit, skipped, worst) in each shot's log.
+for terrain and one for actors; an edit and a carrier's move between drawing and readback giving `unsettled`; the counts (samples, lit, skipped, worst) in each shot's log.
 Perf: the check runs only in check runs; the standing frame run unchanged. Its own time per shot is stated.
 
 ### 6. beam: the flashlight (DESIGN part 4; once cone-shadows is answered)
@@ -149,13 +153,17 @@ Changes:
   limited to the beam's reach) on the reference machine from the night viewpoints, its GPU time per beam. If the
   answered option misses rob1's share, the call returns to the owner with the numbers before the rest is built.
 - `core/src/world/light.rs`: the cone light, a point query with a voxel walk in the eye's chunk frame, in
-  `perceived`; the beam's opacity box, built and published in its light slot.
+  `perceived`; the beam's pose in the slot's header from each actors frame; its opacity box, built by cone jobs from
+  frozen inputs (343 chunks, 49 columns, `MAX_CONE_JOBS_OUT` out) and published with its eye; the chunk slots'
+  reserve.
 - `items.json`: the flashlight in `mork.light-sources`; the spawn kit's second slot.
 - `capi`: cone lights in `MorkLightSlots` (eye, direction, half angle, range, the box).
 - `client/src/terrain.c`, `actors_render.c`: the beam with an outward soft edge, occluded per the answer to
   `cone-shadows`; actors lit by it.
 - D-ZS43UVPNS5JBWJAV's amendment, as answered and measured, is the lead's.
-Shown by: the cone tests (the walk in the box equal to the sim's); `the_flashlight_in_hand_is_seen_by_every_client`;
+Shown by: the cone tests (the walk in the box equal to the sim's; turning in place, moving within a voxel, crossing
+voxels and chunks, late completion); the cone job's input tests (missing chunks and columns, contention with
+streaming); `the_flashlight_in_hand_is_seen_by_every_client`;
 the GPU check over night shots with the flashlight, own and watched, on near and coarse terrain; CI green on both
 jobs.
 Perf: the occlusion's GPU time per beam and, for shadow maps, the pages each pass draws, with the own beam and with

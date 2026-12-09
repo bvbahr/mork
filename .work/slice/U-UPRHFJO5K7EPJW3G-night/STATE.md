@@ -52,3 +52,4 @@ once day-length and unlit-black are answered.
 - 2026-12-10 initialized
 - 2026-12-10 DESIGN.md and PLAN.md written (the designer, on main at 7550d478)
 - 2026-12-10 DESIGN.md and PLAN.md revised for pi's design review (revise first: M1-M8, S1-S4, N1-N3)
+- 2026-12-10 revised again for pi's verify: the clock over Tick and Actors datagrams, the GPU check on settled frames, the beam's pose and the cone job's inputs
