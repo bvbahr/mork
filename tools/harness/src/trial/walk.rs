@@ -177,7 +177,14 @@ impl Walker<'_> {
                 return Ok(Some(Found { state: State::HoldsAtCap, held: Some(self.rungs - 1), broke: None }));
             };
             if broke == 0 {
-                return Ok(Some(Found { state: State::BreaksAtFloor, held: None, broke: Some(0) }));
+                // The first rung's own outcome: a budget missed only when a figure broke it; a cap or a
+                // host that bound it says so, and is never reported as a budget's limit.
+                let state = match self.first(0, limit) {
+                    Some(Mark::Capped(state)) => state,
+                    Some(Mark::HostBound) => State::HostBound,
+                    _ => State::BreaksAtFloor,
+                };
+                return Ok(Some(Found { state, held: None, broke: Some(0) }));
             }
             // Every rung that ran below the lowest that did not hold held; Ascend ran the first.
             let held = (0..broke).rev().find(|&rung| self.first(rung, limit).is_some()).expect("the first rung ran");
@@ -296,6 +303,20 @@ mod tests {
         let walk = walked(5, &[0, 4], vec![(0, Outcome::Ran(vec![breaks(), Verdict::Holds]))]);
         assert_eq!(walk.found[0], Found { state: State::BreaksAtFloor, held: None, broke: Some(0) });
         assert_eq!(walk.found[1].state, State::HoldsAtCap);
+    }
+
+    /// A first rung bound by memory, by the join or by the host is that, not a budget missed.
+    #[test]
+    fn a_first_rung_that_does_not_hold_without_breaking_keeps_its_own_state() {
+        let host_bound = Outcome::Ran(vec![Verdict::HostBound("missed_ticks 1".into())]);
+        for (first, state) in [
+            (Outcome::CappedMemory, State::CappedMemory),
+            (Outcome::CappedJoin, State::CappedJoin),
+            (host_bound, State::HostBound),
+        ] {
+            let walk = walked(5, &[4], vec![(0, first)]);
+            assert_eq!(walk.found, [Found { state, held: None, broke: Some(0) }], "{state:?}");
+        }
     }
 
     #[test]

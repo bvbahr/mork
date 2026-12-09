@@ -134,16 +134,6 @@ fn why_void(file: &Path, limit: f64, measured: Measured, out: &mut dyn Write) ->
     Ok(why)
 }
 
-/// Whether a run whose stamp has ended counts by the void rule alone, with none of a run's own reasons
-/// (`why_void`, by the limit in `TEST_OTHERS_PERCENT` and the lock in `MORK_MEASURE_LOCK`, as
-/// `run_verdict` judges): what a trial asks of a view rung run that is void only because its window
-/// never opened (trial/rung.rs).
-pub fn counts(file: &Path, out: &mut dyn Write) -> Result<bool, Exit> {
-    let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
-    let measured = if lock::measured(&lock) { Measured::Yes } else { Measured::No };
-    Ok(why_void(file, setting("TEST_OTHERS_PERCENT")?, measured, out)?.is_empty())
-}
-
 /// Whether a run of bundle-run.sh's measures: the gate's one answer (budget.sh's
 /// `budget_run_measures`, from bundle-run.sh's lists and the run's environment), which decides whether
 /// it waits for a quiet host, is judged void, and has its logs held to its stamp.
@@ -210,6 +200,22 @@ fn run_verdict_by(
     others: &dyn Fn() -> Result<f64, Exit>,
     out: &mut dyn Write,
 ) -> Done {
+    match void_reasons(run, display, lock, others, out)? {
+        Some(reasons) if !reasons.is_empty() => Err(void(out, run.name, &reasons.join("; "))),
+        _ => Ok(()),
+    }
+}
+
+/// The gate itself, as `run_verdict` describes it: refused (exit 2) for a software renderer on a
+/// named display; `None` for a run that measures nothing, which is not judged; else every reason the
+/// run is void, none when it counts.
+fn void_reasons(
+    run: &Run,
+    display: &str,
+    lock: &str,
+    others: &dyn Fn() -> Result<f64, Exit>,
+    out: &mut dyn Write,
+) -> Result<Option<Vec<String>>, Exit> {
     if !run.render_path.is_empty() && !display.is_empty() {
         let gpu = stamp::part(&run.stamp.to_string_lossy(), "gpu")?;
         if SOFTWARE_RENDERERS.iter().any(|renderer| gpu.contains(renderer)) {
@@ -225,7 +231,7 @@ fn run_verdict_by(
     }
     let measured = lock::measured(lock);
     let mut why = run.why.to_owned();
-    if measured && run.render_path.contains("compositor on") {
+    if measured && composited(run.render_path) {
         if !why.is_empty() {
             why.push_str("; ");
         }
@@ -235,7 +241,7 @@ fn run_verdict_by(
         if !why.is_empty() {
             writeln!(out, "{} is not judged, as it measures nothing: {why}", run.name)?;
         }
-        return Ok(());
+        return Ok(None);
     }
     if measured {
         writeln!(out, "the run held {lock} exclusively")?;
@@ -244,7 +250,39 @@ fn run_verdict_by(
     if !why.is_empty() {
         reasons.push(why);
     }
-    if reasons.is_empty() { Ok(()) } else { Err(void(out, run.name, &reasons.join("; "))) }
+    Ok(Some(reasons))
+}
+
+/// Whether the render path a stamp keeps names a compositor between the frames and the screen: such a
+/// run's GPU figures are a lower bound (L-HIBYQSNT77ESV437).
+pub fn composited(render_path: &str) -> bool {
+    render_path.contains("compositor on")
+}
+
+/// Whether a drawn run that is void because its measured window never opened, the view not whole in
+/// the window's longest wait, is bound by the time the view takes to fill rather than void: the gate
+/// finds no reason but that one, judged as `run_verdict` judges, in the run's environment
+/// (`MORK_DISPLAY`, `MORK_MEASURE_LOCK`, `TEST_OTHERS_PERCENT`), on the render path its stamp keeps.
+/// The view trial asks it of such a rung run (trial/rung.rs).
+pub fn join_capped(name: &str, stamp: &Path, out: &mut dyn Write) -> Result<bool, Exit> {
+    let display = std::env::var("MORK_DISPLAY").unwrap_or_default();
+    let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
+    let render_path = stamp::part(&stamp.to_string_lossy(), "render-path")?;
+    join_capped_by(name, stamp, &render_path, &display, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
+}
+
+/// `join_capped` on the render path and display, under the lock and others' limit given.
+fn join_capped_by(
+    name: &str,
+    stamp: &Path,
+    render_path: &str,
+    display: &str,
+    lock: &str,
+    others: &dyn Fn() -> Result<f64, Exit>,
+    out: &mut dyn Write,
+) -> Result<bool, Exit> {
+    let run = Run { name, stamp, why: "", render_path, measures: Measures::Yes };
+    Ok(void_reasons(&run, display, lock, others, out)?.is_some_and(|reasons| reasons.is_empty()))
 }
 
 /// The file in a run's logs that holds the gate's answer for it, as the machine that ran it gave it.
@@ -259,7 +297,8 @@ pub fn run_tell(run: &str, logs: &Path, measures: Measures) -> Done {
 }
 
 /// Whether a run's logs, brought back from where it ran, hold what its answer asks of them: they hold
-/// only when every stamp under the folder verifies and there is one (`stamp::verify_folder`), unless
+/// only when every stamp under the folder verifies and there is one, but those a trial's report says
+/// it did not count (`trial::hold`), unless
 /// the answer, exactly, is that this run measures nothing. Logs with no answer, or another's, are held
 /// to the stamp: a run that did not say it measures nothing is not let off it.
 pub fn logs_hold(logs: &Path, run: &str) -> Done {
@@ -274,7 +313,7 @@ pub fn logs_hold(logs: &Path, run: &str) -> Done {
             logs.display()
         );
     }
-    stamp::verify_folder(logs)
+    crate::trial::hold(logs)
 }
 
 /// What the suite's judgement weighs.
@@ -578,6 +617,30 @@ mod tests {
             Nothing,
         );
         assert_eq!(said, "doll-close is not judged, as it measures nothing: its window was short\n");
+    }
+
+    /// A view rung run whose window never opened is the view's join cap only where the gate finds no
+    /// other reason: quiet and uncomposited it is; composited on a measured display, beside busy
+    /// others, with a power line that changed, or off powersave on a measured run, it stays void.
+    #[test]
+    fn an_unopened_window_is_the_join_cap_only_where_the_gate_finds_nothing_else() {
+        let work = work("join-capped");
+        let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
+        let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
+        let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
+        let unknown_power = unknown_power(&work);
+        let (lock, file) = held_lock(&work, &Hold::Exclusive);
+        let lock = lock.to_string_lossy();
+        let capped = |stamp: &Path, render_path: &str| {
+            join_capped_by("frame-unsynced", stamp, render_path, ":0", &lock, &|| Ok(7.0), &mut Vec::new()).unwrap()
+        };
+        assert!(capped(&counts, UNCOMPOSITED), "quiet and uncomposited");
+        assert!(!capped(&counts, COMPOSITED), "composited on the measured display");
+        assert!(!capped(&busy, UNCOMPOSITED), "beside busy others");
+        assert!(!capped(&unknown_power, UNCOMPOSITED), "a power line the stamp refuses");
+        assert!(!capped(&performance, UNCOMPOSITED), "off powersave on a measured run");
+        file.unlock().unwrap();
+        assert!(capped(&performance, UNCOMPOSITED), "off powersave, unmeasured, as the gate judges it");
     }
 
     /// A stamp like another but for the `gpu` line its client named.

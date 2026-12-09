@@ -110,8 +110,8 @@ variant_dir() { echo "$out/$1"; }
 # a git top level: a checkout has both and a bundle neither, so the two agree. The one build outside
 # the builds' shared hold of MORK_MEASURE_LOCK is this one, when the first call of a script finds the
 # harness stale: test.sh and deploy.sh ask how the lock is held before they take it, as a shared hold
-# would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc alone
-# and builds in seconds.
+# would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc and
+# serde_json and builds in seconds.
 harness() {
     if [ -f "$here/Cargo.toml" ]; then
         MORK_ROOT=$here cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"

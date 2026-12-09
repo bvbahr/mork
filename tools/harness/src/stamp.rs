@@ -132,8 +132,9 @@ pub fn verify(file: &Path) -> Done {
     check_power(line(&text, "power"))
 }
 
-/// Verifies every `*.stamp` under the folder, and fails when there is none.
-pub fn verify_folder(folder: &Path) -> Done {
+/// Verifies every `*.stamp` under the folder but those excused, which count as no measurement
+/// (trial/mod.rs `unmeasured`), and fails when none is left to verify.
+pub fn verify_folder(folder: &Path, excused: &[std::path::PathBuf]) -> Done {
     fn stamps(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = fs::read_dir(folder) else { return };
         for entry in entries.filter_map(Result::ok) {
@@ -147,6 +148,7 @@ pub fn verify_folder(folder: &Path) -> Done {
     }
     let mut found = Vec::new();
     stamps(folder, &mut found);
+    found.retain(|file| !excused.contains(file));
     if found.is_empty() {
         return Err(die(format!("no stamp under {}: the run's results are not measurements", folder.display())));
     }
@@ -401,11 +403,14 @@ pub mod tests {
         let work = work("folder");
         let folder = work.join("folder");
         fs::create_dir_all(folder.join("deeper")).unwrap();
-        assert!(verify_folder(&folder).is_err(), "an empty folder was accepted");
+        assert!(verify_folder(&folder, &[]).is_err(), "an empty folder was accepted");
         fs::write(folder.join("run.stamp"), good()).unwrap();
-        assert!(verify_folder(&folder).is_ok());
+        assert!(verify_folder(&folder, &[]).is_ok());
         fs::write(folder.join("deeper/broken.stamp"), with(&good(), "gpu", &[])).unwrap();
-        assert!(verify_folder(&folder).is_err(), "a folder with a broken stamp was accepted");
+        assert!(verify_folder(&folder, &[]).is_err(), "a folder with a broken stamp was accepted");
+        let broken = folder.join("deeper/broken.stamp");
+        assert!(verify_folder(&folder, std::slice::from_ref(&broken)).is_ok(), "an excused stamp is not verified");
+        assert!(verify_folder(&folder, &[folder.join("run.stamp"), broken]).is_err(), "none left to verify");
     }
 
     /// A begun stamp of this process's on this machine, as `begin` leaves one without sampling its load,

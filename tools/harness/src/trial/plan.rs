@@ -73,14 +73,18 @@ impl Unit {
     }
 }
 
-/// One budget: a KPI (logs.rs's `figure` names the ones there are), at most its limit, and the
-/// record that sets it.
+/// One budget: a KPI (logs.rs's `Kpi` says the ones there are) at most its limit, the record that
+/// sets it, and, for one whose application to the reference machine is deferred, the record that
+/// defers it: such a budget is judged as written and reported as historical (D-I3IQ65MTM54VNXKW).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Budget {
+    /// Its name in trials.json, which the limits name it by.
     pub kpi: String,
+    pub read: Kpi,
     pub limit: u64,
     pub unit: Unit,
     pub cites: String,
+    pub deferred_by: Option<String>,
 }
 
 /// How a limit's rungs are judged.
@@ -129,6 +133,16 @@ fn text<'a>(value: &'a Value, what: &str) -> Result<&'a str, Exit> {
     value.as_str().ok_or_else(|| bad(format!("{what} is not text")))
 }
 
+/// The object's fields, refused when it is not an object or names a field not among those known: a
+/// misspelt field is a mistake, never a default.
+fn fields<'a>(value: &'a Value, what: &str, known: &[&str]) -> Result<&'a serde_json::Map<String, Value>, Exit> {
+    let object = value.as_object().ok_or_else(|| bad(format!("{what} is not an object")))?;
+    match object.keys().find(|key| !known.contains(&key.as_str())) {
+        Some(key) => Err(bad(format!("{what} has a field '{key}' it does not know; it knows {}", known.join(", ")))),
+        None => Ok(object),
+    }
+}
+
 impl Plan {
     pub fn load(root: &Path) -> Result<Self, Exit> {
         let file = file(root);
@@ -141,6 +155,7 @@ impl Plan {
     /// as content is at load (PILLARS.md).
     pub fn parse(read: &str) -> Result<Self, Exit> {
         let json: Value = serde_json::from_str(read).map_err(|error| bad(format!("is not JSON: {error}")))?;
+        fields(&json, "the file", &["schema", "memory_cap_percent", "budgets", "trials"])?;
         if json["schema"] != 1 {
             return Err(bad("is not of schema 1"));
         }
@@ -154,6 +169,11 @@ impl Plan {
             .iter()
             .map(Self::budget)
             .collect::<Result<Vec<_>, _>>()?;
+        if let Some(twice) =
+            budgets.iter().enumerate().find(|(at, budget)| budgets[..*at].iter().any(|before| before.kpi == budget.kpi))
+        {
+            return Err(bad(format!("gives budget {} twice", twice.1.kpi)));
+        }
         let trials = json["trials"].as_object().ok_or_else(|| bad("trials is not an object"))?;
         let mut plan = Self { memory_cap_percent, budgets, trials: Vec::new() };
         for (name, trial) in trials {
@@ -164,8 +184,19 @@ impl Plan {
     }
 
     fn budget(budget: &Value) -> Result<Budget, Exit> {
+        fields(budget, "a budget", &["kpi", "limit_us", "limit_bytes", "ref", "deferred_by", "systems"])?;
         let kpi = text(&budget["kpi"], "a budget's kpi")?;
-        let read = Kpi::parse(kpi).ok_or_else(|| bad(format!("budget {kpi} is no KPI a rung's logs give")))?;
+        let systems = match &budget["systems"] {
+            Value::Null => None,
+            Value::Array(names) => Some(
+                names
+                    .iter()
+                    .map(|name| text(name, &format!("a system of budget {kpi}")).map(str::to_owned))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            _ => return Err(bad(format!("budget {kpi}'s systems are not a list"))),
+        };
+        let read = Kpi::read(kpi, systems).map_err(|said| bad(format!("budget {kpi}: {said}")))?;
         let units = [Unit::Micros, Unit::Bytes];
         let mut given = units.into_iter().filter(|unit| !budget[unit.key()].is_null());
         let (Some(unit), None) = (given.next(), given.next()) else {
@@ -174,16 +205,23 @@ impl Plan {
         if unit != read.unit() {
             return Err(bad(format!("budget {kpi} gives its limit in a unit the KPI is not read in")));
         }
+        let deferred_by = match &budget["deferred_by"] {
+            Value::Null => None,
+            record => Some(text(record, &format!("budget {kpi}'s deferred_by"))?.to_owned()),
+        };
         Ok(Budget {
             kpi: kpi.to_owned(),
+            read,
             limit: count(&budget[unit.key()], &format!("budget {kpi}'s limit"))?,
             unit,
             cites: text(&budget["ref"], &format!("budget {kpi}'s ref"))?.to_owned(),
+            deferred_by,
         })
     }
 
     fn parse_trial(&self, kind: Kind, trial: &Value) -> Result<Trial, Exit> {
         let name = kind.name();
+        fields(trial, &format!("trial {name}"), &["rungs", "limits"])?;
         let rungs = trial["rungs"]
             .as_array()
             .ok_or_else(|| bad(format!("{name}'s rungs are not a list")))?
@@ -213,6 +251,11 @@ impl Plan {
                 ),
                 _ => return Err(bad(format!("{name}'s {bound} is neither a list of KPIs nor \"scenario\""))),
             };
+            if let Judged::Budgets(kpis) = &judged
+                && let Some(twice) = kpis.iter().enumerate().find(|(at, kpi)| kpis[..*at].contains(kpi))
+            {
+                return Err(bad(format!("{name}'s {bound} names {} twice", twice.1)));
+            }
             parsed.push(Limit { bound: bound.clone(), judged });
         }
         // The players' rung judges itself; the drawn trials' are judged here.
@@ -297,6 +340,9 @@ mod tests {
             r#"{"view": {"rungs": [32], "limits": {"frame": "scenario"}}}"#,
             r#"{"players": {"rungs": [1], "limits": {"server": ["gpu.p99"]}}}"#,
             r#"{"view": {"rungs": [32], "limits": {}}}"#,
+            r#"{"view": {"rungs": [32], "limits": {"frame": ["gpu.p99", "gpu.p99"]}}}"#,
+            r#"{"view": {"rungs": [32], "limit": {"frame": ["gpu.p99"]}}}"#,
+            r#"{"view": {"rungs": [32], "limits": {"frame": ["gpu.p99"]}, "cap": 3}}"#,
         ] {
             assert!(plan(refused).is_err(), "{refused}");
         }
@@ -309,5 +355,20 @@ mod tests {
         assert!(budgets(r#"{"kpi": "draw.p99", "ref": "D"}"#).is_err());
         assert!(budgets(r#"{"kpi": "draw.p99", "limit_us": 3000}"#).is_err(), "a budget cites its record");
         assert!(budgets(r#"{"kpi": "glory", "limit_us": 3000, "ref": "D"}"#).is_err());
+        assert!(budgets(r#"{"kpi": "gup.p99", "limit_us": 3000, "ref": "D"}"#).is_err(), "no timing the client prints");
+        assert!(budgets(r#"{"kpi": "draw.p99", "limit_us": 3000, "ref": "D", "note": "x"}"#).is_err(), "unknown field");
+        assert!(
+            budgets(r#"{"kpi": "draw.p99", "limit_us": 3000, "ref": "D"}, {"kpi": "draw.p99", "limit_us": 2000, "ref": "D"}"#)
+                .is_err(),
+            "a budget given twice"
+        );
+        let deferred = budgets(r#"{"kpi": "resident", "limit_bytes": 1, "ref": "D", "deferred_by": "E"}"#).unwrap();
+        assert_eq!(deferred.budgets[0].deferred_by.as_deref(), Some("E"));
+        assert!(budgets(r#"{"kpi": "system.max", "limit_us": 3000, "ref": "D", "systems": ["draw", "ui"]}"#).is_ok());
+        let file = |extra: &str| {
+            Plan::parse(&format!(r#"{{"schema": 1, "memory_cap_percent": 80, "budgets": [], "trials": {{}}{extra}}}"#))
+        };
+        assert!(file("").is_ok());
+        assert!(file(r#", "budget": []"#).is_err(), "an unknown field of the file");
     }
 }

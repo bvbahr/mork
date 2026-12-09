@@ -74,7 +74,11 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                walks the trial's rungs (tools/harness/trials.json), each a run of the
                                script that runs its load, under <folder>/rungs/<value>-<run>/, judges each
                                ran rung by the budgets there and writes <folder>/report.json and report.md;
-                               exits 3 when a rung was void three times in a row, 1 when one failed";
+                               exits 3 when a rung was void three times in a row, 1 when one failed
+  trial hold <folder>          fails unless every stamp under the folder verifies, but those of rung runs a
+                               trial's report says were void or capped by memory, and one is left
+  trial compare <report.json>...
+                               the reports of one trial from several machines, side by side";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -192,6 +196,8 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ),
         ["budget", what, spent, limit] => verdict::budget(what, parse(spent)?, parse(limit)?, out),
         ["trial", "run", kind, folder] => trial::run(&root()?, trial::Kind::parse(kind)?, Path::new(folder), out),
+        ["trial", "hold", folder] => trial::hold(Path::new(folder)),
+        ["trial", "compare", files @ ..] if !files.is_empty() => trial::compare(files, out),
         _ => Err(Exit::usage()),
     }
 }
