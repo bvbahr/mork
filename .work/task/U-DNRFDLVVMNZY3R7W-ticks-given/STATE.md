@@ -19,6 +19,7 @@ Make the windowed client tell a run for play by whether --ticks was given, as la
 
 ## Scope
 In: Options.ticks_given, options_for_play, the measured-window refusal of --ticks in window_main.c, launch.h's comments, a window-play.sh check of --ticks 0 --viewpoint-shots without --shot.
+The windowed client flushes its camera and viewpoint-shot lines, as visit_log and report do, so a script reads them from a client it ends by signal.
 Out: the meaning of the tick count itself (visit_ticks keeps 0 as the content's count); the headless client, which has no run for play.
 
 ## Context & constraints
@@ -54,3 +55,4 @@ CI on task/ticks-given; then the lead's review.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 CI 48228145793 failed in window play: the shot and camera lines sat unflushed in a client ended by signal; flushed as visit_log does
