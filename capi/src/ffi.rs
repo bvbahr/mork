@@ -666,9 +666,17 @@ pub unsafe extern "C" fn mork_core_content(core: *const MorkCore) -> *const Mork
     content.map_or(null(), core::ptr::from_ref)
 }
 
-/// Gives the content block back to the client; `MorkResult_BadState` while a session is open or
-/// ending, as its world reads the palette and worldgen from the block, and while the view shows a
-/// connection `Connecting` or `Closing`, as the join reads the content's identity from it.
+/// Gives the content block back to the client. The block's lifetime rule: the core reads it until
+/// this call succeeds or `mork_core_shutdown` returns, and refuses it, `MorkResult_BadState`, while
+/// anything may still read the block:
+/// - a session open or ending, whose world reads the palette and worldgen from it;
+/// - the view showing `Connecting` or `Closing`: a connect the net task may not have taken yet,
+///   which reads the content's identity as it takes it. A disconnect right after a connect shows
+///   `Closing` before the connect is taken, and a trust answer shows `Connecting` again, so both
+///   states are refused, though in the second the identity was copied long since.
+///
+/// Any other state, `Trusting` and `Connected` without a session among them, comes after the net
+/// task took its copy, so the block may go back then.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

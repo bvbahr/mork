@@ -764,9 +764,10 @@ impl CoreApi {
         unsafe { self.actors.load_content(block, len, content_dir, assets_dir) }
     }
 
-    /// Gives the content block back; an error while any session is open or ending, as its world
-    /// reads the palette and worldgen from the block, and while a connect the net task may not have
-    /// taken yet reads the identity from it (`Command::Connect`).
+    /// Gives the content block back, by the lifetime rule `mork_core_content_release` states: an
+    /// error while any session is open or ending, as its world reads the palette and worldgen from
+    /// the block, and while the view shows a connect the net task may not have taken yet
+    /// (`Command::Connect`), which reads the identity from it.
     pub fn release_content(&mut self) -> MorkResult {
         let untaken = matches!(self.view.state, MorkConnState::Connecting | MorkConnState::Closing);
         if self.replica.is_some() || self.view.session != MorkSessionState::Absent || untaken {

@@ -568,9 +568,6 @@ fn connect_leaves_the_session_to_the_client() {
     assert_eq!(connect(), MorkResult::BadState, "nor is an ending one connected over");
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
     assert_eq!(connect(), MorkResult::Ok, "connecting waits for the session to be gone, not for the world");
-    // SAFETY: the handle is live.
-    let released = unsafe { mork_core_content_release(core) };
-    assert_eq!(released, MorkResult::BadState, "the join reads the identity from the held content");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
@@ -599,6 +596,10 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
 
     assert_eq!(connect(), MorkResult::Ok);
     pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    // SAFETY: the handle is live.
+    let released = unsafe { mork_core_content_release(core) };
+    assert_eq!(released, MorkResult::Ok, "the join took its copy of the identity before it asked");
+    let _content = hold_content(core);
     assert_eq!(trust(2), MorkResult::BadArgument, "an answer is 1 or 0");
     assert_eq!(view().state, MorkConnState::Trusting, "and the question is still open");
     assert_eq!(trust(0), MorkResult::Ok);
@@ -804,6 +805,9 @@ fn the_player_folder_crosses_whole_or_not_at_all() {
     assert_eq!(text_of(&named), folder);
 }
 
+/// A join no server answers can be given up, and the held content outlives every connect the net task may not
+/// have taken yet, which reads the content's identity as it takes it: release is refused while the view shows
+/// `Connecting` or `Closing`, and a shutdown with a connect untaken leaves the content block the client's.
 #[test]
 fn a_join_no_server_answers_can_be_given_up() {
     // A socket that takes datagrams and answers none: a QUIC handshake to it never ends.
@@ -813,15 +817,32 @@ fn a_join_no_server_answers_can_be_given_up() {
     let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    // SAFETY: a live handle, and a NUL-terminated address.
-    assert_eq!(unsafe { mork_core_connect(core, address.as_ptr()) }, MorkResult::Ok);
-    pump_until(core, "the join to be under way", |view| view.state == MorkConnState::Connecting);
-    // SAFETY: the handle is live.
-    assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
+    let connect = || {
+        // SAFETY: a live handle, and a NUL-terminated address.
+        unsafe { mork_core_connect(core, address.as_ptr()) }
+    };
+    let release = || {
+        // SAFETY: the handle is live.
+        unsafe { mork_core_content_release(core) }
+    };
+    let disconnect = || {
+        // SAFETY: the handle is live.
+        unsafe { mork_core_disconnect(core) }
+    };
+    assert_eq!(connect(), MorkResult::Ok);
+    assert_eq!(release(), MorkResult::BadState, "a connect the net task may not have taken reads the content");
+    assert_eq!(disconnect(), MorkResult::Ok);
+    assert_eq!(release(), MorkResult::BadState, "nor while it closes, which may be before the connect is taken");
     pump_until(core, "the join to be given up", |view| view.state == MorkConnState::Closed);
-    // SAFETY: a live handle, and a NUL-terminated address.
-    assert_eq!(unsafe { mork_core_connect(core, address.as_ptr()) }, MorkResult::Ok, "a closed core connects again");
-    assert_eq!(shutdown(core), MorkResult::Ok);
+    assert_eq!(release(), MorkResult::Ok, "once closed, the net task holds its own copy");
+    let _content = hold_content(core);
+    assert_eq!(connect(), MorkResult::Ok);
+    pump_until(core, "the join to be under way", |view| view.state == MorkConnState::Connecting);
+    assert_eq!(disconnect(), MorkResult::Ok);
+    pump_until(core, "the join to be given up", |view| view.state == MorkConnState::Closed);
+    assert_eq!(connect(), MorkResult::Ok, "a closed core connects again");
+    // A shutdown stops the net task, which takes the connect or never will, before it returns.
+    assert_eq!(shutdown(core), MorkResult::Ok, "a connect untaken does not hold the core up");
 }
 
 #[test]

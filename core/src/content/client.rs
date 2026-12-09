@@ -301,7 +301,7 @@ impl Content for ClientContent {
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
-        between("content_block_budget_kib", self.content_block_budget_kib, 1, MAX_CONTENT_BLOCK_BUDGET_KIB)?;
+        within("content_block_budget_kib", self.content_block_budget_kib, MAX_CONTENT_BLOCK_BUDGET_KIB)?;
         let view_distance = self.world.view_distance;
         view_distance.extent().validate().map_err(|why| format!("world.view_distance.{why}"))?;
         if !view_distance.coarse_beyond_m.is_sorted() {

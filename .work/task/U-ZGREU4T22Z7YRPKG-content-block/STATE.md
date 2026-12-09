@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-09
 success_criteria:
-  - the held content record holds the palette, block colours, worldgen, the habitus table, the identity and the client's resolved build block and crowd kind besides the kinds, all in the content block, its footprint judged against content_block_budget_bytes
+  - the held content record holds the palette, block colours, worldgen, the habitus table, the identity and the client's resolved build block and crowd kind besides the kinds, all in the content block, its footprint judged against content_block_budget_kib (the criterion said _bytes; the client's memory budgets are in KiB, ui.json's _kib, an engineering call)
   - MorkConfig and MorkSettings lose the fields PLAN step 3 names; mork_core_content returns the borrowed MorkContent; the C client loads its content block from --content before it connects and reads palette, habitus and build block from it
   - 'PLAN step 3''s tests pass (allocation: no net heap; the BadState cases; null asset folder holds no kinds; each failure sets its MorkDecline), the C client''s tests and shots, CI green on linux and windows'
   - '''perf: the content block''''s and process block''''s bytes before and after on the reference machine'''
@@ -52,15 +52,20 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   `content_the_client_cannot_run_is_said_to_decline_a_join` (a 1 KiB budget and an unknown build block, both
   `ContentUnusable`).
 - Fields and C client: `MorkConfig` keeps threads, link, crash log, player, easing and pump; `MorkSettings` has no
-  content; `mork_core_content` (ffi.rs). The C client loads before it connects (`host_load_content`,
+  peer-shared content; `mork_core_content` (ffi.rs). The C client loads before it connects (`host_load_content`,
   `client/src/launch.c`), and terrain colours, the player's habitus, the build block and the crowd's kind come from
   it (`terrain.c`, `window_main.c`, `dig.c`).
 - PLAN step 3's tests:
-  - allocation: `a_content_footprint_load_and_release_leave_no_net_heap`;
-  - BadState: session footprint, connect and send_input without content, release during a session, release while
-    `Connecting` (`c_api.rs`);
+  - allocation: `a_content_footprint_fill_and_release_each_leave_no_net_heap`, each call measured alone from the
+    process's first, the block lent outside the measures;
+  - BadState: session footprint, connect and send_input without content, release during a session; the release's
+    lifetime rule: refused while `Connecting` and `Closing` (a disconnect right after a connect), allowed once
+    `Closed` and during `Trusting`, and a shutdown with a connect untaken (`a_join_no_server_answers_can_be_given_up`,
+    `a_server_is_trusted_refused_and_told_apart_through_the_c_api` in `c_api.rs`);
   - `a_load_without_an_asset_folder_holds_the_content_and_no_kinds`;
-  - declines: the asset stamp → `AssetPackMissing`, the kinds model → `ContentUnusable` / `None`.
+  - declines: the asset stamp → `AssetPackMissing`; an unknown clip and an eye height off the doll's →
+    `ContentUnusable`, and a clip missing against the shared rules → `None`, each at footprint and load alike
+    (`refused_with`).
   Run locally under nextest: c_api 24/24, capi lib 13/13, core content 53/53, server content/doll 11/11. The
   window scripts `window-smoke.sh` and `window-play.sh` were also run locally, against both asset folder cases.
 - CI: run 48362183191 green on linux and windows (at 14202b4f).
@@ -71,8 +76,8 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   - process block 905152 → 904896 bytes (−256: the config's content copies gone);
   - content block 2658880 → 2662976 bytes (+4096: the held record);
   - content-footprint 13.462 → 13.885 ms; content-load 10.351 → 10.698 ms.
-  At a7c600aa the process block was 906944 bytes, because the identity was copied into `Command::Connect`
-  (+8 bytes × 256 slots), which 69893a24 undid.
+  At a7c600aa the process block was 906944 bytes, because the identity was copied into `Command::Connect`: the
+  slots grew by 8 bytes × 256 = 2048 bytes, a net 1792 over 69893a24's, which undid it.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -87,7 +92,7 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   (`mork_core_content_footprint` and `_content_load` write it on every return, as `capi/src/ffi.rs`'s checklist now
   says.)
 - [ ] process: the slice's DESIGN.md (part 3, twice) and PLAN.md (step 3, twice): `content_block_budget_bytes`
-  becomes `content_block_budget_kib`, as the client's other budgets in `client.json` are named (`_kib`); DESIGN's
+  becomes `content_block_budget_kib`, as the client's other memory budgets, in `ui.json`, are named (`_kib`); DESIGN's
   line reads "The footprint is judged against `client.json`'s `content_block_budget_kib`, set within
   D-CBCY4M2MH23FPM7A's memory budget: …", and its table's row "the footprint over `content_block_budget_kib`".
 - [ ] process: the slice's PLAN.md step 5: "`Decline` retires `StructuralContent` and `FullContent`, appends
@@ -117,8 +122,17 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   ```
 - [ ] process: the slice's PLAN step 3 perf line can read "content block 2658880 → 2662976 bytes (+4096, the
   held record), process block 905152 → 904896 (−256), on the reference machine's `frame` run".
-- [ ] backlog: `client.json` is read from the `--content` folder by both the settings and the content load until
-  task 4 parts the cache from the client's own content; task 4 should say which folder each reads.
+- [ ] process: handoff to the slice's task 4 (the cache), a line under its PLAN step: "`client.json` is read from the
+  `--content` folder by both `mork_core_settings` and the content load, as task 3 left it; parting the cache from
+  the client's own content, task 4 says which folder each reads."
+- [ ] decision: D-P47MGYQK4IQPVQZO, in its loaders paragraph, "and its caller adds the prefix (`MorkConfig::validate`,
+  `Server::start`)." becomes "and its caller adds the prefix (`Server::start`; the client's palette is built from
+  the shared content its load checked, `SharedContent::table`)." `MorkConfig` holds no palette since task 3.
+- [ ] decision: D-VJ4AJBXXRDPTBKNA, the release contract task 3 adds: "`mork_core_content_release` is
+  `MorkResult_BadState` while a session is open or ending, and while the view shows `Connecting` or `Closing`,
+  as a connect the net task may not have taken yet reads the held identity (`Command::Connect` borrows it);
+  `Trusting` and `Connected` without a session may release. The block is the core's until the release succeeds or
+  the shutdown returns."
 
 ## Log
 - 2026-12-09 initialized
@@ -142,3 +156,6 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
 - 2026-12-09 review: the allocation test measures the footprint, the fill and the release each alone, the block lent
   and freed outside them, from the process's first calls, without the kinds and with them
   (`a_content_footprint_fill_and_release_each_leave_no_net_heap`)
+- 2026-12-09 review: the release's lifetime rule is stated in `mork_core_content_release`'s doc and tested through
+  the connection's states; the budget is judged with `within`; Harvest gains the decline table, the release
+  contract, D-P47MGYQK4IQPVQZO's stale caller and task 4's `client.json` handoff
