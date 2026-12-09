@@ -45,10 +45,17 @@ impl BlocksContent {
             ..MorkBlockTable::default()
         };
         for (slot, (_, block)) in table.blocks.iter_mut().skip(usize::from(AIR) + 1).zip(self.in_id_order()) {
-            let BlockContent { opaque, emission, solid, colour: _ } = *block;
-            *slot = MorkBlock { opaque: u8::from(opaque), emission, solid: u8::from(solid) };
+            *slot = MorkBlock::from(block);
         }
         table
+    }
+}
+
+/// The block as the world holds it: its flags and emission; its colour is the client's.
+impl From<&BlockContent> for MorkBlock {
+    fn from(block: &BlockContent) -> Self {
+        let BlockContent { opaque, emission, solid, colour: _ } = *block;
+        Self { opaque: u8::from(opaque), emission, solid: u8::from(solid) }
     }
 }
 
@@ -61,11 +68,10 @@ impl Content for BlocksContent {
         if self.blocks.len() >= MORK_BLOCK_KINDS {
             return Err(format!("{} blocks and air are more than {MORK_BLOCK_KINDS}", self.blocks.len()));
         }
-        // The table names a block by its id; content was written with its name.
-        self.table().validate().map_err(|why| {
-            self.in_id_order().enumerate().fold(why, |why, (rank, (name, _))| {
-                why.replace(&format!("block {} ", rank + 1), &format!("block {name} "))
-            })
+        // Of the table's checks, air is the mechanism's and the count is held above; what is left
+        // is each block's, named by the key content was written with.
+        self.in_id_order().try_for_each(|(name, block)| {
+            MorkBlock::from(block).validate().map_err(|why| format!("block {name}: {why}"))
         })
     }
 }
@@ -122,14 +128,16 @@ mod tests {
         assert!(with(|_| {}).is_ok());
         assert!(with_one_more(|_| {}).is_ok());
         assert!(with_one_more(|block| block["emission"] = MAX_LIGHT.into()).is_ok());
-        assert!(with_one_more(|block| block["emission"] = (MAX_LIGHT + 1).into()).is_err());
         assert!(with_one_more(|block| block["shiny"] = true.into()).is_err());
-        let refused = with_one_more(|block| {
+        let too_bright = with_one_more(|block| block["emission"] = (MAX_LIGHT + 1).into()).expect_err("too bright");
+        let shut_in = with_one_more(|block| {
             block["opaque"] = true.into();
             block["emission"] = 1.into();
         })
         .expect_err("an opaque emitter");
-        assert!(refused.contains("t:added"), "the block is named by its key: {refused}");
+        for refused in [too_bright, shut_in] {
+            assert!(refused.starts_with("block t:added: "), "the block is named by its key: {refused}");
+        }
         for key in ["marble", "T:marble", "t:mar ble", ":marble", "t:"] {
             let keyed = with(|blocks| {
                 let block = blocks.values().next().expect("a block").clone();

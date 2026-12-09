@@ -17,7 +17,7 @@ pub const AIR: MorkBlockId = 0;
 pub const MORK_BLOCK_KINDS: usize = 64;
 
 /// What one block is, as content says (`content::BlocksContent`). The flags are 0 or 1, as no
-/// `bool` crosses the C API; `MorkBlockTable::validate` refuses any other value.
+/// `bool` crosses the C API; `MorkBlock::validate` refuses any other value.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkBlock {
@@ -27,6 +27,24 @@ pub struct MorkBlock {
     pub emission: u8,
     /// 1 when it stops an actor walking and is what a placed block rests against, else 0.
     pub solid: u8,
+}
+
+impl MorkBlock {
+    /// Fails with the reason when the block cannot be in a world: a flag that is neither 0 nor 1,
+    /// a level past the brightest, or light shut inside an opaque block. The reason names the
+    /// block's fields alone; the caller names the block, by its id or by its content key.
+    pub fn validate(&self) -> Result<(), String> {
+        let Self { opaque, emission, solid } = *self;
+        if opaque > 1 || solid > 1 {
+            Err(format!("flags are opaque {opaque} and solid {solid}, where each is 0 or 1"))
+        } else if emission > MAX_LIGHT {
+            Err(format!("emission {emission} is past {MAX_LIGHT}"))
+        } else if opaque != 0 && emission > 0 {
+            Err(format!("emission {emission} would never leave it, as it is opaque"))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// What every block id is, indexed by id: plain data, so that it crosses the C API from the
@@ -72,9 +90,9 @@ impl MorkBlockTable {
     }
 
     /// Fails with the reason when the table cannot make a world: a palette past what the code
-    /// holds, a level past the brightest, light shut inside an opaque block, or air that is not
-    /// what light, sight and actors pass through, which the mesher, the column tops and movement
-    /// take it to be.
+    /// holds, a block that cannot be in one (`MorkBlock::validate`), named by its id, or air that
+    /// is not what light, sight and actors pass through, which the mesher, the column tops and
+    /// movement take it to be.
     pub fn validate(&self) -> Result<(), String> {
         let kinds = usize::try_from(self.kinds).unwrap_or(usize::MAX);
         if !(1..=MORK_BLOCK_KINDS).contains(&kinds) {
@@ -83,19 +101,39 @@ impl MorkBlockTable {
         if self.blocks[usize::from(AIR)] != MorkBlock::default() {
             return Err("air must be neither opaque, emitting nor solid".to_owned());
         }
-        self.blocks[..kinds].iter().enumerate().try_for_each(|(id, block)| {
-            if block.opaque > 1 || block.solid > 1 {
-                Err(format!(
-                    "block {id}'s flags are opaque {} and solid {}, where each is 0 or 1",
-                    block.opaque, block.solid
-                ))
-            } else if block.emission > MAX_LIGHT {
-                Err(format!("block {id}'s emission {} is past {MAX_LIGHT}", block.emission))
-            } else if block.opaque != 0 && block.emission > 0 {
-                Err(format!("block {id} is opaque, so its emission would never leave it"))
-            } else {
-                Ok(())
-            }
-        })
+        self.blocks[..kinds]
+            .iter()
+            .enumerate()
+            .try_for_each(|(id, block)| block.validate().map_err(|why| format!("block {id}: {why}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A palette of air and one stone, which `change` alters.
+    fn with_stone(change: impl Fn(&mut MorkBlock)) -> Result<(), String> {
+        let mut table = MorkBlockTable { kinds: 2, ..MorkBlockTable::default() };
+        table.blocks[1] = MorkBlock { opaque: 1, emission: 0, solid: 1 };
+        change(&mut table.blocks[1]);
+        table.validate()
+    }
+
+    #[test]
+    fn a_block_that_cannot_be_is_named_by_its_id() {
+        assert_eq!(with_stone(|_| {}), Ok(()));
+        let faults: [fn(&mut MorkBlock); 3] = [
+            |stone| stone.solid = 2,
+            |stone| {
+                stone.opaque = 0;
+                stone.emission = MAX_LIGHT + 1;
+            },
+            |stone| stone.emission = 1,
+        ];
+        for fault in faults {
+            let refused = with_stone(fault).expect_err("a block that cannot be");
+            assert!(refused.starts_with("block 1: "), "the block is named by its id: {refused}");
+        }
     }
 }
