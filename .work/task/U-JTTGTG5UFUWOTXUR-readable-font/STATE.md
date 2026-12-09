@@ -32,9 +32,9 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- commits ba2857b (the font, through Dear ImGui alone), 1c7dfc2 (clippy doc wording), b69202f (the floor test draws, clicks none)
+- commits ba2857b (the font, through Dear ImGui alone), 1c7dfc2 (clippy doc wording), b69202f (the floor test draws, clicks none), faff603 (the fixed glyph set and the review's fixes)
 - CI 48209368737 green on b69202f, linux and windows; ui-test 491 checks (linux), 494 (asan), 0 failed
-- draw heap: ui-test runs every base screen at MAX_UI_TEXT_PX (48 px) in a heap of exactly MIN_UI_DRAW_HEAP_KIB (4096) and holds; the peak, printed only when ui-test fails, read 357 KiB in CI 48204398669 (a run whose clicks failed at 48 px, so not every screen had been drawn): the floor stays 4096, over ten times that, until a full run is read
+- draw heap: ui-test bakes the glyph set and draws every base screen, and text from outside the set, at MAX_UI_TEXT_PX (48 px) in a heap of exactly the floor; the atlas does not change after the first frame; the peak is 1363 KiB in CI 48214697718 (linux and asan), so MIN_UI_DRAW_HEAP_KIB is 2048
 - shots from CI 48209368737 in /tmp/claude-1001/s/201058435993/scratchpad/U-JTTGTG5UFUWOTXUR-shots/ (window-smoke, crowd, window-ui-shots/*): every text is Intel One Mono, the status lines and the UI windows alike, and reads at 1280x720; light text on the pale sky and terrain has no shadow, and "visit complete" in green on the sky is the faintest
 - suite time on CI: 130 s of the 120 s it is held to on rob1 (CI runner, not rob1; the drawn steps 92 s of 105 s)
 
@@ -56,3 +56,4 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
 - 2026-12-09 CI 48204398669 red: the floor test drove clicks at 48 px, where screens outgrow the test window; it now only draws every screen and judges the memory (357 KiB at its partial run)
 - 2026-12-09 CI 48209368737 green; shots looked at; the floor kept at 4096
 - 2026-12-09 Fable review: the glyph set is fixed and baked before the first frame, so no script grows the atlas; ImGui's own fonts compiled out; ui-test.sh shows the floor's peak on success; deps.sh keeps a checkout until its replacement is whole and takes old whole-repo checkouts; embed.sh writes under a per-process name
+- 2026-12-09 CI 48214697718 green: the floor's peak 1363 KiB; MIN_UI_DRAW_HEAP_KIB set to 2048

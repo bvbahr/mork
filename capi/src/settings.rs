@@ -44,7 +44,7 @@ pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
 /// The least memory the UI may be drawn in: ui-test draws in exactly this at `MORK_UI_MAX_TEXT_PX`.
-pub const MORK_UI_MIN_DRAW_HEAP_KIB: u32 = 4096;
+pub const MORK_UI_MIN_DRAW_HEAP_KIB: u32 = 2048;
 /// The largest text the UI may be drawn at, which the draw heap's floor is sized for.
 pub const MORK_UI_MAX_TEXT_PX: u32 = 48;
 /// `MorkSettings::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
