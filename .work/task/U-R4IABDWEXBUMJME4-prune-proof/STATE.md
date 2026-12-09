@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - drive coder (agent)
@@ -7,10 +7,10 @@ created: 2026-12-09
 success_criteria:
   - 'prune-builds.sh''s lookup stays the one judgement of absence and proves it positively: at the nearest ancestor a lookup finds that is a folder, the next component toward the path is absent only when that folder''s listing (ls) can be read and does not name it, whether or not the folder can be searched; a listing that fails, or one that names an entry no lookup finds, is unknown; an ancestor in the way is proof only when it is a regular file (-f), and anything else there is unknown'
   - 'task/prune-unknown''s cases hold: a relative path, a link leading nowhere and a folder that can be neither searched nor listed are unknown; a regular file in the way is absent; anything but there and absent is unknown to the callers. One is changed on purpose: a folder that cannot be searched but lists without the name now proves it absent (the Fable review''s S1)'
-  - 'names with spaces, a leading -, glob characters, and an environment''s QUOTING_STYLE are judged by their exact name'
+  - names with spaces, a leading -, glob characters, and an environment's QUOTING_STYLE are judged by their exact name
   - 'prune-builds-test.sh has a gone checkout behind a folder that can be searched but not listed (mode 100), and a live checkout named with a space behind one that can be listed but not searched (mode 400), whose name the listing has: both runs, under QUOTING_STYLE=shell-always, list both outputs unknown and --remove keeps them; a live checkout beside the mode-100 one stays live and unlisted; a record under a fifo is unknown; the modes are restored by the trap, and where a mode does not stop this user the case is left out with a stated reason; every earlier case still passes'
-  - 'the new test fails against main''s prune-builds.sh (negative control), and against the new one without --quoting-style=literal, and passes against the new one'
-  - 'shellcheck as check.sh runs it passes on both scripts, and ci.yml is green on task/prune-proof'
+  - the new test fails against main's prune-builds.sh (negative control), and against the new one without --quoting-style=literal, and passes against the new one
+  - shellcheck as check.sh runs it passes on both scripts, and ci.yml is green on task/prune-proof
 ---
 
 # task/prune-proof
@@ -65,9 +65,11 @@ Done in execute: the lead merges and harvests.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-KMHXC6H3SEWTS7QP's Decision, first bullet, to: "A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent is proved, never inferred from a test that failed: the nearest ancestor of the path that a lookup finds is a regular file, or a folder whose listing can be read and does not name the next component toward the path. Behind a folder that cannot be listed or a link that leads nowhere, under a name a listing has but no lookup finds, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed." Add to its Consequences: "A listing on a filesystem that folds case or normalizes names may spell a name otherwise than the record, which then reads as absent: a stated limit, as the build host has none."
-- [ ] perf: lookup now forks basename and ls besides dirname: 100 calls on a gone worktree's path took 0.34 to 0.38 s on rob1 (load about 10), against 0.13 s for main's; at most two calls per recorded folder, negligible beside du measuring each listed one.
+- [x] decision: amend D-KMHXC6H3SEWTS7QP's Decision, first bullet, to: "A build output is removed only when its own record proves its checkout gone: the record's path keys the folder, and that path is absent. Absent is proved, never inferred from a test that failed: the nearest ancestor of the path that a lookup finds is a regular file, or a folder whose listing can be read and does not name the next component toward the path. Behind a folder that cannot be listed or a link that leads nowhere, under a name a listing has but no lookup finds, for a path that is not absolute, and whenever the lookup itself fails, the path is unknown. The judgement is made in one place, prune-builds.sh's lookup, when the folder is listed and again before it is removed." Add to its Consequences: "A listing on a filesystem that folds case or normalizes names may spell a name otherwise than the record, which then reads as absent: a stated limit, as the build host has none."
+- [x] perf: lookup now forks basename and ls besides dirname: 100 calls on a gone worktree's path took 0.34 to 0.38 s on rob1 (load about 10), against 0.13 s for main's; at most two calls per recorded folder, negligible beside du measuring each listed one.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: D-KMHX's first bullet amended and a case-folding limit added to its Consequences. perf: lookup forks basename and ls besides dirname, 0.34 to 0.38 s per 100 calls on rob1 against 0.13 s, at most two calls per recorded folder
+- 2026-12-09 phase execute → finalize
