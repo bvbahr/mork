@@ -5,7 +5,8 @@ read_if:
   - you write or change a bench, a frame measurement or a scenario that reports timings
   - you compare or quote a measured number
 refs:
-  - scripts/stamp.sh
+  - tools/harness/src/stamp.rs
+  - tools/harness/src/machine.rs
   - scripts/bundle.sh
   - scripts/bench.sh
 ---

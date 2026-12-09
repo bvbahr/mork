@@ -3,7 +3,8 @@ date: 2026-12-09
 read_if:
   - you write a test that judges a stamp or a measured run
 refs:
-  - scripts/stamp-test.sh
+  - tools/harness/src/verdict.rs
+  - scripts/measure-test.sh
 ---
 
 # L-EDMZOHMXVC3V3ADM A test stamp with the live machine's ticks judges the test host's load

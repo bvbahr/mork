@@ -10,10 +10,10 @@ refs:
   - scripts/budget.sh#budget_run_wait
   - scripts/budget.sh
   - scripts/test.sh
-  - scripts/stamp.sh
+  - tools/harness/src/stamp.rs
   - scripts/budget.sh#budget_wait_quiet
   - scripts/bundle-run.sh
-  - scripts/budget.sh#budget_stamp_end
+  - tools/harness/src/verdict.rs#stamp_end
   - scripts/budget.sh#budget_run_measures
   - scripts/frames.sh#frames_judge
   - mise.toml
