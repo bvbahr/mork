@@ -1,6 +1,7 @@
 use super::*;
-use crate::content::Content;
 use crate::content::tests_support::base;
+use crate::content::{BlocksContent, Content};
+use crate::world::worldgen::{MORK_MAX_WALLS, MorkWorldgen};
 
 #[test]
 fn every_role_names_a_block_and_every_shape_is_bounded() {

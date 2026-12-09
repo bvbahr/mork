@@ -1,9 +1,7 @@
 use serde::Deserialize;
 
-use super::BlocksContent;
 use crate::identity::{Identified, IdentityHasher};
-use crate::world::block::AIR;
-use crate::world::worldgen::{MORK_MAX_WALLS, MorkShape, MorkWorldgen};
+use crate::world::worldgen::MorkShape;
 
 mod validate;
 mod world;
@@ -38,31 +36,6 @@ impl RolesContent {
     fn single(&self) -> [(&'static str, &str); 6] {
         let Self { surface, subsoil, rock, slab, window, lamp, walls: _ } = self;
         [("surface", surface), ("subsoil", subsoil), ("rock", rock), ("slab", slab), ("window", window), ("lamp", lamp)]
-    }
-}
-
-impl WorldgenContent {
-    /// The roles as block ids of `blocks`, and the shape: what generating is handed.
-    pub fn resolve(&self, blocks: &BlocksContent) -> Result<MorkWorldgen, String> {
-        let id = |role: &str, name: &str| {
-            blocks.id(name).ok_or_else(|| format!("worldgen role {role} names {name}, which is no block"))
-        };
-        let [surface, subsoil, rock, slab, window, lamp] = self.roles.single().map(|(role, name)| id(role, name));
-        let mut walls = [AIR; MORK_MAX_WALLS];
-        for (wall, name) in walls.iter_mut().zip(&self.roles.walls) {
-            *wall = id("walls", name)?;
-        }
-        Ok(MorkWorldgen {
-            surface: surface?,
-            subsoil: subsoil?,
-            rock: rock?,
-            slab: slab?,
-            window: window?,
-            lamp: lamp?,
-            walls,
-            wall_kinds: u32::try_from(self.roles.walls.len()).expect("validation held the walls to MORK_MAX_WALLS"),
-            shape: self.shape,
-        })
     }
 }
 
