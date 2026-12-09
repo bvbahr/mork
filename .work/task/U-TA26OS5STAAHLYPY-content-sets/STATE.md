@@ -39,10 +39,14 @@ From overarching review 15.
 
 
 ## Next
-Move the binary's compile-all into the library as `compile_sets`, prune after it, test it, run content.sh once, CI.
+CI on task/content-sets; then the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Pruning: `mork_content::compile_sets` (tools/content/src/lib.rs) compiles every set, then `prune` removes each folder in the root carrying `.mork-content` whose set was not compiled; an unmarked folder or a file is skipped. tools/content/tests/sets.rs compiles `kept` and `gone` beside an unmarked folder, deletes `gone.jsonnet`, compiles again: the root holds `kept` and `unmarked`, the unmarked file intact. Local `cargo test -p mork-content` (under rob1.lock): every test passes, sets.rs's 1 included.
+- content.sh: in this worktree a marked `small-view` folder was planted in the root (/home/agent1/scratch/mork/build/f6facded7d64/content), then `scripts/content.sh` ran ("compiled 14 content sets", 0.4 s): the root's 14 folders equal content/sets' 14 `.jsonnet` names (sorted diff empty), `small-view` gone.
+- Callers: rg for mork-content/mork_content finds one invocation of the binary, scripts/content.sh (`content/sets <root>`), whose argument is a whole sets folder; the binary takes no set names, so every run is all sets and prunes. The library's per-set `write`, which tests/support uses for a test's overlay, is unchanged and prunes nothing. `compile` (no search path) lost its last caller and is removed; `compile_searching` is the one compile.
+- content_dir: unchanged code; it already refuses a set whose folder is absent, which it now is for a deleted set (comment says so).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

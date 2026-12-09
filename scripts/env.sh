@@ -206,7 +206,8 @@ server_log_address() {
     return 1
 }
 
-# content_dir <set>: prints the compiled folder of content/sets/<set>.jsonnet.
+# content_dir <set>: prints the compiled folder of content/sets/<set>.jsonnet, and refuses a set that
+# is not there, a deleted one included, since content.sh removes its folder.
 content_dir() {
     [ -d "$content_root/$1" ] || { echo "no content set $1 in $content_root: content.sh compiles it" >&2; return 1; }
     echo "$content_root/$1"
