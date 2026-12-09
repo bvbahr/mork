@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - claude
@@ -71,9 +71,11 @@ CI is green on run 48278661924 with the review applied and origin/main merged. T
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-P47MGYQK4IQPVQZO's loader bullet to read: "Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`) and judge counts through the same helpers, `within` and `at_least`, mapping the reason into their error behind the clip's, the file's or the kind's prefix (`clip <name>: frames 0 is outside 1..`, `<rig path>: bones 65 is outside 1..=64`, `<name>: bones 65 is outside 1..=64`). A value a pose divides by keeps the loaders' `positive`, which returns the value: it refuses 0 and the infinities, an open lower end and finiteness that no helper states. A content value whose check lives outside core/src/content (`MorkBlockTable::validate`, `MorkBlock::validate`, `MorkShape::validate`) uses the helpers too, and its caller adds the prefix (`MorkConfig::validate`, `Server::start`)." Add refs core/src/actors/rig.rs#resolve_pose_clip, core/src/actors/rig.rs#positive, core/src/actors/doll.rs#resolve_rig, core/src/actors/rigs.rs#load_mob, core/src/world/block.rs#MorkBlockTable, server/src/server.rs#start; add read_if "you add or change a count check in a loader outside content"
-- [ ] perf: no measurement owed: each moved check is the same one comparison as before, run once per clip, rig or palette at load, off every frame and tick path
+- [x] decision: amend D-P47MGYQK4IQPVQZO's loader bullet to read: "Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`) and judge counts through the same helpers, `within` and `at_least`, mapping the reason into their error behind the clip's, the file's or the kind's prefix (`clip <name>: frames 0 is outside 1..`, `<rig path>: bones 65 is outside 1..=64`, `<name>: bones 65 is outside 1..=64`). A value a pose divides by keeps the loaders' `positive`, which returns the value: it refuses 0 and the infinities, an open lower end and finiteness that no helper states. A content value whose check lives outside core/src/content (`MorkBlockTable::validate`, `MorkBlock::validate`, `MorkShape::validate`) uses the helpers too, and its caller adds the prefix (`MorkConfig::validate`, `Server::start`)." Add refs core/src/actors/rig.rs#resolve_pose_clip, core/src/actors/rig.rs#positive, core/src/actors/doll.rs#resolve_rig, core/src/actors/rigs.rs#load_mob, core/src/world/block.rs#MorkBlockTable, server/src/server.rs#start; add read_if "you add or change a count check in a loader outside content"
+- [x] perf: no measurement owed: each moved check is the same one comparison as before, run once per clip, rig or palette at load, off every frame and tick path
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: D-P47M's loader bullet amended with refs and read_if. perf: none owed, load-time checks only
+- 2026-12-09 phase execute → finalize
