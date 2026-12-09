@@ -48,7 +48,7 @@ CI on task/analyzer-key, then the lead's review.
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Analyzer key names the source folder: ui-analyze.sh's description carries `dep_identity luau` in place of `dep_pin luau`. A copy of env.sh and deps.pin with `VM/src` added to the luau pin gives `luau-3d91c9d…394` before and `luau-3d91c9d…394-4372c857994f1762` after, the same name dep_dir gives the folder, so the analyzer's key changes with the paths alone.
 - One key rule: env.sh states it beside dep_identity; dep_dir is built on dep_identity; ui-analyze.sh and every vendor.sh pin in build.sh (luau, dcimgui, tlsf, intel-one-mono) pass dep_identity; embed.sh is keyed on the file's bytes. `rg dep_pin scripts` finds it only inside env.sh. shellcheck -x clean on env.sh, ui-analyze.sh, build.sh, vendor.sh.
-- CI: pending.
+- CI green: run 48231153963 on 4c83b888 (linux and windows jobs, check and test included).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
