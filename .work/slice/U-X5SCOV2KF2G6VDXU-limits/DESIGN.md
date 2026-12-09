@@ -50,7 +50,7 @@ The slice ships three, in order of value. Edits and the UI script are out of sco
 |---|---|---|---|---|---|
 | 1 | `actors`: skinned actors drawn | `crowd.sh` (frames_run, unsynced) on content set `trial-actors` | `--actors N` (exists) | 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 | the last rung, or memory (verdicts) |
 | 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128 m horizontal, the rungs content admits; vertical 48 m throughout (D-CBCY's), coarse rings scaled with it. 160 to 384 m wait on the owner's call (Risks) | the last rung, a join that does not finish inside the visit's timeout, or memory |
-| 3 | `players`: players seated and replicated | the world-test scenario `players_limit`, `#[ignore]`d, run by name through `world.sh`, one fresh process a rung | `MORK_TRIAL_PLAYERS` read by the scenario | 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 | the last rung, or the content's seat count |
+| 3 | `players`: players seated and replicated | the world-test scenario `players_limit`, `#[ignore]`d, run by name through `world.sh`, one fresh process a rung | `MORK_TRIAL_PLAYERS` read by the scenario | 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 | the last rung (`MAX_PLAYERS`, 64; the scenario raises the set's seats to the rung) |
 
 Why this order:
 - **actors** first: the horde milestone's open gap (5.6 ms against 4, now about 23 ms with the doll in the mix:
@@ -75,8 +75,9 @@ Per trial, what is held steady and what the limit is:
   Reports the limit and which budget bounded it (often join time first, on a slow CPU).
 - **players.** One release world-test process a rung, so a rung inherits nothing from the last and Narrow and
   Confirm can run rungs in any order. The scenario seats the rung's players, waits for `residency_settled`,
-  then holds the window with every player walking one shared circle of 24 m radius, jumping, so each sees all
-  the others: the worst case for replication, which is what grows with the count (spread walkers measure
+  then holds the window: all but the last walk one shared 24 m circle, jumping, so each sees all the others;
+  the last joins with the client's view distance open and stands at the centre, so rung 1 is the viewer alone.
+  The walkers are the worst case for replication, which is what grows with the count (spread walkers measure
   streaming, which the 8-walker scenario already holds). Read as the difference of two `ServerStats`
   snapshots around the window (`Distribution::since`, new). Judged in the scenario, with the constants the
   world scenarios already use: tick `busy_cpu` p99 (`tick_p99_limit`) and the steady send rate to the busiest
@@ -85,7 +86,8 @@ Per trial, what is held steady and what the limit is:
   The scenario prints one verdict line (`trial: holds`, `breaks <kpi> ...`, `host-bound <counter> ...`) after
   its figures, and the join time of the rung's last player (`join_and_open`'s figure). The scripted clients
   share the machine with the server: the tick is judged on the sim thread's CPU, which their load does not
-  enter, and the report states the clients' own CPU beside it.
+  enter; the report gives the process's CPU and the sim thread's ticks; the rest is the scripted clients' and the
+  server's other threads together.
 
 ### Walking the rungs, one rule for every trial
 
@@ -263,7 +265,7 @@ there, thread CPU is coarse (D-NBONQOCRU2UWE2FN), and the D3D11 client draws no 
 - **Repeats and spread.** The boundary rungs run three times each, alternated (Confirm); the report gives each
   judged KPI's spread over those runs, and flags a p99 spread above 10 % as noisy. Every rung run is a fresh
   process set, so it inherits no warm state but its machine's.
-- **Void, in the rung run, for every frame run and for world.sh.** This meets B-AHDLGENGYCIIONZC for all of
+- **Void, in the rung run, for every frame run and for world.sh.** This advances B-AHDLGENGYCIIONZC for all of
   them, not only for trials. Before its stamp begins, a run waits for a quiet host (`budget_wait_quiet`, bounded
   by `TEST_QUIET_WAIT_SECONDS`), so a burst on the owner's desktop costs a wait, not a void; after its stamp
   ends, it exits 3 when the stamp does not verify (`stamp.sh verify`: a governor or power line that changed
@@ -321,9 +323,8 @@ So the slice is two units in sequence, with harness-language's step 1 between th
    and the owner's machine, and `compare`.
 
 Other open work:
-- **task/reference-machine** (merge branch): the trials build on its deploy locks and its `power` stamp part, so
-  this slice's branches merge main after it lands. Its **gpu-memory** call decides how the GPU limits are read,
-  not whether they are measured.
+- The trials use deploy's locks and power stamp. Interpretation of GPU and memory budgets awaits the owner's
+  deferred call (D-I3IQ65MTM54VNXKW).
 - **task/suite-lead-time** O1 builds world-test only for the bundle, which is where `players_limit` runs.
 - **B-ZMJ5UBTQ43G7MLIE**: a software check of each trial in CI is out of scope (Harvest).
 - Met or advanced here: B-RETNLXFQNLMZ63M3 (the crowd framed and of one kind), B-H4A3HQP4RZLBSDJG (its
