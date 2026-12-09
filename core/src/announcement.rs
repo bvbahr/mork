@@ -99,8 +99,9 @@ impl MorkAnnouncement {
     }
 
     /// What a client of this core with content of `content` is, to hold a server against: the
-    /// protocol digest, the worldgen version and the build are the code's, so that no caller can speak for the core, and the
-    /// palette and the asset packs are the content's own business, which only the identities compare.
+    /// protocol digest, the worldgen version and the build are the code's, so that no caller can
+    /// speak for the core, and the palette and the asset packs are the content's own business,
+    /// which only the identities compare.
     #[must_use]
     pub fn of_this_core(content: MorkContentIdentity) -> Self {
         Self {

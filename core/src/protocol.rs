@@ -55,12 +55,16 @@ use crate::world::store::{ChunkState, EditEvent};
 /// written here too. A change to the layout made elsewhere, a type's width or a bound, fails
 /// `every_message_is_pinned_so_that_a_change_to_the_wire_moves_its_digest`, whose re-pin, in this
 /// file, moves the digest.
-pub const PROTOCOL_DIGEST: u64 = source_digest(&[
+pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
+
+/// The source that lays the messages out: the messages, the chunk and heights payloads, and the
+/// hashes their digests compare.
+const PROTOCOL_SOURCES: [&[u8]; 4] = [
     include_bytes!("protocol.rs"),
     include_bytes!("world/codec.rs"),
     include_bytes!("world/hash.rs"),
     include_bytes!("world/sky.rs"),
-]);
+];
 pub const ALPN: &[u8] = b"mork/handshake2";
 
 /// FNV-1a over `texts`, each followed by a NUL, without their carriage returns: a checkout that
@@ -1026,6 +1030,10 @@ impl Message {
 mod tests {
     use super::*;
     use crate::movement::MAX_PITCH;
+    use crate::world::chunk::air;
+    use crate::world::codec;
+    use crate::world::coords::AREA;
+    use crate::world::sky::{SEEDED, encode_heights};
 
     fn pos() -> ChunkPos {
         ChunkPos::new(-3, 7, i32::MAX)
@@ -1403,8 +1411,10 @@ mod tests {
     }
 
     /// Every byte of every sample, folded into one pinned value. The samples hold every tag, at its
-    /// fullest and at its emptiest, so a change to how any message is laid out fails this test,
-    /// wherever the change was made: a type's width, a bound, an encoder. Re-pinning the value
+    /// fullest and at its emptiest, and the payloads they carry as opaque bytes are pinned as their
+    /// encoders write them: a chunk in each of its forms and a column's heights. So a change to how
+    /// any message is laid out fails this test, wherever the change was made: a type's width, a
+    /// bound, a chunk's volume, an encoder. Re-pinning the value
     /// edits this file, which moves `PROTOCOL_DIGEST`, so the change cannot reach a peer unseen.
     #[test]
     fn every_message_is_pinned_so_that_a_change_to_the_wire_moves_its_digest() {
@@ -1420,22 +1430,28 @@ mod tests {
             }
             other => other,
         });
-        let pinned = unannounced.flat_map(|message| message.encode()).fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 9_368_251_712_535_971_791, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        let mut bytes: Vec<u8> = unannounced.flat_map(|message| message.encode()).collect();
+        // A chunk of runs, and one whose blocks all differ from their neighbours, which goes raw.
+        let mut blocks = air();
+        blocks[..3].fill(MorkBlockId::MAX);
+        codec::encode(&blocks, &mut bytes);
+        for (index, block) in blocks.iter_mut().enumerate() {
+            *block = MorkBlockId::try_from(index % 2).expect("0 or 1");
+        }
+        codec::encode(&blocks, &mut bytes);
+        let mut heights = [SEEDED; AREA];
+        heights[0] = NO_TOP;
+        heights[AREA - 1] = MAX_Y - 1;
+        encode_heights(&heights, &mut bytes);
+        let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
+        assert_eq!(pinned, 13_857_720_751_106_343_336, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
-    /// What the handshake compares is the digest of these texts, and a message defined otherwise
-    /// in them is another digest, while how a checkout ends its lines is not.
+    /// A message defined otherwise in the protocol's source is another digest, while how a
+    /// checkout ends its lines is not.
     #[test]
     fn a_changed_message_definition_changes_the_protocol_digest() {
-        let texts: [&[u8]; 4] = [
-            include_bytes!("protocol.rs"),
-            include_bytes!("world/codec.rs"),
-            include_bytes!("world/hash.rs"),
-            include_bytes!("world/sky.rs"),
-        ];
-        assert_eq!(source_digest(&texts), PROTOCOL_DIGEST);
-
+        let texts = PROTOCOL_SOURCES;
         let protocol = std::str::from_utf8(texts[0]).expect("the source is text");
         // The hello's decoder, which comes before this test's own quotation of it.
         let hello = "protocol_digest: reader.u64()?";
