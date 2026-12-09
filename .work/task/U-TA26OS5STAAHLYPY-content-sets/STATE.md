@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - coder agent (drive)
@@ -57,10 +57,12 @@ The lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-4YGMDV6C6WHJW46H's Consequences with: "A run of mork-content compiles every set in content/sets, never some, and leaves its output root holding, of its own folders, those sets alone: it removes each folder there carrying its marker whose set it did not compile, and never touches a folder without the marker (tools/content/src/lib.rs#compile_sets), as build.sh leaves its variant's folder holding that build's files alone. So a deleted or renamed set neither ships in a bundle nor answers content_dir." Add tools/content/src/lib.rs#compile_sets to its refs.
-- [ ] perf: no runtime surface; the pruning is one read_dir of the content root a content.sh run, which compiled and validated 14 sets in 0.4 s warm on rob1. Nothing that runs on the reference machine changed, so no deploy measurement. Nothing is left undone and no gaps remain.
-- [ ] decision: amend D-PWALBU6IOERJVPIA's Decision, third point, with: "The content root, which a bundle also ships whole, is held to the same rule by mork-content: a run leaves it holding the sets it compiled (D-4YGMDV6C6WHJW46H); a folder there without its marker is not its own and ships as it is." Add scripts/content.sh to its refs.
+- [x] decision: amend D-4YGMDV6C6WHJW46H's Consequences with: "A run of mork-content compiles every set in content/sets, never some, and leaves its output root holding, of its own folders, those sets alone: it removes each folder there carrying its marker whose set it did not compile, and never touches a folder without the marker (tools/content/src/lib.rs#compile_sets), as build.sh leaves its variant's folder holding that build's files alone. So a deleted or renamed set neither ships in a bundle nor answers content_dir." Add tools/content/src/lib.rs#compile_sets to its refs.
+- [x] perf: no runtime surface; the pruning is one read_dir of the content root a content.sh run, which compiled and validated 14 sets in 0.4 s warm on rob1. Nothing that runs on the reference machine changed, so no deploy measurement. Nothing is left undone and no gaps remain.
+- [x] decision: amend D-PWALBU6IOERJVPIA's Decision, third point, with: "The content root, which a bundle also ships whole, is held to the same rule by mork-content: a run leaves it holding the sets it compiled (D-4YGMDV6C6WHJW46H); a folder there without its marker is not its own and ships as it is." Add scripts/content.sh to its refs.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: D-4YGM and D-PWAL amended. perf: no runtime surface; the pruning is one read_dir of the content root a content.sh run, which compiled and validated 14 sets in 0.4 s warm on rob1. Nothing that runs on the reference machine changed, so no deploy measurement. Nothing is left undone and no gaps remain.
+- 2026-12-09 phase execute → finalize
