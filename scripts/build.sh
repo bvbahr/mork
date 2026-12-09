@@ -86,6 +86,10 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     # The build announces the checkout's name as its build id (core/build.rs).
     MORK_BUILD_ID=$("$here/scripts/stamp.sh" name)
     export MORK_BUILD_ID
+    # The library carries the digest of the header just generated beside it (capi/build.rs).
+    MORK_API_DIGEST=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
+    [ -n "$MORK_API_DIGEST" ] || { echo "build: the header carries no MORK_API_DIGEST" >&2; exit 1; }
+    export MORK_API_DIGEST
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$here/scripts/zig-cc-linux.sh"
     export CC_x86_64_unknown_linux_gnu="$here/scripts/zig-cc-linux.sh"
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$here/scripts/zig-cc-windows.sh"

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{
-    MORK_API_VERSION, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore,
-    MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
+    MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint,
+    MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
@@ -88,7 +88,7 @@ impl Player {
 
 fn config() -> MorkConfig {
     MorkConfig {
-        api_version: MORK_API_VERSION,
+        api_digest: MORK_API_DIGEST,
         net_threads: 1,
         worker_threads: 1,
         link_latency_ms: 0,
@@ -216,9 +216,9 @@ fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time()
             MorkResult::BadArgument,
         ),
         (
-            "another API version",
-            init(first.0, first.1.size(), &MorkConfig { api_version: MORK_API_VERSION + 1, ..config() }),
-            MorkResult::VersionMismatch,
+            "another API digest",
+            init(first.0, first.1.size(), &MorkConfig { api_digest: MORK_API_DIGEST.wrapping_add(1), ..config() }),
+            MorkResult::DigestMismatch,
         ),
     ] {
         assert_eq!(result, expected, "{what}");
@@ -760,9 +760,12 @@ fn a_join_no_server_answers_can_be_given_up() {
 }
 
 #[test]
-fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
+fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
-    assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
+    assert_eq!(
+        footprint(&MorkConfig { api_digest: !MORK_API_DIGEST, ..config() }).err(),
+        Some(MorkResult::DigestMismatch)
+    );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
     let reaching = |reach| MorkConfig { habitus: MorkHabitus { reach, ..config().habitus }, ..config() };
     assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the habitus is checked");

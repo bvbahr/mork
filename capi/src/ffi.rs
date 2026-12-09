@@ -230,7 +230,7 @@ unsafe fn explain(why: *mut c_char, why_len: usize, text: &str) {
 }
 
 /// What the process block must be like for `config`, stored in `out` on `MorkResult_Ok`. A client
-/// built for another API version gets `MorkResult_VersionMismatch`.
+/// built against another header gets `MorkResult_DigestMismatch`.
 ///
 /// # Safety
 /// `config` must be null or point to a valid `MorkConfig`; `out` null or valid for a write.

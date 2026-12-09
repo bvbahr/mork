@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-08
 success_criteria:
-  - pitch is in MoveInput and ActorState, carried on the wire to other clients, with the protocol and MORK_API_VERSION bumped as the change needs
+  - pitch is in MoveInput and ActorState, carried on the wire to other clients, with the protocol bumped as the change needs and the API digest following the header
   - the pitch layer bends the doll's upper body to the player's pitch, within limits read from content
   - a test feeds two replicas the same snapshot stream with a changing pitch and they derive identical poses per tick
   - a CI shot from a second client shows another player's doll bending to a scripted player's pitch (up, level, down)
@@ -60,7 +60,8 @@ person looking up. Then the lead's review and merge.
   `pitch_is_where_the_actor_looks_and_moves_nothing`; server/src/pilot.rs's stale input keeps the pitch;
   capi/tests/c_api.rs refuses a pitch past MORK_MAX_PITCH and sends one at either end; server/tests/doll.rs's pitch
   stage: the watcher's DollInput takes each pitch the walker sends (up, level, down). PROTOCOL_VERSION 13,
-  MORK_API_VERSION 23 (main's 22, task/validate-one-way's, plus one at the merge of 2d9d36a).
+  The C API change (`MORK_MAX_PITCH`, the pitch in `mork_core_send_input`) moves the build-stamped
+  `MORK_API_DIGEST` with the header (task/api-version-bumps, main at 92bc167); no hand number.
 - 2, the layer within content's limits: core/tests/doll_gaits.rs
   `the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints` (up raises the head's forward, down
   lowers it, the legs stay, each bone bends exactly its own direction's share of 0.3 rad up and down, the base doll's
@@ -79,6 +80,10 @@ person looking up. Then the lead's review and merge.
   example 10/40/50 would cut the spine further but leave the head short past 60 degrees (10/45/45: 66.7); the walk
   looks up to 86.4 (`WALK_PITCH_LIMIT_TURNS` 0.24), where any spine share under 31 leaves the head short, 20/40/40
   by 9 degrees. Down keeps 30/30/40, the spine's lean that brings the legs into view (DESIGN.md section 4).
+  CI run 48195520541 (https://github.com/roobie/mork/actions/runs/48195520541) on ae04476, linux (11m16s) and
+  windows green, shot pitch-viewpoints/profile.png and quarter.png: beside 48186034952's, the up doll's chest stands
+  more upright over its hips and the look up is carried by the neck and head, but at 0.2 turn (72 degrees) the head
+  is tipped flat back and the trunk still leans back a little; the level and down dolls are as before.
 - 3, two replicas: capi/src/remotes/tests.rs `separate_replicas_keep_the_same_presentation_through_a_snapshot_stream`
   now streams a changing pitch (0, 4000, MAX_PITCH, 2000, -6000, -MAX_PITCH, -1, 9000, 0) and compares DollInput,
   placements and palettes every frame.
@@ -128,3 +133,5 @@ person looking up. Then the lead's review and merge.
 - 2026-12-09 merged main at 58300c2 (keys-stop); the owner's call split-up-down (drive-calls/2026-12-09-pitch-bend):
   `pitch.share_percent` became `pitch.up.share_percent` and `pitch.down.share_percent`, up 20/40/40, down 30/30/40
 - 2026-12-09 merged main at 2d9d36a (validate-one-way, overarching review 7); MORK_API_VERSION 23
+- 2026-12-09 CI run 48195520541 green; merged main at 717ba89 (api-version-bumps): MORK_API_VERSION gone, the
+  stamped MORK_API_DIGEST follows the header

@@ -44,9 +44,19 @@ use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-/// The version of what crosses the C API: any change to it, a record's layout, a constant or a
-/// type the header gives, bumps it, so that a client built against another gets an error at init.
-pub const MORK_API_VERSION: u32 = 23;
+/// The digest of what crosses the C API: the checksum of the header the build generated beside this
+/// library (`capi/build.rs`), so that a client built against any other header gets an error at
+/// init. 0 when the build was not stamped. Not a literal, so cbindgen leaves it out and
+/// `scripts/header.sh` writes the header's own `MORK_API_DIGEST`.
+pub const MORK_API_DIGEST: u32 = stamped(env!("MORK_API_DIGEST"));
+
+/// The stamped digest, a decimal `u32`; anything else fails the build.
+const fn stamped(text: &str) -> u32 {
+    match u32::from_str_radix(text, 10) {
+        Ok(digest) => digest,
+        Err(_) => panic!("MORK_API_DIGEST is not a decimal u32"),
+    }
+}
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
@@ -56,7 +66,7 @@ const GOODBYE_POLL: Duration = Duration::from_millis(1);
 /// How the client sizes and configures the core. Plain data, filled in by the client.
 #[repr(C)]
 pub struct MorkConfig {
-    pub api_version: u32,
+    pub api_digest: u32,
     /// Threads of the core's runtime, its networking; from the client's content.
     pub net_threads: u32,
     /// Threads that build chunks; from the client's content.
@@ -179,8 +189,8 @@ pub enum MorkResult {
     StartFailed = 6,
     /// A content folder could not be read or holds a value that cannot run.
     BadContent = 7,
-    /// The client was built against another version of the API than this core speaks.
-    VersionMismatch = 8,
+    /// The client was built against another header than this core's: their API digests differ.
+    DigestMismatch = 8,
     /// The call came from a thread other than the one that initialised the core.
     WrongThread = 9,
     /// The client does not hold that chunk.
@@ -540,8 +550,8 @@ pub struct CoreApi {
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
 
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
-    if config.api_version != MORK_API_VERSION {
-        return Err(MorkResult::VersionMismatch);
+    if config.api_digest != MORK_API_DIGEST {
+        return Err(MorkResult::DigestMismatch);
     }
     conditions(config).ok_or(MorkResult::BadArgument)?;
     config.validate().map_err(|_| MorkResult::BadArgument)?;
