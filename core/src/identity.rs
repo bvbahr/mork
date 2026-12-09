@@ -15,7 +15,7 @@ pub const MORK_BUILD_ID_BYTES: usize = 20;
 /// structural and how it is hashed, derived by the compiler as `protocol::PROTOCOL_DIGEST` is
 /// (D-4Y4EBIKXBMFBDA77), so that nobody assigns it, no two branches can pick the same one, and a
 /// build that hashes differently never claims the structural identity of one that hashed the old
-/// way. Every byte of these files counts, comments and tests too: a field is declared structural or
+/// way. Every byte of these files but carriage returns counts, comments and tests too: a field is declared structural or
 /// tunable where its content type is defined (D-2SMYAVH65PNJUJ37), so a content type's file goes in
 /// whole, and a change to it that tunes nothing still moves the identity, which refuses rather than
 /// misreads.
@@ -180,10 +180,10 @@ mod tests {
         assert_eq!(source_digest(&texts), STRUCTURAL_SCHEMA_DIGEST);
     }
 
-    /// A content type made `Identified` in a file the sources do not list would feed the
-    /// structural identity from source its digest does not cover.
+    /// A structural feed in a file the sources do not list would feed the structural identity from
+    /// source its digest does not cover.
     #[test]
-    fn every_identified_content_type_is_in_the_structural_sources() {
+    fn every_structural_feed_is_in_the_structural_sources() {
         fn files(folder: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(folder).expect("the source folder reads") {
                 let path = entry.expect("an entry reads").path();
@@ -196,12 +196,13 @@ mod tests {
         }
         let mut sources = Vec::new();
         files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
-        let identified: Vec<_> = sources
+        let feeding: Vec<_> = sources
             .iter()
-            .filter(|path| std::fs::read_to_string(path).expect("a source reads").contains("impl Identified for "))
+            .filter(|path| std::fs::read_to_string(path).expect("a source reads").contains("feed_structural"))
             .collect();
-        assert!(identified.len() > 1, "the content types that are identified: {identified:?}");
-        for path in identified {
+        // Every source but the FNV-1a feeds or composes the structural identity.
+        assert!(feeding.len() >= STRUCTURAL_SOURCES.len() - 1, "the files that feed it: {feeding:?}");
+        for path in feeding {
             let text = std::fs::read(path).expect("a source reads");
             assert!(STRUCTURAL_SOURCES.contains(&text.as_slice()), "{} is not a structural source", path.display());
         }
