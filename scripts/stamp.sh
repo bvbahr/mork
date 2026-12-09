@@ -28,7 +28,8 @@
 #                                   one under a virtual X server are not the same measurement
 #   stamp.sh verify <file>...       fails unless every part is there and none is unknown
 #   stamp.sh verify-folder <folder> verifies every *.stamp under it, and fails when there is none
-#   stamp.sh part <file> <part>     the part's value: its line without the part's name
+#   stamp.sh part <file> <part>     the part's value: its line without the part's name; <file> may
+#                                   be -, for an identity on stdin
 #   stamp.sh share <file>           the share of the machine's CPU, in percent and unrounded, that
 #                                   other processes used during the run
 #   stamp.sh share-over <seconds>   the same share over the next <seconds>, with no run but this
@@ -37,8 +38,10 @@
 #   stamp.sh power                  the line the machine's power profile and supply give a stamp now
 set -eu
 # The checkout's own repository and index, whoever runs this: run from a git hook, or under a caller's
-# GIT_INDEX_FILE, git would read the caller's instead (deps.sh unsets them for the same reason).
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
+# GIT_INDEX_FILE, git would read the caller's instead. Outside a checkout, or without git, there is
+# nothing to unset.
+# shellcheck disable=SC2046 # the variables' names are words
+unset $(git rev-parse --local-env-vars 2> /dev/null)
 # Physical, so that it compares with what git reports for a checkout's top level.
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 # One decimal separator and one column layout, whatever the host's locale.
@@ -99,9 +102,9 @@ identity() {
 unmoved() {
     now=$(identity)
     [ "$now" = "$1" ] && return 0
-    recorded_name=$(printf '%s\n' "$1" | awk '$1 == "name" { print $2 }')
-    now_name=$(printf '%s\n' "$now" | awk '$1 == "name" { print $2 }')
-    die "the checkout is ${now_name}, no longer ${recorded_name:-?}, the code the build recorded; build again"
+    recorded_name=$(printf '%s\n' "$1" | part - name 2> /dev/null) || recorded_name="?"
+    now_name=$(printf '%s\n' "$now" | part - name)
+    die "the checkout is $now_name, no longer $recorded_name, the code the build recorded; build again"
 }
 
 built() {

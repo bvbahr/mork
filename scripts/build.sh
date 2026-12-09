@@ -105,8 +105,7 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 (
     cd "$here"
     # The build announces the name of the identity it records as its build id (core/build.rs).
-    MORK_BUILD_ID=$(printf '%s\n' "$built_from" | awk '$1 == "name" { print $2 }')
-    [ -n "$MORK_BUILD_ID" ] || { echo "build: the checkout's identity carries no name" >&2; exit 1; }
+    MORK_BUILD_ID=$(printf '%s\n' "$built_from" | "$here/scripts/stamp.sh" part - name)
     export MORK_BUILD_ID
     # The library carries the digest of the header just generated beside it (capi/build.rs).
     MORK_API_DIGEST=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")

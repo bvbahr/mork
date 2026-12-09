@@ -215,12 +215,14 @@ if "$repo/scripts/stamp.sh" identity > "$work/out" 2>&1 || ! grep -q 'cannot be 
     cat "$work/out" >&2
     failed=1
 fi
-# No command that reads the identity turns its failure into success.
+# The real checkout's identity, for the cases below.
 "$stamp" identity > "$work/identity-a"
+# No command that reads the identity turns its failure into success; an empty identity is what a
+# swallowed failure would compare equal to.
 fails "a run begun where no identity can be told" "$repo/scripts/stamp.sh" begin "$work/no-identity.stamp" test $$
 fails "a run begun on a build's identity where the checkout's cannot be told" \
     "$repo/scripts/stamp.sh" begin "$work/no-identity.stamp" test $$ "$work/identity-a"
-fails "an unmoved checkout where no identity can be told" "$repo/scripts/stamp.sh" unmoved "$(cat "$work/identity-a")"
+fails "an unmoved checkout where no identity can be told" "$repo/scripts/stamp.sh" unmoved ""
 mv "$work/index" "$repo/.git/index"
 # Nor outside a checkout of its own, as in a bundle shipped inside another repository, whose identity
 # is not the bundle's.
