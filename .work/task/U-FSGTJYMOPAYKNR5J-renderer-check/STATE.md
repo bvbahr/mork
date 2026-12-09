@@ -37,13 +37,14 @@ D-NBONQOCRU2UWE2FN refuses a software renderer unless asked for by name, but onl
 
 
 ## Next
-Push task/renderer-check and run ci.yml on it; record the run in Evidence.
+Done in execute; awaits the lead's merge and harvest.
 
 ## Evidence
 - Criterion 1: env.sh's `renderer_needed <who> <gpu line>` and `software_renderers` sit after display_needed, before window_client; frames.sh's `frames_software_renderers` and frames_gates' check are gone (`rg frames_software_renderers` finds nothing).
 - Criterion 2: budget_run_verdict, given a non-empty render path, reads the gpu line its stamp keeps (`stamp.sh part <stamp> gpu`) and calls renderer_needed before it asks budget_run_measures or judges void; frames_judge, ui-screen.sh and play.sh each pass their render path (stamp-test.sh greps the three). A refusal is exit 2, as display_needed's.
 - Criterion 3: stamp-test.sh, for shot and ui-screen: llvmpipe on :0 refused (exit 2, says "<run> drew with a software renderer on X display :0"), also measured on a loaded host (2, not void); Radeon on :0 counts (control); software asked for by name (no display, MORK_SOFTWARE_RENDER=1, llvmpipe) exits 0 and prints nothing. A frame run, llvmpipe on :0, loaded, client failed: exit 2. Mutants bite: renderer_needed always passing fails 13 checks (refusals read 0 or 3); renderer_needed judging runs without a display fails the 6 software checks.
 - Criterion 4: `flock -s rob1.lock mise x -- scripts/stamp-test.sh` exit 0 (25 s); shellcheck -x --source-path=SCRIPTDIR over the changed executable scripts clean.
+- CI 48272383967 on c5d7645b green: linux (check, shellcheck, stamp-test, suite) and windows
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
