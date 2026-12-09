@@ -61,14 +61,17 @@ identity() {
     name=$(printf %s "$commit" | cut -c1-10)
     index=$(mktemp -d)
     trap 'rm -f "$index/index"; rmdir "$index"' EXIT
-    # The throwaway index starts as a copy of the real one, so that the files git already knows are
-    # not hashed again, and only the changed ones are written to the repository. The copy keeps the
-    # index's modification time (-p): git trusts a file whose cached stat matches its entry unless the
-    # file is no older than the index, so a fresh time would hide a same-size edit made in the second
-    # git recorded for the file. A copy that fails, or has no index to copy, starts empty instead:
-    # every file is hashed, which is slower and as right.
-    cp -p "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null \
-        || rm -f "$index/index"
+    # The throwaway index starts as a copy of the real one. The real index is the list of tracked
+    # files: `git add -A` keeps a tracked file that an ignore rule matches, and leaves out one the
+    # index does not list, so an identity from any other start could give two contents of such a
+    # file one tree. A checkout whose index is missing or cannot be copied therefore has no identity,
+    # and the stamp fails. The copy also spares hashing the files git already knows: only the
+    # changed ones are written to the repository. It keeps the index's modification time (-p): git
+    # trusts a file whose cached stat matches its entry unless the file is no older than the index,
+    # so a fresh time would hide a same-size edit made in the second git recorded for the file.
+    real_index=$(git -C "$here" rev-parse --path-format=absolute --git-path index)
+    cp -p "$real_index" "$index/index" \
+        || die "the index $real_index cannot be copied: without the list of tracked files it holds, no identity can be told"
     tree=$(
         export GIT_INDEX_FILE="$index"/index
         git -C "$here" add -A && git -C "$here" write-tree

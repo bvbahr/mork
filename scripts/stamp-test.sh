@@ -197,6 +197,22 @@ rewrite one
 [ "$(changes)" = clean ] || { echo "stamp-test: undoing an edit does not read clean" >&2; failed=1; }
 echo new > "$repo/untracked"
 [ "$(changes)" != clean ] || { echo "stamp-test: an untracked file left the checkout clean" >&2; failed=1; }
+# A tracked file that an ignore rule matches is part of the identity, which only the real index's list
+# of tracked files tells: without an index to copy, the stamp fails rather than leave the file out.
+rm "$repo/untracked"
+echo ignored > "$repo/.gitignore"
+echo one > "$repo/ignored"
+git -C "$repo" add -f .gitignore ignored
+git -C "$repo" -c user.name=test -c user.email=test@test commit -q -m ignored
+echo two > "$repo/ignored"
+[ "$(changes)" != clean ] || { echo "stamp-test: an edit to a tracked, ignored file left the checkout clean" >&2; failed=1; }
+mv "$repo/.git/index" "$work/index"
+if "$repo/scripts/stamp.sh" identity > "$work/out" 2>&1 || ! grep -q 'cannot be copied' "$work/out"; then
+    echo "stamp-test: a checkout without its index was given an identity, or refused for another reason:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+mv "$work/index" "$repo/.git/index"
 
 # A client and a server built from different code, or by a build that did not finish, name nothing.
 "$stamp" identity > "$work/identity-a"

@@ -169,3 +169,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: suite-lead-time closed (merge 3 of 3); overarching review 9 running; started ci-no-pr, quad-bound, build-compiles-content
 - 2026-12-09 drive: overarching review 9 done at 5dcdad3 (report review-overarching-2026-12-09d.md; owner calls on shelf review-9); merge 0 of 3 since the review at 5dcdad3
 - 2026-12-09 drive: origin is now bvbahr/mork (owner); CI dispatched there through mise x -- gh; secret-guard merged in agentic-tools; digest-first's merge CI moved to bvbahr; sheets open: review-9, digest-gate
+- 2026-12-09 drive: merged and closed ci-no-pr, quad-bound, build-compiles-content, trial-instruments and digest-first (merge/batch3, CI 48224739858 green); merges 1 to 5 since the review at 031ee3d, so overarching review 10 is due
