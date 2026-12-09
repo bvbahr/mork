@@ -103,7 +103,7 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   name the decline; a null asset folder holds no kinds, which the client passes when it has no unpacked assets at the
   default folder, and a missing `--assets` folder fails its start (`client/src/actors_scene.c`,
   `actors_scene_assets`). The no-net-heap test runs through the C API's Rust calls
-  (`server/tests/allocation.rs`, `a_content_footprint_load_and_release_leave_no_net_heap`).
+  (`server/tests/allocation.rs`, `a_content_footprint_fill_and_release_each_leave_no_net_heap`).
 - [ ] process: the slice's DESIGN.md part 3, the table under "The core sets:", made concrete by whose fault a
   failure is (`LoadError::Broken` and `::Unusable`, `core/src/actors/rig.rs`); its rows become:
   ```
@@ -139,3 +139,6 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
 - 2026-12-09 review (pi): the kinds' load says whose fault a failure is (`LoadError::Broken`, `::Unusable`), so a
   broken install declines nothing and shared content asking for what its asset packs lack is `ContentUnusable`; the
   measure and the load of each refused content are held to one decline and one reason (`c_api.rs`, `refused_with`)
+- 2026-12-09 review: the allocation test measures the footprint, the fill and the release each alone, the block lent
+  and freed outside them, from the process's first calls, without the kinds and with them
+  (`a_content_footprint_fill_and_release_each_leave_no_net_heap`)

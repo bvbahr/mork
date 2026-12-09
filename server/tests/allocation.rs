@@ -11,6 +11,7 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::build::Build;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::{join_and_stall, join_and_want};
@@ -21,7 +22,6 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{Server, threads};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups, thread_allocations,
-    thread_live_bytes,
 };
 use support::{Player, ScriptedClient, start_server, start_server_with, wait_for};
 
@@ -308,17 +308,19 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     );
 }
 
-/// A content footprint, load and release leave the heap as they found it (D-VJ4AJBXXRDPTBKNA): what
-/// they read is freed before they return, and what they place is in the client's content block. The
-/// first load with the kinds lends a block of their size, which each load after it gives back and
-/// lends again, so a second leaves the thread's heap where it was.
+/// A content footprint, fill and release each leave the heap as they found it (D-VJ4AJBXXRDPTBKNA):
+/// what they read is freed before they return, and what they place is in the client's content
+/// block, which the caller lends and frees outside each call. The first calls of the process are
+/// measured, without the kinds and then with them.
 #[test]
-fn a_content_footprint_load_and_release_leave_no_net_heap() {
-    let mut client = ScriptedClient::start(None);
-    client.load_actors();
-    let before = thread_live_bytes();
-    client.load_actors();
-    assert_eq!(thread_live_bytes(), before, "a release, footprint and load left heap behind");
+fn a_content_footprint_fill_and_release_each_leave_no_net_heap() {
+    let mut client = ScriptedClient::start_holding_nothing(&Player::new(), None);
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
+    for (kinds, assets) in [("without the kinds", None), ("with the kinds", Some(assets.as_path()))] {
+        for (call, left) in client.content_calls_heap(assets) {
+            assert_eq!(left, 0, "the content's {call}, {kinds}, left {left} bytes of heap");
+        }
+    }
 }
 
 /// The client's pumps, on the thread that calls them, while its chunks arrive and the workers light
