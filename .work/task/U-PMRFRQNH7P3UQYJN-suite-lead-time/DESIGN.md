@@ -164,8 +164,10 @@ Recommendation, in order of saving per cost:
   - `luau-analyze/<key>`, holding the analyzer binary only, not cmake's build tree.
 
   Each folder's name is the key of its stamp: `store_key` in `env.sh`, with the stamp kept inside it.
-  The analyzer's stamp holds the Luau pin, cmake's version, the compiler's and the configuration. The
-  vendor stamp also lists the sources, so a changed list is a new folder rather than a missing object.
+  The analyzer's stamp holds the Luau pin, cmake's version, the compiler's (cmake is told that
+  compiler) and the configuration. The vendor stamp also lists the sources, so a changed list is a new
+  folder rather than a missing object. Each stamp also holds the checksum of the script that lays its
+  folder out, so a changed layout is a new folder in rob1's store, which no CI key rotates.
   A folder of the store is never changed once it exists. `vendor.sh`'s `find -delete` never runs in
   a shared folder: a new key is a new folder.
 - **Folders are made in full, then renamed into place.** An output is built in `mktemp -d` beside its

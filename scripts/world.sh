@@ -7,6 +7,10 @@
 # log names the first failure only, and a run after its fix may find the next.
 set -eu
 . "$(dirname "$0")/env.sh"
+# The optimised scenarios are built only for the bundle, so a checkout's build may have left none,
+# or one from an earlier build, whose identity that build removed.
+[ -s "$(world_identity linux)" ] \
+    || { echo "world: no optimised scenarios from the current build; \`build.sh linux --bundle\` builds them" >&2; exit 1; }
 mkdir -p "$run_dir"
 stamp=$run_dir/world.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ \

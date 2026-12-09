@@ -6,7 +6,7 @@
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless) and `ui-test` in every variant, `client-window` (sokol) except
 # under asan. --bundle, with linux only, adds what only the bundle ships: the server's optimised
-# world scenarios, `world-test`. deploy.sh asks for it; the suite, which does not run it, does not.
+# world scenarios, `world-test`, which the suite does not run.
 # The build also records the code it was made from beside the client and the server, and
 # beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
 # does not finish leaves none.
@@ -88,14 +88,14 @@ built_from=$("$here/scripts/stamp.sh" identity)
 # A build that fails part way leaves no identity to be mistaken for the one before it, and one
 # without --bundle leaves no world-test identity, so a world-test left from an earlier build fails
 # stamp.sh's `built` in bundle.sh and world.sh rather than ship or run as this build's.
-rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_identity "$variant")"
+rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_identity linux)"
 
 "$here/scripts/header.sh"
 "$here/scripts/deps.sh"
 
-# The only release cargo call: the tools run in the dev profile (`cargo run -p`). The variables
-# below are part of what cargo checks a crate's freshness against, so a second release caller
-# without them would rebuild this tree, and this build that one's, on every run.
+# The only release cargo environment: the tools run in the dev profile (`cargo run -p`). The
+# variables below are part of what cargo checks a crate's freshness against, so a second release
+# caller without them would rebuild this tree, and this build that one's, on every run.
 # The linker wrapper and the C compiler cargo's build scripts use for ring's C and assembly.
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
 (

@@ -1,6 +1,7 @@
 # shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
-# Sourced by the build scripts: where things live. Everything generated goes under MORK_OUT, the
-# checkout's own folder inside MORK_BUILD. mise.toml sets it, always from the checkout's own path;
+# Sourced by the build scripts: where things live. Everything a checkout generates for itself goes
+# under MORK_OUT, the checkout's own folder inside MORK_BUILD; what every checkout on the host shares,
+# the third-party store below, sits beside it. mise.toml sets it, always from the checkout's own path;
 # the fallback keys it the same way (the first 12 hex digits of the SHA-256 of the checkout's path,
 # as mise's `hash(len=12)`) for scripts run outside mise, which may pass their own MORK_OUT.
 
@@ -39,13 +40,17 @@ store_put() {
 # compiler_identity <compiler>: the version that names what a compiler makes, for a store key.
 compiler_identity() {
     case "$1" in
-        zig) echo "zig $(zig version)" ;;
-        *) "$1" --version | head -n 1 ;;
+        zig) compiler_version=$(zig version) || return 1; echo "zig $compiler_version" ;;
+        *) compiler_version=$("$1" --version) || return 1; printf '%s\n' "$compiler_version" | head -n 1 ;;
     esac
 }
 # A C dependency's commit, as client/deps.pin names it, and the folder its sources are in.
-dep_pin() { awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin"; }
-dep_dir() { echo "$third_party/deps/$1-$(dep_pin "$1")"; }
+dep_pin() {
+    dep_commit=$(awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin")
+    [ -n "$dep_commit" ] || { echo "deps: client/deps.pin names no $1" >&2; return 1; }
+    echo "$dep_commit"
+}
+dep_dir() { dep_commit=$(dep_pin "$1") || return 1; echo "$third_party/deps/$1-$dep_commit"; }
 
 variant_dir() { echo "$out/$1"; }
 
@@ -68,8 +73,8 @@ server_binary() {
 # server, which the variants may share. A measurement needs both to name the same code.
 client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
-# The optimised world scenarios are a third artefact, built for the bundle only (build.sh), with an
-# identity of their own beside them.
+# The optimised world scenarios are a third artefact, which only the bundle ships (build.sh's
+# --bundle), with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 
 # server_start <log> [seconds]: starts the Linux server for one session on a free local port, logging

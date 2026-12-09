@@ -4,7 +4,7 @@
 # what the sources are, such as the dependency's pinned commit and a header forced into them. They
 # are never held to the client's own warnings. A cold build of Luau and ImGui is slow, so the
 # objects are kept in a folder keyed by all they are made from: the pin, the compiler's version, the
-# command and the sources. The key spells the checkout's path and the store's by name, since they
+# command, the sources and this script, which lays the folder out. The key spells the checkout's path and the store's by name, since they
 # differ between checkouts that share the objects. A folder that exists holds every object.
 set -eu
 . "$(dirname "$0")/env.sh"
@@ -25,8 +25,9 @@ portable() {
         }
         { print name(name($0, ENVIRON["STORE"], "<store>"), ENVIRON["HERE"], "<checkout>") }'
 }
-description=$(printf '%s\n' "$pin" "$(compiler_identity "${command%% *}")" "$(portable "$command")" \
-    "$(portable "$*")")
+compiler=$(compiler_identity "${command%% *}")
+recipe=$(cksum < "$0")
+description=$(printf '%s\n' "$pin" "$compiler" "$(portable "$command")" "$(portable "$*")" "$recipe")
 dir=$third_party/vendor/$variant/$name-$(printf '%s\n' "$description" | store_key)
 
 # An object is named by its source's path in the store, as two folders of one dependency may share
@@ -37,6 +38,9 @@ if [ ! -d "$dir" ]; then
     mkdir -p "$(dirname "$dir")"
     made=$(mktemp -d "$dir.XXXXXX")
     trap 'rm -rf -- "$made"' EXIT
+    # An interrupted build leaves no half folder in the store: dash runs the EXIT trap only on exit.
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     # shellcheck disable=SC2016 # the inner shell expands them, once per source
     for source in "$@"; do printf '%s\n%s\n' "$source" "$(object "$made" "$source")"; done \
         | VENDOR_COMMAND=$command xargs -r -n 2 -P "$(nproc)" sh -c '$VENDOR_COMMAND -c "$1" -o "$2"' vendor
