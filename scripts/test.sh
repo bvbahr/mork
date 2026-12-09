@@ -8,8 +8,9 @@
 #   measure, the lead runs `mise run test --measured` there, bare.
 #   MORK_MEASURE_LOCK names the file every measured run on the host holds exclusively, and every
 #   build shared; it comes from the host's own mise config, which `mise run` provides, so no repo
-#   file names it. A measured run takes that lock itself, as deploy does, so it is refused under a
-#   caller's flock(1) of it, where its own request would wait on the caller's for ever; a run
+#   file names it. A measured run takes that lock itself, as deploy's measurements take the target's, so
+#   it is refused under a caller's flock(1) of it, where its own request would wait on the
+#   caller's for ever; a run
 #   without --measured under a caller's exclusive hold, which would be measured without the wait
 #   for a quiet host, is refused too.
 #   - A run without --measured is not measured: its tests decide its exit, and one that passed says
@@ -77,15 +78,12 @@ suite_gpu_log=$run_dir/window-smoke-client.log
 # suite's stamp (budget_stamp_end) and judges the run (budget_judge), <status> being the one it
 # would exit with. Its windows were drawn by the software rasteriser under a virtual X server. A
 # failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
-# failure to end the stamp but the machine's fails the suite.
+# failure to end the stamp but the machine's fails the suite (budget_stamp_end).
 suite_judge() {
     trap - EXIT
     suite_status=$1
     [ "$suite_status" -eq 0 ] || [ "$measured" = yes ] || exit "$suite_status"
-    if ! budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"; then
-        [ "$suite_status" -ne 0 ] || suite_status=1
-        exit "$suite_status"
-    fi
+    budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"
     budget_judge "the suite" "$whole_budget" "$suite_stamp" "$others_percent" "$measure_lock" "$suite_status"
 }
 
@@ -97,7 +95,7 @@ if [ "${MORK_CI:-0}" != 1 ]; then
     # their shared hold first.
     if [ "$measured" = yes ]; then
         exec 9>&-
-        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait" "$measure_lock" take
+        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait" "$measure_lock"
     fi
     rm -f "$suite_gpu_log"
     scripts/stamp.sh begin "$suite_stamp" suite $$
@@ -107,7 +105,8 @@ step "stamp enforcement" scripts/stamp-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 scripts/stamp.sh begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet
-scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
+# Ended as the suite's is (budget_stamp_end): a governor or power line that changed is recorded, and fails nothing here.
+budget_stamp_end "$run_dir/rust-tests.stamp" $$ 0
 step "client linux" scripts/client-test.sh linux
 step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh

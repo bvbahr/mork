@@ -221,14 +221,15 @@ marked not comparable (L-HIBYQSNT77ESV437).
 **On the reference machine, through deploy.** `bundle-run.sh` gains one run per trial, `trial-actors`,
 `trial-view`, `trial-players`, each in its runs and measurements lists. One run per trial, not one with an
 argument, because deploy keeps one log folder per unit and run (L-F6CYOPBOJF6EGS23). `deploy.sh <unit>
-trial-actors` then works unchanged: it holds the target's lock exclusively for the whole trial, brings `out/run`
+trial-actors` then works unchanged: the run holds the target's lock exclusively for the whole trial, brings `out/run`
 back, and `stamp.sh verify-folder` checks every rung run's stamp. The reference machine draws on agent1's own
 X11 session on :0 with the compositor off, which the host's config passes as `MORK_DEPLOY_ENV=MORK_DISPLAY=:0`.
 
-For a rung run there to know it is measured (C3), it must see the lock deploy holds: deploy passes the target's
-lock path as `MORK_MEASURE_LOCK`, and takes the run's exclusive hold with flock(1)'s command form, so the flock
-process is an ancestor of the run that `budget_lock_held` finds. Its present form (`exec 9>>`, `flock 9`) leaves
-the lock under a flock that has exited, which reads as none (budget.sh's own comment).
+For a rung run there to know it is measured (C3), deploy passes the target's lock path as `MORK_MEASURE_LOCK`;
+bundle-run.sh waits for a quiet target, takes the lock exclusively on a descriptor the run inherits, and
+`budget_lock_held` finds it in fdinfo (L-5CWRKZQTHFB66LWP). A trial of several rung runs under one bundle-run
+therefore waits once: later rungs hold the lock and skip the wait, so a burst between rungs voids the rung rather
+than costing a wait.
 
 **On the owner's machine, by hand.** The same bundle, as an archive. `mise run bundle` (new task: build,
 `bundle.sh`, then `tar`) writes `$MORK_OUT/mork-bundle-<name>.tar.gz`, where `<name>` is the build's stamp name;

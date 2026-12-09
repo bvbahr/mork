@@ -190,3 +190,6 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: validation-shape merged and closed; merge 3 of 3 since review 14 (at 73f370a); review 15 due once review 14 is applied
 - 2026-12-09 drive: build-provenance merged and closed; merge 1 of 3 since review 15 (pending)
 - 2026-12-09 drive: window-clean-end merged and closed
+- 2026-12-09 drive: refusal-bounds merged and closed (B-5AUJ done); merge 2 of 3 since review 15 (pending). It moves PROTOCOL_DIGEST: the demo is rebuilt at the next play
+- 2026-12-09 drive: void-rung merged and closed (B-XLIB done). Count since review 14 closed its window at validation-shape: build-provenance, window-clean-end, refusal-bounds and void-rung are 4 merges; review 15 is overdue behind review 14's pi run and covers them all
+- 2026-12-09 drive: deploy-lock merged and closed (B-TEIZ done); 5 merges since review 14's window closed, review 15 overdue
