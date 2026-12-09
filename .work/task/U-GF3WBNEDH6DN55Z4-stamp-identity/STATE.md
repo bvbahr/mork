@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -60,3 +60,4 @@ From overarching review 6 (F1), 2026-12-09. Confirmed in a scratch repository: a
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 stamp.sh identity fails without a copy of the real index; stamp-test covers a tracked, ignored file
+- 2026-12-09 phase execute → finalize
