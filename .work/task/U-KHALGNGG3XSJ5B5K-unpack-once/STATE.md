@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - agent (drive coder)
@@ -63,10 +63,12 @@ Review's changes; merge origin/main in; CI on the tip; merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the pinned asset packs reach a build folder one way, env.sh's assets_unpack (mork-assets unpack, locked on <dir>.lock), called by every build or deploy step that needs them; a run that must not unpack (a bundle's, a measured one) refuses with assets_needed, naming `mise run assets` (refs: scripts/env.sh, tools/assets/src/unpack.rs#unpack)
-- [ ] perf: no runtime surface: the change is in build and deploy steps. Each assets_unpack costs one cargo run start and a digest of the cached packs: on rob1, mise run assets on an unpacked folder took 1.5 s, content.sh included; fixtures.sh from no unpacked assets took 6 s, the unpack included; the doll-close deploy that unpacked in bundle.sh took 140 s start to logs; a build folder with no cargo output first compiles mork-assets and mork-core in dev: 37 s from empty (load 8 to 11 on 8 cores), 11 s after content.sh's dev build of mork-core, which a deploy already makes (load 28). Not moved to release: content.sh already pays for mork-core in dev, and build.sh's release build is the only release cargo environment, so a second release caller would rebuild that tree. One run each, no baseline. No gap left.
-- [ ] backlog: fixtures.sh, run alone on a new build folder, still stops on the uncompiled base set ("content.sh compiles it"); with --key it compiles the set itself, so a make could too, by the same rule a build makes its own inputs
+- [x] decision: the pinned asset packs reach a build folder one way, env.sh's assets_unpack (mork-assets unpack, locked on <dir>.lock), called by every build or deploy step that needs them; a run that must not unpack (a bundle's, a measured one) refuses with assets_needed, naming `mise run assets` (refs: scripts/env.sh, tools/assets/src/unpack.rs#unpack)
+- [x] perf: no runtime surface: the change is in build and deploy steps. Each assets_unpack costs one cargo run start and a digest of the cached packs: on rob1, mise run assets on an unpacked folder took 1.5 s, content.sh included; fixtures.sh from no unpacked assets took 6 s, the unpack included; the doll-close deploy that unpacked in bundle.sh took 140 s start to logs; a build folder with no cargo output first compiles mork-assets and mork-core in dev: 37 s from empty (load 8 to 11 on 8 cores), 11 s after content.sh's dev build of mork-core, which a deploy already makes (load 28). Not moved to release: content.sh already pays for mork-core in dev, and build.sh's release build is the only release cargo environment, so a second release caller would rebuild that tree. One run each, no baseline. No gap left.
+- [x] backlog: fixtures.sh, run alone on a new build folder, still stops on the uncompiled base set ("content.sh compiles it"); with --key it compiles the set itself, so a make could too, by the same rule a build makes its own inputs
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: decision D-6APLHSJFZUOZ2F3A; backlog B-6LPXADBCL3XNCFBZ. perf: assets_unpack is one cargo run start plus a digest (1.5 s with content.sh); a fresh build folder's first call compiles mork-assets, 11 s after content.sh's dev build, 37 s from empty, one run each on a loaded rob1
+- 2026-12-09 phase execute → finalize
